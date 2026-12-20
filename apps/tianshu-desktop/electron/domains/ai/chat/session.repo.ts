@@ -457,10 +457,12 @@ export class SessionRepository {
       prisma.workspace.delete({ where: { id } }),
     ]);
     // HK + TR：SessionEnd(session_deleted) 先结算，记录文件随后删（裁定 R13；
-    // 两者均自吞错，清理非写入不受开关约束）
-    void hooks()
-      .sessionDeleted(sessionIds)
-      .finally(() => void sessionTranscripts().remove(sessionIds));
+    // 逐会话各成一链，互不等待；两者均自吞错，清理非写入不受开关约束）
+    for (const sessionId of sessionIds) {
+      void hooks()
+        .sessionDeleted([sessionId])
+        .finally(() => void sessionTranscripts().remove([sessionId]));
+    }
     // 会话级路径授权随删回收（T28 spec §16 项 1）：行删成功后尽力回收
     // （revoke 内部自吞错），桶键取会话行自带 userId（与授权注册口径一致）
     for (const s of sessions) {

@@ -42,6 +42,7 @@ import {
 } from "@tianshu/core/hooks";
 import { extractAssistantText } from "../chat/assistant-text";
 import { ownedWorkspaceId } from "../chat/session-record";
+import { normalizeWorkspacePath } from "../agent/workspace-path";
 import {
   sessionTranscripts,
   workspaceDirectoryOf,
@@ -279,7 +280,13 @@ async function sessionWorkingDirectory(
     where: { id: sessionId },
     select: { workspaceId: true },
   });
-  return row ? workspaceDirectoryOf(row.workspaceId) : null;
+  return row ? hookCwdOf(await workspaceDirectoryOf(row.workspaceId)) : null;
+}
+
+/** hook 口径的工作目录：库内绑定目录经与工具面同款的规范化（指纹含 cwd——
+ *  设置页 / 回合级事件 / 工具事件三处必须同形） */
+function hookCwdOf(directoryPath: string | null): string | null {
+  return directoryPath ? normalizeWorkspacePath(directoryPath) : null;
 }
 
 /** 全窗口广播（与 ChatService.emit 同款销毁守卫；事件在 IPC_EVENT_ALLOWLIST） */
@@ -324,6 +331,10 @@ export class HookService {
   private readonly compactPending = new Set<number>();
   /** 会话常驻上下文（SessionStart 的 additionalContext） */
   private readonly sessionContext = new Map<number, string>();
+  /** 会话 → 最近一次解析成功的 hook 运行目录（R62：session_deleted 在会话行
+   *  已删之后发出，回查落空时用记住的目录——工作空间级 SessionEnd hook 才能
+   *  触发） */
+  private readonly sessionCwd = new Map<number, string>();
   private readonly loggedFiles = new WeakSet<ParsedHookFile>();
   private readonly warned = new Set<string>();
   private approvals: Promise<Map<string, HookApprovalValue>> | null = null;
@@ -368,11 +379,13 @@ export class HookService {
   // ---------- 回合级事件 ----------
 
   /** 回合起点：SessionStart 评估（压缩轮 / Stop 续跑轮由调用方不调）；返回会话
-   *  常驻上下文（spec §5.1：本进程内后续每轮回喂） */
+   *  常驻上下文（spec §5.1：本进程内后续每轮回喂）。评估随「停止」收割
+   *  （spec §5.7）——被收割视同未触发（不记已 start、不写常驻上下文） */
   async onTurnStart(input: {
     sessionId: number;
     turnKind: TurnKind;
     permissionMode: PermissionMode;
+    signal?: AbortSignal;
   }): Promise<string | undefined> {
     if (!(await this.isEnabled())) {
       return undefined;
@@ -384,13 +397,22 @@ export class HookService {
         const afterCompact = this.compactPending.delete(sessionId);
         if (afterCompact || !this.startedSessions.has(sessionId)) {
           const source = await this.startSource(sessionId, afterCompact);
-          this.startedSessions.add(sessionId);
           const decision = await this.emit({
             event: "SessionStart",
             sessionId,
             permissionMode: input.permissionMode,
+            signal: input.signal,
             fields: { source },
           });
+          // 评估被「停止」收割 = 视同未触发：不记已 start、不写常驻上下文；
+          // 压缩补发标记复原，下一回合重新评估（R60）
+          if (input.signal?.aborted) {
+            if (afterCompact) {
+              this.compactPending.add(sessionId);
+            }
+            return this.sessionContext.get(sessionId);
+          }
+          this.startedSessions.add(sessionId);
           this.setSessionContext(
             sessionId,
             joinHookContributions(decision.context),
@@ -413,11 +435,13 @@ export class HookService {
     }
   }
 
-  /** 用户提交提示（落库之前）：blockReason 非空 = 本轮不发送 */
+  /** 用户提交提示（落库之前）：blockReason 非空 = 本轮不发送；评估随「停止」
+   *  收割（spec §5.7，signal 透传 runHooks） */
   async userPromptSubmit(input: {
     sessionId: number;
     prompt: string;
     permissionMode: PermissionMode;
+    signal?: AbortSignal;
   }): Promise<PromptHookVerdict> {
     if (!(await this.isEnabled())) {
       return {};
@@ -429,6 +453,7 @@ export class HookService {
           event: "UserPromptSubmit",
           sessionId: input.sessionId,
           permissionMode: input.permissionMode,
+          signal: input.signal,
           fields: { prompt: input.prompt },
         });
         return {
@@ -491,13 +516,16 @@ export class HookService {
     );
   }
 
+  /** 压缩摘要轮之前：评估随「停止」收割（spec §5.7，signal 透传 runHooks） */
   async preCompact(input: {
     sessionId: number;
     trigger: "manual" | "auto";
+    signal?: AbortSignal;
   }): Promise<void> {
     await this.emit({
       event: "PreCompact",
       sessionId: input.sessionId,
+      signal: input.signal,
       fields: { trigger: input.trigger, custom_instructions: null },
     });
   }
@@ -602,12 +630,16 @@ export class HookService {
     });
   }
 
-  /** 给用户看的提示（Stop 续跑上限、continue:false 的说明）→ 渲染层 toast */
+  /** 给用户看的提示（Stop 续跑上限、continue:false 的说明）→ 渲染层 toast；
+   *  广播包进 observe（H.2：观测面不外抛——否则 abortTurnByHook 的中止会被
+   *  safeAbortTurn 连吞） */
   systemMessage(message: string, sessionId?: number): void {
     if (this.noop || message.trim() === "") {
       return;
     }
-    this.deps.broadcast("hooks:systemMessage", { message, sessionId });
+    this.observe(() =>
+      this.deps.broadcast("hooks:systemMessage", { message, sessionId }),
+    );
   }
 
   // ---------- 工具 hook 面 ----------
@@ -791,11 +823,13 @@ export class HookService {
   private forgetSession(sessionId: number): void {
     this.sessionContext.delete(sessionId);
     this.compactPending.delete(sessionId);
+    this.sessionCwd.delete(sessionId);
   }
 
-  /** 通用触发：fail-open，永不 reject；无已批准定义时零执行 */
+  /** 通用触发：fail-open，永不 reject；无已批准定义时零执行；信号已中止
+   *  直接空决议（R60：不读配置、不起进程——收割语义） */
   private emit(input: EmitInput): Promise<HookDecision> {
-    if (this.noop) {
+    if (this.noop || input.signal?.aborted) {
       return Promise.resolve(EMPTY_HOOK_DECISION);
     }
     return this.guard(
@@ -818,7 +852,15 @@ export class HookService {
       (input.sessionId === null
         ? null
         : await this.deps.cwdOfSession(input.sessionId)) ??
+      (input.sessionId === null
+        ? undefined
+        : this.sessionCwd.get(input.sessionId)) ??
       this.deps.dataHome();
+    // 记住解析成功的运行目录（R62）：会话删除后回查落空时 SessionEnd 仍按
+    // 原工作目录结算（工作空间级 hook 才能触发）
+    if (input.sessionId !== null) {
+      this.sessionCwd.set(input.sessionId, cwd);
+    }
     const defs = await this.activeDefs(input.event, cwd, input.toolName);
     if (defs.length === 0) {
       return EMPTY_HOOK_DECISION;
@@ -1123,13 +1165,13 @@ export class HookService {
     }
   }
 
-  /** 归属校验 → 库内绑定目录 */
+  /** 归属校验 → 库内绑定目录（工具面同款规范化——指纹含 cwd，H.3） */
   private async resolveWorkspaceDir(
     workspaceId: number,
     userId: number,
   ): Promise<string | null> {
     await this.assertOwned(workspaceId, userId);
-    return this.deps.workspaceDirectoryOf(workspaceId);
+    return hookCwdOf(await this.deps.workspaceDirectoryOf(workspaceId));
   }
 
   private async guard<T>(

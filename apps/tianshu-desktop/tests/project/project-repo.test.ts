@@ -108,6 +108,21 @@ vi.mock("../../electron/commons/prisma-client", () => ({
   default: prismaStub,
 }));
 
+// HK 修复轮 R62：删项目级联对项目会话发 SessionEnd 并删记录文件——
+// hook 门面与 transcript 门面以替身注入（断言逐会话链与顺序）
+const hooksStub = vi.hoisted(() => ({
+  sessionDeleted: vi.fn(async () => undefined),
+}));
+vi.mock("../../electron/domains/ai/hooks/hook-service", () => ({
+  hooks: () => hooksStub,
+}));
+const transcriptsStub = vi.hoisted(() => ({
+  remove: vi.fn(async () => undefined),
+}));
+vi.mock("../../electron/domains/ai/chat/session-transcript", () => ({
+  sessionTranscripts: () => transcriptsStub,
+}));
+
 import ProjectRepository from "../../electron/domains/project/project.repo";
 import {
   PROJECT_NAME_EXISTS,
@@ -414,6 +429,31 @@ describe("ProjectRepository.remove", () => {
     expect(prismaStub.project.delete).toHaveBeenCalledWith({
       where: { id: 11 },
     });
+  });
+
+  it("删项目后对项目会话发 SessionEnd 并删记录文件（HK 修复轮 R62：逐会话链、先结算后删文件）", async () => {
+    prismaStub.workspace.findFirst.mockResolvedValue(null);
+    prismaStub.planItem.findMany.mockResolvedValue([]);
+    prismaStub.session.findMany.mockResolvedValue([
+      { id: 21, userId: UID },
+      { id: 22, userId: null },
+    ]);
+    await repo.remove(11, UID);
+    // 逐会话各成一链（互不等待）：sessionDeleted([21]) / sessionDeleted([22])
+    expect(hooksStub.sessionDeleted.mock.calls).toEqual([[[21]], [[22]]]);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(transcriptsStub.remove.mock.calls).toEqual([[[21]], [[22]]]);
+    // 每条链内 SessionEnd 先结算、记录文件随后删
+    expect(hooksStub.sessionDeleted.mock.invocationCallOrder[0]).toBeLessThan(
+      transcriptsStub.remove.mock.invocationCallOrder[0],
+    );
+    expect(hooksStub.sessionDeleted.mock.invocationCallOrder[1]).toBeLessThan(
+      transcriptsStub.remove.mock.invocationCallOrder[1],
+    );
+    // 联动在会话行删除之后（会话行已删，SessionEnd 才按记住的目录结算）
+    expect(
+      prismaStub.session.deleteMany.mock.invocationCallOrder[0],
+    ).toBeLessThan(hooksStub.sessionDeleted.mock.invocationCallOrder[0]);
   });
 });
 

@@ -341,3 +341,58 @@ describe("streamAndPersist 回合起止留痕", () => {
     expect(deps.emit).not.toHaveBeenCalledWith(12, { type: "finish" });
   });
 });
+
+describe("streamAndPersist Stop 评估时序（HK 修复轮 R59）", () => {
+  it("正常完成的回合在推 finish 之前调 evaluateStop（评估期间界面仍是流式态）", async () => {
+    const evaluateStop = vi.fn(async () => undefined);
+    const deps = { ...makeDeps(), evaluateStop };
+    await streamAndPersist(deps, 12, 1, new AbortController());
+    expect(evaluateStop).toHaveBeenCalledTimes(1);
+    // finish chunk 是本链路唯一 emit：评估必须先于它
+    expect(deps.emit).toHaveBeenCalledTimes(1);
+    expect(deps.emit).toHaveBeenCalledWith(12, { type: "finish" });
+    expect(evaluateStop.mock.invocationCallOrder[0]).toBeLessThan(
+      deps.emit.mock.invocationCallOrder[0],
+    );
+  });
+
+  it("错误轮 / 中止轮不调 evaluateStop（spec §5.1「正常完成」——错误终态不评估）", async () => {
+    const errorDeps = {
+      ...makeDeps({
+        blocks: [],
+        errorCode: "TIMEOUT",
+        errorMessage: "超时",
+        fallbackUsed: false,
+      }),
+      evaluateStop: vi.fn(async () => undefined),
+    };
+    await streamAndPersist(errorDeps, 12, 1, new AbortController());
+    expect(errorDeps.evaluateStop).not.toHaveBeenCalled();
+    const abort = new AbortController();
+    abort.abort();
+    const abortedDeps = {
+      ...makeDeps(),
+      evaluateStop: vi.fn(async () => undefined),
+    };
+    await streamAndPersist(abortedDeps, 12, 1, abort);
+    expect(abortedDeps.evaluateStop).not.toHaveBeenCalled();
+  });
+
+  it("evaluateStop reject：吞错记日志，finish 与 turnEnd 照常（评估失败不影响收尾）", async () => {
+    const transcript = hooks();
+    const deps = {
+      ...makeDeps(undefined, transcript),
+      evaluateStop: vi.fn(async () => {
+        throw new Error("STOP_HOOK_BROKE");
+      }),
+    };
+    await expect(
+      streamAndPersist(deps, 12, 1, new AbortController()),
+    ).resolves.toBeUndefined();
+    expect(deps.emit).toHaveBeenCalledWith(12, { type: "finish" });
+    expect(transcript.turnEnd).toHaveBeenCalledWith(
+      12,
+      expect.objectContaining({ status: "completed" }),
+    );
+  });
+});

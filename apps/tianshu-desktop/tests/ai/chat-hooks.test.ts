@@ -1,9 +1,12 @@
 /**
- * ChatService × 回合级 hook（HK 批，spec §5.1 / §5.8 / §11）：UserPromptSubmit
- * 拦截不落库 + HOOK_PROMPT_BLOCKED；上下文并入 requestSystem；SessionStart 与
- * 常驻上下文；压缩轮 PreCompact / noteCompact / 不评估 Stop；Stop 续跑与 8 次
- * 上限、合成 user 轮；中止轮不评估；评估窗口中止注册。编排器与门面以模块桩
- * 替身——这里只验接缝，hook 语义在 tests/ai/hooks/hook-service.test.ts。
+ * ChatService × 回合级 hook（HK 批，spec §5.1 / §5.8 / §11 + 修复轮 R57–R62）：
+ * UserPromptSubmit 拦截不落库 + HOOK_PROMPT_BLOCKED（评估在自动压缩与模型切换
+ * 之前、随「停止」收割）；上下文并入 requestSystem（续跑轮沿用——R57）；
+ * SessionStart 与常驻上下文；压缩轮 PreCompact / noteCompact / 不评估 Stop；
+ * Stop 评估由编排器在 finish 之前回调（R59）、续跑与 8 次上限、合成 user 轮、
+ * 续跑轮不沿用 resume（R2）、槽位守卫、abortTurnByHook 先中止后通知。
+ * 编排器与门面以模块桩替身——这里只验接缝，hook 语义在
+ * tests/ai/hooks/hook-service.test.ts，编排器真身在 chat-stream-transcript。
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -40,9 +43,8 @@ const prismaStub = vi.hoisted(() => ({
 vi.mock("../../electron/commons/prisma-client", () => ({
   default: prismaStub,
 }));
-vi.mock("../../electron/domains/face/chat-tap", () => ({
-  emitChatChunk: vi.fn(),
-}));
+const chatTap = vi.hoisted(() => ({ emitChatChunk: vi.fn() }));
+vi.mock("../../electron/domains/face/chat-tap", () => chatTap);
 
 const fakeHooks = vi.hoisted(() => ({
   onTurnStart: vi.fn(async () => undefined),
@@ -84,58 +86,86 @@ vi.mock("../../electron/domains/ai/chat/session-transcript", () => ({
 interface TurnCall {
   requestSystem: string | undefined;
   turnKind: string;
+  resume?: { threadId: string; turnKey: string };
+  abort: AbortController;
   assembleContext: (
     sessionId: number,
     userId: number,
     overrides: unknown,
   ) => Promise<{ history: unknown[] }>;
+  evaluateStop?: () => Promise<void>;
 }
 const orchestrator = vi.hoisted(() => ({
   calls: [] as unknown[],
   script: [] as Array<() => Promise<void>>,
+  /** 接下来 N 个回合按错误终态处理（替身不调 evaluateStop——R59 只在
+   *  正常完成且未中止的回合评估） */
+  errorTurns: 0,
+  /** 调 deps.evaluateStop 之前的钩子（槽位守卫用例往 aborts 塞并发流） */
+  beforeEvaluate: null as null | (() => void),
 }));
 vi.mock("../../electron/domains/ai/chat/chat-stream-orchestrator", () => ({
+  // R59 形态替身：收尾序列 = 脚本步 → onStreamEnd →（未中止且非错误轮）
+  // evaluateStop（在 finish 之前——替身不推 chunk，时序真身在
+  // chat-stream-transcript.test.ts 钉）
   streamAndPersist: async (
     deps: {
       onStreamEnd: (id: number) => void;
       assembleContext: TurnCall["assembleContext"];
+      evaluateStop?: () => Promise<void>;
     },
     sessionId: number,
     _userId: number,
-    _abort: AbortController,
+    abort: AbortController,
     _sender: unknown,
     _overrides: unknown,
     requestSystem?: string,
     _maxSteps?: number,
-    _resume?: unknown,
+    resume?: { threadId: string; turnKey: string },
     turnKind = "send",
   ) => {
     (orchestrator.calls as TurnCall[]).push({
       requestSystem,
       turnKind,
+      resume,
+      abort,
       assembleContext: deps.assembleContext,
+      evaluateStop: deps.evaluateStop,
     });
     const step = orchestrator.script.shift();
     if (step) {
       await step();
     }
     deps.onStreamEnd(sessionId);
+    const errorTurn = orchestrator.errorTurns > 0;
+    if (errorTurn) {
+      orchestrator.errorTurns -= 1;
+    }
+    if (deps.evaluateStop && !errorTurn && !abort.signal.aborted) {
+      orchestrator.beforeEvaluate?.();
+      await deps.evaluateStop();
+    }
   },
 }));
 
 import ChatService from "../../electron/domains/ai/chat/chat.service";
 import type { SessionRepository } from "../../electron/domains/ai/chat/session.repo";
 
-// 编排器替身是模块级单例：记录与本轮脚本逐测试清空（vi.clearAllMocks
-// 不覆盖普通对象——不清会让后续用例读到先前回合的陈旧记录）
+// 编排器替身是模块级单例：记录、脚本与形态开关逐测试清空（vi.clearAllMocks
+// 不覆盖普通对象——不清会让后续用例读到先前回合的陈旧记录）；residentContext
+// 的持久实现同样复位（mockReturnValue 不随 clearAllMocks 失效）
 beforeEach(() => {
   orchestrator.calls.length = 0;
   orchestrator.script.length = 0;
+  orchestrator.errorTurns = 0;
+  orchestrator.beforeEvaluate = null;
+  fakeHooks.residentContext.mockReturnValue(undefined);
 });
 
 type Internals = {
   aborts: Map<number, AbortController>;
   assembleContext: () => Promise<{ history: unknown[] }>;
+  probeSendCost(): Promise<unknown>;
   compactRound(
     sessionId: number,
     userId: number,
@@ -143,11 +173,24 @@ type Internals = {
     abort: AbortController,
     trigger: "manual" | "auto",
   ): Promise<void>;
+  streamAndPersist(
+    sessionId: number,
+    userId: number,
+    abort: AbortController,
+    sender?: unknown,
+    overrides?: unknown,
+    requestSystem?: string,
+    maxSteps?: number,
+    resume?: { threadId: string; turnKey: string },
+    turnKind?: string,
+  ): Promise<void>;
   resolveAgentOptions(
     session: { workspaceId: number },
     sessionId: number,
     modelId: number,
-  ): Promise<{ hooks?: unknown }>;
+  ): Promise<{
+    hooks?: { abortTurn: (reason: string) => void };
+  }>;
 };
 
 function makeService(): {
@@ -197,6 +240,11 @@ describe("UserPromptSubmit", () => {
     await expect(send(made.service)).rejects.toThrow(
       "HOOK_PROMPT_BLOCKED: 禁止此请求",
     );
+    expect(chatTap.emitChatChunk).toHaveBeenCalledWith(1, {
+      type: "error",
+      errorCode: "HOOK_PROMPT_BLOCKED",
+      message: "禁止此请求",
+    });
     expect(made.sessions.appendMessage).not.toHaveBeenCalled();
     expect(calls()).toHaveLength(0);
     expect(made.internals.aborts.has(1)).toBe(false);
@@ -210,26 +258,88 @@ describe("UserPromptSubmit", () => {
     expect(made.sessions.appendMessage).toHaveBeenCalledTimes(1);
     expect(calls()[0].requestSystem).toBe("调用方\n\n[hook x] 仅本轮");
   });
+
+  it("评估在自动压缩与模型切换之前（R61：被 block 时零副作用）", async () => {
+    const probe = vi
+      .spyOn(made.internals, "probeSendCost")
+      .mockResolvedValue(null);
+    fakeHooks.userPromptSubmit.mockResolvedValueOnce({
+      blockReason: "禁止此请求",
+    });
+    await expect(send(made.service, { modelId: 9 })).rejects.toThrow(
+      "HOOK_PROMPT_BLOCKED",
+    );
+    expect(probe).not.toHaveBeenCalled();
+    expect(made.sessions.setSessionModel).not.toHaveBeenCalled();
+  });
+
+  it("不属本人 / 已归档的会话不评估（可发送性先于 hook）", async () => {
+    made.sessions.getSession.mockResolvedValueOnce({
+      id: 1,
+      assistantId: null,
+      compactedUpToId: null,
+      userId: 2,
+      workspaceId: null,
+    });
+    await expect(send(made.service)).rejects.toThrow("SESSION_NOT_FOUND");
+    made.sessions.getSession.mockResolvedValueOnce({
+      id: 1,
+      assistantId: null,
+      compactedUpToId: null,
+      userId: 1,
+      workspaceId: null,
+      archivedAt: new Date(),
+    });
+    await expect(send(made.service)).rejects.toThrow("ARCHIVED_SESSION");
+    expect(fakeHooks.userPromptSubmit).not.toHaveBeenCalled();
+    expect(made.sessions.appendMessage).not.toHaveBeenCalled();
+  });
+
+  it("评估期间被「停止」（R60/R61）：不压缩、消息照常落库、回合带已中止信号收尾、SessionStart 不评估", async () => {
+    const probe = vi
+      .spyOn(made.internals, "probeSendCost")
+      .mockResolvedValue(null);
+    const promise = send(made.service);
+    const controller = made.internals.aborts.get(1);
+    expect(controller).toBeInstanceOf(AbortController);
+    fakeHooks.userPromptSubmit.mockImplementationOnce(async () => {
+      controller?.abort();
+      return {};
+    });
+    await promise;
+    expect(probe).not.toHaveBeenCalled();
+    expect(made.sessions.appendMessage).toHaveBeenCalledTimes(1);
+    expect(calls()).toHaveLength(1);
+    expect(calls()[0].abort).toBe(controller);
+    expect(calls()[0].abort.signal.aborted).toBe(true);
+    expect(fakeHooks.onTurnStart).not.toHaveBeenCalled();
+    expect(fakeHooks.stop).not.toHaveBeenCalled();
+  });
 });
 
 describe("SessionStart 与常驻上下文", () => {
-  it("回合起点触发 onTurnStart；常驻上下文进 requestSystem；用量估算同口径", async () => {
+  it("回合起点触发 onTurnStart（带中止信号）；常驻上下文进 requestSystem", async () => {
     vi.clearAllMocks();
     const { service } = makeService();
     fakeHooks.onTurnStart.mockResolvedValueOnce("[hook s] 常驻");
     fakeHooks.residentContext.mockReturnValue("[hook s] 常驻");
     await send(service);
-    expect(fakeHooks.onTurnStart).toHaveBeenCalledWith({
-      sessionId: 1,
-      turnKind: "send",
-      permissionMode: "default",
-    });
+    expect(fakeHooks.onTurnStart).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sessionId: 1,
+        turnKind: "send",
+        permissionMode: "default",
+      }),
+    );
+    expect(fakeHooks.onTurnStart.mock.calls[0][0].signal).toBeInstanceOf(
+      AbortSignal,
+    );
     expect(calls()[0].requestSystem).toBe("[hook s] 常驻");
   });
 });
 
 describe("压缩轮", () => {
-  it("PreCompact 先于清摘要；摘要回填后 noteCompact；压缩轮不触发 SessionStart、不评估 Stop", async () => {
+  it("PreCompact（带中止信号）先于清摘要；摘要回填后 noteCompact；压缩轮不触发 SessionStart、不评估 Stop", async () => {
     vi.clearAllMocks();
     const { internals, sessions } = makeService();
     prismaStub.message.findMany.mockResolvedValueOnce([
@@ -238,25 +348,35 @@ describe("压缩轮", () => {
     const abort = new AbortController();
     internals.aborts.set(1, abort);
     await internals.compactRound(1, 1, undefined, abort, "manual");
-    expect(fakeHooks.preCompact).toHaveBeenCalledWith({
-      sessionId: 1,
-      trigger: "manual",
-    });
+    expect(fakeHooks.preCompact).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId: 1, trigger: "manual" }),
+    );
+    expect(fakeHooks.preCompact.mock.calls[0][0].signal).toBe(abort.signal);
     expect(sessions.updateSummary).toHaveBeenLastCalledWith(1, "摘要", 5);
     expect(fakeHooks.preCompact.mock.invocationCallOrder[0]).toBeLessThan(
       sessions.updateSummary.mock.invocationCallOrder[0],
     );
     expect(fakeHooks.noteCompact).toHaveBeenCalledWith(1);
     expect(calls()[0].turnKind).toBe("compact");
+    expect(calls()[0].evaluateStop).toBeUndefined();
     expect(fakeHooks.onTurnStart).not.toHaveBeenCalled();
     expect(fakeHooks.stop).not.toHaveBeenCalled();
   });
 });
 
-describe("Stop", () => {
+describe("Stop（评估由编排器在 finish 之前回调——R59）", () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it("续跑一轮：stopHook 轮以合成 user 轮交付指令、常驻上下文照带、stop_hook_active 置真", async () => {
+  it("首轮收敛：stop 返回 null → 只跑一轮、注册表干净", async () => {
+    const { service, internals } = makeService();
+    fakeHooks.stop.mockResolvedValue(null);
+    await send(service);
+    expect(calls()).toHaveLength(1);
+    expect(fakeHooks.stop).toHaveBeenCalledTimes(1);
+    expect(internals.aborts.has(1)).toBe(false);
+  });
+
+  it("续跑一轮后收敛：stopHook 轮以合成 user 轮交付指令、常驻上下文照带、stop_hook_active 置真、首轮不带合成轮、注册表干净", async () => {
     const { service, internals } = makeService();
     fakeHooks.stop
       .mockResolvedValueOnce({ continuation: "继续：还有测试没跑" })
@@ -270,6 +390,8 @@ describe("Stop", () => {
     expect(
       fakeHooks.stop.mock.calls.map((args) => args[0].stopHookActive),
     ).toEqual([false, true]);
+    const first = await turns[0].assembleContext(1, 1, undefined);
+    expect(first.history).toHaveLength(1);
     const continued = await turns[1].assembleContext(1, 1, undefined);
     expect(continued.history).toHaveLength(2);
     expect(continued.history[1]).toEqual({
@@ -277,18 +399,20 @@ describe("Stop", () => {
       blocks: JSON.stringify([{ type: "text", text: "继续：还有测试没跑" }]),
     });
     expect(turns[1].requestSystem).toBe("常驻");
+    expect(internals.aborts.has(1)).toBe(false);
   });
 
-  it("上限：每回合最多续跑 8 次，超限以 systemMessage 告知", async () => {
-    const { service } = makeService();
+  it("上限：每回合最多续跑 8 次，第 9 次评估照跑但以 systemMessage 告知、注册表干净", async () => {
+    const { service, internals } = makeService();
     fakeHooks.stop.mockResolvedValue({ continuation: "再来" });
     await send(service);
     expect(calls()).toHaveLength(9);
     expect(fakeHooks.stop).toHaveBeenCalledTimes(9);
     expect(fakeHooks.systemMessage).toHaveBeenCalledWith("LIMIT", 1);
+    expect(internals.aborts.has(1)).toBe(false);
   });
 
-  it("中止轮不评估 Stop；评估窗口内中止注册在位；无新输出时 before 基准透传", async () => {
+  it("中止轮不评估 Stop；评估窗口内中止注册在位且评估后释放；无新输出时 before 基准透传", async () => {
     const { service, internals } = makeService();
     orchestrator.script.push(async () => {
       internals.aborts.get(1)?.abort();
@@ -311,10 +435,87 @@ describe("Stop", () => {
     expect(calls()).toHaveLength(1);
     expect(second.internals.aborts.has(1)).toBe(false);
   });
+
+  it("错误终态轮不评估（R59：编排器只在 finish 之前回调）", async () => {
+    const { service, internals } = makeService();
+    orchestrator.errorTurns = 1;
+    await send(service);
+    expect(calls()).toHaveLength(1);
+    expect(fakeHooks.stop).not.toHaveBeenCalled();
+    expect(internals.aborts.has(1)).toBe(false);
+  });
+
+  it("resume 轮续跑不沿用恢复参数（R2）：续跑轮 resume 为 undefined", async () => {
+    const { internals } = makeService();
+    const abort = new AbortController();
+    fakeHooks.stop
+      .mockResolvedValueOnce({ continuation: "继续" })
+      .mockResolvedValueOnce(null);
+    await internals.streamAndPersist(
+      1,
+      1,
+      abort,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { threadId: "chat-1-turn-t", turnKey: "t" },
+      "resume",
+    );
+    const turns = calls();
+    expect(turns.map((turn) => turn.turnKind)).toEqual(["resume", "stopHook"]);
+    expect(turns[0].resume).toEqual({
+      threadId: "chat-1-turn-t",
+      turnKey: "t",
+    });
+    expect(turns[1].resume).toBeUndefined();
+  });
+
+  it("续跑轮沿用请求级上下文（R57）：首轮 systemContext 进续跑轮", async () => {
+    const { service } = makeService();
+    fakeHooks.stop
+      .mockResolvedValueOnce({ continuation: "继续" })
+      .mockResolvedValueOnce(null);
+    await send(service, { systemContext: "图规则" });
+    expect(calls()).toHaveLength(2);
+    expect(calls()[1].requestSystem).toContain("图规则");
+  });
+
+  it("槽位被并发流接管则放弃评估（不覆盖、不误删）", async () => {
+    const { service, internals } = makeService();
+    const foreign = new AbortController();
+    orchestrator.beforeEvaluate = () => internals.aborts.set(1, foreign);
+    await send(service);
+    expect(calls()).toHaveLength(1);
+    expect(fakeHooks.stop).not.toHaveBeenCalled();
+    expect(internals.aborts.get(1)).toBe(foreign);
+  });
+
+  it("abortTurnByHook 先中止后通知（H.2）：continue:false 的中止不被观测面吞掉", async () => {
+    const { internals } = makeService();
+    await internals.resolveAgentOptions({ workspaceId: 3 }, 1, 9);
+    // 真实包装层闭包在 toolHooksFor 的入参里（端口替身本身不带包装）
+    const abortTurn = fakeHooks.toolHooksFor.mock.calls[0][0].abortTurn as (
+      r: string,
+    ) => void;
+    const order: string[] = [];
+    const controller = new AbortController();
+    internals.aborts.set(1, controller);
+    const realAbort = controller.abort.bind(controller);
+    controller.abort = () => {
+      order.push("abort");
+      realAbort();
+    };
+    fakeHooks.systemMessage.mockImplementation(() => order.push("message"));
+    abortTurn("本轮到此为止");
+    expect(order).toEqual(["abort", "message"]);
+    expect(controller.signal.aborted).toBe(true);
+    expect(fakeHooks.systemMessage).toHaveBeenCalledWith("本轮到此为止", 1);
+  });
 });
 
 describe("装配", () => {
-  it("resolveAgentOptions 注入 hooks 端口（唯一装配点）", async () => {
+  it("resolveAgentOptions 注入 hooks 端口（唯一装配点）；未绑定目录 cwd=null", async () => {
     vi.clearAllMocks();
     const { service } = makeService();
     const options = await (service as unknown as Internals).resolveAgentOptions(
@@ -329,6 +530,37 @@ describe("装配", () => {
         cwd: null,
         permissionMode: "default",
       }),
+    );
+  });
+
+  it("已绑定目录：cwd 为规范化后的绑定目录", async () => {
+    vi.clearAllMocks();
+    const { service, sessions } = makeService();
+    sessions.getWorkspace.mockResolvedValueOnce({
+      id: 3,
+      directoryPath: "/tmp/ws-x/",
+    });
+    await (service as unknown as Internals).resolveAgentOptions(
+      { workspaceId: 3 },
+      1,
+      9,
+    );
+    expect(fakeHooks.toolHooksFor).toHaveBeenCalledWith(
+      expect.objectContaining({ cwd: "/tmp/ws-x" }),
+    );
+  });
+
+  it("full 档会话：permissionMode=full", async () => {
+    vi.clearAllMocks();
+    const { service } = makeService();
+    await service.setAccessMode(1, "full", 1);
+    await (service as unknown as Internals).resolveAgentOptions(
+      { workspaceId: 3 },
+      1,
+      9,
+    );
+    expect(fakeHooks.toolHooksFor).toHaveBeenCalledWith(
+      expect.objectContaining({ permissionMode: "full" }),
     );
   });
 });

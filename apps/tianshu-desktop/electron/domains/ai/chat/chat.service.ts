@@ -81,8 +81,10 @@ import {
   type SessionModelCtx,
   type TitleCompletionCtx,
 } from "./chat-aux-completions";
-import { appendRequestContext } from "./request-context";
-import { appendSyntheticUserTurn } from "@tianshu/core/request-context";
+import {
+  appendRequestContext,
+  appendSyntheticUserTurn,
+} from "./request-context";
 import {
   hooks,
   STOP_HOOK_LIMIT_MESSAGE,
@@ -336,6 +338,36 @@ type SkillDisabledLookup = {
     Array<{ name: string; source: string; enabled: boolean }>
   >;
 };
+
+/** 请求级上下文拼接（HK 修复轮 H.1 去重）：过滤缺席段后以空行连接，全空 =
+ *  undefined（三处同形：sendRound 拼接 / runTurn 并入常驻 / probeSendCost 估算） */
+function joinContextParts(
+  ...parts: Array<string | undefined>
+): string | undefined {
+  return parts.filter(Boolean).join("\n\n") || undefined;
+}
+
+/** Stop 评估入参（编排器在 finish 之前回调，裁定 R59） */
+interface StopEvaluation {
+  /** 回合开始前最后一条 assistant 消息 id；无新输出不评估 */
+  before: number | null;
+  /** 续跑次数已达上限（R4）：评估照跑，续跑请求改为上限提示 */
+  limitReached: boolean;
+  stopHookActive: boolean;
+}
+
+/** 单轮编排入参（包装层逐轮给出） */
+interface TurnRequest {
+  kind: TurnKind;
+  /** Stop 续跑指令（合成 user 轮，不落库——裁定 R2）；非续跑轮 undefined */
+  trailingUserTurn?: string;
+  /** 中断恢复参数（恢复轮首轮专用；续跑轮不沿用——Important-1） */
+  resume?: { threadId: string; turnKey: string };
+  /** 请求级上下文（宿主语境 + UserPromptSubmit 的 additionalContext） */
+  requestSystem?: string;
+  /** Stop 评估入参；undefined = 本轮不评估（压缩轮） */
+  stop?: StopEvaluation;
+}
 
 export default class ChatService {
   private aborts = new Map<number, AbortController>();
@@ -744,8 +776,8 @@ export default class ChatService {
     abort: AbortController,
     trigger: "manual" | "auto",
   ): Promise<void> {
-    // HK：PreCompact——压缩摘要轮之前（仅记录；门面自吞错）
-    await hooks().preCompact({ sessionId, trigger });
+    // HK：PreCompact——压缩摘要轮之前（仅记录；门面自吞错；随「停止」收割）
+    await hooks().preCompact({ sessionId, trigger, signal: abort.signal });
     await this.sessions.updateSummary(sessionId, null, null);
     void sessionTranscripts().recordCompact(sessionId, "clear");
     await this.sendRound(
@@ -873,18 +905,40 @@ export default class ChatService {
     const abort = new AbortController();
     this.aborts.set(params.sessionId, abort);
     try {
-      // 自动压缩（spec §18 项 2）：在用户消息落库前——压缩完成后组装的
-      // 历史已是「摘要+新尾部」，预算大幅释放；复用本次注册的 abort，
-      // 压缩轮与原消息同生共死；失败静默放行（硬截兜底在包内
-      // runChatStream 的 truncateHistory 环节）
-      await this.autoCompactIfBudgeted(params, userId, sender, abort);
-      await this.sendRound(params, userId, sender, abort);
+      // 会话可发送性先于 hook 评估：不属本人 / 已归档的会话不评估 UserPromptSubmit
+      await this.assertSessionSendable(params.sessionId, userId);
+      // HK：UserPromptSubmit——自动压缩、模型切换与落库之前（拦截 = 零副作用）；
+      // 评估随「停止」收割；收割后不压缩，用户消息照常落库、回合立即收尾
+      //（与压缩轮内被停止同形）
+      const hookContext = await this.hookPromptContext(params, abort.signal);
+      if (!abort.signal.aborted) {
+        // 自动压缩（spec §18 项 2）：在用户消息落库前——压缩完成后组装的
+        // 历史已是「摘要+新尾部」，预算大幅释放；复用本次注册的 abort，
+        // 压缩轮与原消息同生共死；失败静默放行（硬截兜底在包内
+        // runChatStream 的 truncateHistory 环节）
+        await this.autoCompactIfBudgeted(params, userId, sender, abort);
+      }
+      await this.sendRound(params, userId, sender, abort, "send", hookContext);
     } catch (error) {
       // 早期失败（会话不存在/未选模型等）也要清理注册，避免映射表泄漏；
       // streamAndPersist 的 finally 已清理时此处为幂等空操作
       this.aborts.delete(params.sessionId);
       throw error;
     }
+  }
+
+  /** 会话可发送性首检（send / sendRound 共用）：不属本人 → SESSION_NOT_FOUND
+   *  （与他人所有同报错，不泄露存在性）；已归档 → ARCHIVED_SESSION（前端已
+   *  禁入口，此处防手改直发）。返回会话行供后续装配 */
+  private async assertSessionSendable(sessionId: number, userId: number) {
+    const session = await this.sessions.getSession(sessionId);
+    if (!session || session.userId !== userId) {
+      throw new Error("SESSION_NOT_FOUND");
+    }
+    if (session.archivedAt) {
+      throw new Error("ARCHIVED_SESSION");
+    }
+    return session;
   }
 
   /**
@@ -897,15 +951,9 @@ export default class ChatService {
     sender: WebContents | undefined,
     abort: AbortController,
     turnKind: TurnKind = "send",
+    hookContext?: string,
   ): Promise<void> {
-    const session = await this.sessions.getSession(params.sessionId);
-    if (!session || session.userId !== userId) {
-      throw new Error("SESSION_NOT_FOUND");
-    }
-    // 归档会话只读（前端已禁入口，此处防手改直发）
-    if (session.archivedAt) {
-      throw new Error("ARCHIVED_SESSION");
-    }
+    const session = await this.assertSessionSendable(params.sessionId, userId);
 
     // 请求级模型选择写入会话当前值（会话记住上次选择，spec §4.2）
     if (params.modelId) {
@@ -916,15 +964,10 @@ export default class ChatService {
       );
     }
 
-    // HK：UserPromptSubmit——用户消息落库之前（仅 send 轮；拦截 = 不落库、发
-    // HOOK_PROMPT_BLOCKED、渲染层回填草稿）；additionalContext 接在调用方
-    // systemContext 之后（仅本轮）
-    const requestSystem = [
-      params.systemContext,
-      await this.hookPromptContext(params, turnKind),
-    ]
-      .filter(Boolean)
-      .join("\n\n");
+    // HK：UserPromptSubmit 的 additionalContext 已在 send() 评估（拦截 =
+    // 不落库、发 HOOK_PROMPT_BLOCKED、渲染层回填草稿）；此处只做拼接——
+    // 接在调用方 systemContext 之后（仅本轮）
+    const requestSystem = joinContextParts(params.systemContext, hookContext);
 
     // 用户消息立即落库 + 首条消息自动起标题；图片附件（多模态输入）
     // 一并写入 blocks（ImageBlock 存相对数据根路径，回喂时读盘转
@@ -976,19 +1019,19 @@ export default class ChatService {
     );
   }
 
-  /** UserPromptSubmit：block → 发 HOOK_PROMPT_BLOCKED 错误 chunk 并以业务码拒绝
-   *  （前缀码，渲染层 mapIpcError 插值理由）；返回 additionalContext */
+  /** UserPromptSubmit（send() 在自动压缩与落库之前评估，R61）：block → 发
+   *  HOOK_PROMPT_BLOCKED 错误 chunk 并以业务码拒绝（前缀码，渲染层
+   *  mapIpcError 插值理由）；返回 additionalContext；评估随「停止」收割
+   *  （spec §5.7，signal 透传门面） */
   private async hookPromptContext(
     params: ChatSendParams,
-    turnKind: TurnKind,
+    signal?: AbortSignal,
   ): Promise<string | undefined> {
-    if (turnKind !== "send") {
-      return undefined;
-    }
     const verdict = await hooks().userPromptSubmit({
       sessionId: params.sessionId,
       prompt: params.content,
       permissionMode: this.hookPermissionMode(params.sessionId),
+      signal,
     });
     if (verdict.blockReason) {
       this.emit(params.sessionId, {
@@ -1123,9 +1166,10 @@ export default class ChatService {
       const historyCost = trimHistoryToolOutputs(
         appendRequestContext(
           ctx.history,
-          [params.systemContext, hooks().residentContext(params.sessionId)]
-            .filter(Boolean)
-            .join("\n\n") || undefined,
+          joinContextParts(
+            params.systemContext,
+            hooks().residentContext(params.sessionId),
+          ),
         ),
         { skipForCache: ctx.providerRow.type === "anthropic" },
       ).reduce(
@@ -1466,10 +1510,11 @@ export default class ChatService {
     };
   }
 
-  /** hook 要求终止本回合（continue:false）：说明告知用户后中止在途流 */
+  /** hook 要求终止本回合（continue:false）：先中止在途流再告知用户——广播
+   *  一抛会连吞中止（safeAbortTurn 的 catch），顺序不可倒（修复轮 H.2） */
   private abortTurnByHook(sessionId: number, reason: string): void {
-    hooks().systemMessage(reason, sessionId);
     this.aborts.get(sessionId)?.abort();
+    hooks().systemMessage(reason, sessionId);
   }
 
   /**
@@ -1722,10 +1767,11 @@ export default class ChatService {
   }
 
   /**
-   * 回合编排包装（HK 批，裁定 R11 / R12）：每轮交 runTurn；主理人回合正常完成
-   * 后评估 Stop——续跑 = 全新一轮（turnKind=stopHook），指令以合成 user 轮交付；
-   * 编排器每轮返回即清中止注册，评估与续跑窗口由此处重注册（Stop hook 可跑满
-   * 超时，「停止」须可中断评估）。压缩轮 / 中止轮不评估。
+   * 回合编排包装（HK 批，裁定 R11 / R12 / R59）：每轮交 runTurn；Stop 评估由
+   * 编排器在推 finish 之前回调（runTurn 注入 evaluateStop 依赖）——评估期间
+   * 界面仍是流式态、「停止」可中断评估、finish 一到会话即可发送。续跑 = 全新
+   * 一轮（turnKind=stopHook），指令以合成 user 轮交付；恢复参数不沿用（R2）、
+   * 请求级上下文沿用（R57）。压缩轮 / 中止轮 / 错误终态轮不评估。
    */
   private async streamAndPersist(
     sessionId: number,
@@ -1739,55 +1785,78 @@ export default class ChatService {
     turnKind: TurnKind = "send",
   ): Promise<void> {
     let kind = turnKind;
-    let request = requestSystem;
+    let resumeArg = resume;
     let trailing: string | undefined;
     for (let continuations = 0; ; continuations += 1) {
       const before =
         kind === "compact" ? null : await hooks().lastAssistantId(sessionId);
-      await this.runTurn(
+      const continuation = await this.runTurn(
         sessionId,
         userId,
         abort,
         sender,
         overrides,
-        request,
         maxSteps,
-        resume,
-        kind,
-        trailing,
+        {
+          kind,
+          trailingUserTurn: trailing,
+          resume: resumeArg,
+          requestSystem,
+          stop:
+            kind === "compact"
+              ? undefined
+              : {
+                  before,
+                  limitReached: continuations >= STOP_HOOK_MAX_CONTINUATIONS,
+                  stopHookActive: kind === "stopHook",
+                },
+        },
       );
-      if (kind === "compact" || abort.signal.aborted) {
+      if (continuation === undefined || abort.signal.aborted) {
         return;
       }
-      this.aborts.set(sessionId, abort);
-      // 本轮评估结论是否续跑：决定评估窗口注册的去留（续跑轮的流窗口
-      // 沿用本注册——runTurn 不再注册；用显式旗标而非 kind 判定，续跑轮
-      // 自身收敛时 kind 已是 stopHook，按 kind 判会把注册漏在表里）
-      let continuing = false;
-      try {
-        const stop = await hooks().stop({
-          sessionId,
-          before,
-          stopHookActive: kind === "stopHook",
-          permissionMode: this.hookPermissionMode(sessionId),
-          signal: abort.signal,
-        });
-        // 评估期间被「停止」：不续跑
-        if (!stop || abort.signal.aborted) {
-          return;
-        }
-        if (continuations >= STOP_HOOK_MAX_CONTINUATIONS) {
-          hooks().systemMessage(STOP_HOOK_LIMIT_MESSAGE, sessionId);
-          return;
-        }
-        kind = "stopHook";
-        request = undefined;
-        trailing = stop.continuation;
-        continuing = true;
-      } finally {
-        if (!continuing || abort.signal.aborted) {
-          this.releaseAbort(sessionId, abort);
-        }
+      // 续跑 = 全新一轮（R2）：恢复参数不沿用；请求级上下文沿用（R57）
+      kind = "stopHook";
+      resumeArg = undefined;
+      trailing = continuation;
+    }
+  }
+
+  /** Stop 评估（编排器在 finish 之前回调，裁定 R59）：窗口内重注册中止控制器——
+   *  「停止」可中断评估；槽位已被并发流接管则放弃评估；不续跑或已中止即释放
+   *  （只释放本流注册的那个） */
+  private async evaluateStop(
+    sessionId: number,
+    abort: AbortController,
+    input: StopEvaluation,
+    onContinue: (continuation: string) => void,
+  ): Promise<void> {
+    if (this.aborts.has(sessionId)) {
+      return;
+    }
+    this.aborts.set(sessionId, abort);
+    let continuing = false;
+    try {
+      const stop = await hooks().stop({
+        sessionId,
+        before: input.before,
+        stopHookActive: input.stopHookActive,
+        permissionMode: this.hookPermissionMode(sessionId),
+        signal: abort.signal,
+      });
+      // 评估期间被「停止」：不续跑
+      if (!stop || abort.signal.aborted) {
+        return;
+      }
+      if (input.limitReached) {
+        hooks().systemMessage(STOP_HOOK_LIMIT_MESSAGE, sessionId);
+        return;
+      }
+      onContinue(stop.continuation);
+      continuing = true;
+    } finally {
+      if (!continuing || abort.signal.aborted) {
+        this.releaseAbort(sessionId, abort);
       }
     }
   }
@@ -1822,7 +1891,8 @@ export default class ChatService {
    * turnKey 复用探测出的 pending 轮，收尾照常终态清理。AR-T5 第四刀：
    * 实现迁 chat-stream-orchestrator.streamAndPersist——服务核心能力经
    * StreamDeps 注入下行（成员见该接口定义：组装/工具集/fallback/快照/
-   * 事件面/记录钩子等）
+   * 事件面/记录钩子等）。返回 Stop 续跑指令（评估由编排器在 finish 之前
+   * 回调——R59；不评估 / 不续跑为 undefined）
    */
   private async runTurn(
     sessionId: number,
@@ -1830,30 +1900,30 @@ export default class ChatService {
     abort: AbortController,
     sender?: WebContents,
     overrides?: ChatModelParams,
-    requestSystem?: string,
     maxSteps: number = DEFAULT_MAX_STEPS,
-    resume?: { threadId: string; turnKey: string },
-    turnKind: TurnKind = "send",
-    trailingUserTurn?: string,
-  ): Promise<void> {
+    request: TurnRequest = { kind: "send" },
+  ): Promise<string | undefined> {
     // HK：会话常驻上下文（SessionStart 的 additionalContext）并入请求级上下文；
-    // 压缩轮不带；Stop 续跑轮沿用既有常驻（不再触发 SessionStart）
+    // 压缩轮不带；Stop 续跑轮沿用既有常驻（不再触发 SessionStart）；信号已
+    // 中止（如 UserPromptSubmit 评估中被停止）不评估——F.3 视同未触发
     const resident =
-      turnKind === "compact"
+      request.kind === "compact" || abort.signal.aborted
         ? undefined
-        : turnKind === "stopHook"
+        : request.kind === "stopHook"
           ? hooks().residentContext(sessionId)
           : await hooks().onTurnStart({
               sessionId,
-              turnKind,
+              turnKind: request.kind,
               permissionMode: this.hookPermissionMode(sessionId),
+              signal: abort.signal,
             });
-    const request =
-      [requestSystem, resident].filter(Boolean).join("\n\n") || undefined;
+    const effectiveSystem = joinContextParts(request.requestSystem, resident);
+    let continuation: string | undefined;
+    const stop = request.stop;
     return streamAndPersist(
       {
         assembleContext: (id, uid, ov) =>
-          this.assembleTurnContext(id, uid, ov, trailingUserTurn),
+          this.assembleTurnContext(id, uid, ov, request.trailingUserTurn),
         effectiveContextWindow: (modelRow, providerRow) =>
           this.effectiveContextWindow(modelRow, providerRow),
         collectToolDefinitions: (...args) =>
@@ -1876,6 +1946,13 @@ export default class ChatService {
         voidApprovals: (id) => this.approvals.voidAll(id),
         generateTitle: (id, uid, snd, titleCtx) =>
           this.generateTitleIfFirstExchange(id, uid, snd, titleCtx),
+        // HK（R59）：正常完成的回合在推 finish 之前回调 Stop 评估
+        evaluateStop: stop
+          ? () =>
+              this.evaluateStop(sessionId, abort, stop, (text) => {
+                continuation = text;
+              })
+          : undefined,
         // TR：会话记录回合钩子（门面自吞错；开关关 / 替身库缺委托时 no-op）
         transcript: sessionTranscripts().turnHooks(),
       },
@@ -1884,19 +1961,21 @@ export default class ChatService {
       abort,
       sender,
       overrides,
-      request,
+      effectiveSystem,
       maxSteps,
-      resume,
-      turnKind,
-    ).catch(async (error: unknown) => {
-      // TR：编排器收尾面之外的异常逃逸（预检段抛错）——未收尾回合补记
-      // interrupted 后原样上抛（门面自吞错，不改既有错误传播）
-      await sessionTranscripts().turnInterrupted(
-        sessionId,
-        error instanceof Error ? error.message : String(error),
-      );
-      throw error;
-    });
+      request.resume,
+      request.kind,
+    )
+      .then(() => continuation)
+      .catch(async (error: unknown) => {
+        // TR：编排器收尾面之外的异常逃逸（预检段抛错）——未收尾回合补记
+        // interrupted 后原样上抛（门面自吞错，不改既有错误传播）
+        await sessionTranscripts().turnInterrupted(
+          sessionId,
+          error instanceof Error ? error.message : String(error),
+        );
+        throw error;
+      });
   }
 
   /**

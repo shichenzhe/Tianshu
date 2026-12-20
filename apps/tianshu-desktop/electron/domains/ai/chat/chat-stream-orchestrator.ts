@@ -124,6 +124,10 @@ export interface StreamDeps {
   /** 会话记录回合钩子（TR 批）：起点 / 收尾留痕；缺席（测试替身 / 调用方
    *  未装配记录面）不记 */
   transcript?: TranscriptTurnHooks;
+  /** Stop 评估钩子（HK 批，裁定 R59）：正常完成且未被中止的回合在推 finish
+   *  之前回调——评估期间界面仍是流式态，「停止」可中断评估；缺席（测试替身 /
+   *  压缩轮 / 无 hook 场景）不调。钩子自兜不抛，编排器再兜一层 */
+  evaluateStop?: () => Promise<void>;
 }
 
 /** 落库返回行里的消息 id（替身返回非行对象时为 undefined） */
@@ -476,6 +480,14 @@ export async function streamAndPersist(
         await deleteChatThread(threadId);
       } catch (e) {
         Log.warn(`chat thread 终态清理失败 (session ${sessionId})`, e);
+      }
+      // HK：Stop 评估在 finish 之前（仅正常完成且未被中止的回合，裁定 R59）——
+      // spec §5.1「主理人回合正常完成」：错误轮 / 中止轮不评估；评估失败不影响
+      // 终态 chunk 与回合留痕
+      if (terminalChunk?.type === "finish" && !abort.signal.aborted) {
+        await deps.evaluateStop?.().catch((error: unknown) => {
+          Log.warn(`chat Stop 评估失败 (session ${sessionId})`, error);
+        });
       }
       if (terminalChunk) {
         deps.emit(sessionId, terminalChunk);

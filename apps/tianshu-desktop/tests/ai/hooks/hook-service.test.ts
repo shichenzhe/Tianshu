@@ -1201,3 +1201,143 @@ describe("修复轮顺手项", () => {
     );
   });
 });
+
+describe("回合级事件随「停止」收割与收割语义（修复轮 R60 / R62）", () => {
+  /** 执行中途把信号置为中止（模拟 hook 跑满时用户点「停止」收割） */
+  function abortingExecutor(controller: AbortController) {
+    return vi.fn(async () => {
+      controller.abort();
+      return {
+        outcome: "success" as const,
+        exitCode: 0,
+        stdout: "",
+        stderr: "",
+      };
+    });
+  }
+
+  it("预中止信号：emit 不读配置、不起执行器（onTurnStart / userPromptSubmit / preCompact）", async () => {
+    const files = [
+      hookFile("SessionStart", "s.sh"),
+      hookFile("UserPromptSubmit", "g.sh"),
+      hookFile("PreCompact", "c.sh"),
+    ];
+    const t = makeService({ files, messageCount: 1 });
+    for (const file of files)
+      await t.service.approve(file.hooks[0].fingerprint, 1);
+    // approve 定位定义会读配置（loadScopeFiles）——先清面再断言事件路径零读取
+    t.loader.mockClear();
+    const controller = new AbortController();
+    controller.abort();
+    const signal = controller.signal;
+    expect(
+      await t.service.onTurnStart({
+        sessionId: 1,
+        turnKind: "send",
+        permissionMode: "default",
+        signal,
+      }),
+    ).toBeUndefined();
+    expect(
+      await t.service.userPromptSubmit({
+        sessionId: 1,
+        prompt: "hi",
+        permissionMode: "default",
+        signal,
+      }),
+    ).toEqual({});
+    await t.service.preCompact({ sessionId: 1, trigger: "auto", signal });
+    expect(t.command).not.toHaveBeenCalled();
+    expect(t.loader).not.toHaveBeenCalled();
+  });
+
+  it("SessionStart 评估被收割 = 视同未触发：不记已 start、不写常驻上下文，下一回合重新评估", async () => {
+    const file = hookFile("SessionStart", "s.sh");
+    const t = makeService({ files: [file], messageCount: 1 });
+    await t.service.approve(file.hooks[0].fingerprint, 1);
+    const controller = new AbortController();
+    t.command.mockImplementation(abortingExecutor(controller) as never);
+    await t.service.onTurnStart({
+      sessionId: 1,
+      turnKind: "send",
+      permissionMode: "default",
+      signal: controller.signal,
+    });
+    expect(t.command).toHaveBeenCalledTimes(1);
+    expect(t.service.residentContext(1)).toBeUndefined();
+    // 未记已 start：同会话下一回合（新信号）重新评估 SessionStart
+    t.command.mockResolvedValue({
+      outcome: "success",
+      exitCode: 0,
+      stdout: "",
+      stderr: "",
+    });
+    await t.service.onTurnStart({
+      sessionId: 1,
+      turnKind: "send",
+      permissionMode: "default",
+    });
+    expect(t.command).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(t.command.mock.calls[1][0].payload)).toMatchObject({
+      hook_event_name: "SessionStart",
+    });
+  });
+
+  it("压缩补发的 SessionStart 被收割后 noteCompact 标记复原（下一回合仍按 compact 补发）", async () => {
+    const file = hookFile("SessionStart", "s.sh");
+    const t = makeService({ files: [file], messageCount: 1 });
+    await t.service.approve(file.hooks[0].fingerprint, 1);
+    const controller = new AbortController();
+    t.command.mockImplementation(abortingExecutor(controller) as never);
+    t.service.noteCompact(1);
+    await t.service.onTurnStart({
+      sessionId: 1,
+      turnKind: "send",
+      permissionMode: "default",
+      signal: controller.signal,
+    });
+    t.command.mockResolvedValue({
+      outcome: "success",
+      exitCode: 0,
+      stdout: "",
+      stderr: "",
+    });
+    await t.service.onTurnStart({
+      sessionId: 1,
+      turnKind: "send",
+      permissionMode: "default",
+    });
+    expect(JSON.parse(t.command.mock.calls[1][0].payload).source).toBe(
+      "compact",
+    );
+  });
+
+  it("SessionEnd 用会话原工作目录（R62）：会话行已删、回查落空时用记住的目录", async () => {
+    const files = [
+      hookFile("SessionStart", "s.sh"),
+      hookFile("SessionEnd", "e.sh"),
+    ];
+    const t = makeService({ files, messageCount: 1 });
+    for (const file of files)
+      await t.service.approve(file.hooks[0].fingerprint, 1);
+    t.cwdOfSession.mockResolvedValue("/ws/alpha");
+    await t.service.onTurnStart({
+      sessionId: 1,
+      turnKind: "send",
+      permissionMode: "default",
+    });
+    expect(JSON.parse(t.command.mock.calls[0][0].payload).cwd).toBe(
+      "/ws/alpha",
+    );
+    // 会话删除后 cwdOfSession 回查落空（会话行已删）：SessionEnd 仍用
+    // 记住的工作目录（否则工作空间级 SessionEnd hook 永远不触发）
+    t.cwdOfSession.mockResolvedValue(null);
+    t.command.mockClear();
+    await t.service.sessionDeleted([1]);
+    expect(JSON.parse(t.command.mock.calls[0][0].payload)).toMatchObject({
+      hook_event_name: "SessionEnd",
+      reason: "session_deleted",
+      cwd: "/ws/alpha",
+    });
+  });
+});

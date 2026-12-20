@@ -9,6 +9,8 @@ import { handleUser } from "../../commons/ipc-user";
 import { projectsDir } from "../../commons/paths";
 import { revokeSession } from "../ai/file-window/granted-paths";
 import { deleteChatThreadsBySession } from "../ai/orchestration/checkpoint-store";
+import { hooks } from "../ai/hooks/hook-service";
+import { sessionTranscripts } from "../ai/chat/session-transcript";
 import { emitProjectChanged } from "./project-change-bus";
 import { safeJoin } from "./asset.repo";
 import {
@@ -274,6 +276,14 @@ export default class ProjectRepository {
       where: { sessionId: { in: sessions.map((s) => s.id) } },
     });
     await prisma.session.deleteMany({ where: { projectId: id } });
+    // HK + TR：SessionEnd(session_deleted) 先结算，记录文件随后删（裁定 R13 /
+    // R62：项目删除面第三处联动）；逐会话各成一链，互不等待；两者均自吞错，
+    // 清理非写入不受开关约束
+    for (const sessionId of sessions.map((s) => s.id)) {
+      void hooks()
+        .sessionDeleted([sessionId])
+        .finally(() => void sessionTranscripts().remove([sessionId]));
+    }
     // 会话级路径授权随删回收（T28 spec §16 项 1）：级联删会话后尽力回收
     // （revoke 内部自吞错；桶键取会话行自带 userId）；同口径联动聊天
     // checkpoint thread 批清（A2 批 Task 3 裁定 1/6——项目会话删除面）

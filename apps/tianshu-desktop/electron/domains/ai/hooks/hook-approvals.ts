@@ -6,9 +6,12 @@
  * 行则 create（SQLite 下 NULL userId 互异，不能用唯一键 upsert）；进程内写尾
  * 串行，并发批准不乱序。
  */
+import { HOOK_APPROVAL_TYPE } from "../../app-settings/option-store";
 import type { HookEventName, HookScope, HookType } from "@tianshu/core/hooks";
 
-export const HOOK_APPROVAL_TYPE = "hookApproval";
+// 常量单源在 option-store（HK 修复轮 R49：option.repo 拒写保留类型同用一处；
+// 避免 option 域反向依赖 ai/hooks）——此处 re-export 保既有导入方
+export { HOOK_APPROVAL_TYPE };
 
 export interface HookApprovalValue {
   decision: "approved" | "rejected";

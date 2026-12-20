@@ -9,9 +9,6 @@
  * setHookService(new HookService({ auditSink }))。
  */
 import { app, BrowserWindow, shell } from "electron";
-import fs from "node:fs/promises";
-import path from "node:path";
-
 import Log from "../../../commons/Log";
 import { appDataHome } from "../../../commons/paths";
 import prisma from "../../../commons/prisma-client";
@@ -43,6 +40,7 @@ import {
   type ParsedHookFile,
 } from "@tianshu/core/hooks";
 import { extractAssistantText } from "../chat/assistant-text";
+import { ownedWorkspaceId } from "../chat/session-record";
 import {
   sessionTranscripts,
   workspaceDirectoryOf,
@@ -66,6 +64,7 @@ import {
   type HookApprovalDb,
   type HookApprovalValue,
 } from "./hook-approvals";
+import { createHookConfigFile } from "./hook-config-files";
 import { createHookExecutors, hookChildEnv } from "./hook-executors";
 
 /** Stop 续跑上限（每用户回合；裁定 R4：不重置） */
@@ -77,8 +76,6 @@ export const SESSION_END_BUDGET_MS = 5_000;
 const RECENT_RUNS_LIMIT = 200;
 /** transcript hook 行里 target 的截断长度 */
 const TRANSCRIPT_TARGET_SLICE = 500;
-/** 界面「打开配置」在文件缺席时写入的骨架 */
-const HOOK_CONFIG_SKELETON = '{\n  "hooks": {}\n}\n';
 /** hook 拦截而未给理由时的文案 */
 const HOOK_BLOCK_FALLBACK = "已被 hook 拦截";
 /** 「拦截」审计面只记这三个事件（hook 拦下了工具调用或用户消息，spec §5.9） */
@@ -179,7 +176,8 @@ export interface HookServiceDeps {
   recordHook?: (sessionId: number, event: HookTranscriptInput) => Promise<void>;
   auditSink?: (event: SecurityEvent) => void;
   broadcast?: (channel: string, payload: unknown) => void;
-  assertWorkspaceOwned?: (workspaceId: number, userId: number) => Promise<void>;
+  /** 工作空间归属校验（选中空间时读配置 / 审阅动作的前置，裁定 R51） */
+  assertWorkspaceOwned: (workspaceId: number, userId: number) => Promise<void>;
   workspaceDirectoryOf?: (workspaceId: number) => Promise<string | null>;
   /** 「打开配置」时文件缺席则建骨架（工作空间本地档同时写 .gitignore） */
   createConfigFile?: (filePath: string, scope: HookScope) => Promise<void>;
@@ -203,6 +201,7 @@ type RequiredDeps = Required<
     | "transcriptPathOf"
     | "recordHook"
     | "broadcast"
+    | "assertWorkspaceOwned"
     | "workspaceDirectoryOf"
     | "createConfigFile"
     | "openPath"
@@ -211,8 +210,7 @@ type RequiredDeps = Required<
     | "sessionEndBudgetMs"
   >
 >;
-type ResolvedDeps = RequiredDeps &
-  Pick<HookServiceDeps, "auditSink" | "assertWorkspaceOwned">;
+type ResolvedDeps = RequiredDeps & Pick<HookServiceDeps, "auditSink">;
 
 interface EmitInput {
   event: HookEventName;
@@ -257,8 +255,15 @@ function productionDeps(): ResolvedDeps {
     recordHook: (sessionId, event) =>
       sessionTranscripts().recordHookEvent(sessionId, event),
     broadcast,
+    // 归属校验缺省：工作空间不存在或不属于该用户一律按「未绑定」拒绝——
+    // 不泄漏工作空间是否存在，也不新增错误码（裁定 R51）
+    assertWorkspaceOwned: async (workspaceId, userId) => {
+      if ((await ownedWorkspaceId(prisma, workspaceId, userId)) === null) {
+        throw new Error("HOOK_WORKSPACE_UNBOUND");
+      }
+    },
     workspaceDirectoryOf,
-    createConfigFile: createConfigSkeleton,
+    createConfigFile: createHookConfigFile,
     openPath: (filePath) => shell.openPath(filePath),
     dataHome: appDataHome,
     now: Date.now,
@@ -283,48 +288,6 @@ function broadcast(channel: string, payload: unknown): void {
       win.webContents.send(channel, payload);
     }
   }
-}
-
-async function createConfigSkeleton(
-  filePath: string,
-  scope: HookScope,
-): Promise<void> {
-  await fs.mkdir(path.dirname(filePath), { recursive: true });
-  await fs
-    .writeFile(filePath, HOOK_CONFIG_SKELETON, { flag: "wx" })
-    .catch((error: unknown) => {
-      if (!isErrno(error, "EEXIST")) {
-        throw error;
-      }
-    });
-  if (scope === "workspaceLocal") {
-    await ensureGitignore(path.join(path.dirname(filePath), ".gitignore"));
-  }
-}
-
-/** 工作空间本地配置不入库（spec §5.2）：界面创建该文件时同时写 .gitignore */
-async function ensureGitignore(gitignorePath: string): Promise<void> {
-  const ENTRY = "settings.local.json";
-  const current = await fs
-    .readFile(gitignorePath, "utf8")
-    .catch((error: unknown) =>
-      isErrno(error, "ENOENT") ? "" : Promise.reject(error),
-    );
-  if (current.split(/\r?\n/).includes(ENTRY)) {
-    return;
-  }
-  const next =
-    current === "" || current.endsWith("\n") ? current : `${current}\n`;
-  await fs.writeFile(gitignorePath, `${next}${ENTRY}\n`);
-}
-
-function isErrno(error: unknown, code: string): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    error.code === code
-  );
 }
 
 /** Stop 续跑指令（回喂模型，合成 user 轮——裁定 R2 / R3） */
@@ -363,10 +326,14 @@ export class HookService {
   private readonly loggedFiles = new WeakSet<ParsedHookFile>();
   private readonly warned = new Set<string>();
   private approvals: Promise<Map<string, HookApprovalValue>> | null = null;
+  /** 最近一次审阅表读取失败（fail-closed 期间不登记待审阅，修复轮 F-2） */
+  private approvalsReadFailed = false;
   private enabled: boolean | null = null;
   private quitting = false;
 
-  constructor(deps: HookServiceDeps = {}) {
+  /** 空入参 = 全用生产缺省（productionDeps 展开兜齐必填项——含归属校验，
+   *  修复轮 C：接口层必填强制测试 / 装配方显式注入） */
+  constructor(deps: HookServiceDeps = {} as HookServiceDeps) {
     this.deps = { ...productionDeps(), ...deps } as ResolvedDeps;
     this.noop = deps.noop === true;
   }
@@ -385,8 +352,9 @@ export class HookService {
       const map = await getAppOptionMap(this.db(), [OPTION_NAMES.hooksEnabled]);
       this.enabled = parseBoolOption(map.get(OPTION_NAMES.hooksEnabled), true);
     } catch (error) {
+      // 读失败本次按开返回但不缓存（修复轮 F-1）：下次使用重读
       this.warnOnce("enabled", "读取 hooksEnabled 失败，按开处理", error);
-      this.enabled = true;
+      return true;
     }
     return this.enabled;
   }
@@ -591,25 +559,31 @@ export class HookService {
     }
     const controller = new AbortController();
     // 双保险：信号让执行器收割；race 兜住不认信号的执行器（退出不被 hook 拖住）
+    let budgetTimer: NodeJS.Timeout | undefined;
     const budget = new Promise<void>((resolve) => {
-      setTimeout(() => {
+      budgetTimer = setTimeout(() => {
         controller.abort();
         resolve();
       }, this.deps.sessionEndBudgetMs);
     });
-    await Promise.race([
-      Promise.all(
-        sessionIds.map((sessionId) =>
-          this.emit({
-            event: "SessionEnd",
-            sessionId,
-            signal: controller.signal,
-            fields: { reason: "app_quit" },
-          }),
+    try {
+      await Promise.race([
+        Promise.all(
+          sessionIds.map((sessionId) =>
+            this.emit({
+              event: "SessionEnd",
+              sessionId,
+              signal: controller.signal,
+              fields: { reason: "app_quit" },
+            }),
+          ),
         ),
-      ),
-      budget,
-    ]);
+        budget,
+      ]);
+    } finally {
+      // emits 先完成时收掉预算定时器（修复轮 F-3——不留悬挂 timer）
+      clearTimeout(budgetTimer);
+    }
   }
 
   /** before-quit 拦一道：有在册会话才拦（同步短路），SessionEnd 结算后放行 */
@@ -685,7 +659,7 @@ export class HookService {
             tool_name: toolName,
             tool_input: toolInput,
           },
-        });
+        }).catch(noop);
       },
       postToolUse: async (toolName, toolInput, toolResponse, failed, ctx) => {
         const decision = await this.emit({
@@ -748,18 +722,30 @@ export class HookService {
     return [...this.recent];
   }
 
-  /** 设置页「打开配置」：校验归属 → 缺文件建骨架 → 系统打开 */
+  /** 设置页「打开配置」：校验作用域与归属 → 缺文件建骨架 → 系统打开 */
   async openConfig(
     target: HookScope,
     workspaceId: number | null,
     userId: number,
   ): Promise<string> {
+    // 作用域先于任何依赖校验（修复轮 F-4）：IPC 传值不可信，非法值不得触达
+    // 目录解析 / 建文件 / 打开
+    if (!(HOOK_SCOPE_ORDER as readonly string[]).includes(target)) {
+      throw new Error("HOOK_OPEN_FAILED: 未知的配置作用域");
+    }
     const dir =
       target === "user"
         ? null
         : await this.resolveDirOrThrow(workspaceId, userId);
     const filePath = hookConfigPath(target, dir ?? this.deps.dataHome());
-    await this.deps.createConfigFile(filePath, target);
+    try {
+      await this.deps.createConfigFile(filePath, target);
+    } catch (error) {
+      throw new Error(
+        `HOOK_OPEN_FAILED: ${error instanceof Error ? error.message : String(error)}`,
+        { cause: error },
+      );
+    }
     const error = await this.deps.openPath(filePath);
     if (error) {
       throw new Error(`HOOK_OPEN_FAILED: ${error}`);
@@ -841,7 +827,8 @@ export class HookService {
       signal: input.signal,
       onResult: (result) => this.record(sessionId, result),
     });
-    this.surface(input, decision);
+    // 观测面（toast / 审计）失败只丢观测，不丢已形成的决议（修复轮 A）
+    this.observe(() => this.surface(input, decision));
     return decision;
   }
 
@@ -888,21 +875,32 @@ export class HookService {
       const state = approvals.get(def.fingerprint)?.decision;
       if (state === "approved") {
         active.push(def);
-      } else if (state === undefined) {
+      } else if (state === undefined && !this.approvalsReadFailed) {
         this.notePending(def);
       }
     }
     return active;
   }
 
-  /** 审阅表读一次缓存；决议后失效 */
+  /** 审阅表读一次缓存；决议后失效。读失败置 fail-closed 标志（该轮不登记
+   *  待审阅——修复轮 F-2：提示「有待审阅」是误导且指纹永久占用 pending） */
   private approvalMap(): Promise<Map<string, HookApprovalValue>> {
     if (!this.approvals) {
-      this.approvals = listHookApprovals(this.db()).catch((error: unknown) => {
-        this.approvals = null;
-        this.warnOnce("approvals", "读取审阅表失败（本轮按未批准处理）", error);
-        return new Map<string, HookApprovalValue>();
-      });
+      this.approvals = listHookApprovals(this.db())
+        .then((map) => {
+          this.approvalsReadFailed = false;
+          return map;
+        })
+        .catch((error: unknown) => {
+          this.approvals = null;
+          this.approvalsReadFailed = true;
+          this.warnOnce(
+            "approvals",
+            "读取审阅表失败（本轮按未批准处理）",
+            error,
+          );
+          return new Map<string, HookApprovalValue>();
+        });
     }
     return this.approvals;
   }
@@ -912,7 +910,9 @@ export class HookService {
       return;
     }
     this.pending.set(def.fingerprint, def);
-    this.deps.broadcast("hooks:pending", { count: this.pending.size });
+    this.observe(() =>
+      this.deps.broadcast("hooks:pending", { count: this.pending.size }),
+    );
   }
 
   private logParseIssues(file: ParsedHookFile): void {
@@ -920,11 +920,23 @@ export class HookService {
       return;
     }
     this.loggedFiles.add(file);
-    Log.warn(
-      `[hooks] 配置解析错误（该文件整体不生效）${file.path}: ${file.errors
-        .map((issue) => `${issue.path || "<根>"} ${issue.code}`)
-        .join("; ")}`,
+    this.observe(() =>
+      Log.warn(
+        `[hooks] 配置解析错误（该文件整体不生效）${file.path}: ${file.errors
+          .map((issue) => `${issue.path || "<根>"} ${issue.code}`)
+          .join("; ")}`,
+      ),
     );
+  }
+
+  /** 观测面（toast / 审计 / 解析告警 / 待审阅广播）失败只丢观测，不丢已
+   *  形成的决议——fail-open 的对象是引擎故障，不是已形成的拦截（修复轮 A） */
+  private observe(run: () => void): void {
+    try {
+      run();
+    } catch {
+      // 防御路径：观测面异常不外溢——hook 的 deny / block 不因 toast 或审计失败而作废
+    }
   }
 
   /** 一次运行入近期运行与 transcript（spec §5.9） */
@@ -1006,6 +1018,8 @@ export class HookService {
     userId: number,
     workspaceId: number | null,
   ): Promise<void> {
+    // 归属校验先行且恒执行（修复轮 C）：命中进程内已知定义也不例外
+    await this.assertOwned(workspaceId, userId);
     // 重启后设置页直接批准：进程内没见过该定义——按工作空间回读配置定位
     const def =
       this.known.get(fingerprint) ??
@@ -1030,15 +1044,18 @@ export class HookService {
     await setHookApproval(this.db(), fingerprint, value);
     this.approvals = null;
     this.pending.delete(fingerprint);
-    this.deps.auditSink?.({
-      eventType: decision === "approved" ? "hooks.approved" : "hooks.rejected",
-      decision,
-      // http hook 连请求头一并入账（头模板原文——环境变量此刻尚未解析，裁定 R29 / R31）
-      detail: {
-        summary: `${def.event} ${def.target}`,
-        ...(def.headers ? { headers: def.headers } : {}),
-      },
-    });
+    this.observe(() =>
+      this.deps.auditSink?.({
+        eventType:
+          decision === "approved" ? "hooks.approved" : "hooks.rejected",
+        decision,
+        // http hook 连请求头一并入账（头模板原文——环境变量此刻尚未解析，裁定 R29 / R31）
+        detail: {
+          summary: `${def.event} ${def.target}`,
+          ...(def.headers ? { headers: def.headers } : {}),
+        },
+      }),
+    );
   }
 
   /** 设置页口径的配置快照：未选工作空间只看用户级（以数据根分组目录为 cwd） */
@@ -1074,12 +1091,22 @@ export class HookService {
     return dir;
   }
 
-  /** 归属校验（注入 assertWorkspaceOwned，缺省不校验——测试）→ 库内绑定目录 */
+  /** 归属校验：选中工作空间时，任何读配置 / 审阅动作之前都先校验（裁定 R51） */
+  private async assertOwned(
+    workspaceId: number | null,
+    userId: number,
+  ): Promise<void> {
+    if (workspaceId !== null) {
+      await this.deps.assertWorkspaceOwned(workspaceId, userId);
+    }
+  }
+
+  /** 归属校验 → 库内绑定目录 */
   private async resolveWorkspaceDir(
     workspaceId: number,
     userId: number,
   ): Promise<string | null> {
-    await this.deps.assertWorkspaceOwned?.(workspaceId, userId);
+    await this.assertOwned(workspaceId, userId);
     return this.deps.workspaceDirectoryOf(workspaceId);
   }
 
@@ -1102,7 +1129,12 @@ export class HookService {
       return;
     }
     this.warned.add(key);
-    Log.warn(`[hooks] ${message}`, error);
+    try {
+      Log.warn(`[hooks] ${message}`, error);
+    } catch {
+      // 防御路径：宿主 logger 抛错不得外溢（guard 的兜底分支不能再抛——
+      // 端口永不 reject，修复轮 B）
+    }
   }
 }
 
@@ -1224,7 +1256,14 @@ export function setHookService(service: HookService): void {
   installed = service;
 }
 
-const NOOP = new HookService({ noop: true });
+const NOOP = new HookService({
+  // no-op 实例一切评估短路；归属校验恒拒（未装配期的防御——设置页通道
+  // 在装配后才注册，正常不可达）
+  assertWorkspaceOwned: async () => {
+    throw new Error("HOOK_WORKSPACE_UNBOUND");
+  },
+  noop: true,
+});
 
 /** 取门面：未装配返回 no-op 实例（裁定 R15） */
 export function hooks(): HookService {

@@ -123,6 +123,11 @@ import {
   invalidateTranscriptEnabled,
   sessionTranscripts,
 } from "../../electron/domains/ai/chat/session-transcript";
+import {
+  HookService,
+  hooks,
+  setHookService,
+} from "../../electron/domains/ai/hooks/hook-service";
 
 /** 全局 setup（tests/setup.ts）设的隔离数据根：自定义根用例临时借用真实默认根路径语义，结束须还原 */
 const globalSetupRoot = process.env.TIANSHU_DATA_ROOT!;
@@ -1009,6 +1014,44 @@ describe("会话记录开关：settings:set 写入 → 门面读值缓存失效"
     } finally {
       restore();
       invalidateTranscriptEnabled();
+    }
+  });
+});
+
+// HK 修复轮（F-6）：Hook 总开关的唯一生效链路——settings:set 写入
+// hooksEnabled 后门面读值缓存失效，下一次读取拿到新值（transcriptsEnabled
+// 先例同款；动态 import 失败只留日志不阻断写入）
+describe("Hook 总开关：settings:set 写入 → 门面读值缓存失效", () => {
+  it("门面已缓存开 → handler 写 false → 下一次读取为关；写回 true → 再读到开", async () => {
+    new SettingsService();
+    setHookService(new HookService());
+    try {
+      optionRows.delete(OPTION_NAMES.hooksEnabled);
+      // 缺省开：首次读取把开关值落入缓存
+      await expect(hooks().isEnabled()).resolves.toBe(true);
+      // 经 IPC handler 写关（唯一生效链路）→ 缓存失效 → 下一次读取为关。
+      // 失效钩子经动态 import 异步生效（fire-and-forget，webhook 先例同款），
+      // 轮询等待至多 1s
+      await handlerOf("settings:set")(
+        undefined,
+        OPTION_NAMES.hooksEnabled,
+        "false",
+      );
+      expect(optionRows.get(OPTION_NAMES.hooksEnabled)).toBe("false");
+      await vi.waitFor(async () => {
+        expect(await hooks().isEnabled()).toBe(false);
+      });
+      // 反向：写回 true → 再读到开
+      await handlerOf("settings:set")(
+        undefined,
+        OPTION_NAMES.hooksEnabled,
+        "true",
+      );
+      await vi.waitFor(async () => {
+        expect(await hooks().isEnabled()).toBe(true);
+      });
+    } finally {
+      optionRows.delete(OPTION_NAMES.hooksEnabled);
     }
   });
 });

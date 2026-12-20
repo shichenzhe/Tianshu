@@ -111,9 +111,12 @@ export default class SettingsService {
         }
         // HK：Hook 总开关写入后丢弃读值缓存（下次使用重读生效）
         if (name === OPTION_NAMES.hooksEnabled) {
-          void import("../ai/hooks/hook-service").then((m) =>
-            m.hooks().invalidateEnabled(),
-          );
+          void import("../ai/hooks/hook-service")
+            .then((m) => m.hooks().invalidateEnabled())
+            .catch(() => {
+              // 失败只留日志：设置写入本身已成功（HK 修复轮 F-6）
+              Log.warn("[hooks] hooksEnabled 失效钩子加载失败");
+            });
         }
       },
     );

@@ -8,6 +8,15 @@
 /** 设置项统一落在 option 表的 type 值 */
 export const APP_OPTION_TYPE = "app";
 
+/** hook 审阅记录的 option 行类型（HK 批）：写入只经 hooks:approve / hooks:reject */
+export const HOOK_APPROVAL_TYPE = "hookApproval";
+
+/** 保留的选项类型：通用 option:create / update / delete 一律拒写——
+ *  审阅入口保持唯一（写入口自带审计与工作空间归属校验，裁定 R49） */
+export const RESERVED_OPTION_TYPES: ReadonlySet<string> = new Set([
+  HOOK_APPROVAL_TYPE,
+]);
+
 /** 设置项名（option.name）登记处：新增设置项在此补充 */
 export const OPTION_NAMES = {
   keepAwake: "keepAwake",

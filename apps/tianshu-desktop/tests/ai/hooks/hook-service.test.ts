@@ -7,7 +7,12 @@
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("electron", () => ({
-  app: { on: vi.fn(), isPackaged: false, getVersion: () => "0.0.0-test" },
+  app: {
+    on: vi.fn(),
+    quit: vi.fn(),
+    isPackaged: false,
+    getVersion: () => "0.0.0-test",
+  },
   shell: { openPath: vi.fn(async () => "") },
   BrowserWindow: { getAllWindows: () => [] },
 }));
@@ -20,6 +25,10 @@ vi.mock("../../../electron/domains/ai/chat/session-transcript", () => ({
   workspaceDirectoryOf: vi.fn(),
 }));
 
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { app } from "electron";
+import Log from "../../../electron/commons/Log";
 import {
   parseHookConfigFile,
   type HookScope,
@@ -64,6 +73,7 @@ interface Options {
   messageCount?: number;
   lastAssistant?: { id: number; text: string };
   transcriptPath?: string;
+  cwdOfSession?: (sessionId: number) => Promise<string | null>;
 }
 
 function makeService(options: Options = {}) {
@@ -127,21 +137,27 @@ function makeService(options: Options = {}) {
   const broadcast = vi.fn();
   const audit = vi.fn();
   const recordHook = vi.fn(async () => undefined);
+  const owned = vi.fn(async () => undefined);
+  const createConfigFile = vi.fn(async () => undefined);
+  const openPath = vi.fn(async () => "");
+  const cwdOfSession = vi.fn(options.cwdOfSession ?? (async () => CWD)) as (
+    sessionId: number,
+  ) => Promise<string | null>;
   const service = new HookService({
     db,
     loader,
     executors: { command, http },
-    cwdOfSession: async () => CWD,
+    cwdOfSession,
     messageCount: async () => options.messageCount ?? 1,
     lastAssistantMessage: async () => options.lastAssistant ?? null,
     transcriptPathOf: async () => options.transcriptPath ?? null,
     recordHook,
     auditSink: audit,
     broadcast,
-    assertWorkspaceOwned: vi.fn(async () => undefined),
+    assertWorkspaceOwned: owned,
     workspaceDirectoryOf: async () => CWD,
-    createConfigFile: vi.fn(async () => undefined),
-    openPath: vi.fn(async () => ""),
+    createConfigFile,
+    openPath,
     dataHome: () => CWD,
     now: () => 1_700_000_000_000,
     sessionEndBudgetMs: 40,
@@ -156,6 +172,10 @@ function makeService(options: Options = {}) {
     audit,
     recordHook,
     rows,
+    owned,
+    createConfigFile,
+    openPath,
+    cwdOfSession,
   };
 }
 
@@ -768,6 +788,8 @@ describe("成员事件 / 压缩 / 删除 / 退出", () => {
     const startedAt = Date.now();
     await t.service.endAllOnQuit();
     expect(Date.now() - startedAt).toBeLessThan(2_000);
+    // 预算胜出 = 中止信号已下发：悬挂的执行器收到的 signal 已 aborted
+    expect(t.command.mock.calls[1][0].signal.aborted).toBe(true);
     await t.service.endAllOnQuit();
     expect(t.command).toHaveBeenCalledTimes(2);
   });
@@ -811,6 +833,294 @@ describe("近期运行 / 系统消息 / 配置打开", () => {
     );
     await expect(t.service.openConfig("workspace", null, 7)).rejects.toThrow(
       "HOOK_WORKSPACE_REQUIRED",
+    );
+  });
+});
+
+describe("观测面失败不丢决议（修复轮 A）", () => {
+  it("审计 sink 抛错不丢决议：PermissionRequest block 仍返回拒绝裁定", async () => {
+    const files = [hookFile("PermissionRequest", "perm.sh")];
+    const t = makeService({ files });
+    await t.service.approve(files[0].hooks[0].fingerprint, 1);
+    t.audit.mockImplementation(() => {
+      throw new Error("audit down");
+    });
+    const hooks = t.service.toolHooksFor({
+      sessionId: 2,
+      cwd: CWD,
+      permissionMode: "default",
+      abortTurn: vi.fn(),
+    });
+    t.command.mockResolvedValueOnce({
+      outcome: "success",
+      exitCode: 0,
+      stdout: JSON.stringify({ decision: "block", reason: "策略拒绝" }),
+      stderr: "",
+    });
+    await expect(
+      hooks.permissionRequest("bash", { command: "ls" }, {}),
+    ).resolves.toEqual({ approved: false, reason: "策略拒绝" });
+  });
+
+  it("广播 / 审计抛错不丢决议：UserPromptSubmit 阻断仍返回 blockReason", async () => {
+    const t = makeService({ files: [hookFile("UserPromptSubmit", "gate.sh")] });
+    await t.service.approve(
+      hookFile("UserPromptSubmit", "gate.sh").hooks[0].fingerprint,
+      1,
+    );
+    t.broadcast.mockImplementation(() => {
+      throw new Error("broadcast down");
+    });
+    t.audit.mockImplementation(() => {
+      throw new Error("audit down");
+    });
+    t.command.mockResolvedValueOnce({
+      outcome: "blocked",
+      exitCode: 2,
+      stdout: "",
+      stderr: "禁止此请求",
+    });
+    await expect(
+      t.service.userPromptSubmit({
+        sessionId: 5,
+        prompt: "p",
+        permissionMode: "default",
+      }),
+    ).resolves.toEqual({ blockReason: "禁止此请求" });
+  });
+
+  it("待审阅广播抛错：未批准 hook 仍不执行、端口不 reject", async () => {
+    const t = makeService({ files: [hookFile("PreToolUse", "pre.sh")] });
+    t.broadcast.mockImplementation(() => {
+      throw new Error("broadcast down");
+    });
+    const hooks = t.service.toolHooksFor({
+      sessionId: 2,
+      cwd: CWD,
+      permissionMode: "default",
+      abortTurn: vi.fn(),
+    });
+    await expect(hooks.preToolUse("write", {}, {})).resolves.toMatchObject({
+      decision: "none",
+    });
+    expect(t.command).not.toHaveBeenCalled();
+  });
+});
+
+describe("guard 兜底分支自保护（修复轮 B：端口永不 reject 的结构保证）", () => {
+  it("logger 抛错时端口仍不 reject：loader 失败回退空决议", async () => {
+    const t = makeService({ files: [hookFile("PreToolUse", "pre.sh")] });
+    t.loader.mockRejectedValue(new Error("disk"));
+    vi.mocked(Log.warn).mockImplementationOnce(() => {
+      throw new Error("log down");
+    });
+    const hooks = t.service.toolHooksFor({
+      sessionId: 2,
+      cwd: CWD,
+      permissionMode: "default",
+      abortTurn: vi.fn(),
+    });
+    await expect(hooks.preToolUse("write", {}, {})).resolves.toMatchObject({
+      decision: "none",
+    });
+  });
+
+  it("approvalPending 不外泄 unhandledRejection", async () => {
+    const t = makeService({ files: [hookFile("PreToolUse", "pre.sh")] });
+    t.loader.mockRejectedValue(new Error("disk"));
+    vi.mocked(Log.warn).mockImplementationOnce(() => {
+      throw new Error("log down");
+    });
+    const hooks = t.service.toolHooksFor({
+      sessionId: 2,
+      cwd: CWD,
+      permissionMode: "default",
+      abortTurn: vi.fn(),
+    });
+    let unhandled = false;
+    const onUnhandled = () => {
+      unhandled = true;
+    };
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      hooks.approvalPending("write", {}, {});
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(unhandled).toBe(false);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
+});
+
+describe("归属校验（修复轮 C / D）", () => {
+  it("归属失败：list / openConfig / approve 一律拒绝且不建文件（含 known 命中路径）", async () => {
+    const file = hookFile("Stop", "x.sh");
+    const t = makeService({ files: [file] });
+    // 归属正常时先 list 一次：定义进 known（证明已知定义的批准路径也校验）
+    await t.service.list(7, 1);
+    t.owned.mockRejectedValue(new Error("HOOK_WORKSPACE_UNBOUND"));
+    await expect(t.service.list(7, 1)).rejects.toThrow(
+      "HOOK_WORKSPACE_UNBOUND",
+    );
+    await expect(t.service.openConfig("workspaceLocal", 7, 1)).rejects.toThrow(
+      "HOOK_WORKSPACE_UNBOUND",
+    );
+    await expect(
+      t.service.approve(file.hooks[0].fingerprint, 1, 7),
+    ).rejects.toThrow("HOOK_WORKSPACE_UNBOUND");
+    expect(t.createConfigFile).not.toHaveBeenCalled();
+    expect(t.openPath).not.toHaveBeenCalled();
+  });
+
+  it("list / openConfig 选中工作空间时校验归属（空间 id、用户 id）；未选不校验", async () => {
+    const t = makeService({ files: [hookFile("Stop", "x.sh")] });
+    await t.service.list(7, 3);
+    await t.service.openConfig("workspace", 7, 3);
+    expect(t.owned).toHaveBeenCalledWith(7, 3);
+    t.owned.mockClear();
+    await t.service.list(null, 3);
+    await t.service.openConfig("user", null, 3);
+    expect(t.owned).not.toHaveBeenCalled();
+  });
+
+  it("审阅表读失败 fail-closed：零执行、不登记待审阅", async () => {
+    const file = hookFile("PreToolUse", "p.sh");
+    const t = makeService({ files: [file] });
+    await t.service.approve(file.hooks[0].fingerprint, 1);
+    await t.service.isEnabled();
+    t.db.findMany.mockImplementationOnce(
+      async ({ where }: { where: { type: string } }) => {
+        if (where.type !== "app") {
+          throw new Error("db down");
+        }
+        return [];
+      },
+    );
+    const hooks = t.service.toolHooksFor({
+      sessionId: 2,
+      cwd: CWD,
+      permissionMode: "default",
+      abortTurn: vi.fn(),
+    });
+    expect((await hooks.preToolUse("write", {}, {})).decision).toBe("none");
+    expect(t.command).not.toHaveBeenCalled();
+    expect(t.broadcast).not.toHaveBeenCalled();
+  });
+
+  it("生产装配提供归属校验缺省（源码守护，同 hooks-wiring 先例）", async () => {
+    const source = await readFile(
+      path.resolve(
+        import.meta.dirname,
+        "../../../electron/domains/ai/hooks/hook-service.ts",
+      ),
+      "utf8",
+    );
+    expect(source).toContain("assertWorkspaceOwned: async");
+    expect(source).toContain("ownedWorkspaceId(");
+    expect(source).not.toContain("assertWorkspaceOwned?.(");
+  });
+});
+
+describe("installQuitGuard 三态（修复轮 D-4）", () => {
+  const lastQuitGuard = (): ((event: { preventDefault(): void }) => void) => {
+    const calls = vi
+      .mocked(app.on)
+      .mock.calls.filter(([name]) => name === "before-quit");
+    const handler = calls[calls.length - 1]?.[1] as (event: {
+      preventDefault(): void;
+    }) => void;
+    if (!handler) {
+      throw new Error("before-quit 未注册");
+    }
+    return handler;
+  };
+
+  it("无在册会话不拦；有在册会话拦一道、结算后放行；退出中再触发直接放行", async () => {
+    // 态一：无在册会话——不 preventDefault、不调 app.quit
+    const idle = makeService();
+    idle.service.installQuitGuard();
+    const idleEvent = { preventDefault: vi.fn() };
+    lastQuitGuard()(idleEvent);
+    expect(idleEvent.preventDefault).not.toHaveBeenCalled();
+    expect(vi.mocked(app.quit)).not.toHaveBeenCalled();
+
+    // 态二：有在册会话——拦一道，endAllOnQuit 结算后 app.quit 恰一次
+    const t = makeService();
+    await t.service.onTurnStart({
+      sessionId: 1,
+      turnKind: "send",
+      permissionMode: "default",
+    });
+    t.service.installQuitGuard();
+    const event = { preventDefault: vi.fn() };
+    lastQuitGuard()(event);
+    expect(event.preventDefault).toHaveBeenCalledTimes(1);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(vi.mocked(app.quit)).toHaveBeenCalledTimes(1);
+
+    // 态三：退出进行中再触发——直接放行（不再拦、不再 quit）
+    lastQuitGuard()(event);
+    expect(event.preventDefault).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(app.quit)).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("修复轮顺手项", () => {
+  it("读开关失败不缓存：本次按开、下次重读（F-1）", async () => {
+    const t = makeService({ enabled: "false" });
+    t.db.findMany.mockRejectedValueOnce(new Error("db down"));
+    await expect(t.service.isEnabled()).resolves.toBe(true);
+    await expect(t.service.isEnabled()).resolves.toBe(false);
+  });
+
+  it("端口 cwd 优先：工具事件不查会话目录；会话级事件用会话目录（F-7）", async () => {
+    const files = [
+      hookFile("PreToolUse", "pre.sh"),
+      hookFile("SubagentStart", "s.sh"),
+    ];
+    const t = makeService({
+      files,
+      cwdOfSession: async () => "/session-dir",
+    });
+    for (const file of files)
+      await t.service.approve(file.hooks[0].fingerprint, 1);
+    const hooks = t.service.toolHooksFor({
+      sessionId: 2,
+      cwd: "/port-dir",
+      permissionMode: "default",
+      abortTurn: vi.fn(),
+    });
+    await hooks.preToolUse("write", {}, {});
+    expect(JSON.parse(t.command.mock.calls[0][0].payload).cwd).toBe(
+      "/port-dir",
+    );
+    expect(t.cwdOfSession).not.toHaveBeenCalled();
+    await t.service.subagentStart({
+      sessionId: 2,
+      memberId: "m",
+      memberName: "员",
+      task: "t",
+    });
+    expect(JSON.parse(t.command.mock.calls[1][0].payload).cwd).toBe(
+      "/session-dir",
+    );
+    expect(t.cwdOfSession).toHaveBeenCalledWith(2);
+  });
+
+  it("openConfig 非法作用域：触达任何依赖之前直接拒绝（F-4）", async () => {
+    const t = makeService();
+    await expect(t.service.openConfig("bogus" as never, 7, 1)).rejects.toThrow(
+      "HOOK_OPEN_FAILED: 未知的配置作用域",
+    );
+    expect(t.createConfigFile).not.toHaveBeenCalled();
+    expect(t.openPath).not.toHaveBeenCalled();
+  });
+
+  it("openConfig 建文件失败：包成 HOOK_OPEN_FAILED 前缀（F-4）", async () => {
+    const t = makeService();
+    t.createConfigFile.mockRejectedValueOnce(new Error("disk full"));
+    await expect(t.service.openConfig("workspaceLocal", 3, 1)).rejects.toThrow(
+      "HOOK_OPEN_FAILED: disk full",
     );
   });
 });

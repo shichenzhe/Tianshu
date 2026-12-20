@@ -2983,8 +2983,10 @@ describe("版本记录（DR 批1 Task 6）", () => {
         stepsJson: "[]",
       }),
     ).resolves.toBe(row);
+    // warn 带步骤标签（DR 批1 终审修复：此前「写入或裁剪」合成一句，只靠
+    // 异常文本区分是哪一步）——这一条是写版本行失败
     expect(logMock.warn).toHaveBeenCalledWith(
-      expect.stringContaining("版本历史"),
+      expect.stringContaining("第 1 版版本行写入失败"),
     );
     expect(prismaStub.testCase.create).toHaveBeenCalledTimes(1);
 
@@ -2999,6 +3001,10 @@ describe("版本记录（DR 批1 Task 6）", () => {
       updated,
     );
     expect(logMock.warn).toHaveBeenCalledTimes(2);
+    // 第二条是裁剪失败
+    expect(logMock.warn).toHaveBeenLastCalledWith(
+      expect.stringContaining("第 101 版旧版本裁剪失败"),
+    );
   });
 
   it("upsertCentralCache：建行落第 1 版（来源 team，快照取自六字段载荷）；刷新内容没变不产生版本，变了才加一并落一版", async () => {

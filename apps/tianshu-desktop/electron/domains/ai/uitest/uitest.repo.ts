@@ -423,20 +423,24 @@ export default class UitestRepo {
   /** 落一版（DR61 的写入点都走这里；调用方已判定内容变了）：先写版本行
    *  （DR64 完整快照），再按 CASE_VERSION_KEEP 裁掉最旧的（DR65）。任一步
    *  失败只记 warn、不让保存失败——用例行此时已落库，向上抛只会造成「保存
-   *  失败」假象（deleteCase 清基线失败同口径） */
+   *  失败」假象（deleteCase 清基线失败同口径）；warn 文案带步骤标签，写
+   *  版本行失败与裁剪失败分得清（DR 批1 终审修复） */
   private static async recordVersion(
     row: CaseVersionRow,
     source: CaseVersionSource,
   ): Promise<void> {
     const { id: caseId, version } = row;
+    // 两步共用一个 catch（行为不变：写行失败就不裁剪），靠标签区分是哪一步
+    let step = "版本行写入";
     try {
       await prisma.testCaseVersion.create({
         data: UitestRepo.versionSnapshot(row, source),
       });
+      step = "旧版本裁剪";
       await UitestRepo.pruneVersions(caseId, version);
     } catch (cause) {
       Log.warn(
-        `uitest 用例 ${caseId} 第 ${version} 版的版本历史写入或裁剪失败（用例已保存，不影响保存结果）: ` +
+        `uitest 用例 ${caseId} 第 ${version} 版${step}失败（用例已保存，不影响保存结果）: ` +
           `${cause instanceof Error ? cause.message : String(cause)}`,
       );
     }

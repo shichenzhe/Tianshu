@@ -4,6 +4,8 @@
  * 修复轮加固（R62 / Important-4）：断言先剥注释再匹配（注释里的字样不算
  * 接线）；删除面改正向钉死链式形态（`.finally(() => void …remove(` 计数，
  * 取代可被无 void 写法绕过的负向断言）；「唯一注入点」扫 electron/ 全仓。
+ * 终审修复波（R71）：用户主动重启的两处入口经共用助手先结算 SessionEnd——
+ * 不再直接 `app.exit`（不经 before-quit）。
  */
 import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
@@ -76,5 +78,25 @@ describe("HK 接线守护", () => {
         /\.finally\(\(\) => void sessionTranscripts\(\)\.remove\(/g,
       ),
     ).toHaveLength(1);
+  });
+
+  it("用户主动重启先结算 SessionEnd（R71）：两处重启入口经共用助手，不再直接 app.exit", () => {
+    // app.exit 不经 before-quit：直接调用 = 重启不触发 SessionEnd
+    for (const file of [
+      "electron/domains/app-settings/settings.service.ts",
+      "electron/domains/backup/ipc.ts",
+    ]) {
+      const text = stripComments(source(file));
+      expect(text, `${file} 直接 app.exit`).not.toMatch(/\bapp\.exit\(/);
+      expect(text, `${file} 未经共用助手`).toContain(
+        "relaunchAppAfterSessionEnd()",
+      );
+    }
+    // 共用助手：先 endAllOnQuit，后 relaunch / exit（顺序即语义）
+    const helper = stripComments(source("electron/commons/app-relaunch.ts"));
+    const settleAt = helper.indexOf("endAllOnQuit()");
+    expect(settleAt).toBeGreaterThan(-1);
+    expect(settleAt).toBeLessThan(helper.indexOf("app.relaunch()"));
+    expect(settleAt).toBeLessThan(helper.indexOf("app.exit(0)"));
   });
 });

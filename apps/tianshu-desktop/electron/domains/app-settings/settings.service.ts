@@ -26,6 +26,7 @@ import path from "node:path";
 import prisma from "../../commons/prisma-client";
 import { tianshuRoot, defaultTianshuRoot } from "../../commons/paths";
 import { writeConfiguredDataRoot } from "../../commons/data-root-config";
+import { relaunchAppAfterSessionEnd } from "../../commons/app-relaunch";
 import Log from "../../commons/Log";
 import {
   OPTION_NAMES,
@@ -170,10 +171,10 @@ export default class SettingsService {
       "settings:setDataRoot",
       (_, value: string | null): DataRootInfo => this.setDataRoot(value),
     );
-    ipcMain.handle("settings:relaunchApp", (): void => {
-      app.relaunch();
-      app.exit(0);
-    });
+    // 重启应用 / 改数据根后重启：经共用助手先结算 SessionEnd 再退出（裁定 R71）
+    ipcMain.handle("settings:relaunchApp", (): Promise<void> =>
+      relaunchAppAfterSessionEnd(),
+    );
     ipcMain.handle("settings:pickDirectory", (): Promise<string | null> =>
       this.pickDirectory(),
     );

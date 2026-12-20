@@ -54,6 +54,15 @@ vi.mock("../../../electron/commons/prisma-client", () => ({
   default: { $disconnect: mocks.disconnect },
 }));
 
+/** hook 门面替身（R71：重启前先结算 SessionEnd——只用到 hooks().endAllOnQuit）；
+ *  electron 在本文件是 virtual mock，门面真身的模块图不在此加载 */
+const hooksStub = vi.hoisted(() => ({
+  endAllOnQuit: vi.fn(async () => undefined),
+}));
+vi.mock("../../../electron/domains/ai/hooks/hook-service", () => ({
+  hooks: () => hooksStub,
+}));
+
 import {
   registerBackupIpc,
   type BackupIpcDeps,
@@ -543,12 +552,24 @@ describe("backup ipc", () => {
     );
   });
 
-  it("backup:relaunch：app.relaunch + app.exit(0) 薄封装", () => {
+  it("backup:relaunch：先结算 SessionEnd（endAllOnQuit）再 app.relaunch + app.exit(0)（R71）", async () => {
     const { deps } = makeDeps(DIRECT);
     registerBackupIpc(deps);
-    expect(call("backup:relaunch")).resolves.toBeUndefined();
+    const order: string[] = [];
+    hooksStub.endAllOnQuit.mockImplementationOnce(async () => {
+      order.push("endAllOnQuit");
+    });
+    mocks.app.relaunch.mockImplementationOnce(() => {
+      order.push("relaunch");
+    });
+    mocks.app.exit.mockImplementationOnce(() => {
+      order.push("exit");
+    });
+    await expect(call("backup:relaunch")).resolves.toBeUndefined();
+    expect(hooksStub.endAllOnQuit).toHaveBeenCalledTimes(1);
     expect(mocks.app.relaunch).toHaveBeenCalledTimes(1);
     expect(mocks.app.exit).toHaveBeenCalledWith(0);
+    expect(order).toEqual(["endAllOnQuit", "relaunch", "exit"]);
   });
 });
 

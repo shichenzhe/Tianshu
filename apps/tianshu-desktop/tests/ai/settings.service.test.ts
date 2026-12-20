@@ -19,6 +19,8 @@ vi.mock("electron", () => ({
     getLoginItemSettings: vi.fn(),
     setLoginItemSettings: vi.fn(),
     on: vi.fn(),
+    relaunch: vi.fn(),
+    exit: vi.fn(),
   },
   Notification: Object.assign(
     // 普通函数（非箭头）才能被 new 调用：构造返回带 show 桩的实例
@@ -895,6 +897,32 @@ describe("IPC 通道注册与 getAll/set", () => {
       where: { type: "app" },
       select: { name: true, value: true },
     });
+  });
+
+  it("settings:relaunchApp：先结算 SessionEnd（endAllOnQuit）再 app.relaunch + app.exit(0)（R71）", async () => {
+    const order: string[] = [];
+    const endAll = vi
+      .spyOn(HookService.prototype, "endAllOnQuit")
+      .mockImplementation(async () => {
+        order.push("endAllOnQuit");
+      });
+    vi.mocked(app.relaunch).mockImplementation(() => {
+      order.push("relaunch");
+    });
+    vi.mocked(app.exit).mockImplementation(() => {
+      order.push("exit");
+    });
+    try {
+      new SettingsService();
+      await expect(
+        handlerOf("settings:relaunchApp")(),
+      ).resolves.toBeUndefined();
+      expect(endAll).toHaveBeenCalledTimes(1);
+      expect(order).toEqual(["endAllOnQuit", "relaunch", "exit"]);
+      expect(app.exit).toHaveBeenCalledWith(0);
+    } finally {
+      endAll.mockRestore();
+    }
   });
 
   it("settings:set：走 upsert（首次 create，已存在 update）", async () => {

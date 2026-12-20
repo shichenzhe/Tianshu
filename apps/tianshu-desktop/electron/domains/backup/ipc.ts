@@ -1,8 +1,9 @@
 /**
  * 备份域 IPC 面（spec 2026-10-27 §4 + 2026-10-28 多用户扩展）：四 invoke
  * 通道（list/create/restore/delete）+ backup:relaunch（恢复后用户手动重启
- * 的薄封装）+ backup:progress 事件（packing/uploading/downloading/restoring
- * 四相字节进度）+ claim 申领通道与 invites/clients 管理面五通道（admin
+ * ——先结算 SessionEnd 再退出，裁定 R71）+ backup:progress 事件
+ * （packing/uploading/downloading/restoring 四相字节进度）+ claim 申领通道
+ * 与 invites/clients 管理面五通道（admin
  * 判定在 server 端）+ 本地链路两通道（create:local/restore:local——无服
  * 务端导出与恢复，不碰连接注册表，选择器取消返回 null）。依赖工厂注入
  * （测试替身）；连接信息经注入的 getConnection 取 direct 连接的
@@ -26,6 +27,7 @@ import { copyFile } from "node:fs/promises";
 import { mkdtempSync, rmSync, statSync } from "node:fs";
 import prisma from "../../commons/prisma-client";
 import { tianshuRoot } from "../../commons/paths";
+import { relaunchAppAfterSessionEnd } from "../../commons/app-relaunch";
 import type { BackupListResult, BackupMeta } from "@tianshu/protocol";
 import {
   decryptBackupArchive,
@@ -335,12 +337,12 @@ export function registerBackupIpc(deps: BackupIpcDeps): void {
     async (_e, connId: string, backupId: string) =>
       deleteBackupById(connId, backupId, deps),
   );
-  // 恢复后手动重启薄封装（恢复成功前端提示「点击重启生效」，不自动重启
-  // ——防丢用户上下文；与 settings:relaunchApp 同语义独立通道）
-  ipcMain.handle("backup:relaunch", (): void => {
-    app.relaunch();
-    app.exit(0);
-  });
+  // 恢复后手动重启（恢复成功前端提示「点击重启生效」，不自动重启——防丢用户
+  // 上下文；与 settings:relaunchApp 同语义独立通道）：经共用助手先结算
+  // SessionEnd 再退出（裁定 R71）
+  ipcMain.handle("backup:relaunch", (): Promise<void> =>
+    relaunchAppAfterSessionEnd(),
+  );
 
   ipcMain.handle("backup:create", async (_e, connId: string, note?: string) =>
     createBackupNow(connId, note, deps, emit),

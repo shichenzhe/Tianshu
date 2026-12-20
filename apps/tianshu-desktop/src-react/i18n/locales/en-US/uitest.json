@@ -603,6 +603,11 @@
     "problems": "Failed and errored",
     "skipped": "Skipped"
   },
+  "steps": {
+    "empty": "This run has no step results",
+    "emptyFiltered": "No steps match this filter",
+    "progressLabel": "Execution progress"
+  },
   "errorCard": {
     "stepCategory": "Step {{step}} · {{category}}",
     "runLevel": "Run error",

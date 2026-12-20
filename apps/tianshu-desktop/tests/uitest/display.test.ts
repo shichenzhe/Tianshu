@@ -22,8 +22,11 @@
  * 纯函数测试，无 i18n / jsdom 依赖。
  */
 import { describe, expect, it } from "vitest";
+import type { UitestStep } from "@tianshu/core/uitest/schema";
 import {
+  kindLabelKey,
   parseStepsError,
+  stepKindLabelKey,
   stepSummaryText,
 } from "../../src-react/domains/ai/uitest/lib/display";
 
@@ -392,5 +395,36 @@ describe("stepSummaryText 的对话框与下载（PA 批 4c）", () => {
         frames,
       }),
     ).toMatch(/^download/);
+  });
+});
+
+describe("stepKindLabelKey（DR 批2 Task 6：结果行上的 stepKind → 文案 key）", () => {
+  it("已知八种 kind 回 kindLabelKey 同一把钥匙；未知值回 null", () => {
+    const known: UitestStep["kind"][] = [
+      "goto",
+      "act",
+      "extract",
+      "expect",
+      "wait",
+      "screenshot",
+      "loop",
+      "branch",
+    ];
+    const keys = known.map(stepKindLabelKey);
+    expect(keys).toEqual(known.map(kindLabelKey));
+    expect(keys).toEqual([
+      "uitest:step.kindGoto",
+      "uitest:step.kindAct",
+      "uitest:step.kindExtract",
+      "uitest:step.kindExpect",
+      "uitest:step.kindWait",
+      "uitest:step.kindScreenshot",
+      "uitest:step.kindLoop",
+      "uitest:step.kindBranch",
+    ]);
+    // 结果行带了 schema 里没有的值、空串、原型上的键名：都不是已知 kind
+    expect(stepKindLabelKey("legacy")).toBeNull();
+    expect(stepKindLabelKey("")).toBeNull();
+    expect(stepKindLabelKey("constructor")).toBeNull();
   });
 });

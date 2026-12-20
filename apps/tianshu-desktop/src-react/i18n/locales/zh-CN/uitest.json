@@ -603,6 +603,11 @@
     "problems": "失败和异常",
     "skipped": "跳过"
   },
+  "steps": {
+    "empty": "这次运行没有步骤结果",
+    "emptyFiltered": "没有符合筛选的步骤",
+    "progressLabel": "执行进度"
+  },
   "errorCard": {
     "stepCategory": "第 {{step}} 步 · {{category}}",
     "runLevel": "运行异常",

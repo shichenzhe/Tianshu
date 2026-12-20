@@ -2,17 +2,20 @@
 /**
  * 运行结果页左栏的步骤清单 StepListPane（DR 批2 Task 6；规格 DR30，裁定
  * R-11、R-12）：
- * - 头部：四态计数、进度条（role=progressbar + aria-valuenow）、三个筛选
- *   按钮（aria-pressed 与点击回调）；
- * - 父行（role=option 的按钮）：色点 / 序号 / 类型徽标 / 一句话描述 / 耗时 /
- *   状态文字；失败或异常时下面一行红字原因；断言的目标在灰色后缀里
- *   （「可见 · 查询」），动作的句子已带目标、不再加；
+ * - 头部：四态计数、进度条（role=progressbar + aria-valuenow + aria-label）、
+ *   三个筛选按钮（aria-pressed 与点击回调）；
+ * - 父行（占满宽度、左对齐的按钮，选中的带 aria-current="true"）：色点 /
+ *   序号 / 类型徽标 / 一句话描述 / 耗时 / 状态文字；失败或异常时下面一行红字
+ *   原因；断言的目标在灰色后缀里（「可见 · 查询」），动作的句子已带目标、
+ *   不再加；
  * - 块：子行缩进、序号 N.1 / N.2，不生成一句话描述（R-12：类型徽标 + 动作 +
- *   结果原文）；通过的块父行取汇总行的状态与耗时；没有汇总行的失败块父行
- *   红、原因取第一条失败子行（Review Focus 1 的渲染一半）——默认选谁由
- *   调用方给，这里只照 props 画 aria-selected；
+ *   结果原文）；跳过的子行另有灰色的「已跳过」，不只靠色点；通过的块父行取
+ *   汇总行的状态与耗时；没有汇总行的失败块父行红、原因取第一条失败子行
+ *   （Review Focus 1 的渲染一半）——默认选谁由调用方给，这里只照 props 画
+ *   aria-current；
+ * - 类型徽标：已知 kind 一律走文案，结果行带了未知 kind 才显示原值；
  * - 点父行或子行都回调父步的序号；快照解析不出时类型徽标退回结果行的
- *   stepKind、描述为空。
+ *   stepKind、描述为空；清单为空按筛选给一行说明。
  * 标「迁自 N」的用例来自 run-detail.test.tsx 第 N 行。真实 i18n（zh-CN）据
  * 成品文案断言；清单里没有链接，不需要路由。夹具 groups 用 Task 4 的
  * groupRunSteps 造。
@@ -171,12 +174,16 @@ const renderPane = (
   overrides?: Partial<StepListPaneProps>,
 ) => render(<StepListPane {...paneProps(groups, overrides)} />);
 
-/** 父行的本体（role=option 的按钮）：色点 / 徽标 / 描述 / 原因 / 耗时都在它里面 */
-const optionOf = (row: HTMLElement): HTMLElement =>
-  within(row).getByRole("option");
+/** 父行的本体（li 的第一个孩子——那个按钮）：色点 / 徽标 / 描述 / 原因 /
+ *  耗时都在它里面；块步的子行列表排在它后面 */
+const parentButtonOf = (row: HTMLElement): HTMLElement =>
+  row.firstElementChild as HTMLElement;
 
 const dotClassOf = (scope: HTMLElement): string | null | undefined =>
   scope.querySelector('[data-testid="run-step-dot"]')?.className;
+
+const kindOf = (scope: HTMLElement): string | null =>
+  within(scope).queryByTestId("run-step-kind")?.textContent ?? null;
 
 afterEach(cleanup);
 
@@ -190,12 +197,19 @@ describe("StepListPane（DR 批2 Task 6，DR30）", () => {
       "1",
       "2",
     ]);
-    // 清单本体是带名字的 listbox；普通步只有父行，自己那一行不再画成子行
+    // 清单本体是带名字的普通列表（不是 listbox）；普通步只有父行，自己那一行
+    // 不再画成子行
     expect(
-      screen.getByRole("listbox", { name: "步骤" }).querySelectorAll("li")
-        .length,
+      screen.getByRole("list", { name: "步骤" }).querySelectorAll("li").length,
     ).toBe(3);
+    expect(screen.queryByRole("listbox")).toBeNull();
     expect(screen.queryByTestId("run-step-child")).toBeNull();
+    // 父行的本体是占满宽度、左对齐的按钮
+    const first = parentButtonOf(rows[0]);
+    expect(first.tagName).toBe("BUTTON");
+    expect(first.getAttribute("type")).toBe("button");
+    expect(first.className).toContain("w-full");
+    expect(first.className).toContain("text-left");
     // passed 绿点
     expect(
       rows[0].querySelector('[data-testid="run-step-dot"]')?.className,
@@ -215,26 +229,24 @@ describe("StepListPane（DR 批2 Task 6，DR30）", () => {
     expect(rows[2].textContent).toContain("跳过");
     // 各槽位：类型徽标走 kind 文案、描述是一句话、原因一行、耗时
     expect(
-      within(optionOf(rows[0])).getByTestId("run-step-desc").textContent,
+      within(parentButtonOf(rows[0])).getByTestId("run-step-desc").textContent,
     ).toBe("打开 /login");
     expect(
-      within(optionOf(rows[1])).getByTestId("run-step-kind").textContent,
-    ).toBe("操作");
-    expect(
-      within(optionOf(rows[1])).getByTestId("run-step-desc").textContent,
+      within(parentButtonOf(rows[1])).getByTestId("run-step-desc").textContent,
     ).toBe("点击「登录」");
+    expect(kindOf(parentButtonOf(rows[1]))).toBe("操作");
     expect(
-      within(optionOf(rows[1])).getByTestId("run-step-reason").textContent,
+      within(parentButtonOf(rows[1])).getByTestId("run-step-reason")
+        .textContent,
     ).toBe("元素未找到：登录按钮");
     expect(
-      within(optionOf(rows[1])).getByTestId("run-step-reason").className,
+      within(parentButtonOf(rows[1])).getByTestId("run-step-reason").className,
     ).toContain("text-destructive");
     expect(
-      within(optionOf(rows[1])).getByTestId("run-step-duration").textContent,
+      within(parentButtonOf(rows[1])).getByTestId("run-step-duration")
+        .textContent,
     ).toBe("300ms");
-    expect(
-      within(optionOf(rows[2])).getByTestId("run-step-kind").textContent,
-    ).toBe("断言");
+    expect(kindOf(parentButtonOf(rows[2]))).toBe("断言");
   });
 
   it("error 步骤行：destructive 色点 + 异常文案 + detail 红（迁自 316）", () => {
@@ -264,7 +276,8 @@ describe("StepListPane（DR 批2 Task 6，DR30）", () => {
       "浏览器崩溃",
     );
     expect(
-      within(optionOf(rows[1])).getByTestId("run-step-reason").textContent,
+      within(parentButtonOf(rows[1])).getByTestId("run-step-reason")
+        .textContent,
     ).toBe("浏览器崩溃");
   });
 
@@ -285,13 +298,13 @@ describe("StepListPane（DR 批2 Task 6，DR30）", () => {
     ).toBe(true);
     // 缩进落在子行的按钮上
     expect(within(children[0]).getByRole("button").className).toContain("pl-6");
+    // 通过的子行没有状态文字（有结果原文的非通过状态才另给）
+    expect(screen.queryByTestId("run-step-child-status")).toBeNull();
     // 父行：绿点、循环的一句话、耗时取汇总行的 230ms（不是子行之和 180）、
     // 没有原因
-    const option = optionOf(parents[0]);
+    const option = parentButtonOf(parents[0]);
     expect(dotClassOf(option)).toContain("emerald");
-    expect(within(option).getByTestId("run-step-kind").textContent).toBe(
-      "循环",
-    );
+    expect(kindOf(option)).toBe("循环");
     expect(within(option).getByTestId("run-step-desc").textContent).toBe(
       "循环 2 次",
     );
@@ -310,7 +323,7 @@ describe("StepListPane（DR 批2 Task 6，DR30）", () => {
     expect(screen.getAllByTestId("run-step-row")).toHaveLength(1);
     // 没有汇总行：两条结果行都是子行
     expect(screen.getAllByTestId("run-step-child")).toHaveLength(2);
-    const option = screen.getByRole("option");
+    const option = parentButtonOf(screen.getByTestId("run-step-row"));
     expect(dotClassOf(option)).toContain("destructive");
     expect(screen.getByTestId("run-step-reason").textContent).toBe(
       "元素未找到：.vip",
@@ -321,12 +334,13 @@ describe("StepListPane（DR 批2 Task 6，DR30）", () => {
     expect(screen.getByTestId("run-step-desc").textContent).toBe(
       "分支：${level} eq vip",
     );
-    // 选谁由调用方定：清单只照 props 画 aria-selected
-    expect(option.getAttribute("aria-selected")).toBe("true");
+    // 选谁由调用方定：清单只照 props 画——选中的父行带 aria-current="true"
+    expect(option.getAttribute("aria-current")).toBe("true");
     rerender(<StepListPane {...paneProps(groups, { selected: 7 })} />);
-    expect(screen.getByRole("option").getAttribute("aria-selected")).toBe(
-      "false",
-    );
+    // 未选中的不带这个属性（也没有 listbox 的 aria-selected）
+    const unselected = parentButtonOf(screen.getByTestId("run-step-row"));
+    expect(unselected.hasAttribute("aria-current")).toBe(false);
+    expect(unselected.getAttribute("aria-selected")).toBeNull();
   });
 
   it("头部：四态计数、进度条 aria-valuenow、三个筛选按钮的 aria-pressed 与点击回调", () => {
@@ -347,6 +361,8 @@ describe("StepListPane（DR 批2 Task 6，DR30）", () => {
     expect(bar.getAttribute("aria-valuenow")).toBe("100");
     expect(bar.getAttribute("aria-valuemin")).toBe("0");
     expect(bar.getAttribute("aria-valuemax")).toBe("100");
+    // 进度条有可访问的名字
+    expect(bar.getAttribute("aria-label")).toBe("执行进度");
     const filters = ["all", "problems", "skipped"].map((key) =>
       screen.getByTestId(`run-steps-filter-${key}`),
     );
@@ -368,6 +384,25 @@ describe("StepListPane（DR 批2 Task 6，DR30）", () => {
     expect((next.firstElementChild as HTMLElement).style.width).toBe("40%");
   });
 
+  it("清单为空：筛选「全部」时说这次运行没有步骤结果，筛选后为空说没有符合筛选的步骤", () => {
+    const { rerender } = renderPane([], { filter: "all", progress: 0 });
+    expect(screen.queryByRole("list", { name: "步骤" })).toBeNull();
+    expect(screen.queryByTestId("run-step-row")).toBeNull();
+    expect(screen.getByTestId("run-steps-empty").textContent).toBe(
+      "这次运行没有步骤结果",
+    );
+    // 头部照常
+    expect(screen.getByTestId("run-steps-progress").getAttribute("role")).toBe(
+      "progressbar",
+    );
+    for (const filter of ["problems", "skipped"] as const) {
+      rerender(<StepListPane {...paneProps([], { filter })} />);
+      expect(screen.getByTestId("run-steps-empty").textContent).toBe(
+        "没有符合筛选的步骤",
+      );
+    }
+  });
+
   it("点击父行或子行都回调父步的序号", () => {
     const onSelect = vi.fn();
     const groups = groupRunSteps(
@@ -376,13 +411,13 @@ describe("StepListPane（DR 批2 Task 6，DR30）", () => {
     );
     renderPane(groups, { onSelect });
     const [branchRow, gotoRow] = screen.getAllByTestId("run-step-row");
-    fireEvent.click(optionOf(branchRow));
+    fireEvent.click(parentButtonOf(branchRow));
     expect(onSelect).toHaveBeenLastCalledWith(0);
     fireEvent.click(
       within(screen.getAllByTestId("run-step-child")[1]).getByRole("button"),
     );
     expect(onSelect).toHaveBeenLastCalledWith(0);
-    fireEvent.click(optionOf(gotoRow));
+    fireEvent.click(parentButtonOf(gotoRow));
     expect(onSelect).toHaveBeenLastCalledWith(1);
     expect(onSelect).toHaveBeenCalledTimes(3);
   });
@@ -398,49 +433,94 @@ describe("StepListPane（DR 批2 Task 6，DR30）", () => {
     expect(
       children.every((child) => !child.textContent?.includes("分支")),
     ).toBe(true);
-    // 第一条子行：类型徽标（结果行的 stepKind）+ 动作 + 结果原文（失败红字）
+    // 第一条子行：类型徽标（结果行的 stepKind，已知 kind 走文案）+ 动作 +
+    // 结果原文（失败红字）
     expect(
       within(children[0]).getByTestId("run-step-child-kind").textContent,
-    ).toBe("act");
+    ).toBe("操作");
     expect(
       within(children[0]).getByTestId("run-step-child-action").textContent,
     ).toBe("click");
     const detail = within(children[0]).getByTestId("run-step-child-detail");
     expect(detail.textContent).toBe("元素未找到：.vip");
     expect(detail.className).toContain("text-destructive");
-    // 第二条子行跳过：灰点、没有结果原文
+    expect(
+      within(children[0]).queryByTestId("run-step-child-status"),
+    ).toBeNull();
+    // 第二条子行跳过：灰点、灰色的「已跳过」（不只靠颜色）、没有结果原文
     expect(dotClassOf(children[1])).toContain("muted");
     expect(
       within(children[1]).queryByTestId("run-step-child-detail"),
     ).toBeNull();
+    const skipped = within(children[1]).getByTestId("run-step-child-status");
+    expect(skipped.textContent).toBe("已跳过");
+    expect(skipped.className).toContain("text-muted-foreground");
   });
 
   it("快照解析不出：类型徽标退回结果行的 stepKind，描述为空", () => {
     renderPane(groupRunSteps(ROWS, []));
     const rows = screen.getAllByTestId("run-step-row");
     expect(rows).toHaveLength(3);
-    expect(
-      rows.map(
-        (row) => within(optionOf(row)).getByTestId("run-step-kind").textContent,
-      ),
-    ).toEqual(["goto", "act", "expect"]);
+    // 退回的是结果行的 stepKind——已知 kind 照样走文案，与有快照时同一句
+    expect(rows.map((row) => kindOf(parentButtonOf(row)))).toEqual([
+      "打开",
+      "操作",
+      "断言",
+    ]);
     expect(screen.queryByTestId("run-step-desc")).toBeNull();
     expect(screen.queryByTestId("run-step-locator")).toBeNull();
     // 结果行上有的照常：原因、耗时、状态
     expect(
-      within(optionOf(rows[1])).getByTestId("run-step-reason").textContent,
+      within(parentButtonOf(rows[1])).getByTestId("run-step-reason")
+        .textContent,
     ).toBe("元素未找到：登录按钮");
     expect(
-      within(optionOf(rows[1])).getByTestId("run-step-duration").textContent,
+      within(parentButtonOf(rows[1])).getByTestId("run-step-duration")
+        .textContent,
     ).toBe("300ms");
     expect(
-      within(optionOf(rows[1])).getByTestId("run-step-status").textContent,
+      within(parentButtonOf(rows[1])).getByTestId("run-step-status")
+        .textContent,
     ).toBe("失败");
-    // 结果行的 stepKind 也是空串：徽标没有文案就不画空壳
+    // 结果行的 stepKind 是空串：徽标没有文案就不画空壳
     cleanup();
     renderPane(groupRunSteps([stepRow(0, { stepKind: "" })], []));
     expect(screen.getAllByTestId("run-step-row")).toHaveLength(1);
     expect(screen.queryByTestId("run-step-kind")).toBeNull();
+  });
+
+  it("类型徽标的文案：已知 kind 走文案（子行与快照解析不出的父行同一份），结果行带了未知 kind 才显示原值", () => {
+    // 子行对不上快照，只能靠结果行的 stepKind：已知 kind 照样翻译
+    renderPane(groupRunSteps(FAILED_BRANCH_ROWS, BRANCH_SNAPSHOT));
+    expect(
+      screen
+        .getAllByTestId("run-step-child")
+        .map(
+          (child) =>
+            within(child).getByTestId("run-step-child-kind").textContent,
+        ),
+    ).toEqual(["操作", "操作"]);
+    cleanup();
+    // 未知 kind（结果行带了 schema 里没有的值）：子行与父行都显示原值；
+    // 同一份结果里已知的那个（循环汇总行）照常翻译
+    renderPane(
+      groupRunSteps(
+        [
+          stepRow(0, { stepKind: "legacy", action: "click" }),
+          stepRow(0, { stepKind: "loop" }),
+          stepRow(1, { stepKind: "mystery" }),
+        ],
+        [],
+      ),
+    );
+    const [loopRow, mysteryRow] = screen.getAllByTestId("run-step-row");
+    expect(
+      within(screen.getByTestId("run-step-child")).getByTestId(
+        "run-step-child-kind",
+      ).textContent,
+    ).toBe("legacy");
+    expect(kindOf(parentButtonOf(loopRow))).toBe("循环");
+    expect(kindOf(parentButtonOf(mysteryRow))).toBe("mystery");
   });
 
   it("断言的目标放在描述后的灰色后缀里；动作的句子已带目标、不再加后缀", () => {
@@ -480,7 +560,7 @@ describe("StepListPane（DR 批2 Task 6，DR30）", () => {
         snapshot,
       ),
     );
-    const options = screen.getAllByRole("option");
+    const options = screen.getAllByTestId("run-step-row").map(parentButtonOf);
     // 动作（click）：句子已写目标
     expect(within(options[0]).getByTestId("run-step-desc").textContent).toBe(
       "点击「登录」",

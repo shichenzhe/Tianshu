@@ -7,6 +7,9 @@
  * （StepTimeline/create-case-dialog/CaseDetailView/RunDetail 共用）。
  * runStatusKey 对 status 穷举但消费侧不写依赖 running 死分支的穷举
  * switch（runCase 返回恒为终态）。
+ * stepKindLabelKey（DR 批2 Task 6）：结果行上的 stepKind 是 string（不是
+ * schema 的 kind 联合）——运行结果页的步骤清单给对不上快照的子行、快照
+ * 解析不出的父行出类型徽标时经它回 kindLabelKey 同一把钥匙，未知值回 null。
  * PA 批 3：步骤摘要对「确实按 frame 作用域执行」的步骤（frames 非空的
  * act/extract/expect 里 frames 未被忽略的形态/wait selector）加 `frame: <路径> `
  * 前缀（framePrefix）——「哪些形态消费 frames」的判据单份在
@@ -43,6 +46,30 @@ export function stepStatusKey(status: UitestStepStatus): string {
 /** 步骤 kind → 文案 key */
 export function kindLabelKey(kind: UitestStep["kind"]): string {
   return `uitest:step.kind${upperFirst(kind)}`;
+}
+
+/** 步骤 kind 全集——UitestStep 判别式的运行时镜像（core schema 只导出类型，
+ *  没有常量表）：Record 的键写全才过编译，core 新增 kind 时这里跟着红 */
+const STEP_KINDS: Record<UitestStep["kind"], true> = {
+  goto: true,
+  act: true,
+  extract: true,
+  expect: true,
+  wait: true,
+  screenshot: true,
+  loop: true,
+  branch: true,
+};
+
+const isStepKind = (stepKind: string): stepKind is UitestStep["kind"] =>
+  Object.hasOwn(STEP_KINDS, stepKind);
+
+/** 结果行上的 stepKind（string）→ 文案 key：已知 kind 回 kindLabelKey 同一把
+ *  钥匙；不是（结果行带了 schema 里没有的值）回 null——调用方显示原值。
+ *  结果行的 stepKind 只能是 string：对不上快照的子行、快照解析不出的父行
+ *  都只能靠它出类型徽标（DR 批2 Task 6） */
+export function stepKindLabelKey(stepKind: string): string | null {
+  return isStepKind(stepKind) ? kindLabelKey(stepKind) : null;
 }
 
 /** 触发来源 → 徽标文案 key */

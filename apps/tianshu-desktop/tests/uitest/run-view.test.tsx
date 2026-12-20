@@ -890,7 +890,7 @@ describe("RunView 选中与筛选（R-10）", () => {
 });
 
 describe("RunView 实时区与跟随新运行（Review Focus 4）", () => {
-  it("运行中的运行：实时区挂载并显示等待帧（迁自 481）", async () => {
+  it("运行中的运行：实时区挂载并显示等待帧（迁自 481）；左栏清单说「运行中」、不出进度条（B2-M5）", async () => {
     vi.mocked(UitestApi.runGet).mockResolvedValue(runningDetail());
     renderRunView();
     await screen.findByTestId("run-view-header");
@@ -900,6 +900,12 @@ describe("RunView 实时区与跟随新运行（Review Focus 4）", () => {
     );
     expect(screen.getByText("等待帧…")).toBeTruthy();
     expect(screen.queryByTestId("run-observe-frame")).toBeNull();
+    // 步骤结果行在整次运行结束后才落库：清单空态不说「没有步骤结果」，
+    // 进度条不出（没有数据可画）
+    expect(screen.getByTestId("run-steps-empty").textContent).toBe(
+      "运行中——步骤结果在运行结束后列出",
+    );
+    expect(screen.queryByTestId("run-steps-progress")).toBeNull();
   });
 
   it("runStarted（同一用例）→ 切到新运行的结果页（replace，state 带用例 id）；新运行在跑 → 实时区在场（迁自 481 / 500）", async () => {

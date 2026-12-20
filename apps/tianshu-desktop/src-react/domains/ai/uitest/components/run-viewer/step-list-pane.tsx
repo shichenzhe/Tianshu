@@ -29,7 +29,10 @@
  *   而不是留成只有徽标的空行。状态不只靠色点：跳过的子行给看得见的灰色
  *   「已跳过」，其余子行给一份只给读屏的状态文字。
  * - 清单为空：筛选「全部」时这次运行一条结果行都没有，否则是筛选筛空了
- *   ——各给一行说明。
+ *   ——各给一行说明。运行中的运行（running）例外：步骤结果行在整次运行结束
+ *   后才落库，清单恒空——空态改说「运行中——步骤结果在运行结束后列出」
+ *   （不说成结论），进度条也不出（没有数据可画，免得停在 0% 读成没执行）；
+ *   四态计数照常显示。筛选不是「全部」时仍是「筛选筛空了」那句。
  * - 筛选的开关按钮是 run-viewer/toggle-button 的 ToggleButton（与截图标签的
  *   模式按钮 / 并排开关共用一份）。
  * - 点父行或子行都是选中这一步（回调父步的序号——右栏看的是整组）。
@@ -75,6 +78,9 @@ export interface StepListPaneProps {
   counts: StepCounts;
   /** 进度条的百分比（0–100） */
   progress: number;
+  /** 这次运行还在跑：步骤结果行要等整次运行结束才落库——清单为空时空态
+   *  说「运行中」，进度条不出 */
+  running: boolean;
   filter: StepFilter;
   onFilterChange: (filter: StepFilter) => void;
   /** 选中的步（顶层序号）；可见集合为空时为 null */
@@ -512,18 +518,29 @@ function StepRow({
   );
 }
 
-/** 清单为空的说明：筛选「全部」时这次运行一条结果行都没有，否则是筛选
- *  筛空了 */
-function EmptyStepList({ filter }: { filter: StepFilter }): JSX.Element {
+/** 清单为空的说明文案键：筛选不是「全部」→ 筛选筛空了；否则运行中 →
+ *  「运行中」（步骤结果行在整次运行结束后才落库）；再否则这次运行一条结果行
+ *  都没有 */
+function emptyListKey(filter: StepFilter, running: boolean): string {
+  if (filter !== "all") return "uitest:steps.emptyFiltered";
+  return running ? "uitest:steps.emptyRunning" : "uitest:steps.empty";
+}
+
+/** 清单为空的说明（选哪句见 emptyListKey） */
+function EmptyStepList({
+  filter,
+  running,
+}: {
+  filter: StepFilter;
+  running: boolean;
+}): JSX.Element {
   const { t } = useTranslation(["uitest"]);
   return (
     <p
       data-testid="run-steps-empty"
       className="min-h-0 flex-1 text-xs text-muted-foreground"
     >
-      {t(
-        filter === "all" ? "uitest:steps.empty" : "uitest:steps.emptyFiltered",
-      )}
+      {t(emptyListKey(filter, running))}
     </p>
   );
 }
@@ -532,6 +549,7 @@ export function StepListPane({
   groups,
   counts,
   progress,
+  running,
   filter,
   onFilterChange,
   selected,
@@ -542,11 +560,12 @@ export function StepListPane({
     <div className="flex min-h-0 flex-col gap-2">
       <div className="space-y-2">
         <StepCountsLine counts={counts} />
-        <StepProgressBar progress={progress} />
+        {/* 运行中没有可画的进度（结果行整批落库）：不出进度条 */}
+        {!running && <StepProgressBar progress={progress} />}
         <StepFilterBar filter={filter} onFilterChange={onFilterChange} />
       </div>
       {groups.length === 0 ? (
-        <EmptyStepList filter={filter} />
+        <EmptyStepList filter={filter} running={running} />
       ) : (
         <ul
           aria-label={t("uitest:stepsLabel")}

@@ -9,8 +9,8 @@
  *   runGet）；运行 ["uitest","run",runId]（runGet）、用例 ["uitest","case",
  *   caseId]（caseGet——拿到运行之后才查，RunPage 只在就绪态挂）、trace
  *   ["uitest","trace",runId]（readTrace，retry: false，运行结束后才启用——
- *   运行中拉会把 {trace:null} 落进缓存且无人失效，旧详情页的同一道门）；帧
- *   useRunFrames(runId ?? 0)（运行 id 从 1 起，0 不会有帧命中）。
+ *   运行中拉到的只会是 {trace:null}：省一次读、不闪「没有诊断数据」；旧详情页
+ *   的同一道门）；帧 useRunFrames(runId ?? 0)（运行 id 从 1 起，0 不会有帧命中）。
  * - 四态：读取中 / 读取出错（重试）/ 不存在（runGet 回 null 或路由参数不合法
  *   ——空态给「打开用例」（来路 location.state.caseId 是数字才有）与「返回运行
  *   记录」）/ 就绪。失效重拉失败时手里还有数据就照旧显示，不退回出错态。
@@ -25,7 +25,9 @@
  *   （R-25）。
  * - 选中与筛选（R-10）：?step=N 是 URL 上的选中步；没给、或被筛选藏掉了，
  *   默认第一条失败或异常的步，再没有就第一步；点某一步把 step 写进 URL
- *   （replace）。筛选是页面内状态，换运行复位（RunPage 以 run.id 为 key）。
+ *   （replace，保留来路的 state）。筛选是页面内状态，换运行复位（RunPage 以
+ *   run.id 为 key）。运行中的运行步骤结果行还没落库（整次运行结束后才整批
+ *   写）：左栏空态说「运行中」、不出进度条（StepListPane 的 running）。
  * - 「重新运行」（DR23、R-19）：runCase 不等结果——invoke 挂到整次运行结束
  *   才返回，开跑后 runStarted 已把页面切到新运行；发起失败 toast、不切页；
  *   「正在发起」在 finally 里组件仍挂载才清。
@@ -95,9 +97,10 @@ function useRunDetail(runId: number | null) {
 }
 
 /** 运行终态 trace（EN13；retry: false）。运行中不拉——runStarted 先于浏览器
- *  启动推送，这时拉会把 {trace:null} 落进缓存且无人失效，终态后段会一直陈旧
- *  且与「旧运行无档」不可分辨（旧详情页的同一道门）。禁用期间 isPending 为
- *  真，查看器据此只留「截图」 */
+ *  启动推送，这时拉到的只会是 {trace:null}：省一次读、不闪一句「没有诊断
+ *  数据」（runFinished 的全局失效 ["uitest"] 会刷新这个键，缓存陈旧不是
+ *  理由；旧详情页的同一道门）。禁用期间 isPending 为真，查看器据此只留
+ *  「截图」 */
 function useRunTrace(
   runId: number,
   runStatus: UitestRunStatus,
@@ -397,14 +400,22 @@ function RunMissing({ caseId }: { caseId: number | null }): JSX.Element {
 
 // —— 就绪态 ——
 
-/** 左栏：步骤清单。放在高度有界的格子里——清单本体的滚动才不会带着头部走 */
-function RunStepPane({ selection }: { selection: StepSelection }): JSX.Element {
+/** 左栏：步骤清单。放在高度有界的格子里——清单本体的滚动才不会带着头部走。
+ *  running 交给清单：运行中步骤结果行还没落库，空态与进度条按它说话 */
+function RunStepPane({
+  selection,
+  running,
+}: {
+  selection: StepSelection;
+  running: boolean;
+}): JSX.Element {
   return (
     <aside className="flex min-h-0 w-[320px] shrink-0 flex-col">
       <StepListPane
         groups={selection.visible}
         counts={selection.counts}
         progress={selection.progress}
+        running={running}
         filter={selection.filter}
         onFilterChange={selection.setFilter}
         selected={selection.selected}
@@ -503,7 +514,7 @@ function RunPage({
         onHeal={heal}
       />
       <div className="flex min-h-0 flex-1 gap-3 p-3">
-        <RunStepPane selection={selection} />
+        <RunStepPane selection={selection} running={run.status === "running"} />
         <RunDetailPane
           run={run}
           steps={steps}

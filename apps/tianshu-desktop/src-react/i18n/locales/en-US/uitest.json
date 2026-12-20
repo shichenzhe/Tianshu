@@ -606,6 +606,7 @@
   },
   "steps": {
     "empty": "This run has no step results",
+    "emptyRunning": "Running — step results appear when the run finishes.",
     "emptyFiltered": "No steps match this filter",
     "progressLabel": "Execution progress"
   },

@@ -219,6 +219,7 @@ function paneProps(
     groups,
     counts: { passed: 0, failed: 0, error: 0, skipped: 0 },
     progress: 0,
+    running: false,
     filter: "all",
     onFilterChange: NOOP,
     selected: null,
@@ -532,6 +533,52 @@ describe("StepListPane（DR 批2 Task 6，DR30）", () => {
         "没有符合筛选的步骤",
       );
     }
+  });
+
+  it("运行中的空态：清单为空时说「运行中——步骤结果在运行结束后列出」（步骤结果行在整次运行结束后才落库），不说「没有步骤结果」；筛选不是「全部」时仍是筛选筛空了的那句", () => {
+    // 步骤结果行整批落库：跟到一个刚开始的运行时清单必然是空的
+    const { rerender } = renderPane([], { running: true, progress: 0 });
+    expect(screen.getByTestId("run-steps-empty").textContent).toBe(
+      "运行中——步骤结果在运行结束后列出",
+    );
+    expect(screen.getByTestId("run-steps-empty").textContent).not.toContain(
+      "没有步骤结果",
+    );
+    // 筛选不是「全部」：仍是「筛选筛空了」的那句
+    for (const filter of ["problems", "skipped"] as const) {
+      rerender(<StepListPane {...paneProps([], { running: true, filter })} />);
+      expect(screen.getByTestId("run-steps-empty").textContent).toBe(
+        "没有符合筛选的步骤",
+      );
+    }
+    // 结束后（仍是空的——如运行级错误、没有步骤结果行）：回到「没有步骤结果」
+    rerender(<StepListPane {...paneProps([], { running: false })} />);
+    expect(screen.getByTestId("run-steps-empty").textContent).toBe(
+      "这次运行没有步骤结果",
+    );
+  });
+
+  it("运行中不出进度条（没有数据可画）；结束后出；四态计数两种状态下都在", () => {
+    const { rerender } = renderPane([], { running: true });
+    expect(screen.queryByTestId("run-steps-progress")).toBeNull();
+    const countTexts = () =>
+      Array.from(screen.getByTestId("run-steps-counts").children).map(
+        (segment) => segment.textContent,
+      );
+    expect(countTexts()).toEqual(["通过 0", "失败 0", "异常 0", "已跳过 0"]);
+    rerender(
+      <StepListPane
+        {...paneProps(GROUPS, {
+          running: false,
+          progress: 100,
+          counts: { passed: 1, failed: 1, error: 0, skipped: 1 },
+        })}
+      />,
+    );
+    const bar = screen.getByTestId("run-steps-progress");
+    expect(bar.getAttribute("role")).toBe("progressbar");
+    expect(bar.getAttribute("aria-valuenow")).toBe("100");
+    expect(countTexts()).toEqual(["通过 1", "失败 1", "异常 0", "已跳过 1"]);
   });
 
   it("点击父行或子行都回调父步的序号", () => {

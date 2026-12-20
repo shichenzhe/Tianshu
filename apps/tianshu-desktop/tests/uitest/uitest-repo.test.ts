@@ -3311,15 +3311,36 @@ describe("pruneRuns（DR 批2 Task 2，DR37）", () => {
     expect(prismaStub.testRun.deleteMany).toHaveBeenCalledWith({
       where: { id: { in: [11, 12] } },
     });
+    // 重算最近结果：恰一次，实参是两条候选的用例 id（不是运行 id）
+    const recompute = prismaStub.$executeRawUnsafe.mock.calls[0] as [
+      string,
+      ...unknown[],
+    ];
     expect(prismaStub.$executeRawUnsafe).toHaveBeenCalledTimes(1);
-    expect(
-      (prismaStub.$executeRawUnsafe.mock.calls[0] as [string])[0],
-    ).toContain("lastRunId = (SELECT r.id FROM testRun r WHERE");
+    expect(recompute[0]).toContain(
+      "lastRunId = (SELECT r.id FROM testRun r WHERE",
+    );
+    expect(recompute.slice(1)).toEqual([110, 120]);
     expect(fake.removed).toEqual([11, 999]);
     expect(result).toEqual({ count: 2, bytes: 400 });
   });
 
-  it("超过 500 个：判孤儿与删行都分两批（500 + 余数）", async () => {
+  it("重算最近结果：实参是候选的用例 id，同一用例的多条候选只算一次", async () => {
+    // 两条候选（运行 11、12）属于同一个用例 5——candidates 助手给不出同
+    // caseId，这里直接给候选查询的返回
+    prismaStub.$queryRawUnsafe.mockResolvedValueOnce([
+      { id: 11, caseId: 5 },
+      { id: 12, caseId: 5 },
+    ]);
+    await UitestRepo.pruneRuns(1, 7, 30, false, {
+      artifacts: fakeArtifacts().artifacts,
+      now: NOW,
+    });
+    expect(prismaStub.$executeRawUnsafe).toHaveBeenCalledTimes(1);
+    expect(prismaStub.$executeRawUnsafe.mock.calls[0].slice(1)).toEqual([5]);
+  });
+
+  it("超过 500 个：判孤儿与删行都分两批（500 + 余数）；重算最近结果同样两批、实参是用例 id", async () => {
     const ids = Array.from({ length: 601 }, (_, i) => i + 1);
     candidates(...ids);
     const fake = fakeArtifacts(ids);
@@ -3339,6 +3360,23 @@ describe("pruneRuns（DR 批2 Task 2，DR37）", () => {
     expect(
       prismaStub.testStepResult.deleteMany.mock.calls[1][0].where.runId.in,
     ).toHaveLength(101);
+    expect(prismaStub.testRun.deleteMany).toHaveBeenCalledTimes(2);
+    expect(
+      prismaStub.testRun.deleteMany.mock.calls[0][0].where.id.in,
+    ).toHaveLength(500);
+    expect(
+      prismaStub.testRun.deleteMany.mock.calls[1][0].where.id.in,
+    ).toHaveLength(101);
+    // 601 个候选分属 601 个用例（candidates 助手：caseId = id × 10）——重算
+    // 的 IN 列表同样按 500 分批，两批的实参依次是前 500 个与余下 101 个
+    const recompute = prismaStub.$executeRawUnsafe.mock.calls as Array<
+      [string, ...number[]]
+    >;
+    expect(recompute).toHaveLength(2);
+    expect(recompute[0].slice(1)).toEqual(
+      ids.slice(0, 500).map((id) => id * 10),
+    );
+    expect(recompute[1].slice(1)).toEqual(ids.slice(500).map((id) => id * 10));
   });
 
   it("没有可删的：不开事务、不重算，返回全 0", async () => {
@@ -3385,8 +3423,13 @@ describe("pruneRuns（DR 批2 Task 2，DR37）", () => {
       artifacts: failing,
       now: NOW,
     });
-    expect(logMock.warn).toHaveBeenCalledTimes(1);
-    expect(fake.removed).toEqual([12]);
     expect(result).toEqual({ count: 2, bytes: 700 });
+    // warn 的实参也要钉：哪条运行的目录、因为什么（只数次数钉不住文案与载荷）
+    expect(logMock.warn).toHaveBeenCalledTimes(1);
+    expect(logMock.warn).toHaveBeenCalledWith("运行目录删除失败（忽略）", {
+      runId: 11,
+      cause: "EBUSY",
+    });
+    expect(fake.removed).toEqual([12]);
   });
 });

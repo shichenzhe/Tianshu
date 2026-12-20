@@ -6,8 +6,9 @@
  * nodeRunArtifacts，仓储测试换成假的），仓储自身不直接遍历与删除目录。
  * - 只依赖 node:fs / node:path，不引 prisma / electron（仓储测试直接
  *   import 真实现、对真临时目录测）。
- * - 目录名即运行 id：名字是正整数（自增主键的形状，不带前导零）的子目录
- *   才算运行目录——非整数名的目录（如 not-a-run/）与同名文件一律不理。
+ * - 目录名即运行 id：名字是正整数（自增主键的形状，不带前导零）且不超过
+ *   32 位 Int 上界的子目录才算运行目录——非整数名的目录（如 not-a-run/）、
+ *   名字超出 Int 的、同名文件一律不理。
  * - 字节数用 lstat 而不是 stat：符号链接 / 联接按链接本身计、不跟进去，
  *   与 rmSync 递归删时不跟随链接的行为一致（算进去的就是会被删掉的），
  *   链接成环也不会无限递归。
@@ -16,7 +17,7 @@ import { lstatSync, readdirSync, rmSync, type Dirent } from "node:fs";
 import path from "node:path";
 
 export interface RunArtifacts {
-  /** runsDir 下名字是整数的子目录的 id，升序；名字不是整数的、不是目录的都忽略；runsDir 不存在回空数组 */
+  /** runsDir 下名字是整数的子目录的 id，升序；名字不是整数的、超出 32 位 Int 上界的、不是目录的都忽略；runsDir 不存在回空数组 */
   listRunDirIds(runsDir: string): number[];
   /** 目录内全部文件字节数之和（递归）；读不了的条目计 0；目录不存在回 0 */
   dirBytes(dir: string): number;
@@ -26,6 +27,16 @@ export interface RunArtifacts {
 
 /** 运行目录名的形状：正整数、不带前导零（SQLite 自增主键的十进制写法） */
 const RUN_DIR_NAME = /^[1-9]\d*$/;
+
+/** 运行 id 的上界：testRun.id 是 32 位 Int 列——名字比它大的目录（手工建的）
+ *  不可能是运行目录；认了会让孤儿判定的 findMany 过不了 Prisma 的 Int 校验，
+ *  每次清理都抛一句难懂的错 */
+const RUN_ID_MAX = 2147483647;
+
+/** 目录名是否一条运行的目录（见 RUN_DIR_NAME 与 RUN_ID_MAX） */
+function isRunDirName(name: string): boolean {
+  return RUN_DIR_NAME.test(name) && Number(name) <= RUN_ID_MAX;
+}
 
 /** 一个路径的字节数：文件取 size，目录对直接子项递归求和；读不到的
  *  （不存在、无权限、被占用）整项计 0——清理的体积只是个约数，不为它抛错 */
@@ -57,7 +68,7 @@ function runDirEntries(runsDir: string): Dirent[] {
 export const nodeRunArtifacts: RunArtifacts = {
   listRunDirIds: (runsDir) =>
     runDirEntries(runsDir)
-      .filter((entry) => entry.isDirectory() && RUN_DIR_NAME.test(entry.name))
+      .filter((entry) => entry.isDirectory() && isRunDirName(entry.name))
       .map((entry) => Number(entry.name))
       .sort((a, b) => a - b),
   dirBytes: entryBytes,

@@ -2453,7 +2453,7 @@ Task 16（收尾）依赖以上全部
 **Task 1（迁移）**
 
 - 提交时已知的三处（v20 真库重放断言的归属文件、v20 只用无参数 SQL、详情路由本批不入壳）已写回原文，不重复。
-- 回填一不按状态过滤：原文的 SQL 取「运行 id 最大的一条」，不看状态——迁移时若有遗留的 `running` 行，会回填成 `lastRunStatus='running'`；靠启动清扫（`markOrphanRunsError`）之后的 `recomputeLastRun` 覆盖（它只看已收口的运行）。
+- ~~回填一不按状态过滤：原文的 SQL 取「运行 id 最大的一条」，不看状态——迁移时若有遗留的 `running` 行，会回填成 `lastRunStatus='running'`；靠启动清扫（`markOrphanRunsError`）之后的 `recomputeLastRun` 覆盖（它只看已收口的运行）。~~ **已于终审修复波修掉（2026-12-20）**：两个相关子查询加了 `AND r.status <> 'running'`，与 `recomputeLastRun` 同口径——有遗留运行的用例回填到它之前最近的一条已收口运行，只有 running 运行的用例两列保持 NULL；`migration-runner.test.ts` 有真库用例，规格 §15 的 DR57 勘误同步。
 - 原文 Step 7 说「`uitest-ipc.test.ts` 的两个夹具」，文件里只有 `makeCaseRow`，没有 `makeRunRow`（**F7**）——给它补用例的五个新字段即可。
 
 **Task 2（运行收尾）**

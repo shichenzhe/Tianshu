@@ -518,6 +518,7 @@ src-react/domains/ai/uitest/
 - **DR25 / DR5（补充，批 1 的过渡行为）**：`?edit=1` 对没有编辑入口的行（已发布行、步骤解析不了的行）与盘上有未保存草稿时只清参、不进编辑态；同一次 `?edit=1` 只处理一次（路由器清参后 React 侧还会短暂读到旧参数，否则点「取消」会被拉回编辑态）。原文 DR25「创建后直接进详情页的编辑态」在这三种情况下不成立。
 - **DR26（补充）**：「凭据照抄」含旧的登录态文件路径 `storageStateRelPath`——读侧按 `credentialId ?? relPath` 取登录态，回落路径还在，vault 之前的老用例只有后者。原文只写「凭据」。
 - **DR28（补充）**：`caseRunStats` 对零 run 的用例也给一行零值（`statuses` 为空、`lastDurationMs` 为 null、`flaky` 为 false）——近窗查询从 `testCase` 出发 `LEFT JOIN testRun`，而不是从 `testRun` 出发再按用例过滤（那样只产出有运行的用例）。原文「每个用例」的字面已含，这里钉明。
+- **DR57（订正，终审修复波）**：回填一的 `lastRunId` / `lastRunStatus` 取每个用例 **id 最大的一条已收口运行**（子查询带 `status <> 'running'`），不是原文的「id 最大的一条运行记录」——与启动清扫之后 `recomputeLastRun` 的「只看已收口的运行」同口径。照原文回填的话，升级那次启动在清扫跑完之前，有遗留运行的用例「最近结果」是 running。现在回填到遗留运行之前最近的一条已收口运行；只有 running 运行的用例两列保持 NULL，清扫之后由重算写入。
 - **DR61（订正）**：版本来源的判定复用 `uitest_save_case` 里已经算好的 `triggerType`（`"ai" | "heal"`），直接作为 `versionSource` 传下去；不抽谓词函数。原文「把谓词抽成一个小函数，两处共用」——`triggerType` 就是那个判定的产物，版本来源与运行的触发类型在这一个工具里是同一个值。
 - **DR66 的通道表（订正）**：四个通道的入参以实现为准。
   - `uitest:caseSetFolder`：入参 `{ workspaceId, caseIds, folderId }`，`folderId` 可为 `null`（移到未分组）。原文 `{caseIds, folderId}` 漏了 `workspaceId`——「归属按 userId（和 workspaceId）过滤」是 DR66 自己的要求，批量写的 `WHERE` 两键都带。

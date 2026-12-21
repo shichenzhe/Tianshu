@@ -10,11 +10,16 @@
  * 3. 运行时加载的源码零不可擦除语法（参数属性 / enum 等，TS1294）——
  *    strip-types 遇之即拒载；`--experimental-transform-types` 在 Node 26
  *    已移除，没有第二条路。范围 = 桌面闭包（stub 掉的不展开、被改写拷贝
- *    的源文件照常展开）∪ `copyCoreFile` 拷贝的 core 源文件及其相对导入闭包。
+ *    的源文件照常展开）∪ `copyCoreFile` 拷贝的 core 源文件及其相对导入闭包；
+ * 4. （挂账清偿批 4）相对导入必须解析得到文件——落空即红，防路径拼错后
+ *    守卫静默断链（prisma 生成物豁免）；说明符认 TS 风格 `.js` 后缀
+ *    （NodeNext 写法 `./x.js` 实指同名 `x.ts`）；拷贝件表 COPIED_DESKTOP
+ *    的键须仍被冒烟脚本引用。
  * 导入说明符用正则抽取：`import { type X }` 这类全类型具名导入按运行时
  * 导入多算——守卫宁严勿漏。
  */
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
@@ -81,11 +86,20 @@ interface ImportSpec {
   spec: string;
 }
 
+interface UnresolvedImport {
+  /** 导入方文件的绝对路径 */
+  file: string;
+  /** 解析落空的相对说明符 */
+  spec: string;
+}
+
 interface WalkResult {
   /** 闭包内文件的绝对路径（入口在内） */
   files: string[];
   /** 闭包里出现的 `@tianshu/core/<子路径>` 运行时导入 → 导入方（相对仓根） */
   subpaths: Map<string, string[]>;
+  /** 相对导入解析落空的（导入方 + 说明符）——落空不再静默跳过，交给用例判红 */
+  misses: UnresolvedImport[];
 }
 
 const repoRel = (file: string): string => path.relative(MIRROR_ROOT, file);
@@ -108,11 +122,14 @@ function specsOf(text: string): ImportSpec[] {
   return out;
 }
 
-/** 相对说明符 → 文件（无扩展名 / .ts / .tsx / 目录 index 四候选） */
+/** 相对说明符 → 文件（无扩展名 / .ts / .tsx / 目录 index / TS 风格
+ *  `.js` 后缀五候选）。`.js` 候选排在无扩展名之后：说明符写 `./x.js`
+ *  时先认真的 `x.js` 文件，没有才试 NodeNext 语义下的同名 `x.ts` */
 function resolveRelative(fromFile: string, spec: string): string | null {
   const base = path.resolve(path.dirname(fromFile), spec);
   const hit = [
     base,
+    ...(spec.endsWith(".js") ? [`${base.slice(0, -3)}.ts`] : []),
     `${base}.ts`,
     `${base}.tsx`,
     path.join(base, "index.ts"),
@@ -128,6 +145,7 @@ function walk(entry: string, isBlocked: (file: string) => boolean): WalkResult {
   const seen = new Set<string>();
   const queue: string[] = [entry];
   const subpaths = new Map<string, string[]>();
+  const misses: UnresolvedImport[] = [];
   while (queue.length > 0) {
     const file = queue.shift();
     if (file === undefined || seen.has(file)) {
@@ -145,13 +163,16 @@ function walk(entry: string, isBlocked: (file: string) => boolean): WalkResult {
         continue;
       }
       const hit = resolveRelative(file, spec);
-      if (!hit || seen.has(hit) || isBlocked(hit)) {
+      if (!hit) {
+        misses.push({ file, spec });
         continue;
       }
-      queue.push(hit);
+      if (!seen.has(hit) && !isBlocked(hit)) {
+        queue.push(hit);
+      }
     }
   }
-  return { files: [...seen], subpaths };
+  return { files: [...seen], subpaths, misses };
 }
 
 /** erasableSyntaxOnly 下的 TS1294 逐文件清点。noResolve：只查给出的根
@@ -215,8 +236,11 @@ describe("uitest E2E 冒烟的运行时模块图", () => {
     return stubbed.has(rel) && !copiedSources.has(rel);
   });
   const coreFiles = new Set<string>();
+  const coreMisses: UnresolvedImport[] = [];
   for (const root of coreRoots) {
-    for (const file of walk(root, () => false).files) {
+    const coreWalk = walk(root, () => false);
+    coreMisses.push(...coreWalk.misses);
+    for (const file of coreWalk.files) {
       coreFiles.add(file);
     }
   }
@@ -263,6 +287,56 @@ describe("uitest E2E 冒烟的运行时模块图", () => {
       (name) => !coreNames.has(name) && !(name in COPIED_DESKTOP),
     );
     expect(unknown).toEqual([]);
+  });
+
+  it("COPIED_DESKTOP 的每个键仍被冒烟脚本引用（防拷贝件表悄悄过期）", () => {
+    const referenced = new Set(
+      [...script.matchAll(/hookFileUrl\(\s*"([^"]+)"\s*\)/g)].map((m) => m[1]),
+    );
+    const stale = Object.keys(COPIED_DESKTOP).filter(
+      (name) => !referenced.has(name),
+    );
+    expect(stale).toEqual([]);
+  });
+
+  /** 临时目录造文件的最小夹具：目录路径交给回调，用完必删 */
+  function withScratchDir(run: (dir: string) => void): void {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "uitest-guard-"));
+    try {
+      run(dir);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  it("resolveRelative 认 TS 风格 .js 后缀（NodeNext 写法 ./x.js 实指同名 x.ts）", () => {
+    withScratchDir((dir) => {
+      fs.writeFileSync(path.join(dir, "x.ts"), "export {};\n");
+      const from = path.join(dir, "a.ts");
+      expect(resolveRelative(from, "./x.js")).toBe(path.join(dir, "x.ts"));
+      expect(resolveRelative(from, "./x")).toBe(path.join(dir, "x.ts"));
+    });
+  });
+
+  it("walk 把解析落空的相对导入记进 misses（哨兵自检——遍历不空转）", () => {
+    withScratchDir((dir) => {
+      const entry = path.join(dir, "a.ts");
+      fs.writeFileSync(entry, 'import "./gone";\nexport {};\n');
+      const result = walk(entry, () => false);
+      expect(result.files).toEqual([entry]);
+      expect(result.misses).toEqual([{ file: entry, spec: "./gone" }]);
+    });
+  });
+
+  it("闭包里的相对导入都能解析到文件（落空即红——防路径拼错后守卫静默断链）", () => {
+    // prisma 生成物豁免：其 JSDoc 示例文本里的 import 会被正则假命中
+    //（宁严勿漏的代价），且生成物非人力所控
+    const generated =
+      path.join(DESKTOP_ROOT, "electron", "generated") + path.sep;
+    const unresolved = [...desktop.misses, ...coreMisses]
+      .filter((miss) => !miss.file.startsWith(generated))
+      .map((miss) => `${repoRel(miss.file)}:${miss.spec}`);
+    expect(unresolved).toEqual([]);
   });
 
   it("运行时加载的源码零不可擦除语法（参数属性 / enum——node strip-types 遇之即拒载）", () => {

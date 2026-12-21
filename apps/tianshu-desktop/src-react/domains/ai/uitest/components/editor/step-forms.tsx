@@ -764,7 +764,8 @@ function switchActAction(step: ActStep, action: ActStep["action"]): ActStep {
 
 /** drag 的目标定位链（PA 批 4a）——仅 ActForm 对 drag 步渲染：第二个
  *  LocatorChainEditor，行「选取元素」上提 onPick(hintIndex, "to")（未传
- *  onPick 不出按钮——与源定位链同口径），CaseDetailView 据此回填 step.to */
+ *  onPick 不出按钮——与源定位链同口径），详情页的录制编排
+ *  hooks/use-case-recorder 据此回填 step.to */
 interface DragTargetFieldProps {
   step: ActStep;
   onChange: StepSink;

@@ -2138,6 +2138,1001 @@ describe("CaseDetailView 编辑态：目录、优先级、?edit=1 与草稿（DR
   });
 });
 
+/** 「录制」= 进编辑态并立刻开录（DR43）：查看态标题行的「录制」经 enterEdit 进编辑态
+ *  （草稿非 null 的那一拍才开录——同一拍草稿还是 null，直接调读不到凭据） */
+describe("CaseDetailView 录制入口（DR43 / DR80）", () => {
+  it("「录制」= 进编辑态并开录（N6）：查看态点标题行「录制」→ 编辑态，recordStart 恰一次、带 startUrl / credentialId / caseId", async () => {
+    vi.mocked(UitestApi.caseGet).mockResolvedValue(
+      caseRow({ credentialId: 9 }),
+    );
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    expect(screen.queryByTestId("steps-editor")).toBeNull();
+    fireEvent.click(screen.getByTestId("case-record"));
+    await screen.findByTestId("steps-editor");
+    // 编辑态：标题行操作区不出，底部有「取消」「保存」
+    expect(screen.queryByTestId("case-actions")).toBeNull();
+    expect(saveButton()).toBeTruthy();
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.recordStart)).toHaveBeenCalledTimes(1),
+    );
+    expect(vi.mocked(UitestApi.recordStart)).toHaveBeenCalledWith({
+      startUrl: "https://a.test",
+      credentialId: 9,
+      caseId: 12,
+    });
+  });
+});
+
+/** 录制接线（第二批 Task 5，spec R17/R19/R20/R21/R22）：DR 批3 Task 9 抽成
+ *  hooks/use-case-recorder（DR80 第一步），本组是重建页面后接线的回归网——
+ *  CaseDetailView 编排：录制按钮态由 recordStatus 三态驱动；recordStep 经 insertStep
+ *  插入（selected 非 null 插 selected+1 否则尾，R20）；pickResult locator 替换选中
+ *  步骤指定 hint 行（chain splice 展开）；assert 三分支渲染层组装 expect 步草案
+ *  append；无录制会话的拾取先开空白会话（R19）；录制启动参数 startUrl 仅绝对
+ *  http(s) 才传（相对地址 about:blank 起步）、credentialId 非 null 才传键（主进程
+ *  硬拒 null）；JSON 模式录制步骤同 steps prop 变化由 StepsEditor 同步 jsonText
+ *  （不自动切模式）。PA 批 3 Task 8：pickResult 载荷带 frames 才落步骤——locator
+ *  回填与断言三分支同口径（不带不动、[] 删键、非空写入且是替换不是合并），目标
+ *  步骤的表单不出框架区块时不写也不删。入口：编辑态的「录制 / 停止录制」「添加
+ *  断言」「选取元素」都在编辑器里（steps-editor）；拾取提示条在步骤标签页。 */
+describe("CaseDetailView 录制接线（第二批 Task 5）", () => {
+  const GOTO_A: UitestStep = { kind: "goto", url: "/a" };
+  const GOTO_B: UitestStep = { kind: "goto", url: "/b" };
+  const ACT_TWO_LOCATORS: UitestStep = {
+    kind: "act",
+    action: "click",
+    locators: [
+      { by: "css", selector: ".one" },
+      { by: "css", selector: ".two" },
+    ],
+  };
+  const PICK_CHAIN = [{ by: "css", selector: ".picked" }];
+
+  /** 编辑器里的录制按钮（编辑态标题行的操作区不出，只有这一个「录制」） */
+  const recordButton = (): HTMLElement =>
+    screen.getByRole("button", { name: "录制" });
+
+  /** 进编辑态并点「录制」——本视图持有会话所有权（#4 事件消费守卫的
+   *  正向路径：三录制事件仅所有权方消费） */
+  async function startRecording(rowOverride?: Partial<UitestCaseRow>) {
+    await enterEditView(rowOverride);
+    fireEvent.click(recordButton());
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.recordStart)).toHaveBeenCalledTimes(1),
+    );
+  }
+
+  it("录制启动参数：绝对 baseUrl + 绑定凭据 → recordStart({startUrl, credentialId, caseId 本例})（第三批 spec §3-5）", async () => {
+    await enterEditView({ credentialId: 9 });
+    fireEvent.click(recordButton());
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.recordStart)).toHaveBeenCalledTimes(1),
+    );
+    expect(vi.mocked(UitestApi.recordStart)).toHaveBeenCalledWith({
+      startUrl: "https://a.test",
+      credentialId: 9,
+      caseId: 12,
+    });
+  });
+
+  it("录制启动参数：相对 baseUrl 不传 startUrl（about:blank 起步）；无凭据不传键；caseId 恒带", async () => {
+    await enterEditView({ baseUrl: "/relative", credentialId: null });
+    fireEvent.click(recordButton());
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.recordStart)).toHaveBeenCalledTimes(1),
+    );
+    expect(vi.mocked(UitestApi.recordStart)).toHaveBeenCalledWith({
+      caseId: 12,
+    });
+    const input = vi.mocked(UitestApi.recordStart).mock.calls[0][0];
+    expect("startUrl" in input).toBe(false);
+    expect("credentialId" in input).toBe(false);
+  });
+
+  it("recordStart 拒绝（凭据解封失败等）→ toast 录制启动失败", async () => {
+    vi.mocked(UitestApi.recordStart).mockRejectedValue(new Error("凭据不可用"));
+    await enterEditView();
+    fireEvent.click(recordButton());
+    await waitFor(() => expect(hasToast("录制启动失败")).toBe(true));
+  });
+
+  it("recordStatus 三态：started → 「停止录制」；stopped → 复位「录制」", async () => {
+    await startRecording();
+    act(() => emit("uitest:recordStatus", { status: "started" }));
+    expect(
+      await screen.findByRole("button", { name: "停止录制" }),
+    ).toBeTruthy();
+    act(() => emit("uitest:recordStatus", { status: "stopped" }));
+    expect(await screen.findByRole("button", { name: "录制" })).toBeTruthy();
+  });
+
+  it("recordStatus failed → toast 录制已中止（含原因）+ 按钮态复位", async () => {
+    await startRecording();
+    act(() => emit("uitest:recordStatus", { status: "started" }));
+    await screen.findByRole("button", { name: "停止录制" });
+    act(() =>
+      emit("uitest:recordStatus", {
+        status: "failed",
+        error: "浏览器退出",
+      }),
+    );
+    await waitFor(() => expect(hasToast("录制已中止")).toBe(true));
+    expect(await screen.findByRole("button", { name: "录制" })).toBeTruthy();
+  });
+
+  it("录制中点「停止录制」→ recordStop IPC", async () => {
+    await startRecording();
+    act(() => emit("uitest:recordStatus", { status: "started" }));
+    fireEvent.click(await screen.findByRole("button", { name: "停止录制" }));
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.recordStop)).toHaveBeenCalledTimes(1),
+    );
+  });
+
+  it("recordStep 事件 → 步骤插入选中卡之后（selected 场景，R20）", async () => {
+    await startRecording({
+      stepsJson: JSON.stringify([GOTO_A, GOTO_B]),
+    });
+    fireEvent.click(screen.getAllByTestId("step-card-toggle")[0]);
+    act(() =>
+      emit("uitest:recordStep", { step: { kind: "goto", url: "/rec" } }),
+    );
+    await waitFor(() =>
+      expect(screen.getAllByTestId("step-card")).toHaveLength(3),
+    );
+    const cards = screen.getAllByTestId("step-card");
+    expect(cards[0].textContent).toContain("/a");
+    expect(cards[1].textContent).toContain("/rec");
+    expect(cards[2].textContent).toContain("/b");
+  });
+
+  it("recordStep 事件 → 无选中卡追加尾部（尾场景，R20）", async () => {
+    await startRecording({
+      stepsJson: JSON.stringify([GOTO_A, GOTO_B]),
+    });
+    act(() =>
+      emit("uitest:recordStep", { step: { kind: "goto", url: "/rec" } }),
+    );
+    await waitFor(() =>
+      expect(screen.getAllByTestId("step-card")).toHaveLength(3),
+    );
+    const cards = screen.getAllByTestId("step-card");
+    expect(cards[2].textContent).toContain("/rec");
+  });
+
+  // —— recordStep/recordStatus 载荷 caseId 过滤（第三批 spec §3-5：多详情
+  //    页同开防串写——caseId 非空且≠本例忽略；缺席=空白拾取会话现状行为）
+
+  it("recordStep 载荷 caseId≠本例 → 忽略（步骤不插入）；recordStatus 同滤（按钮态不翻转）", async () => {
+    await startRecording({ stepsJson: JSON.stringify([GOTO_A]) });
+    act(() =>
+      emit("uitest:recordStep", {
+        step: { kind: "goto", url: "/other-case" },
+        caseId: 999,
+      }),
+    );
+    expect(screen.getAllByTestId("step-card")).toHaveLength(1);
+    // 异例 status 不驱动本视图按钮态（started 也不翻转「停止录制」）
+    act(() => emit("uitest:recordStatus", { status: "started", caseId: 999 }));
+    expect(recordButton()).toBeTruthy();
+    // 异例 stopped 同样不释放（会话不属本例）
+    act(() => emit("uitest:recordStatus", { status: "stopped", caseId: 999 }));
+    expect(recordButton()).toBeTruthy();
+  });
+
+  it("recordStep 载荷 caseId=本例 → 照常插入（过滤只拦异例）", async () => {
+    await startRecording({ stepsJson: JSON.stringify([GOTO_A]) });
+    act(() =>
+      emit("uitest:recordStep", {
+        step: { kind: "goto", url: "/rec" },
+        caseId: 12,
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getAllByTestId("step-card")).toHaveLength(2),
+    );
+    const cards = screen.getAllByTestId("step-card");
+    expect(cards[1].textContent).toContain("/rec");
+  });
+
+  it("JSON 模式下 recordStep → draft.steps 更新 + 查看态显示同步（不自动切模式，R22）", async () => {
+    await startRecording({ stepsJson: JSON.stringify([GOTO_A]) });
+    fireEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    act(() =>
+      emit("uitest:recordStep", { step: { kind: "goto", url: "/rec" } }),
+    );
+    // 查看态（进入 JSON 模式默认）pretty 回显追加后的步骤
+    await waitFor(() =>
+      expect(screen.getByTestId("json-highlight-view").textContent).toBe(
+        JSON.stringify([GOTO_A, { kind: "goto", url: "/rec" }], null, 2),
+      ),
+    );
+    expect(screen.queryAllByTestId("step-card")).toHaveLength(0);
+  });
+
+  it("拾取回填：点定位行「选取元素」→ 先开空白会话再 pickStart(locator)（R19）；pickResult 替换指定 hint（chain splice 展开）", async () => {
+    await enterEditView({ stepsJson: JSON.stringify([ACT_TWO_LOCATORS]) });
+    fireEvent.click(screen.getAllByTestId("step-card-toggle")[0]);
+    fireEvent.click(screen.getAllByTestId("locator-pick")[1]);
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.pickStart)).toHaveBeenCalledWith("locator"),
+    );
+    // 无会话自动开空白会话：recordStart({}) 先于 pickStart
+    expect(vi.mocked(UitestApi.recordStart)).toHaveBeenCalledWith({});
+    const startOrder = vi.mocked(UitestApi.recordStart).mock
+      .invocationCallOrder[0];
+    const pickOrder = vi.mocked(UitestApi.pickStart).mock
+      .invocationCallOrder[0];
+    expect(startOrder).toBeLessThan(pickOrder);
+    // 回填：hint 1（.two）被拾取 chain 替换（splice 展开），.one 保留
+    act(() =>
+      emit("uitest:pickResult", {
+        result: {
+          kind: "locator",
+          chain: [
+            { by: "role", role: "button", name: "提交" },
+            { by: "css", selector: ".fallback" },
+          ],
+        },
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getAllByTestId("locator-hint-row")).toHaveLength(3),
+    );
+    expect((screen.getByLabelText("角色名") as HTMLInputElement).value).toBe(
+      "button",
+    );
+    expect(
+      (screen.getByLabelText("可访问名（可选）") as HTMLInputElement).value,
+    ).toBe("提交");
+    const cssInputs = screen.getAllByLabelText(
+      "CSS 选择器",
+    ) as HTMLInputElement[];
+    expect(cssInputs.map((input) => input.value)).toEqual([
+      ".one",
+      ".fallback",
+    ]);
+  });
+
+  it("拾取回填无选中卡（拾取中折叠）→ toast 先展开要编辑的步骤", async () => {
+    await enterEditView({ stepsJson: JSON.stringify([ACT_TWO_LOCATORS]) });
+    fireEvent.click(screen.getAllByTestId("step-card-toggle")[0]);
+    fireEvent.click(screen.getAllByTestId("locator-pick")[0]);
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.pickStart)).toHaveBeenCalledTimes(1),
+    );
+    // 拾取进行中折叠卡（selected → null）后回填
+    fireEvent.click(screen.getAllByTestId("step-card-toggle")[0]);
+    act(() =>
+      emit("uitest:pickResult", {
+        result: { kind: "locator", chain: [{ by: "css", selector: ".x" }] },
+      }),
+    );
+    await waitFor(() => expect(hasToast("先展开要编辑的步骤")).toBe(true));
+    // 步骤不被改写（折叠摘要仍显原定位链）
+    expect(screen.getAllByTestId("step-card")[0].textContent).toContain(
+      "click css:.one >> css:.two",
+    );
+  });
+
+  it("pickResult 断言三分支 → 渲染层组装 expect 步草案 append（尾部）", async () => {
+    await startRecording({ stepsJson: JSON.stringify([GOTO_A]) });
+    act(() =>
+      emit("uitest:pickResult", {
+        result: { kind: "assertVisible", chain: PICK_CHAIN },
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getAllByTestId("step-card")).toHaveLength(2),
+    );
+    act(() =>
+      emit("uitest:pickResult", {
+        result: { kind: "assertText", chain: PICK_CHAIN, text: "你好" },
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getAllByTestId("step-card")).toHaveLength(3),
+    );
+    act(() =>
+      emit("uitest:pickResult", {
+        result: { kind: "assertValue", chain: PICK_CHAIN, value: "v1" },
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getAllByTestId("step-card")).toHaveLength(4),
+    );
+    const cards = screen.getAllByTestId("step-card");
+    expect(cards[1].textContent).toContain("visible css:.picked");
+    expect(cards[2].textContent).toContain('text css:.picked "你好"');
+    expect(cards[3].textContent).toContain("value css:.picked value=v1");
+  });
+
+  it("pickResult 带 frames：locator 回填一并写入步骤——「所在框架」区块出现并带该路径", async () => {
+    await enterEditView({ stepsJson: JSON.stringify([ACT_TWO_LOCATORS]) });
+    fireEvent.click(screen.getAllByTestId("step-card-toggle")[0]);
+    fireEvent.click(screen.getAllByTestId("locator-pick")[0]);
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.pickStart)).toHaveBeenCalledWith("locator"),
+    );
+    act(() =>
+      emit("uitest:pickResult", {
+        result: {
+          kind: "locator",
+          chain: PICK_CHAIN,
+          frames: [[{ by: "css", selector: "#outer" }]],
+        },
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        (
+          screen
+            .getByTestId("frame-path-editor")
+            .querySelector("input") as HTMLInputElement
+        ).value,
+      ).toBe("#outer"),
+    );
+  });
+
+  it("pickResult 断言分支带 frames → 组装的 expect 步带 frames（卡片摘要带 frame: 前缀）", async () => {
+    const frames = [[{ by: "css", selector: "#outer" }]];
+    await startRecording({ stepsJson: JSON.stringify([GOTO_A]) });
+    act(() =>
+      emit("uitest:pickResult", {
+        result: {
+          kind: "assertVisible",
+          chain: PICK_CHAIN,
+          frames,
+        },
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getAllByTestId("step-card")).toHaveLength(2),
+    );
+    expect(screen.getAllByTestId("step-card")[1].textContent).toContain(
+      "frame: #outer visible css:.picked",
+    );
+    act(() =>
+      emit("uitest:pickResult", {
+        result: {
+          kind: "assertText",
+          chain: PICK_CHAIN,
+          text: "你好",
+          frames,
+        },
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getAllByTestId("step-card")).toHaveLength(3),
+    );
+    act(() =>
+      emit("uitest:pickResult", {
+        result: {
+          kind: "assertValue",
+          chain: PICK_CHAIN,
+          value: "v1",
+          frames,
+        },
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getAllByTestId("step-card")).toHaveLength(4),
+    );
+    expect(screen.getAllByTestId("step-card")[2].textContent).toContain(
+      'frame: #outer text css:.picked "你好"',
+    );
+    expect(screen.getAllByTestId("step-card")[3].textContent).toContain(
+      "frame: #outer value css:.picked value=v1",
+    );
+  });
+
+  it("pickResult 不带 frames → 不动步骤既有 frames；带 frames: [] → 删掉 frames 键（框架层清空）", async () => {
+    const inFrame = {
+      ...ACT_TWO_LOCATORS,
+      frames: [[{ by: "css", selector: "#outer" }]],
+    };
+    await enterEditView({ stepsJson: JSON.stringify([inFrame]) });
+    fireEvent.click(screen.getAllByTestId("step-card-toggle")[0]);
+    fireEvent.click(screen.getAllByTestId("locator-pick")[0]);
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.pickStart)).toHaveBeenCalledWith("locator"),
+    );
+    act(() =>
+      emit("uitest:pickResult", {
+        result: {
+          kind: "locator",
+          chain: [{ by: "css", selector: ".replaced" }],
+        },
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        (screen.getAllByLabelText("CSS 选择器")[0] as HTMLInputElement).value,
+      ).toBe(".replaced"),
+    );
+    // frames 没被动：框架层还在，值不变（区块对 act 步骤常显，不能拿它在不在场当证据）
+    expect(screen.getAllByTestId("frame-level")).toHaveLength(1);
+    expect(
+      (
+        screen
+          .getByTestId("frame-path-editor")
+          .querySelector("input") as HTMLInputElement
+      ).value,
+    ).toBe("#outer");
+    fireEvent.click(screen.getAllByTestId("locator-pick")[0]);
+    act(() =>
+      emit("uitest:pickResult", {
+        result: {
+          kind: "locator",
+          chain: [{ by: "css", selector: ".again" }],
+          frames: [],
+        },
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        (screen.getAllByLabelText("CSS 选择器")[0] as HTMLInputElement).value,
+      ).toBe(".again"),
+    );
+    // frames: [] → 删键：框架层清空（区块仍在，只剩「添加框架层」）
+    expect(screen.queryByTestId("frame-level")).toBeNull();
+  });
+
+  it("pickResult 带 frames: [] → 回填删掉的是 frames 键本身、断言组装步不落键（JSON 模式读回步骤数据）", async () => {
+    const inFrame = {
+      ...ACT_TWO_LOCATORS,
+      frames: [[{ by: "css", selector: "#outer" }]],
+    };
+    await enterEditView({ stepsJson: JSON.stringify([inFrame]) });
+    fireEvent.click(screen.getAllByTestId("step-card-toggle")[0]);
+    fireEvent.click(screen.getAllByTestId("locator-pick")[0]);
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.pickStart)).toHaveBeenCalledWith("locator"),
+    );
+    act(() =>
+      emit("uitest:pickResult", {
+        result: { kind: "locator", chain: PICK_CHAIN, frames: [] },
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        (screen.getAllByLabelText("CSS 选择器")[0] as HTMLInputElement).value,
+      ).toBe(".picked"),
+    );
+    const trigger = screen.getByRole("button", { name: "添加断言" });
+    fireEvent.pointerDown(trigger, { button: 0 });
+    fireEvent.click(trigger);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "断言文本" }));
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.pickStart)).toHaveBeenCalledWith("assertText"),
+    );
+    act(() =>
+      emit("uitest:pickResult", {
+        result: {
+          kind: "assertText",
+          chain: PICK_CHAIN,
+          text: "你好",
+          frames: [],
+        },
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getAllByTestId("step-card")).toHaveLength(2),
+    );
+    // 留 frames: [] 同样不出框架层——上一条只读得出「层清空」。这里读回步骤数据：
+    // act 步的 frames 键被删掉（不是留空数组），组装的 expect 步不落 frames 键——
+    // stepsJson 与 JSON 视图都不出现 frames（先锚定视图里确实是回填后的步骤数据，
+    // 否定断言才可信）
+    fireEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    const jsonText =
+      screen.getByTestId("json-highlight-view").textContent ?? "";
+    expect(jsonText).toContain('"selector": ".picked"');
+    expect(jsonText).not.toContain("frames");
+  });
+
+  it("scroll 步上拾取带 frames 的结果 → 照常写入（PA 批 4a：scroll 进 frame，表单出区块）", async () => {
+    const scroll: UitestStep = {
+      kind: "act",
+      action: "scroll",
+      locators: [{ by: "css", selector: "#target" }],
+      frames: [[{ by: "css", selector: "#outer" }]],
+    };
+    await enterEditView({ stepsJson: JSON.stringify([scroll]) });
+    fireEvent.click(screen.getAllByTestId("step-card-toggle")[0]);
+    fireEvent.click(screen.getAllByTestId("locator-pick")[0]);
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.pickStart)).toHaveBeenCalledWith("locator"),
+    );
+    act(() =>
+      emit("uitest:pickResult", {
+        result: {
+          kind: "locator",
+          chain: PICK_CHAIN,
+          frames: [[{ by: "css", selector: "#inner" }]],
+        },
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        (screen.getAllByLabelText("CSS 选择器")[0] as HTMLInputElement).value,
+      ).toBe(".picked"),
+    );
+    // DOM 序：步骤定位链在前、框架层在后——框架层的值换成载荷的 #inner
+    // （节点在 waitFor 内现抓：回填触发的重渲染若换节点，外抓的引用会
+    // 一直读到旧值而误超时）
+    await waitFor(() =>
+      expect(
+        (screen.getAllByLabelText("CSS 选择器")[1] as HTMLInputElement).value,
+      ).toBe("#inner"),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    const jsonText =
+      screen.getByTestId("json-highlight-view").textContent ?? "";
+    expect(jsonText).toContain("#inner");
+    expect(jsonText).not.toContain("#outer");
+  });
+
+  it("pickResult 非空 frames 回填到已有 frames 的步骤 → 替换不是合并（JSON 模式读回只有新路径）", async () => {
+    const inFrame = {
+      ...ACT_TWO_LOCATORS,
+      frames: [[{ by: "css", selector: "#outer" }]],
+    };
+    await enterEditView({ stepsJson: JSON.stringify([inFrame]) });
+    fireEvent.click(screen.getAllByTestId("step-card-toggle")[0]);
+    fireEvent.click(screen.getAllByTestId("locator-pick")[0]);
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.pickStart)).toHaveBeenCalledWith("locator"),
+    );
+    act(() =>
+      emit("uitest:pickResult", {
+        result: {
+          kind: "locator",
+          chain: PICK_CHAIN,
+          frames: [[{ by: "css", selector: "#inner" }]],
+        },
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        (screen.getAllByLabelText("CSS 选择器")[0] as HTMLInputElement).value,
+      ).toBe(".picked"),
+    );
+    // 读回整步：定位行 0 被拾取链替换（行 1 的 .two 保留），frames 恰是新路径
+    // 一层（合并会读回 #outer、#inner 两层）
+    fireEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    const jsonText =
+      screen.getByTestId("json-highlight-view").textContent ?? "";
+    expect(JSON.parse(jsonText)).toEqual([
+      {
+        ...inFrame,
+        locators: [...PICK_CHAIN, { by: "css", selector: ".two" }],
+        frames: [[{ by: "css", selector: "#inner" }]],
+      },
+    ]);
+  });
+
+  it("拾取进行中把 expect 切到 url（表单不出框架区块）、结果才到 → frames 不写也不删（JSON 模式读回）", async () => {
+    const text: UitestStep = {
+      kind: "expect",
+      matcher: "text",
+      locators: [{ by: "css", selector: "#n" }],
+      args: { text: "1" },
+    };
+    await enterEditView({ stepsJson: JSON.stringify([text]) });
+    fireEvent.click(screen.getAllByTestId("step-card-toggle")[0]);
+    fireEvent.click(screen.getAllByTestId("locator-pick")[0]);
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.pickStart)).toHaveBeenCalledWith("locator"),
+    );
+    // 拾取在途：切到不出框架区块的 url，拾取结果随后才到
+    await selectOption(screen.getByLabelText("断言类型"), "url");
+    act(() =>
+      emit("uitest:pickResult", {
+        result: {
+          kind: "locator",
+          chain: PICK_CHAIN,
+          frames: [[{ by: "css", selector: "#outer" }]],
+        },
+      }),
+    );
+    // 切回定位类：定位链已被替换（回填确实发生），框架层没有出现
+    await selectOption(screen.getByLabelText("断言类型"), "text");
+    await waitFor(() =>
+      expect(
+        (screen.getAllByLabelText("CSS 选择器")[0] as HTMLInputElement).value,
+      ).toBe(".picked"),
+    );
+    expect(screen.queryByTestId("frame-level")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    const jsonText =
+      screen.getByTestId("json-highlight-view").textContent ?? "";
+    expect(JSON.parse(jsonText)).toEqual([{ ...text, locators: PICK_CHAIN }]);
+  });
+
+  it("「添加断言」下拉 → 无会话自动开空白会话 + pickStart(kind)", async () => {
+    await enterEditView();
+    const trigger = screen.getByRole("button", { name: "添加断言" });
+    fireEvent.pointerDown(trigger, { button: 0 });
+    fireEvent.click(trigger);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "断言文本" }));
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.pickStart)).toHaveBeenCalledWith("assertText"),
+    );
+    expect(vi.mocked(UitestApi.recordStart)).toHaveBeenCalledWith({});
+  });
+
+  it("拾取进行中提示条（步骤标签页、编辑器上方）：「取消拾取」→ pickCancel IPC 被调 + 提示本地消失；pickResult 到达同样收起（第三批 spec §3-3）", async () => {
+    await enterEditView({ stepsJson: JSON.stringify([ACT_TWO_LOCATORS]) });
+    fireEvent.click(screen.getAllByTestId("step-card-toggle")[0]);
+    fireEvent.click(screen.getAllByTestId("locator-pick")[0]);
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.pickStart)).toHaveBeenCalledTimes(1),
+    );
+    // 拾取提示条出现（取消入口同区）
+    const hint = await screen.findByTestId("pick-hint");
+    expect(hint.textContent).toContain("选取元素");
+    expect(
+      hint.compareDocumentPosition(screen.getByTestId("steps-editor")) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "取消拾取" }));
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.pickCancel)).toHaveBeenCalledTimes(1),
+    );
+    // 消失链路是本地复位（cancelPick 主进程无事件回流）
+    await waitFor(() => expect(screen.queryByTestId("pick-hint")).toBeNull());
+
+    // 再发起拾取 → pickResult 到达同样收起
+    fireEvent.click(screen.getAllByTestId("locator-pick")[0]);
+    await waitFor(() =>
+      expect(screen.queryByTestId("pick-hint")).not.toBeNull(),
+    );
+    act(() =>
+      emit("uitest:pickResult", {
+        result: { kind: "locator", chain: [{ by: "css", selector: ".x" }] },
+      }),
+    );
+    await waitFor(() => expect(screen.queryByTestId("pick-hint")).toBeNull());
+  });
+
+  it("选中卡下连发 recordStep：锚点随插推进，依次落 selected+1 链不逆序（fix #1）", async () => {
+    await startRecording({
+      stepsJson: JSON.stringify([GOTO_A, GOTO_B]),
+    });
+    fireEvent.click(screen.getAllByTestId("step-card-toggle")[0]);
+    act(() => {
+      emit("uitest:recordStep", { step: { kind: "goto", url: "/s1" } });
+      emit("uitest:recordStep", { step: { kind: "goto", url: "/s2" } });
+    });
+    await waitFor(() =>
+      expect(screen.getAllByTestId("step-card")).toHaveLength(4),
+    );
+    const cards = screen.getAllByTestId("step-card");
+    expect(cards[0].textContent).toContain("/a");
+    expect(cards[1].textContent).toContain("/s1");
+    expect(cards[2].textContent).toContain("/s2");
+    expect(cards[3].textContent).toContain("/b");
+    // 视觉选中随最后插入步推进（照编辑器 addStep 的 applySelected 模式
+    // ——拾取目标 ref 与展开卡不脱节）
+    const forms = screen.getAllByTestId("step-form-goto");
+    expect(forms).toHaveLength(1);
+    expect(cards[2].contains(forms[0])).toBe(true);
+  });
+
+  it("背靠背 recordStep 同步双发：两步都在（fix #2 函数式更新丢步回归）", async () => {
+    await startRecording({
+      stepsJson: JSON.stringify([GOTO_A, GOTO_B]),
+    });
+    act(() => {
+      emit("uitest:recordStep", { step: { kind: "goto", url: "/s1" } });
+      emit("uitest:recordStep", { step: { kind: "goto", url: "/s2" } });
+    });
+    await waitFor(() =>
+      expect(screen.getAllByTestId("step-card")).toHaveLength(4),
+    );
+    const texts = screen
+      .getAllByTestId("step-card")
+      .map((card) => card.textContent);
+    expect(texts[2]).toContain("/s1");
+    expect(texts[3]).toContain("/s2");
+  });
+
+  it("录制插入跨 undo 栈（第三批 spec §3-6 销账核实）：undo 可回到插入前态、redo 可恢复（外部变化并入历史不重置）", async () => {
+    await startRecording({
+      stepsJson: JSON.stringify([GOTO_A, GOTO_B]),
+    });
+    // 先做一次手工编辑垫栈（undo 语义跨录制不整体失效的观察点）
+    fireEvent.click(screen.getAllByRole("button", { name: "复制此步" })[0]);
+    await waitFor(() =>
+      expect(screen.getAllByTestId("step-card")).toHaveLength(3),
+    );
+    act(() =>
+      emit("uitest:recordStep", { step: { kind: "goto", url: "/rec" } }),
+    );
+    await waitFor(() =>
+      expect(screen.getAllByTestId("step-card")).toHaveLength(4),
+    );
+    // undo ×1：撤掉录制插入步（回到插入前 3 步态）
+    const undoButton = screen.getByRole("button", {
+      name: "撤销",
+    }) as HTMLButtonElement;
+    expect(undoButton.disabled).toBe(false);
+    fireEvent.click(undoButton);
+    await waitFor(() =>
+      expect(screen.getAllByTestId("step-card")).toHaveLength(3),
+    );
+    // redo：恢复录制插入步（锚点 null → 插入落末位）
+    const redoButton = screen.getByRole("button", {
+      name: "重做",
+    }) as HTMLButtonElement;
+    expect(redoButton.disabled).toBe(false);
+    fireEvent.click(redoButton);
+    await waitFor(() =>
+      expect(screen.getAllByTestId("step-card")).toHaveLength(4),
+    );
+    expect(screen.getAllByTestId("step-card")[3].textContent).toContain("/rec");
+    // undo 仍可继续回退手工编辑（栈未因录制插入清空）
+    fireEvent.click(undoButton);
+    await waitFor(() =>
+      expect(screen.getAllByTestId("step-card")).toHaveLength(3),
+    );
+    fireEvent.click(undoButton);
+    await waitFor(() =>
+      expect(screen.getAllByTestId("step-card")).toHaveLength(2),
+    );
+  });
+
+  it("录制中取消编辑 → 自动 recordStop（fix #3：退出编辑即放弃本条落点）", async () => {
+    await startRecording();
+    act(() => emit("uitest:recordStatus", { status: "started" }));
+    await screen.findByRole("button", { name: "停止录制" });
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.recordStop)).toHaveBeenCalledTimes(1),
+    );
+    // 退出编辑态（StepsEditor 卸载、停止面随编辑器消失）
+    await waitFor(() =>
+      expect(screen.queryByTestId("steps-editor")).toBeNull(),
+    );
+  });
+
+  it("录制中保存成功 → 自动 recordStop（fix #3）", async () => {
+    vi.mocked(UitestApi.caseUpdate).mockResolvedValue(caseRow());
+    await startRecording();
+    act(() => emit("uitest:recordStatus", { status: "started" }));
+    fireEvent.click(saveButton());
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.caseUpdate)).toHaveBeenCalledTimes(1),
+    );
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.recordStop)).toHaveBeenCalledTimes(1),
+    );
+  });
+
+  it("他视图启动的录制事件不被本视图消费（fix #4 所有权守卫）", async () => {
+    await enterEditView({ stepsJson: JSON.stringify([GOTO_A]) });
+    // 未持有会话所有权：started/recordStep/pickResult 全部忽略
+    act(() => {
+      emit("uitest:recordStatus", { status: "started" });
+      emit("uitest:recordStep", {
+        step: { kind: "goto", url: "/foreign" },
+      });
+      emit("uitest:pickResult", {
+        result: { kind: "assertVisible", chain: PICK_CHAIN },
+      });
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.queryByRole("button", { name: "停止录制" })).toBeNull();
+    expect(screen.getAllByTestId("step-card")).toHaveLength(1);
+    // 本视图启动后恢复消费
+    fireEvent.click(recordButton());
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.recordStart)).toHaveBeenCalledTimes(1),
+    );
+    act(() =>
+      emit("uitest:recordStep", { step: { kind: "goto", url: "/own" } }),
+    );
+    await waitFor(() =>
+      expect(screen.getAllByTestId("step-card")).toHaveLength(2),
+    );
+  });
+
+  it("重开覆盖时序：会话存活再点录制 → 中间态 stopped 不释放所有权，started 消费 + 后续 recordStep 不丢（fix round 2）", async () => {
+    await enterEditView({ stepsJson: JSON.stringify([GOTO_A]) });
+    // 模拟 host 重开语义（vi.fn 无重开面是测试盲区根因）：会话存活时主
+    // 进程 recordStart 先 recorderHost().stop() 善后旧会话——stopped 广
+    // 播有意不抑制（uitest-ipc.ts 注释），随后 started 再 resolve。事件
+    // 在 recordStart 在途窗口内依序派发
+    vi.mocked(UitestApi.recordStart).mockImplementation(async () => {
+      emit("uitest:recordStatus", { status: "stopped" });
+      emit("uitest:recordStatus", { status: "started" });
+    });
+    fireEvent.click(recordButton());
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.recordStart)).toHaveBeenCalledTimes(1),
+    );
+    // recording 态最终 true：中间态 stopped 若释放所有权，紧随的 started
+    // 被守卫忽略——按钮不翻转、本会话 recordStep/pickResult 全静默丢弃
+    // （每次重试重演同环）
+    expect(
+      await screen.findByRole("button", { name: "停止录制" }),
+    ).toBeTruthy();
+    // 所有权存活：后续 recordStep 仍被消费
+    act(() =>
+      emit("uitest:recordStep", { step: { kind: "goto", url: "/rec" } }),
+    );
+    await waitFor(() =>
+      expect(screen.getAllByTestId("step-card")).toHaveLength(2),
+    );
+  });
+
+  it("停录冲刷：点停止 → flush 的 recordStep 先于 stopped 到达仍被消费（final #1）", async () => {
+    await startRecording({ stepsJson: JSON.stringify([GOTO_A]) });
+    act(() => emit("uitest:recordStatus", { status: "started" }));
+    await screen.findByRole("button", { name: "停止录制" });
+    fireEvent.click(screen.getByRole("button", { name: "停止录制" }));
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.recordStop)).toHaveBeenCalledTimes(1),
+    );
+    // 「输完最后字段→点停止录制」收尾流：host.stop() 冲刷缓发合并段
+    // fill（末值）经 recordStep 广播回来——所有权延迟到 stopped 释放，
+    // 该步不被守卫丢弃
+    act(() =>
+      emit("uitest:recordStep", {
+        step: {
+          kind: "act",
+          action: "fill",
+          locators: [{ by: "css", selector: ".name" }],
+          value: "末值",
+        },
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getAllByTestId("step-card")).toHaveLength(2),
+    );
+    // stopped 终结：所有权随 stopped 释放，其后 recordStep 不再消费
+    act(() => emit("uitest:recordStatus", { status: "stopped" }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    act(() =>
+      emit("uitest:recordStep", { step: { kind: "goto", url: "/late" } }),
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.getAllByTestId("step-card")).toHaveLength(2);
+  });
+
+  it("录制中卸载（路由离开）→ 自动 recordStop（final #2：不留孤儿 headed 会话）", async () => {
+    const { unmount } = renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByTestId("case-edit"));
+    await screen.findByTestId("steps-editor");
+    fireEvent.click(recordButton());
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.recordStart)).toHaveBeenCalledTimes(1),
+    );
+    act(() => emit("uitest:recordStatus", { status: "started" }));
+    // draft 干净可直接导航离开（useBlocker 只拦 dirty）——卸载即停录
+    // （冲刷无处落地=放弃，语义正确）
+    unmount();
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.recordStop)).toHaveBeenCalledTimes(1),
+    );
+  });
+
+  it("卸载 off：三录制事件监听器移除", async () => {
+    const { unmount } = renderCaseView();
+    await screen.findByText("登录冒烟");
+    expect(listeners.get("uitest:recordStep")).toHaveLength(1);
+    expect(listeners.get("uitest:recordStatus")).toHaveLength(1);
+    expect(listeners.get("uitest:pickResult")).toHaveLength(1);
+    unmount();
+    expect((listeners.get("uitest:recordStep") ?? []).length).toBe(0);
+    expect((listeners.get("uitest:recordStatus") ?? []).length).toBe(0);
+    expect((listeners.get("uitest:pickResult") ?? []).length).toBe(0);
+  });
+});
+
+// PA 批 4a Task 8 追加：drag 的目标定位链拾取回填 step.to；拾取进行中切离
+// drag、删掉被拾取的目标行。
+describe("drag 目标定位链的拾取回填（PA 批 4a）", () => {
+  const emptyTargetDrag = (): UitestStep => ({
+    kind: "act",
+    action: "drag",
+    locators: [{ by: "css", selector: "#item" }],
+    to: [{ by: "css", selector: "" }],
+  });
+
+  it("drag 的目标行「选取元素」→ 回填 step.to（源 locators 不动；载荷的 frames 不落到步骤上）", async () => {
+    await enterEditView({ stepsJson: JSON.stringify([emptyTargetDrag()]) });
+    fireEvent.click(screen.getAllByTestId("step-card-toggle")[0]);
+    // DOM 序：源定位行的选取按钮在前，目标行的在后
+    fireEvent.click(screen.getAllByTestId("locator-pick")[1]);
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.pickStart)).toHaveBeenCalledWith("locator"),
+    );
+    act(() =>
+      emit("uitest:pickResult", {
+        result: {
+          kind: "locator",
+          chain: [{ by: "css", selector: ".bin" }],
+          frames: [[{ by: "css", selector: "#elsewhere" }]],
+        },
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        (screen.getAllByLabelText("CSS 选择器")[1] as HTMLInputElement).value,
+      ).toBe(".bin"),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    const jsonText =
+      screen.getByTestId("json-highlight-view").textContent ?? "";
+    expect(jsonText).toContain('"selector": "#item"');
+    expect(jsonText).toContain('"selector": ".bin"');
+    expect(jsonText).not.toContain("#elsewhere");
+  });
+
+  it("拾取进行中把 drag 切成 click（目标行随之消失）、结果才到 → 步骤不被改写", async () => {
+    await enterEditView({ stepsJson: JSON.stringify([emptyTargetDrag()]) });
+    fireEvent.click(screen.getAllByTestId("step-card-toggle")[0]);
+    fireEvent.click(screen.getAllByTestId("locator-pick")[1]);
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.pickStart)).toHaveBeenCalledWith("locator"),
+    );
+    await selectOption(screen.getByLabelText("动作"), "click");
+    act(() =>
+      emit("uitest:pickResult", {
+        result: { kind: "locator", chain: [{ by: "css", selector: ".x" }] },
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    const jsonText =
+      screen.getByTestId("json-highlight-view").textContent ?? "";
+    expect(jsonText).toContain('"action": "click"');
+    expect(jsonText).toContain('"selector": "#item"');
+    expect(jsonText).not.toContain(".x");
+  });
+
+  it("拾取进行中删掉被拾取的目标行（to 成空链）、结果才到 → 行号越界，步骤不被改写", async () => {
+    await enterEditView({ stepsJson: JSON.stringify([emptyTargetDrag()]) });
+    fireEvent.click(screen.getAllByTestId("step-card-toggle")[0]);
+    fireEvent.click(screen.getAllByTestId("locator-pick")[1]);
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.pickStart)).toHaveBeenCalledWith("locator"),
+    );
+    // 删掉目标链唯一的一行（DOM 序：源定位行的移除按钮在前，目标行的在后）
+    fireEvent.click(screen.getAllByRole("button", { name: "移除" })[1]);
+    // 场景锚：只剩源定位链那一行、值仍是 #item——目标行确实删掉了（to 成
+    // 空链）；若误删了源行，剩下的是空值的目标行
+    expect(
+      (screen.getByLabelText("CSS 选择器") as HTMLInputElement).value,
+    ).toBe("#item");
+    act(() =>
+      emit("uitest:pickResult", {
+        result: { kind: "locator", chain: [{ by: "css", selector: ".x" }] },
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    const jsonText =
+      screen.getByTestId("json-highlight-view").textContent ?? "";
+    // 读回整步：仍是 to 为空链的 drag 步——源定位链与 to 都没被拾取链改写
+    expect(JSON.parse(jsonText)).toEqual([
+      {
+        kind: "act",
+        action: "drag",
+        locators: [{ by: "css", selector: "#item" }],
+        to: [],
+      },
+    ]);
+  });
+});
+
 // PA 批 4b 合并后补充修复（台账 P3-12）：表单模式保存先过一遍 parseSteps。
 // 完整度闸不镜像 schema 的全部规则——手写文件名含 `/` 的 upload 步按闸是
 // 「完整」的（文件名非空、内容非空），此前能从表单模式落库；落库后详情面

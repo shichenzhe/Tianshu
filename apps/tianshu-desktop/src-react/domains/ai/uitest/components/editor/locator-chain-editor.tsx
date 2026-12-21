@@ -206,8 +206,9 @@ function HintRow({ hint, idPrefix, onChange, onRemove, onPick }: HintRowProps) {
 export interface LocatorChainEditorProps {
   chain: LocatorChain;
   onChange: (next: LocatorChain) => void;
-  /** 行「选取元素」上提（hintIndex；第二批 Task 5——CaseDetailView 编排
-   *  拾取会话与回填目标，未传不渲染按钮） */
+  /** 行「选取元素」上提（hintIndex；第二批 Task 5——详情页的录制编排
+   *  hooks/use-case-recorder 持拾取会话与回填目标，经页面 / 步骤标签页传下来；
+   *  未传不渲染按钮） */
   onPick?: (hintIndex: number) => void;
 }
 

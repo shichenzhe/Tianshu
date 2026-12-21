@@ -25,6 +25,7 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import type { UitestStep } from "@tianshu/core/uitest/schema";
+import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { UitestApi, type UitestCaseRow } from "../../api/uitest.api";
@@ -34,6 +35,7 @@ import { RUNS_PATH } from "../../lib/run-list";
 import { groupRunSteps } from "../../lib/run-viewer";
 import StepsEditor from "../editor/steps-editor";
 import type { CaseEditDraft } from "../editor/use-case-draft";
+import { HOVER_CLASS } from "../runs-classes";
 import { StepList } from "../step-list";
 
 export interface StepsTabProps {
@@ -71,7 +73,10 @@ export function StepsTab({
   return <StepPane row={row} steps={parsed.steps} />;
 }
 
-/** 编辑态：步骤编辑器（受控——步骤在草稿里，改动经 updateDraft 写回） */
+/** 编辑态：拾取进行中的提示条（第三批 spec §3-3——取消入口同区：拾取指示只在注入
+ *  页内，渲染层此前没有取消通道）+ 步骤编辑器（受控——步骤在草稿里，改动经
+ *  updateDraft 写回；录制启停、「添加断言」、「选取元素」都在编辑器的工具条 / 表单
+ *  里，状态与处理函数全部取自 recorder——编辑器不自持录制态） */
 function EditPane({
   draft,
   updateDraft,
@@ -81,17 +86,47 @@ function EditPane({
   updateDraft: StepsTabProps["updateDraft"];
   recorder: CaseRecorder;
 }): JSX.Element {
+  const { t } = useTranslation(["uitest"]);
   return (
     <div
       data-testid="case-steps-tab"
       className="flex min-h-0 flex-1 flex-col gap-3"
     >
+      {recorder.pickingKind !== null && (
+        <div
+          data-testid="pick-hint"
+          className="flex shrink-0 items-center justify-between gap-3 rounded-lg border border-primary/30 bg-primary-subtle px-3 py-2"
+        >
+          <span className="text-sm text-foreground">
+            {t(
+              recorder.pickingKind === "locator"
+                ? "uitest:recorder.pickElement"
+                : `uitest:recorder.${recorder.pickingKind}`,
+            )}{" "}
+            …
+          </span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className={`h-7 shrink-0 ${HOVER_CLASS}`}
+            data-testid="pick-cancel"
+            onClick={recorder.cancelPick}
+          >
+            {t("uitest:recorder.cancelPick")}
+          </Button>
+        </div>
+      )}
       <div className="min-h-0 flex-1 overflow-auto">
         <StepsEditor
           steps={draft.steps}
           onChange={(steps) => updateDraft({ steps })}
-          externalSelect={recorder.externalSelect}
+          recording={recorder.recording}
+          onToggleRecord={() => void recorder.toggleRecord()}
+          onPickAssert={recorder.pickAssert}
           onSelectedChange={recorder.onSelectedChange}
+          onPick={recorder.pickLocator}
+          externalSelect={recorder.externalSelect}
         />
       </div>
     </div>

@@ -26,13 +26,15 @@
  *   前缀失效不会把还挂着的本页重拉成「查无此用例」的空态（旧页同一道考虑）。
  * - 「返回」（B3-18）：判据是 lib/history-entry 的 hasPreviousEntry——站内历史里有前
  *   一项就后退，没有（直接落在页面上）去用例页。
- * 编辑态（DR43；裁定 B3-6 至 B3-8、B3-12、B3-22）：
- * - 进入编辑态的入口——标题行「编辑」、信息条「编辑信息」、?edit=1、「恢复草稿」
- *   （标题行「录制」= 进编辑态并开录，录制接线在 Step 5 接）——都经 enterEdit：先记
- *   乐观锁基准（B3-7：进入那一刻的 updatedAt，保存时用它而不是保存那一拍的行值——
- *   编辑期间 AI 存过一次、刷新会把行值换新，旧草稿会静默覆盖那一次修改），再落
- *   草稿。草稿是 CaseEditDraft（components/editor/use-case-draft），基准每次渲染从
- *   用例行重算（draftOfRow）；目录、优先级与配置都在草稿里（B3-6：离开守卫盖得到）。
+ * 编辑态（DR43；裁定 B3-6 至 B3-8、B3-12、B3-21、B3-22）：
+ * - 进入编辑态的五个入口——标题行「编辑」「录制」、信息条「编辑信息」、?edit=1、
+ *   「恢复草稿」——都经 enterEdit：先记乐观锁基准（B3-7：进入那一刻的 updatedAt，
+ *   保存时用它而不是保存那一拍的行值——编辑期间 AI 存过一次、刷新会把行值换新，
+ *   旧草稿会静默覆盖那一次修改），再落草稿。草稿是 CaseEditDraft
+ *   （components/editor/use-case-draft），基准每次渲染从用例行重算（draftOfRow）；
+ *   目录、优先级与配置都在草稿里（B3-6：离开守卫盖得到）。
+ *   「录制」是「进编辑态并立刻开录」：置标记，等草稿非 null 的那一拍在 effect 里
+ *   调一次 useCaseRecorder.toggleRecord。
  * - 布局：标题行的操作区不出（B3-8：编辑态没有运行入口），信息条换成信息表单
  *   （InfoForm），步骤标签页是步骤编辑器、配置标签页可改、运行记录与版本历史只读
  *   （回滚不出），底部固定「取消」「保存」。
@@ -257,8 +259,7 @@ function useBack(): () => void {
   };
 }
 
-/** 空操作占位：标题行「录制」（录制接线在 Step 5 接）与查看态下 ConfigTab 的
- *  onChange（控件禁用，不会被调） */
+/** 空操作占位：查看态下 ConfigTab 的 onChange（控件禁用，不会被调） */
 const notWired = (): void => {};
 
 // —— 三态里的两态 ——
@@ -593,16 +594,31 @@ function CasePage({
   const handledEditRef = useRef(false);
   // 编辑态下 ?step=N 每次变化消费一次（B3-22）：记下已消费的 N；退出编辑态后重新武装
   const consumedStepRef = useRef<number | null>(null);
+  // 「录制」= 进编辑态并立刻开录（DR43）：置标记，等草稿非 null 的那一拍在 effect 里
+  // 开录——同一拍草稿还是 null（setState 还没回流），直接调 toggleRecord 读不到凭据
+  const wantRecordRef = useRef(false);
 
   /** 进入编辑态（「编辑」「编辑信息」「录制」、?edit=1、恢复草稿五个入口都经这里）：
    *  先记乐观锁基准，再按来源落草稿——盘上恢复的草稿由 restorePersisted 用当前基准
-   *  补缺的键（批 3 之前落的草稿没有目录 / 优先级 / 配置） */
-  function enterEdit({ restore = false }: { restore?: boolean } = {}) {
+   *  补缺的键（批 3 之前落的草稿没有目录 / 优先级 / 配置）。record 为真是「录制」
+   *  入口：进编辑态并开录（只对新建草稿有意义） */
+  function enterEdit({
+    restore = false,
+    record = false,
+  }: { restore?: boolean; record?: boolean } = {}) {
     lockBaseRef.current = row.updatedAt;
     setConfigIssues([]);
     if (restore) draftState.restorePersisted();
     else draftState.beginEdit();
+    if (record) wantRecordRef.current = true;
   }
+
+  // 「录制」入口的落地：草稿出来了（凭据读得到）才开录，随即清标记（只开一次）
+  useEffect(() => {
+    if (!wantRecordRef.current || draft === null) return;
+    wantRecordRef.current = false;
+    void recorder.toggleRecord();
+  });
 
   // 接住 ?edit=1（DR5 / DR25：新建用例对话框创建成功后的落点）：用例加载完
   // （CasePage 只在就绪态挂载）、内存里没有草稿、盘上也没有 persisted 草稿、且这行
@@ -658,8 +674,10 @@ function CasePage({
     pushEditorSelect(index);
   });
 
-  /** 取消编辑：丢掉草稿（盘上已落的草稿留着，可恢复）、清掉配置的标红 */
+  /** 取消编辑：录制中先停录（fix #3 裁定：退出编辑即放弃本条落点，录制产物无处
+   *  落地的会话不该悬空），丢掉草稿（盘上已落的草稿留着，可恢复）、清掉配置的标红 */
   function handleCancelEdit() {
+    if (recorder.recording) recorder.stopOwnedRecording();
     setConfigIssues([]);
     draftState.cancelEdit();
   }
@@ -679,11 +697,11 @@ function CasePage({
    *     （repo 以文本不等判清视觉基线，库内可能是带排版原文，恒发 compact 序列化会误清
    *     基线，含「改了又改回」假阳性）；tagsJson 恒发（"[]" 即清标签）；configJson 只在
    *     与库内值归一后不同才发（否则没配过配置的用例每次保存都多出一版；null = 清掉）。
-   *  成功后依次：clearPersisted → cancelEdit → 目录与优先级和用例行当前值不同才各调
-   *  一次专用通道（不带锁、失败只 toast、不回滚）→ 失效详情键与版本 / 列表 → toast
-   *  「已保存」。冲突（CaseStaleConflictError）不 cancelEdit——保持编辑态由用户决定，
-   *  toast + 失效详情键拉新行（重试即用新 updatedAt，无需重进编辑）；其余失败同样
-   *  保持编辑态。保存不导航 */
+   *  成功后依次：clearPersisted → cancelEdit → 录制中就停录 → 目录与优先级和用例行
+   *  当前值不同才各调一次专用通道（不带锁、失败只 toast、不回滚）→ 失效详情键与
+   *  版本 / 列表 → toast「已保存」。冲突（CaseStaleConflictError）不 cancelEdit——保持
+   *  编辑态由用户决定，toast + 失效详情键拉新行（重试即用新 updatedAt，无需重进
+   *  编辑）；其余失败同样保持编辑态。保存不导航 */
   async function handleSaveEdit() {
     const current = draft;
     if (current === null) return;
@@ -733,6 +751,9 @@ function CasePage({
       });
       draftState.clearPersisted();
       draftState.cancelEdit();
+      // 保存成功即退出编辑：录制中先停录（fix #3——同取消路径，本条已落库、后续
+      // 录制步骤无处落地的会话不悬空）
+      if (recorder.recording) recorder.stopOwnedRecording();
       await applyMetaEdit(current, row);
       // 详情键在 ["uitest","cases"] 前缀之下（B3-5）：invalidateAfterCaseWrite 的
       // 前缀失效一并盖到它，不再单独失效详情键——两次失效同一拍各触发一次重取
@@ -791,7 +812,7 @@ function CasePage({
         onBack={onBack}
         onRun={() => void run()}
         onReplayHar={(name) => void run(name)}
-        onRecord={notWired}
+        onRecord={() => enterEdit({ record: true })}
         onEdit={() => enterEdit()}
         onDuplicate={() => setDuplicateOpen(true)}
         actions={headerActions}

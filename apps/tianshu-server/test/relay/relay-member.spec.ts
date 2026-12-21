@@ -64,7 +64,13 @@ interface FakeRelay {
 
 /** 裸 relay 观测桩：收一切连接、记全部入站帧、可向被控端下发帧 */
 async function startFakeRelay(): Promise<FakeRelay> {
-  const wss = new WebSocketServer({ port: 0 });
+  // 监听显式绑 127.0.0.1（= 被测端拨号的地址），不要用缺省的双栈通配：macOS 上
+  // 通配 [::] 监听可以与另一个进程的 127.0.0.1 监听共用同一个端口号（内核不报
+  // EADDRINUSE，端口 0 的分配互相看不见），连 127.0.0.1:<port> 时按「更具体者
+  // 优先」落到对方——ws 握手拿到非 101 响应或被复位，被控端报「relay 首连失败」。
+  // 整套 jest 并行时别的 worker 里有同样长寿命的 listen(0, '127.0.0.1') 测试服务，
+  // 偶发撞号即此（2026-12-21 挂账清偿批 4 R210；supertest 7 同理一律绑 127.0.0.1）
+  const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
   const connections: TrackedServerConn[] = [];
   wss.on('connection', (ws) => {
     const conn: TrackedServerConn = {

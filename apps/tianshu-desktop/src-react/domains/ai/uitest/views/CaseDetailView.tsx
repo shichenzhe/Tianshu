@@ -43,14 +43,27 @@
  *   编辑态消费（B3-22）：选中第 N 步，越界落到最后一步，每次变化消费一次。
  * - 保存（DR43：一个动作、至多三次调用）见 handleSaveEdit。
  * - 盘上有草稿而没在编辑态时出提示条（「恢复草稿」「丢弃」）。
+ * - 离开守卫照旧（草稿脏时 useBlocker 拦截路由离开，确认框决定留下 / 放行——离开
+ *   保留草稿可恢复）；文案只剩一句（B3-6：目录、优先级与配置都在草稿里，不再按
+ *   「草稿 / 目录优先级 / 两者」分三句）。
  */
-import { useEffect, useMemo, useRef, useState, type JSX } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type JSX,
+} from "react";
 import { useTranslation } from "react-i18next";
 import {
+  useBlocker,
   useLocation,
   useNavigate,
   useParams,
   useSearchParams,
+  type BlockerFunction,
+  type Location,
 } from "react-router-dom";
 import {
   useQuery,
@@ -63,6 +76,7 @@ import { CircleAlert, FileX, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
+import { useConfirm } from "../components/confirm-dialog";
 import {
   UitestApi,
   CaseStaleConflictError,
@@ -502,7 +516,7 @@ function CasePage({
   // 「草稿对基准深不等」就是脏）；draft 非 null 即编辑态
   const saved = draftOfRow(row);
   const draftState = useCaseDraft(row.id, saved);
-  const { draft, persisted } = draftState;
+  const { draft, dirty, persisted } = draftState;
   const editing = draft !== null;
   // 当前生效的配置：编辑态是草稿里的（HAR 组跟着草稿的开关取文件），查看态是库内值
   const config = editing && draft !== null ? draft.config : saved.config;
@@ -682,6 +696,46 @@ function CasePage({
     draftState.cancelEdit();
   }
 
+  // 路由脏守卫（data router 前提——useBlocker 要求 DataRouterContext）：草稿脏
+  // （目录 / 优先级 / 配置都在草稿里，B3-6）时拦截离开，确认框（useConfirm）决定
+  // proceed / reset——离开保留草稿可恢复。只拦「离开本页」：目标地址的 pathname 变了
+  // 才拦——切标签页 / 翻页 / 清 ?edit=1 都是同一 pathname 下的 replace 导航，草稿还在
+  // 内存里，不是离开（按 dirty 一个布尔拦的话，脏着的时候连标签页都切不了）。
+  // 判定函数的身份要稳定（useBlocker 的 effect 以它为依赖，每次渲染换新会把 blocked
+  // 态删掉重建——确认框开着时切换语言那条就坏了）：脏态经 ref 读。
+  // 确认框是异步的：同一次拦截只问一次——记下已问过的那次拦截的目标 location
+  // （blocker 停在 blocked 期间它是同一个对象，reset / proceed 之后再拦是新对象）。
+  // effect 的依赖在拦截期间可能变（t 随切换语言换新），重跑时不能再问：再问会把前一
+  // 个按「取消」结掉——等于替用户选了留下，框里剩下的那个点「离开」也不再放行。
+  // returnFocusTo 不传（B3-16 的缺省：还给守卫触发前聚焦的元素）
+  const { confirm: confirmLeave, dialog: leaveDialog } = useConfirm();
+  const dirtyRef = useRef(dirty);
+  useEffect(() => {
+    dirtyRef.current = dirty;
+  }, [dirty]);
+  const blockLeave = useCallback<BlockerFunction>(
+    ({ currentLocation, nextLocation }) =>
+      dirtyRef.current && nextLocation.pathname !== currentLocation.pathname,
+    [],
+  );
+  const blocker = useBlocker(blockLeave);
+  const askedLocationRef = useRef<Location | null | undefined>(undefined);
+  useEffect(() => {
+    if (blocker.state !== "blocked") return;
+    const target = blocker.location;
+    if (askedLocationRef.current === target) return;
+    askedLocationRef.current = target;
+    void confirmLeave({
+      title: t("uitest:detail.leaveDirtyTitle"),
+      description: t("uitest:detail.leaveDirtyBody"),
+      confirmLabel: t("uitest:detail.leaveConfirm"),
+      destructive: true,
+    }).then((leave) => {
+      if (leave) blocker.proceed();
+      else blocker.reset();
+    });
+  }, [blocker, confirmLeave, t]);
+
   /** 保存（DR43：一个动作、至多三次调用）。闸的次序照旧页 handleSaveEdit——
    *  1. 草稿基准解析不了（只有经「恢复草稿」进来的编辑面会碰到）→ toast 带原因，不发请求
    *     （终审修复波：解析失败会被吞成空草稿，完整度门对空数组放行）；
@@ -698,10 +752,13 @@ function CasePage({
    *     基线，含「改了又改回」假阳性）；tagsJson 恒发（"[]" 即清标签）；configJson 只在
    *     与库内值归一后不同才发（否则没配过配置的用例每次保存都多出一版；null = 清掉）。
    *  成功后依次：clearPersisted → cancelEdit → 录制中就停录 → 目录与优先级和用例行
-   *  当前值不同才各调一次专用通道（不带锁、失败只 toast、不回滚）→ 失效详情键与
-   *  版本 / 列表 → toast「已保存」。冲突（CaseStaleConflictError）不 cancelEdit——保持
-   *  编辑态由用户决定，toast + 失效详情键拉新行（重试即用新 updatedAt，无需重进
-   *  编辑）；其余失败同样保持编辑态。保存不导航 */
+   *  当前值不同才各调一次专用通道（不带锁、失败只 toast、不回滚）→ 失效（详情键、
+   *  版本、列表——经 invalidateAfterCaseWrite 一次调全，见函数内注释）→
+   *  toast「已保存」。冲突（CaseStaleConflictError）不 cancelEdit——保持
+   *  编辑态由用户决定，toast + 失效详情键拉新行；基准不换（B3-7：换了的话再点保存就是
+   *  静默覆盖）——要存下来得重新进入编辑态：取消后点「编辑」（基准换成新行值），或
+   *  刷新页面后经草稿提示条「恢复草稿」回来（草稿已落盘的话；恢复那一刻的行值当基准）。
+   *  其余失败同样保持编辑态。保存不导航 */
   async function handleSaveEdit() {
     const current = draft;
     if (current === null) return;
@@ -762,7 +819,8 @@ function CasePage({
       toast.success(t("uitest:detail.saved"));
     } catch (e) {
       if (e instanceof CaseStaleConflictError) {
-        // 冲突没有写入：只拉新行（重试即用新 updatedAt），列表 / 版本不用刷
+        // 冲突没有写入：只拉新行（让用户看到别人改了什么；基准仍是进入编辑态那
+        // 一刻的值——见 handleSaveEdit 头注），列表 / 版本不用刷
         toast.error(t("uitest:detail.staleConflict"));
         await queryClient.invalidateQueries({
           queryKey: caseDetailKey(row.id),
@@ -935,6 +993,8 @@ function CasePage({
         </div>
       )}
       {actions.confirmDialog}
+      {/* 离开守卫的确认框 */}
+      {leaveDialog}
       {/* 登录态用例发布携带对话框：团队只读行没有发布入口，对话框也不挂 */}
       {published ? null : (
         <PublishCarryDialog

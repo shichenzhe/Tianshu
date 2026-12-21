@@ -59,6 +59,7 @@ import {
   vi,
 } from "vitest";
 import "../../src-react/i18n";
+import i18n from "i18next";
 import { serializeSteps, type UitestStep } from "@tianshu/core/uitest/schema";
 import type {
   UitestCaseRow,
@@ -1711,9 +1712,11 @@ describe("CaseDetailView 编辑态：信息表单与保存链（DR43 / B3-7 / B3
     fireEvent.change(names[1], { target: { value: "a" } });
     fireEvent.change(values[0], { target: { value: "x" } });
     fireEvent.change(values[1], { target: { value: "y" } });
-    // 回到步骤标签页再保存：被拦后自动切到配置标签页
+    // 回到步骤标签页再保存：被拦后自动切到配置标签页。切标签页是同一页面内的
+    // replace 导航——草稿已经脏了，但不是离开本页，离开守卫不拦（没有确认框）
     fireEvent.click(screen.getByTestId("case-tab-steps"));
     await screen.findByTestId("steps-editor");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
     fireEvent.click(saveButton());
     await waitFor(() => expect(hasToast("名称与另一个变量重复")).toBe(true));
     expect(vi.mocked(UitestApi.caseUpdate)).not.toHaveBeenCalled();
@@ -3130,6 +3133,127 @@ describe("drag 目标定位链的拾取回填（PA 批 4a）", () => {
         to: [],
       },
     ]);
+  });
+});
+
+/** 离开守卫（DR43「草稿的 localStorage 键、离开守卫照旧，确认框换成 ConfirmDialog」；
+ *  裁定 B3-6 / B3-16）：草稿脏时 useBlocker 拦截路由离开，确认框决定留下 / 放行
+ *  （离开保留草稿，可稍后恢复）。目录、优先级与配置都在草稿里，守卫只剩一句文案
+ *  （detail.leaveDirtyBody——按「草稿 / 目录优先级 / 两者」分三句的键已删）。确认框是
+ *  异步的：同一次拦截只问一次（effect 的依赖在拦截期间变了——如切换语言——不重复
+ *  弹框）。旧用例按迁移表迁入：B5、B6、C4、C5（C6、C7 的「不弹」在上一组）。 */
+describe("CaseDetailView 离开守卫（DR43 / B3-6）", () => {
+  const LEAVE_BODY = "离开将保留草稿，可稍后恢复。确定离开？";
+  /** 目录下拉的数据源：一个「登录」目录 */
+  const loginFolder = () =>
+    vi.mocked(UitestApi.folderList).mockResolvedValue([folder(1, 0, "登录")]);
+
+  it("脏编辑路由拦截：确认框点「取消」留在编辑态；点「离开」放行回列表；正文是一句 detail.leaveDirtyBody", async () => {
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    fireEvent.change(screen.getByLabelText("用例名称"), {
+      target: { value: "改名" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "返回" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog.textContent).toContain("有未保存的修改");
+    expect(dialog.textContent).toContain(LEAVE_BODY);
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect((screen.getByLabelText("用例名称") as HTMLInputElement).value).toBe(
+      "改名",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "返回" }));
+    fireEvent.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", {
+        name: "离开",
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("uitest-list-stub").textContent).toBe(
+        "/module/ai/uitest/cases",
+      ),
+    );
+  });
+
+  /** 确认框是异步的，脏守卫的 effect 在拦截期间可能因依赖变化重跑——现实的触发是
+   *  t 随切换语言换新。同一次拦截只问一次：再问会把前一个按「取消」结掉（等于替
+   *  用户选了留下），之后点「离开」也不再放行 */
+  it("守卫确认框开着时切换语言：不重复弹框，点「离开」照常放行", async () => {
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    fireEvent.change(screen.getByLabelText("用例名称"), {
+      target: { value: "改名" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "返回" }));
+    await screen.findByRole("alertdialog");
+    try {
+      await act(async () => {
+        await i18n.changeLanguage("en-US");
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      // 还是原来那个确认框（没被重新问一次换成英文的）
+      expect(screen.getByRole("alertdialog").textContent).toContain("离开");
+      fireEvent.click(screen.getByRole("button", { name: "离开" }));
+      await waitFor(() =>
+        expect(screen.getByTestId("uitest-list-stub").textContent).toBe(
+          "/module/ai/uitest/cases",
+        ),
+      );
+    } finally {
+      await act(async () => {
+        await i18n.changeLanguage("zh-CN");
+      });
+    }
+  });
+
+  it("只改目录 → 点「返回」弹确认（同一句文案，不再提目录 / 优先级）：取消留在编辑态、下拉仍是改后的；离开放行", async () => {
+    loginFolder();
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    await selectOption(screen.getByLabelText("目录"), "登录");
+    fireEvent.click(screen.getByRole("button", { name: "返回" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog.textContent).toContain("有未保存的修改");
+    expect(dialog.textContent).toContain(LEAVE_BODY);
+    // 原来按「目录 / 优先级」单独出的那句已删（B3-6：目录与优先级进草稿）
+    expect(dialog.textContent).not.toContain("目录 / 优先级");
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(screen.getByLabelText("目录").textContent).toBe("登录");
+    fireEvent.click(screen.getByRole("button", { name: "返回" }));
+    fireEvent.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", {
+        name: "离开",
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("uitest-list-stub").textContent).toBe(
+        "/module/ai/uitest/cases",
+      ),
+    );
+  });
+
+  it("草稿与目录同时脏 → 同一句文案（合并句的两个键已删）", async () => {
+    loginFolder();
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    fireEvent.change(screen.getByLabelText("用例名称"), {
+      target: { value: "改名" },
+    });
+    await selectOption(screen.getByLabelText("目录"), "登录");
+    fireEvent.click(screen.getByRole("button", { name: "返回" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog.textContent).toContain(LEAVE_BODY);
+    expect(dialog.textContent).not.toContain("草稿会保留，但未保存的目录");
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   });
 });
 

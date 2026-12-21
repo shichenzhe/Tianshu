@@ -107,9 +107,8 @@ const desktopRel = (file: string): string => path.relative(DESKTOP_ROOT, file);
 
 /** 冒烟脚本里 `hookFileUrl("…")` 的全部字面量文件名。实参前后可能换行、
  *  实参后也可能带尾逗号再闭合（prettier 的两种折行形态）——都要认 */
-const hookFileNames = (script: string): string[] => [
-  ...script.matchAll(/hookFileUrl\(\s*"([^"]+)"[\s,]*\)/g).map((m) => m[1]),
-];
+const hookFileNames = (script: string): string[] =>
+  [...script.matchAll(/hookFileUrl\(\s*"([^"]+)"[\s,]*\)/g)].map((m) => m[1]);
 
 function specsOf(text: string): ImportSpec[] {
   const out: ImportSpec[] = [];

@@ -590,6 +590,10 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
   // 补 .ts 命中同目录拷贝件），其余（playwright-driver / schema）是
   // import type，transform 擦除无需改写
   copyCoreFile(path.join("uitest", "page-events.ts"), []);
+  // DR 批 3 Task 2 版本差异纯函数：唯一 import 是 ./schema 的类型（transform
+  // 擦除无需改写）——主进程自 Task 5 起按子路径值导入（uitest:caseVersions
+  // 出每行的变化摘要）；拷贝件、shim 导出、coreSubpaths 三处一并登记
+  copyCoreFile(path.join("uitest", "version-diff.ts"), []);
   copyCoreFile("schedule.ts", [
     ['from "date-fns"', `from ${dateFnsUrl}`],
     ['from "./schedule-schema"', 'from "./schedule-schema.ts"'],
@@ -642,7 +646,8 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
       "// e2e-uitest-smoke 生成：@tianshu/core 最小面（uitest 六模块 + EN2",
       "// 插值纯函数 + 批2 网络桩纯函数 + 路径 D 链纯函数 + 校准/模型目录",
       "// + relay E2E 加密家族 + 批6 flake/失败分类 + PA 批 4b 上传契约两",
-      "// 模块拷贝件 + PA 批 4c 页面事件记录模块拷贝件）——绕开",
+      "// 模块拷贝件 + PA 批 4c 页面事件记录模块拷贝件 + DR 批 3 版本差异",
+      "// 模块拷贝件）——绕开",
       "// src/index.ts 全量图（不拖",
       "// langchain 图执行面，不依赖 dist 时序）",
       'export * from "./schema.ts";',
@@ -665,6 +670,7 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
       'export * from "./upload.ts";',
       'export * from "./upload-omit.ts";',
       'export * from "./page-events.ts";',
+      'export * from "./version-diff.ts";',
       'export * from "./schedule.ts";',
       'export * from "./token-estimate.ts";',
       'export * from "./param-merge.ts";',
@@ -876,6 +882,9 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
     // PA 批 4b Task 7 的 upload-pick（uitest-ipc 拉入）经子路径取
     // UPLOAD_FILE_MAX_BYTES——tsconfig 的 "@tianshu/core/*" 模式同款
     "@tianshu/core/uitest/upload": hookFileUrl("upload.ts"),
+    // DR 批 3 Task 2：主进程自 Task 5 起按子路径值导入版本差异纯函数
+    // （uitest:caseVersions 出每行的变化摘要）——同一 "@tianshu/core/*" 模式
+    "@tianshu/core/uitest/version-diff": hookFileUrl("version-diff.ts"),
   };
   writeFileSync(
     path.join(hooksDir, "hooks.mjs"),

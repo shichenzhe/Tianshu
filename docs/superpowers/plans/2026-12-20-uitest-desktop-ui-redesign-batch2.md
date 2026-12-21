@@ -1924,7 +1924,7 @@ git commit -m "docs(uitest): DR 批2 Task 10——文档同步（路由、术语
 - 退役还要清两样（计划文件清单外）：`store/uitest.store.ts` 的 `currentRun` / `setCurrentRun` 成了无写入方也无读取方的死状态（已删）；把 `RunDetail` 当成现存写入方 / 承载方的过时注释订正到现在的承载方（历史沿革的说法没动）。
 - `credential-panel.test.tsx` 多删一行只给那条用例用的 mock 与两个类型导入；孤儿文案键只有 `detail.runLoadFailed`（两份 `uitest.json` 各一处）——按约定没删，留给终审与其他孤儿键一并清。
 - 编辑态草稿脏时点「重放」→ `runStarted` → 程序化 `navigate()` 撞上 `useBlocker`，弹「有未保存的修改」（确认框是「离开」加缺省的「取消」）——接受为过渡期行为（选「取消」则运行在后台跑完，右栏运行历史经全局失效刷新）；批 3 重建详情页时定。见规格 §15 的 DR20 / DR23。
-- 规格的 DR80 写「那 61 条用例是这次抽取的回归网」——现在是 78 条（规格 §15 已订正）。
+- 规格的 DR80 写「那 61 条用例是这次抽取的回归网」——现在是 78 条（规格 §15 已订正；终审修复波之后是 80 条）。
 
 **Task 10（收尾）**
 
@@ -1942,12 +1942,12 @@ git commit -m "docs(uitest): DR 批2 Task 10——文档同步（路由、术语
 - `lib/step-sentence.ts`：`stepSentence(t, step)`、`locatorLabel`、`sentenceOmitsTarget`、`SentenceT`；`lib/display.ts` 新导出 `stepKindLabelKey(stepKind)`，`ExpectMatcher` / `expectArgKey` 已导出——批 3 的步骤标签页（DR42）直接用它们。
 - `hooks/use-run-observe.ts`：`useRunFrames(runId)`（只认当前 runId 的帧，换 run 即清空）、`useRunStartedFollow(caseId, onStarted)`；`hooks/use-uitest-workspace.ts`：`useWorkspaceList()`。
 - 组件：`RunViewer`（`runId` / `caseId` / `runStatus` / `steps` / `group` / `trace` / `traceState`，以 `key={run.id}` 重挂）；`StepListPane`（`groups` / `counts` / `progress` / `filter` / `onFilterChange` / `selected` / `onSelect`，要放进高度有界的格子）；`ErrorSummaryCard`（`run` / `firstFailed` / `caseId` / `onHeal`）；`RunHeader`（`run` / `caseName` / `caseId` / `caseMissing` / `onBack` / `onRerun` / `rerunning` / `onHeal`）；`RunImage`（`runId` / `relPath` / `label` / `testId` / `size?: "thumb" | "full"`）；`ToggleButton`（`testId` / `pressed` / `onClick`）；`RunsToolbar`（含 `onSearchCompositionStart` / `onSearchCompositionEnd`）；`PruneRunsDialog`（`open` / `onOpenChange` / `workspaceId` / `onPruned`）。
-- 路由与查询键：`uitest/runs`（`RunsView`）、`uitest/runs/:runId`（`RunView`，来路带 `state.caseId`）；`["uitest","runs","list",…]`、`["uitest","run",runId]`、`["uitest","trace",runId]`、`["uitest","screenshot",runId,相对路径]`、`["uitest","runs","prunePreview",workspaceId,beforeDays]`——批 3 删 `uitest:runList` 时连同旧详情页的 `["uitest","runs",caseId]` 一起处置（DR72）。
+- 路由与查询键：`uitest/runs`（`RunsView`）、`uitest/runs/:runId`（`RunView`，来路带 `state.caseId`）；`["uitest","runs","list",…]`、`["uitest","run",runId]`、`["uitest","trace",runId]`、`["uitest","screenshot",runId,相对路径]`、`["uitest","prunePreview",workspaceId,beforeDays]`（修复波挪出来的，见 §4）——批 3 删 `uitest:runList` 时连同旧详情页的 `["uitest","runs",caseId]` 一起处置（DR72）。
 - 测试环境事实（批 1 的清单之外）：React Query 的通知批走宏任务（`act(async)` 里 resolve 之后 DOM 不一定更新，断言前 `waitFor`）；vitest 假定时器下 `findBy*` / `waitFor` 的轮询走不到（推进后同步读 DOM）；`useMutation` 的 `mutationFn` 在点击之后的微任务才发；失效一个前缀会立刻刷新其下还挂着的查询；`vi.spyOn(router, "navigate")` 的第二参只能 `toMatchObject`；`selectOption` 从 `tests/uitest/case-table-test-utils.ts` 引（本地另有拷贝的五个旧测试文件留给终审）。
 
 ### 4. 整分支终审与修复波（2026-12-21）
 
-Task 1–10 全部完成之后、合并之前做了一次整分支终审（范围 `e78e2bdd..66c642b6`——28 个提交、79 个文件；按领域拆六份并行评审：A 主进程 + E2E、L 纯函数库、V 查看器组件 + 订阅 hook、B2 运行结果页与入口接线、C 运行记录页一侧、D 横切与文档），之后是**唯一一次**修复波，按领域分四段先后进行（主进程 + E2E → 渲染层甲段 → 渲染层乙段 → 文档），只算一次。这一节是它在仓库里的留存（SDD 工作区收尾时删）——只写结论与去处，评审报告本身不进仓库。
+Task 1–10 全部完成之后、合并之前做了一次整分支终审（范围 `e78e2bdd..66c642b6`——30 个提交，含开工前的两个计划提交 `af37cca3` / `0c98a129`、79 个文件；按领域拆六份并行评审：A 主进程 + E2E、L 纯函数库、V 查看器组件 + 订阅 hook、B2 运行结果页与入口接线、C 运行记录页一侧、D 横切与文档），之后是**唯一一次**修复波，按领域分四段先后进行（主进程 + E2E → 渲染层甲段 → 渲染层乙段 → 文档），只算一次。这一节是它在仓库里的留存（SDD 工作区收尾时删）——只写结论与去处，评审报告本身不进仓库。
 
 **结论**：六域合计 Critical 0、Important 6——V-1 块步的「网络」标签恒显示「这一步没有网络请求」、C-1 只有孤儿目录时「删除」被禁用、B2-1 旧详情页被任何来源的 `runStarted` 带走、D-I1 截图空态指向批 3 才有的开关、D-I2 `CLAUDE.md` 两处与代码不一致、D-I3 计划勘误三处与事实不符；另有控制器核定的两条跨域项（运行耗时对含块的运行重复计——L 的 Declined；运行中的清单文案与进度条）。六域的结论都是可合并（A / L 无 Important；V / B2 / C / D「With fixes」）。Important 与「一行到十行、零风险」的 Minor 进修复波，其余入台账或维持现状（裁定见下）。
 
@@ -2013,3 +2013,10 @@ Task 1–10 全部完成之后、合并之前做了一次整分支终审（范�
 *R-b 补遗的一条*
 
 22. 「从团队同步」成功后也失效运行列表 — 它会把团队侧的用例名写回本地，与改名同一性质（终审 C-M3 的相邻路径，修复者提出、控制器核码属实）— 若错：同步后多一次本地查询失效。
+
+*范围化复审之后的（2026-12-21；修复波之后的那一次复审，按领域拆四份并行——主进程 + E2E、运行结果页与查看器、运行记录页与清理对话框、文档）*
+
+23. 复审阶段的文档类残余由控制器在写台账的同一个文档提交里就地订正（台账 P3-128 的「四个文件」实为五个、本节的「28 个提交」实为 30、`case-detail-view` 的「78 条」修复波后是 80、§3 的旧预览键形、规格 §15 只提「最近结果」格可点而「最近运行」格同样、更新日志没带「从团队同步」、台账 P3-127 补 `team-run-panel.test.tsx` 的同名 `runRow`）— 都是文档里的事实错误，不涉及代码与测试，不需要再过评审 — 若错：几句文档，批 3 读计划时能当场发现。
+24. 复审在修复 diff 里找到的九条 Minor 与范围外观察里的一条相邻缺口（团队页「拉取」后运行记录页不刷新）→ 真实、延后，入台账 P3-136 至 P3-141，修复波之后不再开第二轮 — 没有第二次修复波；九条里七条是注释陈旧与测试卫生，一条是英文句式「1 times」，一条是全仓 `staleTime` 30 秒内的旧用例名 — 若错：带着这些已知的小处合并，批 3 / 批 4 收。
+
+**范围化复审的结论**：四个域的待核发现 41 条（8 + 15 + 10 + 8）全部 ADDRESSED；修复 diff 引入的 Critical 0、Important 0、Minor 9；承重的残余发现：无。

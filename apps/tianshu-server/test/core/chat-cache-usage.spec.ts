@@ -226,8 +226,12 @@ describe('ChatRunnerService usage 缓存计量（B4 T5）', () => {
       recordUsageSample(FAMILY, 100, 100);
     }
     await runner.run({ sessionId: session.id, content: '问一句' });
-    // saveCalibrationState fire-and-forget（void 不 await）：轮询等行落库
-    //（llmCallEvent 同款轮询形态）
+    // saveCalibrationState fire-and-forget（void 不 await）：轮询等**本用例
+    // 自己的**写入落库（llmCallEvent 同款轮询形态 + 迟到写隔离：满负载下
+    // 前序用例的即写 upsert 可能晚于本用例 deleteMany 才落库，陈旧族行
+    // （samples=4）会先出现——轮询收到 samples===3（本用例 2 预置 + 1 运行
+    // 样本）才停，等到的必是本用例的写入；写入缺席/写错值时轮询超时，
+    // expect 仍以 samples:3 判红，断言不弱化）
     let row: {
       familyKey: string;
       providerType: string;
@@ -235,11 +239,11 @@ describe('ChatRunnerService usage 缓存计量（B4 T5）', () => {
       samples: number;
       ratio: number;
     } | null = null;
-    for (let i = 0; i < 200 && !row; i++) {
+    for (let i = 0; i < 200 && (!row || row.samples !== 3); i++) {
       row = await db.prisma.llmCalibration.findFirst({
         where: { familyKey: FAMILY },
       });
-      if (!row) {
+      if (!row || row.samples !== 3) {
         await new Promise((resolve) => setTimeout(resolve, 20));
       }
     }

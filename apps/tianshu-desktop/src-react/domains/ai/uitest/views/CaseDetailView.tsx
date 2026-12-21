@@ -19,7 +19,7 @@
  *   清掉它，B3-22）、标题行、标签栏、信息条、四个标签页。
  * - 运行入口（DR23 / DR46）：「运行 ▾ → 运行」或「回放 <HAR 文件名>」都经 useRunCase
  *   ——只跟本页发起的那一次（旧页 replayWantedRef 的语义）；配置标签页里的「回放并
- *   运行」同一个函数。
+ *   运行」同一个函数，查看态对团队只读行也出（DR46 回放是运行——评审修复轮 1 M1）。
  * - 「⋯」的启停 / 发布 / 同步 / 删除取自 useCaseActions；删除成功（requestDelete 回
  *   true）离开详情页去用例页——不走来路（来路可能是这次运行的结果页，那条运行已随
  *   用例级联删除）。删除在途期间外层停掉详情查询：删除成功后的 ["uitest","cases"]
@@ -383,14 +383,17 @@ function CasePage({
     ? (har.data ?? [])
     : null;
 
-  // 私有行且步骤解析得了才可编辑（录制 / 编辑 / 编辑信息 / 回滚）；步骤解析不了的
-  // 判定单份在 components/editor/step-forms 的 stepsSourceError（stepsJson 不是字符串
-  // 的异常行同按解析失败处理）
+  // 私有行且步骤解析得了才可编辑（录制 / 编辑 / 编辑信息）；步骤解析不了的判定
+  // 单份在 components/editor/step-forms 的 stepsSourceError（stepsJson 不是字符串的
+  // 异常行同按解析失败处理）。回滚不绑在这上面（评审修复轮 1 M7）：查看态私有行都
+  // 给——步骤解析不了的行不能编辑、导出 spec 也失败，回到能解析的旧版只剩这条路
   const stepsError = useMemo(
     () => stepsSourceError(row.stepsJson),
     [row.stepsJson],
   );
   const canEdit = !published && stepsError === null;
+  // 13-B 接编辑态时加 `&& !editing`
+  const canRollback = !published;
 
   const folderName =
     row.folderId === null
@@ -498,14 +501,16 @@ function CasePage({
             readOnly
             onChange={notWired}
             harFiles={harFiles}
-            onReplayHar={published ? undefined : (name) => void run(name)}
+            // 「回放并运行」查看态随标题行「运行 ▾」：两种行都给（DR46 回放是运行，
+            // 团队只读行照常——评审修复轮 1 M1）；13-B 的编辑态不传
+            onReplayHar={(name) => void run(name)}
           />
         )}
         {query.tab === "versions" && (
           <VersionsTab
             caseId={row.id}
             currentVersion={row.version}
-            canRollback={canEdit}
+            canRollback={canRollback}
             expectedUpdatedAt={row.updatedAt}
             // 回滚成功先把缓存里的行换成返回的行——只靠重取的话右栏会先短暂停在
             // 回滚前的那一版（失效在 VersionsTab 里已照常做过）

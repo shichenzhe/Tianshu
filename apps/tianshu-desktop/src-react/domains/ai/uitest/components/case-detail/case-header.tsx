@@ -13,19 +13,13 @@
  *   删除用例；已发布行——复制一份 / 导出 spec / 从团队同步（启停与删除被 R69 拦，
  *   UI 双层不给入口）。启停、发布、同步、删除取自 useCaseActions（在途防重、携带
  *   对话框的开合、确认框都在那里）；在途时「⋯」触发器「看着是禁用、打不开菜单，但
- *   仍然可聚焦」（components/case-table/case-row-menu 同款，P3-87）。删除确认框把
- *   「⋯」触发器经 returnFocusTo 传回去：经菜单打开的确认框，关框后焦点回到触发器，
- *   而不是随菜单项卸载落到 body（B3-16 / P3-90）。
+ *   仍然可聚焦」——守卫在 case-table/busy-menu-trigger，与用例表格的行菜单共用一份
+ *   （P3-87）。删除确认框把「⋯」触发器经 returnFocusTo 传回去：经菜单打开的确认框，
+ *   关框后焦点回到触发器，而不是随菜单项卸载落到 body（B3-16 / P3-90）。
  * - 导出 spec 自旧详情页 handleExportSpec 原样搬入（R39 逃生舱）。
  * - 编辑态（editing）整个操作区不出（B3-8）。
  */
-import {
-  useRef,
-  type JSX,
-  type KeyboardEvent,
-  type PointerEvent,
-  type ReactNode,
-} from "react";
+import { useRef, type JSX, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -63,6 +57,7 @@ import {
 import type { CaseActions } from "../../hooks/use-case-actions";
 import { isPublished } from "../../lib/case-table";
 import { buildSpecSource } from "../../lib/spec-export";
+import { BusyMenuTrigger } from "../case-table/busy-menu-trigger";
 import { HOVER_CLASS, POPOVER_CLASS } from "../runs-classes";
 import { StatusPill } from "../status-pill";
 
@@ -93,14 +88,6 @@ const ACTION_CLASS = `h-7 ${HOVER_CLASS}`;
 
 /** 「⋯」触发器：在途时看着是禁用（aria-disabled），但仍然可聚焦 */
 const MENU_TRIGGER_CLASS = "h-7 w-7";
-
-/** 会在「⋯」触发器上打开菜单的按键（在途时拦掉；Tab 不在其中：焦点照常能离开） */
-const MENU_OPEN_KEYS: readonly string[] = [
-  "Enter",
-  " ",
-  "ArrowDown",
-  "ArrowUp",
-];
 
 /** 导出 spec（三期 Task 8，R39 逃生舱；自旧详情页 handleExportSpec 原样搬入）：
  *  渲染层生成模板（lib/spec-export 纯模板零依赖）→ 主进程保存对话框写盘
@@ -194,22 +181,10 @@ export function CaseHeader({
   const { t } = useTranslation(["uitest"]);
   const published = isPublished(row);
   const hasHarFiles = harFiles !== null && harFiles.length > 0;
-  // 「⋯」触发器的元素：删除确认框关框后焦点还到它（裁定 B3-16）。ref 放在
-  // DropdownMenuTrigger 上——Radix 把它与自己内部的 triggerRef 合并，asChild 再
-  // 转给传入的子按钮，拿到的就是那个按钮（case-row-menu 同款）
+  // 「⋯」触发器的元素：删除确认框关框后焦点还到它（裁定 B3-16）。ref 经
+  // BusyMenuTrigger 放在 DropdownMenuTrigger 上——Radix 把它与自己内部的 triggerRef
+  // 合并，asChild 再转给传入的子按钮，拿到的就是那个按钮（case-row-menu 同款）
   const triggerRef = useRef<HTMLButtonElement>(null);
-
-  /** 在途时拦掉开菜单的指针动作（Radix 的触发器在 pointerdown 上切换开合） */
-  function guardPointerDown(event: PointerEvent<HTMLButtonElement>): void {
-    if (actions.busy) event.preventDefault();
-  }
-
-  /** 在途时拦掉会开菜单的键 */
-  function guardKeyDown(event: KeyboardEvent<HTMLButtonElement>): void {
-    if (actions.busy && MENU_OPEN_KEYS.includes(event.key)) {
-      event.preventDefault();
-    }
-  }
 
   return (
     <div
@@ -308,14 +283,7 @@ export function CaseHeader({
             />
           )}
           <DropdownMenu>
-            <DropdownMenuTrigger
-              asChild
-              ref={triggerRef}
-              aria-busy={actions.busy}
-              aria-disabled={actions.busy}
-              onPointerDown={guardPointerDown}
-              onKeyDown={guardKeyDown}
-            >
+            <BusyMenuTrigger ref={triggerRef} busy={actions.busy}>
               <Button
                 type="button"
                 data-testid="case-menu"
@@ -326,7 +294,7 @@ export function CaseHeader({
               >
                 <Ellipsis aria-hidden="true" />
               </Button>
-            </DropdownMenuTrigger>
+            </BusyMenuTrigger>
             <DropdownMenuContent align="end" className={POPOVER_CLASS}>
               <HeaderMenuItem
                 icon={<Copy aria-hidden="true" />}

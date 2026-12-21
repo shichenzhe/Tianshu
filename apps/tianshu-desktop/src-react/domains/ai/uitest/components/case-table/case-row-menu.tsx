@@ -24,18 +24,15 @@
  *   团队分区（TeamView 接 ?focus=）。
  * - 在途防重（DR 批1 终审修复）：在途中「⋯」触发器看着是禁用（aria-disabled）
  *   并转圈（可见反馈），入口函数里直接返回（判据）。触发器不用原生 disabled
- *   （P3-87）：Radix 关菜单时把焦点还给触发器，原生禁用的按钮聚不上焦，键盘
- *   用户做完一次操作后焦点会掉到页面底部——所以在途时触发器「看着是禁用、
- *   打不开菜单，但仍然可聚焦」，开菜单的动作由触发器上的两个事件守卫拦掉，
- *   菜单根本身保持非受控。行操作格容器靠触发器上的 aria-busy 在途期间保持
- *   露出（case-table.tsx 的 RowActionsCell）。
+ *   （P3-87）——「看着是禁用、打不开菜单，但仍然可聚焦」的整套做法（aria 标记 +
+ *   触发器上拦开菜单动作的两个事件守卫）在 ./busy-menu-trigger 的 BusyMenuTrigger，
+ *   DR 批3 Task 13 起与用例详情页标题行共用一份；菜单根本身保持非受控。行操作格
+ *   容器靠触发器上的 aria-busy 在途期间保持露出（case-table.tsx 的 RowActionsCell）。
  */
 import {
   useCallback,
   useRef,
   useState,
-  type KeyboardEvent,
-  type PointerEvent,
   type ReactElement,
   type ReactNode,
 } from "react";
@@ -62,7 +59,6 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
-  DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
@@ -70,6 +66,7 @@ import { UitestApi, type UitestCaseRow } from "../../api/uitest.api";
 import { useCaseActions, type CaseActions } from "../../hooks/use-case-actions";
 import { isPublished, toPriority } from "../../lib/case-table";
 import { runStatusKey } from "../../lib/display";
+import { BusyMenuTrigger } from "./busy-menu-trigger";
 import { PriorityDialog } from "./priority-dialog";
 import { PublishCarryDialog } from "./publish-carry-dialog";
 
@@ -217,16 +214,6 @@ function LocalFieldItems({
   );
 }
 
-/** 会在「⋯」触发器上打开菜单的按键：Radix 的 DropdownMenuTrigger 上 Enter /
- *  空格切换开合、ArrowDown 打开（ArrowUp 一并拦——在途时触发器上不该有任何
- *  开菜单的动作）。Tab 不在其中：在途时焦点照常能离开 */
-const MENU_OPEN_KEYS: readonly string[] = [
-  "Enter",
-  " ",
-  "ArrowDown",
-  "ArrowUp",
-];
-
 export function CaseRowMenu({
   row,
   run,
@@ -240,22 +227,10 @@ export function CaseRowMenu({
   const [priorityOpen, setPriorityOpen] = useState(false);
   const actions = useRowMenuActions({ row, teamConnId });
   const published = isPublished(row);
-  // 「⋯」触发器的元素：删除确认框关框后焦点还到它（裁定 B3-16）。ref 放在
-  // DropdownMenuTrigger 上——Radix 把它与自己内部的 triggerRef 合并，asChild 再
-  // 转给传入的子按钮，拿到的就是那个按钮
+  // 「⋯」触发器的元素：删除确认框关框后焦点还到它（裁定 B3-16）。ref 经
+  // BusyMenuTrigger 放在 DropdownMenuTrigger 上——Radix 把它与自己内部的 triggerRef
+  // 合并，asChild 再转给传入的子按钮，拿到的就是那个按钮
   const triggerRef = useRef<HTMLButtonElement>(null);
-
-  /** 在途时拦掉开菜单的指针动作（Radix 的触发器在 pointerdown 上切换开合） */
-  function guardPointerDown(event: PointerEvent<HTMLButtonElement>): void {
-    if (actions.busy) event.preventDefault();
-  }
-
-  /** 在途时拦掉会开菜单的键；Tab 等别的键不拦 */
-  function guardKeyDown(event: KeyboardEvent<HTMLButtonElement>): void {
-    if (actions.busy && MENU_OPEN_KEYS.includes(event.key)) {
-      event.preventDefault();
-    }
-  }
 
   return (
     <>
@@ -266,24 +241,12 @@ export function CaseRowMenu({
           aria-hidden="true"
         />
       )}
-      {/* 在途时触发器「看着是禁用、打不开菜单，但仍然可聚焦」——用 aria-disabled
-          而不是原生 disabled：Radix 关菜单时把焦点还给触发器，原生禁用的按钮
-          focus() 无效，键盘用户做完一次操作后焦点会掉到页面底部（body）。
-          aria-busy 留给行操作格容器（has-[[aria-busy=true]]:opacity-100）在途
-          期间保持露出。开菜单的动作在下面两个事件守卫里拦掉：Radix 把传进来的
-          处理器排在自己的之前，后者检查 defaultPrevented——菜单根本身保持
-          非受控 */}
+      {/* 在途时触发器「看着是禁用、打不开菜单，但仍然可聚焦」——为什么不用原生
+          disabled、开菜单的动作怎么拦，都在 BusyMenuTrigger（与详情页标题行共用） */}
       <DropdownMenu>
-        <DropdownMenuTrigger
-          asChild
-          ref={triggerRef}
-          aria-busy={actions.busy}
-          aria-disabled={actions.busy}
-          onPointerDown={guardPointerDown}
-          onKeyDown={guardKeyDown}
-        >
+        <BusyMenuTrigger ref={triggerRef} busy={actions.busy}>
           {children}
-        </DropdownMenuTrigger>
+        </BusyMenuTrigger>
         <DropdownMenuContent
           align="end"
           className="border border-border/50 rounded-lg shadow-lg"

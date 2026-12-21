@@ -6,8 +6,8 @@
  * Task 13：校验闸门 + configJsonToWire）；这里只照 props 画，不留副本。
  * - 六个分组各带标题：前五个分组的控件在 config-form.tsx，HAR 组在这里——开关
  *   「录制网络到 HAR」加已录文件（时间、大小、「回放并运行」）。harFiles 为
- *   null 表示没开录制，只出开关；onReplayHar 不传就不出回放（编辑态、团队
- *   只读行）。
+ *   null 表示没开录制，只出开关；onReplayHar 不传就不出回放（编辑态不传；查看态
+ *   随标题行「运行 ▾」——团队只读行照常，回放是运行，DR46）。
  * - 两个出口（表单盖不住的键还有路可走）：「查看 JSON」是对话框里的只读文本
  *   configDraftToJson(value)，与保存进库的是同一份；「粘贴 JSON 导入」只读时
  *   不出，提交时先 configDraftFromJson(text)——brokenRaw 非空就留在对话框里
@@ -63,7 +63,7 @@ export interface ConfigTabProps {
   issues?: readonly ConfigIssue[];
   /** 用例的 HAR 文件；没开 HAR 录制时 null（HAR 组只出开关） */
   harFiles: readonly UitestHarFile[] | null;
-  /** 「回放并运行」；不传就不出（编辑态、团队只读行） */
+  /** 「回放并运行」；不传就不出（编辑态不传；查看态随标题行「运行 ▾」，团队只读行照常） */
   onReplayHar?: (name: string) => void;
 }
 

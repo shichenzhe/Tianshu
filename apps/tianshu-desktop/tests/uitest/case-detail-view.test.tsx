@@ -10,9 +10,13 @@
  *   前缀；只有本页发起的那次才跳到该运行的结果页（压栈，来路带用例 id——定时
  *   回归、会话里的重放是后台运行，不带走页面）；
  * - 「⋯」随行型变（DR70）：复制 / 导出 spec / 发布或同步 / 启停 / 删除（useCaseActions，
- *   删除确认框把「⋯」触发器传回去还焦点——B3-16）；
+ *   删除确认框把「⋯」触发器传回去还焦点——B3-16）；在途时触发器「看着禁用、打不开
+ *   菜单、仍可聚焦」，指针与键盘两条路径都核（守卫在 case-table/busy-menu-trigger，
+ *   与行菜单共用一份——评审修复轮 1 I-1）；
  * - 四态：读取中 / 读取失败（重试）/ 查无此用例（页内空态，不再 toast 后跳转——
- *   B3-24）/ 就绪；步骤解析不了不出清单与编辑入口。
+ *   B3-24）/ 就绪；步骤解析不了不出清单与编辑入口，但回滚的口子留着。
+ * - 入口口径（评审修复轮 1）：配置页「回放并运行」查看态随标题行（团队只读行照常，
+ *   M1）；回滚不绑在可编辑上（M7）。
  * 编辑态、录制接线、离开守卫、草稿提示与 ?edit=1 是 13-B 的（用例从 git 历史取回
  * 重写）。旧用例按迁移表迁入：A1–A8、B7、B8、C8、C16–C18、D1、D2、X1–X3。
  * 路由壳：createMemoryRouter + RouterProvider（data router，13-B 的 useBlocker 要求；
@@ -24,6 +28,7 @@
 import {
   act,
   cleanup,
+  createEvent,
   fireEvent,
   render,
   screen,
@@ -51,6 +56,7 @@ import "../../src-react/i18n";
 import type {
   UitestCaseRow,
   UitestCaseRunStats,
+  UitestCaseVersionDetail,
   UitestCaseVersionRow,
   UitestCaseVersionSource,
   UitestHarFile,
@@ -235,6 +241,22 @@ function versionRow(
   return { version, source, createdAt: ISO, summary: null };
 }
 
+/** 某一版的整行（caseVersionGet 替身）：内容随意——本文件只看「回滚到这一版」
+ *  出不出，差异本身由 versions-tab.test 核 */
+function versionDetail(version: number): UitestCaseVersionDetail {
+  return {
+    version,
+    source: "human",
+    createdAt: ISO,
+    name: "登录冒烟",
+    baseUrl: "https://a.test",
+    description: null,
+    tagsJson: "[]",
+    stepsJson: "[]",
+    configJson: null,
+  };
+}
+
 /** 最近一次运行的详情（runGet 替身）：结果行按 stepIndex 依次给状态 */
 function runDetail(
   runId: number,
@@ -303,6 +325,11 @@ const HAR_FILES: UitestHarFile[] = [
 /** 导出 spec 的步骤夹具（case-detail-export.test 原样）：goto 相对地址 + act click */
 const EXPORT_STEPS_JSON =
   '[{"kind":"goto","url":"/login"},{"kind":"act","action":"click","locators":[{"by":"role","role":"button","name":"登录"}]}]';
+
+/** 旧端 schema 不认识的步骤（未知 action）：parseSteps 显式拒收——「步骤解析不了」
+ *  各用例的夹具 */
+const WARP_STEPS_JSON =
+  '[{"kind":"act","action":"warp","locators":[{"by":"css","selector":"#go"}]}]';
 
 /** 此刻有没有标题以这段文字开头的 toast */
 const hasToastStarting = (prefix: string): boolean =>
@@ -984,6 +1011,56 @@ describe("CaseDetailView 删除、导出与导航落点（⋯ 菜单；R69 / B3-
     );
   });
 
+  it("删除在途（键盘路径，评审修复轮 1 I-1）：触发器上按 Enter / 空格 / ArrowDown / ArrowUp 都打不开菜单，Tab 不被拦；触发器没有原生 disabled、焦点还在它上面", async () => {
+    const pending = deferred<number>();
+    vi.mocked(UitestApi.caseDelete).mockReturnValue(pending.promise);
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    const trigger = moreTrigger();
+    openMenu(trigger);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "删除用例" }));
+    fireEvent.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", {
+        name: "确定",
+      }),
+    );
+    await waitFor(() =>
+      expect(trigger.getAttribute("aria-disabled")).toBe("true"),
+    );
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    // 「看着禁用、打不开菜单，但仍然可聚焦」：不是原生 disabled，确认框关框后焦点
+    // 还到触发器上（B3-16）——键盘用户做完一次操作焦点不会掉到页面底部
+    expect((trigger as HTMLButtonElement).disabled).toBe(false);
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+    // 会开菜单的键全被拦：Radix 的触发器经 data-state 反映开合，文档里没有菜单
+    for (const key of ["Enter", " ", "ArrowDown", "ArrowUp"]) {
+      fireEvent.keyDown(trigger, { key });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(trigger.getAttribute("data-state")).toBe("closed");
+      expect(screen.queryByRole("menu")).toBeNull();
+    }
+    // Tab 不在其中：事件没有 defaultPrevented（jsdom 不做焦点巡游，「焦点能离开」
+    // 以此为证——case-list-central 行菜单侧同一口径）
+    const tab = createEvent.keyDown(trigger, { key: "Tab" });
+    fireEvent(trigger, tab);
+    expect(tab.defaultPrevented).toBe(false);
+    // 对照：会开菜单的键的事件确实被拦了
+    const enter = createEvent.keyDown(trigger, { key: "Enter" });
+    fireEvent(trigger, enter);
+    expect(enter.defaultPrevented).toBe(true);
+    expect(vi.mocked(UitestApi.caseDelete)).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      pending.resolve(1);
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("uitest-list-stub").textContent).toBe(
+        "/module/ai/uitest/cases",
+      ),
+    );
+  });
+
   it("删除：确认框点「取消」不调 caseDelete", async () => {
     renderCaseView();
     await screen.findByText("登录冒烟");
@@ -1088,10 +1165,6 @@ describe("CaseDetailView 删除、导出与导航落点（⋯ 菜单；R69 / B3-
  *  schema 不认识的 action）不出清单、叠加开关与录制 / 编辑 / 编辑信息入口，说明带
  *  原因并附原始 JSON；只读的是步骤编辑面——运行与删除入口照常 */
 describe("CaseDetailView 解析不了的步骤转只读（PA 批 4b 终审修复波）", () => {
-  /** 旧端 schema 不认识的步骤（未知 action）：parseSteps 显式拒收 */
-  const WARP_STEPS_JSON =
-    '[{"kind":"act","action":"warp","locators":[{"by":"css","selector":"#go"}]}]';
-
   it("没有「录制」「编辑」「编辑信息」入口（编辑器随之不出）、说明带原因；运行与删除入口照常", async () => {
     vi.mocked(UitestApi.caseGet).mockResolvedValue(
       caseRow({ stepsJson: WARP_STEPS_JSON }),
@@ -1132,5 +1205,66 @@ describe("CaseDetailView 解析不了的步骤转只读（PA 批 4b 终审修复
     const note = screen.getByTestId("steps-error").textContent ?? "";
     expect(note).toContain("步骤无法解析：");
     expect(screen.getByTestId("steps-raw").textContent).toBe("");
+  });
+});
+
+/** 评审修复轮 1 的两条裁定（控制器定）：配置标签页的「回放并运行」查看态随标题行
+ *  「运行 ▾」——团队只读行照常（M1）；回滚不绑在「可编辑」上——步骤解析不了的私有行
+ *  靠它回到能解析的旧版（M7）。编辑态的口径（两处都不传 / 不出）是 13-B 的 */
+describe("CaseDetailView 配置页与版本历史的入口口径（评审修复轮 1：M1 / M7）", () => {
+  it('配置标签页的「回放并运行」对团队只读行也出（M1：DR46 回放是运行，查看态随标题行）；点一个 → runCase(9, { harName: "a.har" })', async () => {
+    vi.mocked(UitestApi.caseGet).mockResolvedValue(
+      caseRow({ id: 9, centralId: "c-1", configJson: '{"harReplay":true}' }),
+    );
+    vi.mocked(UitestApi.harList).mockResolvedValue(HAR_FILES);
+    vi.mocked(UitestApi.runCase).mockResolvedValue(RUN_DONE);
+    renderCaseView("/module/ai/uitest/case/9?tab=config");
+    await screen.findByText("登录冒烟");
+    const rows = await screen.findAllByTestId("config-har-file");
+    expect(rows).toHaveLength(2);
+    // 同一行标题行的「运行 ▾」照常列 HAR 回放（见「运行 ▾ 的 HAR」用例）——配置页
+    // 的入口口径与它一致
+    fireEvent.click(
+      within(rows[0] as HTMLElement).getByRole("button", {
+        name: "回放并运行",
+      }),
+    );
+    await waitFor(() =>
+      expect(UitestApi.runCase).toHaveBeenCalledWith(9, { harName: "a.har" }),
+    );
+  });
+
+  it("步骤解析不了的私有行：不能编辑，但版本历史里选一个旧版仍出「回滚到这一版」（M7：回滚不绑在可编辑上——它是这类行回到能解析的旧版的修复出口）；团队只读行照旧不出", async () => {
+    vi.mocked(UitestApi.caseGet).mockResolvedValue(
+      caseRow({ stepsJson: WARP_STEPS_JSON, version: 2 }),
+    );
+    vi.mocked(UitestApi.caseVersions).mockResolvedValue([
+      versionRow(2),
+      versionRow(1),
+    ]);
+    vi.mocked(UitestApi.caseVersionGet).mockImplementation(
+      async (_caseId, version) => versionDetail(version),
+    );
+    const broken = renderCaseView("/module/ai/uitest/case/12?tab=versions");
+    await screen.findByText("登录冒烟");
+    // 不可编辑（PA 批 4b：步骤解析不了）……
+    expect(screen.queryByRole("button", { name: "编辑" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "录制" })).toBeNull();
+    // ……回滚的口子留着：选中第 1 版，内容到了就出「回滚到这一版」
+    fireEvent.click(await screen.findByTestId("version-row-1"));
+    expect(await screen.findByTestId("versions-rollback")).toBeTruthy();
+    broken.unmount();
+
+    // 团队只读行照旧不出（canRollback = !isPublished）
+    vi.mocked(UitestApi.caseGet).mockResolvedValue(
+      caseRow({ centralId: "c-1", version: 2 }),
+    );
+    renderCaseView("/module/ai/uitest/case/12?tab=versions");
+    await screen.findByText("登录冒烟");
+    fireEvent.click(await screen.findByTestId("version-row-1"));
+    // 等选中那一版的内容到了（右栏的差异标题在）再断言没有回滚——否则「没出」
+    // 只是还没取到
+    await screen.findByTestId("versions-this-heading");
+    expect(screen.queryByTestId("versions-rollback")).toBeNull();
   });
 });

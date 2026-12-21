@@ -24,8 +24,10 @@
  *   冲突
  *   （CaseStaleConflictError）：toast 冲突提示并同样失效（页面的乐观锁基准随后
  *   刷新，旧页保存冲突的口径）；其余失败 toast 操作失败、不失效。当前版本与
- *   canRollback 为假（编辑态、团队只读行）不出按钮。在途防重照 useCaseActions：ref
- *   守卫 + 按钮 aria-disabled（不用原生 disabled——确认框关框后要把焦点还给它）。
+ *   canRollback 为假不出按钮（口径在页面：编辑态、团队只读行为假；查看态的私有行
+ *   都为真——步骤解析不了的行也靠它回到能解析的旧版，不绑在「可编辑」上）。在途防重
+ *   照 useCaseActions：ref 守卫 + 按钮 aria-disabled（不用原生 disabled——确认框关框
+ *   后要把焦点还给它）。
  * 四态：读取中 / 读取失败（重试）/ 没有版本行 / 就绪。
  */
 import { useMemo, useRef, useState, type JSX, type ReactNode } from "react";
@@ -66,7 +68,8 @@ export interface VersionsTabProps {
   caseId: number;
   /** 当前版本号（用例行的 version） */
   currentVersion: number;
-  /** false = 不出「回滚」（编辑态、团队只读行） */
+  /** false = 不出「回滚」。页面的口径：团队只读行与编辑态为假；查看态的私有行都为
+   *  真——不绑在「可编辑」上，步骤解析不了的行靠它回到能解析的旧版 */
   canRollback: boolean;
   /** 回滚的乐观锁基准：用例行的 updatedAt */
   expectedUpdatedAt: string;

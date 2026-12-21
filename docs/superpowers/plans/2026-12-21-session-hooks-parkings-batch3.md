@@ -1435,3 +1435,93 @@ cd "$W" && /usr/bin/git -C "$W" commit -m "feat(chat): 新任务页首条消息�
 - **`member-guard` 之外的固定 sleep**：只修本批命中的这一处，其余套件遇到实例再评估。
 - **P3-40 (16) a**（已自动决议的审批请求）已核实为非问题，只在收官文档登记，不改码。
 - **P3-39 (5)(7)(3-移动端)(19) 与各重构项**、spec §10 八项：维持挂账 / 属新需求。
+
+## 执行记录（2026-12-21）
+
+分支 `chore/session-hooks-parkings-3`（worktree `.claude/worktrees/session-jsonl-hooks`），基线 main `8aabd72a`。三个任务各派一名全新实现者（sonnet，串行，R168），三任务做完后做一次整分支审阅（opus）→ 修复轮 1（十条 Minor 采纳五条 + 两处格式归一）→ 范围化复审 → 终验矩阵首跑暴露服务端 lint 红 → 修复轮 2（测试侧）→ 范围化复审 → 终态树矩阵复跑。上文各任务里的逐字代码是「处方」，凡与本节冲突以本节与 spec §5.13 为准；裁定的权威副本在 spec §5.13「执行期裁定」表（R163–R178）。
+
+### 提交
+
+| 环节 | 提交 |
+|---|---|
+| 本计划 | `70ed7519` |
+| Task 1（`test:e2e:uitest` 回到 Node 26） | `caf63c5d` |
+| Task 2（`member-guard` 固定等待换轮询） | `f2501db6` |
+| Task 3（新任务页拦截草稿回填） | `e9b99dd0` |
+| 审阅修复轮 1（Minor 1 / 2 / 3 / 7 / 8 + 两处格式归一） | ``c084714a`` |
+| 修复轮 2——终验 lint 红（测试侧） | ``8691c8fa`` |
+| 收官文档 | 本提交 |
+
+### 各项落点
+
+| 项 | 落点 | 证据 |
+|---|---|---|
+| 运行时闭包内五处构造参数属性 | `automation.repo.ts`（`disabledTools`）、`recorder-host.ts`（`deps`）、`uitest-browser.ts`（抽 `interface UitestHostDeps`）、`connections.ts`（`failureMessage`，赋值先于 `setState("closed")`）、core 的 `uitest/interpolate.ts`（`UitestVarError.variable`） | 既有单测零改动：桌面定向 41 文件 / 1262 条、core uitest 12 文件 / 424 条全绿；`tsc` 与 `tsc -p tsconfig.e2e.json` 均 0 |
+| 守卫 | 新建 `tests/ai/uitest/e2e-uitest-graph.test.ts`（六条断言，进常规单测集） | 改前实测恰两条红（旗标行计数 0；不可擦除语法五行带 `file:line`，与计划逐一吻合），改后 6 / 6；TS 程序约 0.56 秒 |
+| 自重启 | `e2e-uitest-smoke.ts`：`process.features.typescript === "strip"` 免重启、execArgv 防循环、只带 `--experimental-strip-types` | 守卫第 1 / 2 条钉住旗标行恰一行且代码位无 transform-types；任何 Node 版本至多重启一次 |
+| 路径 S 的 macOS 缺口（计划外，R170） | 冒烟脚本 `recSSelect`：darwin 下键入选项文案首字走前导查找；夹具选项文案加拉丁首字前缀 | 一次性探针实测（见「计划与实际的订正」）；Node 26.7.0 实跑 61 条全过 |
+| `member-guard` 十处固定等待 | `test/support/wait-for.ts` 增 `waitForAsync`；套件内助手 `waitForAuditCount(before)` 与 `latestAuditLog(before, action)`（行数闸 + 动作闸） | `wait-for.spec.ts` 四条；改前探针（审计落库拖慢 300ms）7 红 + 2 条假绿，改后同探针 22 / 22；三轮隔离复跑 22 / 22 |
+| 新任务页拦截草稿回填 | 新建 `chat/store/blocked-draft.store.ts`；`chat/lib/error-message.ts` 的 `isHookPromptBlocked`；`new-task/lib/dispatch.ts` 登记；`chat/components/ChatInput.tsx` 消费 | `tests/ai/chat-input-blocked-draft.test.tsx`（5 条，含 StrictMode 双跑恰一次与焦点断言）、`new-task-dispatch.test.ts`（+3 条，含「草稿带文件引用时登记的是原文、不含注入块」）、`error-message.test.ts` |
+
+守卫的六条断言：自重启旗标行恰一行且代码位无 transform-types；`PINNED` 五文件在守卫范围（防「遍历失效悄悄缩成空集」）；闭包不含 `WATCH` 清单（11 个 node-only 文件）；`@tianshu/core/*` 运行时导入都已登记 `coreSubpaths`；`hookFileUrl("*.ts")` 都已知；闭包文件 ∪ core 拷贝件闭包在 `erasableSyntaxOnly + noResolve` 下零 TS1294。运行时闭包实测 = 桌面 83 文件 ∪ core 拷贝件 33 文件 = 116 根文件。
+
+### 验证矩阵
+
+脚本 `/tmp/tr-parkings/p3/matrix-b3.sh p3`（= 批 3 终验矩阵 + 服务端 E2E 冒烟 + uitest E2E 冒烟 + 其后重导出 openapi；全部经 `rtk proxy`、输出重定向、看真实退出码；server 步骤顺序 build → bundle → `export-openapi` → jest）。
+
+**终态树 `8691c8fa`**：14:51:02–15:00:24，首跑全零
+
+| 步骤 | 实测 |
+|---|---|
+| 共享包重建（protocol + core） | 均 exit 0 |
+| packages vitest 全量 | exit 0（60 文件 / 1059 条） |
+| 桌面 vitest 全量 | exit 0（639 文件 / 7430 条） |
+| 桌面 typecheck（三段） | exit 0 |
+| 根 lint / 服务端 lint | 均 exit 0 |
+| `npm run check:drift` | exit 0（59 对——告警 0 / 错误 0） |
+| 服务端 `nest build` / bundle / `export-openapi` | 均 exit 0 |
+| 服务端 jest 全量 | exit 0（160 套件 / 1739 条） |
+| E2E 模块图静态核查 | exit 0（闭包 79 文件；`@tianshu/core/hooks` 与 `session-transcript` 不在图内） |
+| 桌面 E2E `test:e2e:server` | exit 0（64 / 64） |
+| **uitest E2E `test:e2e:uitest`（本批起 Node 26 可跑）** | exit 0（Node v26.7.0；61 条 PASS、0 FAIL、0 SKIP，约 4 分 36 秒） |
+| E2E 后重导出 openapi | exit 0 |
+| 终验后工作树 | 干净（`tracked-changes-after=0`） |
+
+**首跑（树 `c084714a`，14:34:36–14:46:24，与只读的范围化复审并行）两步 exit 1，其余全零**：
+
+- 服务端 lint（type-aware）：本批两个服务端测试文件过不了——`wait-for.spec.ts` 四条 error（三条 async 无 await 的断言回调、一条刻意混用的 `no-misused-promises`），`member-guard.spec.ts` 被 `--fix` 去掉 17 处多余的 `!`。Task 2 的简报与修复轮 1 的总检查都只跑了 prettier 与桌面 eslint、没跑服务端 eslint（控制器疏漏）→ 修复轮 2（R178）。
+- 桌面 vitest：`tests/ai/console/relay-transport.test.ts`「request 超时拒绝」报 `relay 启动超时，输出:`——该用例起的真 relay 子进程 8 秒内零输出（639 文件里 638 过、7430 条里 7429 过）。该文件与其被测源不在本批改动面；矩阵结束后单文件隔离重跑 5 / 5。终态树全量复跑该文件通过——负载抖动性质（起真 relay 子进程的 8 秒启动窗在全量并行下被饿死），台账 P3-40 (16) g) 入册观察，不改码。
+
+终态树矩阵首跑服务端 jest 全绿（未命中下面两条已登记的抖动）。
+
+**服务端整套满负载复跑**（并行 8 worker 一轮跑完再跑下一轮）：修复轮前的树（`e9b99dd0`）8 轮（14:00:42–14:05:36，160 套件 / 1739 条）——`member-guard` 八轮零命中（批 2 同口径 8 轮命中 1 次），目标抖动消除；另有两条既有套件各红一轮（见「残留」第 4 条，R175）。终态树（`8691c8fa`）再跑 8 轮（15:00:57–15:05:31）——八轮全零、`member-guard` 零命中，已登记的两条抖动未命中（低概率，不构成反证）。
+
+**未复验的两项**：其它平台（Windows / Linux）的方向键分支在分流改动后没有对应环境复跑（分支代码零变化）；缺省未开 type stripping 的老 Node 上的自重启兼容分支未实跑（本机 `.native-node` 是 Node 26 的 ABI，R165）。
+
+### 计划与实际的订正
+
+- **路径 S（Task 1 Step 7，计划外）**：首跑止于路径 S「下拉框的 select 步未上浮」。一次性探针实测本机 Chrome for Testing chromium-1255：闭合 `<select>` 聚焦后 ArrowDown 不改选、不派发 input / change（headed / headless 皆然，再按 Enter 也不改）；键入选项文案首个拉丁字母走 Blink 前导查找会改选并派发受信事件；中文文案不行。判为既有平台缺口、并入本批修（R170）；uitest spec 裁定 134「不加平台分支」被实证取代（R171）。
+- **守卫测试两条断言**：计划的 `toContain` / `toMatch` 改成计数形——失败时不把九千行脚本整段打进日志（计划提交前自查改掉）。
+- **`wait-for.spec.ts`（Task 2 Step 1）**：计划第三条「同步 `waitFor` 传异步断言」的反例留下一个被丢弃的拒绝，Node 缺省 `--unhandled-rejections=throw` 下击穿 jest worker——实现者上报 NEEDS_CONTEXT，裁定改四条（R172）。换后的第 4 条又被整分支审阅指出是空转测试（回调是同步的，对 `waitFor` 的任何实现都绿）——修复轮 1 改成把闸门的 Promise 返回给 `waitFor`。终验 lint 再改一处形态：前三条的断言回调由 async 无 await 改成「返回 Promise 的非 async 箭头函数」（`require-await`），第 4 条的刻意混用加一行 `no-misused-promises` 豁免（R178）。
+- **探针预期（Task 2 Step 3）**：计划预期九红，实得 7 红 + 2 条假绿（`直连腿` 与 `via 白名单外`：上一用例迟到的 authFail 行凑成 `before + 1`、action 恰同为 authFail）。裁定接受（R173）。
+- **计划外加一处等待**：`直插 revoked 状态行同拒` 是整套件唯一一条不等自己审计行的用例，补 `waitForAuditCount(before)`（R174）；修复轮 1 再给 `latestAuditLog` 加行数闸（先等行数增到 `before + 1`、再核对 action），两条形态 C 用例补取 `before`。
+- **计划处方带来的冗余非空断言**：`latestAuditLog` 末尾 `return log!` 使返回类型非空，计划在调用点写的 `log!.xxx` 是多余的——服务端 lint 的 fixer 去掉 17 处（修复轮 2 接受）。
+- **固定等待处数**：计划先写「十一处」，实测十二处 = 十处「睡后即断言」+ 两处在轮询循环内（节流用例的 50ms 与 `readLogsUntil` 的 100ms，不动）。
+- **Task 3 简报两处笔误**：store 文件名三处误写成连字符（同目录惯例是点风格 `blocked-draft.store.ts`）；dispatch 测试的 `beforeEach` 缺 `toastMock.error.mockReset()`（不补则 `waitFor(toHaveBeenCalled)` 被历史调用短路）——实现者做了最小修正。
+- **漂移基线**：`automation-repository` 对 874 → 876，恰用尽容差 2；计划只在告警时 rebase，修复轮 1 主动 `--rebase` 重置并补 note（清单 diff 只此一处）。
+
+### 审阅
+
+- **整分支审阅**（opus，`70ed7519..e9b99dd0`，17 文件）：Spec 合规，**Approved——0 Critical / 0 Important / 10 Minor**。
+- **修复轮 1**（→ ``c084714a``）：Minor 1 `wait-for.spec.ts` 第 4 条改成把闸门的 Promise 返回给 `waitFor`（原写法对任何实现都绿）；Minor 2 `latestAuditLog` 加行数闸（先等行数增到 `before + 1` 再核对 action）、两条形态 C 用例补取 `before`；Minor 3 `automation-repository` 漂移基线 `--rebase` 到 876 并补 note（清单 diff 只此一处）；Minor 7 Task 3 测试补 StrictMode 用例、焦点断言、带文件引用的原文断言；Minor 8 `recSSelect` 注释去重；守卫测试与 `wait-for.spec.ts` 两处 prettier 归一。未采纳、记台账的五条：Minor 4（守卫路径分隔符未归一——仓里已裁定不做 Windows 测试适配）、Minor 5（`resolveRelative` 不认 `.js` 后缀，今天无断链）、Minor 6（`WATCH` 是黑名单、`COPIED_DESKTOP` 键不查是否仍被引用）、Minor 9（回填的晚到与滞留两个 UX 边角）、Minor 10（`waitFor` 的 `() => void` 类型口子）。
+- **范围化复审 1**（sonnet）：七条全部 ADDRESSED（第 4 条回调真返回闸门 Promise、三种退化实现都会红；`latestAuditLog` 两道闸、8 处调用全带 `before`；清单只此一处变化；StrictMode / 焦点 / 带引用三条用例均有判别力；两个文件 prettier 全绿），修复 diff 无新问题。
+- **修复轮 2**（终验 lint 红，→ ``8691c8fa``）：终态 lint 修复（见上）——`wait-for.spec.ts` 前三条的断言回调改成「返回 Promise 的非 async 箭头函数」，第 4 条的刻意混用加一行带说明的 `no-misused-promises` 豁免；`member-guard.spec.ts` 17 处多余的 `!` 由 lint `--fix` 去掉
+- **范围化复审 2**（sonnet）：三条全部 ADDRESSED（前三条用例在转调同步 `waitFor` / 只调一次断言 / 到点不重抛三类错误实现下仍红；豁免只压住那一行、说明与 `wait-for.ts` 实况相符；17 处逐处核对、零运行时差异），修复 diff 无新问题
+
+### 残留
+
+1. **未复验**：其它平台的方向键分支、老 Node 的自重启兼容分支（见上）。上一批留下的两点未变——`quitAndInstall` 未在打包态实跑；`test:e2e:server` 的首用浏览器下载在慢网络下必红（台账 P3-38 (14) 余下两点）。上一批「`npm run test:e2e:uitest` 未实跑」这条自本批解除。
+2. **CI 未接入 `test:e2e:uitest`**：node 26 已跑得动，但需要浏览器二进制（无网即 SKIP），是否进 CI 归人（台账 P3-38 (12)）。
+3. **守卫的三处已知盲区**（台账 P3-38 (12)）与**草稿回填的四处已知局限**（台账 P3-39 (17)：只回填文本、远程不回填、晚到的拦截会抢焦点、没人取走的草稿留到应用退出）。
+4. **服务端套件仍有两条既有负载抖动（未修，R175）**与 `waitFor` 的类型口子、四处本地异步轮询助手（台账 P3-40 (16) d) e) f)）；桌面 `tests/ai/console/relay-transport.test.ts` 起真 relay 子进程的 8 秒启动窗在全量并行负载下饿死过一次（台账 P3-40 (16) g)）——满负载终验命中时隔离重跑，别当回归查。
+5. **仍挂账**（复杂度台账）：零 hook 配置下每回合的毫秒级开销（P3-39 (15)(23)、P3-40 (10)）、`tool-gate.ts` 硬线去重、`chat-runner.service.ts` 外迁、桌面 `session-transcript.ts` 拆分、长寿命进程的门面会话态、twin 收编（P3-40 (9)，2027-06-30 前）；功能缺口与 spec §10 的后续项属新需求。

@@ -430,7 +430,7 @@
 - **设置 → Hook 页**（左栏导航新增一项，`HooksGroup`）：总开关 `hooksEnabled`（缺省开）；「打开用户级配置」「打开工作空间配置」（按所选工作空间，缺省第一个已绑定目录的工作空间；未绑定时禁用）；各作用域文件的解析错误条；hook 列表（按作用域分组）：描述或命令预览、事件与 matcher 徽标、状态徽标（待审阅 / 已批准 / 已拒绝）、操作（批准 / 拒绝；内容变化后自动回到待审阅，并对照展示旧批准的版本）；近期运行表。
 - 工作空间作用域的读配置 / 打开 / 批准一律先校验工作空间归属（不属于该用户按『未绑定』拒绝）；界面创建工作空间本地配置时同时把 `settings.local.json` 写进 `<工作空间>/.tianshu/.gitignore`（批 2 裁定 R51）。工作空间里的 `.tianshu` 目录、配置文件与 `.gitignore` 须是真实目录与常规文件——符号链接一律拒绝（仓库可提交符号链接；用户级不设此限，批 2 裁定 R68）。
 - **待审阅提示**：toast + 直达。
-- **提示被拦**：「提示被 Hook 拦截」是一次性 toast——主进程广播 `HOOK_PROMPT_BLOCKED` 错误 chunk 后以同码拒绝 `chat:send`，渲染层只提示一次（流错误 toast 抑制），聊天区不留痕（被拦截的提示不落库）；输入回填草稿框。例外：新建任务页的入口在发送前已创建会话，输入不回填（批 2 已知近似）。
+- **提示被拦**：「提示被 Hook 拦截」是一次性 toast——主进程广播 `HOOK_PROMPT_BLOCKED` 错误 chunk 后以同码拒绝 `chat:send`，渲染层只提示一次（流错误 toast 抑制），聊天区不留痕（被拦截的提示不落库）；输入回填草稿框。新建任务页的入口同样回填（挂账清偿批 3，裁定 R167）：该页在发送前已创建会话、发完即跳转，派发时若本地主机的 `chat:send` 以 `HOOK_PROMPT_BLOCKED` 拒绝，原文按会话 id 登记进 `blocked-draft.store`，会话输入框挂载或运行期订阅到即消费、取走即清；只回填文本，附件不回填。
 - 聊天内不单独展示 hook 运行行（效果经工具卡与气泡已可见；运行明细在设置页）。
 - 远程主机态（批 3，裁定 R86）：Hook 页渲染同一列表与审阅面，数据经 `server:hooks*` 四直通走无头端 `hooks/*` 端点——无总开关（服务端恒开）、无「打开配置」入口（配置文件在远端，须登录主机编辑；文件缺席时文案指向该主机）；连接缺 `hooks` 能力提示该主机不提供 Hook 审阅；成员账号（端点 403）整页提示仅 owner 可审阅。待审阅 / systemMessage 提示经 SSE `hooks.notice` 帧到达（订阅绑定当前激活主机；主进程只发主窗，与本地同款——裁定 R111）。
 
@@ -564,7 +564,7 @@
 - 删除项目时工作空间目录先被清理，工作空间级 SessionEnd 的配置文件已不存在（用户级的照常触发；工作空间级 hook 进程因 cwd 不存在而以 error 结算，fail-open）。
 - Stop 续跑轮之间（上一轮 `finish` 到续跑轮首个内容块之间）界面短暂处于非流态，此时发送 / 重新生成得到「并发请求」提示。
 - UserPromptSubmit 评估期间被「停止」时，用户消息留在历史里而没有回复（可「重新生成」续上）。
-- 「提示被 Hook 拦截」是一次性 toast（聊天区不留痕——被拦截的提示不落库）；输入回填草稿框，**新建任务页的入口除外**（该页在发送前已创建会话、发完即跳转，输入不回填——补它需要会话级草稿注入面，留作后续小特性）。
+- 「提示被 Hook 拦截」是一次性 toast（聊天区不留痕——被拦截的提示不落库）；输入回填草稿框；新建任务页的入口自挂账清偿批 3（2026-12-21）起同样回填——按会话 id 的草稿注入面 `src-react/domains/ai/chat/store/blocked-draft.store.ts`（裁定 R167；只回填文本，远程主机维持下文 R80 的既定范围）。
 - hook 事件只发主窗：文件窗会话的 hook 提示（续跑上限、`continue: false` 的说明、非阻断错误）出现在主窗。
 - **批 3 注意**：流错误 toast 的抑制（`isStreamErrorToastSuppressed`）不分主机。远程主机的早期失败不经 invoke 拒绝，而是由主机路由层合成 `error` chunk 送进同一个消费端——服务端若以 `HOOK_PROMPT_BLOCKED` 码经 `session.error` 送拦截，唯一的 toast 会被抑制且没有 reject 链回填草稿（静默失败）。批 3 须让拦截走会拒绝的路径，或把抑制限定在本机 reject 链；远程主机态下「去审阅」落到的 Hook 页只提示本地可用，也一并收口。（批 3 已收口，见 §5.13 R80 / R86）
 - 通用 `option:create` / `option:update` 仍可写 `type="app"` 行绕过 `settings:set` 的副作用（既有面，不在本批范围）。（挂账清偿批 2 收口了带读值缓存的两个名字——`transcriptsEnabled` / `hooksEnabled` 在通用通道按保留名拒写，R142；其余 `type="app"` 名字仍可直写。）
@@ -627,7 +627,7 @@
 - 审阅制不覆盖「已批准命令所引用的工作空间文件内容」这一向量（批 2 继承、批 3 在多成员面放大）：批准引用工作空间内文件的命令 = 信任该工作空间全部写者（含成员经会话 `write` 工具的写入）——部署须知见 §5.11 与 `apps/tianshu-server/README.md`；引擎级缓解候选（相对路径脚本内容哈希入指纹 / 工作空间 HEAD 变更即复审）记复杂度台账 P3-40（裁定 R118）——挂账清偿批 2 裁定 R137：维持文档化限制，两条候选都不做。
 - 详见复杂度台账 P3-39（批 2 关账项，其中 (3) 已随门面上收改指 core `host.ts`）与 P3-40（批 3 关账项，含终审后推迟处置的各项）。
 
-**执行期裁定（R87–R162，2026-12-21；R123–R135 为挂账清偿批，计划见 `docs/superpowers/plans/2026-12-21-session-hooks-parkings.md`；R136–R162 为挂账清偿批 2，计划见 `docs/superpowers/plans/2026-12-21-session-hooks-parkings-batch2.md`）**
+**执行期裁定（R87–R178，2026-12-21；R123–R135 为挂账清偿批，计划见 `docs/superpowers/plans/2026-12-21-session-hooks-parkings.md`；R136–R162 为挂账清偿批 2，计划见 `docs/superpowers/plans/2026-12-21-session-hooks-parkings-batch2.md`；R163–R178 为挂账清偿批 3，计划见 `docs/superpowers/plans/2026-12-21-session-hooks-parkings-batch3.md`）**
 
 | 裁定 | 决定 | 理由 | 代价 / 影响 |
 |---|---|---|---|
@@ -702,6 +702,22 @@
 | R160 | 两条既有竞态在本批做测试侧修复，不按 R122「同树重跑全零即放行」 | 今日 5 轮满负载服务端套件命中 2 次，每次代价十余分钟；修法都是「等对信号 / 钉掉不在验证面的启动回收」，桌面 twin 本就按 `pendingCount` 等登记 | 修复若引入新的时序敏感点（复审与满负载复跑把关） |
 | R161 | 不动生产侧顺序（`approval-request` 仍先于挂起登记；`start()` 的回收仍不排除在途 run） | 前者的窗口是一次库读，实际决议链路（SSE → 人 → HTTP）远慢于它；后者生产只在进程启动时调一次 | 理论上远程决议早于登记会被 `respond` 判为未知 id |
 | R162 | 满负载复跑命中的第三条既有抖动（`test/team/member-guard.spec.ts`「直连腿（无 via 头）authFail 记 ip=…」：401 响应后固定 `setTimeout(100)` 即数审计行，审计落库 fire-and-forget）不在本批修，记台账 P3-40 (16) | 不在本批终验路径上（终态树矩阵首跑全零）、与本批改动面无关、属团队鉴权域；该套件 12 处同款固定 sleep，修法是换成轮询审计行 | 服务端满负载终验仍有概率命中它（今日 8 轮中 1 轮），命中需隔离重跑 |
+| R163 | 挂账清偿批 3 的范围取三项——`test:e2e:uitest` 回到 Node 26 可跑并实跑、`member-guard` 固定等待换轮询、新任务页拦截草稿回填 | 用户「继续」的口径是继续清挂账；三项都是台账里「现在就能做、有明确收益」的，且互不相交 | 多做一到两个小任务，可整体回退 |
+| R164 | 守卫只圈冒烟脚本的运行时闭包（桌面闭包 ∪ core 拷贝件闭包），不给 `tsconfig.e2e.json` 全图开 `erasableSyntaxOnly` | 全图共 34 处 / 18 文件，闭包外的 29 处多数在冒烟时被 stub 掉的模块里（`chat.service.ts` 七处等），与 node 直跑无关，改它们纯属噪声且会动 DI 形态 | stub 链变了、被 stub 的文件被真加载时守卫不报——届时真跑会红，`COPIED_DESKTOP` 登记断言也会红 |
+| R165 | 冒烟脚本保留「缺省未开 type stripping 的老 Node 带 `--experimental-strip-types` 自重启」的兼容分支（`process.features.typescript === "strip"` 判免重启、execArgv 防循环），本批只在 Node 26 实跑验证 | CI 与本机缺省都是 26，去掉分支等于无谓抬高下限；本机 `.native-node` 是 ABI 147，Node 22 / 24 跑不了、无法实跑 | 老 Node 上该分支若有问题，受影响的只是主动用旧 Node 跑冒烟的人 |
+| R166 | `member-guard` 只换「睡后即断言」的十处；同文件两处轮询循环内的 sleep 不动；服务端另四个 spec 的本地异步轮询助手不收敛 | 后者不在本战线，动四个无关 spec 只为 DRY 不值当风险；登记台账 | 留一笔小债，下次动那些文件时再还 |
+| R167 | 草稿回填只对本地主机 `chat:send` 以 `HOOK_PROMPT_BLOCKED` 拒绝这一种失败、只回填文本 | 它是唯一「确定没落库」的早期失败（其它失败消息可能已落库，回填即重复）；附件是结构化对象、图片无路径可回；远程主机维持 R80 | 用户在极少数别的早期失败上仍丢草稿、拦截后要重挂附件 |
+| R168 | 三个任务串行派发，三任务做完后做一次整分支审阅（单人一次通读），不逐任务另派审阅 | 三个 diff 合计约九百行、互不相交，逐任务审阅要多两轮派发且审阅面重叠；每个任务的报告由控制器对着计划逐项核过再放行 | 任务级问题晚一轮才被发现，多一次修复派发 |
+| R169 | `automation-repository` 漂移对若因构造函数改写告警，用 `--rebase` 重置基线并核对清单 diff 只动这一个数字 | CLAUDE.md 的既定流程；服务端 twin 是 Nest DI 参数属性必须保留，不可能对称改 | `--rebase` 会顺带固化别的对在容差内的变化——所以要求清单 diff 只许一处。实际：Task 1 未告警（876 恰在容差内），修复轮 1 采纳审阅 Minor 3 主动重置，清单 diff 只此一处 |
+| R170 | 冒烟路径 S 第 4 步在 macOS 上不可达判为既有平台缺口、并入本批修（夹具选项文案加拉丁首字前缀；darwin 下键入首字走前导查找，其它平台维持方向键） | 一次性探针实测本机 Chrome for Testing chromium-1255：闭合 `<select>` 聚焦后 ArrowDown 不改选、不派发 input / change（headed / headless 皆然）；键入选项文案首个拉丁字母则改选并派发受信事件；失败与本批五处改动无关（路径 G / Q / R 同轮全 PASS） | 其它平台的方向键分支本次未复验（本机无环境），但该分支代码零变化 |
+| R171 | uitest spec（`2026-12-10-uitest-perception-action-design.md`）裁定 134 的「不加平台分支、不加 SKIP」被实证取代 | 134 的前提是 macOS 行为未知、不加投机分支；有了确定性证据后不加分支等于路径 S 在 macOS 永久红。平台分流只动测试脚本的动作驱动，不动被测的注入脚本与折叠逻辑 | 同上——其它平台分支未复验 |
+| R172 | `wait-for.spec.ts` 改为四条——「`waitForAsync` 把异步断言的拒绝抛出来」与「同步 `waitFor` 不等断言返回的 Promise」分列 | 计划原第三条的反例留下一个被丢弃的拒绝，Node 缺省 `--unhandled-rejections=throw` 下击穿 jest worker；不带 `NODE_OPTIONS` 掩盖、不删覆盖 | 闸门用例多十几行；修复轮又把闸门用例从「同步回调」改成「返回 Promise 的回调」，否则对 `waitFor` 的任何实现都绿（整分支审阅 Minor 1）；前三条的断言回调经终验 lint 修复改成「返回 Promise 的非 async 箭头函数」（R178） |
+| R173 | 接受「7 红 + 2 条假绿」作为旧写法不可靠的确定性证明，不把探针调到九红 | 计划的九红预期漏算了「迟到的旧行进下一个用例的窗口」；假绿（用错误的行通过）比红更能说明问题 | 证据强度略弱于「九红」的字面，但红法逐条有解释 |
+| R174 | 计划外加一处——`直插 revoked 状态行同拒` 末尾补等自己的审计行；审阅修复轮再把 `latestAuditLog` 加上行数闸（先等行数增到 `before + 1`、再核对 action） | 它是整套件唯一一条不等自己审计行的用例，迟到的行会进下一个用例（断言「恰多一行」）的计数窗口；只看 action 会把相邻同 action 用例的旧行当成自己的（整分支审阅 Minor 2） | 多一处等待、用例多等几毫秒；`guard 顺序` 的「行数不变」是负条件即时断言，保持不动 |
+| R175 | 整套满负载 8 轮命中的另两条抖动（`relay-member`「relay 首连失败」、`chat-cache-usage`「即写锚」样本数 3 得 4）本批不修，记台账 P3-40 (16) e)；终验矩阵若命中按 R122 先例同树重跑并如实记录 | 都不在本战线、根因尚未确定性复现；本批口径是只修命中的 `member-guard` 这一处 | 服务端整套测试有低概率出一条红（合计 16 轮满负载命中 2 次）；下次挂账清偿先做这两条 |
+| R176 | 审阅发现的修复只做一轮：采纳整分支审阅的 Minor 1 / 2 / 3 / 7 / 8 与两处格式归一，Minor 4 / 5 / 6 / 9 / 10 记台账 | 采纳的五条都是测试代码、注释与一份清单数据，改动小且判别力实增；未采纳的五条要么是已裁定不做适配的平台、要么要改守卫的开集策略或动既有 `waitFor`（约束明令不动）；漂移对余量已归零，趁原因清楚时重置 | 守卫仍有「`.js` 后缀说明符断链」「WATCH 是黑名单」两处潜伏盲区，已记台账 P3-38 (12) |
+| R177 | 修复轮的 prettier 总检查只对本批改动的代码与清单文件成立，计划文档不做 prettier 格式化 | `docs/superpowers/plans/` 下最近四个计划文档全部不合 prettier（仓库既有惯例，lint 门不含 md）；格式化只会引入与内容无关的大段 diff | 计划文档的排版与 prettier 不一致（纯观感，无功能影响） |
+| R178 | 终验 lint 红开修复轮 2（测试侧）：`wait-for.spec.ts` 前三条的断言回调改成「返回 Promise 的非 async 箭头函数」（真修、不加豁免）；第 4 条的刻意混用保留并加一行带说明的 `no-misused-promises` 豁免；`member-guard.spec.ts` 接受 lint `--fix` 去掉 17 处多余的 `!`；`wait-for.ts` 不动 | 前者是不改语义的等价形态（走同一条 Promise 拒绝路径）；第 4 条是刚经两轮审阅确认有判别力的用例，生产代码里这条 lint 规则本就拦得住混用、用例绕过它只为钉住行为；`latestAuditLog` 末尾 `return log!` 使返回类型非空，调用点的 `!` 是计划处方带来的冗余 | 三条用例的写法与 R172 裁定时的字面不同（语义相同）；多一行 lint 豁免需备案 |
 
 ## §6 模块落点
 
@@ -755,6 +771,9 @@ apps/tianshu-server/src/modules/team/
 
 apps/tianshu-desktop/src-react/domains/ai/hooks/
   api/hooks.api.ts  components/HooksGroup.tsx  lib/hook-events.ts  （设置页挂载于 app-settings/SettingsDialog）
+
+apps/tianshu-desktop/src-react/domains/ai/  （新任务页被拦截草稿回填，挂账清偿批 3，R167）
+  chat/store/blocked-draft.store.ts  chat/lib/error-message.ts  new-task/lib/dispatch.ts  chat/components/ChatInput.tsx
 ```
 
 子路径导入口径：桌面 `@tianshu/core/session-transcript`、`@tianshu/core/hooks`（tsconfig `@tianshu/core/*` + vitest / vite 前缀 alias）；服务端 `@tianshu/core/dist/session-transcript`（现款先例 `@tianshu/core/dist/last-message`）；**两包新模块不进主 barrel**（renderer 与 mobile 不被打包进 `node:fs` / `node:child_process` 运行时依赖），且禁用 `enum` 与构造参数属性（桌面 E2E 以 node strip-types 直跑 core 源）。

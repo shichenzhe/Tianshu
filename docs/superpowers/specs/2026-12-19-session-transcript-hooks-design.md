@@ -220,9 +220,9 @@
 
 - **开关**：应用设置项 `transcriptsEnabled`（`option` 表 type=app，缺省开）。关闭后不再写任何行（含 hook 行与 `turn_*`），既有文件不删；hook 载荷不带 `transcript_path`；删除与启动清扫不受约束。关闭期间的编辑重发只在内存里登记待重录，重新打开后的第一次同步把该消息以 `rev+1` 重录（规则 3）。设置入口在「设置 → 通用 → 存储」分组，与「数据目录」相邻，改动即时生效（无需重启）。
 - **显示于 Finder**：会话行 ⋯ 菜单「在 Finder 中显示会话记录」——await 同步后 `shell.showItemInFolder`。
-- **导出**：会话行 ⋯ 菜单「导出会话记录」——保存对话框，缺省文件名 `<安全化标题>-<sessionId>.jsonl`（安全化：Windows 非法字符与 U+0000–U+001F 改写为 `_`、折叠空白、按码点截断 60），await 同步后经临时文件 + rename 复制；取消保存静默。
-- **导入**：会话树工作空间组的 ⋯ 菜单「导入会话记录」（仅本地主机；远程态不渲染该菜单）——选 `.jsonl`（取消选文件静默返回）→ 校验（首行 `session_meta`、`schemaVersion === 1`、逐行容错解析，坏行超过 0 即拒绝并报行号）→ 重建活链 → 在**该工作空间**新建会话（标题取最后一个 `session_state.title`，缺省 meta 的；`mode` / `assistantId` 带入，助手归属校验不过则丢弃该字段；`currentModelId` 按新建会话同款规则继承，`lastMessageAt` 回填为最后一条消息的 `createdAt`；工作空间归属校验不过 → `TRANSCRIPT_IMPORT_FAILED`）→ 事务内（超时 30 秒）按原 `messageId` 升序写入消息（保留原 `createdAt`，id 重映射；消息级 `assistantId` 只带入属于当前用户的助手，其余置空）→ 最后一条 `compact_boundary` 的压缩点经映射后仍是活链成员才恢复压缩态 → 新会话同步生成自己的记录文件（`origin: "import"`）→ 返回新会话，前端切过去。
-- **远程态**：三项仅本地主机可用；远程会话行 ⋯ 菜单的两项保留可点，点击提示 `TRANSCRIPT_LOCAL_ONLY`（禁用项挂不了提示，照「分享任务」先例；远程导出留待后续，见 §10）；工作空间 ⋯ 菜单在远程态本就不渲染，导入项随之不出现。错误码九个：`TRANSCRIPT_DISABLED` / `TRANSCRIPT_UNAVAILABLE` / `TRANSCRIPT_EXPORT_FAILED` / `TRANSCRIPT_IMPORT_FAILED` / `TRANSCRIPT_LOCAL_ONLY` / `TRANSCRIPT_IMPORT_{NOT_TRANSCRIPT,UNSUPPORTED_SCHEMA,CORRUPT_LINES,EMPTY}`（`CHAT_BIZ_ERROR_CODES` 精确匹配；例外 `TRANSCRIPT_IMPORT_CORRUPT_LINES` 属 `CHAT_BIZ_PREFIXED_ERROR_CODES`——消息带行号尾参 `CODE: <行号,…>`，渲染层 `mapIpcError` 把行号作为 `{{detail}}` 插值呈现，兑现上文「报行号」）。
+- **导出**：会话行 ⋯ 菜单「导出会话记录」——保存对话框，缺省文件名 `<安全化标题>-<sessionId>.jsonl`（安全化：Windows 非法字符与 U+0000–U+001F 改写为 `_`、不可见的双向控制符与零宽字符 U+061C / U+200B–200F / U+2028–202E / U+2060–206F 直接删除——挂账清偿批 2，R143、折叠空白、按码点截断 60），await 同步后经临时文件 + rename 复制；取消保存静默。
+- **导入**：会话树工作空间组的 ⋯ 菜单「导入会话记录」（仅本地主机；远程态不渲染该菜单）——选 `.jsonl`（取消选文件静默返回）→ 体积闸（超过 64 MiB 不读入，报 `TRANSCRIPT_IMPORT_TOO_LARGE`——挂账清偿批 2，R138）→ 校验（首行 `session_meta`、`schemaVersion === 1`、逐行容错解析，坏行超过 0 即拒绝并报行号；消息记录的 `blocks` 须为带字符串 `type` 的对象数组，只有 `blocksRaw` 的保全行与形状不合法的块同样按坏行报行号）→ 重建活链 → 在**该工作空间**新建会话（标题取最后一个 `session_state.title`，缺省 meta 的；`mode` / `assistantId` 带入，助手归属校验不过则丢弃该字段；`currentModelId` 按新建会话同款规则继承，`lastMessageAt` 回填为最后一条消息的 `createdAt`；工作空间归属校验不过 → `TRANSCRIPT_IMPORT_FAILED`）→ 事务内（超时 30 秒）按原 `messageId` 升序写入消息（保留原 `createdAt`，id 重映射；消息级 `assistantId` 只带入属于当前用户的助手，其余置空）→ 最后一条 `compact_boundary` 的压缩点经映射后仍是活链成员才恢复压缩态 → 新会话同步生成自己的记录文件（`origin: "import"`）→ 返回新会话，前端切过去。
+- **远程态**：三项仅本地主机可用；远程会话行 ⋯ 菜单的两项保留可点，点击提示 `TRANSCRIPT_LOCAL_ONLY`（禁用项挂不了提示，照「分享任务」先例；远程导出留待后续，见 §10）；工作空间 ⋯ 菜单在远程态本就不渲染，导入项随之不出现。错误码十个：`TRANSCRIPT_DISABLED` / `TRANSCRIPT_UNAVAILABLE` / `TRANSCRIPT_EXPORT_FAILED` / `TRANSCRIPT_IMPORT_FAILED` / `TRANSCRIPT_LOCAL_ONLY` / `TRANSCRIPT_IMPORT_{NOT_TRANSCRIPT,UNSUPPORTED_SCHEMA,CORRUPT_LINES,EMPTY,TOO_LARGE}`（`CHAT_BIZ_ERROR_CODES` 精确匹配；例外 `TRANSCRIPT_IMPORT_CORRUPT_LINES` 与 `TRANSCRIPT_IMPORT_TOO_LARGE` 属 `CHAT_BIZ_PREFIXED_ERROR_CODES`——消息带尾参，前者 `CODE: <行号,…>`、后者 `CODE: 64 MiB`，渲染层 `mapIpcError` 把尾参作为 `{{detail}}` 插值呈现，兑现上文「报行号」；后者为挂账清偿批 2 新增，R148）。
 
 ### §4.7 服务端同构（裁定 A9）
 
@@ -305,7 +305,7 @@
 - 定义变了（命令改一个字符）= 新指纹 = 重新待审阅。被拒的定义若再次出现且内容未变，保持静默。「重新审阅」是展示态：内容变化 = 新指纹 = 自动回到待审阅，列表对照展示旧批准版本，不设撤销通道（批 2 裁定 R14）。
 - **批准/拒绝是唯一的入口**：`hooks:approve` / `hooks:reject` 两个 IPC 通道（服务端为 owner 门禁端点），模型没有任何工具能触达；写入安全审计（`hooks.approved` / `hooks.rejected`）。
 - 发现待审阅项时：渲染层广播 `hooks:pending` → toast「检测到 N 个待审阅的 Hook」带「去审阅」直达设置页。每个指纹集只提示一次；`hooks:pending` 与 `hooks:systemMessage` 只发主窗（设置弹窗只挂在主窗，文件窗无设置入口——批 2 裁定 R65）；同一时刻只保留一条待审阅 toast（固定 id，计数更新）。
-- 对照：Claude Code 是「会话启动时快照为可信基线，会话中变更待审」——磁盘上已有的配置在启动时被直接信任。天枢取严的理由：Tianshu 的 `write` 工具对工作空间内路径免审，模型可直写 `.tianshu/settings.json`；克隆的仓库也可携带该文件。两个向量在批准制下都失效。**审阅制不覆盖的第三向量**：已批准命令所引用的工作空间文件（脚本、`package.json` 的 scripts 等）内容变了，指纹不变、批准仍命中——多成员部署时等于「批准 = 信任该工作空间全部写者」；建议批准的命令只引用工作空间外的用户级脚本或绝对路径（批 3 裁定 R118）。
+- 对照：Claude Code 是「会话启动时快照为可信基线，会话中变更待审」——磁盘上已有的配置在启动时被直接信任。天枢取严的理由：Tianshu 的 `write` 工具对工作空间内路径免审，模型可直写 `.tianshu/settings.json`；克隆的仓库也可携带该文件。两个向量在批准制下都失效。**审阅制不覆盖的第三向量**：已批准命令所引用的工作空间文件（脚本、`package.json` 的 scripts 等）内容变了，指纹不变、批准仍命中——多成员部署时等于「批准 = 信任该工作空间全部写者」；建议批准的命令只引用工作空间外的用户级脚本或绝对路径（批 3 裁定 R118）。引擎级的内容绑定不做（挂账清偿批 2 裁定 R137）。
 - 设置页没有会话上下文：工作空间口径由下拉选择，缺省取第一个已绑定目录的工作空间；未选时只看用户级配置，批准仅对数据根分组目录口径生效（批 2 裁定 R23）。
 - 审阅记录按数据根共享、不按应用用户隔离：用户级配置文件本就是数据根口径，hook 进程以 OS 账户身份运行——安全边界是 OS 账户（批 2 裁定 R50）。审阅记录的写入只经 `hooks:approve` / `hooks:reject`：通用 `option:*` 通道拒写 `hookApproval` 类型（伪造的审阅行会绕过 `hooks.approved` 审计与工作空间归属校验，批 2 裁定 R49）。
 - 审阅动作恒按所选口径（用户 + 工作空间）回读配置定位定义，不走进程内已知定义的捷径（批 2 裁定 R55）。
@@ -320,7 +320,7 @@
   "session_id": "12",
   "transcript_path": "/Users/me/.tianshu/app/transcripts/12.jsonl",  // 记录关闭或不可用时缺席
   "cwd": "/Users/me/project",                                          // 工作空间绑定目录；未绑定为数据根分组目录
-  "permission_mode": "default",                                        // default | full；SessionEnd / PreCompact / SubagentStart / SubagentStop 恒为 default（调用方不传）
+  "permission_mode": "default",                                        // default | full；SessionEnd / PreCompact / SubagentStart / SubagentStop 取门面按会话记住的最近一次带模式的事件所用值（挂账清偿批 2，R141）
   "hook_event_name": "PreToolUse",
   "tool_name": "write", "tool_input": { "path": "…" },                // 事件专属字段
   "agent_id": "reviewer", "agent_type": "reviewer"                    // 仅成员循环内的工具事件：成员 id / 名；由判定链逐次经调用上下文传入（`toolHookContext`：成员标识 + 流中止信号），工具事件的端口每流一个、不绑定成员（批 2 裁定 R42）
@@ -560,20 +560,20 @@
 - 零 hook 配置下每个主理人回合多一次 `lastAssistantId` 查询与 Stop 评估的毫秒级开销（生产路径恒装配、`hooksEnabled` 缺省开）。
 - `permissionMode` 在回合装配时快照；resume 路径的续跑计数重新起算；第 9 次 Stop hook 先执行再判上限（与 Claude Code 同形：上限提示只在 hook 仍要求续跑时出现）。
 - Stop hook 评估期间界面没有「正在运行 Stop hook」的提示（界面仍是流式态、停止按钮可用）。
-- 批量删除会话时 SessionEnd hook 并发起子进程、没有并发上限（受众限于本进程内触发过 SessionStart 的会话）。
+- 批量删除会话时 SessionEnd hook 并发起子进程、没有并发上限（受众限于本进程内触发过 SessionStart 的会话）。（挂账清偿批 2 已清偿：门面内并发闸上限 16，停机结算与批删共用一道，R140。）
 - 删除项目时工作空间目录先被清理，工作空间级 SessionEnd 的配置文件已不存在（用户级的照常触发；工作空间级 hook 进程因 cwd 不存在而以 error 结算，fail-open）。
 - Stop 续跑轮之间（上一轮 `finish` 到续跑轮首个内容块之间）界面短暂处于非流态，此时发送 / 重新生成得到「并发请求」提示。
 - UserPromptSubmit 评估期间被「停止」时，用户消息留在历史里而没有回复（可「重新生成」续上）。
 - 「提示被 Hook 拦截」是一次性 toast（聊天区不留痕——被拦截的提示不落库）；输入回填草稿框，**新建任务页的入口除外**（该页在发送前已创建会话、发完即跳转，输入不回填——补它需要会话级草稿注入面，留作后续小特性）。
 - hook 事件只发主窗：文件窗会话的 hook 提示（续跑上限、`continue: false` 的说明、非阻断错误）出现在主窗。
 - **批 3 注意**：流错误 toast 的抑制（`isStreamErrorToastSuppressed`）不分主机。远程主机的早期失败不经 invoke 拒绝，而是由主机路由层合成 `error` chunk 送进同一个消费端——服务端若以 `HOOK_PROMPT_BLOCKED` 码经 `session.error` 送拦截，唯一的 toast 会被抑制且没有 reject 链回填草稿（静默失败）。批 3 须让拦截走会拒绝的路径，或把抑制限定在本机 reject 链；远程主机态下「去审阅」落到的 Hook 页只提示本地可用，也一并收口。（批 3 已收口，见 §5.13 R80 / R86）
-- 通用 `option:create` / `option:update` 仍可写 `type="app"` 行绕过 `settings:set` 的副作用（既有面，不在本批范围）。
-- SessionEnd / PreCompact / SubagentStart / SubagentStop 载荷的 `permission_mode` 恒为 `default`（调用方不传）。
-- http hook 走主进程的全局 `fetch`：随应用代理设置并经网络安全门（`PolicyDispatcher`）判定，被策略拒绝以 `error` 结算（fail-open）。终审 Minor 12 的前提「全局 fetch 不读代理设置」不成立——桌面主进程启动即装 undici 全局 dispatcher；服务端（批 3）是否有等价的网络门另定。
+- 通用 `option:create` / `option:update` 仍可写 `type="app"` 行绕过 `settings:set` 的副作用（既有面，不在本批范围）。（挂账清偿批 2 收口了带读值缓存的两个名字——`transcriptsEnabled` / `hooksEnabled` 在通用通道按保留名拒写，R142；其余 `type="app"` 名字仍可直写。）
+- SessionEnd / PreCompact / SubagentStart / SubagentStop 载荷的 `permission_mode` 恒为 `default`（调用方不传）。（挂账清偿批 2 已清偿：取门面按会话记住的最近一次带模式的事件所用值、每回合起点刷新，R141 / R155 / R156。）
+- http hook 走主进程的全局 `fetch`：随应用代理设置并经网络安全门（`PolicyDispatcher`）判定，被策略拒绝以 `error` 结算（fail-open）。终审 Minor 12 的前提「全局 fetch 不读代理设置」不成立——桌面主进程启动即装 undici 全局 dispatcher；服务端（批 3）是否有等价的网络门另定。（批 3 裁定 R83：无头端无等价网络门，http hook 直连——部署者须知。）
 - `HookOutcome.denied` 自批 2 起不再产出（批 1 预埋值；deny 走 `decision` + `outcome: blocked | success`，服务端同构时勿产）。
 - 零 hook 配置下每回合的实际开销是两次最近 assistant 消息查询 + 两次目录回查 + 三次 stat（毫秒级；优化方案见复杂度台账 P3-39 (23)）。
-- 自动更新的 `quitAndInstall` 是否触发 `before-quit` 未经验证（用户主动重启的两处入口已显式结算 SessionEnd，R71）。
-- 词表错误码清单（`hooks-i18n.test.ts`）是手抄列表，与 core 的 `HookConfigErrorCode` 之间没有编译期穷举绑定（批 3 前补进 witness）。
+- 自动更新的 `quitAndInstall` 是否触发 `before-quit` 未经验证（用户主动重启的两处入口已显式结算 SessionEnd，R71）。（挂账清偿批按源码静态核实：三平台皆经 `before-quit`，退出守卫在这条路径上成立；未在打包态实跑，R125。）
+- 词表错误码清单（`hooks-i18n.test.ts`）是手抄列表，与 core 的 `HookConfigErrorCode` 之间没有编译期穷举绑定（批 3 前补进 witness）。（批 3 Task 1 已清偿：`tests/ai/hooks-contract-types.test.ts` 经 `expectTypeOf` 穷举绑定。）
 
 ### §5.13 批 3 实现裁定（2026-12-20）
 
@@ -624,10 +624,10 @@
 - 审批决议的续跑被 UserPromptSubmit 拦截时，载荷是 `APPROVAL_RESUME_FAILED` 码 + 原始 `HOOK_PROMPT_BLOCKED: <理由>` message（桌面本地同款）——远程拦截桥只特判 `HOOK_PROMPT_BLOCKED` 码，这一形态走通用错误提示。
 - 判定链 twin（`tool-hooks.ts` / `abort-race.ts`）的两处固有差异，不改变模型可见文案：`raceWithAbort` 的拒绝值不再包一层 Error（裁定 R101）；已中止的早退路径吞掉迟到的 reject（严格更安全）。
 - 远程主机下用户消息被 hook 拦截时，桌面弹出与本地同款的提示，但不回填草稿框——拦截只经流内错误 chunk 到达（裁定 R80 的既定范围；本地主机走 `send()` 的 reject 链，会回填）。
-- 审阅制不覆盖「已批准命令所引用的工作空间文件内容」这一向量（批 2 继承、批 3 在多成员面放大）：批准引用工作空间内文件的命令 = 信任该工作空间全部写者（含成员经会话 `write` 工具的写入）——部署须知见 §5.11 与 `apps/tianshu-server/README.md`；引擎级缓解候选（相对路径脚本内容哈希入指纹 / 工作空间 HEAD 变更即复审）记复杂度台账 P3-40（裁定 R118）。
+- 审阅制不覆盖「已批准命令所引用的工作空间文件内容」这一向量（批 2 继承、批 3 在多成员面放大）：批准引用工作空间内文件的命令 = 信任该工作空间全部写者（含成员经会话 `write` 工具的写入）——部署须知见 §5.11 与 `apps/tianshu-server/README.md`；引擎级缓解候选（相对路径脚本内容哈希入指纹 / 工作空间 HEAD 变更即复审）记复杂度台账 P3-40（裁定 R118）——挂账清偿批 2 裁定 R137：维持文档化限制，两条候选都不做。
 - 详见复杂度台账 P3-39（批 2 关账项，其中 (3) 已随门面上收改指 core `host.ts`）与 P3-40（批 3 关账项，含终审后推迟处置的各项）。
 
-**执行期裁定（R87–R135，2026-12-21；R123–R135 为挂账清偿批，计划见 `docs/superpowers/plans/2026-12-21-session-hooks-parkings.md`）**
+**执行期裁定（R87–R162，2026-12-21；R123–R135 为挂账清偿批，计划见 `docs/superpowers/plans/2026-12-21-session-hooks-parkings.md`；R136–R162 为挂账清偿批 2，计划见 `docs/superpowers/plans/2026-12-21-session-hooks-parkings-batch2.md`）**
 
 | 裁定 | 决定 | 理由 | 代价 / 影响 |
 |---|---|---|---|
@@ -675,17 +675,44 @@
 | R133 | `relay-admin/main.ts` 对齐 `nestedShutdownSignals()` 定性为修复性对齐，不算「零行为变更」 | relay-admin 在 SIGTERM / SIGINT 上的销毁链从两套监听器各跑一次变为只经统一收口跑一次（R120 的挂账） | 无 |
 | R134 | 补抄的两条 bash twin 用例加 `allowDangerousTools: true` 追认为必要的服务端装配差异 | 服务端独有危险工具门先于 PreToolUse 拒绝 bash，不加则 hook 不跑 | 这两条在服务端少覆盖「危险工具门」一维（那一维由同 spec 既有用例覆盖） |
 | R135 | `e2e-smoke.ts` 头注释补三条而非计划的两条 | 复杂度台账 P3-38 (14) 的处置原文点名把 `UITEST_BROWSER_PATH` 与 `E2E_MODEL_*` 写进头注释 | 无（注释） |
+| R136 | 挂账清偿批 2 范围定为七项（超长会话重建、服务端 `turn_end.assistantMessageId`、导入体积上限与结构校验、导出文件名控制符、通用选项通道守卫、SessionEnd 并发闸、四个事件的 `permission_mode`），外加把到期的「审阅制第三向量」记下裁定；大重构、零配置开销优化、长寿命进程会话态、twin 收编、功能缺口不做 | 承接上一批报告里仍挂账的条目，只取有明确正确性 / 健壮性收益且现在能做的 | 用户想要重构或功能项时需另开批（无返工） |
+| R137 | 审阅制第三向量维持文档化限制，不做引擎级内容绑定（相对路径脚本内容哈希入指纹 / 工作空间 HEAD 变更即复审两条候选都不做） | 参照产品把信任落在「工作空间」而非 hook 引用的内容；命令→文件引用是启发式的，拦不住解释器 / 包管理器 / 模块加载等间接执行（给虚假安全感）；HEAD 变更即复审会让活跃仓库每次提交推翻全部工作空间级批准，且非 git 工作空间无法绑定 | 能写工作空间文件的成员仍可借已批准 hook 提权（部署须知在 `apps/tianshu-server/README.md`） |
+| R138 | 导入体积上限 64 MiB（桌面入口按文件字节数先行拒绝，纯函数入口按字符数兜底，同一常量）；消息记录做结构校验（`blocks` 须为带字符串 `type` 的对象数组），只有 `blocksRaw` 的保全行与形状不合法的块判坏行、随 `CORRUPT_LINES` 报行号 | 渲染层对 `message.blocks` 直接 `JSON.parse` 并按 `type` 分派，非数组原文入库会让会话打不开；64 MiB 远大于正常会话记录又不至于打满进程内存 | 极老库里只有 `blocksRaw` 的历史行导出后无法再导入（那些行本就渲染不了） |
+| R139 | 行查询分块上限 900、查询前 id 集升序 | 留在旧版 SQLite 999 个绑定变量之下；下游同步计划依赖行序 | 超长会话重建多出若干次查询（数万条消息为几十次） |
+| R140 | SessionEnd 并发闸（上限 16）收在门面内部，停机结算与批删共用一道；排队期间信号已中止的不再评估 | 调用方有四处（桌面两处批删、服务端批删与停机），在引擎处设闸才不漏 | 会话很多且 hook 很慢时，预算内评估完的会话数可能变少（fail-open，本就不保证全部跑到） |
+| R141 | 四个事件的 `permission_mode` 取门面按会话记住的「最近一次带权限模式的事件」所用值，调用方零改动（SubagentStart / SubagentStop 也取该值，不单独区分成员模式） | 回合级与工具事件本就带模式；调用方逐处接线成本高且删除面还要读库；参照产品对全部事件都给当前模式 | 成员以不同模式跑工具时，四个事件可能报成员的模式 |
+| R142 | 通用 `option:*` 通道对两个带读值缓存的应用设置项（`transcriptsEnabled` / `hooksEnabled`）按保留名拒写（`RESERVED_OPTION_NAME`），而不是在通用通道里失效缓存 | `option-store.ts` 在 uitest E2E 冒烟的 plain-node 模块图内，不能值导入 hook / 记录门面；渲染层对通用通道零调用 | 日后正当调用方经通用通道写这两个名字会被拒（应走 `settings:set`） |
+| R143 | 导出文件名里的双向控制符与零宽字符直接删除（不改写为 `_`） | 不可见字符改写会凭空多出可见下划线 | 无 |
+| R144 | Task 1 + Task 2 派同一实现者（sonnet），Task 3（并发与收割语义）单独派 opus，整分支一次审阅 | 前两任务接线为主、处方完整；并发与收割语义值得更强的实现者 | 质量问题要到整分支审阅才暴露，多一轮修复 |
+| R145 | `messageIdOf` 搬进 core `records.ts` 作两端单源（桌面编排器改 import），不在服务端再抄一份 | 仓规「重复两次即抽取」，该文件已有「两端编排器同形代码的单份实现」段 | 桌面编排器多一处 import 改动 |
+| R146 | 追认 D 在 `streamDeps` 适配层装箱 `{ id: await this.appendMessage(params) }` | 计划两处处方合起来是空转：`appendMessage` 按处方返回行 id 数字，`messageIdOf` 读行对象的 `.id`，恒得 `undefined`（实现者 spec 实测红） | 多一层壳（审阅 Minor 3，R153 定不改） |
+| R147 | `hasConformingBlocks` 补 `Array.isArray` 守卫 | 记录解析只验信封，`blocks` 非数组时没有守卫会 `TypeError` 崩而非判坏行 | 无 |
+| R148 | `TRANSCRIPT_IMPORT_TOO_LARGE` 登记进 `@tianshu/protocol` 的 `CHAT_BIZ_PREFIXED_ERROR_CODES`（文件不在计划清单） | 词表守护测试的硬性要求（新增码必须同批进码表 + `chat:errors.*`）；消息带尾参、文案消费 `{{detail}}`，与 `CORRUPT_LINES` 同型 | 验证矩阵多一步 protocol dist 重建 |
+| R149 | A 的既有断言零改动 | 核对属实：既有用例对 `findMany` 参数的唯一断言是单元素 `in: [1]`，顺序无关 | 无 |
+| R150 | 追认 `Semaphore` 改成真正的直接移交（`release` 只在有排队者时把名额交给最早的排队者，否则 `free += 1`） | 计划草图 `release()` 先 `free += 1`、被唤醒者稍后才减一，其间新来的 `acquire()` 会抢走交接中的名额（实现者按草图实现时新用例实测 `expected 17 to be 16`） | 无（教训：并发原型的草图要先把交接窗口推一遍） |
+| R151 | 用例里的权限模式用 `full` 而非计划写的 `plan` | `HookPermissionMode` 只有 `"default" \| "full"`，计划笔误 | 无 |
+| R152 | 追认 Task 3 多出的两条用例（交接竞态、最近一次优先且工具事件计入） | 都钉住本批引入的不变量 | 无 |
+| R153 | D 保持适配层装箱，不改成私有 `appendMessage` 返回整行 | 两形都正确；装箱贴合计划字面的返回类型 `Promise<number \| undefined>`（另一形偏离计划字面）；与桌面同形的 `messageIdOf(saved)` 调用行两形都保留 | 多一层壳（非阻断） |
+| R154 | 整分支审阅（Approved，0 Critical / 0 Important / 8 Minor）的八条 Minor 修七条，第三条（D 的装箱）按 R153 不改 | 其余七条都是窄竞态、单源与整洁度问题；两位实现者顺序执行、不在同一工作树并行 | 无 |
+| R155 | 权限模式记忆在 `onTurnStart` 入口也写一次（不只靠 `emit` 写） | `onTurnStart` 只首回合 emit，重新生成路径没有 UserPromptSubmit，无工具调用且被中止的轮会让四个事件报上一回合的旧模式 | 被收割的回合起点也留下模式值（只是载荷信息字段） |
+| R156 | `emitSessionEnd` 在排队之前快照记忆值 | 报的是会话结束那一刻的模式；并发重复删除会在排队期间 `forgetSession` | 无 |
+| R157 | 快照经 `emit` 回写记忆表后不做额外清理 | `session_deleted` 路径首个删除方在 `emit` 之后仍 `forgetSession`；`app_quit` 路径进程随即退出，退出被取消时的回写与 `sessionContext` / `sessionCwd` 的停机后残留同类、有界 | 「停机结算排队期间并发删会话且退出被取消」的极端场景下每个这样的会话留一条小记录 |
+| R158 | 复审的范围外观察「SessionStart 评估在途期间会话被删，记忆表留一条」不在本批处置 | 既有残留（上一轮 `emit` 写入就有，R155 未改变结局），与 R157 同类且有界；并入台账 P3-39 (22) 的已知近似 | 同 R157，一条小记录 |
+| R159 | 终验满负载下两条服务端用例的失败（`automation-scheduler.spec`「inflight 互斥」、`chat-approval-resume.spec` ②）判为既有用例时序竞态、非本批回归 | 两条走的代码路径本批未动；各自用探针确定性复现——前者是 `scheduler.start()` 的崩溃残留回收（`running` → `failed(interrupted)`）与用例自己刚建的在途 run 行抢时序，后者是 `approval-request` chunk 先于挂起登记发出（agent 侧先读一次 `lastUserMessageId`）、用例见 chunk 即决议 | 若实为本批回归则合入带病（已被确定性复现排除） |
+| R160 | 两条既有竞态在本批做测试侧修复，不按 R122「同树重跑全零即放行」 | 今日 5 轮满负载服务端套件命中 2 次，每次代价十余分钟；修法都是「等对信号 / 钉掉不在验证面的启动回收」，桌面 twin 本就按 `pendingCount` 等登记 | 修复若引入新的时序敏感点（复审与满负载复跑把关） |
+| R161 | 不动生产侧顺序（`approval-request` 仍先于挂起登记；`start()` 的回收仍不排除在途 run） | 前者的窗口是一次库读，实际决议链路（SSE → 人 → HTTP）远慢于它；后者生产只在进程启动时调一次 | 理论上远程决议早于登记会被 `respond` 判为未知 id |
+| R162 | 满负载复跑命中的第三条既有抖动（`test/team/member-guard.spec.ts`「直连腿（无 via 头）authFail 记 ip=…」：401 响应后固定 `setTimeout(100)` 即数审计行，审计落库 fire-and-forget）不在本批修，记台账 P3-40 (16) | 不在本批终验路径上（终态树矩阵首跑全零）、与本批改动面无关、属团队鉴权域；该套件 12 处同款固定 sleep，修法是换成轮询审计行 | 服务端满负载终验仍有概率命中它（今日 8 轮中 1 轮），命中需隔离重跑 |
 
 ## §6 模块落点
 
 ```
 packages/tianshu-core/src/
   session-transcript/
-    records.ts        记录类型 + 编解码 + 容错解析（纯）
+    records.ts        记录类型 + 编解码 + 容错解析 + 两端编排器同形的 messageIdOf（纯）
     sync-plan.ts      索引 + 追加计划（纯）
     file-store.ts     fs：读 / 串行追加 / 原子重写 / 删除 / 枚举
     projector.ts      投影器 SessionTranscriptProjector：索引缓存 + 同步 + 墓碑 + 事件追加 + 清扫（库访问经注入面，宿主无关——桌面与无头端共用同一实现，不造双份）
-    importer.ts       导入：活链重建（纯）
+    importer.ts       导入：体积上限 + 消息记录结构校验 + 活链重建（纯）
     index.ts          子路径出口
   hooks/
     config.ts         配置解析 / 校验 / 合并 / 指纹 / matcher / 变量展开（纯）
@@ -697,7 +724,7 @@ packages/tianshu-core/src/
     config-loader.ts  三作用域配置文件读取与缓存（用户级路径经依赖注入）
     config-files.ts   配置骨架与工作空间 .tianshu/.gitignore 助手
     tool-port.ts      判定链消费的端口类型
-    host.ts           宿主无关门面 HookHost（批 3：自桌面 hook-service.ts 上收）
+    host.ts           宿主无关门面 HookHost（批 3：自桌面 hook-service.ts 上收；含 SessionEnd 并发闸与权限模式记忆）
     index.ts          子路径出口
 
 apps/tianshu-desktop/electron/

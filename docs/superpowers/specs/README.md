@@ -40,7 +40,7 @@
 | AR | 红队审查整改批（audit-remediation，AR-T1 假红根除/T2 迁移器/T3 drift 消亡令/T4 team key 可见化/T5 chat 拆分/T6 Windows 冒烟/T7 复杂度台账） | 12-05-audit-remediation(-design) |
 | EN | uitest 工程版战线（EN1-EN16：configJson/vars/loop-branch/matcher/datasets/retry/netMocks/HAR/网络记录/AI 推导/自愈升级/视觉/trace/批并发/flake 率/失败聚类） | 12-07-uitest-engineering(-design) |
 | PA | uitest 感知与动作战线（PA1–PA8：快照修复与定向/iframe 作用域/iframe 感知与编写面/动作补齐/文件上传/对话框与下载断言/会话工具面对齐/录制器对齐） | 12-10-uitest-perception-action(-design)；批 4a 计划 ../plans/12-12-uitest-perception-action-batch4a；批 4b 计划 ../plans/12-14-uitest-perception-action-batch4b；批 4c 计划 ../plans/12-15-uitest-perception-action-batch4c；批 5 计划 ../plans/12-16-uitest-perception-action-batch5；补充修复计划 ../plans/12-16-uitest-recorder-change-select |
-| TR / HK | 会话记录 JSONL 化与生命周期 Hook 战线（TR-T1..T10 记录面：core 记录模块/桌面接线/导入导出/服务端同构；HK 批 2 桌面 hook / 批 3 服务端 hook） | 12-19-session-transcript-hooks(-design)；批 1 计划 ../plans/12-19-session-transcript-hooks-batch1；批 2 计划 ../plans/12-20-session-hooks-batch2；批 3 计划 ../plans/12-20-session-hooks-batch3；挂账清偿批计划 ../plans/12-21-session-hooks-parkings |
+| TR / HK | 会话记录 JSONL 化与生命周期 Hook 战线（TR-T1..T10 记录面：core 记录模块/桌面接线/导入导出/服务端同构；HK 批 2 桌面 hook / 批 3 服务端 hook） | 12-19-session-transcript-hooks(-design)；批 1 计划 ../plans/12-19-session-transcript-hooks-batch1；批 2 计划 ../plans/12-20-session-hooks-batch2；批 3 计划 ../plans/12-20-session-hooks-batch3；挂账清偿批计划 ../plans/12-21-session-hooks-parkings；挂账清偿批 2 计划 ../plans/12-21-session-hooks-parkings-batch2 |
 | A2/A4/A5/A7/A9/A10 | mobile-desktop-gap 批任务（A2 另见 unify-langchain，二义） | 10-25-mobile-desktop-gap |
 
 ## R 编号分段索引
@@ -61,7 +61,7 @@
 | R75-R84 | 11-29-uitest-team-credential-vault(-design)（四期四线：团队凭据 vault） |
 | R85-R100 | 11-29-uitest-server-execution(-design)（部分见 11-30-uitest-team-notification） |
 | R101-R110 | 11-30-uitest-team-notification(-design)（四期五线：通知关注） |
-| R1-R135 | 12-19-session-transcript-hooks(-design)（HK 战线**自成编号**，不与 uitest 连续：批 2 R1–R72 = §5.12，批 3 R73–R122 与挂账清偿批 R123–R135 = §5.13 的「执行期裁定」表——与上面 uitest 的 R24–R110 段撞号，见下「已知二义性警示」） |
+| R1-R162 | 12-19-session-transcript-hooks(-design)（HK 战线**自成编号**，不与 uitest 连续：批 2 R1–R72 = §5.12，批 3 R73–R122、挂账清偿批 R123–R135 与挂账清偿批 2 R136–R162 = §5.13 的「执行期裁定」表——与上面 uitest 的 R24–R110 段撞号，见下「已知二义性警示」） |
 
 ## 已知二义性警示
 
@@ -69,7 +69,7 @@
 - **P0/P1**：至少四个来源——ai-module 阶段（09-03/09-04）、wechat-ui-p0 的任务号（P0-T1..T12）、host-datasource 的任务号（P1-T1..T5）、design-docs-improvements（P0-1/P1-3）。必须靠注释上下文主题判断。
 - **T 编号**：每份 spec 自己的 Task 1..N；"T15" 在不同 spec 中指不同任务，**永远不要脱离 spec 单独检索 T 号**。
 - **早期 R 号重叠**：R11-R23 段 changes-tab / browser-use / scheduled-regression 三家撞号。
-- **R 号（Hook 战线）**：`12-19-session-transcript-hooks(-design)` 自成 R1–R135，与 uitest 系列的 R24–R110 段大面积撞号。hook / 会话记录相关代码注释里的 R 号以该 spec 为准（批 2 R1–R72 查 §5.12，批 3 R73–R122 与挂账清偿批 R123–R135 查 §5.13 的「执行期裁定」表）；注释首次引入时带主题词（如「R115（统一收口兜底时限）」）便于反查。
+- **R 号（Hook 战线）**：`12-19-session-transcript-hooks(-design)` 自成 R1–R162，与 uitest 系列的 R24–R110 段大面积撞号。hook / 会话记录相关代码注释里的 R 号以该 spec 为准（批 2 R1–R72 查 §5.12，批 3 R73–R122、挂账清偿批 R123–R135 与挂账清偿批 2 R136–R162 查 §5.13 的「执行期裁定」表）；注释首次引入时带主题词（如「R115（统一收口兜底时限）」）便于反查。
 
 ## 维护约定
 

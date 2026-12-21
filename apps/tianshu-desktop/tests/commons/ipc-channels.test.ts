@@ -205,6 +205,11 @@ describe("ipc-channels uitest 域通道（T9 装配）", () => {
     expect(isEventAllowed("uitest:batchProgress")).toBe(true);
   });
 
+  it("事件放行 uitest:stepFinished（DR 批3 Task 4：运行中的逐步结果）", () => {
+    expect(IPC_EVENT_ALLOWLIST).toContain("uitest:stepFinished");
+    expect(isEventAllowed("uitest:stepFinished")).toBe(true);
+  });
+
   it("invoke 拒绝未注册的 uitest:* 变体（防拼写绕过）", () => {
     expect(isInvokeAllowed("uitest:nope")).toBe(false);
     expect(isInvokeAllowed("uitest:runDelete")).toBe(false);

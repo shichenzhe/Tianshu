@@ -46,6 +46,10 @@
  * （cfg.stepScreenshots 透传 runTestSteps——runnerOverride.lastOptions 锚）
  * 与 uitest:runCase 的第五个位置参数 harName（路径由主进程拼；归属先于
  * 文件系统——fs 替身锚 existsSync / readFile 记调用）。
+ * DR 批3 Task 4（DR30/DR33，P3-99）：运行中的逐步结果——replayCase 给
+ * runTestSteps 的 onStep 推进内存表（live-steps）并广播 uitest:stepFinished
+ * （经 runnerOverride.lastOptions.onStep 手动驱动）；运行结束与重放中断都
+ * 清表；uitest:runGet 在 running 且内存里有行时顶替库里的步骤行。
  */
 import {
   existsSync,
@@ -58,6 +62,7 @@ import {
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { PNG } from "pngjs";
+import type { StepOutcome } from "@tianshu/core";
 import {
   beforeEach,
   afterEach,
@@ -322,6 +327,12 @@ import {
 } from "../../electron/domains/ai/uitest/uitest-storage-state";
 import { registerUitestBatchIpc } from "../../electron/domains/ai/uitest/uitest-ipc-batch";
 import type { BatchReplayResult } from "../../electron/domains/ai/uitest/case-batch-run";
+import {
+  clearLiveSteps,
+  pushLiveStep,
+  readLiveSteps,
+  type LiveStepRow,
+} from "../../electron/domains/ai/uitest/live-steps";
 import { appDataHome, uitestHarDir } from "../../electron/commons/paths";
 
 /** 测试用户 id（handleUser 剥 token 后注入） */
@@ -1380,9 +1391,12 @@ describe("uitest:runCase observe 观察流（二期 T4）", () => {
     };
 
     expect(summary.id).toBe(9);
-    // runStarted + runFinished（三期完成事件）两条；payload 逐字
+    // runStarted + stepFinished（DR 批3 Task 4，每条步骤结果一条——本例
+    // 一步）+ runFinished（三期完成事件）；payload 逐字
     expect(sends).toEqual([
       { channel: "uitest:runStarted", payload: { runId: 9, caseId: 5 } },
+      // DR 批3 Task 4：每条步骤结果一条 stepFinished（本例一步）
+      { channel: "uitest:stepFinished", payload: { runId: 9, caseId: 5 } },
       {
         channel: "uitest:runFinished",
         payload: { runId: 9, caseId: 5, status: "passed" },
@@ -1417,6 +1431,8 @@ describe("uitest:runCase observe 观察流（二期 T4）", () => {
     expect(summary.id).toBe(9);
     expect(sends).toEqual([
       { channel: "uitest:runStarted", payload: { runId: 9, caseId: 5 } },
+      // DR 批3 Task 4：每条步骤结果一条 stepFinished（本例一步）
+      { channel: "uitest:stepFinished", payload: { runId: 9, caseId: 5 } },
       {
         channel: "uitest:runFinished",
         payload: { runId: 9, caseId: 5, status: "passed" },
@@ -1435,6 +1451,8 @@ describe("uitest:runCase observe 观察流（二期 T4）", () => {
 
     expect(sends).toEqual([
       { channel: "uitest:runStarted", payload: { runId: 9, caseId: 5 } },
+      // DR 批3 Task 4：每条步骤结果一条 stepFinished（本例一步）
+      { channel: "uitest:stepFinished", payload: { runId: 9, caseId: 5 } },
       {
         channel: "uitest:runFinished",
         payload: { runId: 9, caseId: 5, status: "passed" },
@@ -1452,6 +1470,8 @@ describe("uitest:runCase observe 观察流（二期 T4）", () => {
 
     expect(sends).toEqual([
       { channel: "uitest:runStarted", payload: { runId: 9, caseId: 5 } },
+      // DR 批3 Task 4：每条步骤结果一条 stepFinished（本例一步）
+      { channel: "uitest:stepFinished", payload: { runId: 9, caseId: 5 } },
       {
         channel: "uitest:runFinished",
         payload: { runId: 9, caseId: 5, status: "passed" },
@@ -1468,6 +1488,8 @@ describe("uitest:runCase observe 观察流（二期 T4）", () => {
 
     expect(sends).toEqual([
       { channel: "uitest:runStarted", payload: { runId: 9, caseId: 5 } },
+      // DR 批3 Task 4：每条步骤结果一条 stepFinished（本例一步）
+      { channel: "uitest:stepFinished", payload: { runId: 9, caseId: 5 } },
       {
         channel: "uitest:runFinished",
         payload: { runId: 9, caseId: 5, status: "passed" },
@@ -1507,6 +1529,8 @@ describe("uitest:runFinished 完成事件（三期 Task 1，与 observe 解耦�
     expect(summary.status).toBe("passed");
     expect(sends).toEqual([
       { channel: "uitest:runStarted", payload: { runId: 9, caseId: 5 } },
+      // DR 批3 Task 4：每条步骤结果一条 stepFinished（本例一步）
+      { channel: "uitest:stepFinished", payload: { runId: 9, caseId: 5 } },
       {
         channel: "uitest:runFinished",
         payload: { runId: 9, caseId: 5, status: "passed" },
@@ -1524,8 +1548,10 @@ describe("uitest:runFinished 完成事件（三期 Task 1，与 observe 解耦�
     };
 
     expect(summary.status).toBe("failed");
+    // 失败步也是一条步骤结果——stepFinished 照发（DR 批3 Task 4）
     expect(sends).toEqual([
       { channel: "uitest:runStarted", payload: { runId: 9, caseId: 5 } },
+      { channel: "uitest:stepFinished", payload: { runId: 9, caseId: 5 } },
       {
         channel: "uitest:runFinished",
         payload: { runId: 9, caseId: 5, status: "failed" },
@@ -2881,13 +2907,16 @@ describe("replayCase 工程版参数化（Task 11：EN2 vars/EN5 datasets·retry
 
     expect(pages[0].newCDPSession).toHaveBeenCalledTimes(1);
     expect(pages[1].newCDPSession).not.toHaveBeenCalled();
+    // 每个 run：runStarted → stepFinished（一步一条，DR 批3 Task 4）→ runFinished
     expect(sends).toEqual([
       { channel: "uitest:runStarted", payload: { runId: 9, caseId: 5 } },
+      { channel: "uitest:stepFinished", payload: { runId: 9, caseId: 5 } },
       {
         channel: "uitest:runFinished",
         payload: { runId: 9, caseId: 5, status: "passed" },
       },
       { channel: "uitest:runStarted", payload: { runId: 10, caseId: 5 } },
+      { channel: "uitest:stepFinished", payload: { runId: 10, caseId: 5 } },
       {
         channel: "uitest:runFinished",
         payload: { runId: 10, caseId: 5, status: "passed" },
@@ -4566,5 +4595,234 @@ describe("批量运行两通道（DR 批1 Task 8，DR23/DR69）", () => {
     expect(await handler("uitest:runManyCancel")(undefined, UID)).toEqual({
       cancelled: false,
     });
+  });
+});
+
+/** DR 批3 Task 4（DR30/DR33 批 2 终审订正，P3-99）：运行中的逐步结果。
+ *  replayCase 给 runTestSteps 的 onStep 把每条步骤结果推进主进程内存表
+ *  （live-steps）并广播 uitest:stepFinished {runId, caseId}；运行结束（成败
+ *  或重放中断）内层 finally 清表；uitest:runGet 在 run 仍 running 且内存表
+ *  里有这个 run 时用内存行顶替库里的步骤行（screenshotPath 恒 null——截图
+ *  跑完落库才有），否则回库里的行。落库 / trace / finishRun 计数不动
+ *  （裁定 B3-1）。onStep 的驱动经 runnerOverride：替身 runner 在执行中读
+ *  选项实参（lastOptions）直调 onStep——接线由 IPC 层给，这里不走真实步骤
+ *  （真实 runner 的 onStep 调用面在 core runner.test）。 */
+describe("运行中的逐步结果（DR 批3 Task 4：内存表 + uitest:stepFinished + runGet 顶替）", () => {
+  const LIVE_RUN = 9;
+
+  afterEach(() => {
+    clearLiveSteps(LIVE_RUN);
+  });
+
+  /** 替身 runner：执行中经选项实参推进给定的步骤结果，返回同一组
+   *  outcomes 让落库 / finishRun 照走；observe 在推进之后、返回之前调
+   *  （运行进行中的观察点） */
+  function emitDuringRun(outcomes: StepOutcome[], observe?: () => void) {
+    runnerOverride.next = async () => {
+      const opts = runnerOverride.lastOptions as {
+        onStep?: (o: StepOutcome) => void;
+      };
+      for (const o of outcomes) opts.onStep?.(o);
+      observe?.();
+      return {
+        status: (outcomes.some((o) => o.status === "failed")
+          ? "failed"
+          : "passed") as "passed" | "failed",
+        outcomes,
+      };
+    };
+  }
+
+  it("replayCase：onStep 每调一次推进一行、广播一条 uitest:stepFinished {runId, caseId}", async () => {
+    const sends = captureBroadcast();
+    stubHappyPath();
+    let during: LiveStepRow[] | null = null;
+    emitDuringRun(
+      [
+        { index: 0, kind: "goto", status: "passed", durationMs: 5 },
+        {
+          index: 1,
+          kind: "act",
+          action: "click",
+          status: "failed",
+          detail: "元素不可见",
+          durationMs: 9,
+        },
+      ],
+      () => {
+        during = readLiveSteps(LIVE_RUN);
+      },
+    );
+
+    await replayCase(UID, 5);
+
+    // 运行进行中：两行，字段取自 outcome；内存行永远没有截图与 diff
+    expect(during).not.toBeNull();
+    expect(
+      during!.map((r) => [
+        r.id,
+        r.runId,
+        r.stepIndex,
+        r.stepKind,
+        r.action,
+        r.status,
+        r.detail,
+        r.durationMs,
+        r.screenshotPath,
+        r.diffImageRelPath,
+      ]),
+    ).toEqual([
+      [1, 9, 0, "goto", null, "passed", null, 5, null, null],
+      [2, 9, 1, "act", "click", "failed", "元素不可见", 9, null, null],
+    ]);
+    // 事件时序：runStarted → 每条步骤结果一条 stepFinished → runFinished
+    expect(sends).toEqual([
+      { channel: "uitest:runStarted", payload: { runId: 9, caseId: 5 } },
+      { channel: "uitest:stepFinished", payload: { runId: 9, caseId: 5 } },
+      { channel: "uitest:stepFinished", payload: { runId: 9, caseId: 5 } },
+      {
+        channel: "uitest:runFinished",
+        payload: { runId: 9, caseId: 5, status: "failed" },
+      },
+    ]);
+  });
+
+  it("运行结束清掉：替身 runner 返回、run 收口后 readLiveSteps(runId) 是 null", async () => {
+    stubHappyPath();
+    let during: LiveStepRow[] | null = null;
+    emitDuringRun(
+      [{ index: 0, kind: "goto", status: "passed", durationMs: 1 }],
+      () => {
+        during = readLiveSteps(LIVE_RUN);
+      },
+    );
+
+    await replayCase(UID, 5);
+
+    // 运行中确实推进过（否则下面的 null 没有判别力）
+    expect(during).toHaveLength(1);
+    expect(readLiveSteps(LIVE_RUN)).toBeNull();
+  });
+
+  it("中断也清掉：openEphemeral 之后的环节抛错（重放中断收口）→ 同样是 null", async () => {
+    stubHappyPath();
+    let during: LiveStepRow[] | null = null;
+    emitDuringRun(
+      [{ index: 0, kind: "goto", status: "passed", durationMs: 1 }],
+      () => {
+        during = readLiveSteps(LIVE_RUN);
+      },
+    );
+    // 落库中断（既有「createRun 后落库中断」用例同款）→ catch 收口后上抛
+    prismaStub.testStepResult.create.mockRejectedValue(new Error("db locked"));
+
+    await expect(replayCase(UID, 5)).rejects.toThrow("db locked");
+
+    expect(during).toHaveLength(1);
+    expect(readLiveSteps(LIVE_RUN)).toBeNull();
+    // 走的是「重放中断」收口（不是正常 finishRun）
+    expect(prismaStub.testRun.update).toHaveBeenCalledWith({
+      where: { id: LIVE_RUN },
+      data: expect.objectContaining({
+        status: "error",
+        error: expect.stringContaining("重放中断"),
+      }),
+      select: { caseId: true },
+    });
+  });
+
+  /** 库里的一行 testStepResult（跑完落库的形态：库行 id、带截图相对路径） */
+  const DB_STEP_ROW = {
+    id: 41,
+    runId: 9,
+    stepIndex: 0,
+    stepKind: "goto",
+    action: null,
+    status: "passed",
+    detail: null,
+    durationMs: 3,
+    screenshotPath: "uitest/runs/9/step-0.png",
+    diffImageRelPath: null,
+    startedAt: new Date("2026-12-21T10:00:00.000Z"),
+  };
+
+  /** getRunWithSteps 三段桩：run 9（归 UID 的用例 5）的 run 状态与库里的
+   *  步骤行 */
+  function stubRunDetail(status: string, steps: unknown[]) {
+    prismaStub.testRun.findUnique.mockResolvedValue({
+      id: 9,
+      caseId: 5,
+      status,
+    });
+    prismaStub.testCase.findFirst.mockResolvedValue({ id: 5 });
+    prismaStub.testStepResult.findMany.mockResolvedValue(steps);
+  }
+
+  it("uitest:runGet：running 且内存里有行 → steps 是内存行（screenshotPath 恒 null），库里的行被顶替", async () => {
+    stubRunDetail("running", [DB_STEP_ROW]);
+    // 手工推进一条带截图 Buffer 的 outcome——内存行不留它
+    pushLiveStep(LIVE_RUN, {
+      index: 0,
+      kind: "goto",
+      status: "passed",
+      durationMs: 3,
+      screenshot: Buffer.from("png-bytes"),
+    });
+
+    const result = (await handler("uitest:runGet")(
+      undefined,
+      UID,
+      LIVE_RUN,
+    )) as { run: unknown; steps: LiveStepRow[] };
+
+    expect(result.run).toEqual({ id: 9, caseId: 5, status: "running" });
+    // 归属链照走（顶替在归属验证之后，不是绕开 getRunWithSteps）
+    expect(prismaStub.testCase.findFirst).toHaveBeenCalledWith({
+      where: { id: 5, userId: UID },
+      select: { id: true },
+    });
+    expect(result.steps).toHaveLength(1);
+    expect(result.steps[0]).toMatchObject({
+      id: 1,
+      runId: 9,
+      stepIndex: 0,
+      stepKind: "goto",
+      status: "passed",
+      screenshotPath: null,
+      diffImageRelPath: null,
+    });
+    expect("screenshot" in result.steps[0]!).toBe(false);
+    // 不是库里那一行（库行 id 41、带截图路径）
+    expect(result.steps[0]!.id).not.toBe(DB_STEP_ROW.id);
+  });
+
+  it("uitest:runGet：不是 running → 即使内存里有行（手工 pushLiveStep）也回库里的行", async () => {
+    stubRunDetail("passed", [DB_STEP_ROW]);
+    pushLiveStep(LIVE_RUN, {
+      index: 0,
+      kind: "goto",
+      status: "passed",
+      durationMs: 3,
+    });
+
+    const result = (await handler("uitest:runGet")(
+      undefined,
+      UID,
+      LIVE_RUN,
+    )) as { steps: unknown[] };
+
+    expect(result.steps).toEqual([DB_STEP_ROW]);
+  });
+
+  it("uitest:runGet：running 但还没有任何步完成 → 回库里的行（空数组）", async () => {
+    stubRunDetail("running", []);
+
+    const result = (await handler("uitest:runGet")(
+      undefined,
+      UID,
+      LIVE_RUN,
+    )) as { steps: unknown[] };
+
+    expect(result.steps).toEqual([]);
   });
 });

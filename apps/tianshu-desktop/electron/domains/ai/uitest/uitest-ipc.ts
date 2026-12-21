@@ -36,7 +36,11 @@
  *   DR 批3 Task 3：位置参数从四个变五个——第五个 harName（DR46 / DR67，HAR
  *   回放只传文件名，路径由主进程拼、归属先于文件系统，见
  *   resolveRunCaseHarInput）；用例配置开了 stepScreenshots 时 runTestSteps
- *   透传每步截图（DR75）；
+ *   透传每步截图（DR75）；DR 批3 Task 4（DR30/DR33）：runTestSteps 的
+ *   onStep 把每条步骤结果推进主进程内存表（live-steps）并广播
+ *   uitest:stepFinished，运行结束（成败或重放中断）清表；runGet 在 run
+ *   仍 running 且内存表里有行时用内存行顶替库里的步骤行（截图与 diff
+ *   跑完落库才有——落库口径不动，裁定 B3-1）；
  *   uitest:setBaseline（三期 R29①）：视觉步「设为新基线」——校验 run→用例
  *   归属 + 视觉步判定（快照对位 expect matcher:screenshot，双层 gating 的
  *   IPC 侧）后复制该步视口 actual 覆盖基线；createRun 后落库中断
@@ -152,6 +156,7 @@ import {
   type RecorderStatus,
 } from "./recorder/recorder-host";
 import { readUitestLocale } from "./uitest-locale";
+import { clearLiveSteps, pushLiveStep, readLiveSteps } from "./live-steps";
 
 const nodeRequire = createRequire(import.meta.url);
 
@@ -245,12 +250,15 @@ export function uitestHost(): UitestHost {
  *  {result}）；第三批 spec §3-5 起 recordStep/recordStatus 增可选 caseId
  *  （「有则带」——渲染层按本例过滤防多详情页串写）；DR 批1 Task 8 起批量
  *  运行进度 uitest:batchProgress（载荷 BatchProgressEvent：started /
- *  finished / done 三相）同样复用本函数面 */
+ *  finished / done 三相）同样复用本函数面；DR 批3 Task 4 起逐步结果
+ *  uitest:stepFinished（载荷 {runId, caseId}，每条步骤结果推进内存表后
+ *  广播一次）同复用——通道联合与 payload 联合同步扩 */
 function sendScreencastFrame(
   channel:
     | "uitest:screencastFrame"
     | "uitest:runStarted"
     | "uitest:runFinished"
+    | "uitest:stepFinished"
     | "uitest:recordStep"
     | "uitest:recordStatus"
     | "uitest:pickResult"
@@ -694,6 +702,11 @@ async function resolveRunCaseHarInput(
  *  落 stepScreenshots 键（每步截图——core 补的视口图挂在 outcome
  *  screenshot 上，落盘规则见 persistUitestOutcomes）；没开不落键。只有本
  *  函数会传（uitest_save_case 的验证重放与无头端都不传，DR76）。
+ *  DR 批3 Task 4（DR30/DR33，裁定 B3-1）：runTestSteps 的 onStep 每条步骤
+ *  结果产生时推进主进程内存表（live-steps）并广播 uitest:stepFinished
+ *  {runId, caseId}——运行中的结果页经 uitest:runGet 读内存行；内层 finally
+ *  末尾清表（成败与重放中断都触达；runTestSteps 之前的环节抛错时没有行，
+ *  无需清）。落库、trace 配对、失败步整页兜底图与 finishRun 的计数不动。
  *  DR 批1 Task 2（DR60）：每条 run 行随 createRun 落数据集序号
  *  datasetIndex（datasets 展开时第几组、从 1 起；无数据集不落键）与尝试
  *  序号 attempt（从 1 起，重试每轮加一）；finishRun 带失败归类
@@ -862,6 +875,13 @@ export async function replayCase(
           // DR 批3 Task 3（DR75）：每步截图只有桌面的 replayCase 会传——
           // 用例配置开了（=== true）才落键，没开不落（选项对象逐键不变）
           ...(cfg?.stepScreenshots === true ? { stepScreenshots: true } : {}),
+          // DR 批3 Task 4（DR30/DR33）：每条步骤结果产生即推进内存表并广播
+          // uitest:stepFinished——同步回调，只做内存操作与 best-effort 广播
+          //（不抛：core 把 onStep 抛错按运行级 error 处理）
+          onStep: (outcome) => {
+            pushLiveStep(runId, outcome);
+            sendScreencastFrame("uitest:stepFinished", { runId, caseId });
+          },
         });
         // EN13 trace 轻量版（批 5 裁定 6）：run 终态组装落盘——aria 经
         // 返回 outcomes 按引用可见（裁定 1，不经 onStep）；network 缓冲
@@ -966,6 +986,9 @@ export async function replayCase(
         // vault 临时文件随重放收口删除（凭据内容不驻盘长存；匿名重放
         // storage 为 null 跳过）
         await storage?.cleanup();
+        // DR 批3 Task 4：运行结束清掉内存表里的逐步结果——此后 runGet 回
+        // 库里的行（成败都走这里；重放中断同触达）
+        clearLiveSteps(runId);
       }
     } catch (cause) {
       // openEphemeral 失败窗口的临时文件回收（rm force 幂等，与 finally
@@ -1278,7 +1301,17 @@ export function registerUitestIpc(
 
   handleUser("uitest:runGet", async (_event, userId, runId: unknown) => {
     // 归属内含（run → case → userId；非本人与不存在同报 null 不泄露存在性）
-    return UitestRepo.getRunWithSteps(requireIntId(runId, "runId"), userId);
+    const detail = await UitestRepo.getRunWithSteps(
+      requireIntId(runId, "runId"),
+      userId,
+    );
+    // DR 批3 Task 4（DR30/DR33）：run 还在跑且主进程内存表里有它的步骤
+    // 结果时，用内存行顶替库里的行（步骤结果跑完成批落库，运行中的结果页
+    // 靠内存行逐步显示；内存行没有截图与 diff）——归属验证在顶替之前；
+    // 不是 running 或还没有任何步完成（表里没这个 run）照旧回库里的行
+    if (detail === null || detail.run.status !== "running") return detail;
+    const live = readLiveSteps(detail.run.id);
+    return live === null ? detail : { ...detail, steps: live };
   });
 
   // EN13 trace 轻量版（批 5）：run 终态 trace.json 归属读——照 runGet

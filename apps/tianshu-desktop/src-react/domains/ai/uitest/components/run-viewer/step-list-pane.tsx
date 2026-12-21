@@ -29,10 +29,13 @@
  *   而不是留成只有徽标的空行。状态不只靠色点：跳过的子行给看得见的灰色
  *   「已跳过」，其余子行给一份只给读屏的状态文字。
  * - 清单为空：筛选「全部」时这次运行一条结果行都没有，否则是筛选筛空了
- *   ——各给一行说明。运行中的运行（running）例外：步骤结果行在整次运行结束
- *   后才落库，清单恒空——空态改说「运行中——步骤结果在运行结束后列出」
- *   （不说成结论），进度条也不出（没有数据可画，免得停在 0% 读成没执行）；
- *   四态计数照常显示。筛选不是「全部」时仍是「筛选筛空了」那句。
+ *   ——各给一行说明。运行中的运行（running）例外：步骤结果行陆续到位（DR
+ *   批3 Task 14——主进程每出一条结果广播 uitest:stepFinished，全局失效刷新
+ *   运行键；批 2 时是整次运行结束后才整批落库、清单恒空），一条都还没有时
+ *   空态改说「运行中——步骤结果会陆续出现」（不说成结论），已出结果的步照常
+ *   出现在清单里。筛选不是「全部」时仍是「筛选筛空了」那句。
+ * - 进度条：已出结果的步占比，运行中照出——数据没到时是 0（DR30 批 2 终审
+ *   订正：批 2 以 running 藏起进度条，批 3 起不再）。四态计数恒显示。
  * - 筛选的开关按钮是 run-viewer/toggle-button 的 ToggleButton（与截图标签的
  *   模式按钮 / 并排开关共用一份）。
  * - 点父行或子行都是选中这一步（回调父步的序号——右栏看的是整组）。
@@ -78,8 +81,8 @@ export interface StepListPaneProps {
   counts: StepCounts;
   /** 进度条的百分比（0–100） */
   progress: number;
-  /** 这次运行还在跑：步骤结果行要等整次运行结束才落库——清单为空时空态
-   *  说「运行中」，进度条不出 */
+  /** 这次运行还在跑：清单为空时空态说「运行中」（结果行陆续到位，此刻一条
+   *  都没有）；进度条不受它影响 */
   running: boolean;
   filter: StepFilter;
   onFilterChange: (filter: StepFilter) => void;
@@ -519,8 +522,8 @@ function StepRow({
 }
 
 /** 清单为空的说明文案键：筛选不是「全部」→ 筛选筛空了；否则运行中 →
- *  「运行中」（步骤结果行在整次运行结束后才落库）；再否则这次运行一条结果行
- *  都没有 */
+ *  「运行中」（结果行陆续到位，此刻一条都还没有）；再否则这次运行一条结果
+ *  行都没有 */
 function emptyListKey(filter: StepFilter, running: boolean): string {
   if (filter !== "all") return "uitest:steps.emptyFiltered";
   return running ? "uitest:steps.emptyRunning" : "uitest:steps.empty";
@@ -560,8 +563,8 @@ export function StepListPane({
     <div className="flex min-h-0 flex-col gap-2">
       <div className="space-y-2">
         <StepCountsLine counts={counts} />
-        {/* 运行中没有可画的进度（结果行整批落库）：不出进度条 */}
-        {!running && <StepProgressBar progress={progress} />}
+        {/* 进度条运行中照出：已出结果的步占比，数据没到时是 0 */}
+        <StepProgressBar progress={progress} />
         <StepFilterBar filter={filter} onFilterChange={onFilterChange} />
       </div>
       {groups.length === 0 ? (

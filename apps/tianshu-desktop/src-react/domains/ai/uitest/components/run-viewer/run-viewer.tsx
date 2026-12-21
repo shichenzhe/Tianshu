@@ -23,6 +23,9 @@
  * - 看图状态（单图看哪一张 + 是否并排）由这里持有、经 props 传给截图标签：
  *   切到别的标签再回来不丢（截图标签切走时会被卸下）；换 run 时页面给本
  *   组件加 key 重挂，随之复位。
+ * - 截图标签的空态劝不劝开「每步截图」看页面给的 stepScreenshotsOn（DR73；
+ *   DR 批3 Task 14 透传，判定在 screenshot-tab 的 NoScreenshot）：三态——知道
+ *   没开才劝，开了或不知道（用例没取到）都不劝。
  * 帧流订阅与实时画面不在这里（页面用 useRunFrames + LiveFrame）。
  */
 import { useState, type JSX } from "react";
@@ -178,6 +181,10 @@ export interface RunViewerProps {
   group: StepGroup;
   trace: UitestTrace | null;
   traceState: TraceLoadState;
+  /** 用例是否打开了「每步截图」（DR73）——三态：true 开 / false 知道没开 /
+   *  undefined 不知道（用例没取到）。只影响截图标签跑完后的空态：只有 false
+   *  才劝开 */
+  stepScreenshotsOn?: boolean;
 }
 
 export function RunViewer({
@@ -188,6 +195,7 @@ export function RunViewer({
   group,
   trace,
   traceState,
+  stepScreenshotsOn,
 }: RunViewerProps): JSX.Element {
   const { t } = useTranslation(["uitest"]);
   const [picked, setPicked] = useState<ViewerTab>("screenshot");
@@ -226,6 +234,7 @@ export function RunViewer({
             runId={runId}
             caseId={caseId}
             runStatus={runStatus}
+            stepScreenshotsOn={stepScreenshotsOn}
             group={group}
             view={shotView}
             onViewChange={setShotView}

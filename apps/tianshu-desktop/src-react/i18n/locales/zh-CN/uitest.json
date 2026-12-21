@@ -638,6 +638,9 @@
     "noDiagnostics": "这次运行没有诊断数据",
     "pendingDiagnostics": "运行结束后可以查看网络请求与 DOM 快照",
     "noScreenshot": "这一步没有截图",
+    "shotPending": "运行结束后可以查看这一步的截图",
+    "enableStepScreenshots": "在用例的配置里打开「每步截图」，以后每一步都会留图。",
+    "openConfig": "打开配置",
     "modeActual": "实际",
     "modeBaseline": "基线",
     "modeDiff": "差异",
@@ -659,7 +662,7 @@
   },
   "steps": {
     "empty": "这次运行没有步骤结果",
-    "emptyRunning": "运行中——步骤结果在运行结束后列出",
+    "emptyRunning": "运行中——步骤结果会陆续出现",
     "emptyFiltered": "没有符合筛选的步骤",
     "progressLabel": "执行进度"
   },

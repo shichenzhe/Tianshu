@@ -24,12 +24,21 @@
  *   两条 runStarted 只隔几毫秒也不会漏。新运行若已异常收口，页面按它的状态
  *   走、实时区不挂；旧运行的帧由 useRunFrames 按 runId 过滤、不再采纳。页面
  *   不订阅 runFinished——全局失效（lib/query-invalidate-events）会刷新运行键
- *   （R-25）。
+ *   （R-25）；运行中的逐步结果同理——主进程每出一条步骤结果广播
+ *   uitest:stepFinished，全局失效按 150ms 窗口失效 ["uitest","run",runId]
+ *   （DR 批3 Task 14；DR30 / DR33，裁定 B3-1），页面不自己订阅。
  * - 选中与筛选（R-10）：?step=N 是 URL 上的选中步；没给、或被筛选藏掉了，
  *   默认第一条失败或异常的步，再没有就第一步；点某一步把 step 写进 URL
  *   （replace，保留来路的 state）。筛选是页面内状态，换运行复位（RunPage 以
- *   run.id 为 key）。运行中的运行步骤结果行还没落库（整次运行结束后才整批
- *   写）：左栏空态说「运行中」、不出进度条（StepListPane 的 running）。
+ *   run.id 为 key）。运行中步骤结果行陆续到位：左栏已出结果的步与进度条随
+ *   重取更新，一条都还没有时空态说「运行中」（StepListPane 的 running）。
+ *   没点过某一步（没有 ?step=N）时默认选中会跟着「第一条失败的步」走——它
+ *   出现的那一刻右栏切过去；点过的步不动。
+ * - 截图标签的空态（DR31 / DR73；DR 批3 Task 14）：用例是否打开了「每步截图」
+ *   从用例查询算（stepScreenshotsEnabled(caseRow.configJson)）传给查看器——
+ *   三态：用例查询落定且用例在才是 true / false；没落定（读取中、读取失败）或
+ *   用例已不存在（同 RunHeader 的 caseMissing 判据）传 undefined（不知道）——
+ *   号召性的「劝开」不先出再撤。
  * - 「重新运行」（DR23、R-19）：runCase 不等结果——invoke 挂到整次运行结束
  *   才返回，开跑后 runStarted 已把页面切到新运行；发起失败 toast、不切页；
  *   「正在发起」在 finally 里组件仍挂载才清。
@@ -71,6 +80,7 @@ import {
   type StepCounts,
 } from "../components/run-viewer/step-list-pane";
 import { useRunFrames, useRunStartedFollow } from "../hooks/use-run-observe";
+import { stepScreenshotsEnabled } from "../lib/case-config";
 import { caseDetailKey } from "../lib/case-detail-route";
 import { parseStepsOrEmpty } from "../lib/display";
 import { buildHealPrompt, HEAL_PROMPT_STORAGE_KEY } from "../lib/heal-prompt";
@@ -385,7 +395,7 @@ function RunMissing({ caseId }: { caseId: number | null }): JSX.Element {
 // —— 就绪态 ——
 
 /** 左栏：步骤清单。放在高度有界的格子里——清单本体的滚动才不会带着头部走。
- *  running 交给清单：运行中步骤结果行还没落库，空态与进度条按它说话 */
+ *  running 交给清单：运行中结果行陆续到位，清单可能还空着——空态按它说话 */
 function RunStepPane({
   selection,
   running,
@@ -421,6 +431,7 @@ function RunDetailPane({
   trace,
   traceState,
   caseId,
+  stepScreenshotsOn,
   onHeal,
 }: {
   run: UitestRunRow;
@@ -431,6 +442,9 @@ function RunDetailPane({
   trace: UitestTrace | null;
   traceState: TraceLoadState;
   caseId: number | null;
+  /** 用例是否打开了「每步截图」（DR73）——三态：true 开 / false 知道没开 /
+   *  undefined 不知道（用例没取到）。截图标签空态只有 false 才劝开 */
+  stepScreenshotsOn: boolean | undefined;
   onHeal: () => void;
 }): JSX.Element {
   return (
@@ -453,6 +467,7 @@ function RunDetailPane({
             group={group}
             trace={trace}
             traceState={traceState}
+            stepScreenshotsOn={stepScreenshotsOn}
           />
         </div>
       )}
@@ -485,6 +500,19 @@ function RunPage({
   );
   const rerun = useRerun(run.caseId);
   const caseRow = caseQuery.data ?? null;
+  // 用例查到 null = 已删除（标题行与下面的开关三态共用这一条判据）
+  const caseMissing = caseQuery.isSuccess && caseQuery.data === null;
+  // 「每步截图」开着没（DR73）——三态：用例查询落定且用例在才算 true / false；
+  // 没落定（读取中 / 读取失败）或用例已不存在 → undefined（不知道——截图空态
+  // 不劝开，号召性的提示不先出再撤）。本页每来一帧都重渲染（frame 透传）——
+  // 配置只在变了时解析一次
+  const stepScreenshotsOn = useMemo(
+    () =>
+      caseQuery.isSuccess && !caseMissing
+        ? stepScreenshotsEnabled(caseRow?.configJson ?? null)
+        : undefined,
+    [caseQuery.isSuccess, caseMissing, caseRow],
+  );
   const heal = useHeal(run, steps, caseRow);
   const back = useBack();
   return (
@@ -493,7 +521,7 @@ function RunPage({
         run={run}
         caseName={caseRow?.name ?? null}
         caseId={caseRow?.id ?? null}
-        caseMissing={caseQuery.isSuccess && caseQuery.data === null}
+        caseMissing={caseMissing}
         onBack={back}
         onRerun={() => void rerun.run()}
         rerunning={rerun.starting}
@@ -510,6 +538,7 @@ function RunPage({
           trace={trace.trace}
           traceState={trace.state}
           caseId={caseRow?.id ?? null}
+          stepScreenshotsOn={stepScreenshotsOn}
           onHeal={heal}
         />
       </div>

@@ -638,6 +638,9 @@
     "noDiagnostics": "This run has no diagnostic data",
     "pendingDiagnostics": "Network requests and DOM snapshots will be available after the run finishes",
     "noScreenshot": "No screenshot for this step",
+    "shotPending": "This step's screenshot will be available after the run finishes",
+    "enableStepScreenshots": "Turn on \"Screenshot every step\" in the case config to keep a screenshot for every step.",
+    "openConfig": "Open config",
     "modeActual": "Actual",
     "modeBaseline": "Baseline",
     "modeDiff": "Diff",
@@ -659,7 +662,7 @@
   },
   "steps": {
     "empty": "This run has no step results",
-    "emptyRunning": "Running — step results appear when the run finishes.",
+    "emptyRunning": "Running — step results appear as steps finish.",
     "emptyFiltered": "No steps match this filter",
     "progressLabel": "Execution progress"
   },

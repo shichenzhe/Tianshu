@@ -13,7 +13,11 @@
  * - 选中与筛选（R-10）：?step=N、没给时默认第一条失败或异常的步、点一步把
  *   step 写进 URL（replace）；
  * - 跟随新运行（Review Focus 4）：runStarted（同一用例）replace 切到新运行、
- *   新运行异常收口不挂实时区、旧运行的帧不采纳；运行结束后全局失效刷新成终态。
+ *   新运行异常收口不挂实时区、旧运行的帧不采纳；运行结束后全局失效刷新成终态；
+ * - 截图空态与「每步截图」开关（DR31 / DR73；DR 批3 Task 14）：用例没开时
+ *   「打开配置」落在用例详情页的配置标签页，开了就只有「打开用例」；用例查询
+ *   没落定（挂起 / 读取失败）或用例已不存在时不知道开关——不劝开（号召性的
+ *   提示不先出再撤）。
  * 标「迁自 N」的用例来自 run-detail.test.tsx 第 N 行（旧详情页）：断言尽量
  * 不变、testid 换成本页的——改动过的在 task-7-report.md 逐条写明。
  * 路由壳照 case-detail-view.test 的 renderCaseView：createMemoryRouter +
@@ -892,7 +896,7 @@ describe("RunView 选中与筛选（R-10）", () => {
 });
 
 describe("RunView 实时区与跟随新运行（Review Focus 4）", () => {
-  it("运行中的运行：实时区挂载并显示等待帧（迁自 481）；左栏清单说「运行中」、不出进度条（B2-M5）", async () => {
+  it("运行中的运行：实时区挂载并显示等待帧（迁自 481）；左栏清单说「运行中」、进度条照出（此刻 0）（B2-M5；DR 批3 Task 14）", async () => {
     vi.mocked(UitestApi.runGet).mockResolvedValue(runningDetail());
     renderRunView();
     await screen.findByTestId("run-view-header");
@@ -902,12 +906,44 @@ describe("RunView 实时区与跟随新运行（Review Focus 4）", () => {
     );
     expect(screen.getByText("等待帧…")).toBeTruthy();
     expect(screen.queryByTestId("run-observe-frame")).toBeNull();
-    // 步骤结果行在整次运行结束后才落库：清单空态不说「没有步骤结果」，
-    // 进度条不出（没有数据可画）
+    // 第一条结果还没出：清单空态不说「没有步骤结果」，进度条照出（数据没到时是 0）
     expect(screen.getByTestId("run-steps-empty").textContent).toBe(
-      "运行中——步骤结果在运行结束后列出",
+      "运行中——步骤结果会陆续出现",
     );
-    expect(screen.queryByTestId("run-steps-progress")).toBeNull();
+    const bar = screen.getByTestId("run-steps-progress");
+    expect(bar.getAttribute("role")).toBe("progressbar");
+    expect(bar.getAttribute("aria-valuenow")).toBe("0");
+  });
+
+  it("运行中逐步到位（DR30 / DR33；DR 批3 Task 14）：全局失效那一个运行键（uitest:stepFinished 合并后做的事）→ 左栏出现已出结果的步、进度条跟着走；运行中的步没有截图——截图标签说结束后可看", async () => {
+    // 跟到一个刚开始的运行：主进程内存表还空
+    let live: UitestRunDetail = withId(1, runningDetail());
+    vi.mocked(UitestApi.runGet).mockImplementation(async () => live);
+    renderRunView();
+    await screen.findByTestId("run-view-header");
+    expect(
+      screen.getByTestId("run-steps-progress").getAttribute("aria-valuenow"),
+    ).toBe("0");
+    // 第 1 步出结果：内存行（id 是序号 1..n、没有截图）
+    live = {
+      ...live,
+      steps: [stepRow({ stepIndex: 0, status: "passed", stepKind: "goto" })],
+    };
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ["uitest", "run", 1] });
+    });
+    await screen.findByTestId("run-step-row");
+    expect(rows()).toHaveLength(1);
+    expect(currentSteps()).toEqual(["0"]);
+    expect(screen.queryByTestId("run-steps-empty")).toBeNull();
+    expect(
+      screen.getByTestId("run-steps-progress").getAttribute("aria-valuenow"),
+    ).toBe("33");
+    // 运行中的行没有截图：右栏截图标签说结束后可看，不读图
+    expect(screen.getByTestId("run-view-no-screenshot").textContent).toContain(
+      "运行结束后可以查看这一步的截图",
+    );
+    expect(UitestApi.readScreenshot).not.toHaveBeenCalled();
   });
 
   it("runStarted（同一用例）→ 切到新运行的结果页（replace，state 带用例 id）；新运行在跑 → 实时区在场（迁自 481 / 500）", async () => {
@@ -1094,5 +1130,105 @@ describe("RunView 实时区与跟随新运行（Review Focus 4）", () => {
     );
     // 终态了才拉 trace
     expect(UitestApi.readTrace).toHaveBeenCalledWith(1);
+  });
+});
+
+describe("RunView 截图空态与「每步截图」开关（DR31 / DR73；DR 批3 Task 14）", () => {
+  it("链接去处：用例配置没开「每步截图」→ 截图空态的「打开配置」落在用例详情页的配置标签页；开了就不劝，只有「打开用例」", async () => {
+    // 通过的运行（没有失败截图）：选中的第 0 步没有图。用例 9 没开每步截图
+    const passed = passedDetail();
+    vi.mocked(UitestApi.runGet).mockResolvedValue({
+      ...passed,
+      run: { ...passed.run, id: 1, caseId: 9 },
+    });
+    vi.mocked(UitestApi.caseGet).mockResolvedValue({
+      ...CASE_ROW,
+      id: 9,
+      configJson: null,
+    });
+    renderRunView();
+    await caseLoaded();
+    const empty = screen.getByTestId("run-view-no-screenshot");
+    expect(empty.textContent).toContain("这一步没有截图");
+    expect(empty.textContent).toContain("每步截图");
+    const openConfig = within(empty).getByRole("link", { name: "打开配置" });
+    expect(openConfig.getAttribute("href")).toBe(
+      "/module/ai/uitest/case/9?tab=config",
+    );
+    cleanup();
+
+    // 开了每步截图（configJson 落 stepScreenshots:true）：这一步本来就没有图——
+    // 不劝开，链接回「打开用例」
+    vi.mocked(UitestApi.caseGet).mockResolvedValue({
+      ...CASE_ROW,
+      id: 9,
+      configJson: '{"stepScreenshots":true}',
+    });
+    renderRunView();
+    await caseLoaded();
+    const emptyOn = screen.getByTestId("run-view-no-screenshot");
+    expect(emptyOn.textContent).toContain("这一步没有截图");
+    expect(emptyOn.textContent).not.toContain("每步截图");
+    expect(
+      within(emptyOn).queryByRole("link", { name: "打开配置" }),
+    ).toBeNull();
+    expect(
+      within(emptyOn)
+        .getByRole("link", { name: "打开用例" })
+        .getAttribute("href"),
+    ).toBe("/module/ai/uitest/case/9");
+  });
+
+  it("用例查询没落定（挂起 / 读取失败）时不知道开关——不出「劝开」，空态同批 2；落定且没开之后才出", async () => {
+    vi.mocked(UitestApi.runGet).mockResolvedValue(passedDetail());
+    // 挂起：运行到了、用例还没到——这时不知道开关，不能先劝再撤
+    const pending = deferred<UitestCaseRow>();
+    vi.mocked(UitestApi.caseGet).mockReturnValue(pending.promise);
+    renderRunView();
+    const empty = await screen.findByTestId("run-view-no-screenshot");
+    expect(empty.textContent).toContain("这一步没有截图");
+    expect(empty.textContent).not.toContain("每步截图");
+    expect(within(empty).queryByRole("link", { name: "打开配置" })).toBeNull();
+    expect(
+      within(empty)
+        .getByRole("link", { name: "打开用例" })
+        .getAttribute("href"),
+    ).toBe("/module/ai/uitest/case/12");
+    // 落定且没开：这时才劝
+    await act(async () => {
+      pending.resolve({ ...CASE_ROW, configJson: null });
+    });
+    const settled = screen.getByTestId("run-view-no-screenshot");
+    expect(
+      await within(settled).findByRole("link", { name: "打开配置" }),
+    ).toBeTruthy();
+    expect(settled.textContent).toContain("每步截图");
+    cleanup();
+
+    // 读取失败：同不知道——不劝（提示一次原因照旧）
+    vi.mocked(UitestApi.caseGet).mockRejectedValue(new Error("数据库已关闭"));
+    renderRunView();
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+    const failed = screen.getByTestId("run-view-no-screenshot");
+    expect(failed.textContent).toContain("这一步没有截图");
+    expect(failed.textContent).not.toContain("每步截图");
+    expect(within(failed).queryByRole("link", { name: "打开配置" })).toBeNull();
+  });
+
+  it("用例已不存在：不知道开关——不出「劝开」，也不出指向已删页面的「打开配置」；空态同批 2", async () => {
+    vi.mocked(UitestApi.runGet).mockResolvedValue(passedDetail());
+    vi.mocked(UitestApi.caseGet).mockResolvedValue(null);
+    renderRunView();
+    // 用例查到 null：标题说「已删除」（同 RunHeader 的 caseMissing 判据）
+    await screen.findByTestId("run-view-case-missing");
+    const empty = screen.getByTestId("run-view-no-screenshot");
+    expect(empty.textContent).toContain("这一步没有截图");
+    expect(empty.textContent).not.toContain("每步截图");
+    expect(within(empty).queryByRole("link", { name: "打开配置" })).toBeNull();
+    expect(
+      within(empty)
+        .getByRole("link", { name: "打开用例" })
+        .getAttribute("href"),
+    ).toBe("/module/ai/uitest/case/12");
   });
 });

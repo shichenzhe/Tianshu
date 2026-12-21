@@ -19,6 +19,10 @@
  *   不画空壳；
  * - 点父行或子行都回调父步的序号；快照解析不出时类型徽标退回结果行的
  *   stepKind、描述为空；清单为空按筛选给一行说明。
+ * - 运行中（DR 批3 Task 14；DR30 订正）：步骤结果行陆续到位（主进程每出一
+ *   条广播 uitest:stepFinished，全局失效刷新运行键）——已出结果的步出现在清
+ *   单里，进度条照出、画的是已出结果的占比，一条都没有时空态说「运行中——
+ *   步骤结果会陆续出现」。
  * 标「迁自 N」的用例来自 run-detail.test.tsx 第 N 行。真实 i18n（zh-CN）据
  * 成品文案断言；清单里没有链接，不需要路由。夹具 groups 用 Task 4 的
  * groupRunSteps 造。
@@ -35,6 +39,8 @@ import type { UitestStep } from "@tianshu/core/uitest/schema";
 import type { UitestStepRow } from "../../src-react/domains/ai/uitest/api/uitest.api";
 import {
   groupRunSteps,
+  stepCounts,
+  stepProgress,
   type StepGroup,
 } from "../../src-react/domains/ai/uitest/lib/run-viewer";
 import {
@@ -535,11 +541,11 @@ describe("StepListPane（DR 批2 Task 6，DR30）", () => {
     }
   });
 
-  it("运行中的空态：清单为空时说「运行中——步骤结果在运行结束后列出」（步骤结果行在整次运行结束后才落库），不说「没有步骤结果」；筛选不是「全部」时仍是筛选筛空了的那句", () => {
-    // 步骤结果行整批落库：跟到一个刚开始的运行时清单必然是空的
+  it("运行中的空态：清单为空时说「运行中——步骤结果会陆续出现」（结果行陆续到位，此刻一条都没有），不说「没有步骤结果」；筛选不是「全部」时仍是筛选筛空了的那句", () => {
+    // 跟到一个刚开始的运行：第一条结果还没出，清单必然是空的
     const { rerender } = renderPane([], { running: true, progress: 0 });
     expect(screen.getByTestId("run-steps-empty").textContent).toBe(
-      "运行中——步骤结果在运行结束后列出",
+      "运行中——步骤结果会陆续出现",
     );
     expect(screen.getByTestId("run-steps-empty").textContent).not.toContain(
       "没有步骤结果",
@@ -558,9 +564,28 @@ describe("StepListPane（DR 批2 Task 6，DR30）", () => {
     );
   });
 
-  it("运行中不出进度条（没有数据可画）；结束后出；四态计数两种状态下都在", () => {
+  it("运行中已有结果（DR 批3 Task 14）：已出结果的步出现在清单里，进度条画的是已出结果的占比", () => {
+    // 四步的用例跑完两步（页面按 stepProgress(groups, totalSteps) 算进度）
+    const partial = groupRunSteps(ROWS.slice(0, 2), SNAPSHOT);
+    expect(partial).toHaveLength(2);
+    renderPane(partial, {
+      running: true,
+      progress: stepProgress(partial, 4),
+      counts: stepCounts(partial),
+    });
+    expect(screen.getAllByTestId("run-step-row")).toHaveLength(2);
+    expect(screen.queryByTestId("run-steps-empty")).toBeNull();
+    const bar = screen.getByTestId("run-steps-progress");
+    expect(bar.getAttribute("role")).toBe("progressbar");
+    expect(bar.getAttribute("aria-valuenow")).toBe("50");
+    expect((bar.firstElementChild as HTMLElement).style.width).toBe("50%");
+  });
+
+  it("运行中进度条照出（数据没到时是 0，不再以 running 藏起来）；结束后出；四态计数两种状态下都在", () => {
     const { rerender } = renderPane([], { running: true });
-    expect(screen.queryByTestId("run-steps-progress")).toBeNull();
+    const bar = screen.getByTestId("run-steps-progress");
+    expect(bar.getAttribute("role")).toBe("progressbar");
+    expect(bar.getAttribute("aria-valuenow")).toBe("0");
     const countTexts = () =>
       Array.from(screen.getByTestId("run-steps-counts").children).map(
         (segment) => segment.textContent,
@@ -575,9 +600,9 @@ describe("StepListPane（DR 批2 Task 6，DR30）", () => {
         })}
       />,
     );
-    const bar = screen.getByTestId("run-steps-progress");
-    expect(bar.getAttribute("role")).toBe("progressbar");
-    expect(bar.getAttribute("aria-valuenow")).toBe("100");
+    const next = screen.getByTestId("run-steps-progress");
+    expect(next.getAttribute("role")).toBe("progressbar");
+    expect(next.getAttribute("aria-valuenow")).toBe("100");
     expect(countTexts()).toEqual(["通过 1", "失败 1", "异常 0", "已跳过 1"]);
   });
 

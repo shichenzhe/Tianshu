@@ -79,7 +79,6 @@ vi.mock("../../src-react/domains/ai/uitest/api/uitest.api", () => ({
     caseDelete: vi.fn(),
     caseGet: vi.fn(),
     runCase: vi.fn(),
-    runList: vi.fn(),
     runGet: vi.fn(),
     casePublishToTeam: vi.fn(),
     casePullFromTeam: vi.fn(),

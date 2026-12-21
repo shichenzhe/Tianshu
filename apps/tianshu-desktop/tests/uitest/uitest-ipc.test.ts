@@ -1,9 +1,9 @@
 /**
- * uitest-ipc 单测（T9 装配）：九通道注册与安全义务——runList 越权先验
- * 归属（getCase null → 不查 runs）、screenshotRead 验归属 + 路径限数据根
- * uitest/runs/ 内（防 ../ 穿越）、runCase 重放 happy path（全 mock：repo/
- * host 不真启浏览器——openEphemeral 喂 fake page 经真实 makePlaywrightDriver
- * 适配）与落库中断 best-effort error 收口（runId 已落行 → finishRun error）。
+ * uitest-ipc 单测（T9 装配）：九通道注册与安全义务——screenshotRead 验
+ * 归属 + 路径限数据根 uitest/runs/ 内（防 ../ 穿越）、runCase 重放 happy
+ * path（全 mock：repo/host 不真启浏览器——openEphemeral 喂 fake page 经真实
+ * makePlaywrightDriver 适配）与落库中断 best-effort error 收口（runId 已落
+ * 行 → finishRun error）。
  * 二期 T4：runCase observe 观察流（缺省 true——runStarted 事件推送 + CDP
  * screencast 启停；false 零 CDP；runStarted 自 DR 批1 起恒发；replayCase
  * 直调面 automation 透传）。
@@ -56,6 +56,8 @@
  * uitest-ipc-case-detail.ts）——通道总数四十一，这里只钉注册，入参校验与
  * 透传在 uitest-ipc-case-detail.test；runGet 对别人的 runId 回 null（归属先于
  * 内存表顶替）。
+ * DR 批3 Task 15（DR72）：删 uitest:runList——详情页重建后失去调用方（运行
+ * 记录标签页用带 caseId 的 uitest:runListAll）；通道总数四十。
  */
 import {
   existsSync,
@@ -439,7 +441,7 @@ beforeEach(() => {
 });
 
 describe("registerUitestIpc 通道注册", () => {
-  it("四十一通道全注册（handleUser 捕获；三期 Task 5 起含凭据三通道 + Task 6 setBaseline + Task 8 exportSpec；四期 T4 +中心库编排三通道；四期四线 T3 +团队凭据上传编排；第二批 Task 4 +录制四通道；工程版批 5 +traceRead；DR 批1 Task 7 +caseRunStats 取代批 6 flakeSummary；PA 批 4b +pickUploadFiles；DR 批1 Task 4 +目录与本地字段七通道；DR 批1 Task 5 +caseDuplicate；DR 批1 Task 8 +runMany/runManyCancel；DR 批2 Task 1 +runListAll；DR 批2 Task 2 +runPrune；DR 批3 Task 5 +详情页四通道 caseVersions/caseVersionGet/caseRollback/harList）", () => {
+  it("四十通道全注册（handleUser 捕获；三期 Task 5 起含凭据三通道 + Task 6 setBaseline + Task 8 exportSpec；四期 T4 +中心库编排三通道；四期四线 T3 +团队凭据上传编排；第二批 Task 4 +录制四通道；工程版批 5 +traceRead；DR 批1 Task 7 +caseRunStats 取代批 6 flakeSummary；PA 批 4b +pickUploadFiles；DR 批1 Task 4 +目录与本地字段七通道；DR 批1 Task 5 +caseDuplicate；DR 批1 Task 8 +runMany/runManyCancel；DR 批2 Task 1 +runListAll；DR 批2 Task 2 +runPrune；DR 批3 Task 5 +详情页四通道 caseVersions/caseVersionGet/caseRollback/harList）", () => {
     const channels = vi
       .mocked(handleUserMock)
       .mock.calls.map(([ch]) => ch as string);
@@ -451,7 +453,6 @@ describe("registerUitestIpc 通道注册", () => {
         "uitest:caseDelete",
         "uitest:caseGet",
         "uitest:runCase",
-        "uitest:runList",
         "uitest:runGet",
         "uitest:screenshotRead",
         "uitest:traceRead",
@@ -488,7 +489,7 @@ describe("registerUitestIpc 通道注册", () => {
         "uitest:harList",
       ]),
     );
-    expect(channels).toHaveLength(41);
+    expect(channels).toHaveLength(40);
   });
 
   it("caseGet 透传 getCase（userId 归属）", async () => {
@@ -614,45 +615,6 @@ describe("uitest:credential 三通道（三期 Task 5，R35/R36）", () => {
     expect(result).toEqual({ ok: true });
     expect(prismaStub.credentialRecord.deleteMany).toHaveBeenCalledWith({
       where: { id: 66, userId: UID },
-    });
-  });
-});
-
-describe("uitest:runList 越权防护（testRun 无 userId 列）", () => {
-  it("getCase null → 拒绝且不查 runs（不泄露运行史）", async () => {
-    prismaStub.testCase.findFirst.mockResolvedValue(null);
-    await expect(handler("uitest:runList")(undefined, UID, 5)).rejects.toThrow(
-      "用例不存在或无权访问",
-    );
-    expect(prismaStub.testRun.findMany).not.toHaveBeenCalled();
-  });
-
-  it("归属通过 → 透传 listRuns（limit 可选）", async () => {
-    prismaStub.testCase.findFirst.mockResolvedValue(makeCaseRow());
-    prismaStub.testRun.findMany.mockResolvedValue([]);
-    await handler("uitest:runList")(undefined, UID, 5, 20);
-    expect(prismaStub.testRun.findMany).toHaveBeenCalledWith({
-      where: { caseId: 5 },
-      orderBy: { id: "desc" },
-      take: 20,
-    });
-  });
-
-  it("归属通过 → 透传 slim 入参（true 注入 omit 剔除快照大列；未传不带 omit 键）", async () => {
-    prismaStub.testCase.findFirst.mockResolvedValue(makeCaseRow());
-    prismaStub.testRun.findMany.mockResolvedValue([]);
-    await handler("uitest:runList")(undefined, UID, 5, 1, true);
-    expect(prismaStub.testRun.findMany).toHaveBeenCalledWith({
-      where: { caseId: 5 },
-      orderBy: { id: "desc" },
-      take: 1,
-      omit: { stepsSnapshotJson: true },
-    });
-    // slim 未传（详情展开全量）：findMany 参数无 omit 键，行为不变
-    await handler("uitest:runList")(undefined, UID, 5);
-    expect(prismaStub.testRun.findMany).toHaveBeenLastCalledWith({
-      where: { caseId: 5 },
-      orderBy: { id: "desc" },
     });
   });
 });
@@ -3188,7 +3150,7 @@ describe("replayCase 网络执行面（工程版批 2 Task 5：EN7 netMocks/EN8 
     // stepScreenshots 键（只有 === true 才透传）；先钉选项对象在——runTestSteps
     // 没被调时 lastOptions 还是 beforeEach 留的 null，单报「选项对象不在」
     // 比下一句在 null 上抛 TypeError 好读
-    expect(runnerOverride.lastOptions).toBeTypeOf("object");
+    expect(runnerOverride.lastOptions).not.toBeNull();
     expect(runnerOverride.lastOptions).not.toHaveProperty("stepScreenshots");
   });
 
@@ -3308,7 +3270,7 @@ describe("replayCase 每步截图与 harName（DR 批3 Task 3：DR46 / DR74–DR
 
     await replayCase(UID, 5);
 
-    expect(runnerOverride.lastOptions).toBeTypeOf("object");
+    expect(runnerOverride.lastOptions).not.toBeNull();
     expect(runnerOverride.lastOptions).not.toHaveProperty("stepScreenshots");
   });
 

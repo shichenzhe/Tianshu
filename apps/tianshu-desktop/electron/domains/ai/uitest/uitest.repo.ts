@@ -82,9 +82,6 @@ export type TestCaseRow = NonNullable<
 export type TestRunRow = NonNullable<
   Awaited<ReturnType<typeof prisma.testRun.findFirst>>
 >;
-/** 运行行 slim 变体：omit 掉 stepsSnapshotJson 大列（列表徽标查询只需
- *  摘要列；快照详情展开另走 getRunWithSteps 全量） */
-export type TestRunSlimRow = Omit<TestRunRow, "stepsSnapshotJson">;
 export type TestStepResultRow = NonNullable<
   Awaited<ReturnType<typeof prisma.testStepResult.findFirst>>
 >;
@@ -235,7 +232,7 @@ function folderMoveClashError(names: readonly string[], cause?: unknown) {
  *  跑完的运行——规格是「每个用例」近 FLAKE_WINDOW 次的状态，没有运行的
  *  用例也要占一行（LEFT JOIN 未命中时 status 为 null，折叠成零值行）；反
  *  过来从 testRun 出发再按用例过滤，只会产出有运行的用例。窗按运行 id 倒序
- *  编号（自增 id 即时间序，listRuns 同口径），每用例取前 FLAKE_WINDOW 行，
+ *  编号（自增 id 即时间序），每用例取前 FLAKE_WINDOW 行，
  *  输出同用例内新到旧。归属按 userId + workspaceId 过滤，值全走绑定参数。
  *  窗口大小只有一个来源——core 的 FLAKE_WINDOW（与 flakeSummaryOf 的抖动
  *  窗口是同一个常量，SQL 里不另写数字）；它是编译期常量，插进 SQL 文本
@@ -348,9 +345,9 @@ interface RunStatusCountRow {
   n: number | bigint;
 }
 
-/** 运行列表的一页行（listAllRuns 的第一条语句，DR35/R-2）：自增 id 即时间序
- *  （listRuns 同口径），最新在前；不取 stepsSnapshotJson 与 sessionId，带
- *  用例名与目录；LIMIT / OFFSET 走绑定参数 */
+/** 运行列表的一页行（listAllRuns 的第一条语句，DR35/R-2）：自增 id 即时间序，
+ *  最新在前；不取 stepsSnapshotJson 与 sessionId，带用例名与目录；LIMIT /
+ *  OFFSET 走绑定参数 */
 async function queryRunListRows(
   userId: number,
   workspaceId: number,
@@ -1177,23 +1174,6 @@ export default class UitestRepo {
       runId,
       runId,
     );
-  }
-
-  /** 运行历史：自增 id 即时间序（startedAt 无并列歧义），最新在前；
-   *  slim=true 经 findMany omit 剔除 stepsSnapshotJson 大列（缺省 false
-   *  行为不变）。返回类型统一收窄到 slim 变体：全列行为是其超集，且现
-   *  无调用方消费 listRuns 结果的 stepsSnapshotJson */
-  static async listRuns(
-    caseId: number,
-    limit?: number,
-    slim?: boolean,
-  ): Promise<TestRunSlimRow[]> {
-    return prisma.testRun.findMany({
-      where: { caseId },
-      orderBy: { id: "desc" },
-      ...(limit !== undefined ? { take: limit } : {}),
-      ...(slim === true ? { omit: { stepsSnapshotJson: true } } : {}),
-    });
   }
 
   /** 运行详情：归属校验经 case（run 无 userId 列），非本人与不存在同报

@@ -621,24 +621,6 @@ export class UitestApi {
     );
   }
 
-  /** 某用例运行历史（最新在前；opts.limit 缺省全量）；opts.slim=true 主
-   *  进程 omit 剔除 stepsSnapshotJson 大列（slim 行不含该字段，消费方勿
-   *  读）。DR 批1 起列表「近 N 次」走 caseRunStats 的近窗查询，渲染层已无
-   *  传 slim 的调用方——只有旧详情页的运行历史在用、取全量；slim 入参留给
-   *  只读摘要列的后来者 */
-  static async runList(
-    caseId: number,
-    opts?: { limit?: number; slim?: boolean },
-  ): Promise<UitestRunRow[]> {
-    const rows = await invoke<RunWireRow[]>(
-      "uitest:runList",
-      caseId,
-      opts?.limit,
-      opts?.slim === true,
-    );
-    return rows.map(toRunRow);
-  }
-
   /** 运行详情（run + 步骤结果）；null = 不存在或非本人 */
   static async runGet(runId: number): Promise<UitestRunDetail | null> {
     const detail = await invoke<{

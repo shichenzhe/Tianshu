@@ -78,7 +78,6 @@ vi.mock("../../src-react/domains/ai/uitest/api/uitest.api", () => ({
     caseDelete: vi.fn(),
     caseGet: vi.fn(),
     runCase: vi.fn(),
-    runList: vi.fn(),
     runGet: vi.fn(),
     casePublishToTeam: vi.fn(),
     casePullFromTeam: vi.fn(),
@@ -236,7 +235,6 @@ beforeEach(() => {
   vi.mocked(UitestApi.folderList).mockReset().mockResolvedValue([]);
   vi.mocked(UitestApi.caseRunStats).mockReset().mockResolvedValue(NO_RUN_STATS);
   vi.mocked(UitestApi.runCase).mockReset();
-  vi.mocked(UitestApi.runList).mockReset();
   vi.mocked(UitestApi.caseUpdate).mockReset();
   vi.mocked(UitestApi.caseDelete).mockReset();
   vi.mocked(UitestApi.caseSetFolder).mockReset();
@@ -1009,7 +1007,6 @@ describe("CaseListView 统计条与近 10 次（DR14 / DR28）", () => {
     );
     renderList();
     await screen.findByText("登录冒烟");
-    expect(UitestApi.runList).not.toHaveBeenCalled();
     expect(vi.mocked(UitestApi.caseRunStats)).toHaveBeenCalledWith(7);
     // 3 行 × 10 格
     expect(screen.getAllByTestId("last-runs-cell")).toHaveLength(30);
@@ -1026,7 +1023,7 @@ describe("CaseListView 统计条与近 10 次（DR14 / DR28）", () => {
     expect(cells.filter((cls) => cls.includes("bg-secondary"))).toHaveLength(8);
   });
 
-  it("DR28：查询次数不随用例数增长——201 行时 caseList / folderList / caseRunStats 各 1 次，runList 零调用", async () => {
+  it("DR28：查询次数不随用例数增长——201 行时 caseList / folderList / caseRunStats 各 1 次", async () => {
     vi.mocked(UitestApi.caseList).mockResolvedValue(
       Array.from({ length: 201 }, (_, i) =>
         caseRow({ id: i + 1, name: `用例 ${i + 1}` }),
@@ -1034,7 +1031,6 @@ describe("CaseListView 统计条与近 10 次（DR14 / DR28）", () => {
     );
     renderList();
     await screen.findByText("用例 201");
-    expect(UitestApi.runList).not.toHaveBeenCalled();
     expect(UitestApi.caseList).toHaveBeenCalledTimes(1);
     expect(UitestApi.folderList).toHaveBeenCalledTimes(1);
     expect(vi.mocked(UitestApi.caseRunStats)).toHaveBeenCalledTimes(1);

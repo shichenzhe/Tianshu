@@ -497,8 +497,10 @@ function RunArtifactImage({
 
 /** run 详情（runGet 聚合展开）：头部（状态/触发来源/步骤统计/耗时/错误
  *  原文）+ 步骤行（标题/状态/耗时 + 截图与 diff 内嵌图；EN13 点击选中
- *  → 选中步下方展「网络/DOM」trace 段——runTraceRead，与本地运行结果页
- *  查看器的「网络 / DOM」标签同一份渲染（TraceStepSection）） */
+ *  → 选中步下方展「网络/DOM」trace 段——runTraceRead；它用的是
+ *  TraceStepSection 本体，与本地运行结果页查看器的「网络 / DOM」标签
+ *  （components/run-viewer/network-tab、dom-tab）不是同一份渲染——两边只共用
+ *  TraceStepSection 里的 NetworkEntryList 与 traceStepAtRow） */
 function TeamRunDetailSection({
   connId,
   runId,

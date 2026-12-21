@@ -3,8 +3,9 @@
  * 运行记录页 RunsView（DR 批2 Task 8；路由 /module/ai/uitest/runs；规格 DR2、DR35、
  * DR36、DR68、DR78，裁定 R-22 至 R-24；Review Focus 5 的后一半；终审修复 R-b1 /
  * R-b2 / R-b4 / R-b6）：
- * - 四态：读取中 / 出错且没有数据（重试重新取数；有数据时后台重取失败不惊动用户）/
- *   空两种（没有筛选、有筛选 + 清除筛选）/ 就绪；一个工作空间都没有时不算加载中
+ * - 四态：读取中 / 出错且没有数据（重试重新取数；有数据时后台重取失败——运行列表
+ *   不惊动用户，目录列表 toast，见下）/ 空两种（没有筛选、有筛选 + 清除筛选）/
+ *   就绪；一个工作空间都没有时不算加载中
  * - 出错判定含目录列表的首次读取失败（否则所有行的第二行都静默显示「未分组」）；
  *   目录列表有数据之后的重取失败 toast 一次原因（批 1 用例页的口径）
  * - 表格八列（DR36）：状态、用例（第二行目录名，folderId 为 null 或目录已不在列表里
@@ -183,7 +184,7 @@ function pageOf(total: number, rows: UitestRunListRow[]): UitestRunListPage {
   return { rows, total, counts: COUNTS };
 }
 
-/** 缺省的一页：四行、共 120 条（3 页） */
+/** 缺省的一页：五行、共 120 条（3 页） */
 const PAGE = pageOf(120, ROWS);
 
 const FOLDERS = [folder(3, 0, "登录流程")];

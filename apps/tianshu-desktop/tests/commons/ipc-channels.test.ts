@@ -134,7 +134,6 @@ describe("ipc-channels uitest 域通道（T9 装配）", () => {
     "uitest:caseDelete",
     "uitest:caseGet",
     "uitest:runCase",
-    "uitest:runList",
     "uitest:runGet",
     "uitest:screenshotRead",
     // trace 读（工程版批 5 EN13）：run 终态 trace.json 归属读
@@ -179,9 +178,9 @@ describe("ipc-channels uitest 域通道（T9 装配）", () => {
     "uitest:harList",
   ] as const;
 
-  it("invoke 放行 uitest 三十四通道（CRUD 四 + 用例查 + 重放 + 运行查二 + 截图预览 + trace 读（批 5 EN13）+ 用例运行统计（DR 批1 Task 7，取代抖动聚合）+ 凭据三 + 录制四 + 目录与本地字段七（DR 批1 Task 4）+ 复制用例（DR 批1 Task 5）+ 批量运行二（DR 批1 Task 8）+ 运行记录查询与清理（DR 批2）+ 详情页四（DR 批3））", () => {
+  it("invoke 放行 uitest 三十三通道（CRUD 四 + 用例查 + 重放 + 运行查一 + 截图预览 + trace 读（批 5 EN13）+ 用例运行统计（DR 批1 Task 7，取代抖动聚合）+ 凭据三 + 录制四 + 目录与本地字段七（DR 批1 Task 4）+ 复制用例（DR 批1 Task 5）+ 批量运行二（DR 批1 Task 8）+ 运行记录查询与清理（DR 批2）+ 详情页四（DR 批3））", () => {
     // 清单长度与用例名里的计数一致（少登记一项名字就成了空话）
-    expect(UITEST_INVOKE).toHaveLength(34);
+    expect(UITEST_INVOKE).toHaveLength(33);
     for (const ch of UITEST_INVOKE) {
       expect(IPC_INVOKE_ALLOWLIST).toContain(ch);
       expect(isInvokeAllowed(ch)).toBe(true);

@@ -1446,7 +1446,6 @@ function makeRepoStub(calls: RepoStubCalls): typeof UitestRepo {
     deleteCase: async () => 0,
     listCases: async () => [],
     lastRunOfCase: async () => null,
-    listRuns: async () => [],
     getRunWithSteps: async () => null,
     markOrphanRunsError: async () => 0,
     createRun: async (input: Parameters<typeof UitestRepo.createRun>[0]) => {
@@ -2885,7 +2884,6 @@ function makeRepoStoreStub(calls: RepoStubCalls): {
     deleteCase: async () => 0,
     listCases: async () => [],
     lastRunOfCase: async () => null,
-    listRuns: async () => [],
     getRunWithSteps: async () => null,
     markOrphanRunsError: async () => 0,
     createRun: async (input: Record<string, unknown>) => {

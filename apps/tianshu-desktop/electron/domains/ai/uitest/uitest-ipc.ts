@@ -21,9 +21,7 @@
  *   repo（caseCreate 多收目录与优先级两个可选键，DR 批1 Task 5 / DR67——目录
  *   给了先过归属 DR66；caseUpdate 多收 configJson，DR 批3 Task 5 / DR45——
  *   字符串先过 core 的 parseCaseConfig、不合法原样报错，null=清配置）；
- *   runList 先 getCase 验
- *   归属（testRun 无 userId 列——null 拒绝不查 runs）；runGet 走
- *   getRunWithSteps（归属内含）；traceRead（工程版批 5 EN13）同归属
+ *   runGet 走 getRunWithSteps（归属内含）；traceRead（工程版批 5 EN13）同归属
  *   形态读 runs/<runId>/trace.json（replayCase run 终态经 core
  *   buildUitestTrace 组装落盘——落盘失败吞错记日志不掩 run 结论；旧
  *   run 无档/损坏宽容 {trace:null}）；screenshotRead 先 runGet 验归属 + 截图
@@ -1308,22 +1306,6 @@ export function registerUitestIpc(
         ...(vars !== undefined ? { varsOverride: vars } : {}),
         ...(harPath !== undefined ? { harReplayPath: harPath } : {}),
       });
-    },
-  );
-
-  handleUser(
-    "uitest:runList",
-    async (_event, userId, caseId: unknown, limit: unknown, slim: unknown) => {
-      const id = requireIntId(caseId, "caseId");
-      // testRun 无 userId 列：先验用例归属（null 拒绝——不泄露运行史）
-      const owned = await UitestRepo.getCase(id, userId);
-      if (!owned) throw new Error("用例不存在或无权访问");
-      const take =
-        typeof limit === "number" && Number.isInteger(limit) && limit > 0
-          ? limit
-          : undefined;
-      // slim（徽标查询）严格 boolean true 才剔除快照大列，其余缺省全量
-      return UitestRepo.listRuns(id, take, slim === true);
     },
   );
 

@@ -113,7 +113,6 @@
     "leaveDirtyBody": "Leaving keeps the draft for later. Leave anyway?",
     "leaveConfirm": "Leave",
     "save": "Save",
-    "editing": "Editing",
     "saved": "Saved",
     "stepsReadOnly": " — set to read-only",
     "tabs": {
@@ -620,7 +619,7 @@
     "waitSelectorAny": "Wait for an element to appear",
     "waitUrl": "Wait for the URL to contain {{url}}",
     "waitNetworkidle": "Wait for the network to be idle",
-    "waitNetMock": "Wait for \"{{pattern}}\" to be hit {{times}} times",
+    "waitNetMock": "Wait for \"{{pattern}}\" (hits: {{times}})",
     "waitNetMockAny": "Wait for \"{{pattern}}\" to be hit",
     "screenshot": "Screenshot",
     "screenshotNote": "Screenshot ({{note}})",

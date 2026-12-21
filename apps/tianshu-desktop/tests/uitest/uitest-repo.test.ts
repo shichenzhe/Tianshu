@@ -638,38 +638,6 @@ describe("运行时序 createRun→recordStepResult→finishRun", () => {
 });
 
 describe("运行查询", () => {
-  it("listRuns：id 倒序；limit 注入 take，缺省不带 take 键", async () => {
-    prismaStub.testRun.findMany.mockResolvedValue([]);
-    await UitestRepo.listRuns(1);
-    expect(prismaStub.testRun.findMany).toHaveBeenCalledWith({
-      where: { caseId: 1 },
-      orderBy: { id: "desc" },
-    });
-    await UitestRepo.listRuns(1, 5);
-    expect(prismaStub.testRun.findMany).toHaveBeenLastCalledWith({
-      where: { caseId: 1 },
-      orderBy: { id: "desc" },
-      take: 5,
-    });
-  });
-
-  it("listRuns：slim=true 注入 omit 剔除 stepsSnapshotJson 大列，缺省不带 omit 键", async () => {
-    prismaStub.testRun.findMany.mockResolvedValue([]);
-    await UitestRepo.listRuns(1, 1, true);
-    expect(prismaStub.testRun.findMany).toHaveBeenCalledWith({
-      where: { caseId: 1 },
-      orderBy: { id: "desc" },
-      take: 1,
-      omit: { stepsSnapshotJson: true },
-    });
-    // 缺省 slim：findMany 参数无 omit 键（行为不变，全列返回）
-    await UitestRepo.listRuns(1);
-    expect(prismaStub.testRun.findMany).toHaveBeenLastCalledWith({
-      where: { caseId: 1 },
-      orderBy: { id: "desc" },
-    });
-  });
-
   it("getRunWithSteps：归属校验经 case（run 无 userId 列），steps 按 stepIndex 升序", async () => {
     const run = makeRunRow({ id: 11, caseId: 1 });
     prismaStub.testRun.findUnique.mockResolvedValue(run);
@@ -3524,6 +3492,13 @@ describe("pruneRuns（DR 批2 Task 2，DR37）", () => {
     expect(prismaStub.testRun.deleteMany).toHaveBeenCalledWith({
       where: { id: { in: [11, 12] }, caseId: { in: [110, 120] } },
     });
+    // 两处删行的先后也钉（标题说的次序，台账 P3-136 c）：上面两条只钉各自的
+    // where，掉个个儿照样过
+    expect(
+      prismaStub.testStepResult.deleteMany.mock.invocationCallOrder.at(-1),
+    ).toBeLessThan(
+      prismaStub.testRun.deleteMany.mock.invocationCallOrder.at(-1)!,
+    );
     // 事务删行先于重算最近结果（invocationCallOrder——deleteFolder 同款钉法）：
     // 先重算后删行时「最近运行」会指向随后被删掉的运行
     expect(
@@ -3643,9 +3618,11 @@ describe("pruneRuns（DR 批2 Task 2，DR37）", () => {
     prismaStub.$queryRawUnsafe.mockRejectedValueOnce(
       new Error("database is locked"),
     );
+    // 整条 message 相等（台账 P3-136 a）：toThrow(string) 是子串匹配——包成
+    // 「运行目录读取失败: database is locked」也过，钉不住「不包」这半句
     await expect(
       UitestRepo.pruneRuns(1, 7, 30, true, { ...fake, now: NOW }),
-    ).rejects.toThrow("database is locked");
+    ).rejects.toMatchObject({ message: "database is locked" });
   });
 
   it("重算最近结果：实参是候选的用例 id，同一用例的多条候选只算一次", async () => {

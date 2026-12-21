@@ -198,7 +198,7 @@ export const IPC_INVOKE_ALLOWLIST = [
   "automation:run:ensureSession",
   "automation:stat",
   "automation:stats",
-  // UI 测试域（uitest T9）：用例 CRUD 四 + 单查 + 重放 + 运行查二 + 失败步
+  // UI 测试域（uitest T9）：用例 CRUD 四 + 单查 + 重放 + 运行查一 + 失败步
   // 截图预览（base64）；观察帧流走事件通道（见 EVENT 白名单）；
   // credential 三通道（三期 Task 5，R35）：凭据 vault 列表/重命名/删除
   // （删除带引用拦截，返回 {ok:false, caseNames} 不删行）；
@@ -210,7 +210,6 @@ export const IPC_INVOKE_ALLOWLIST = [
   "uitest:caseDelete",
   "uitest:caseGet",
   "uitest:runCase",
-  "uitest:runList",
   "uitest:runGet",
   "uitest:screenshotRead",
   // traceRead（工程版批 5 EN13）：run 终态 trace.json 归属读——
@@ -725,8 +724,8 @@ export const IPC_EVENT_ALLOWLIST = [
   // UI 测试观察帧流（uitest T7/T9）：CDP screencast 帧 jpeg base64 推渲染层
   // DetailPanel 测试观察 tab（preload 拒听非白名单事件）；runStarted（二期
   // T4/R21）：重放 runId 先行事件（createRun 后推送；运行结果页 RunView 据
-  // 此切到新运行并收它的帧，旧详情页 CaseDetailView 据此跳到这次运行的
-  // 结果页）；runFinished（三期 Task 1）：重放完成事件（replayCase 返回前
+  // 此切到新运行并收它的帧，用例详情页据此跳到这次运行的结果页）；
+  // runFinished（三期 Task 1）：重放完成事件（replayCase 返回前
   // 推送、与 observe 解耦，payload {runId, caseId, status}；渲染层由
   // src-react/lib/query-invalidate-events 全局失效 ["uitest"] 前缀来刷新）
   "uitest:screencastFrame",

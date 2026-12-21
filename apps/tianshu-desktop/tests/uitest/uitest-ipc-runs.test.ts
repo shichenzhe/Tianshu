@@ -12,6 +12,9 @@
  * 与透传面（beforeDays 只收 30 / 90 / 180、dryRun 必给布尔，R-6）；仓储
  * 语义（候选 SQL、预览零写入、删行 / 重算 / 删目录）在 uitest-repo.test 的
  * pruneRuns describe。
+ * DR 批3 Task 15（DR72）：原「用例运行历史」通道（按用例查的旧 runList）的
+ * 「越权防护」那组随通道删除，语义迁到 runListAll 带 caseId 的查询上——别人
+ * 的用例 id 回空页、不报错、不泄露存在性（runListAll describe 第二条）。
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -81,6 +84,32 @@ describe("uitest:runListAll（DR 批2 Task 1，DR66）", () => {
           limit: 50,
         },
       ],
+    ]);
+  });
+
+  it("别人的用例 id 回空页、不报错、不泄露存在性（不预检归属——caseId 原样进过滤对象，归属靠 token 的 userId）", async () => {
+    // 原「用例运行历史」通道（旧 runList）「越权防护」那组的去处（DR 批3 Task
+    // 15，DR72）：那条通道先 getCase 验归属、null 即拒；本通道不问用例在不在
+    // ——归属在仓储 SQL 的归属子句里（WHERE c.userId = ? AND c.workspaceId =
+    // ?，与 r.caseId = ? 同一句），别人的用例 id 查不到行、回空页而不是报错
+    // （SQL 与绑定次序在 uitest-repo.test 的 listAllRuns 钉）。这里钉通道面：
+    // 对任意整数 caseId 调仓储的形状都一样，userId 只取自 token
+    const emptyPage = {
+      total: 0,
+      counts: { passed: 0, failed: 0, error: 0, running: 0 },
+      rows: [],
+    };
+    repoStub.listAllRuns.mockResolvedValueOnce(emptyPage);
+    await expect(
+      handler("uitest:runListAll")(null, UID, {
+        workspaceId: 7,
+        caseId: 12,
+        offset: 0,
+        limit: 50,
+      }),
+    ).resolves.toEqual(emptyPage);
+    expect(repoStub.listAllRuns.mock.calls).toStrictEqual([
+      [UID, 7, { caseId: 12, offset: 0, limit: 50 }],
     ]);
   });
 

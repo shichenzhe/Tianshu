@@ -89,6 +89,7 @@ import CaseLibraryApi, {
   type CentralCaseSummary,
   CaseVersionConflictError,
 } from "../api/case-library.api";
+import { invalidateAfterCaseWrite } from "../hooks/invalidate-after-case-write";
 import { countSteps, parseStepsOrEmpty } from "../lib/display";
 import { FlakeBadge } from "./FlakeBadge";
 import StepTimeline from "./StepTimeline";
@@ -249,8 +250,11 @@ function CentralCaseRow({
     }
   }
 
-  /** 拉取（幂等）：成功失效本地用例列表（CaseListView ["uitest","cases"]
-   *  键前缀同源，缓存行新增/刷新即得）；失败 toast 携 mapIpcError 原文 */
+  /** 拉取（幂等）：成功后经 invalidateAfterCaseWrite 失效用例列表、运行记录
+   *  列表与版本历史——拉取经 upsertCentralCache 把团队侧的用例名写回本地
+   *  缓存行（运行记录页的行 JOIN 的是用例行的当前值，只失效用例列表的话旧
+   *  用例名在那一页要留到缓存过期，台账 P3-139），内容变了还会多一版；失败
+   *  toast 携 mapIpcError 原文 */
   async function handlePull() {
     if (workspaceId === undefined) return;
     setPulling(true);
@@ -270,7 +274,7 @@ function CentralCaseRow({
             : t("uitest:team.pullRefreshed"),
         );
       }
-      await queryClient.invalidateQueries({ queryKey: ["uitest", "cases"] });
+      await invalidateAfterCaseWrite(queryClient);
     } catch (e) {
       toast.error(t("uitest:team.actionFailed", { message: mapIpcError(e) }));
     } finally {

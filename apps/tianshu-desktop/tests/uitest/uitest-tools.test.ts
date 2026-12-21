@@ -421,6 +421,9 @@ let tmpRoot: string;
 
 beforeEach(() => {
   tmpRoot = mkdtempSync(path.join(tmpdir(), "uitest-tools-"));
+  // 一次性替身钩逐用例清零（台账 P3-136 b）：用例在消费它之前失败时，挂着的
+  // 替身会漏给下一条（uitest-ipc.test 的同名钩同款）
+  runnerOverride.next = null;
 });
 
 afterEach(() => {

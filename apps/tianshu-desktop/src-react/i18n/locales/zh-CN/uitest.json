@@ -137,6 +137,7 @@
       "first": "这是第一个版本",
       "prevPruned": "更早的版本已清理，无法对照",
       "stepsUnparsable": "有一版的步骤无法解析，无法逐条对照",
+      "versionGone": "这一版已被清理，无法显示",
       "prevHeading": "上一版（第 {{version}} 版）",
       "thisHeading": "这一版（第 {{version}} 版）",
       "metaTitle": "信息变化",

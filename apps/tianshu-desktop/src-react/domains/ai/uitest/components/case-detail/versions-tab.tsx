@@ -13,7 +13,10 @@
  *   做完一次回滚最想看的正是「上一版 → 新的当前版本」，停在旧的一版只有一句 toast。
  * - 差异：选中的版本与它的上一版各一个 uitest:caseVersionGet 查询（键 caseVersionKey），
  *   经 core 的 diffCaseVersions 现算（DR63，不落库）；上一版不在列表里（已裁剪）
- *   就不取，交「无法对照」的说明。
+ *   就不取，交「无法对照」的说明。右栏四态照 RunsTabBody 的次序：取数中转圈 →
+ *   取数失败出「读取失败」+ 重试（失败不说成「已清理」）→ 这一版已不在（通道回
+ *   null）出说明 → 才画面板。「回滚到这一版」只在选中那一版的内容已在手时出——
+ *   看不见内容的版本不能发起回滚。
  * - 回滚（DR61 / B3-11）：先确认（useConfirm；正文写明替换范围与清基线），确认后
  *   uitest:caseRollback(caseId, version, expectedUpdatedAt)——产生来源 rollback 的新
  *   版本。成功：toast、失效版本列表与用例（invalidateAfterCaseWrite——用例行的
@@ -102,10 +105,11 @@ export function VersionsTab({
   return (
     <div data-testid="versions-tab" className="flex min-h-0 flex-1 flex-col">
       {state.versions.isPending ? (
-        <VersionsLoading />
+        <VersionsLoading testId="versions-loading" className="flex-1" />
       ) : rows === undefined ? (
         // 不是读取中却没有数据 = 首次读取就失败（有数据之后的失败 data 还在，不进这里）
         <VersionsLoadError
+          area="list"
           error={state.versions.error}
           onRetry={() => void state.versions.refetch()}
         />
@@ -134,6 +138,8 @@ interface VersionsTabState {
   prevVersion: DetailResult;
   /** 上一版（selected - 1）在列表里——才取它、才对照 */
   prevInList: boolean;
+  /** 选中那一版的内容已在手（取数成功、不是 null）——「回滚」只在这时出 */
+  selectedLoaded: boolean;
   rolling: boolean;
   requestRollback: (version: number) => Promise<void>;
   confirmDialog: ReactNode;
@@ -169,6 +175,7 @@ function useVersionsTab({
     thisVersion,
     prevVersion,
     prevInList,
+    selectedLoaded: thisVersion.data !== undefined && thisVersion.data !== null,
     ...rollback,
   };
 }
@@ -240,22 +247,26 @@ function VersionsPane({
         <div className="min-h-0 flex-1 overflow-auto">
           <DiffArea state={state} />
         </div>
-        {canRollback && state.selected !== currentVersion && (
-          <RollbackBar
-            rolling={state.rolling}
-            onClick={() => void state.requestRollback(state.selected)}
-          />
-        )}
+        {canRollback &&
+          state.selected !== currentVersion &&
+          state.selectedLoaded && (
+            <RollbackBar
+              rolling={state.rolling}
+              onClick={() => void state.requestRollback(state.selected)}
+            />
+          )}
       </div>
       {state.confirmDialog}
     </div>
   );
 }
 
-/** 右栏的差异：两个版本都到了画面板；取数中转圈；上一版不在列表里就只有「这一版」 */
-function DiffArea({ state }: { state: VersionsTabState }): JSX.Element | null {
+/** 右栏的差异，四态照 RunsTabBody 的次序：取数中转圈 → 取数失败出说明与重试 →
+ *  这一版已不在出说明 → 才画面板。两个 `?? null` 只是为了喂 useMemo（取数中是
+ *  undefined），不拿它做提前返回——先判 isPending / isError 才不会把「取数中 / 失败」
+ *  与「已不在」归成同一个 null（评审修复轮 1） */
+function DiffArea({ state }: { state: VersionsTabState }): JSX.Element {
   const { t } = useTranslation(["uitest"]);
-  // 取数中是 undefined：一并归成 null（只判 null 会让 undefined 漏进 diffCaseVersions）
   const current = state.thisVersion.data ?? null;
   const before = state.prevInList ? state.prevVersion.data : undefined;
   const prev = before ?? null;
@@ -266,23 +277,32 @@ function DiffArea({ state }: { state: VersionsTabState }): JSX.Element | null {
         : diffCaseVersions(prev, current),
     [prev, current],
   );
-  // 这一版不在了（被裁剪）：选中随后会回到当前版本，这里先什么都不画
-  if (current === null) return null;
+  const failed = failedDetails(state);
   if (
     state.thisVersion.isPending ||
     (state.prevInList && state.prevVersion.isPending)
   ) {
     return (
-      <div
-        data-testid="versions-diff-loading"
-        className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground"
+      <VersionsLoading testId="versions-diff-loading" className="h-full" />
+    );
+  }
+  if (failed.length > 0) {
+    return (
+      <VersionsLoadError
+        area="diff"
+        error={failed[0]!.error}
+        onRetry={() => void Promise.all(failed.map((query) => query.refetch()))}
+      />
+    );
+  }
+  if (current === null) {
+    return (
+      <p
+        data-testid="versions-notice"
+        className="text-sm text-muted-foreground"
       >
-        <Loader2
-          className="h-4 w-4 animate-spin text-primary"
-          aria-hidden="true"
-        />
-        {t(`${KEYS}.loading`)}
-      </div>
+        {t(`${KEYS}.versionGone`)}
+      </p>
     );
   }
   return (
@@ -294,6 +314,14 @@ function DiffArea({ state }: { state: VersionsTabState }): JSX.Element | null {
       next={current}
     />
   );
+}
+
+/** 取数失败的那几个详情查询（这一版，或列表里有的上一版）；重试重拉它们 */
+function failedDetails(state: VersionsTabState): DetailResult[] {
+  const queries = state.prevInList
+    ? [state.thisVersion, state.prevVersion]
+    : [state.thisVersion];
+  return queries.filter((query) => query.isError);
 }
 
 function VersionList({
@@ -471,14 +499,25 @@ function RollbackBar({
   );
 }
 
-// —— 三个非就绪态 ——
+// —— 三个非就绪态（列表与右栏差异共用：testid 按 area 区分）——
 
-function VersionsLoading(): JSX.Element {
+/** 读取中：列表整体（versions-loading）或右栏差异（versions-diff-loading） */
+function VersionsLoading({
+  testId,
+  className,
+}: {
+  testId: string;
+  /** 占位方式由调用方给：列表里 flex-1、右栏滚动区里 h-full */
+  className: string;
+}): JSX.Element {
   const { t } = useTranslation(["uitest"]);
   return (
     <div
-      data-testid="versions-loading"
-      className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground"
+      data-testid={testId}
+      className={cn(
+        "flex items-center justify-center gap-2 text-sm text-muted-foreground",
+        className,
+      )}
     >
       <Loader2
         className="h-4 w-4 animate-spin text-primary"
@@ -489,17 +528,22 @@ function VersionsLoading(): JSX.Element {
   );
 }
 
+/** 读取失败 + 重试：列表（versions-error / versions-retry）或右栏差异
+ *  （versions-diff-error / versions-diff-retry） */
 function VersionsLoadError({
   error,
   onRetry,
+  area,
 }: {
   error: Error | null;
   onRetry: () => void;
+  area: "list" | "diff";
 }): JSX.Element {
   const { t } = useTranslation(["uitest", "common"]);
+  const prefix = area === "list" ? "versions" : "versions-diff";
   return (
     <div
-      data-testid="versions-error"
+      data-testid={`${prefix}-error`}
       className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center"
     >
       <CircleAlert
@@ -511,7 +555,7 @@ function VersionsLoadError({
         <p className="text-xs text-muted-foreground">{mapIpcError(error)}</p>
       )}
       <Button
-        data-testid="versions-retry"
+        data-testid={`${prefix}-retry`}
         variant="outline"
         className={HOVER_CLASS}
         onClick={onRetry}

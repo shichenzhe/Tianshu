@@ -137,6 +137,7 @@
       "first": "This is the first version",
       "prevPruned": "Earlier versions were cleaned up, so there is nothing to compare",
       "stepsUnparsable": "The steps of one version cannot be parsed, so they cannot be compared step by step",
+      "versionGone": "This version was cleaned up and cannot be shown",
       "prevHeading": "Previous (version {{version}})",
       "thisHeading": "This version (version {{version}})",
       "metaTitle": "Info changes",

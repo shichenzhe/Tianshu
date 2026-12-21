@@ -13,6 +13,10 @@
  * - 没有可对照的上一版：第 1 版「这是第一个版本」；上一版已被裁剪「更早的版本
  *   已清理，无法对照」（不去取不在列表里的那一版，仍可回滚）；有一版步骤解析不了
  *   → 说明，「信息变化」照常显示。
+ * - 右栏四态（评审修复轮 1）：详情取数中 versions-diff-loading（不是空白）/ 取数失败
+ *   versions-diff-error + versions-diff-retry（这一版或上一版失败都说「读取失败」，不
+ *   说成「已清理」）/ 这一版已不在（通道回 null）出说明 / 差异。「回滚到这一版」只在
+ *   选中那一版的内容已在手时出——看不见内容不能发起回滚。
  * - 回滚：先确认（标题带版本号、正文写明替换范围与清基线）；取消不调通道；确认
  *   → caseRollback(caseId, version, expectedUpdatedAt)，成功 toast、失效版本列表与
  *   用例、onRolledBack 收到返回的行；冲突（CaseStaleConflictError）toast 冲突提示、
@@ -57,7 +61,11 @@ import type {
   UitestCaseVersionRow,
 } from "../../src-react/domains/ai/uitest/api/uitest.api";
 import { VersionsTab } from "../../src-react/domains/ai/uitest/components/case-detail/versions-tab";
-import { installRadixStubs, removeRadixStubs } from "./case-table-test-utils";
+import {
+  deferred,
+  installRadixStubs,
+  removeRadixStubs,
+} from "./case-table-test-utils";
 import "../../src-react/i18n";
 
 vi.mock("../../src-react/domains/ai/uitest/api/uitest.api", () => {
@@ -643,10 +651,13 @@ describe("VersionsTab 默认选中当前版本（B3-20）与差异面板（DR47�
 // —— 回滚 ——
 
 describe("VersionsTab 回滚（DR47、B3-11）", () => {
+  /** 另选第 2 版，等「回滚到这一版」出来（按钮只在选中那一版的内容已在手时才出） */
   async function selectSecond() {
     await screen.findByTestId("version-row-3");
     fireEvent.click(screen.getByTestId("version-row-2"));
-    return rollbackButton();
+    return (await screen.findByTestId(
+      "versions-rollback",
+    )) as HTMLButtonElement;
   }
 
   it("点「回滚到这一版」→ 确认框标题「回滚到第 2 版？」、正文写明替换范围与清基线；「取消」不调通道，焦点回到按钮", async () => {
@@ -963,5 +974,109 @@ describe("VersionsTab 回滚（DR47、B3-11）", () => {
       (await screen.findByTestId("versions-this-heading")).textContent,
     ).toBe("这一版（第 2 版）");
     expect(screen.queryByTestId("versions-rollback")).toBeNull();
+  });
+});
+
+// —— 右栏差异区的四态（评审修复轮 1）——
+
+describe("VersionsTab 右栏差异区的四态：取数中 / 取数失败 / 这一版已不在 / 差异", () => {
+  it("两个版本的详情取数中：列表到手后右栏是 versions-diff-loading（转圈），不是空白；两个都到了才换差异", async () => {
+    const third = deferred<UitestCaseVersionDetail | null>();
+    const second = deferred<UitestCaseVersionDetail | null>();
+    vi.mocked(UitestApi.caseVersionGet).mockImplementation(
+      async (_caseId, version) =>
+        version === 3 ? third.promise : second.promise,
+    );
+    mount();
+    await screen.findByTestId("version-row-3");
+    expect(screen.getByTestId("versions-diff-loading").textContent).toContain(
+      "正在读取版本历史…",
+    );
+    expect(screen.queryByTestId("versions-diff")).toBeNull();
+    // 这一版先到、上一版还挂着：仍是读取态
+    await act(async () => {
+      third.resolve(V3);
+    });
+    expect(screen.getByTestId("versions-diff-loading")).toBeTruthy();
+    expect(screen.queryByTestId("versions-diff")).toBeNull();
+    await act(async () => {
+      second.resolve(V2);
+    });
+    expect(await screen.findByTestId("versions-diff")).toBeTruthy();
+    expect(screen.queryByTestId("versions-diff-loading")).toBeNull();
+  });
+
+  it("这一版的详情读取失败：右栏出错文案 + 重试；另选旧版本后也不出「回滚到这一版」（看不见内容不能发起回滚）；重试成功后恢复并出回滚", async () => {
+    vi.mocked(UitestApi.caseVersionGet).mockRejectedValue(
+      new Error("数据库已关闭"),
+    );
+    mount();
+    const error = await screen.findByTestId("versions-diff-error");
+    expect(error.textContent).toContain("版本历史读取失败");
+    expect(error.textContent).toContain("数据库已关闭");
+    expect(screen.queryByTestId("versions-diff")).toBeNull();
+    expect(screen.queryByTestId("versions-notice")).toBeNull();
+    expect(screen.getByTestId("versions-diff-retry").textContent).toBe("重试");
+    expect(UitestApi.caseVersionGet).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByTestId("version-row-2"));
+    // 另选的第 2 版先取数中（转圈）、随后被拒：两段里都不出「回滚到这一版」
+    expect(screen.queryByTestId("versions-rollback")).toBeNull();
+    expect(await screen.findByTestId("versions-diff-error")).toBeTruthy();
+    expect(screen.queryByTestId("versions-rollback")).toBeNull();
+    // 重试：失败的那两个查询（这一版第 2 版、它的上一版第 1 版）重拉，到手后差异出来、回滚按钮跟着出
+    vi.mocked(UitestApi.caseVersionGet).mockImplementation(
+      async (_caseId, version) => DETAILS[version] ?? null,
+    );
+    const callsBefore = vi.mocked(UitestApi.caseVersionGet).mock.calls.length;
+    fireEvent.click(screen.getByTestId("versions-diff-retry"));
+    expect(
+      (await screen.findByTestId("versions-this-heading")).textContent,
+    ).toBe("这一版（第 2 版）");
+    expect(screen.getByTestId("versions-rollback")).toBeTruthy();
+    expect(screen.queryByTestId("versions-diff-error")).toBeNull();
+    expect(
+      vi.mocked(UitestApi.caseVersionGet).mock.calls.length - callsBefore,
+    ).toBe(2);
+  });
+
+  it("上一版的详情读取失败：说「读取失败」并给重试，不说成「更早的版本已清理」；重试成功后正常对照", async () => {
+    vi.mocked(UitestApi.caseVersionGet).mockImplementation(
+      async (_caseId, version) => {
+        if (version === 2) throw new Error("数据库已关闭");
+        return DETAILS[version] ?? null;
+      },
+    );
+    mount();
+    const error = await screen.findByTestId("versions-diff-error");
+    expect(error.textContent).toContain("数据库已关闭");
+    expect(screen.queryByTestId("versions-notice")).toBeNull();
+    expect(screen.queryByTestId("versions-diff")).toBeNull();
+    vi.mocked(UitestApi.caseVersionGet).mockImplementation(
+      async (_caseId, version) => DETAILS[version] ?? null,
+    );
+    fireEvent.click(screen.getByTestId("versions-diff-retry"));
+    expect(
+      (await screen.findByTestId("versions-prev-heading")).textContent,
+    ).toBe("上一版（第 2 版）");
+    expect(screen.queryByTestId("versions-diff-error")).toBeNull();
+  });
+
+  it("这一版已不在（caseVersionGet 回 null 而列表行还在）：右栏说明「这一版已被清理，无法显示」；没有回滚按钮", async () => {
+    vi.mocked(UitestApi.caseVersionGet).mockImplementation(
+      async (_caseId, version) =>
+        version === 2 ? null : (DETAILS[version] ?? null),
+    );
+    mount();
+    // 默认选中的第 3 版：上一版（第 2 版）取不到 → 说的是上一版已清理
+    expect((await screen.findByTestId("versions-notice")).textContent).toBe(
+      "更早的版本已清理，无法对照",
+    );
+    fireEvent.click(screen.getByTestId("version-row-2"));
+    expect((await screen.findByTestId("versions-notice")).textContent).toBe(
+      "这一版已被清理，无法显示",
+    );
+    expect(screen.queryByTestId("versions-diff-error")).toBeNull();
+    expect(screen.queryByTestId("versions-rollback")).toBeNull();
+    expect(UitestApi.caseRollback).not.toHaveBeenCalled();
   });
 });

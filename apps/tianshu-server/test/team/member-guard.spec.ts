@@ -136,7 +136,7 @@ describe('MemberGuard（一线团队鉴权 spec 2026-11-28）', () => {
     expect(asApiBody(res).success).toBe(false);
     // I1 起审计 fire-and-forget（fail-open）——按库态轮询等行落库
     const log = await latestAuditLog(before, 'authFail');
-    expect(log!.memberId).toBe('');
+    expect(log.memberId).toBe('');
   });
 
   it('AK 无效 → 401 + authFail（detail 仅 sha256 前缀，无明文）', async () => {
@@ -149,9 +149,9 @@ describe('MemberGuard（一线团队鉴权 spec 2026-11-28）', () => {
     expect(asApiBody(res).success).toBe(false);
     // I1 起审计 fire-and-forget（fail-open）——按库态轮询等行落库
     const log = await latestAuditLog(before, 'authFail');
-    expect(log!.memberId).toBe('');
-    expect(log!.detail).toContain(sha256Hex(badAk).slice(0, 16));
-    expect(log!.detail).not.toContain(badAk);
+    expect(log.memberId).toBe('');
+    expect(log.detail).toContain(sha256Hex(badAk).slice(0, 16));
+    expect(log.detail).not.toContain(badAk);
   });
 
   it('团队面有效 AK → 200 + memberContext 契约三字段（R57）', async () => {
@@ -235,9 +235,9 @@ describe('MemberGuard（一线团队鉴权 spec 2026-11-28）', () => {
     expect(body.code).toBe('4030');
     // I1 起审计 fire-and-forget（fail-open）——按库态轮询等行落库
     const log = await latestAuditLog(before, 'forbidden');
-    expect(log!.memberId).toBe(issued.memberId);
-    expect(log!.detail).toContain('required=owner');
-    expect(log!.detail).toContain('role=member');
+    expect(log.memberId).toBe(issued.memberId);
+    expect(log.detail).toContain('required=owner');
+    expect(log.detail).toContain('role=member');
   });
 
   // —— R49 来源标记（评审 Important 修复，TDD 先红）：审计 detail 的来源
@@ -249,8 +249,8 @@ describe('MemberGuard（一线团队鉴权 spec 2026-11-28）', () => {
     const before = await db.prisma.memberActionLog.count();
     await request(server).get('/probe/team').expect(401);
     const log = await latestAuditLog(before, 'authFail');
-    expect(log!.detail).toContain('ip=');
-    expect(log!.detail).not.toContain('via=relay');
+    expect(log.detail).toContain('ip=');
+    expect(log.detail).not.toContain('via=relay');
   });
 
   it('relay 腿（x-tianshu-via: relay）authFail 记 via=relay 不记 ip=（R49 relay 半边）', async () => {
@@ -261,8 +261,8 @@ describe('MemberGuard（一线团队鉴权 spec 2026-11-28）', () => {
       .expect(401);
     expect(asApiBody(res).success).toBe(false);
     const log = await latestAuditLog(before, 'authFail');
-    expect(log!.detail).toContain('via=relay');
-    expect(log!.detail).not.toContain('ip=');
+    expect(log.detail).toContain('via=relay');
+    expect(log.detail).not.toContain('ip=');
   });
 
   it('via 头白名单外值视同直连 → 记 ip=（伪造降级直连口径）', async () => {
@@ -272,8 +272,8 @@ describe('MemberGuard（一线团队鉴权 spec 2026-11-28）', () => {
       .set('X-Tianshu-Via', 'relay-evil')
       .expect(401);
     const log = await latestAuditLog(before, 'authFail');
-    expect(log!.detail).toContain('ip=');
-    expect(log!.detail).not.toContain('via=relay');
+    expect(log.detail).toContain('ip=');
+    expect(log.detail).not.toContain('via=relay');
   });
 
   it('forbidden 直连腿记 ip=（R49 直连半边——越权审计同来源标记语义）', async () => {
@@ -285,8 +285,8 @@ describe('MemberGuard（一线团队鉴权 spec 2026-11-28）', () => {
       .expect(403);
     expect(asApiBody(res).code).toBe('4030');
     const log = await latestAuditLog(before, 'forbidden');
-    expect(log!.detail).toContain('ip=');
-    expect(log!.detail).not.toContain('via=relay');
+    expect(log.detail).toContain('ip=');
+    expect(log.detail).not.toContain('via=relay');
   });
 
   it('forbidden relay 腿记 via=relay 不记 ip=（R49 relay 半边）', async () => {
@@ -299,8 +299,8 @@ describe('MemberGuard（一线团队鉴权 spec 2026-11-28）', () => {
       .expect(403);
     expect(asApiBody(res).code).toBe('4030');
     const log = await latestAuditLog(before, 'forbidden');
-    expect(log!.detail).toContain('via=relay');
-    expect(log!.detail).not.toContain('ip=');
+    expect(log.detail).toContain('via=relay');
+    expect(log.detail).not.toContain('ip=');
   });
 
   it('owner 角色打 owner 路由 → 200（memberContext role=owner）', async () => {

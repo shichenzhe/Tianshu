@@ -61,7 +61,7 @@
 | R75-R84 | 11-29-uitest-team-credential-vault(-design)（四期四线：团队凭据 vault） |
 | R85-R100 | 11-29-uitest-server-execution(-design)（部分见 11-30-uitest-team-notification） |
 | R101-R110 | 11-30-uitest-team-notification(-design)（四期五线：通知关注） |
-| R1-R215 | 12-19-session-transcript-hooks(-design)（HK 战线**自成编号**，不与 uitest 连续：批 2 R1–R72 = §5.12，批 3 R73–R122、挂账清偿批 R123–R135、挂账清偿批 2 R136–R162、挂账清偿批 3 R163–R178 与挂账清偿批 4 R179–R215 = §5.13 的「执行期裁定」表——与上面 uitest 的 R24–R110 段撞号，见下「已知二义性警示」） |
+| R1-R242 | 12-19-session-transcript-hooks(-design)（HK 战线**自成编号**，不与 uitest 连续：批 2 R1–R72 = §5.12，批 3 R73–R122、挂账清偿批 R123–R135、挂账清偿批 2 R136–R162、挂账清偿批 3 R163–R178、挂账清偿批 4 R179–R215 与挂账清偿批 5 R216–R242 = §5.13 的「执行期裁定」表——与上面 uitest 的 R24–R110 段撞号，见下「已知二义性警示」） |
 
 ## 已知二义性警示
 
@@ -69,7 +69,7 @@
 - **P0/P1**：至少四个来源——ai-module 阶段（09-03/09-04）、wechat-ui-p0 的任务号（P0-T1..T12）、host-datasource 的任务号（P1-T1..T5）、design-docs-improvements（P0-1/P1-3）。必须靠注释上下文主题判断。
 - **T 编号**：每份 spec 自己的 Task 1..N；"T15" 在不同 spec 中指不同任务，**永远不要脱离 spec 单独检索 T 号**。
 - **早期 R 号重叠**：R11-R23 段 changes-tab / browser-use / scheduled-regression 三家撞号。
-- **R 号（Hook 战线）**：`12-19-session-transcript-hooks(-design)` 自成 R1–R215，与 uitest 系列的 R24–R110 段大面积撞号。hook / 会话记录相关代码注释里的 R 号以该 spec 为准（批 2 R1–R72 查 §5.12，批 3 R73–R122、挂账清偿批 R123–R135、挂账清偿批 2 R136–R162、挂账清偿批 3 R163–R178 与挂账清偿批 4 R179–R215 查 §5.13 的「执行期裁定」表）；注释首次引入时带主题词（如「R115（统一收口兜底时限）」）便于反查。
+- **R 号（Hook 战线）**：`12-19-session-transcript-hooks(-design)` 自成 R1–R242，与 uitest 系列的 R24–R110 段大面积撞号。hook / 会话记录相关代码注释里的 R 号以该 spec 为准（批 2 R1–R72 查 §5.12，批 3 R73–R122、挂账清偿批 R123–R135、挂账清偿批 2 R136–R162、挂账清偿批 3 R163–R178、挂账清偿批 4 R179–R215 与挂账清偿批 5 R216–R242 查 §5.13 的「执行期裁定」表）；注释首次引入时带主题词（如「R115（统一收口兜底时限）」）便于反查。
 
 ## 维护约定
 

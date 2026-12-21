@@ -32,12 +32,12 @@ npm run lint
 npm run typecheck
 
 # E2E（server / graph / bridge 通道冒烟、UI、relay 四链路抓帧、uitest 真浏览器）
-npm run test:e2e:server
+npm run test:e2e:server   # 无头端 E2E 冒烟（需先 build；环境前提见脚本头注释——桩模型 `E2E_MODEL_*` 与已缓存的浏览器 `UITEST_BROWSER_PATH` 仍须显式给；2026-12-22 挂账清偿批 5 起测试浏览器直连由仓内垫片 `tests/lib/browser-direct-proxy.mjs` 预载，系统 PAC 不可达时不再需要 `NODE_OPTIONS` 仓外垫片）
 npm run test:e2e:graph
 npm run test:e2e:bridge
 npm run test:e2e:ui
 npm run test:e2e:relayE2E
-npm run test:e2e:uitest   # uitest 域真浏览器冒烟（路径 A–S 十九条：全绿重放/失败取证/工具直调/定时回归批/视觉基线/凭据 vault/录制回路七条，加工程版各批追加的 H–N，与 PA 批 2 的 frame 执行面 O、PA 批 4a 的动作面、PA 批 4b 的上传面 P、PA 批 5 的录制器对齐 Q、R 与 PA 批 5 补充修复的录表单回放 S；自 2026-12-21 挂账清偿批 3 起 Node 26 可跑——运行时闭包内禁不可擦除语法（构造参数属性 / enum），`tests/ai/uitest/e2e-uitest-graph.test.ts` 守卫）
+npm run test:e2e:uitest   # uitest 域真浏览器冒烟（路径 A–S 十九条：全绿重放/失败取证/工具直调/定时回归批/视觉基线/凭据 vault/录制回路七条，加工程版各批追加的 H–N，与 PA 批 2 的 frame 执行面 O、PA 批 4a 的动作面、PA 批 4b 的上传面 P、PA 批 5 的录制器对齐 Q、R 与 PA 批 5 补充修复的录表单回放 S；自 2026-12-21 挂账清偿批 3 起 Node 26 可跑——运行时闭包内禁不可擦除语法（构造参数属性 / enum），`tests/ai/uitest/e2e-uitest-graph.test.ts` 守卫；2026-12-22 挂账清偿批 5 起冒烟进程入口预载仓内垫片 `tests/lib/browser-direct-proxy.mjs`——测试浏览器直连、不随系统代理解析）
 
 # 双份文件漂移巡检（apps/tianshu-desktop ↔ apps/tianshu-server 仍双份文件基线守护）
 npm run check:drift

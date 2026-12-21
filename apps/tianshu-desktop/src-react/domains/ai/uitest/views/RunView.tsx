@@ -37,11 +37,13 @@
  * - 截图标签的空态（DR31 / DR73；DR 批3 Task 14）：用例是否打开了「每步截图」
  *   从用例查询算（stepScreenshotsEnabled(caseRow.configJson)）传给查看器——
  *   三态：用例查询手里有行（落定，或重取失败但缓存里有行——终审修复波 V-08）、
- *   用例在、且是私有行才是 true / false；没取到行（读取中、首次读取失败）、
- *   用例已不存在（同 RunHeader 的 caseMissing 判据）或团队只读行（已发布 /
- *   已拉取——改不了配置，劝开与「打开配置」都没有意义，V-08）传 undefined
- *   （不知道）——号召性的「劝开」不先出再撤。用例已不存在另经 caseMissing 传给
- *   查看器：截图空态里不出「打开用例」（死链，V-07）。
+ *   用例在才是 true / false（配置里开了就是开着——团队只读行的 configJson 随用例
+ *   同步、可以带着 stepScreenshots: true，运行中要说对「结束后可看」；复审补修
+ *   S-3）；没取到行（读取中、首次读取失败）或用例已不存在（同 RunHeader 的
+ *   caseMissing 判据）传 undefined（不知道）——号召性的「劝开」不先出再撤。
+ *   劝开另有一道闸 canSuggestConfig（V-08 / S-3）：团队只读行（已发布 / 已拉取）
+ *   改不了配置，劝开与「打开配置」都没有意义——只收这一句，开关三态不动。用例
+ *   已不存在另经 caseMissing 传给查看器：截图空态里不出「打开用例」（死链，V-07）。
  * - 「重新运行」（DR23、R-19）：runCase 不等结果——invoke 挂到整次运行结束
  *   才返回，开跑后 runStarted 已把页面切到新运行；发起失败 toast、不切页；
  *   「正在发起」在 finally 里组件仍挂载才清。
@@ -437,6 +439,7 @@ function RunDetailPane({
   caseId,
   stepScreenshotsOn,
   caseMissing,
+  canSuggestConfig,
   onHeal,
 }: {
   run: UitestRunRow;
@@ -448,10 +451,12 @@ function RunDetailPane({
   traceState: TraceLoadState;
   caseId: number | null;
   /** 用例是否打开了「每步截图」（DR73）——三态：true 开 / false 知道没开 /
-   *  undefined 不知道（用例没取到 / 团队只读行）。截图标签空态只有 false 才劝开 */
+   *  undefined 不知道（用例没取到）。截图标签空态只有 false 才劝开 */
   stepScreenshotsOn: boolean | undefined;
   /** 用例已不存在（标题行同一判据）：截图空态里不出链接（终审修复波 V-07） */
   caseMissing: boolean;
+  /** 劝不劝开（私有行才劝；团队只读行改不了配置——V-08 / 复审补修 S-3） */
+  canSuggestConfig: boolean;
   onHeal: () => void;
 }): JSX.Element {
   return (
@@ -476,6 +481,7 @@ function RunDetailPane({
             traceState={traceState}
             stepScreenshotsOn={stepScreenshotsOn}
             caseMissing={caseMissing}
+            canSuggestConfig={canSuggestConfig}
           />
         </div>
       )}
@@ -511,20 +517,19 @@ function RunPage({
   // 用例查到 null = 已删除（标题行与下面的开关三态共用这一条判据）
   const caseMissing = caseQuery.isSuccess && caseQuery.data === null;
   // 「每步截图」开着没（DR73）——三态：手里有用例行（落定，或重取失败但缓存里
-  // 还有——不先劝再撤，终审修复波 V-08）、用例在、且是私有行（团队只读行改不了
-  // 配置，劝开没有意义，V-08）才算 true / false；其余 → undefined（不知道——截图
-  // 空态不劝开，号召性的提示不先出再撤）。本页每来一帧都重渲染（frame 透传）——
-  // 配置只在变了时解析一次
+  // 还有——不先劝再撤，终审修复波 V-08）、用例在才算 true / false；其余 →
+  // undefined（不知道——截图空态不劝开，号召性的提示不先出再撤）。团队只读行
+  // 的配置里可以带着开着（随用例同步来的），照配置算（复审补修 S-3）。本页每来
+  // 一帧都重渲染（frame 透传）——配置只在变了时解析一次
   const stepScreenshotsOn = useMemo(
     () =>
-      caseQuery.data !== undefined &&
-      !caseMissing &&
-      caseRow !== null &&
-      !isPublished(caseRow)
+      caseQuery.data !== undefined && !caseMissing && caseRow !== null
         ? stepScreenshotsEnabled(caseRow.configJson)
         : undefined,
     [caseQuery.data, caseMissing, caseRow],
   );
+  // 劝开只对私有行（团队只读行改不了配置，V-08）
+  const canSuggestConfig = caseRow !== null && !isPublished(caseRow);
   const heal = useHeal(run, steps, caseRow);
   const back = useBack();
   return (
@@ -552,6 +557,7 @@ function RunPage({
           caseId={caseRow?.id ?? null}
           stepScreenshotsOn={stepScreenshotsOn}
           caseMissing={caseMissing}
+          canSuggestConfig={canSuggestConfig}
           onHeal={heal}
         />
       </div>

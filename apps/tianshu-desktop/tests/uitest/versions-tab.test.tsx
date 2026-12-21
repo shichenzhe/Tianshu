@@ -681,6 +681,49 @@ describe("VersionsTab 默认选中当前版本（B3-20）与差异面板（DR47�
     expect(screen.queryByTestId("version-step-json")).toBeNull();
   });
 
+  it("复合 key 相同的两版（都是 changed:1:1）切过去也不带展开态（复审补修 S-4）：差异面板按选中的版本号重挂", async () => {
+    // 三版的中间那一步各不同：1 → 2、2 → 3 的对照都是 same / changed:1:1 / same
+    const middle: Record<number, UitestStep> = {
+      1: goto("/x"),
+      2: goto("/y"),
+      3: goto("/z"),
+    };
+    vi.mocked(UitestApi.caseVersionGet).mockImplementation(
+      async (_c, version) =>
+        versionDetail({
+          version,
+          stepsJson: stepsJson([goto("/a"), middle[version]!, goto("/k")]),
+        }),
+    );
+    mount();
+    const headingIs = (text: string) =>
+      waitFor(() =>
+        expect(screen.getByTestId("versions-this-heading").textContent).toBe(
+          text,
+        ),
+      );
+    await screen.findByTestId("versions-diff");
+    // 来回一趟把三版都取进缓存（之后切换不经过取数中、面板不卸载）
+    fireEvent.click(screen.getByTestId("version-row-2"));
+    await headingIs("这一版（第 2 版）");
+    await screen.findByTestId("versions-prev-heading");
+    fireEvent.click(screen.getByTestId("version-row-3"));
+    await headingIs("这一版（第 3 版）");
+    const entries = () => screen.getAllByTestId("version-step-entry");
+    expect(entries()[1]!.getAttribute("data-op")).toBe("changed");
+    const cells = within(entries()[1]!).getAllByTestId("version-step-cell");
+    fireEvent.click(
+      within(cells[1]!).getByRole("button", { name: "查看 JSON" }),
+    );
+    expect(screen.getByTestId("version-step-json").textContent).toContain("/z");
+    // 切到第 2 版：第 1 → 2 版同位也是 changed:1:1（/x → /y）——另一版，不带展开态
+    fireEvent.click(screen.getByTestId("version-row-2"));
+    await headingIs("这一版（第 2 版）");
+    expect(screen.queryByTestId("versions-diff-loading")).toBeNull();
+    expect(entries()[1]!.getAttribute("data-op")).toBe("changed");
+    expect(screen.queryByTestId("version-step-json")).toBeNull();
+  });
+
   it("标签与配置变了：标签按数组比、显示成逗号分隔；配置键一行显示两边的 JSON 值；描述从无到有显示「— → …」", async () => {
     const sameSteps = stepsJson([goto("/a"), click("B")]);
     vi.mocked(UitestApi.caseVersionGet).mockImplementation(

@@ -9,7 +9,9 @@
  * - 没有截图的步（DR31；DR 批3 Task 14 / DR73）按三种出：运行中——「运行结束后
  *   可以查看这一步的截图」（不说成结论：内存行没有图，跑完落库才有；终审修复波
  *   V-05：只对跑完会有图的步说——开了「每步截图」、失败的步落整页图、视觉步恒有
- *   实际图；缺省开关关着的通过步不说这句空话，直接出跑完的那种空态）；跑完、
+ *   实际图；缺省开关关着的通过步不说这句空话，直接出跑完的那种空态；复审补修
+ *   S-1 / S-2：截图步自己落图也算会有图、被跳过的步永远不会有图——不许诺也
+ *   不劝开）；跑完、
  *   知道用例没开「每步截图」（stepScreenshotsOn 为 false）——「这一步没有截图」
  *   + 劝开的那一句 +「打开配置」（落在用例详情页的配置标签页）；跑完、开了或
  *   不知道开关（true / 不给——号召性的提示不先出再撤）——只有「这一步没有
@@ -486,6 +488,63 @@ describe("ScreenshotTab 单图 / 并排与空态（R-20、R-27）", () => {
     expect(empty.textContent).toContain("运行结束后可以查看这一步的截图");
     expect(empty.textContent).not.toContain("这一步没有截图");
     expect(within(empty).queryByRole("link", { name: "打开配置" })).toBeNull();
+  });
+
+  it("截图步（kind: screenshot）自己落图、不看开关：运行中开关关着也照说「结束后可看」、不劝开（复审补修 S-1）", () => {
+    const group = groupRunSteps(
+      [row(0, { stepKind: "screenshot" })],
+      [{ kind: "screenshot" }],
+    )[0]!;
+    renderTab(group, "running", { stepScreenshotsOn: false });
+    const empty = screen.getByTestId("run-view-no-screenshot");
+    expect(empty.textContent).toContain("运行结束后可以查看这一步的截图");
+    expect(empty.textContent).not.toContain("这一步没有截图");
+    expect(empty.textContent).not.toContain("每步截图");
+    expect(within(empty).queryByRole("link", { name: "打开配置" })).toBeNull();
+  });
+
+  it("被跳过的步永远不会有图（DR74）：运行中不许诺「结束后可看」、也不劝开（开了也不会有图）；跑完的空态同样不劝开、不出「打开配置」（复审补修 S-2）", () => {
+    const group = groupRunSteps(
+      [row(0, { stepKind: "goto", status: "skipped", durationMs: 0 })],
+      STEPS,
+    )[0]!;
+    // 开关开着：跳过的步也不补图
+    renderTab(group, "running", { stepScreenshotsOn: true });
+    const empty = screen.getByTestId("run-view-no-screenshot");
+    expect(empty.textContent).not.toContain("运行结束后可以查看这一步的截图");
+    expect(empty.textContent).toContain("这一步没有截图");
+    expect(empty.textContent).not.toContain("每步截图");
+    cleanup();
+    // 跑完、开关关着：平时会劝开——跳过的步不劝（开了也不会有图），去处仍是「打开用例」
+    renderTab(group, "failed", { stepScreenshotsOn: false });
+    const finished = screen.getByTestId("run-view-no-screenshot");
+    expect(finished.textContent).toContain("这一步没有截图");
+    expect(finished.textContent).not.toContain("每步截图");
+    expect(
+      within(finished).queryByRole("link", { name: "打开配置" }),
+    ).toBeNull();
+    expect(
+      within(finished).getByRole("link", { name: "打开用例" }),
+    ).toBeTruthy();
+    cleanup();
+    // 视觉步被跳过同理（isVisualStepRow 命中也不算会有图）
+    const visualSkipped = groupRunSteps(
+      [
+        row(0, { runId: 3, stepKind: "goto" }),
+        row(1, {
+          runId: 3,
+          stepKind: "expect",
+          status: "skipped",
+          durationMs: 0,
+        }),
+      ],
+      VISUAL_STEPS,
+    )[1]!;
+    expect(visualSkipped.rows[0]!.status).toBe("skipped");
+    renderTab(visualSkipped, "running", { stepScreenshotsOn: true });
+    expect(
+      screen.getByTestId("run-view-no-screenshot").textContent,
+    ).not.toContain("运行结束后可以查看这一步的截图");
   });
 
   it("没有截图的步（跑完、用例已删除 caseMissing）：两个去处都是死链——不出链接（终审修复波 V-07）", () => {

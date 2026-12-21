@@ -926,6 +926,34 @@ describe("CaseDetailView 标签页、计数与步骤叠加（DR39 / DR42 / B3-14
       expect(screen.queryByTestId("overlay-hint")).toBeNull();
     });
 
+    it("复审补修 S-5：有缓存数据时后台重取失败 → 叠加仍在、不出 overlayUnavailable（只有手里没数据才算没读到）", async () => {
+      withLastRun(THREE_STEPS_JSON);
+      renderCaseView();
+      await screen.findByText("登录冒烟");
+      await waitFor(() =>
+        expect(
+          screen.getAllByTestId("step-row")[1].getAttribute("data-status"),
+        ).toBe("failed"),
+      );
+      // 切走再回来 / 过了 staleTime：runGet 重取连着被拒
+      vi.mocked(UitestApi.runGet).mockRejectedValue(new Error("数据库忙"));
+      await act(async () => {
+        await queryClient.invalidateQueries({ queryKey: ["uitest", "run", 9] });
+      });
+      // React Query 的订阅通知经 setTimeout(0) 派发：等一个宏任务让组件跟上
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(queryClient.getQueryState(["uitest", "run", 9])?.status).toBe(
+        "error",
+      );
+      expect(
+        screen.getAllByTestId("step-row")[1].getAttribute("data-status"),
+      ).toBe("failed");
+      expect(screen.queryByTestId("overlay-hint")).toBeNull();
+      expect(toggleSwitch().getAttribute("aria-checked")).toBe("true");
+    });
+
     it("runGet 回 null（那次运行已被清理）→ 出 overlayUnavailable；取数在途时不出提示", async () => {
       vi.mocked(UitestApi.caseGet).mockResolvedValue(
         caseRow({ stepsJson: THREE_STEPS_JSON, lastRunId: 9 }),

@@ -26,7 +26,8 @@
  * - 截图标签的空态劝不劝开「每步截图」看页面给的 stepScreenshotsOn（DR73；
  *   DR 批3 Task 14 透传，判定在 screenshot-tab 的 NoScreenshot）：三态——知道
  *   没开才劝，开了或不知道（用例没取到）都不劝。用例已删除（caseMissing，
- *   终审修复波 V-07）空态里不出链接。
+ *   终审修复波 V-07）空态里不出链接；团队只读行劝不开（canSuggestConfig，
+ *   复审补修 S-3——开关三态仍照配置算）。
  * 帧流订阅与实时画面不在这里（页面用 useRunFrames + LiveFrame）。
  */
 import { useState, type JSX } from "react";
@@ -189,6 +190,9 @@ export interface RunViewerProps {
   /** 用例已不存在（页面按标题行同一判据传；终审修复波 V-07）：截图空态里
    *  「打开用例」「打开配置」都是死链，不出 */
   caseMissing?: boolean;
+  /** 劝不劝开「每步截图」（复审补修 S-3）：团队只读行传 false——配置改不了；开关
+   *  三态仍照配置算（运行中开着就说结束后可看） */
+  canSuggestConfig?: boolean;
 }
 
 export function RunViewer({
@@ -201,6 +205,7 @@ export function RunViewer({
   traceState,
   stepScreenshotsOn,
   caseMissing,
+  canSuggestConfig,
 }: RunViewerProps): JSX.Element {
   const { t } = useTranslation(["uitest"]);
   const [picked, setPicked] = useState<ViewerTab>("screenshot");
@@ -241,6 +246,7 @@ export function RunViewer({
             runStatus={runStatus}
             stepScreenshotsOn={stepScreenshotsOn}
             caseMissing={caseMissing}
+            canSuggestConfig={canSuggestConfig}
             group={group}
             view={shotView}
             onViewChange={setShotView}

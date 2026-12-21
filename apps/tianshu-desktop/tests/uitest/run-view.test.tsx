@@ -1230,7 +1230,7 @@ describe("RunView 截图空态与「每步截图」开关（DR31 / DR73；DR 批
     expect(within(empty).queryByRole("link")).toBeNull();
   });
 
-  it("团队只读行（已发布 / 已拉取，centralId 非空）也收到「劝开」：开关按不知道算——不劝开、不给「打开配置」（终审修复波 V-08）；用例还在，「打开用例」照出", async () => {
+  it("团队只读行（已发布 / 已拉取，centralId 非空）也收到「劝开」：开关照配置算，但只读行改不了配置——不劝开、不给「打开配置」（终审修复波 V-08；复审补修 S-3）；用例还在，「打开用例」照出", async () => {
     vi.mocked(UitestApi.runGet).mockResolvedValue(passedDetail());
     vi.mocked(UitestApi.caseGet).mockResolvedValue({
       ...CASE_ROW,
@@ -1248,6 +1248,25 @@ describe("RunView 截图空态与「每步截图」开关（DR31 / DR73；DR 批
         .getByRole("link", { name: "打开用例" })
         .getAttribute("href"),
     ).toBe("/module/ai/uitest/case/12");
+  });
+
+  it("团队只读行 + 配置里 stepScreenshots: true（复审补修 S-3）：开关照配置算——运行中通过的非视觉步照说「结束后可看」，不说成「没有截图」", async () => {
+    vi.mocked(UitestApi.runGet).mockResolvedValue({
+      ...runningDetail(),
+      steps: [stepRow({ stepIndex: 0, status: "passed", stepKind: "goto" })],
+    });
+    vi.mocked(UitestApi.caseGet).mockResolvedValue({
+      ...CASE_ROW,
+      centralId: "c-1",
+      configJson: '{"stepScreenshots":true}',
+    });
+    renderRunView();
+    await caseLoaded();
+    await screen.findByTestId("run-view-no-screenshot");
+    const empty = screen.getByTestId("run-view-no-screenshot").textContent;
+    expect(empty).toContain("运行结束后可以查看这一步的截图");
+    expect(empty).not.toContain("这一步没有截图");
+    expect(empty).not.toContain("每步截图");
   });
 
   it("用例查询出错但缓存里有行（重取失败）：开关按手里的行算——没开就劝开（终审修复波 V-08 顺手）", async () => {

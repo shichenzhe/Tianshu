@@ -322,8 +322,11 @@ function DiffArea({
       </p>
     );
   }
+  // 按选中的版本号重挂（复审补修 S-4）：条目级只挡住「同位不同条」，两版的差异里
+  // 都有 changed:1:1 这种同 key 的条目时实例仍被复用、「查看 JSON」的展开态会串过去
   return (
     <VersionDiffPane
+      key={state.selected}
       diff={diff}
       prevVersion={prev?.version ?? null}
       thisVersion={current.version}

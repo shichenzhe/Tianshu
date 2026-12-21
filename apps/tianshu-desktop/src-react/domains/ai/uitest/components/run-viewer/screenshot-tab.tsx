@@ -106,15 +106,19 @@ function shotImages(
 }
 
 /** 这一步跑完会不会有图（运行中的结果行恒无图，只能预判）：开了「每步截图」、
- *  失败的步落整页图兜底、视觉步恒有实际图 */
+ *  失败的步落整页图兜底、视觉步恒有实际图、截图步自己落图（不看开关；复审补修
+ *  S-1）。被跳过的步永远不会有图（DR74：开关开着也不补、视觉步被跳过同样；
+ *  复审补修 S-2）——先判它 */
 function willHaveShot(
   group: StepGroup,
   stepScreenshotsOn: boolean | undefined,
 ): boolean {
   const focusRow = focusRowOf(group);
+  if (focusRow.status === "skipped") return false;
   return (
     stepScreenshotsOn === true ||
     focusRow.status === "failed" ||
+    group.step?.kind === "screenshot" ||
     isVisualStepRow(focusRow, group.step)
   );
 }
@@ -122,12 +126,15 @@ function willHaveShot(
 /** 没有截图的步：一行说明 + 一个去处（头注第一条）——运行中只对跑完会有图的
  *  步说结束后可看，否则直接出跑完的那种空态（V-05，不空许诺）；跑完且「知道
  *  没开」才劝开并链到配置标签页；开了、或不知道开关（用例没取到）只说没图；
- *  用例已删除时两个去处都是死链，不出链接（V-07） */
+ *  用例已删除时两个去处都是死链，不出链接（V-07）。劝开另看 canSuggestConfig
+ *  （团队只读行改不了配置，复审补修 S-3）与这一步会不会有图（跳过的步开了也
+ *  不会有图，不劝） */
 function NoScreenshot({
   caseId,
   running,
   stepScreenshotsOn,
   caseMissing,
+  canSuggestConfig = true,
   group,
 }: {
   caseId: number;
@@ -136,13 +143,21 @@ function NoScreenshot({
   stepScreenshotsOn: boolean | undefined;
   /** 用例已不存在（页面按标题行同一判据传）：去处都是死链，不出链接 */
   caseMissing?: boolean;
+  /** 劝不劝开（缺省劝）：团队只读行传 false——配置改不了，劝开与「打开配置」
+   *  都没有意义；开关三态照配置算，不受它影响 */
+  canSuggestConfig?: boolean;
   group: StepGroup;
 }): JSX.Element {
   const { t } = useTranslation(["uitest"]);
   const pending = running && willHaveShot(group, stepScreenshotsOn);
   // 劝开只对「（相当于）跑完又知道没开」出（号召性的提示不先出再撤——不知道时
-  // 不劝）；那个状态下去处换成配置标签页（同一页，只给一个入口）
-  const suggestConfig = !pending && stepScreenshotsOn === false;
+  // 不劝；跳过的步开了也不会有图，不劝）；那个状态下去处换成配置标签页（同一页，
+  // 只给一个入口）
+  const suggestConfig =
+    canSuggestConfig &&
+    !pending &&
+    focusRowOf(group).status !== "skipped" &&
+    stepScreenshotsOn === false;
   return (
     <div
       data-testid="run-view-no-screenshot"
@@ -417,10 +432,12 @@ export interface ScreenshotTabProps {
   /** 用例是否打开了「每步截图」（DR73；页面从用例查询算 stepScreenshotsEnabled
    *  传下来）——三态：true 开 / false 知道没开 / 不给或 undefined = 不知道（用例
    *  没取到）。决定空态：只有 false 才劝开开关；运行中 true 才说结束后可看
-   *  （V-05：失败的步与视觉步不看它也会有图） */
+   *  （V-05：失败的步、视觉步与截图步不看它也会有图；跳过的步永远不会有图） */
   stepScreenshotsOn?: boolean;
   /** 用例已不存在（终审修复波 V-07）：空态里的两个去处都是死链，不出链接 */
   caseMissing?: boolean;
+  /** 劝不劝开「每步截图」（缺省劝）：团队只读行传 false（复审补修 S-3） */
+  canSuggestConfig?: boolean;
   /** 查看器正在看的那一组结果行 */
   group: StepGroup;
   /** 看图状态（调用方持有） */
@@ -434,6 +451,7 @@ export function ScreenshotTab({
   runStatus,
   stepScreenshotsOn,
   caseMissing,
+  canSuggestConfig,
   group,
   view,
   onViewChange,
@@ -450,6 +468,7 @@ export function ScreenshotTab({
         running={runStatus === "running"}
         stepScreenshotsOn={stepScreenshotsOn}
         caseMissing={caseMissing}
+        canSuggestConfig={canSuggestConfig}
         group={group}
       />
     );

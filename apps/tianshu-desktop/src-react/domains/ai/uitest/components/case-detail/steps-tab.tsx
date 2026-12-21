@@ -186,12 +186,14 @@ function BrokenSteps({
 
 /** 开关旁的提示文案键（终审修复波 R-03；13-A 延后的「静默降级」收进同一个提示位）：
  *  runGet 失败、或回 null（那次运行已被清理）→ overlayUnavailable；快照与当前
- *  步骤对不上 → overlayStale；取数在途或对得上 → null */
+ *  步骤对不上 → overlayStale；取数在途或对得上 → null。「失败」只算手里没有数据
+ *  的那次（复审补修 S-5）：有缓存数据时后台重取失败，叠加照画着，不出「没有读到」
+ *  ——与版本历史右栏同一个判据 */
 function overlayHintKey(
   query: UseQueryResult<UitestRunDetail | null>,
   matches: boolean | null,
 ): "uitest:detail.overlayUnavailable" | "uitest:detail.overlayStale" | null {
-  if (query.isError || (query.isSuccess && query.data === null)) {
+  if (query.data === null || (query.isError && query.data === undefined)) {
     return "uitest:detail.overlayUnavailable";
   }
   return matches === false ? "uitest:detail.overlayStale" : null;

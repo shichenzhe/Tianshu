@@ -130,6 +130,31 @@ describe('会话记录无头端接线', () => {
     expect(touchSpy).toHaveBeenNthCalledWith(2, session.id);
   }, 15000);
 
+  // 挂账清偿批 2 修复轮（Minor 7b）：无 assistant 行的回合——「零输出且无
+  // 错误码」在引擎里不存在（零输出会被 LangGraph 判 "Received empty
+  // response" 错误 → errorCode 在场 → 照常落 assistant 行，见下一条用例）；
+  // 真正不落 assistant 行的是预检段 / try 体内逃逸的 interrupted 轮，断言
+  // 附在下面两个既有用例
+  it('run 错误轮（零文本 + 模型抛错）：errorCode 在场 → assistant 行落库，turn_end 带 assistantMessageId', async () => {
+    const { session } = await seedSession(db, dirs);
+    const { runner } = makeTranscriptRunner([
+      { steps: [], error: new Error('MIDSTREAM_CRASH') },
+    ]);
+    await runner.run({ sessionId: session.id, content: '问' });
+    const assistants = await db.prisma.messageRecord.findMany({
+      where: { sessionId: session.id, role: 'assistant' },
+      select: { id: true, error: true },
+    });
+    expect(assistants).toHaveLength(1);
+    expect(assistants[0].error).toContain('MIDSTREAM_CRASH');
+    const end = recordsOf(session.id).at(-1) as {
+      status: string;
+      assistantMessageId?: number;
+    };
+    expect(end.status).toBe('error');
+    expect(end.assistantMessageId).toBe(assistants[0].id);
+  }, 15000);
+
   it('regenerate：显式 truncate 留痕（旧回答保留在记录里）后重跑', async () => {
     const { session } = await seedSession(db, dirs);
     const { runner } = makeTranscriptRunner([say('第一版'), say('第二版')]);
@@ -270,11 +295,20 @@ describe('会话记录无头端接线', () => {
     const end = recordsOf(session.id)[3] as {
       status: string;
       errorMessage?: string;
+      assistantMessageId?: number;
     };
     expect(end).toMatchObject({
       status: 'interrupted',
       errorMessage: 'MODEL_OR_PROVIDER_MISSING',
     });
+    // 修复轮 Minor 7b：预检段抛错不经落库——无 assistant 行，
+    // turn_end 不带 assistantMessageId 字段
+    const preflightAssistants = await db.prisma.messageRecord.findMany({
+      where: { sessionId: session.id, role: 'assistant' },
+      select: { id: true },
+    });
+    expect(preflightAssistants).toEqual([]);
+    expect('assistantMessageId' in end).toBe(false);
   }, 15000);
 
   it('try 体内逃逸：turn_end(interrupted) 带错误文案且原异常原样上抛', async () => {
@@ -311,11 +345,20 @@ describe('会话记录无头端接线', () => {
     const end = recordsOf(session.id)[3] as {
       status: string;
       errorMessage?: string;
+      assistantMessageId?: number;
     };
     expect(end).toMatchObject({
       status: 'interrupted',
       errorMessage: 'FACTORY_BLOWN',
     });
+    // 修复轮 Minor 7b：try 体内逃逸不落 assistant 行，
+    // turn_end 不带 assistantMessageId 字段
+    const escapedAssistants = await db.prisma.messageRecord.findMany({
+      where: { sessionId: session.id, role: 'assistant' },
+      select: { id: true },
+    });
+    expect(escapedAssistants).toEqual([]);
+    expect('assistantMessageId' in end).toBe(false);
   }, 15000);
 
   it('turnHooks/turnInterrupted：开着的回合补记 turn_end(interrupted)', async () => {

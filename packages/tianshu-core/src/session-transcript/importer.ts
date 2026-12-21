@@ -170,7 +170,6 @@ function importValueOf(
  *  保全行与形状不合法的块都不放行（判坏行） */
 function hasConformingBlocks(message: MessageTranscriptRecord): boolean {
   return (
-    message.blocks !== null &&
     Array.isArray(message.blocks) &&
     message.blocks.every(
       (block) =>

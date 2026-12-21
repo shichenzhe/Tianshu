@@ -272,6 +272,14 @@ function corruptLinesError(detail: string): Error {
   return new Error(`${IMPORT_ERROR_OF.CORRUPT_LINES}: ${detail}`);
 }
 
+/** 导入体积上限的用户可见标签（由真源 TRANSCRIPT_IMPORT_MAX_BYTES 派生） */
+const IMPORT_MAX_LABEL = `${TRANSCRIPT_IMPORT_MAX_BYTES / 1024 / 1024} MiB`;
+
+/** 超限拒绝：码带上限尾参（前缀式码表，渲染层把上限作为插值呈现） */
+function tooLargeError(): Error {
+  return new Error(`${IMPORT_ERROR_OF.TOO_LARGE}: ${IMPORT_MAX_LABEL}`);
+}
+
 /** 导入解析拒绝 → 错误（坏行码带行号、体积码带上限尾参；其余裸码精确匹配） */
 function importRejectOf(
   rejected: Extract<TranscriptImportResult, { ok: false }>,
@@ -280,8 +288,7 @@ function importRejectOf(
     return corruptLinesError(rejected.detail ?? "");
   }
   if (rejected.error === "TOO_LARGE") {
-    // 体积上限尾参与桌面前置闸同值（TRANSCRIPT_IMPORT_MAX_BYTES = 64 MiB）
-    return new Error(`${IMPORT_ERROR_OF.TOO_LARGE}: 64 MiB`);
+    return tooLargeError();
   }
   return new Error(IMPORT_ERROR_OF[rejected.error]);
 }
@@ -519,6 +526,8 @@ function subagentEventRecord(event: SubagentEventInput) {
 }
 
 /** 导出缺省文件名：<安全化标题>-<sessionId>.jsonl（按码点截断防切断代理对）。
+ *  先删不可见的双向控制符与零宽字符（U+061C、U+200B–200F、U+2028–202E、
+ *  U+2060–206F）——文件名里看不见，却能改写显示顺序 / 伪装扩展名。
  *  与 media-export 的 sanitizeSaveName 同属文件名清洗但面向不同：那边防目录
  *  注入（取 basename + 剔除跨平台非法字符 + 改写为 mime 扩展名），这边面向
  *  人读的标题——把 Windows 非法字符（\ / : * ? " < > |）与 U+0000–U+001F
@@ -866,12 +875,12 @@ export class SessionTranscriptService {
     filePath: string,
   ): Promise<SessionRecord> {
     // 体积前置闸（按文件字节）：超限不读入不解析（纯函数入口另有按字符数的
-    // 兜底——两端同码 TOO_LARGE，尾参同为 64 MiB）
+    // 兜底——两端同码 TOO_LARGE，尾参同源 IMPORT_MAX_LABEL）
     const { size } = await fs.stat(filePath).catch((error: unknown) => {
       throw this.importFailed(error);
     });
     if (size > TRANSCRIPT_IMPORT_MAX_BYTES) {
-      throw new Error(`${IMPORT_ERROR_OF.TOO_LARGE}: 64 MiB`);
+      throw tooLargeError();
     }
     const text = await fs.readFile(filePath, "utf8").catch((error: unknown) => {
       throw this.importFailed(error);

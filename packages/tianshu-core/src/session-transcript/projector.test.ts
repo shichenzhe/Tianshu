@@ -787,6 +787,10 @@ describe("SessionTranscriptProjector", () => {
     for (const chunk of chunks) {
       expect([...chunk]).toEqual([...chunk].sort((a, b) => a - b));
     }
+    // 替身库忽略排序：每块查询的 orderBy 只能靠调用形状断言钉住
+    for (const call of findMany.mock.calls) {
+      expect(call[0].orderBy).toEqual({ id: "asc" });
+    }
     expect(
       parseTranscriptText(readFileSync(fileOf(12), "utf8"))
         .records.filter(

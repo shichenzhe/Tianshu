@@ -27,14 +27,10 @@ export type TurnKind =
 export type TurnStatus = "completed" | "aborted" | "error" | "interrupted";
 export type SubagentStatus = "done" | "error" | "aborted";
 export type HookScope = "user" | "workspace" | "workspaceLocal";
+/** hook 行的运行结果（六值；「拒绝」语义走 decision + blocked / success，
+ *  没有单独的 denied——批 1 预埋过，从未被产出，2026-12-21 删除） */
 export type HookOutcome =
-  | "success"
-  | "blocked"
-  | "denied"
-  | "error"
-  | "timeout"
-  | "aborted"
-  | "invalidOutput";
+  "success" | "blocked" | "error" | "timeout" | "aborted" | "invalidOutput";
 
 /** 公共信封（每一行） */
 export interface TranscriptEnvelope {

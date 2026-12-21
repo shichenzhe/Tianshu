@@ -16,7 +16,7 @@ import {
 export type HookScope = "user" | "workspace" | "workspaceLocal";
 export type HookApproval = "pending" | "approved" | "rejected";
 /** 运行结果六值（与 core 的 HookRunOutcome 对齐——core 的 HookOutcome 是
- *  会话记录里的七值联合，同名不同义，修复轮 1 审阅 Mi-9 改名） */
+ *  会话记录里的六值联合，同名不同义，修复轮 1 审阅 Mi-9 改名） */
 export type HookRunOutcome =
   "success" | "blocked" | "error" | "timeout" | "aborted" | "invalidOutput";
 

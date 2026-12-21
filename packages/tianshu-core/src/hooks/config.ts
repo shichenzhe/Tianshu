@@ -5,14 +5,14 @@
  * 文件整体不生效，其余文件照常。
  */
 import { createHash } from "node:crypto";
-import type { HookOutcome, HookScope } from "../session-transcript/records";
+import type { HookScope } from "../session-transcript/records";
 import {
   hookEventMeta,
   type HookEventMeta,
   type HookEventName,
 } from "./events";
 
-export type { HookOutcome, HookScope };
+export type { HookScope };
 
 export type HookType = "command" | "http";
 

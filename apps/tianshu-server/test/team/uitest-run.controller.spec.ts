@@ -416,9 +416,9 @@ describe('UitestRunController（四期三线 server 执行 spec 2026-11-29）', 
           }),
         ).toBe(auditBefore);
         // 背景批未启动（拒在 executeTask 之前——automationRun 零行）
-        expect(
-          await db.prisma.automationRun.count({ where: { taskId } }),
-        ).toBe(0);
+        expect(await db.prisma.automationRun.count({ where: { taskId } })).toBe(
+          0,
+        );
       } finally {
         inflight.delete(taskId);
       }

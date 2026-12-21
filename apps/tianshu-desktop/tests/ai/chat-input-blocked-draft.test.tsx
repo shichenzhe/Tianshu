@@ -15,7 +15,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import type { ComponentProps } from "react";
+import { StrictMode, type ComponentProps } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 // localStorage stub：keybindings store 模块加载即读取，Node 环境原生全局
@@ -117,6 +117,7 @@ describe("ChatInput 被拦截草稿回填", () => {
     const textarea = renderInput();
     await waitFor(() => expect(textarea.value).toBe("被拦截的原文"));
     expect(useBlockedDraftStore.getState().drafts).toEqual({});
+    expect(document.activeElement).toBe(textarea);
   });
 
   it("拦截晚于挂载：运行期登记即回填", async () => {
@@ -147,5 +148,34 @@ describe("ChatInput 被拦截草稿回填", () => {
       useBlockedDraftStore.getState().setBlockedDraft(1, "补回的原文");
     });
     await waitFor(() => expect(textarea.value).toBe("已经输入的\n补回的原文"));
+  });
+
+  it("StrictMode 下 effect 双跑：回填恰一次、不重复追加", async () => {
+    useBlockedDraftStore.getState().setBlockedDraft(1, "被拦截的原文");
+    render(
+      <StrictMode>
+        <QueryClientProvider
+          client={
+            new QueryClient({ defaultOptions: { queries: { retry: false } } })
+          }
+        >
+          <ChatInput
+            hasModel
+            sending={false}
+            sessionId={1}
+            accessMode="default"
+            currentMode="agent"
+            workspaceId={null}
+            onOpenMcp={() => undefined}
+            onRunCommand={() => undefined}
+            onSend={() => Promise.resolve()}
+            onStop={() => undefined}
+          />
+        </QueryClientProvider>
+      </StrictMode>,
+    );
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+    await waitFor(() => expect(textarea.value).toBe("被拦截的原文"));
+    expect(useBlockedDraftStore.getState().drafts).toEqual({});
   });
 });

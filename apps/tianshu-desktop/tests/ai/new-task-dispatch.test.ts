@@ -254,6 +254,39 @@ describe("dispatchNewTask", () => {
     expect(useBlockedDraftStore.getState().consumeBlockedDraft(9)).toBeNull();
   });
 
+  it("send 被 Hook 拦截且草稿带文件引用：登记的是原文，不含注入块", async () => {
+    // 草稿挂一个工作空间文件引用（既有用例同款：kind=file → 注入层 fileRef）
+    const { addPending } = useNewTaskStore.getState();
+    addPending({ label: "a.md", ref: "docs/a.md", kind: "file" });
+    invokeMock.mockImplementation((channel: string) => {
+      if (channel === "session:create") {
+        return Promise.resolve(SESSION);
+      }
+      if (channel === "chat:send") {
+        return Promise.reject(
+          new Error(
+            "Error invoking remote method 'chat:send': Error: HOOK_PROMPT_BLOCKED: 提示须写明验收标准",
+          ),
+        );
+      }
+      return Promise.resolve(null);
+    });
+    await dispatchNewTask({ navigate, queryClient });
+    await vi.waitFor(() => expect(toastMock.error).toHaveBeenCalled());
+    // 发出去的是带注入块的版本
+    const sent = invokeMock.mock.calls.find(
+      (c) => c[0] === "chat:send",
+    )?.[1] as {
+      content: string;
+    };
+    expect(sent.content).not.toBe("帮我写周报");
+    expect(sent.content).toContain("docs/a.md");
+    // 登记回填的是原文
+    expect(useBlockedDraftStore.getState().consumeBlockedDraft(9)).toBe(
+      "帮我写周报",
+    );
+  });
+
   it("send 其它早期失败：不登记待回填草稿（消息可能已落库，回填即重复）", async () => {
     invokeMock.mockImplementation((channel: string) => {
       if (channel === "session:create") {

@@ -8423,13 +8423,10 @@ async function recSTextBox(page: Page, sink: RecorderSink): Promise<void> {
  *  注入脚本的信任门（PA 批 5 补充修复计划期实测），改用键盘按平台分流（2026-12-21
  *  macOS 实测收口，spec §11 的已知边界就此闭环）：Windows 聚焦后按方向键直接改选
  *  （受信的 input + change 都落在 <select> 上——input 不上抛，恰录一步 act select）；
- *  macOS 方向键弹出原生菜单不改选也不派发事件，键入选项文案的首个拉丁字母走
- *  Blink 前导查找改选、同样派发受信的 input + change */
+ *  macOS 方向键弹出原生菜单不改选也不派发事件（本机实测，headed / headless
+ *  皆然），改走 Blink 的前导查找——键入选项文案的首个拉丁字母，同样派发受信的
+ *  input + change（夹具选项文案带拉丁首字前缀正是为此；其它平台维持方向键） */
 async function recSSelect(page: Page, sink: RecorderSink): Promise<void> {
-  // macOS：闭合的下拉框按方向键是弹出原生菜单而非改选——不派发 input / change
-  // （2026-12-21 本机实测，headed / headless 皆然，再按 Enter 也不改）；改走
-  // Blink 的前导查找：键入选项文案的首字，受信的 input + change 落在 <select> 上
-  // （夹具选项文案带拉丁首字前缀正是为此）。其它平台维持方向键（Windows 实测）
   const changeSelect =
     process.platform === "darwin"
       ? () => page.keyboard.type("b")

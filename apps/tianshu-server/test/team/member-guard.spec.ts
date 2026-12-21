@@ -85,8 +85,11 @@ describe('MemberGuard（一线团队鉴权 spec 2026-11-28）', () => {
     });
   };
 
-  /** 等最新一条审计行落库且 action 命中（同上按库态轮询） */
-  const latestAuditLog = async (action: string) => {
+  /** 等本用例的审计行落库并取回：先等行数增到 before+1（调用方在发请求前取
+   *  before），再取最新一条核对 action——两道闸都过才算「这一条」。只看 action
+   *  会把相邻同 action 用例的旧行当成自己的 */
+  const latestAuditLog = async (before: number, action: string) => {
+    await waitForAuditCount(before);
     let log: Awaited<
       ReturnType<TestDb['prisma']['memberActionLog']['findFirst']>
     > | null = null;
@@ -132,8 +135,7 @@ describe('MemberGuard（一线团队鉴权 spec 2026-11-28）', () => {
     const res = await request(server).get('/probe/team').expect(401);
     expect(asApiBody(res).success).toBe(false);
     // I1 起审计 fire-and-forget（fail-open）——按库态轮询等行落库
-    await waitForAuditCount(before);
-    const log = await latestAuditLog('authFail');
+    const log = await latestAuditLog(before, 'authFail');
     expect(log!.memberId).toBe('');
   });
 
@@ -146,8 +148,7 @@ describe('MemberGuard（一线团队鉴权 spec 2026-11-28）', () => {
       .expect(401);
     expect(asApiBody(res).success).toBe(false);
     // I1 起审计 fire-and-forget（fail-open）——按库态轮询等行落库
-    await waitForAuditCount(before);
-    const log = await latestAuditLog('authFail');
+    const log = await latestAuditLog(before, 'authFail');
     expect(log!.memberId).toBe('');
     expect(log!.detail).toContain(sha256Hex(badAk).slice(0, 16));
     expect(log!.detail).not.toContain(badAk);
@@ -233,8 +234,7 @@ describe('MemberGuard（一线团队鉴权 spec 2026-11-28）', () => {
     expect(body.success).toBe(false);
     expect(body.code).toBe('4030');
     // I1 起审计 fire-and-forget（fail-open）——按库态轮询等行落库
-    await waitForAuditCount(before);
-    const log = await latestAuditLog('forbidden');
+    const log = await latestAuditLog(before, 'forbidden');
     expect(log!.memberId).toBe(issued.memberId);
     expect(log!.detail).toContain('required=owner');
     expect(log!.detail).toContain('role=member');
@@ -248,8 +248,7 @@ describe('MemberGuard（一线团队鉴权 spec 2026-11-28）', () => {
   it('直连腿（无 via 头）authFail 记 ip= 且不含 via=relay（R49 直连半边）', async () => {
     const before = await db.prisma.memberActionLog.count();
     await request(server).get('/probe/team').expect(401);
-    await waitForAuditCount(before);
-    const log = await latestAuditLog('authFail');
+    const log = await latestAuditLog(before, 'authFail');
     expect(log!.detail).toContain('ip=');
     expect(log!.detail).not.toContain('via=relay');
   });
@@ -261,8 +260,7 @@ describe('MemberGuard（一线团队鉴权 spec 2026-11-28）', () => {
       .set('X-Tianshu-Via', 'relay')
       .expect(401);
     expect(asApiBody(res).success).toBe(false);
-    await waitForAuditCount(before);
-    const log = await latestAuditLog('authFail');
+    const log = await latestAuditLog(before, 'authFail');
     expect(log!.detail).toContain('via=relay');
     expect(log!.detail).not.toContain('ip=');
   });
@@ -273,33 +271,34 @@ describe('MemberGuard（一线团队鉴权 spec 2026-11-28）', () => {
       .get('/probe/team')
       .set('X-Tianshu-Via', 'relay-evil')
       .expect(401);
-    await waitForAuditCount(before);
-    const log = await latestAuditLog('authFail');
+    const log = await latestAuditLog(before, 'authFail');
     expect(log!.detail).toContain('ip=');
     expect(log!.detail).not.toContain('via=relay');
   });
 
   it('forbidden 直连腿记 ip=（R49 直连半边——越权审计同来源标记语义）', async () => {
     const issued = await joinMember('越权直连者');
+    const before = await db.prisma.memberActionLog.count();
     const res = await request(server)
       .get('/probe/owner')
       .set('X-Tianshu-Member', issued.ak)
       .expect(403);
     expect(asApiBody(res).code).toBe('4030');
-    const log = await latestAuditLog('forbidden');
+    const log = await latestAuditLog(before, 'forbidden');
     expect(log!.detail).toContain('ip=');
     expect(log!.detail).not.toContain('via=relay');
   });
 
   it('forbidden relay 腿记 via=relay 不记 ip=（R49 relay 半边）', async () => {
     const issued = await joinMember('越权中继者');
+    const before = await db.prisma.memberActionLog.count();
     const res = await request(server)
       .get('/probe/owner')
       .set('X-Tianshu-Member', issued.ak)
       .set('X-Tianshu-Via', 'relay')
       .expect(403);
     expect(asApiBody(res).code).toBe('4030');
-    const log = await latestAuditLog('forbidden');
+    const log = await latestAuditLog(before, 'forbidden');
     expect(log!.detail).toContain('via=relay');
     expect(log!.detail).not.toContain('ip=');
   });

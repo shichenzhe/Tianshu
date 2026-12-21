@@ -89,8 +89,7 @@ interface WalkResult {
 }
 
 const repoRel = (file: string): string => path.relative(MIRROR_ROOT, file);
-const desktopRel = (file: string): string =>
-  path.relative(DESKTOP_ROOT, file);
+const desktopRel = (file: string): string => path.relative(DESKTOP_ROOT, file);
 
 function specsOf(text: string): ImportSpec[] {
   const out: ImportSpec[] = [];
@@ -125,10 +124,7 @@ function resolveRelative(fromFile: string, spec: string): string | null {
 
 /** 从 entry 出发沿相对导入广度优先遍历；isBlocked 命中的文件不进闭包
  *  （冒烟脚本把它们重定向到内联 stub，运行时不加载原文） */
-function walk(
-  entry: string,
-  isBlocked: (file: string) => boolean,
-): WalkResult {
+function walk(entry: string, isBlocked: (file: string) => boolean): WalkResult {
   const seen = new Set<string>();
   const queue: string[] = [entry];
   const subpaths = new Map<string, string[]>();
@@ -144,10 +140,7 @@ function walk(
       }
       if (!spec.startsWith(".")) {
         if (spec.startsWith("@tianshu/core/")) {
-          subpaths.set(spec, [
-            ...(subpaths.get(spec) ?? []),
-            repoRel(file),
-          ]);
+          subpaths.set(spec, [...(subpaths.get(spec) ?? []), repoRel(file)]);
         }
         continue;
       }
@@ -203,9 +196,9 @@ describe("uitest E2E 冒烟的运行时模块图", () => {
     Object.values(COPIED_DESKTOP).map((rel) => path.normalize(rel)),
   );
   const registered = new Set(
-    [
-      ...script.matchAll(/"(@tianshu\/core\/[^"]+)":\s*hookFileUrl/g),
-    ].map((m) => m[1]),
+    [...script.matchAll(/"(@tianshu\/core\/[^"]+)":\s*hookFileUrl/g)].map(
+      (m) => m[1],
+    ),
   );
   const coreRoots = [
     ...script.matchAll(
@@ -214,9 +207,7 @@ describe("uitest E2E 冒烟的运行时模块图", () => {
   ].map((m) =>
     path.join(
       CORE_SRC,
-      m[1]
-        ? [...m[1].matchAll(/"([^"]*)"/g)].map((p) => p[1]).join("/")
-        : m[2],
+      m[1] ? [...m[1].matchAll(/"([^"]*)"/g)].map((p) => p[1]).join("/") : m[2],
     ),
   );
   const desktop = walk(path.join(DESKTOP_ROOT, ENTRY), (file) => {
@@ -237,14 +228,16 @@ describe("uitest E2E 冒烟的运行时模块图", () => {
       .filter((line) => line.includes(STRIP_FLAG_LINE));
     expect(flagLines).toHaveLength(1);
     // 代码位（后跟逗号 = spawnSync 实参数组里的旗标）不得再出现 transform-types
-    expect(script.match(/experimental-transform-types"\s*,/g) ?? []).toEqual([]);
+    expect(script.match(/experimental-transform-types"\s*,/g) ?? []).toEqual(
+      [],
+    );
   });
 
   it("闭包遍历有效：曾经挡住 Node 26 的五个文件都在守卫范围内（遍历失效即红，守卫不空转）", () => {
     const guarded = new Set([...desktop.files, ...coreFiles].map(repoRel));
-    expect(
-      [...guarded].filter((rel) => PINNED.includes(rel)).sort(),
-    ).toEqual([...PINNED].sort());
+    expect([...guarded].filter((rel) => PINNED.includes(rel)).sort()).toEqual(
+      [...PINNED].sort(),
+    );
   });
 
   it("闭包不含 WATCH 清单（node-only / Electron 依赖重的桌面文件）", () => {

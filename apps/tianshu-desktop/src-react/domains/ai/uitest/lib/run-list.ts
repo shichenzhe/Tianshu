@@ -100,8 +100,9 @@ function pick<T extends string, F>(
 }
 
 /** 页码：只认十进制非负整数字符串、不小于 1 且不超过 MAX_RUNS_PAGE，其余回到
- *  第 1 页 */
-function parsePage(raw: string | null): number {
+ *  第 1 页。导出给用例详情页的地址库（lib/case-detail-route 的 ?page=）复用
+ *  ——两处同一把尺，别再抄一份（DR 批3 Task 7 评审修复） */
+export function parsePage(raw: string | null): number {
   const n = raw !== null && /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
   return Number.isSafeInteger(n) && n >= 1 && n <= MAX_RUNS_PAGE
     ? n

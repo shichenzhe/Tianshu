@@ -9,8 +9,8 @@
  *   steps、page 缺省 1）；读回来对不认识的取值一律回落缺省、不抛（URL 可以
  *   被手改）。
  * - ?step=N 是选中的顶层步（从 0 起）：规则单份在 lib/run-viewer 的
- *   parseStepParam（与运行结果页同一把尺）；页码上界与运行记录页同一个
- *   MAX_RUNS_PAGE（lib/run-list）。
+ *   parseStepParam（与运行结果页同一把尺）；?page= 直接用 lib/run-list 的
+ *   parsePage（上界 MAX_RUNS_PAGE 同一把尺）。
  * - 键（DR78）：用例 ["uitest","cases","detail",caseId] 挂在用例列表前缀之下
  *   ——列表侧改目录 / 优先级 / 启停 / 发布之后的 ["uitest","cases"] 前缀失效
  *   顺带盖到详情页（B3-5）；版本列表 ["uitest","versions",caseId] 以
@@ -22,7 +22,7 @@
  * - CASES_PATH 是用例页的路由路径：详情页「返回」的兜底去处（B3-18）。
  * 零 React 依赖；一律不改入参。
  */
-import { MAX_RUNS_PAGE } from "./run-list";
+import { parsePage } from "./run-list";
 import { parseStepParam } from "./run-viewer";
 
 /** 用例页（用例库）的路由路径：详情页「返回」的兜底去处（B3-18） */
@@ -65,15 +65,6 @@ export interface CaseDetailParams {
   edit?: true;
   step?: number;
   page?: number;
-}
-
-/** 页码：只认十进制非负整数字符串、不小于 1 且不超过 MAX_RUNS_PAGE，其余回到
- *  第 1 页（与 lib/run-list 的 parsePage 同一把尺——那边的没有导出） */
-function parsePage(raw: string | null): number {
-  const n = raw !== null && /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
-  return Number.isSafeInteger(n) && n >= 1 && n <= MAX_RUNS_PAGE
-    ? n
-    : DEFAULT_PAGE;
 }
 
 /** URL 查询参数 → 页面查询：缺的、不认识的取值一律回落缺省 */

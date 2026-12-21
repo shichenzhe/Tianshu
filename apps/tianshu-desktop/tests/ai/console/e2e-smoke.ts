@@ -192,6 +192,12 @@ const SERVER_PRELOAD_ARGS = [
     ),
   ).href,
 ];
+/** 垫片打上补丁时写到 stderr 的生效标记（与 browser-direct-proxy.mjs 里的
+ *  MARKER 同文）：无头端握手后 stderr 里没有它 = 预载没跑到或补丁没打上——
+ *  当场红，不必等到 ⑥ 的测试浏览器首步超时（与本机 PAC 不可达的症状一样，
+ *  在无代理的机器上则永远不红） */
+const BROWSER_DIRECT_PROXY_MARKER =
+  "[browser-direct-proxy] chromium.launch += --proxy-server=direct://";
 
 const PROVIDER_NAME = "e2e-smoke";
 const SEND_PROMPT = "请只回复 pong";
@@ -204,6 +210,19 @@ const { log, pass, call, printSummary } = reporter;
 /** 断言失败即抛——函数声明形态保 never 控制流分析（reporter 解构件不保） */
 function fail(label: string, detail: string): never {
   return reporter.fail(label, detail);
+}
+
+/** 垫片生效信号（见 BROWSER_DIRECT_PROXY_MARKER）：无头端子进程握手后调用 */
+function assertBrowserDirectProxyLoaded(
+  stderrTail: string,
+  label: string,
+): void {
+  if (!stderrTail.includes(BROWSER_DIRECT_PROXY_MARKER)) {
+    fail(
+      label,
+      "无头端子进程的 stderr 里没有浏览器直连垫片的生效标记——--import 预载没跑到或补丁没打上（tests/lib/browser-direct-proxy.mjs）",
+    );
+  }
 }
 
 /** 中继控制端：ws role=client + req/res 帧配对 + event 帧外推 */
@@ -3260,6 +3279,7 @@ async function runDirect(
     );
     if (info.port !== port)
       fail(`${label} 握手`, `端口回显 ${info.port} ≠ 配置 ${port}`);
+    assertBrowserDirectProxyLoaded(spawned.stderrTail(), `${label} 握手`);
 
     const direct = new DirectControl(info.port, info.token);
     control.current = direct;
@@ -3366,6 +3386,7 @@ async function runRelay(
       },
     );
     serverChild = server.child;
+    assertBrowserDirectProxyLoaded(server.stderrTail(), `${label} 被控端握手`);
     const info = parseHandshake(server.matched);
     pass(
       `${label} 被控端握手`,

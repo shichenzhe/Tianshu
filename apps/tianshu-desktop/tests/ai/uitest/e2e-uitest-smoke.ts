@@ -419,6 +419,22 @@ function fail(label: string, detail: string): never {
   return reporter.fail(label, detail);
 }
 
+/** 浏览器直连垫片（tests/lib/browser-direct-proxy.mjs）的生效信号：标记就在
+ *  这个 chromium.launch 上才算打上了——前提被打破（依赖树里出现第二份
+ *  playwright-core、加载形态变了）时红在这里，而不是等到被测页首步 30 秒
+ *  超时（与本机 PAC 不可达的症状一样，在无代理的机器上那时根本不红） */
+function assertBrowserDirectProxy(chromium: { launch: unknown }): void {
+  const patched =
+    (chromium.launch as { __browserDirectProxy?: unknown })
+      .__browserDirectProxy === true;
+  if (!patched) {
+    fail(
+      "浏览器直连垫片",
+      "tests/lib/browser-direct-proxy.mjs 没有打上补丁——chromium.launch 上没有生效标记",
+    );
+  }
+}
+
 // —— 自重启：缺省未开 type stripping 的老 Node 带 --experimental-strip-types
 // 重启自身一次（22.6 起接受该 flag；保 package.json 脚本行为纯
 // `node <file>`）。process.features.typescript === "strip" 即已在 strip 模式
@@ -8672,6 +8688,7 @@ async function main(): Promise<number> {
   let browser: Browser | null = null;
   let host: InstanceType<typeof UitestHost> | null = null;
   try {
+    assertBrowserDirectProxy(chromium);
     // ② chromium 真解析 + launch（降级链：downloaded/cached → channel msedge）
     const resolution = await resolveChromium();
     const launchOpts = resolution.executablePath

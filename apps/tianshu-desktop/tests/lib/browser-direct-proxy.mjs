@@ -35,6 +35,15 @@ if (!chromium || typeof chromium.launch !== "function") {
     "[browser-direct-proxy] 解析到的 playwright-core 没有 chromium.launch",
   );
 }
+// 生效信号：打上补丁时向 stderr 写这一行——test:e2e:server 的冒烟在无头端握手
+// 后查它（e2e-smoke.ts 的 BROWSER_DIRECT_PROXY_MARKER 与此同文），预载没跑到
+// 或补丁没打上就当场红；test:e2e:uitest 的冒烟在同一进程里，直接查
+// chromium.launch 上的标记（e2e-uitest-smoke.ts 的 assertBrowserDirectProxy）。
+// 两个信号兜的是同一件事：前提被打破时补丁打在没人用的实例上，症状与没有
+// 垫片一样（被测页首步 30 秒超时），在无代理的机器上则永远不红
+const MARKER =
+  "[browser-direct-proxy] chromium.launch += --proxy-server=direct://";
+
 // 幂等：同一进程被预载两次时只打一次补丁
 if (!chromium.launch.__browserDirectProxy) {
   const launch = chromium.launch.bind(chromium);
@@ -45,4 +54,5 @@ if (!chromium.launch.__browserDirectProxy) {
     });
   Object.defineProperty(directLaunch, "__browserDirectProxy", { value: true });
   chromium.launch = directLaunch;
+  process.stderr.write(`${MARKER}\n`);
 }

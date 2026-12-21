@@ -327,6 +327,10 @@ describe('首连失败的可观测性（不需要 relay 在场）', () => {
       expect(warn).toHaveBeenCalledWith(
         expect.stringContaining('[relay-client] 连接错误 ws://127.0.0.1:1/ws:'),
       );
+      // 后半段也钉住：传输层原因本身（不止前缀）
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('ECONNREFUSED'),
+      );
     } finally {
       stopHeadlessRelay();
       warn.mockRestore();

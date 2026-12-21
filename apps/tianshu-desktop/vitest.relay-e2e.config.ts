@@ -11,6 +11,6 @@ export default defineConfig({
   ...baseConfig,
   test: {
     ...baseConfig.test,
-    include: ["tests/ai/server/e2e-relay-e2e.ts"],
+    include: ["tests/ai/console/e2e-relay-e2e.ts"],
   },
 });

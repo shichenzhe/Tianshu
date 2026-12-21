@@ -288,7 +288,7 @@ RELAY_CLOSE_CODES = {QUOTA_EXCEEDED:4005, ID_CONFLICT:4006, TENANT_FORBIDDEN:400
 审计：RaAuditLog append-only（action/operator/target/detail）
 ```
 
-**四链路 E2E 抓帧验证**（`apps/tianshu-desktop/tests/ai/server/e2e-relay-e2e.ts`（48.3K），`npm run test:e2e:relayE2E`（vitest.relay-e2e.config.ts），文件名无 .test. 段不进常规集）：本机**真 relay 子进程**（tianshu-server dist/src/relay/relay-main.js）+ 双端真实握手栈（控制端真 RelayTransport、被控端真 relay-client——setServerFaceDeps 内存替身 + Log/prisma 两桩，桩外握手/信封/路由/重连均生产代码路径）+ 双端与 relay 之间挂**透传抓帧 proxy**（ws 库，query 原样转接、双向帧全记录——所录即 relay 所见）。四条基础链路：
+**四链路 E2E 抓帧验证**（`apps/tianshu-desktop/tests/ai/console/e2e-relay-e2e.ts`（48.3K），`npm run test:e2e:relayE2E`（vitest.relay-e2e.config.ts），文件名无 .test. 段不进常规集）：本机**真 relay 子进程**（tianshu-server dist/src/relay/relay-main.js）+ 双端真实握手栈（控制端真 RelayTransport、被控端真 relay-client——setServerFaceDeps 内存替身 + Log/prisma 两桩，桩外握手/信封/路由/重连均生产代码路径）+ 双端与 relay 之间挂**透传抓帧 proxy**（ws 库，query 原样转接、双向帧全记录——所录即 relay 所见）。四条基础链路：
 
 - ① 密文往返：hello→ack→req/res/event 全 e2e-secure 信封（TOFU 指纹自算与被控端静态对一致）；
 - ② relay 侧零明文：断言业务哨兵零泄漏、业务帧 kind 全为 e2e-secure（其余仅恒明文生命周期帧）；

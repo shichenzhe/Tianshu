@@ -1315,7 +1315,7 @@ describe("relay E2E 多租户 jwt 链路（真 relay 子进程 + 测试内签发
     }
   }, 20_000);
 
-  it("jwt⑨ CRL：名单命中 ak 拒新连接 4001、存量连接不断", async () => {
+  it("jwt⑨ CRL：名单命中 ak 拒新连接 4001、存量命中复查拆除（P2-1）、名单外不受影响", async () => {
     const crl = await CrlAdminStub.start(["ak-revoked"]);
     const relay = await spawnJwtRelay(["--crl-admin-url", crl.url]);
     const peers: RawPeer[] = [];
@@ -1330,6 +1330,16 @@ describe("relay E2E 多租户 jwt 链路（真 relay 子进程 + 测试内签发
       );
       peers.push(pair.server, pair.client);
       await roundtripFrames(pair, "吊销前往返");
+      // 名单外的存量配对（同在首拉挂起窗内建立）：名单应用后应原样转发
+      const cleanPair = await pairOverRelay(
+        relay,
+        "e2e-jwt-crl-z",
+        issueAccess({ tid: "tenant-z", role: "server", ak: "ak-z1" }),
+        issueAccess({ tid: "tenant-z", role: "client", ak: "ak-z2" }),
+        "tenant-z",
+      );
+      peers.push(cleanPair.server, cleanPair.client);
+      await roundtripFrames(cleanPair, "吊销前名单外往返");
 
       // 放行首拉 → 名单落地 → 该 ak 的新连接 4001（探针重试至拒）
       crl.release();
@@ -1340,8 +1350,31 @@ describe("relay E2E 多租户 jwt 链路（真 relay 子进程 + 测试内签发
         "吊销 ak 新连接",
       );
 
-      // 存量零扰动：既有配对仍双向转发（CRL 只在 admit 消费，不拆存量）
-      await roundtripFrames(pair, "吊销后存量往返");
+      // 存量命中复查（P2-1，AR 批 2026-12-05；与 /internal/kick 同款拆除语义）：
+      // 名单应用后 relay 按名单复查存量——命中 ak 的 server 腿被 terminate
+      // 立断（不给告别帧，close 事件 1006）；它的配对 client（ak 在名单外）
+      // 随 server 掉线收到 close 帧（reason=kicked）并被 4003 拆除
+      await waitForFrame(
+        pair.client,
+        (frame) => frame.kind === "close" && frame.reason === "kicked",
+        "吊销 ak 存量配对的 client 收 close 帧",
+      );
+      const clientClose = await withTimeout(
+        pair.client.closeInfo,
+        5_000,
+        "存量配对 client 腿拆除",
+      );
+      expect(clientClose.code).toBe(4003);
+      expect(clientClose.reason).toBe("kicked");
+      const serverClose = await withTimeout(
+        pair.server.closeInfo,
+        5_000,
+        "吊销 ak 存量 server 腿拆除",
+      );
+      expect(serverClose.code).toBe(1006);
+
+      // 名单外零扰动：既有配对仍双向转发（复查只拆名单命中的连接）
+      await roundtripFrames(cleanPair, "吊销后名单外存量往返");
 
       // 名单外 ak 新连接照常放行（不扩大打击面）
       const cleanServer = await rawConnect(relay.wsUrl);

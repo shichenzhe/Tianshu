@@ -612,6 +612,8 @@ describe('审阅顺手修', () => {
     });
     const t = setup(hooks);
     await t.run(makeDef(async () => 'ok'));
+    // 防空过：一个 chunk 都没发时 at(-1) ?? 0 会静默通过
+    expect(t.onChunk).toHaveBeenCalled();
     const lastChunk = t.onChunk.mock.invocationCallOrder.at(-1) ?? 0;
     expect(lastChunk).toBeLessThan(abortTurn.mock.invocationCallOrder[0]);
     expect(abortTurn).toHaveBeenCalledWith('停');

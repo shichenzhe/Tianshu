@@ -203,6 +203,8 @@ export async function workspaceDirectoryOf(
   });
   // 纯空白视同未配置（与 hook 面 / 组装面同口径）；非空白原样返回——不做
   // 规范化，记录值形态不变
+  // 桌面 hook 面（hook-service 的 hookCwdOf）经同一函数取目录：纯空白此前
+  // 得到规范化后的空白路径，现为 null
   return row?.directoryPath?.trim() ? row.directoryPath : null;
 }
 

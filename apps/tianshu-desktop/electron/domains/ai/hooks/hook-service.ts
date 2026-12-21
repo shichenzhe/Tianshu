@@ -173,7 +173,7 @@ export class HookService extends HookHost {
           // 结算失败不拦退出（门面已自吞错，此为防御）
         })
         .finally(() => {
-          // 退出流程结束即复位（R67）：退出若被别的监听器取消，下一次退出仍要
+          // 退出流程结束即复位（spec §5.12）：退出若被别的监听器取消，下一次退出仍要
           // 结算 SessionEnd。复位后紧接的 app.quit 会再次进入本守卫——
           // startedSessions 已清空 → 直接放行，不重复结算
           this.quitting = false;

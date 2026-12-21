@@ -187,8 +187,23 @@ export class HooksController {
   ): Promise<HookDecisionView> {
     const workspaceId = dto.workspaceId ?? null;
     const item = await this.reviewedItem(dto.fingerprint, workspaceId);
-    // 门面内部再定位一次：两次读取之间配置被改的窗口里抛出的门面错误码
-    // 同样翻译（落 404 而非全局兜底）
+    await this.writeDecision(dto, workspaceId, decision);
+    await this.teamMembers.logAction(
+      actor.memberId,
+      decision === 'approved' ? 'hookApprove' : 'hookReject',
+      `fingerprint=${item.fingerprint};event=${item.event}`,
+    );
+    return { fingerprint: dto.fingerprint, approval: decision };
+  }
+
+  /** 门面写入（唯一写入口，内部再定位一次——指纹可由公开配置算出，两次
+   *  读取同为配置文件现值）；两次读取之间配置被改的窗口里抛出的门面错误码
+   *  同样翻译（落 404 而非全局兜底） */
+  private async writeDecision(
+    dto: HookDecisionDto,
+    workspaceId: number | null,
+    decision: 'approved' | 'rejected',
+  ): Promise<void> {
     try {
       if (decision === 'approved') {
         await this.hooks.approve(
@@ -206,12 +221,6 @@ export class HooksController {
     } catch (error) {
       throwFaceNotFound(error);
     }
-    await this.teamMembers.logAction(
-      actor.memberId,
-      decision === 'approved' ? 'hookApprove' : 'hookReject',
-      `fingerprint=${item.fingerprint};event=${item.event}`,
-    );
-    return { fingerprint: dto.fingerprint, approval: decision };
   }
 
   /** 按所选口径定位待审阅定义（审阅口径 = 列表口径；归属 / 绑定校验在门面） */

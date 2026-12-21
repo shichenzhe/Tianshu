@@ -15,8 +15,8 @@
  *   层接日志，测试可断言）；缺省吞错与 mirror「清理失败仅日志放行」
  *   同 worst case；
  * - libraryRoot 构造注入（缺省 dataRoot/library——mirror libraryDir() 同
- *   布局；dataRoot 解析内联自 files.service/chat-runner 同口径，不 import
- *   chat-runner 巨型模块）；
+ *   布局；dataRoot 解析走 commons/util/path.util 的 resolveDataRoot，
+ *   files.service/chat-runner 同口径）；
  * - 元数据出口为仓内 LibraryItem 接口（mirror 从 src-react 引类型——
  *   server 无渲染层；字段形状逐一对齐），storagePath/originalPath 仍随
  *   对象透出，DTO 剔除在 modules/library 服务层收口（协议留档）。
@@ -27,7 +27,7 @@
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import os from 'node:os';
+import { resolveDataRoot } from '../../commons/util/path.util';
 import type { PrismaService } from 'src/commons/database/prisma.service';
 import { containsFilter } from 'src/commons/database/db-url';
 import {
@@ -43,23 +43,6 @@ import {
   locationChainOf,
   type ItemRow,
 } from './library.utils';
-
-/** ~ 展开（config.yml dataRoot 支持 ~ 前缀；files.service/chat-runner
- *  同口径内联——不 import chat-runner 巨型模块，避免拖入 langgraph 链） */
-function expandHome(p: string): string {
-  if (p === '~') return os.homedir();
-  if (p.startsWith('~/') || p.startsWith('~\\')) {
-    return path.join(os.homedir(), p.slice(2));
-  }
-  return p;
-}
-
-/** 数据根解析：TIANSHU_DATA_ROOT 环境变量 > 缺省 ~/.tianshu-server */
-function resolveDataRoot(): string {
-  return process.env.TIANSHU_DATA_ROOT
-    ? process.env.TIANSHU_DATA_ROOT
-    : expandHome('~/.tianshu-server');
-}
 
 /** 批量入库结果（addFiles/importFolder 共用；mirror library.api 同形——
  *  server 侧本地契约，单条失败不阻断批次） */
@@ -144,7 +127,8 @@ export class LibraryDiskRepository {
     libraryRoot?: string,
     private readonly onWarn?: (message: string, error: unknown) => void,
   ) {
-    this.libraryRoot = libraryRoot ?? path.join(resolveDataRoot(), 'library');
+    this.libraryRoot =
+      libraryRoot ?? path.join(resolveDataRoot('~/.tianshu-server'), 'library');
   }
 
   /** 出口统一拼位置链：rows → LibraryItem[]（含 location） */

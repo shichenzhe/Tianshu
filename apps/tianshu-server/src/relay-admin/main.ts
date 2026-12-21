@@ -13,7 +13,10 @@ import {
   isWildcardAddress,
   resolveListenHostname,
 } from '../commons/web/listen-host';
-import { shutdownAndExit } from '../commons/web/shutdown';
+import {
+  nestedShutdownSignals,
+  shutdownAndExit,
+} from '../commons/web/shutdown';
 import { setupRaSwagger } from './swagger';
 
 /** 缺省监听端口（spec 2026-11-03：relay 面板 8410 / 控制面 8412） */
@@ -75,7 +78,9 @@ async function bootstrap() {
   );
 
   // 优雅关闭（主应用 shutdown.ts 同款收口：RaPrismaService $disconnect 等）
-  app.enableShutdownHooks();
+  // Nest 自带关停钩子只挂统一收口不接管的信号（主应用 main.ts 同构，HK 批 3
+  // R95）：SIGTERM / SIGINT 上两套监听器并存时销毁钩子会各跑一次
+  app.enableShutdownHooks(nestedShutdownSignals());
   let closing = false;
   const shutdown = (signal: string) => {
     if (closing) {

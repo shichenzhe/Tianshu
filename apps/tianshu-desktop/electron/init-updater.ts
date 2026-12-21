@@ -62,6 +62,10 @@ export const initUpdater = (win: BrowserWindow) => {
 };
 
 export const install = () => {
+  // 经 before-quit（退出守卫在此结算 SessionEnd 后放行，HK 批 2 R67）：
+  // Windows / Linux 上 electron-updater 是「先起安装器 → app.quit()」；macOS
+  // 走 Squirrel，终止经 terminate: → Browser::Quit()，同样先发 before-quit。
+  // 勿改成 app.exit（绕过 before-quit）。静态核实见复杂度台账 P3-39 (1)
   autoUpdater.quitAndInstall();
 };
 

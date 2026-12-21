@@ -201,7 +201,9 @@ export async function workspaceDirectoryOf(
     where: { id: workspaceId },
     select: { directoryPath: true },
   });
-  return row?.directoryPath ?? null;
+  // 纯空白视同未配置（与 hook 面 / 组装面同口径）；非空白原样返回——不做
+  // 规范化，记录值形态不变
+  return row?.directoryPath?.trim() ? row.directoryPath : null;
 }
 
 let singleton: SessionTranscriptService | null = null;

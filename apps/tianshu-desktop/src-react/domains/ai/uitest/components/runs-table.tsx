@@ -5,15 +5,19 @@
  * - 八列：状态、用例（第二行是目录名；folderId 为 null、或目录已不在列表里 → 「未分
  *   组」）、触发、失败原因（类别文案，没有显示 —；运行级错误非空时挂在这一格的
  *   title 上）、通过步数、失败步数、耗时、开始时间。
+ * - showCase（DR 批3 Task 12，裁定 B3-15；用例详情的运行记录标签页）：关掉时不渲染
+ *   「用例」列（七列），行内链接落在状态格、包着状态徽标。此时导航由持有者经 onOpen
+ *   （onOpenRun）决定，链接不让路由再导一次——缺省（运行记录页）仍是链接自己经路由
+ *   导航。
  * - 行 <tr data-testid="run-row-<id>" data-status="<status>">：点击进这次运行的结果页
- *   （onOpen）。行内用例名是做同一件事的 Link（键盘可达）——行处理器忽略来自链接的
+ *   （onOpen）。行内链接是做同一件事的 Link（键盘可达）——行处理器忽略来自链接的
  *   点击，只导航一次。
  * - 表头粘住：照 CaseTable 用裸 <table> + 表格基件的头 / 行 / 格——基件 <Table> 自带
  *   一层 overflow-auto 包裹，粘住的表头要贴着真正的滚动容器；粘住的表头要配分离边框
  *   模型（基件的边框挂在 tr 上，粘住的 thead 的下边框会随滚动走掉），边框挪到单元格。
  * - 分页：上一页（第一页禁用）/ 下一页（最后一页禁用）/「第 N / M 页 · 共 T 条」。
  */
-import type { JSX, MouseEvent } from "react";
+import type { JSX, MouseEvent, ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
@@ -52,6 +56,17 @@ const COLUMN_KEYS = [
   "colStartedAt",
 ] as const;
 
+/** 表头的文案键：showCase 时八列，否则去掉「用例」列 */
+function columnKeys(showCase: boolean): readonly string[] {
+  return showCase
+    ? COLUMN_KEYS
+    : COLUMN_KEYS.filter((key) => key !== "colCase");
+}
+
+/** 状态格里链接（包着状态徽标）的外观 */
+const STATUS_LINK_CLASS =
+  "inline-flex rounded-md transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2";
+
 /** 表体行的边框挂在单元格上（分离边框模型不看 tr 的边框——见表格处的说明）；
  *  末行的 td 不带下边框（CaseTable 同款） */
 const BODY_ROW_BORDER_CLASS =
@@ -61,10 +76,13 @@ export function RunTable({
   rows,
   folderNames,
   onOpen,
+  showCase = true,
 }: {
   rows: UitestRunListRow[];
   folderNames: ReadonlyMap<number, string>;
   onOpen: (row: UitestRunListRow) => void;
+  /** false = 不渲染「用例」列，行内链接落在状态格（用例详情的运行记录标签页）；缺省 true */
+  showCase?: boolean;
 }): JSX.Element {
   const { t } = useTranslation(["uitest"]);
   return (
@@ -74,7 +92,7 @@ export function RunTable({
       <table className="w-full caption-bottom text-sm border-separate border-spacing-0">
         <TableHeader className="sticky top-0 z-10 bg-background [&_tr]:border-b-0 [&_th]:border-b [&_th]:border-primary/10">
           <TableRow className="border-b-0 hover:bg-transparent">
-            {COLUMN_KEYS.map((key) => (
+            {columnKeys(showCase).map((key) => (
               <TableHead key={key}>{t(`uitest:runs.${key}`)}</TableHead>
             ))}
           </TableRow>
@@ -86,6 +104,7 @@ export function RunTable({
               row={row}
               folderNames={folderNames}
               onOpen={onOpen}
+              showCase={showCase}
             />
           ))}
         </TableBody>
@@ -99,14 +118,54 @@ function isLinkClick(event: MouseEvent<HTMLElement>): boolean {
   return event.target instanceof Element && event.target.closest("a") !== null;
 }
 
+interface RowLinkProps {
+  row: UitestRunListRow;
+  className: string;
+  /** true = 导航交给持有者的 onOpen（链接不让路由再导一次）；false = 链接自己经路由导航 */
+  throughOwner: boolean;
+  onOpen: (row: UitestRunListRow) => void;
+  children: ReactNode;
+}
+
+/** 行内链接：做与点行同一件事。throughOwner 时拦掉路由的缺省导航、改调 onOpen——
+ *  持有者经 onOpen 决定去哪（用例详情的 onOpenRun）；否则照常由路由导航 */
+function RowLink({
+  row,
+  className,
+  throughOwner,
+  onOpen,
+  children,
+}: RowLinkProps): JSX.Element {
+  return (
+    <Link
+      data-testid={`run-row-link-${row.id}`}
+      to={`${RUNS_PATH}/${row.id}`}
+      state={{ caseId: row.caseId }}
+      className={className}
+      onClick={
+        throughOwner
+          ? (event) => {
+              event.preventDefault();
+              onOpen(row);
+            }
+          : undefined
+      }
+    >
+      {children}
+    </Link>
+  );
+}
+
 function RunTableRow({
   row,
   folderNames,
   onOpen,
+  showCase,
 }: {
   row: UitestRunListRow;
   folderNames: ReadonlyMap<number, string>;
   onOpen: (row: UitestRunListRow) => void;
+  showCase: boolean;
 }): JSX.Element {
   const { t } = useTranslation(["uitest"]);
   return (
@@ -119,21 +178,34 @@ function RunTableRow({
       }}
     >
       <TableCell>
-        <StatusPill status={row.status} />
+        {showCase ? (
+          <StatusPill status={row.status} />
+        ) : (
+          <RowLink
+            row={row}
+            className={STATUS_LINK_CLASS}
+            throughOwner
+            onOpen={onOpen}
+          >
+            <StatusPill status={row.status} />
+          </RowLink>
+        )}
       </TableCell>
-      <TableCell className="max-w-[280px]">
-        <Link
-          data-testid={`run-row-link-${row.id}`}
-          to={`${RUNS_PATH}/${row.id}`}
-          state={{ caseId: row.caseId }}
-          className="block truncate font-medium text-foreground hover:text-primary hover:underline"
-        >
-          {row.caseName}
-        </Link>
-        <div className="mt-0.5 truncate text-xs text-muted-foreground">
-          {folderName(row.folderId, folderNames, t)}
-        </div>
-      </TableCell>
+      {showCase && (
+        <TableCell className="max-w-[280px]">
+          <RowLink
+            row={row}
+            className="block truncate font-medium text-foreground hover:text-primary hover:underline"
+            throughOwner={false}
+            onOpen={onOpen}
+          >
+            {row.caseName}
+          </RowLink>
+          <div className="mt-0.5 truncate text-xs text-muted-foreground">
+            {folderName(row.folderId, folderNames, t)}
+          </div>
+        </TableCell>
+      )}
       <TableCell className="text-muted-foreground">
         {t(triggerTypeKey(row.triggerType))}
       </TableCell>

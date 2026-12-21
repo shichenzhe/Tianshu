@@ -127,6 +127,44 @@
       "modified": "Modified {{time}} by {{source}}",
       "expand": "Expand",
       "collapse": "Collapse"
+    },
+    "versions": {
+      "loading": "Loading version history…",
+      "loadFailed": "Failed to load version history",
+      "empty": "No version history yet",
+      "versionLabel": "Version {{version}}",
+      "current": "Current",
+      "first": "This is the first version",
+      "prevPruned": "Earlier versions were cleaned up, so there is nothing to compare",
+      "stepsUnparsable": "The steps of one version cannot be parsed, so they cannot be compared step by step",
+      "prevHeading": "Previous (version {{version}})",
+      "thisHeading": "This version (version {{version}})",
+      "metaTitle": "Info changes",
+      "stepsTitle": "Step changes",
+      "changeRow": "{{field}}: {{before}} → {{after}}",
+      "field": {
+        "name": "Name",
+        "baseUrl": "Base URL",
+        "description": "Description",
+        "tags": "Tags",
+        "config": "Config"
+      },
+      "showJson": "View JSON",
+      "rollback": "Roll back to this version",
+      "rollbackTitle": "Roll back to version {{version}}?",
+      "rollbackBody": "The current steps, config, name, base URL, description and tags will be replaced with those of version {{version}}, and a new version will be recorded. The login credential, enabled state, folder and priority stay as they are. If the rolled-back steps differ from the current ones, existing visual-assertion baselines will be cleared.",
+      "rollbackConfirm": "Roll back",
+      "rollbackDone": "Rolled back to version {{version}}",
+      "summary": {
+        "added": "Added {{n}} step(s)",
+        "removed": "Removed {{n}} step(s)",
+        "changed": "Changed {{n}} step(s)",
+        "meta": "Edited {{fields}}",
+        "config": "Config {{keys}}",
+        "none": "No changes",
+        "sep": ", ",
+        "listSep": ", "
+      }
     }
   },
   "step": {

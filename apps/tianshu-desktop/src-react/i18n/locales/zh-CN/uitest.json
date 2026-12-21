@@ -127,6 +127,44 @@
       "modified": "{{time}}由{{source}}修改",
       "expand": "展开",
       "collapse": "收起"
+    },
+    "versions": {
+      "loading": "正在读取版本历史…",
+      "loadFailed": "版本历史读取失败",
+      "empty": "还没有版本历史",
+      "versionLabel": "第 {{version}} 版",
+      "current": "当前",
+      "first": "这是第一个版本",
+      "prevPruned": "更早的版本已清理，无法对照",
+      "stepsUnparsable": "有一版的步骤无法解析，无法逐条对照",
+      "prevHeading": "上一版（第 {{version}} 版）",
+      "thisHeading": "这一版（第 {{version}} 版）",
+      "metaTitle": "信息变化",
+      "stepsTitle": "步骤变化",
+      "changeRow": "{{field}}：{{before}} → {{after}}",
+      "field": {
+        "name": "名称",
+        "baseUrl": "入口地址",
+        "description": "描述",
+        "tags": "标签",
+        "config": "配置"
+      },
+      "showJson": "查看 JSON",
+      "rollback": "回滚到这一版",
+      "rollbackTitle": "回滚到第 {{version}} 版？",
+      "rollbackBody": "当前的步骤、配置、名称、入口地址、描述和标签会被第 {{version}} 版的内容替换，并留下一个新版本。登录态凭据、启用状态、目录、优先级不变。回滚后的步骤与当前不同时，视觉断言已有的基线会被清掉。",
+      "rollbackConfirm": "回滚",
+      "rollbackDone": "已回滚到第 {{version}} 版",
+      "summary": {
+        "added": "新增 {{n}} 步",
+        "removed": "删除 {{n}} 步",
+        "changed": "修改 {{n}} 步",
+        "meta": "改了{{fields}}",
+        "config": "配置 {{keys}}",
+        "none": "没有变化",
+        "sep": "，",
+        "listSep": "、"
+      }
     }
   },
   "step": {

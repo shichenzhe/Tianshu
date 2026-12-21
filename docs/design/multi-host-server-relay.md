@@ -296,7 +296,7 @@ RELAY_CLOSE_CODES = {QUOTA_EXCEEDED:4005, ID_CONFLICT:4006, TENANT_FORBIDDEN:400
 - ③ 降级路径：被控端 e2e=off → 控制端握手超时降级明文往返成功 + plaintext 标注（抓帧对照：明文 req 含哨兵——与 ② 互为反证）；
 - ④ 指纹不匹配：控制端配错指纹 → ack 即断开 + mitm-suspect + 不再重连（proxy 连接数不增），上报指纹为对端实际值。
 
-另有 ⑤-⑩ 多租户链路（另起 jwt 模式 relay 子进程，`--auth-pubkey` 测试密钥 + `--internal-secret`；测试内以生产同源 jwt-eddsa 模块签发双租户 access，raw ws 双端观测 close code）：⑤ 双租户隔离（A-client attach B-server → 4007）；⑥ 顶号（异租户注册已占 connectionId → 4006）；⑦ 配额（quota.maxServers=1 第二个 server → 4005）；⑧ kick（POST /internal/kick 拆本租户、他租户与记账无扰）；⑨ CRL（名单命中 ak 新连接 4001；名单应用后对存量命中复查拆除，名单外存量不断）；⑩ 存量长寿命（access TTL 到期只拦新连接、存量配对双向照转发）。
+另有 ⑤-⑩ 多租户链路（另起 jwt 模式 relay 子进程，`--auth-pubkey` 测试密钥 + `--internal-secret`；测试内以生产同源 jwt-eddsa 模块签发双租户 access，raw ws 双端观测 close code）：⑤ 双租户隔离（A-client attach B-server → 4007）；⑥ 顶号（异租户注册已占 connectionId → 4006）；⑦ 配额（quota.maxServers=1 第二个 server → 4005）；⑧ kick（POST /internal/kick 拆本租户、他租户与记账无扰）；⑨ CRL（名单命中 ak 新连接 4001；名单应用后对存量命中复查拆除——命中 server 的配对 client 随之 4003，名单外的存量配对不受影响）；⑩ 存量长寿命（access TTL 到期只拦新连接、存量配对双向照转发）。
 
 ### 3.5 workspace 协议化数据面（HD-A1/A2）
 

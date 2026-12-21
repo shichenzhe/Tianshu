@@ -457,6 +457,8 @@ cd "$W" && /usr/bin/git -C "$W" commit -m "test(server): 同步 waitFor 加 then
 
 ## Task 2: 三条满负载偶发失败的测试侧修复
 
+> **执行期订正（R210）**：下面 2B 的「首连瞬断」定性与有界重试处方已被证伪——真实根因是 relay 桩的通配监听在 macOS 上与别处 `127.0.0.1` 监听撞端口号被接管；修复轮 3 把两处桩改绑 `127.0.0.1` 并撤销重试助手（`3719a18a` / `f68841fe`），桌面 7 处同形桩随 Task 4 一并修。本任务里 2B 的步骤与代码保留为当时的处方记录，以文末执行记录与 spec §5.13 的 R210 为准。
+
 **背景**：整套测试并行满负载时偶发三条红，根因均已定因（只读探查报告 `.superpowers/sdd/2026-12-21-session-hooks-parkings-batch4/probe-e{1,2,3}-*.md`），都不是生产缺陷，修法全在测试侧：
 - **2A 服务端 `chat-cache-usage.spec.ts` 即写锚**：`saveCalibrationState` 是 fire-and-forget 的 upsert；同 describe 前序用例留下的在途写入在满负载下迟到，越过本用例开场的 `deleteMany` 才落库，形成一条陈旧族行（`samples=4`）；本用例的轮询「行存在即停」，读到陈旧行就以期望 3 得 4 判红。修法 = 轮询等到本用例自己的写入（`samples === 3`）才停，断言不动。
 - **2B 服务端 `relay-member.spec.ts` 首连失败**：`beforeEach` 里 `startHeadlessRelay` → `connectOnce` 的 TCP/HTTP 升级在满负载下遭传输层瞬断（`ws` 的 close 先于 open → reject `relay 首连失败`）。生产语义是「重连自愈 + `main.ts` catch 记日志」，测试却把「本机新起 relay ⇒ 首连必成」当硬前提。修法 = setup 前置加有界重试，`it` 体内的断言不动。
@@ -1491,7 +1493,10 @@ cd "$W" && /usr/bin/git -C "$W" add apps/tianshu-desktop/tests/ai/uitest/e2e-uit
 - **CI 接入 `test:e2e:uitest` 不做**：CI 改动不在本批授权范围内，仍归人。
 - **`src/relay/relay-client.ts:581-583` 空 error handler 吞传输层 errno**：可观测性缺口（补一行 `console.warn` 即可让满负载日志直接定因），属生产侧可选改进，本批零生产代码改动——记台账。
 - **`relay-client.spec.ts` / `relay-client-renew.spec.ts` 的 start 点**：同源暴露于首连瞬断（每文件 1 次连接，未观察到红）；再抖动可套用同款有界重试——记台账。
+  - **订正（执行期，R195）**：这条的事实有误——`relay-client-renew.spec.ts` 有 7 处、`relay-client.spec.ts` 有 3 处 `startHeadlessRelay(` 调用；且 renew 的「static token 与 AK 双存在 → static 优先零漂移」用例**红过**（批 3 全量日志 `/tmp/tr-batch3/logs/t6-full-suite.log:3926、4123-4137`，`relay 首连失败`，栈顶 `relay-client.ts:578`）。修复轮 1（`af208059`）起 renew 的 static token 用例那一处已套上有界重试；其余 6 处（AK 模式 / 被测 reject）与 `relay-client.spec.ts` 的 3 处仍暴露——重试会重跑 `ensureAccess()`、打破 fetch 调用计数断言，测试侧没有不改断言的修法——记台账 P3-40 (16) h)。
+  - **再订正（执行期，R210）**：「首连瞬断」这个定性本身就是错的——根因是桩的通配监听在 macOS 上与别处 `127.0.0.1` 监听撞端口号被接管（桩端口整个用例不变，所以重试无效：修复前树满负载 24 轮的第 24 轮在重试在场时命中）。修复轮 3（`3719a18a` / `f68841fe`）把两处桩改绑 `127.0.0.1` 并撤销有界重试；上一条说的「仍暴露」不再成立——占位复现下 renew 修前 9 条红 6 条（含 AK 模式用例）、修后全绿，`relay-client.spec.ts` 走 ws mock、本就不暴露。桌面 `tests/ai` 的 7 处同形桩随批内追加的 Task 4 一并修（R213）。
 - **即写锚的源头排水**（给四个生产者用例各加「轮询至行 samples 达终值再收尾」）：编辑面更大，且 ⑥b 用例（upsert 被拒）会让排水白等；受害者单点修法已关闭已观察到的窗口。
+  - **订正（执行期，R196 / R205）**：不做排水的理由混淆了 describe 级 afterEach 方案与逐用例排水，残余窗口的披露口径也不准；整分支审阅后改为做——四个写样本用例开场清族行、收尾 `awaitCalibrationRow(4)` 成对使用（修复轮 1 `a0c82782` + 修复轮 2 `f10129ac`），即写锚的轮询条件保留为第二道防线。详见文末执行记录。
 - **其余 9 个 spec 的 40 处同步 `waitFor` 调用**：全同步形态，Task 1 的运行时守卫已覆盖「哪天被改成异步」的风险，不做批量改名。
 - 既有挂账不动：零 hook 配置每回合开销、`host.ts` / `session-transcript.ts` 拆分、`chat-runner.service.ts` 外迁、`tool-gate.ts` 硬线去重、twin 收编、回填 UX 边角、多实例回收口径。
 
@@ -1500,3 +1505,106 @@ cd "$W" && /usr/bin/git -C "$W" add apps/tianshu-desktop/tests/ai/uitest/e2e-uit
 - 终态树完整矩阵：packages / 桌面 / 服务端全量单测、`test:e2e:server`、`test:e2e:uitest`、drift、服务端 type-aware lint；逐行读全部 `exit=`。
 - 服务端满负载复跑若干轮（整套 jest 并行），三条偶发失败不再出现。
 - 文档回写：复杂度台账（P3-40 (16) d) e) f) g)、P3-38 (12)）、spec §5.13 裁定表（R179 起）、本计划执行记录。
+
+## 执行记录（2026-12-21）
+
+分支 `chore/session-hooks-parkings-4`（worktree `.claude/worktrees/session-jsonl-hooks`），基线 main `27196272`（开工前先补记了批 3 收官文档的台账缺口，即该提交）。执行顺序：四路只读探查（E1 `relay-member` 首连 / E2 即写锚 / E3 桌面 `relay-transport` 启动窗 / E4 守卫盲区与等待助手收敛面）→ 计划处方由控制器机械预演 → 三个任务各派一名全新实现者（sonnet，串行），每个任务后做任务审阅（sonnet）→ 整分支审阅（opus，With fixes）→ 修复轮 1 → 范围化复审判「即写锚残余窗口未关闭」→ 修复轮 2（同一实现者）→ 范围化复审全部已处理 → 终态树验证矩阵 → 服务端满负载复跑命中一条 → 根因订正 → 修复轮 3（同一实现者）→ 普查出桌面侧 7 处同形桩 → Task 4（新实现者）→ 复活 relay 抓帧 E2E 的 Task 5（新实现者）→ 三段合起来做一次范围化复审（opus）→ 复审 3 的修复轮（改名漏改清账，Task 5 的同一实现者）→ 小范围复审 → 最终树重跑验证矩阵与满负载。全程零生产代码改动（相对基线 24 个文件：18 个在 `test/**` / `tests/**`，其余是两个 vitest 配置、一个 tsconfig、两份设计文档的路径与文案订正和本计划）。上文各任务里的逐字代码是「处方」，凡与本节冲突以本节与 spec §5.13 为准；裁定的权威副本在 spec §5.13「执行期裁定」表（R179–R215）。
+
+### 提交
+
+| 环节 | 提交 |
+|---|---|
+| 本计划 | `b2e15ac9` |
+| Task 1（`waitFor` 运行时守卫 + 四处轮询助手收敛） | `af42a795` |
+| Task 2（2A 即写锚 / 2B relay-member 有界重试 / 2C 桌面 relay-transport 预算） | `1a4e06fd` / `f68bfee1` / `20ac8cfe` |
+| Task 3（守卫补四条断言） | `9f77fc98` |
+| 修复轮 1（A 重试助手挪 support / C `waitFor` 加固与即写锚源头排水 / B 守卫正则与覆盖） | `af208059` / `a0c82782` / `984bb922` |
+| 修复轮 2（源头排水补开场清族行 / `hookFileNames` 先展开再 map） | `f10129ac` / `399df8ea` |
+| 修复轮 3（relay 桩绑拨号地址 / 撤销首连有界重试助手） | `3719a18a` / `f68841fe` |
+| Task 4（批内追加：桌面 7 处同形 relay 桩绑拨号地址） | `14f53946` |
+| Task 5（批内追加：复活 relay 四链路抓帧 E2E） | `cbc79f3d` |
+| 复审 3 修复轮（改名漏改清账：复活 `test:e2e:ui` 与 witness 类型门；桩注释与设计文档订正） | `d0996432` |
+| 收官文档 | 本提交 |
+
+### 各项落点
+
+| 项 | 落点 | 证据 |
+|---|---|---|
+| `waitFor` 运行时守卫 | `apps/tianshu-server/test/support/wait-for.ts`：`isThenable` 在文件头；断言返回 thenable 即抛 `TypeError` 快失败，抛前接住该 thenable 的后续拒绝 | `wait-for.spec.ts` 5 条；共享同步 `waitFor` 的既有 9 个 spec 40 处调用全为同步形态，零误伤 |
+| 四处本地异步轮询助手收敛 | `automation-save-enabled` / `graph-api` / `webhook` 三个 spec 删本地助手、调用点直接用 `waitForAsync`；`automation-scheduler` 只留三行薄封装 `waitForDb`（12 秒缺省） | 5 套件 60 条，与基线同数 |
+| relay 桩「首连失败」（服务端 2 处 + 桌面 7 处） | 服务端 `test/relay/relay-member.spec.ts`、`relay-client-renew.spec.ts` 与桌面 `tests/ai/face/{relay-ak,server-face,relay-e2e}.test.ts`、`tests/ai/console/{relay-ak,relay-member,relay-e2e-transport}.test.ts`、`e2e-relay-e2e.ts` 的桩 `new WebSocketServer({ port: 0 })` 改为显式绑 `host: '127.0.0.1'`（= 客户端拨号的地址） | 受控复现（占位进程把 ephemeral 范围 15/16 的端口绑成 `127.0.0.1` 监听）：服务端 `relay-member` 修前 7 条全红（有界重试在场）→ 只改绑地址后两文件 16 条全绿；桌面 6 个文件修前 81 条里 42 条红 → 修后 81 条全绿；满负载数据见下 |
+| 即写锚 | `test/core/chat-cache-usage.spec.ts`：轮询条件改「行不存在或值未到」；四个写样本用例开场清族行、收尾 `awaitCalibrationRow(4)` 成对使用 | 探针（拖慢本用例即写 + 落陈旧族行）：原轮询红（期望 3 得 4）→ 修复绿；修复轮 2 的三对红绿（「旧形状 usage」「首步配对锚」「单轮等价锚」三个用例：拖慢 + 立即断言均红 `Received: undefined`，拖慢 + 排水均绿） |
+| 桌面 `relay-transport` | `tests/ai/console/relay-transport.test.ts`：启动闸 8000 → 20000，五条用例预算 30000 / 45000 / 30000 / 30000 / 30000 | 5 passed；尾事件无法按需复现，只有统计口径 |
+| 守卫四条断言 | `tests/ai/uitest/e2e-uitest-graph.test.ts`：`.js` 单元用例、`walk` 的 `misses` 单元用例、真实闭包落空哨兵、`COPIED_DESKTOP` 反查 | 10 passed（批 3 的 6 条 + 4 条）；各处先红全部复现 |
+| relay 抓帧 E2E 复活 | `vitest.relay-e2e.config.ts` 的 include 跟随 `domains/server` → `console` 改名；`e2e-relay-e2e.ts` 的 jwt⑨ 对齐 P2-1 存量复查语义；`docs/design/multi-host-server-relay.md` 一处路径订正 | 修前 `No test files found`；只改 include 后 10 条里 jwt⑨ 红；对齐后 10 / 10 |
+| 改名漏改清账（复审 3 修复轮 + 收官文档一处文案精化） | `vitest.e2e.config.ts` 的 include（复活 `npm run test:e2e:ui`）；`tsconfig.witness.json` 的 include（witness 类型门重新覆盖 `protocol-package.test.ts`）；`workflow-graphs.md` 的旧路径；`relay-member.spec.ts` 桩注释「盲是单向的」；`multi-host-server-relay.md` 的吊销行、⑨ 文案、过期体积 | UI 冒烟修前 `No test files found` → 修后 5 / 5；witness 的 `tsc --listFilesOnly` 修前不含 `protocol-package` → 修后含、`--noEmit` exit 0；全量 typecheck exit 0 |
+
+### 验证矩阵
+
+脚本：`/tmp/tr-parkings/p3/matrix-b3.sh p4`（首跑）与 `/tmp/tr-parkings/p4/matrix-p4-final.sh p4f`（最终树；同批 3 口径——共享包重建、packages / 桌面 / 服务端全量单测、typecheck、两段 lint、drift、服务端 build → bundle → `export-openapi` → jest、E2E 模块图核查、两条 E2E、其后重导出 openapi——另加 relay 抓帧 E2E 与 UI 冒烟 E2E（Task 5 与复审 3 修复轮复活的两条，各单列为证）；全部经 `rtk proxy`、输出重定向、逐行看真实退出码）。
+
+**首跑（树 `399df8ea`，18:25:13–18:30:36）**：16 步里 14 步 exit 0（packages 60 文件 / 1059 条；桌面 639 文件 / 7434 条；服务端 161 套件 / 1743 条；drift 59 对——告警 0 / 错误 0 / 永久 13；reach 闭包 79 文件），两条 E2E 原样 exit 1（环境问题，见下）。
+
+**最终树 `d0996432`**（修复轮 3 + Task 4 + Task 5 之后）：21:44:37–21:53:42——18 步全部 exit 0。
+
+| 步骤 | 实测 |
+|---|---|
+| 共享包重建（protocol + core） | exit 0 |
+| packages vitest 全量 | exit 0（60 文件 / 1059 条） |
+| 桌面 vitest 全量 | exit 0（639 文件 / 7434 条；比批 3 多的 4 条即守卫新增） |
+| 桌面 typecheck（三段） | exit 0 |
+| 根 lint / 服务端 lint | exit 0，`--fix` 零改写 |
+| `npm run check:drift` | exit 0（59 对——告警 0 / 错误 0 / 永久 13） |
+| 服务端 `nest build` / bundle / `export-openapi` | exit 0 |
+| 服务端 jest 全量 | exit 0（160 套件 / 1740 条；比批 3 多的 1 条即 `wait-for.spec.ts` 第 5 条） |
+| E2E 模块图静态核查 | exit 0（闭包 79 文件；`@tianshu/core/hooks` 与 `session-transcript` 不在图内） |
+| 桌面 E2E `test:e2e:server`（带环境垫片） | exit 0（64 / 64） |
+| uitest E2E `test:e2e:uitest`（带环境垫片） | exit 0（Node v26.7.0；61 条 PASS、0 条 FAIL / SKIP，约 4 分 29 秒） |
+| E2E 后重导出 openapi | exit 0 |
+| relay 抓帧 E2E `test:e2e:relayE2E` | exit 0（10 / 10，约 10.02 秒） |
+| UI 冒烟 E2E `test:e2e:ui` | exit 0（5 / 5，约 1.36 秒） |
+| 终验后工作树 | 干净（`tracked-changes-after=0`） |
+
+**两条 E2E 首跑原样红——环境问题，非回归（R209）**：直连与中继两条链路的「⑥ 批 runList 轮询」红（调度触发的批运行 `status=failed`、`stepPassed=0 / stepFailed=1`）、uitest 冒烟止于路径 A 首步；同树单独重跑（load 已降到 7.5）同样红。最小探针（不涉仓内代码）定因：本机系统代理是一条 PAC（`http://172.17.12.230:18889/proxy.pac`），当前不可达——Chromium 处理首个请求（含 loopback）前要先取 PAC，net-log 记着 `PAC_FILE_DECIDER_FETCH_PAC_SCRIPT` 跑 30004ms 后 `net_error -7`；浏览器 0.35 秒发出请求事件，测试页 server 30.35 秒后才收到，第二次请求 8ms。30 秒恰等于 uitest 的步骤预算，所以每个新起的浏览器首步必超时。对照：不带代理参数 30.39 秒；`--no-proxy-server` 0.33 秒；`--proxy-server=direct://` 0.28 秒。垫片 = `NODE_OPTIONS=--require` 给 `chromium.launch` 追加 `--proxy-server=direct://`，只对验证进程树生效，等价于 CI 的无系统代理环境；垫片不进仓、不改系统设置。依赖与两处可做的修法记台账 P3-38 (15)。
+
+**服务端整套满负载复跑**（并行多 worker，一轮跑完再跑下一轮）分两段。**根因订正之前**（树 `399df8ea`，首连有界重试在场）：无预载 24 轮里 23 轮 exit 0、第 24 轮 exit 1——`test/relay/relay-member.spec.ts`「inject 恒附 x-tianshu-via: relay」报 `relay 首连失败`，该套件控制台块里「将在 1000ms 后重连」恰 3 行 = 重试的 3 次尝试全败，下一条用例起立即恢复；另有带诊断预载的 27 轮（3 + 24）全绿。这条命中没有按「同树重跑放行」处理，追下去得到 R210 的根因订正（见下）。**根因订正之后**（最终树 `d0996432`）：服务端整套 jest 30 轮（21:54:55–22:11:55）全部 exit 0——每轮 160 套件 / 1740 条，首连失败行 0、即写锚失败块 0；桌面整套 vitest 6 轮（22:13:51–22:23:57）全部 exit 0——每轮 639 文件 / 7434 条，握手错误行 0。三条目标抖动零命中。受控复现是确定性证据（占位环境下修前必红、只改绑地址后必绿），满负载数据是统计口径的补充。
+
+**未复验**：桌面 `relay-transport` 的尾事件无法按需复现（36 个 CPU hog 也压不出宿主机级停顿），只有统计口径——验证矩阵的桌面全量通过。
+
+### 计划与实际的订正
+
+- **批 3 台账缺口（开工前，R179）**：批 3 的收官脚本对同一文件分块覆盖，复杂度台账 8 处修改没落盘（只有 P3-33 (4) 的 2 处生效），带着缺口合并进了 main。修订脚本（同文件多块聚合 + 落盘前自检）后用一笔独立的 docs 提交补记并先行合并；本批收官沿用修订后的脚本，dry run 后核对字符增量、apply 后逐处核对特征串。
+- **relay「首连失败」的定性错了两次订正（R183 → R210）**，这是本批最大的一处计划与实际的偏差：
+  1. 计划（据 E1 探查报告）定性为「满负载下 loopback 首连遭传输层瞬断」，修法是测试侧首连有界重试 `startRelayWithRetry`（Task 2 的 2B、修复轮 1 挪到 `test/support/relay-retry{.ts,.spec.ts}` 并套到 renew 的 static token 用例）。它把概率压低了，但没有根治：修复前树的满负载第 24 轮在重试在场时命中，3 次尝试全败——如果真是瞬断，重试早该恢复。
+  2. 追查（仓外一次性探针，不进提交）：先排除 ephemeral 端口耗尽（一轮内回环 TIME_WAIT 峰值 905，上限 16384）、fd 上限（软上限 1048576）、宿主机级回环故障（旁路探针 12907 次探测零错误）；复刻「起桩 → 连 → 关」节奏的紧循环里，通配桩 3000 轮 8–9 次首连错误（`Unexpected server response: 404 / 200 / 401`——应答的是别的进程的 HTTP 服务器、`ECONNRESET`），桩绑 `127.0.0.1` 时两轮各 3000 次零错误；最小实验证明 macOS 上通配双栈监听可以与另一进程的 `127.0.0.1` 具体监听共用同一个端口号（内核不报 EADDRINUSE；两端都绑 `127.0.0.1` 则不能；IPv4 通配 `0.0.0.0` 扫完 15775 个端口不撞——互盲只发生在跨地址族）。
+  3. 根因：桩的通配端口 0 监听与本机任意一个 `127.0.0.1` 具体监听撞号即被接管——整套 jest 并行时别的 worker 里的长寿命测试服务、以及本机常驻的 29 个回环监听（IDE / 语言服务等）都算；桩端口整个用例不变，所以重试无效；`relay-client.ts:581-583` 的空 error handler 吞掉了真因，日志里只剩「relay 首连失败」。范围化复审 3 用整圈扫描的六向矩阵把机制钉准：盲是**单向**的——Node 缺省 `listen(0)` 绑的 IPv6 双栈通配 `::`，它的端口 0 分配看不见任何 IPv4 套接字；`127.0.0.1` 与 `0.0.0.0` 的分配反过来什么都看得见。控制器初稿写的「互相看不见」不准，随复审 3 修复轮订正。
+  4. 修法：桩显式绑 `127.0.0.1`（成熟产品同款：supertest 7 对被测应用一律 `app.listen(0, '127.0.0.1')`，注释原话就是这件事），撤销前提不成立的重试助手（修复轮 3）；受控复现——占位进程把 ephemeral 范围 15/16 的端口绑成 `127.0.0.1` 监听——把「是否暴露」变成确定性实验：服务端 `relay-member` 修前 7 条全红、修后全绿。普查发现桌面 `tests/ai` 还有 7 处同形桩，同一实验下 81 条里 42 条红 → 随 Task 4 一并修。
+  5. 连带订正：「不在本批」第 4 条（见下）、台账 P3-40 (16) h) k) 两条观察作废；E1 报告里的否定性事实（「不是端口 / 地址问题」）没有再做一次独立核对，是这次多绕两轮的直接原因。
+- **「不在本批」第 4 条事实有误（R195），随后整条作废（R210）**：E1 报告与计划写的「`relay-client-renew.spec.ts` / `relay-client.spec.ts` 未观察到红」不实——前者 7 处、后者 3 处 start 点，renew 的 static token 用例在批 3 全量日志里红过。整分支审阅的 Important 1 指出后，修复轮 1 把重试助手套到那一处、其余 9 处登记为未关闭；根因订正后这一整条不再成立（`relay-client.spec.ts` 走 ws mock、本就不暴露；renew 的 AK 模式 start 点由桩绑拨号地址一并覆盖，占位复现修前 9 条红 6 条、修后全绿）。
+- **批内追加两个任务与一个修复轮（R213 / R214 / R215）**：Task 4——桌面侧 7 处同形桩同根因同修法；复审 3 修复轮——复审发现同一次目录改名（2026-12-02 `6d762943`，`domains/server` → `console`）还漏了三处：`vitest.e2e.config.ts` 的 include（`npm run test:e2e:ui` 与下一条同样名存实亡）、`tsconfig.witness.json` 的 include（witness 类型门对 `protocol-package.test.ts` 静默失效三周）、`workflow-graphs.md` 的旧路径——预演时三处都是改一行即转绿（UI 冒烟 5 / 5、witness `tsc --noEmit` exit 0，没有积压的类型债），所以并入本批；Task 5——普查时发现 `npm run test:e2e:relayE2E` 自 2026-12-02（`domains/server` → `console` 改名）起名存实亡（vitest include 仍是旧路径，实跑 `No test files found`），include 改对后 10 条里 jwt⑨ CRL 红。分诊确认是测试过期而非产品回归：`984f2aad`（2026-12-05，AR 批 P2-1）有意改了语义——CRL 名单应用后对存量连接做命中复查拆除（`crl.spec.ts` 有单测钉住），而 E2E 的 jwt⑨ 还在断言「存量不断」；E2E 那时已跑不起来三天，所以改语义的批次看不到它。jwt⑨ 对齐后 10 / 10。范围化复审 3 同时指出两处由本批引入或暴露的事实错误，随修复轮订正：桩注释里的「端口 0 的分配互相看不见」（应为单向）、设计文档里仍写着 P2-1 之前「存量不断」的 ⑨ 文案。
+- **即写锚：从「不做源头排水」到「成对排水」（R193 → R196 → R205）**：三次修订。(1) 计划只改受害者（轮询条件），不做排水的理由是编辑面大且 ⑥b 用例会让排水白等；(2) 整分支审阅指出残余窗口的披露口径不准——单条迟到写落在轮询观察之前即可判红，不需要「两条迟到写夹住」——且前述理由混淆了 describe 级 afterEach 方案与逐用例排水 → 修复轮 1 给四个写样本用例收尾加排水；(3) 范围化复审判定排水空转：四个用例写的都是 `samples=4`、族行跨用例存续，收尾的等待被旧行即时满足（控制器在 `984bb922` 上先核实——「单轮等价锚」的即写拖慢 300ms、把排水换成立即断言仍 7 passed；修复轮 2 的实现者开工时把同款空转证明做成 S0 又跑了一遍）→ 修复轮 2 补「开场清族行」，三对红绿探针成立。
+- **提交标题过头（R207）**：`a0c82782` 的标题写「关闭迟到写残余窗口」，实际由修复轮 2 的 `f10129ac` 关闭；`f68bfee1` / `af208059` 的标题写「首连瞬态有界重试」，其前提后被 R210 证伪。已落历史的标题不重写。
+- **处方与实现的零偏离**：每次实现后控制器做强校验（从基线机械应用处方后与提交逐字节比对）——Task 1 六个文件、Task 2 三个文件、Task 3 一个文件、修复轮 1 八个文件、修复轮 2 两个文件、修复轮 3 四个文件、Task 4 七个文件、Task 5 三个文件、复审 3 修复轮五个文件，全部逐字节一致。
+- **计划勘误**：Task 2 Step 3 第二条自查命令的相对路径以仓根为基准，却排在一条 `cd "$W/apps/tianshu-server"` 之后（实现者按意图处理）。
+- **处方预演（R191 / R204 / R208 / R212 / R215）**：每份处方都在派实现者之前先由控制器机械应用到工作树、跑测试与两端 lint、再还原。预演当场暴露计划里三处 prettier 断行与一处自查口径、修复轮 1 处方里两处产出问题（守卫里多打一个方括号、单测文件尾 `});});` 粘行）、Task 4 处方里一处缩进问题（两个类静态方法体里的桩是 4 空格缩进，按 2 空格子串命中后注释缩进少两格）——批 3 终验 lint 红的那类问题没有再出现。
+
+### 审阅
+
+- **三个任务的审阅**（sonnet）：全部需求符合度 ✅、Approved，Critical 0 / Important 0。Minor 合计 5 条：Task 1 一条经控制器核实为误报（提交与任务书逐字节一致）；Task 2 三条（残余窄窗 / docstring 措辞 / 存量输出噪音）与 Task 3 一条（反查正则不认尾逗号折行）递延到整分支审阅一并 triage。
+- **整分支审阅**（opus，`b2e15ac9..9f77fc98`，10 个测试文件）：实现与计划零偏离、零生产改动、断言零弱化；**With fixes——0 Critical / 1 Important / 5 Minor**。Important 1 是计划的事实错误（见上）；Minor 为残余窗口的披露口径、`isThenable` 插在 JSDoc 与 `waitFor` 之间、抛 `TypeError` 时丢下 thenable、守卫两条覆盖缺口、`connections[0]` 理论残余。
+- **修复轮 1**（→ `af208059` / `a0c82782` / `984bb922`）：重试助手挪 `test/support` 并套到 renew 的 static token 用例；`waitFor` 接住被丢下的 thenable、`isThenable` 归位、单测第 5 条；即写锚源头排水；守卫 `hookFileNames` 抽函数并放宽、表值检查、`.js` 并存断言。
+- **范围化复审 1**（sonnet）：七条里六条 ADDRESSED，**Minor 1（即写锚残余窗口）NOT ADDRESSED**——排水空转；修复 diff 引入两个新 Minor（注释与提交标题过头、`matchAll` 迭代器上直接 `map`）。
+- **修复轮 2**（同一实现者，→ `f10129ac` / `399df8ea`）：四个写样本用例开场清族行、helper 与即写锚注释订正；`hookFileNames` 先展开再 map。
+- **范围化复审 2**（sonnet）：三条全部 ADDRESSED——复审自己推了一遍时序链，确认紧邻即写锚的「单轮等价锚」的写入在其用例结束前落库；修复 diff 无新问题、无范围外观察。
+- **范围化复审 3**（opus，`399df8ea..cbc79f3d`，修复轮 3 + Task 4 + Task 5 合审）：需求符合度 Approved、质量 Approved——Critical 0 / Important 1（范围外）/ Minor 6。主张 A–H 全部成立：复审自己跑了最小实验并补了六向整圈扫描矩阵、ws 库层对照（占位环境下通配桩 40 / 40 握手失败、`127.0.0.1` 桩 40 / 40 成功）、HEAD 上的受控复现（服务端 16 / 16、桌面 81 / 81）与 relay E2E（四遍 10 / 10）；另查明 `session-send.spec.ts` 的 `app.listen(0)` 在 Fastify 5 下根本不是通配监听。七条的处置：R3-1（`npm run test:e2e:ui` 名存实亡）、R3-6（witness 配置与 `workflow-graphs.md` 的旧路径）→ 修复轮清掉；R3-2（桩注释「互相看不见」应为单向）、R3-3（设计文档 ⑨ 文案）→ 同一修复轮订正；R3-4（计划仍以重试为处方、注释引用的裁定编号待回写）→ 由本节与 spec 表兑现，并在 Task 2 标题下加执行期订正指针；R3-5（`e2e-relay-e2e.ts` 不在任何 tsc 门内、独立 tsc 报 5 处既有类型错）→ 记台账；R3-7（实现者报告里「两处路径订正」实为一处）→ 报告是草稿，不追改。
+- **复审 3 修复轮**（Task 5 的同一实现者，→ `d0996432`）：五个文件——两处 include、一处文档旧路径、桩注释、设计文档三处文案。
+- **修复轮的范围化复审**（sonnet）：需求符合度 Approved、质量 Approved——Critical 0 / Important 0 / Minor 3（均为备注级）。R4-1：收官文档把设计文档 ⑨ 的「名单外存量不断」精化为「命中 server 的配对 client 随之 4003，名单外的存量配对不受影响」（原话在配对粒度成立、单连接粒度不严格——吊销配对的 client 腿自身 ak 在名单外，却随 server 掉线被连带拆除）；R4-2：仓内仅存的两处旧路径字样是历史溯源注释，不是漏改；R4-3：修复轮的验证集没含两个 vitest 配置的桌面 eslint，控制器补跑 exit 0
+
+### 残留
+
+1. **E2E 依赖系统代理可用**（台账 P3-38 (15)，R209）：本机系统 PAC 不可达期间，`npm run test:e2e:server` 与 `npm run test:e2e:uitest` 原样跑首步必红——修好网络环境，或带垫片跑。产品面的同款已知近似：真用户在 PAC 不可达的网络下跑用例，首步同样超时。
+2. **relay 可观测性与测试卫生的两条观察**（台账 P3-40 (16) i) j)）：`src/relay/relay-client.ts:581-583` 的空 error handler 吞掉传输层 errno——「relay 首连失败」的日志里看不到真因，这次定因因此多绕了两轮（属生产侧改动）；`relay-client-renew.spec.ts` 的桩 relay 在用例体内才关，用例在 close 之前失败时 jest 进程不退出。另：`session-send.spec.ts` 的 `app.listen(0)` 记观察不动——复审 3 查明它在 Fastify 5 下不是通配监听（缺省 host `localhost`、绑在 `::1` 上，客户端拨的 `app.getUrl()` 就是它），占位复现下 16 条全绿（k)）。
+3. **两条复活的 E2E 未进常设矩阵 / CI**（台账 P3-40 (16) l)，R214 / R215）：`npm run test:e2e:relayE2E`（依赖服务端 dist 先建好；且 `e2e-relay-e2e.ts` 不在任何 tsc 门内，独立 tsc 报 5 处既有类型错）与 `npm run test:e2e:ui`——本批在最终树的验证里各单跑为证；接入常设验证脚本与 CI、把 `e2e-relay-e2e.ts` 纳入 `tsconfig.e2e.json` 并清类型债归人。
+4. **CI 未接入 `test:e2e:uitest`**（台账 P3-38 (12)，R180）；守卫的 WATCH 仍是黑名单（白名单化评估后不做，R181）；路径分隔符维持不做。
+5. **未复验**：桌面 `relay-transport` 的尾事件只有统计口径；批 3 留下的两点未变——`quitAndInstall` 未在打包态实跑、`test:e2e:server` 首用的浏览器下载在慢网络下必红（台账 P3-38 (14)）。
+6. **仍挂账**（复杂度台账）：零 hook 配置下每回合的毫秒级开销（P3-39 (15)(23)、P3-40 (10)）、`tool-gate.ts` 硬线去重、`chat-runner.service.ts` 外迁、桌面 `session-transcript.ts` 拆分、长寿命进程的门面会话态、twin 收编（P3-40 (9)，2027-06-30 前）；功能缺口与 spec §10 的后续项属新需求。

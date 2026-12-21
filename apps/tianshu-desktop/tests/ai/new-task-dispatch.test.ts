@@ -46,6 +46,7 @@ import {
   mapDispatchError,
 } from "@/domains/ai/new-task/lib/dispatch";
 import { useNewTaskStore } from "@/domains/ai/new-task/store/new-task-store";
+import { useBlockedDraftStore } from "@/domains/ai/chat/store/blocked-draft.store";
 
 const navigate = vi.fn();
 
@@ -71,8 +72,12 @@ describe("dispatchNewTask", () => {
     invokeMock.mockReset();
     navigate.mockReset();
     invalidateMock.mockReset();
+    // toast 不重置会跨用例残留调用记录——waitFor(toHaveBeenCalled) 被历史
+    // 调用短路，断言具体参数的新用例等不到本次回调
+    toastMock.error.mockReset();
     invalidateMock.mockImplementation(async () => {});
     useNewTaskStore.getState().resetDraft();
+    useBlockedDraftStore.setState({ drafts: {} });
     // 三配置跨用例持久（resetDraft 不清）——显式回基线避免用例间顺序耦合
     useNewTaskStore.getState().setWorkspaceId(2);
     useNewTaskStore.getState().setAccessMode("default");
@@ -218,6 +223,50 @@ describe("dispatchNewTask", () => {
       replace: true,
     });
     await vi.waitFor(() => expect(toastMock.error).toHaveBeenCalled());
+  });
+
+  it("send 被 UserPromptSubmit hook 拦截：toast 带理由，原文登记为新会话的待回填草稿（消费即清）", async () => {
+    invokeMock.mockImplementation((channel: string) => {
+      if (channel === "session:create") {
+        return Promise.resolve(SESSION);
+      }
+      if (channel === "chat:send") {
+        // Electron invoke 拒绝壳（preload 的 invoke 直通不剥）+ 前缀码
+        return Promise.reject(
+          new Error(
+            "Error invoking remote method 'chat:send': Error: HOOK_PROMPT_BLOCKED: 提示须写明验收标准",
+          ),
+        );
+      }
+      return Promise.resolve(null);
+    });
+    await dispatchNewTask({ navigate, queryClient });
+    await vi.waitFor(() => expect(toastMock.error).toHaveBeenCalled());
+    expect(toastMock.error).toHaveBeenCalledWith(
+      "mapped:chat:errors.HOOK_PROMPT_BLOCKED",
+    );
+    expect(navigate).toHaveBeenCalledWith("/module/ai?session=9", {
+      replace: true,
+    });
+    expect(useBlockedDraftStore.getState().consumeBlockedDraft(9)).toBe(
+      "帮我写周报",
+    );
+    expect(useBlockedDraftStore.getState().consumeBlockedDraft(9)).toBeNull();
+  });
+
+  it("send 其它早期失败：不登记待回填草稿（消息可能已落库，回填即重复）", async () => {
+    invokeMock.mockImplementation((channel: string) => {
+      if (channel === "session:create") {
+        return Promise.resolve(SESSION);
+      }
+      if (channel === "chat:send") {
+        return Promise.reject(new Error("network"));
+      }
+      return Promise.resolve(null);
+    });
+    await dispatchNewTask({ navigate, queryClient });
+    await vi.waitFor(() => expect(toastMock.error).toHaveBeenCalled());
+    expect(useBlockedDraftStore.getState().drafts).toEqual({});
   });
 
   it("chat:send 挂起（流式生成中）不阻塞导航——跳转不等流结束", async () => {

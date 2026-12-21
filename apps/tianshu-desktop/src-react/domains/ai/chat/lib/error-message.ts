@@ -18,9 +18,15 @@ const PREFIX_SEPARATOR = ": ";
  *  直通不剥）——不剥壳则码表精确匹配落空，用户看到原始包装串 */
 const INVOKE_WRAPPER_RE = /^Error invoking remote method '[^']*': (?:Error: )?/;
 
-export function mapIpcError(e: unknown): string {
+/** Electron invoke 拒绝 → 去壳后的原消息（mapIpcError 与 isHookPromptBlocked
+ *  同一口径） */
+export function unwrapIpcError(e: unknown): string {
   const raw = e instanceof Error ? e.message : String(e);
-  const message = raw.replace(INVOKE_WRAPPER_RE, "");
+  return raw.replace(INVOKE_WRAPPER_RE, "");
+}
+
+export function mapIpcError(e: unknown): string {
+  const message = unwrapIpcError(e);
   if ((CHAT_BIZ_ERROR_CODES as readonly string[]).includes(message)) {
     return i18n.t(`chat:errors.${message}`);
   }
@@ -53,4 +59,17 @@ export function isStreamErrorToastSuppressed(
  *  chunk 到达（HK 批 3 远程拦截桥，裁定 R80） */
 export function hookPromptBlockedMessage(message: string): string {
   return mapIpcError(new Error(`HOOK_PROMPT_BLOCKED: ${message}`));
+}
+
+/** 本地主机的 send 是否因 UserPromptSubmit hook 拦截而拒绝：前缀码
+ *  `HOOK_PROMPT_BLOCKED`，detail = 拦截理由。此时用户消息未落库——调用方
+ *  据此回填草稿；其它早期失败不在此列（消息可能已落库，回填即重复）。
+ *  远程主机的 send 不因拦截拒绝（202 即受理，拦截只经流内 chunk 到达，
+ *  裁定 R80），走不到这里 */
+export function isHookPromptBlocked(e: unknown): boolean {
+  const message = unwrapIpcError(e);
+  return (
+    message === "HOOK_PROMPT_BLOCKED" ||
+    message.startsWith(`HOOK_PROMPT_BLOCKED${PREFIX_SEPARATOR}`)
+  );
 }

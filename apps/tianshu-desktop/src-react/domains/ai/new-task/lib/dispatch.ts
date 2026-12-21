@@ -8,7 +8,8 @@
  * [full: setPermission] → 失效 ["sessions"] 缓存 → send（发起即继续不等流
  * 结束）→ 清草稿跳会话。
  * create/读引用失败抛错（调用方 NewTaskView catch 后 toast）草稿保留落地页；
- * send 例外——session 已建立仅早期失败 toast，仍导航
+ * send 例外——session 已建立仅早期失败 toast，仍导航（被 Hook 拦截时
+ * 原文回填新会话的输入框——blocked-draft.store）
  */
 import i18n from "@/i18n";
 import { toast } from "sonner";
@@ -17,7 +18,8 @@ import type { QueryClient } from "@tanstack/react-query";
 import SessionApi from "../../api/session.api";
 import ChatApi from "../../api/chat.api";
 import SkillApi from "../../skills/api/skill.api";
-import { mapIpcError } from "../../chat/lib/error-message";
+import { isHookPromptBlocked, mapIpcError } from "../../chat/lib/error-message";
+import { useBlockedDraftStore } from "../../chat/store/blocked-draft.store";
 import { buildInjectedContent } from "../../chat/lib/build-injected-content";
 import { type PendingFile, splitImageFiles } from "../../chat/lib/pending-file";
 import { isImagePath } from "../../chat/lib/image-file";
@@ -158,6 +160,14 @@ export async function dispatchNewTask({
     images,
   }).catch((e) => {
     toast.error(mapDispatchError(e));
+    // 首条消息被 UserPromptSubmit hook 拦截（本地主机：send 以
+    // HOOK_PROMPT_BLOCKED 拒绝、消息未落库）：原文回填到新会话的输入框
+    // （blocked-draft.store——跳转落点的 ChatInput 消费）。只回填文本，
+    // 附件不回填；远程主机的拦截只经流内 chunk 到达、send 不拒绝（R80），
+    // 不在此列
+    if (isHookPromptBlocked(e)) {
+      useBlockedDraftStore.getState().setBlockedDraft(created.id, content);
+    }
   });
   useNewTaskStore.getState().resetDraft();
   navigate(`/module/ai?session=${created.id}`, { replace: true });

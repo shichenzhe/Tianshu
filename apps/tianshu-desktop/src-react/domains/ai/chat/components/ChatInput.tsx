@@ -44,6 +44,7 @@ import SkillApi from "../../skills/api/skill.api";
 import AssistantApi from "../../api/assistant.api";
 import LibraryApi from "../../library/api/library.api";
 import { useDebouncedValue } from "../hooks/use-debounced-value";
+import { useBlockedDraftStore } from "../store/blocked-draft.store";
 import { isOversizeError } from "../../new-task/lib/attach";
 import { mapIpcError } from "../lib/error-message";
 
@@ -303,6 +304,26 @@ export default function ChatInput({
       }
     }
   }, [planPrompt]);
+
+  // 被拦截草稿回填（blocked-draft.store）：订阅本会话的待回填草稿——挂载
+  // 时已在表里（拦截先于跳转落点挂载）或运行期才登记（拦截晚于挂载，
+  // hook 评估可至 60s）都经同一 effect 消费；以 consume 的返回值为准
+  // （StrictMode 双跑 effect 的第二次得 null，不重复追加）；输入框已有
+  // 内容则换行追加
+  const blockedDraft = useBlockedDraftStore((s) => s.drafts[sessionId]);
+  useEffect(() => {
+    if (blockedDraft === undefined) {
+      return;
+    }
+    const draft = useBlockedDraftStore
+      .getState()
+      .consumeBlockedDraft(sessionId);
+    if (draft === null) {
+      return;
+    }
+    setContent((prev) => (prev.trim() ? `${prev}\n${draft}` : draft));
+    textareaRef.current?.focus();
+  }, [blockedDraft, sessionId]);
 
   // 拖入图片受控注入（T22 文件窗）：drop 层落盘后的条目并入粘贴附件
   // （path 去重），并入即回调消费方清空（读后即清防二次并入）；随后

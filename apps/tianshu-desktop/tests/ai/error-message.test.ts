@@ -14,7 +14,10 @@ vi.mock("@/i18n", () => ({
 }));
 
 import i18n from "@/i18n";
-import { mapIpcError } from "../../src-react/domains/ai/chat/lib/error-message";
+import {
+  isHookPromptBlocked,
+  mapIpcError,
+} from "../../src-react/domains/ai/chat/lib/error-message";
 import zhChat from "../../src-react/i18n/locales/zh-CN/chat.json";
 import enChat from "../../src-react/i18n/locales/en-US/chat.json";
 
@@ -165,5 +168,24 @@ describe("mapIpcError", () => {
     ).toBe(
       "The transcript contains corrupted lines (lines 2,5) and cannot be imported",
     );
+  });
+});
+
+describe("isHookPromptBlocked", () => {
+  it("前缀码（带理由）与 invoke 拒绝壳都认；形近消息与其它错误不认", () => {
+    expect(
+      isHookPromptBlocked(new Error("HOOK_PROMPT_BLOCKED: 提示须写明验收标准")),
+    ).toBe(true);
+    expect(
+      isHookPromptBlocked(
+        new Error(
+          "Error invoking remote method 'chat:send': Error: HOOK_PROMPT_BLOCKED: x",
+        ),
+      ),
+    ).toBe(true);
+    expect(isHookPromptBlocked(new Error("HOOK_PROMPT_BLOCKED"))).toBe(true);
+    expect(isHookPromptBlocked(new Error("HOOK_PROMPT_BLOCKED_X"))).toBe(false);
+    expect(isHookPromptBlocked(new Error("network"))).toBe(false);
+    expect(isHookPromptBlocked("plain string")).toBe(false);
   });
 });

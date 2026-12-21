@@ -328,6 +328,17 @@ export function transcriptErrorMessageOf(error: unknown): string {
   return truncateErrorMessage(text);
 }
 
+/** 落库返回行里的消息 id（两端编排器同形代码的单份实现：替身返回非行对象
+ *  时为 undefined）——桌面与服务端编排器共用（turn_end.assistantMessageId） */
+export function messageIdOf(saved: unknown): number | undefined {
+  return typeof saved === "object" &&
+    saved !== null &&
+    "id" in saved &&
+    typeof saved.id === "number"
+    ? saved.id
+    : undefined;
+}
+
 /**
  * 回合收尾状态（编排器 finally 的同形三元）：异常逃逸 interrupted 优先
  * （未落终态），其次用户中止 aborted、错误轮 error，其余 completed

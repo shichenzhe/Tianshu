@@ -40,7 +40,15 @@ export interface TranscriptImport {
 }
 
 export type TranscriptImportError =
-  "NOT_TRANSCRIPT" | "UNSUPPORTED_SCHEMA" | "CORRUPT_LINES" | "EMPTY";
+  | "NOT_TRANSCRIPT"
+  | "UNSUPPORTED_SCHEMA"
+  | "CORRUPT_LINES"
+  | "EMPTY"
+  | "TOO_LARGE";
+
+/** 导入体积上限（按 UTF-8 字节计）：桌面入口按文件字节数先行拒绝；纯函数
+ *  入口按字符数兜底——字符数超过它则字节数必然超过它 */
+export const TRANSCRIPT_IMPORT_MAX_BYTES = 64 * 1024 * 1024;
 
 export type TranscriptImportResult =
   | { ok: true; value: TranscriptImport }
@@ -157,11 +165,50 @@ function importValueOf(
   };
 }
 
+/** 消息记录的结构校验：blocks 须为「带字符串 type 的对象」数组。导入落库的
+ *  blocks 列会被渲染层直接 JSON.parse 并按 type 分派——只有 blocksRaw 的
+ *  保全行与形状不合法的块都不放行（判坏行） */
+function hasConformingBlocks(message: MessageTranscriptRecord): boolean {
+  return (
+    message.blocks !== null &&
+    Array.isArray(message.blocks) &&
+    message.blocks.every(
+      (block) =>
+        typeof block === "object" &&
+        block !== null &&
+        !Array.isArray(block) &&
+        typeof (block as { type?: unknown }).type === "string",
+    )
+  );
+}
+
+/** 结构不合规的消息记录行号（升序） */
+function badMessageLines(records: ParsedRecords, lines: number[]): number[] {
+  const bad: number[] = [];
+  for (let i = 0; i < records.length; i += 1) {
+    const record = records[i];
+    if (isMessageRecordType(record.type)) {
+      const message = record as MessageTranscriptRecord;
+      if (!hasConformingBlocks(message)) {
+        bad.push(lines[i]);
+      }
+    }
+  }
+  return bad;
+}
+
 export function parseTranscriptImport(text: string): TranscriptImportResult {
+  if (text.length > TRANSCRIPT_IMPORT_MAX_BYTES) {
+    return reject("TOO_LARGE");
+  }
   const { records, lines, skipped } = parseTranscriptText(text);
   const early = headErrorOf(records, skipped);
   if (early !== null) {
     return early;
+  }
+  const badLines = badMessageLines(records, lines);
+  if (badLines.length > 0) {
+    return reject("CORRUPT_LINES", badLines.join(","));
   }
   const index = buildTranscriptIndex(records);
   if (!index) {

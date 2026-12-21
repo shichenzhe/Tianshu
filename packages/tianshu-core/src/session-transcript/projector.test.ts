@@ -762,4 +762,37 @@ describe("SessionTranscriptProjector", () => {
         .sort(),
     );
   });
+
+  // 行查询分块（挂账清偿批 2，P3-38 (1)）：单条 `id IN (…)` 受 SQLite
+  // 绑定变量上限约束——约 3.2 万条消息的会话全量重建即失败
+  it("行查询按 900 条分块：2000 个 id 恰 3 段（900/900/200）、每段升序，返回行与替身库全量升序一致", async () => {
+    const { state, db } = makeDb();
+    state.sessions.push(sessionRow());
+    const ids = Array.from({ length: 2000 }, (_, i) => i + 1);
+    for (const id of ids) {
+      state.messages.push(messageRow(id, id % 2 === 0 ? "assistant" : "user"));
+    }
+    // id 探测倒序返回：分块前须先升序（否则首段即倒序、断言红）
+    (db.message.findIds as Mock).mockImplementationOnce(async () =>
+      [...ids].reverse().map((id) => ({ id })),
+    );
+    const projector = makeProjector(db);
+    await projector.sync(12);
+    const findMany = db.message.findMany as Mock;
+    expect(findMany).toHaveBeenCalledTimes(3);
+    const chunks = findMany.mock.calls.map(
+      (call) => call[0].where.id.in as number[],
+    );
+    expect(chunks.map((chunk) => chunk.length)).toEqual([900, 900, 200]);
+    for (const chunk of chunks) {
+      expect([...chunk]).toEqual([...chunk].sort((a, b) => a - b));
+    }
+    expect(
+      parseTranscriptText(readFileSync(fileOf(12), "utf8"))
+        .records.filter(
+          (record) => record.type === "user" || record.type === "assistant",
+        )
+        .map((record) => (record as { messageId?: number }).messageId),
+    ).toEqual(ids);
+  });
 });

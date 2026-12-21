@@ -131,6 +131,10 @@ const MAX_TRACKED_SESSIONS = 200;
 const WARN_INTERVAL_MS = 60_000;
 const SWEEP_CHUNK = 500;
 
+/** 按 id 集取行的单次查询上限：留在 SQLite 绑定变量上限（旧版 999）之下——
+ *  超长会话全量重建时 id 集可达数万 */
+const ROW_QUERY_CHUNK = 900;
+
 interface OpenTurn {
   turnKey: string;
   startedAt: number;
@@ -505,7 +509,9 @@ export class SessionTranscriptProjector implements TranscriptTurnHooks {
     return this.findRows(sessionId, wanted);
   }
 
-  /** 按 id 集取库行并归一（空集短路，不发查询） */
+  /** 按 id 集取库行并归一（空集短路，不发查询）。id 集先升序再分块查询后
+   *  拼接：单条 `id IN (…)` 受 SQLite 绑定变量上限约束，约 3.2 万条消息起
+   *  失败；分块后每块按 id 升序返回，块间按起始 id 升序，整体仍升序 */
   private async findRows(
     sessionId: number,
     ids: number[],
@@ -513,10 +519,19 @@ export class SessionTranscriptProjector implements TranscriptTurnHooks {
     if (ids.length === 0) {
       return [];
     }
-    const rows = (await this.deps.db.message.findMany({
-      where: { sessionId, id: { in: ids } },
-      orderBy: { id: "asc" },
-    })) as unknown[];
+    const sorted = [...ids].sort((a, b) => a - b);
+    const rows: unknown[] = [];
+    for (let i = 0; i < sorted.length; i += ROW_QUERY_CHUNK) {
+      rows.push(
+        ...((await this.deps.db.message.findMany({
+          where: {
+            sessionId,
+            id: { in: sorted.slice(i, i + ROW_QUERY_CHUNK) },
+          },
+          orderBy: { id: "asc" },
+        })) as unknown[]),
+      );
+    }
     return rows
       .map(asMessageRow)
       .filter((row): row is TranscriptMessageRow => row !== null);

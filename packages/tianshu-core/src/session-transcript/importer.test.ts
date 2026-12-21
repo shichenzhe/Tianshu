@@ -6,7 +6,7 @@ import {
   type TranscriptRecord,
   type TruncateRecord,
 } from "./records";
-import { parseTranscriptImport } from "./importer";
+import { parseTranscriptImport, TRANSCRIPT_IMPORT_MAX_BYTES } from "./importer";
 
 const env = { sessionId: 12, sessionUuid: "s-1" };
 const ts = "2026-12-19T00:00:00.000Z";
@@ -167,6 +167,48 @@ describe("parseTranscriptImport", () => {
           { originalId: 2, line: 3 },
         ],
       },
+    });
+  });
+
+  // 导入加固（挂账清偿批 2，P3-38 (4)）：体积上限 + 消息记录结构校验
+  it("超体积上限 → TOO_LARGE；只有 blocksRaw / 块无字符串 type 的消息记录 → CORRUPT_LINES 带行号", () => {
+    expect(
+      parseTranscriptImport("x".repeat(TRANSCRIPT_IMPORT_MAX_BYTES + 1)),
+    ).toEqual({ ok: false, error: "TOO_LARGE" });
+    const messageWith = (
+      overrides: Record<string, unknown>,
+    ): TranscriptRecord =>
+      ({ ...message(1, "user"), ...overrides }) as TranscriptRecord;
+    // 只有 blocksRaw（保全行，无 blocks 数组）→ 判坏行
+    expect(
+      parseTranscriptImport(
+        encodeRecord(meta()) +
+          encodeRecord(
+            messageWith({
+              blocks: null,
+              blocksRaw: '["not-an-object-block"]',
+            }),
+          ),
+      ),
+    ).toEqual({ ok: false, error: "CORRUPT_LINES", detail: "2" });
+    // blocks 里有不带字符串 type 的块 → 同判坏行
+    expect(
+      parseTranscriptImport(
+        encodeRecord(meta()) +
+          encodeRecord(messageWith({ blocks: [{ text: "无 type" }] })),
+      ),
+    ).toEqual({ ok: false, error: "CORRUPT_LINES", detail: "2" });
+  });
+
+  it("结构校验不拦合法样例：带字符串 type 的块照常 ok", () => {
+    const result = parseTranscriptImport(
+      encodeRecord(meta()) +
+        encodeRecord(message(1, "user")) +
+        encodeRecord(message(2, "assistant")),
+    );
+    expect(result).toMatchObject({
+      ok: true,
+      value: { messages: [{ originalId: 1 }, { originalId: 2 }] },
     });
   });
 });

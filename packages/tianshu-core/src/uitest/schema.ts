@@ -32,6 +32,8 @@
  *   prompt 的处理方式，枚举单份 ACT_DIALOGS——任何动作都可带）+ expect 臂
  *   matcher 增 dialog / download 两个事件断言（均无定位；必需 args 键照
  *   既有口径不在 schema 里守）。
+ * - DR 批 3 Task 1（2026-12-21）：用例级配置加可选 stepScreenshots（每步
+ *   截图开关，DR73——执行面在 runner，补图限时 STEP_SCREENSHOT_TIMEOUT_MS）。
  */
 import { z } from "zod";
 import { type UitestUploadFile, uitestUploadFilesSchema } from "./upload";
@@ -45,6 +47,13 @@ export const STEP_TIMEOUT_MS = 30_000;
  * 挂死保险），避免期望失败 detail 恒为「步骤超时」的系统性失真。
  */
 export const EXPECT_GRACE_MS = 1_000;
+/**
+ * DR 批 3（DR73 / 裁定 B3-2）：每步截图的补图限时（ms）——只约束 runner
+ * 的 attachStepScreenshot（步结果产出后 driver.viewportScreenshot() 的
+ * race 限时）；到时或抛错只少一张图，不改这一步的结论。不是步骤超时，
+ * 与 STEP_TIMEOUT_MS 无关。
+ */
+export const STEP_SCREENSHOT_TIMEOUT_MS = 5_000;
 /** 单次运行步骤数上限（parseSteps 同值硬上限） */
 export const MAX_STEPS = 200;
 /** 单次运行总时长预算（ms） */
@@ -533,6 +542,8 @@ export interface UitestCaseConfig {
   stopOnFailure?: boolean;
   retryCount?: number;
   harReplay?: boolean;
+  /** DR73：每步截图——通过 / 失败 / 异常且没带截图的原子步补一张视口图；缺省不开 */
+  stepScreenshots?: boolean;
 }
 
 const caseConfigSchema: z.ZodType<UitestCaseConfig> = z.object({
@@ -549,6 +560,7 @@ const caseConfigSchema: z.ZodType<UitestCaseConfig> = z.object({
   stopOnFailure: z.boolean().optional(),
   retryCount: z.number().int().min(0).max(2).optional(),
   harReplay: z.boolean().optional(),
+  stepScreenshots: z.boolean().optional(),
 });
 
 /** configJson 文本 → 配置对象：null/空串返回 null（全缺省）；非法抛带原因 Error */

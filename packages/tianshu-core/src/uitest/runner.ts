@@ -73,6 +73,14 @@
  * PA 批 4c 终审修复波（2026-12-16）：步起点改取缓冲末条的序号
  * （dialogMarkOf）、步后按序号取——环形缓冲淘汰旧条目后提示仍在；两个
  * 助手导出给会话工具的每会话回喂游标复用。
+ * DR 批 3 Task 1（2026-12-21）：每步截图（DR74）——opts.stepScreenshots
+ * 打开时，runStep 产出的结果（顶层步与块内子步）是通过 / 失败 / 异常且
+ * 没带截图的，在步结果产出之后、下一步开始之前补一张
+ * driver.viewportScreenshot() 视口图挂到 outcome screenshot
+ * （attachStepScreenshot——跳过的步、视觉断言步、自带截图的步不补；
+ * 限时 STEP_SCREENSHOT_TIMEOUT_MS，失败只少一张图不改这一步的结论；
+ * 补图耗时计入该步 durationMs）。缺省不开；只有桌面 replayCase 会传
+ * （DR75）。
  */
 import { interpolateStep, UitestVarError } from "./interpolate";
 import type { InterpVars } from "./interpolate";
@@ -82,6 +90,7 @@ import {
   EXPECT_GRACE_MS,
   framesOf,
   RUN_BUDGET_MS,
+  STEP_SCREENSHOT_TIMEOUT_MS,
   STEP_TIMEOUT_MS,
 } from "./schema";
 import type {
@@ -276,6 +285,8 @@ export interface RunTestStepsOptions {
    * error 语义；非步级 failed 不进 heal 链）
    */
   netMocks?: UitestNetMock[];
+  /** DR74：语义同 UitestCaseConfig.stepScreenshots；只有桌面的 replayCase 会传（DR75） */
+  stepScreenshots?: boolean;
 }
 
 /** 未知异常转可读文案 */
@@ -721,6 +732,68 @@ async function runStep(
 }
 
 /**
+ * DR 批 3 Task 1（DR74 / 裁定 B3-2）：每步截图的「补不补」判定——通过 /
+ * 失败 / 异常且没带 screenshot 的结果才补。四种不补：
+ * - 开关没开（opts.stepScreenshots 缺省 / 非 true——零调用零行为变化）；
+ * - 已带 screenshot（screenshot 步、视觉断言步成败落图与比对后段异常
+ *   落图）——自带截图的不再补；
+ * - status 为 skipped（skipped 补标）；
+ * - 视觉断言步（expect + matcher screenshot）——它自己管截图，取不到图
+ *   时不落图：防「设为新基线」拿到一张不是比对用的图。
+ */
+function needsStepScreenshot(
+  step: AtomicStep,
+  outcome: StepOutcome,
+  opts: RunTestStepsOptions,
+): boolean {
+  if (opts.stepScreenshots !== true || outcome.screenshot !== undefined) {
+    return false;
+  }
+  if (outcome.status === "skipped") return false;
+  return !(step.kind === "expect" && step.matcher === "screenshot");
+}
+
+/**
+ * DR 批 3 Task 1（DR74 / 裁定 B3-2）：每步截图——给 runStep 产出的结果补
+ * 一张视口图（driver.viewportScreenshot()）挂到 outcome screenshot。适用面：
+ * - 只给 runStep 产出的结果补：顶层步与块内子步（executeSteps 的两个
+ *   调用点各套一层）；块汇总行、插值失败的占位、loop over 不是数组的
+ *   占位、skipped 补标都不经本函数；补不补由 needsStepScreenshot 判定
+ *   （自带截图的不再补、视觉断言步不补）；
+ * - 补图限时 STEP_SCREENSHOT_TIMEOUT_MS（raceTimeout，budgetCapped 恒
+ *   false——不受步骤预算钳制，超时文案不标「预算耗尽」）；到时或抛错
+ *   只少一张图：这一步的结论（status / detail）不动、后续步照常执行；
+ * - 补图等掉的时间计入该步 durationMs——成功、回空图（png 为空或零
+ *   字节，不挂图）、超时或抛错三个出口对称（withElapsed；startedAt
+ *   不动——于是进运行耗时与预算，trace 的步区间也盖住补图窗）。
+ */
+async function attachStepScreenshot(
+  driver: UitestDriver,
+  step: AtomicStep,
+  outcome: StepOutcome,
+  opts: RunTestStepsOptions,
+): Promise<StepOutcome> {
+  if (!needsStepScreenshot(step, outcome, opts)) return outcome;
+  const startedAt = Date.now();
+  /** 等掉的时间计入该步 durationMs——成功 / 空图 / 超时或抛错三个出口共用 */
+  const withElapsed = (o: StepOutcome): StepOutcome => ({
+    ...o,
+    durationMs: o.durationMs + (Date.now() - startedAt),
+  });
+  try {
+    const png = await raceTimeout(
+      driver.viewportScreenshot(),
+      STEP_SCREENSHOT_TIMEOUT_MS,
+      false,
+    );
+    if (!png || png.length === 0) return withElapsed(outcome);
+    return { ...withElapsed(outcome), screenshot: png };
+  } catch {
+    return withElapsed(outcome); // 超时或抛错：只少一张图，这一步的结论不动
+  }
+}
+
+/**
  * EN3 块执行结论（EN1 stopOnFailure 判定面）："failed"/"error" 时
  * failed/runError 已在块内就地置位；"error"（含块内预算断路）恒停，
  * "failed" 由主循环按 opts.stopOnFailure 决定续停。
@@ -747,7 +820,11 @@ type BlockVerdict = "ok" | "failed" | "error";
  *   run 总时长超 RUN_BUDGET_MS → status:"error"）；
  * - 基建回调抛错按运行级 error 处理（驱动调用异常已在 runStep 内转为
  *   该步 failed，不进此分支；skipped 补标阶段 onStep 抛错则直接向外
- *   传播——由 runTestSteps 的 finally 保证 onDispose 先行回收）。
+ *   传播——由 runTestSteps 的 finally 保证 onDispose 先行回收）；
+ * - 每步截图（DR74）：opts.stepScreenshots 打开时 runStep 的产出经
+ *   attachStepScreenshot 补一张视口图（适用面见该函数头注）——补图发生
+ *   在步结果产出之后、下一步开始之前，补图耗时进该步 durationMs 与
+ *   预算；缺省不开零行为变化。
  */
 async function executeSteps(
   driver: UitestDriver,
@@ -955,12 +1032,11 @@ async function executeSteps(
         if (nestedVerdict !== "ok") return nestedVerdict;
         continue;
       }
-      const outcome = await runStep(
+      const outcome = await attachStepScreenshot(
         driver,
         target,
-        stepIndex,
+        await runStep(driver, target, stepIndex, opts, RUN_BUDGET_MS - elapsed),
         opts,
-        RUN_BUDGET_MS - elapsed,
       );
       // extract 数据流注入（EN2 同语义下沉块内）：子步 extract 产出同
       // 样入池，供同块后续子步与后续主步消费（变量名 = 插值后 name）
@@ -1053,12 +1129,11 @@ async function executeSteps(
         if (verdict === "failed" && stopOnFailure) break;
         continue;
       }
-      const outcome = await runStep(
+      const outcome = await attachStepScreenshot(
         driver,
         current,
-        i,
+        await runStep(driver, current, i, opts, RUN_BUDGET_MS - elapsed),
         opts,
-        RUN_BUDGET_MS - elapsed,
       );
       // extract 数据流注入（EN2）：passed 且产出非 undefined → 变量池
       // （变量名 = 插值后的 extract.name；非字符串产出 JSON 序列化）

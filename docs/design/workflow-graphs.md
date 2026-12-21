@@ -252,7 +252,7 @@ server 摘取了 graph CRUD + run 行写入原语（createRun/finishRun 自 mirr
 - **userId 伴生写死 `COMPANION_USER_ID`**（tianshu-config.entity，单伴生用户面）；workspace 解析：缺省取用户最近空间（id desc），显式传入校验归属
 - **executor 副本装配** `src/core/graph/executor-runtime.ts`：`installGraphExecutorRuntime(rt)` 进程级注入 PrismaService、run 落库原语 GraphRunStore（createRun/finishRun）、`publishRunUpdated` 事件出口（未注入不发——纯落库模式）、notify 桌面通知替代（无头端缺省无通道）、monitor 埋点（可选）、数据目录三件（skills/library/workflow-assets 缺省自数据根派生——`~/.tianshu-server`，TIANSHU_DATA_ROOT 优先）
 - **GA-T6 审查修**：run 发射单链收口（catch 落终点后 finally 恒清 inflight）——分叉三链会让无 handler 的分支在拒绝时触发 unhandledRejection，Node 15+ 默认进程崩溃，无人值守端把一次 DB 抖动放大为整机重启
-- e2e：`npm run test:e2e:graph`（`tests/ai/server/e2e-graph-smoke.ts` 本机起 server 打 HTTP 链）、`test:e2e:graphPg`（PG 变体）；桌面单测 30+ 文件（tests/ai/graph-*.test.ts：schema/compiler/executor 各节点族/http-guard/webhook 同步异步/run-nodes 端点/templates/intent-node/hybrid 等）
+- e2e：`npm run test:e2e:graph`（`tests/ai/console/e2e-graph-smoke.ts` 本机起 server 打 HTTP 链）、`test:e2e:graphPg`（PG 变体）；桌面单测 30+ 文件（tests/ai/graph-*.test.ts：schema/compiler/executor 各节点族/http-guard/webhook 同步异步/run-nodes 端点/templates/intent-node/hybrid 等）
 
 ### 4.2 能力协商与遥控面板
 

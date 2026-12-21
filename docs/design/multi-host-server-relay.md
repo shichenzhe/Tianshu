@@ -285,17 +285,18 @@ RELAY_CLOSE_CODES = {QUOTA_EXCEEDED:4005, ID_CONFLICT:4006, TENANT_FORBIDDEN:400
 续期：被控端常驻 10min 巡检；控制端短连接语义——建连前 shouldRenew 判定（剩<50% 换新）
 吊销：relay-admin 禁用 AK → CRL 名单生效（新连接 4001 拒）
   + 联动 POST relay /internal/kick → 存量在线连接即拆
+  + relay 拉到新名单后对存量命中复查拆除（P2-1，kick 丢失的补偿路径）
 审计：RaAuditLog append-only（action/operator/target/detail）
 ```
 
-**四链路 E2E 抓帧验证**（`apps/tianshu-desktop/tests/ai/console/e2e-relay-e2e.ts`（48.3K），`npm run test:e2e:relayE2E`（vitest.relay-e2e.config.ts），文件名无 .test. 段不进常规集）：本机**真 relay 子进程**（tianshu-server dist/src/relay/relay-main.js）+ 双端真实握手栈（控制端真 RelayTransport、被控端真 relay-client——setServerFaceDeps 内存替身 + Log/prisma 两桩，桩外握手/信封/路由/重连均生产代码路径）+ 双端与 relay 之间挂**透传抓帧 proxy**（ws 库，query 原样转接、双向帧全记录——所录即 relay 所见）。四条基础链路：
+**四链路 E2E 抓帧验证**（`apps/tianshu-desktop/tests/ai/console/e2e-relay-e2e.ts`，`npm run test:e2e:relayE2E`（vitest.relay-e2e.config.ts），文件名无 .test. 段不进常规集）：本机**真 relay 子进程**（tianshu-server dist/src/relay/relay-main.js）+ 双端真实握手栈（控制端真 RelayTransport、被控端真 relay-client——setServerFaceDeps 内存替身 + Log/prisma 两桩，桩外握手/信封/路由/重连均生产代码路径）+ 双端与 relay 之间挂**透传抓帧 proxy**（ws 库，query 原样转接、双向帧全记录——所录即 relay 所见）。四条基础链路：
 
 - ① 密文往返：hello→ack→req/res/event 全 e2e-secure 信封（TOFU 指纹自算与被控端静态对一致）；
 - ② relay 侧零明文：断言业务哨兵零泄漏、业务帧 kind 全为 e2e-secure（其余仅恒明文生命周期帧）；
 - ③ 降级路径：被控端 e2e=off → 控制端握手超时降级明文往返成功 + plaintext 标注（抓帧对照：明文 req 含哨兵——与 ② 互为反证）；
 - ④ 指纹不匹配：控制端配错指纹 → ack 即断开 + mitm-suspect + 不再重连（proxy 连接数不增），上报指纹为对端实际值。
 
-另有 ⑤-⑩ 多租户链路（另起 jwt 模式 relay 子进程，`--auth-pubkey` 测试密钥 + `--internal-secret`；测试内以生产同源 jwt-eddsa 模块签发双租户 access，raw ws 双端观测 close code）：⑤ 双租户隔离（A-client attach B-server → 4007）；⑥ 顶号（异租户注册已占 connectionId → 4006）；⑦ 配额（quota.maxServers=1 第二个 server → 4005）；⑧ kick（POST /internal/kick 拆本租户、他租户与记账无扰）；⑨ CRL（名单命中 ak 新连接 4001、存量不断）；⑩ 存量长寿命（access TTL 到期只拦新连接、存量配对双向照转发）。
+另有 ⑤-⑩ 多租户链路（另起 jwt 模式 relay 子进程，`--auth-pubkey` 测试密钥 + `--internal-secret`；测试内以生产同源 jwt-eddsa 模块签发双租户 access，raw ws 双端观测 close code）：⑤ 双租户隔离（A-client attach B-server → 4007）；⑥ 顶号（异租户注册已占 connectionId → 4006）；⑦ 配额（quota.maxServers=1 第二个 server → 4005）；⑧ kick（POST /internal/kick 拆本租户、他租户与记账无扰）；⑨ CRL（名单命中 ak 新连接 4001；名单应用后对存量命中复查拆除，名单外存量不断）；⑩ 存量长寿命（access TTL 到期只拦新连接、存量配对双向照转发）。
 
 ### 3.5 workspace 协议化数据面（HD-A1/A2）
 

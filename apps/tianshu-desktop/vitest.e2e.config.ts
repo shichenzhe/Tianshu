@@ -11,6 +11,6 @@ export default defineConfig({
   ...baseConfig,
   test: {
     ...baseConfig.test,
-    include: ["tests/ai/server/e2e-ui-smoke.ts"],
+    include: ["tests/ai/console/e2e-ui-smoke.ts"],
   },
 });

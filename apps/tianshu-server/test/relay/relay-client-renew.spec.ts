@@ -57,6 +57,10 @@ interface FakeRelay {
   close(): Promise<void>;
 }
 
+/** 本文件起过的桩（afterEach 兜底关停——用例在 close 之前失败时桩不关，
+ *  句柄不释放，jest 进程不退出） */
+let activeRelay: FakeRelay | null = null;
+
 /** 裸 relay 观测桩：收一切连接、记全部入站帧（auth/register/ping 等） */
 async function startFakeRelay(onConnect?: () => void): Promise<FakeRelay> {
   // 监听显式绑 127.0.0.1（= 被测端拨号的地址）：macOS 上缺省的双栈通配监听会与
@@ -106,25 +110,32 @@ async function startFakeRelay(onConnect?: () => void): Promise<FakeRelay> {
     });
   });
   await new Promise<void>((resolve) => wss.on('listening', () => resolve()));
-  return {
+  let closing: Promise<void> | null = null;
+  const relay: FakeRelay = {
     port: (wss.address() as { port: number }).port,
     connections,
     cut(index) {
       connections[index]?.ws.close(1011, 'server-cut');
     },
     close() {
-      return new Promise<void>((resolve) => {
-        for (const conn of connections) {
-          try {
-            conn.ws.terminate();
-          } catch {
-            /* 已关 */
+      // 幂等：用例体内关过之后 afterEach 再关一次是空操作
+      if (!closing) {
+        closing = new Promise<void>((resolve) => {
+          for (const conn of connections) {
+            try {
+              conn.ws.terminate();
+            } catch {
+              /* 已关 */
+            }
           }
-        }
-        wss.close(() => resolve());
-      });
+          wss.close(() => resolve());
+        });
+      }
+      return closing;
     },
   };
+  activeRelay = relay;
+  return relay;
 }
 
 /** inject/get 最小 app 面（本 spec 不触业务派发——EventBus 订阅桩即可） */
@@ -222,8 +233,10 @@ describe('relay-client AK 凭证通道', () => {
     fetchMock = jest.spyOn(globalThis, 'fetch');
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     stopHeadlessRelay();
+    await activeRelay?.close();
+    activeRelay = null;
     fetchMock.mockRestore();
   });
 

@@ -432,9 +432,13 @@ function RunStub() {
 let queryClient: QueryClient;
 
 /** 路由壳（data router）：列表与运行结果两条路由替身供删除、运行跳转的落点断言。
- *  path 是初始地址（缺省第 12 号用例的详情页，不带查询参数）；返回值带
- *  router——查当前地址与导航动作、在 router.navigate 上 spy 用 */
-function renderCaseView(path = "/module/ai/uitest/case/12") {
+ *  path 是初始地址（缺省第 12 号用例的详情页，不带查询参数）；initialEntries 给
+ *  两条时最后一条是当前地址（「站内有前一项」的返回判据用，终审修复波 R-08）；
+ *  返回值带 router——查当前地址与导航动作、在 router.navigate 上 spy 用 */
+function renderCaseView(
+  path = "/module/ai/uitest/case/12",
+  initialEntries?: string[],
+) {
   const router = createMemoryRouter(
     [
       {
@@ -450,7 +454,7 @@ function renderCaseView(path = "/module/ai/uitest/case/12") {
         element: <ListStub />,
       },
     ],
-    { initialEntries: [path] },
+    { initialEntries: initialEntries ?? [path] },
   );
   queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -664,7 +668,14 @@ describe("CaseDetailView 跟随新运行与运行入口（DR23 / DR46，R-25）"
     // 运行完成：runCase 落定 → 刷新用例行 → finally 里按钮恢复可用。等到按钮恢复再
     // 断言没有「重放完成」——收尾都在它之前做完，不靠时序运气
     await waitFor(() => expect(runButton.hasAttribute("disabled")).toBe(false));
+    // 跑完刷新用例行：详情键在 ["uitest","cases"] 前缀之下，由收尾的
+    // invalidateAfterCaseWrite 盖到（终审修复波 R-07：不再单独再失效一次详情键
+    // ——同一拍两次失效各触发一次重取，第二次 cancelRefetch 掉第一次）
     expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ["uitest", "cases"],
+    });
+    // 也不再多一次单独的详情键失效
+    expect(invalidateSpy).not.toHaveBeenCalledWith({
       queryKey: ["uitest", "cases", "detail", 12],
     });
     expect(hasToast("重放完成")).toBe(false);
@@ -827,6 +838,128 @@ describe("CaseDetailView 标签页、计数与步骤叠加（DR39 / DR42 / B3-14
     expect((await screen.findByTestId("uitest-run-stub")).textContent).toBe(
       "/module/ai/uitest/runs/9?step=1" + JSON.stringify({ caseId: 12 }),
     );
+  });
+
+  // 终审修复波 R-03（C2 I-1）：结果按 stepIndex 对当前清单的第 N 行——那次运行
+  // 之后插入 / 删除 / 拖动过步骤就整体错位（失败步的红底落到别的步上、点行去
+  // 的结果页画的是另一步）。取数不再跟开关走，先按这次运行的 stepsSnapshotJson
+  // 与当前 steps 判对不对得上：对不上默认不叠加、行不可点、出 overlayStale；用户
+  // 点过之后以用户为准；runGet 失败或回 null（运行已清理）出 overlayUnavailable
+  describe("步骤叠加与步骤改动的对位（终审修复波 R-03）", () => {
+    /** 最近一次运行的快照与当前步骤不同（那次运行之后第 2 步被删掉） */
+    const TWO_STEP_SNAPSHOT_JSON = JSON.stringify([
+      { kind: "goto", url: "/login" },
+      { kind: "goto", url: "/home" },
+    ]);
+
+    function withLastRun(snapshotJson: string) {
+      vi.mocked(UitestApi.caseGet).mockResolvedValue(
+        caseRow({
+          stepsJson: THREE_STEPS_JSON,
+          lastRunId: 9,
+          lastRunStatus: "failed",
+        }),
+      );
+      vi.mocked(UitestApi.runGet).mockResolvedValue({
+        ...runDetail(9, ["passed", "failed"]),
+        run: { ...runDetail(9, []).run, stepsSnapshotJson: snapshotJson },
+      });
+    }
+    const toggleSwitch = () =>
+      screen.getByRole("switch", { name: "叠加最近一次运行的结果" });
+    const OVERLAY_STALE = "最近一次运行在步骤改动之前，结果与现在的步骤不对应";
+    const OVERLAY_UNAVAILABLE = "最近一次运行的结果没有读到，无法叠加";
+
+    it("快照与当前步骤不等 → 默认不叠加（开关关着）、行不可点、出 overlayStale", async () => {
+      withLastRun(TWO_STEP_SNAPSHOT_JSON);
+      renderCaseView();
+      await screen.findByText("登录冒烟");
+      await waitFor(() =>
+        expect(screen.getByTestId("overlay-hint").textContent).toBe(
+          OVERLAY_STALE,
+        ),
+      );
+      // 取数不跟开关走：runGet 照常被调（要知道对不对得上才能定默认值）
+      expect(vi.mocked(UitestApi.runGet)).toHaveBeenCalledWith(9);
+      expect(toggleSwitch().getAttribute("aria-checked")).toBe("false");
+      await waitFor(() =>
+        expect(screen.getAllByTestId("step-row")).toHaveLength(3),
+      );
+      for (const row of screen.getAllByTestId("step-row")) {
+        expect(within(row).queryByRole("button")).toBeNull();
+        expect(row.getAttribute("data-status")).toBeNull();
+      }
+    });
+
+    it("对不上时手动打开开关 → 叠加出现（按 stepIndex 对位），提示仍在", async () => {
+      withLastRun(TWO_STEP_SNAPSHOT_JSON);
+      renderCaseView();
+      await screen.findByText("登录冒烟");
+      await waitFor(() =>
+        expect(screen.getByTestId("overlay-hint").textContent).toBe(
+          OVERLAY_STALE,
+        ),
+      );
+      fireEvent.click(toggleSwitch());
+      expect(toggleSwitch().getAttribute("aria-checked")).toBe("true");
+      const rows = await screen.findAllByTestId("step-row");
+      await waitFor(() =>
+        expect(rows[1].getAttribute("data-status")).toBe("failed"),
+      );
+      expect(within(rows[1]).getByRole("button")).toBeTruthy();
+      // 用户点过之后以用户为准——提示不因手动打开而消失
+      expect(screen.getByTestId("overlay-hint").textContent).toBe(
+        OVERLAY_STALE,
+      );
+    });
+
+    it("快照与当前步骤相等 → 默认叠加、没有提示", async () => {
+      withLastRun(THREE_STEPS_JSON);
+      renderCaseView();
+      await screen.findByText("登录冒烟");
+      await waitFor(() =>
+        expect(
+          screen.getAllByTestId("step-row")[1].getAttribute("data-status"),
+        ).toBe("failed"),
+      );
+      expect(toggleSwitch().getAttribute("aria-checked")).toBe("true");
+      expect(screen.queryByTestId("overlay-hint")).toBeNull();
+    });
+
+    it("runGet 回 null（那次运行已被清理）→ 出 overlayUnavailable；取数在途时不出提示", async () => {
+      vi.mocked(UitestApi.caseGet).mockResolvedValue(
+        caseRow({ stepsJson: THREE_STEPS_JSON, lastRunId: 9 }),
+      );
+      const pending = deferred<UitestRunDetail | null>();
+      vi.mocked(UitestApi.runGet).mockReturnValue(pending.promise);
+      renderCaseView();
+      await screen.findByText("登录冒烟");
+      // 在途：开关已出、没有提示
+      expect(
+        await screen.findByRole("switch", { name: "叠加最近一次运行的结果" }),
+      ).toBeTruthy();
+      expect(screen.queryByTestId("overlay-hint")).toBeNull();
+      pending.resolve(null);
+      await waitFor(() =>
+        expect(screen.getByTestId("overlay-hint").textContent).toBe(
+          OVERLAY_UNAVAILABLE,
+        ),
+      );
+    });
+
+    it("runGet 失败 → 出 overlayUnavailable（不是静默降级）", async () => {
+      vi.mocked(UitestApi.caseGet).mockResolvedValue(
+        caseRow({ stepsJson: THREE_STEPS_JSON, lastRunId: 9 }),
+      );
+      vi.mocked(UitestApi.runGet).mockRejectedValue(new Error("数据库忙"));
+      renderCaseView();
+      await screen.findByText("登录冒烟");
+      await waitFor(() =>
+        expect(screen.getByTestId("overlay-hint").textContent).toBe(
+          OVERLAY_UNAVAILABLE,
+        ),
+      );
+    });
   });
 });
 
@@ -1294,7 +1427,7 @@ describe("CaseDetailView 解析不了的步骤转只读（PA 批 4b 终审修复
     ).toBeTruthy();
   });
 
-  it("stepsJson 不是字符串（异常的行）→ 同按解析失败处理", async () => {
+  it("stepsJson 不是字符串（异常的行）→ 同按解析失败处理；原始 JSON 区兜全（终审修复波 R-14）", async () => {
     vi.mocked(UitestApi.caseGet).mockResolvedValue({
       ...caseRow(),
       stepsJson: undefined as unknown as string,
@@ -1307,6 +1440,16 @@ describe("CaseDetailView 解析不了的步骤转只读（PA 批 4b 终审修复
     const note = screen.getByTestId("steps-error").textContent ?? "";
     expect(note).toContain("步骤无法解析：");
     expect(screen.getByTestId("steps-raw").textContent).toBe("");
+    cleanup();
+    // 是对象之类的非字符串：序列化后照出，不让用户对着一片空白猜
+    vi.mocked(UitestApi.caseGet).mockResolvedValue({
+      ...caseRow(),
+      stepsJson: { oops: 1 } as unknown as string,
+    });
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    expect(screen.getByTestId("steps-error")).toBeTruthy();
+    expect(screen.getByTestId("steps-raw").textContent).toBe('{"oops":1}');
   });
 
   it("带 ?edit=1 进入：入口条件与「编辑」「编辑信息」同一道，同样不开编辑面（参数照清）", async () => {
@@ -1411,6 +1554,94 @@ describe("CaseDetailView 配置页与版本历史的入口口径（评审修复�
   });
 });
 
+/** 终审修复波 R-08（C1 M6）：三处只有实现、没有页面级用例的接线——「返回」的
+ *  后退那一支、运行记录标签页翻页的地址写回、回滚成功后缓存里的行换成返回的行 */
+describe("CaseDetailView 三处接线补测（终审修复波 R-08）", () => {
+  it("站内有前一项时「返回」是后退一格（navigate(-1)，B3-18 的另一支），不是去兜底的用例页", async () => {
+    const { router } = renderCaseView("/module/ai/uitest/case/12", [
+      "/module/ai/uitest/cases",
+      "/module/ai/uitest/case/12",
+    ]);
+    const navigateSpy = vi.spyOn(router, "navigate");
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByRole("button", { name: "返回" }));
+    await waitFor(() => expect(navigateSpy).toHaveBeenCalledWith(-1));
+    expect(navigateSpy).toHaveBeenCalledTimes(1);
+    // 后退落到来路（列表替身）
+    await waitFor(() =>
+      expect(screen.getByTestId("uitest-list-stub").textContent).toBe(
+        "/module/ai/uitest/cases",
+      ),
+    );
+  });
+
+  it("运行记录标签页翻页：地址上 page= 变了（replace，不堆历史），运行记录键按新页取", async () => {
+    vi.mocked(UitestApi.runListAll).mockResolvedValue(runListPage(60));
+    const { router } = renderCaseView("/module/ai/uitest/case/12?tab=runs");
+    await screen.findByText("登录冒烟");
+    const next = await screen.findByTestId("runs-next");
+    expect(screen.getByTestId("runs-page-info").textContent).toContain(
+      "第 1 / 2 页",
+    );
+    const navigateSpy = vi.spyOn(router, "navigate");
+    fireEvent.click(next);
+    await waitFor(() =>
+      expect(router.state.location.search).toBe("?tab=runs&page=2"),
+    );
+    expect(router.state.historyAction).toBe("REPLACE");
+    expect(navigateSpy.mock.calls[0][1]).toMatchObject({ replace: true });
+    await waitFor(() =>
+      expect(screen.getByTestId("runs-page-info").textContent).toContain(
+        "第 2 / 2 页",
+      ),
+    );
+    expect(vi.mocked(UitestApi.runListAll)).toHaveBeenLastCalledWith(
+      expect.objectContaining({ caseId: 12, offset: 50, limit: 50 }),
+    );
+  });
+
+  it("回滚成功：页面经 onRolledBack 把缓存里的行换成返回的行（setQueryData）——标题行立刻是新名字", async () => {
+    vi.mocked(UitestApi.caseVersions).mockResolvedValue([
+      versionRow(2),
+      versionRow(1),
+    ]);
+    vi.mocked(UitestApi.caseVersionGet).mockImplementation(
+      async (_caseId, version) => versionDetail(version),
+    );
+    const rolledBack = caseRow({ name: "回滚后的名字", version: 3 });
+    vi.mocked(UitestApi.caseRollback).mockResolvedValue(rolledBack);
+    // 重取也回新行（失效照常发生；这里只钉「先把缓存换成返回的行」这一步）
+    vi.mocked(UitestApi.caseGet)
+      .mockResolvedValueOnce(caseRow({ version: 2 }))
+      .mockResolvedValue(rolledBack);
+    renderCaseView("/module/ai/uitest/case/12?tab=versions");
+    await screen.findByText("登录冒烟");
+    const setQueryDataSpy = vi.spyOn(queryClient, "setQueryData");
+    fireEvent.click(await screen.findByTestId("version-row-1"));
+    fireEvent.click(await screen.findByTestId("versions-rollback"));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog.textContent).toContain("回滚到第 1 版？");
+    fireEvent.click(within(dialog).getByRole("button", { name: "回滚" }));
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.caseRollback)).toHaveBeenCalledWith(
+        12,
+        1,
+        ISO,
+      ),
+    );
+    await waitFor(() =>
+      expect(setQueryDataSpy).toHaveBeenCalledWith(
+        ["uitest", "cases", "detail", 12],
+        rolledBack,
+      ),
+    );
+    expect(queryClient.getQueryData(["uitest", "cases", "detail", 12])).toEqual(
+      rolledBack,
+    );
+    await screen.findByText("回滚后的名字");
+  });
+});
+
 /** 编辑态（DR 批3 Task 13-B；规格 DR43、DR45；裁定 B3-6、B3-7、B3-8、B3-12）：顶部是
  *  信息表单（名称 / 目录 / 优先级 / 入口地址 / 描述 / 标签 / 登录态凭据），步骤标签页
  *  是编辑器，底部固定「取消」「保存」。保存是一个动作、至多三次调用：先 caseUpdate
@@ -1458,6 +1689,25 @@ describe("CaseDetailView 编辑态：信息表单与保存链（DR43 / B3-7 / B3
     expect(localStorage.getItem("uitest-case-draft-12")).toBeNull();
   });
 
+  // 终审修复波 R-23：标签只认半角逗号——中文输入法打出来的全角「，」会留在标签里
+  // （「冒烟，回归」成一个标签），而字段文案写的是「标签（逗号分隔）」
+  it("标签输入含全角逗号 → 保存的 tagsJson 是两个标签（R-23）", async () => {
+    vi.mocked(UitestApi.caseUpdate).mockResolvedValue(caseRow());
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    fireEvent.change(screen.getByLabelText("标签（逗号分隔）"), {
+      target: { value: "冒烟，回归" },
+    });
+    fireEvent.click(saveButton());
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.caseUpdate)).toHaveBeenCalledTimes(1),
+    );
+    expect(vi.mocked(UitestApi.caseUpdate).mock.calls[0][1].tagsJson).toBe(
+      '["冒烟","回归"]',
+    );
+  });
+
   it("保存前置完整度闸：含不完整步 → toast 拦截且不调 caseUpdate", async () => {
     // goto url 空：schema 合法（z.string()）但 stepIncompleteReason 判不完整
     vi.mocked(UitestApi.caseGet).mockResolvedValue(
@@ -1478,6 +1728,7 @@ describe("CaseDetailView 编辑态：信息表单与保存链（DR43 / B3-7 / B3
       new CaseStaleConflictError("已被更新"),
     );
     renderCaseView();
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
     await screen.findByText("登录冒烟");
     fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
     fireEvent.change(screen.getByLabelText("用例名称"), {
@@ -1495,6 +1746,15 @@ describe("CaseDetailView 编辑态：信息表单与保存链（DR43 / B3-7 / B3
     await waitFor(() =>
       expect(vi.mocked(UitestApi.caseGet)).toHaveBeenCalledTimes(2),
     );
+    // 终审修复波 R-02：冲突意味着别人写过这一行——版本列表与用例列表也变了，
+    // toast 让用户「到版本历史里看」，30 秒 staleTime 内不能还是旧列表：失效走
+    // invalidateAfterCaseWrite（详情键的超集），带过 ["uitest","versions"]
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ["uitest", "versions"],
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ["uitest", "cases"],
+    });
   });
 
   /** 终审 #1：baseUrl/description 条件展开 =「不传键不更新」≠「清空」——清空字段
@@ -2250,6 +2510,87 @@ describe("CaseDetailView 录制入口（DR43 / DR80）", () => {
       credentialId: 9,
       caseId: 12,
     });
+  });
+
+  // 终审修复波 R-04：步骤 effect 每次进编辑态都重新消费地址上的 ?step=N——对
+  // 「编辑」入口是对的（地址指到哪步就选哪步，DR2「地址即状态」），对「录制」入口
+  // 有副作用：选中步被推到第 N 步，录进步落进第 N 步之后而不是尾部（R20）。
+  // 录制入口把地址上的 step 预先标成已消费；?edit=1&step=1 的落地选中另有用例
+  it("地址带 ?step=1 时点「录制」→ 录进步落在清单末尾（不拿 step 去选中第 2 步，R-04）", async () => {
+    // 三步：若选中第 2 步（下标 1），录进步会插在 b 与 c 之间——尾部是 c 之后
+    vi.mocked(UitestApi.caseGet).mockResolvedValue(
+      caseRow({
+        stepsJson:
+          '[{"kind":"goto","url":"/a"},{"kind":"goto","url":"/b"},{"kind":"goto","url":"/c"}]',
+      }),
+    );
+    renderCaseView("/module/ai/uitest/case/12?step=1");
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByTestId("case-record"));
+    await screen.findByTestId("steps-editor");
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.recordStart)).toHaveBeenCalledTimes(1),
+    );
+    act(() =>
+      emit("uitest:recordStep", {
+        step: { kind: "goto", url: "/rec" },
+        caseId: 12,
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getAllByTestId("step-card")).toHaveLength(4),
+    );
+    const cards = screen.getAllByTestId("step-card");
+    expect(cards.map((card) => card.textContent)).toEqual([
+      expect.stringContaining("/a"),
+      expect.stringContaining("/b"),
+      expect.stringContaining("/c"),
+      expect.stringContaining("/rec"),
+    ]);
+  });
+
+  // 终审修复波 R-05：「录制」后立刻「取消」留下停不掉的录制会话——recordStart
+  // 在途时 recording 还是 false，取消路径的「录制中先停录」不触发；随后 host 的
+  // started 到达，started 分支只看所有权、不看草稿，把 recording 翻成 true。
+  // 草稿已不在（退出编辑）就释放所有权并 recordStop
+  it("录制起跑在途时点「取消」→ 随后 started 到达 → recordStop（不留停不掉的会话，R-05）", async () => {
+    const pending = deferred<void>();
+    vi.mocked(UitestApi.recordStart).mockReturnValue(pending.promise);
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByTestId("case-record"));
+    await screen.findByTestId("steps-editor");
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.recordStart)).toHaveBeenCalledTimes(1),
+    );
+    // 起跑在途：退出编辑（此刻没有「停止录制」按钮可点——recording 还是 false）
+    expect(screen.queryByRole("button", { name: "停止录制" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    await waitFor(() =>
+      expect(screen.queryByTestId("steps-editor")).toBeNull(),
+    );
+    expect(vi.mocked(UitestApi.recordStop)).not.toHaveBeenCalled();
+    act(() => emit("uitest:recordStatus", { status: "started", caseId: 12 }));
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.recordStop)).toHaveBeenCalledTimes(1),
+    );
+    pending.resolve();
+  });
+
+  // 同族：拾取进行中退出编辑要收拾取（cancelPick）——否则提示条随草稿消失、
+  // 拾取会话却还在主进程里挂着
+  it("拾取进行中点「取消」退出编辑 → pickCancel 被调（R-05 同族）", async () => {
+    await enterEditView();
+    const trigger = screen.getByRole("button", { name: "添加断言" });
+    fireEvent.pointerDown(trigger, { button: 0 });
+    fireEvent.click(trigger);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "断言文本" }));
+    await screen.findByTestId("pick-hint");
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    await waitFor(() =>
+      expect(screen.queryByTestId("steps-editor")).toBeNull(),
+    );
+    expect(vi.mocked(UitestApi.pickCancel)).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -3261,6 +3602,11 @@ describe("CaseDetailView 离开守卫（DR43 / B3-6）", () => {
         "/module/ai/uitest/cases",
       ),
     );
+    // 守卫文案承诺「离开将保留草稿」（终审修复波 R-06）：离开发生在 800ms 防抖
+    // 到点之前，卸载时也要把尾部改动落盘——盘上有草稿、且含最后一次改动
+    const persisted = localStorage.getItem("uitest-case-draft-12");
+    expect(persisted).not.toBeNull();
+    expect(JSON.parse(persisted ?? "{}").name).toBe("改名");
   });
 
   /** 确认框是异步的，脏守卫的 effect 在拦截期间可能因依赖变化重跑——现实的触发是

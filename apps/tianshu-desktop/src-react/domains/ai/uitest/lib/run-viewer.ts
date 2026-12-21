@@ -22,9 +22,12 @@
  * - 结果行上的 stepKind 是不是块类型由 isBlockStepKind 单份判定——本文件的
  *   归组回退分支与运行结果页步骤清单（块类型的子行把 detail 当结论显示）
  *   共用（DR 批2 Task 6）。
+ * - snapshotMatchesSteps（DR 批 3 终审修复波 R-03）：详情页「叠加最近一次运行的
+ *   结果」的对位判据——运行快照与当前步骤深等；本文件唯一的值导入（parseSteps）
+ *   就为它。
  * 零 React 依赖；一律不改入参（需要变序的返回新数组）。
  */
-import type { UitestStep } from "@tianshu/core/uitest/schema";
+import { parseSteps, type UitestStep } from "@tianshu/core/uitest/schema";
 import type {
   NetworkEntry,
   UitestTraceStep,
@@ -296,6 +299,24 @@ export function parseStepParam(
   }
   const parsed = Number(value);
   return Number.isSafeInteger(parsed) ? parsed : null;
+}
+
+/** 这次运行的步骤快照与用例当前的步骤对不对得上（DR 批 3 终审修复波 R-03）：
+ *  详情页的步骤叠加按 stepIndex 把结果行对到当前清单的第 N 行——那次运行之后
+ *  插入 / 删除 / 拖动过步骤就整体错位。两边经同一个 parseSteps 再深等（库内
+ *  可能是带排版的原文、快照是 compact 序列化——文本不等但结构等要对得上）；
+ *  快照解析不了算对不上 */
+export function snapshotMatchesSteps(
+  stepsSnapshotJson: string,
+  steps: readonly UitestStep[],
+): boolean {
+  let snapshot: UitestStep[];
+  try {
+    snapshot = parseSteps(stepsSnapshotJson);
+  } catch {
+    return false;
+  }
+  return JSON.stringify(snapshot) === JSON.stringify(steps);
 }
 
 /**

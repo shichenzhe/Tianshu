@@ -41,7 +41,9 @@
  *   （回滚不出），底部固定「取消」「保存」。
  * - ?edit=1（DR5 / DR25：新建用例后的落点）：用例加载完、没有内存草稿也没有盘上
  *   草稿、且这行可编辑才进编辑态；无论进没进都只删 edit 一个参数。?step=N 只在
- *   编辑态消费（B3-22）：选中第 N 步，越界落到最后一步，每次变化消费一次。
+ *   编辑态消费（B3-22）：选中第 N 步，越界落到最后一步，每次变化消费一次——
+ *   「录制」入口除外（终审修复波 R-04：进编辑态是为开录不是为选步；预先标成
+ *   已消费，录进步照 R20 落在尾部）。
  * - 保存（DR43：一个动作、至多三次调用）见 handleSaveEdit。
  * - 盘上有草稿而没在编辑态时出提示条（「恢复草稿」「丢弃」）。
  * - 离开守卫照旧（草稿脏时 useBlocker 拦截路由离开，确认框决定留下 / 放行——离开
@@ -244,9 +246,11 @@ function useRunCase(
       // 详情页上的运行带实时画面（DR23：不传 observe:false）
       await UitestApi.runCase(caseId, harName === undefined ? {} : { harName });
       // 跑完：最近结果在用例行上，运行记录与列表侧的近 10 次一并刷新，回到本页是新的
+      // （用例行经 invalidateAfterCaseWrite 的 ["uitest","cases"] 前缀失效盖到——
+      // 详情键挂在它之下；不再单独失效详情键：终审修复波 R-07，同一次收尾里两次
+      // 失效同一拍各触发一次重取、第二次 cancelRefetch 掉第一次，caseGet 多打一次）
       await Promise.all([
         invalidateRuns(),
-        queryClient.invalidateQueries({ queryKey: caseDetailKey(caseId) }),
         invalidateAfterCaseWrite(queryClient),
       ]);
     } catch (e) {
@@ -582,8 +586,10 @@ function CasePage({
   const source: UitestCaseVersionSource | null =
     versions.data?.[0]?.source ?? null;
 
-  /** 切标签页 / 翻页写回地址（replace，不堆历史）：以当前地址上的参数为底——查看态
-   *  不消费 step、也不清掉它（B3-22）；编辑态地址上没有 edit（进编辑不写地址） */
+  /** 切标签页 / 翻页写回地址（replace，不堆历史）：以解析后的四个参数为底（tab /
+   *  edit / step / page，lib/case-detail-route 的 parseCaseDetailQuery 产物——不是
+   *  「当前地址上有什么就留什么」，别的参数不在这里续）——查看态不消费 step、
+   *  也不清掉它（B3-22）；编辑态地址上没有 edit（进编辑不写地址） */
   function writeQuery(patch: Partial<CaseDetailParams>): void {
     navigate(
       toCasePath(row.id, {
@@ -625,7 +631,14 @@ function CasePage({
     setConfigIssues([]);
     if (restore) draftState.restorePersisted();
     else draftState.beginEdit();
-    if (record) wantRecordRef.current = true;
+    if (record) {
+      wantRecordRef.current = true;
+      // 「录制」入口不消费地址上的 ?step=N（终审修复波 R-04）：步骤 effect 每次
+      // 进编辑态都会重新消费它——对「编辑」入口是对的（地址指到哪步就选哪步，
+      // DR2「地址即状态」），对录制却有副作用：选中步被推到第 N 步，录进步落进
+      // 第 N 步之后而不是尾部（R20）。预先标成已消费，录进步照旧落在尾部
+      consumedStepRef.current = query.step;
+    }
   }
 
   // 「录制」入口的落地：草稿出来了（凭据读得到）才开录，随即清标记（只开一次）
@@ -690,9 +703,12 @@ function CasePage({
   });
 
   /** 取消编辑：录制中先停录（fix #3 裁定：退出编辑即放弃本条落点，录制产物无处
-   *  落地的会话不该悬空），丢掉草稿（盘上已落的草稿留着，可恢复）、清掉配置的标红 */
+   *  落地的会话不该悬空），拾取进行中收拾取（终审修复波 R-05 同族——否则提示条随
+   *  草稿消失、拾取会话却还在主进程里挂着），丢掉草稿（盘上已落的草稿留着，可
+   *  恢复）、清掉配置的标红 */
   function handleCancelEdit() {
     if (recorder.recording) recorder.stopOwnedRecording();
+    if (recorder.pickingKind !== null) recorder.cancelPick();
     setConfigIssues([]);
     draftState.cancelEdit();
   }
@@ -756,8 +772,9 @@ function CasePage({
    *  当前值不同才各调一次专用通道（不带锁、失败只 toast、不回滚）→ 失效（详情键、
    *  版本、列表——经 invalidateAfterCaseWrite 一次调全，见函数内注释）→
    *  toast「已保存」。冲突（CaseStaleConflictError）不 cancelEdit——保持编辑态由
-   *  用户决定：toast 说明后果（staleConflictSave）+ 失效详情键拉新行，拉回后基准
-   *  换成缓存里的行值（评审前补修：B3-7 堵的是「不知道就被覆盖」——toast 之后
+   *  用户决定：toast 说明后果（staleConflictSave）+ 经 invalidateAfterCaseWrite
+   *  失效（详情键在内，版本与用例列表一并——别人写过这一行；R-02）拉新行，拉回后
+   *  基准换成缓存里的行值（评审前补修：B3-7 堵的是「不知道就被覆盖」——toast 之后
    *  用户是知情的，再点「保存」带新基准、以草稿覆盖对方那次修改；重取失败时
    *  缓存里没有更新的行，基准等于没换，下一次保存再冲突一次、再提示一次）。其余
    *  失败同样保持编辑态。保存不导航 */
@@ -821,11 +838,13 @@ function CasePage({
       toast.success(t("uitest:detail.saved"));
     } catch (e) {
       if (e instanceof CaseStaleConflictError) {
-        // 冲突没有写入：拉新行（让用户看到别人改了什么），列表 / 版本不用刷
+        // 冲突没有写入：拉新行（让用户看到别人改了什么）。冲突意味着别人写过这
+        // 一行——版本列表与用例列表都变了，而 toast 让用户「到版本历史里看」；
+        // 应用缺省 staleTime 30 秒，只失效详情键的话 30 秒内看到的是旧列表（终审
+        // 修复波 R-02）：走 invalidateAfterCaseWrite（详情键在 ["uitest","cases"]
+        // 前缀之下，是它的超集）
         toast.error(t("uitest:detail.staleConflictSave"));
-        await queryClient.invalidateQueries({
-          queryKey: caseDetailKey(row.id),
-        });
+        await invalidateAfterCaseWrite(queryClient);
         // 基准换成缓存里当前的行值（评审前补修，见 handleSaveEdit 头注）：重取
         // 成功就是别人存过的那一版，再点「保存」带新基准——以草稿覆盖对方那次
         // 修改。重取失败时缓存留的是失败前的行：有比基准新的就用它（那一版已经
@@ -908,6 +927,9 @@ function CasePage({
         ) : (
           <InfoBar
             row={row}
+            // 「x 由 … 修改」的时间与来源同源：都取最新一版（终审修复波 R-12）——
+            // row.updatedAt 会被启停这类不产生版本的写入刷新
+            modifiedAt={versions.data?.[0]?.createdAt ?? row.updatedAt}
             folderName={folderName}
             credentialName={credentialName}
             source={source}

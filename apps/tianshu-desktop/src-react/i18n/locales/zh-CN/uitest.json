@@ -98,6 +98,8 @@
     "stepsRaw": "原始 JSON",
     "emptySteps": "还没有步骤。点「编辑」添加，或点「录制」录一遍。",
     "overlay": "叠加最近一次运行的结果",
+    "overlayStale": "最近一次运行在步骤改动之前，结果与现在的步骤不对应",
+    "overlayUnavailable": "最近一次运行的结果没有读到，无法叠加",
     "editCase": "编辑信息",
     "deleteCase": "删除用例",
     "staleConflict": "用例已被其他窗口或 AI 更新，请刷新后重试",
@@ -131,6 +133,7 @@
       "enabled": "已启用",
       "disabled": "已停用",
       "modified": "{{time}}由{{source}}修改",
+      "sourceHuman": "你",
       "expand": "展开",
       "collapse": "收起"
     },

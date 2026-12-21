@@ -23,6 +23,11 @@
  * 退出编辑（取消/保存成功）录制中自动停录（fix #3——两处调用点留在页面，
  * 经返回值 stopOwnedRecording）；无会话的拾取先开空白会话（R19）；启动
  * 参数 startUrl 仅绝对 http(s)、credentialId 非 null 才传键。
+ * DR 批 3 终审修复波：started 到达时草稿已不在（recordStart 在途时退出了
+ * 编辑）→ 释放所有权并 recordStop、不置 recording（R-05——否则留下一个编辑面
+ * 已经没了、停不掉的录制会话）；stopOwnedRecording 开头先收拾取提示（R-13——
+ * recordStop 失败时没有 stopped 回来复位）。两条由 tests/uitest/
+ * use-case-recorder.test.tsx 直测。
  *
  * 几处看着可以顺手统一、但被回归用例钉死的形状（所有权守卫、停录冲刷、
  * 重开覆盖那几条——fix #4、final #1、fix round 2），重建页面时也别改：
@@ -362,6 +367,16 @@ export function useCaseRecorder(args: UseCaseRecorderArgs): CaseRecorder {
       // 同款串写守卫：异例会话的 status 不驱动本视图按钮态
       if (payload.caseId !== undefined && payload.caseId !== caseId) return;
       if (payload.status === "started") {
+        // 草稿已不在（recordStart 在途时退出了编辑——取消 / 保存；终审修复波
+        // R-05）：退出那一刻 recording 还是 false，取消路径的「录制中先停录」
+        // 没触发；这里若照常置 recording，会留下一个编辑面已经没了、停不掉的
+        // 录制会话。释放所有权并停掉它，不置 recording（错误静默——与卸载面
+        // 同款：冲刷无处落地=放弃）
+        if (draftRef.current === null) {
+          recordingOwnedRef.current = false;
+          void UitestApi.recordStop().catch(() => {});
+          return;
+        }
         setRecording(true);
       } else {
         if (payload.status === "stopped" && startInFlightRef.current) {
@@ -439,6 +454,9 @@ export function useCaseRecorder(args: UseCaseRecorderArgs): CaseRecorder {
     if (!recordingOwnedRef.current) return;
     stopInFlightRef.current = true;
     setRecording(false);
+    // 拾取随会话终结一并收（终审修复波 R-13）：recordStop 失败时没有 stopped
+    // 事件回来复位 pickingKind，提示条会残留——提示是本地态，先收
+    setPickingKind(null);
     void UitestApi.recordStop().catch((e) => {
       recordingOwnedRef.current = false;
       stopInFlightRef.current = false;

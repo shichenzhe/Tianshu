@@ -52,6 +52,7 @@ import {
   selectOption,
 } from "./case-table-test-utils";
 import "../../src-react/i18n";
+import i18n from "i18next";
 
 const NOW = new Date("2026-12-21T12:00:00.000Z").getTime();
 const MINUTE = 60_000;
@@ -174,6 +175,71 @@ describe("InfoBar（DR 批3 Task 10，DR40 / DR41）", () => {
   it("停用的用例显示「已停用」", () => {
     renderBar({ row: infoRow({ enabled: false }) });
     expect(screen.getByTestId("info-enabled").textContent).toBe("已停用");
+  });
+
+  // 终审修复波 R-12：时间取 row.updatedAt（启停会刷新它）、来源取最新一版的
+  // source——停用一次之后显示「刚刚由 AI 修改」。页面传最新一版的 createdAt
+  // 作 modifiedAt，两者同源
+  it("modifiedAt 与 row.updatedAt 不同时显示前者（R-12：「x 由 … 修改」的时间与来源同源）", () => {
+    const twoHoursAgo = new Date(Date.now() - 2 * HOUR - 5_000).toISOString();
+    renderBar({
+      row: infoRow({ updatedAt: TWO_MINUTES_AGO }),
+      source: "human",
+      modifiedAt: twoHoursAgo,
+    });
+    expect(screen.getByTestId("info-modified").textContent).toBe(
+      "2 小时前由你修改",
+    );
+    // 没给 modifiedAt（版本列表还没取到——不过那时 source 也是 null、整句不出）
+    // 或给了 null 时退回 row.updatedAt
+    cleanup();
+    renderBar({
+      row: infoRow({ updatedAt: TWO_MINUTES_AGO }),
+      source: "human",
+      modifiedAt: null,
+    });
+    expect(screen.getByTestId("info-modified").textContent).toBe(
+      "2 分钟前由你修改",
+    );
+  });
+
+  // 终审修复波 R-22：versionSource.human 的英文是独立的 "You"（版本历史表里
+  // 独立成列、capitalize 会带偏别的来源），进到 "Modified … by {{source}}" 里
+  // 成了 "by You"——human 走句内专用的 detail.info.sourceHuman（小写）
+  it("来源 human 走句内专用键（R-22）：英文句里是小写的 you；其余来源照 versionSource.*", async () => {
+    await i18n.changeLanguage("en-US");
+    try {
+      renderBar({ row: infoRow(), source: "human" });
+      expect(screen.getByTestId("info-modified").textContent).toBe(
+        "Modified 2 min ago by you",
+      );
+      cleanup();
+      renderBar({ row: infoRow(), source: "team" });
+      expect(screen.getByTestId("info-modified").textContent).toBe(
+        "Modified 2 min ago by Team sync",
+      );
+    } finally {
+      cleanup();
+      await i18n.changeLanguage("zh-CN");
+    }
+  });
+
+  // 终审修复波 R-15：值被截断时靠 title 看全文
+  it("每格的值带 title（R-15）：被截断时悬停能看全文", () => {
+    renderBar({
+      row: infoRow({
+        baseUrl: "/admin/very/long/path",
+        tagsJson: '["冒烟"]',
+        folderId: 3,
+      }),
+      folderName: "登录流程",
+    });
+    const bar = screen.getByTestId("case-info-bar");
+    expect(within(bar).getByTestId("info-folder").title).toBe("登录流程");
+    expect(within(bar).getByTestId("info-base-url").title).toBe(
+      "/admin/very/long/path",
+    );
+    expect(within(bar).getByTestId("info-tags").title).toBe("冒烟");
   });
 
   it("canEdit: false 时没有「编辑信息」", () => {
@@ -490,6 +556,16 @@ describe("relativeTimeKey（DR40 的「x 由 <来源> 修改」）", () => {
     expect(relativeTimeKey("不是一个日期", NOW)).toEqual({
       key: "uitest:relativeTime.date",
       params: { date: "不是一个日期" },
+    });
+  });
+
+  // 终审修复波 R-17：头注承诺「比 now 还晚的（时钟略偏）也按刚刚」——此前没有用例
+  it("比 now 还晚的（时钟略偏）也按「刚刚」（R-17）", () => {
+    expect(key(new Date(NOW + 30_000).toISOString())).toEqual({
+      key: "uitest:relativeTime.justNow",
+    });
+    expect(key(new Date(NOW + 3 * DAY).toISOString())).toEqual({
+      key: "uitest:relativeTime.justNow",
     });
   });
 });

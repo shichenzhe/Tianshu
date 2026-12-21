@@ -22,9 +22,12 @@ const handleUserMock = vi.hoisted(() => vi.fn());
 
 /** 仓储替身：uitest:runListAll 只消费 listAllRuns，uitest:runPrune 只消费
  * pruneRuns——仓储整体替换，通道面只看调了谁、传了什么 */
+// getCase 在替身里显式给（终审修复波 R-21）：「不预检归属」此前只靠替身缺这个方法
+// 隐式钉（通道真调了会 TypeError）——显式断言它没被调
 const repoStub = vi.hoisted(() => ({
   listAllRuns: vi.fn(),
   pruneRuns: vi.fn(),
+  getCase: vi.fn(),
 }));
 
 vi.mock("../../electron/commons/ipc-user", () => ({
@@ -111,6 +114,8 @@ describe("uitest:runListAll（DR 批2 Task 1，DR66）", () => {
     expect(repoStub.listAllRuns.mock.calls).toStrictEqual([
       [UID, 7, { caseId: 12, offset: 0, limit: 50 }],
     ]);
+    // 终审修复波 R-21：显式钉「不预检归属」——替身给了 getCase，它没被调
+    expect(repoStub.getCase).not.toHaveBeenCalled();
   });
 
   it("没给的可选键不落键", async () => {

@@ -1,7 +1,9 @@
 /**
  * 用例编辑草稿（编辑器第一批 spec R6）：dirty=deepEqual 取反；变更防抖
  * 800ms 落 localStorage（key uitest-case-draft-<id>，draft 空态/干净态
- * 不落盘）；persisted=盘上有未恢复草稿（详情页提示条消费）；路由离开
+ * 不落盘）；卸载时草稿非空就立刻落一次（DR 批 3 终审修复波 R-06——否则最后
+ * 一次击键后 800ms 内确认离开的尾部改动会丢，守卫文案却承诺保留）；
+ * persisted=盘上有未恢复草稿（详情页提示条消费）；路由离开
  * 拦截不在本 hook（CaseDetailView useBlocker 消费 dirty）。
  * update 兼收函数补丁（录制回路 fix #2，照 React setState 函数式语义）：
  * 补丁基于最新 draft 计算——背靠背事件（recordStep 连发）在渲染回流
@@ -107,6 +109,29 @@ export function useCaseDraft(caseId: number, saved: CaseEditDraft | null) {
       if (timer.current !== null) clearTimeout(timer.current);
     };
   }, [draft, dirty, caseId]);
+
+  // 卸载落盘（DR 批 3 终审修复波 R-06）：落盘只在防抖到点时写，而卸载只清
+  // 定时器——最后一次击键后 800ms 内确认「离开」的话尾部改动不落盘，守卫文案
+  // 却承诺「离开将保留草稿」。卸载时草稿非空就按防抖那一拍的同一口径立刻做
+  // 一次（脏写、干净清）；读最新的草稿与脏标记经 ref（不用挂载那一刻的闭包）。
+  // 保存与取消路径草稿已是 null，不受影响
+  const latestRef = useRef({ draft, dirty });
+  useEffect(() => {
+    latestRef.current = { draft, dirty };
+  }, [draft, dirty]);
+  useEffect(
+    () => () => {
+      if (timer.current !== null) clearTimeout(timer.current);
+      const latest = latestRef.current;
+      if (latest.draft === null) return;
+      if (latest.dirty) {
+        localStorage.setItem(keyOf(caseId), JSON.stringify(latest.draft));
+      } else {
+        localStorage.removeItem(keyOf(caseId));
+      }
+    },
+    [caseId],
+  );
 
   const beginEdit = useCallback(() => setDraft(saved), [saved]);
   const cancelEdit = useCallback(() => setDraft(null), []);

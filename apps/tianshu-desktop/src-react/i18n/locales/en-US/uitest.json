@@ -98,6 +98,8 @@
     "stepsRaw": "Raw JSON",
     "emptySteps": "No steps yet. Click \"Edit\" to add some, or click \"Record\" to record them.",
     "overlay": "Overlay results from the last run",
+    "overlayStale": "The last run used an earlier version of the steps, so its results don't line up with the current ones",
+    "overlayUnavailable": "The results of the last run couldn't be loaded, so they can't be shown here",
     "editCase": "Edit info",
     "deleteCase": "Delete case",
     "staleConflict": "This case was updated by another window or AI — refresh and retry",
@@ -131,6 +133,7 @@
       "enabled": "Enabled",
       "disabled": "Disabled",
       "modified": "Modified {{time}} by {{source}}",
+      "sourceHuman": "you",
       "expand": "Expand",
       "collapse": "Collapse"
     },

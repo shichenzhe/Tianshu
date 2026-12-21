@@ -125,7 +125,8 @@ export interface UitestCasePatch {
   tagsJson?: string;
   /** 用例配置 JSON 文本（DR67）：字符串由主进程过 core 的 parseCaseConfig
    *  校验、不合法原样报错；null = 清掉配置（回全缺省）——清配置传 null、别传
-   *  ""：空串会被判成内容变了，多出一版 */
+   *  ""：空串此前会被判成内容变了、多出一版；终审修复波 F-08 起仓储比较时把
+   *  "" 与 null 归一（不多出版本），但库里会落下空串而不是 null——仍传 null */
   configJson?: string | null;
   enabled?: boolean;
   credentialId?: number | null;
@@ -547,14 +548,22 @@ function toHarFile(file: HarWireFile): UitestHarFile {
   return { ...file, recordedAt: iso(file.recordedAt) };
 }
 
+/** 乐观锁冲突在主进程错误文案里的标记（uitest.repo 的 updateCase：`UITEST_CASE_STALE: <文案>`） */
+const STALE_MARK = "UITEST_CASE_STALE: ";
+
 /** 用例人工编辑写径（caseUpdate / caseRollback——回滚经主进程的 updateCase
- *  走同一把乐观锁，DR61）的冲突识别（R8）：仅 UITEST_CASE_STALE 前缀命中时
- *  剥前缀转抛 CaseStaleConflictError，其余错误原样上抛 */
+ *  走同一把乐观锁，DR61）的冲突识别（R8）：错误消息里带 `UITEST_CASE_STALE: `
+ *  时取其后半段转抛 CaseStaleConflictError，其余错误原样上抛。按子串定位、不按
+ *  前缀（DR 批 3 终审修复波 R-01）：真实运行时 Electron 的 ipcRenderer.invoke 对
+ *  处理器抛出的错误一律重新包装成 `Error invoking remote method '<通道>': Error:
+ *  <原文>`——主进程的前缀落在 message 中间，startsWith 永远命中不了（应用里
+ *  CaseStaleConflictError 抛不出来，保存 / 回滚冲突的两条 UX 走不到） */
 function rethrowStaleConflict(e: unknown): never {
-  if (e instanceof Error && e.message.startsWith("UITEST_CASE_STALE")) {
-    throw new CaseStaleConflictError(
-      e.message.slice("UITEST_CASE_STALE: ".length),
-    );
+  if (e instanceof Error) {
+    const at = e.message.indexOf(STALE_MARK);
+    if (at !== -1) {
+      throw new CaseStaleConflictError(e.message.slice(at + STALE_MARK.length));
+    }
   }
   throw e;
 }

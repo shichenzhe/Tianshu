@@ -10,11 +10,17 @@
  *   结果页步骤清单共用的单份判定（DR 批2 Task 6）；
  * - 视觉步判定与 diff 率解析、状态色点 / 文字色四件从 RunDetail.tsx 原样搬出
  *   的定义在这里直测钉值（渲染面的回归在 run-viewer-screenshot /
- *   run-viewer-tabs / step-list-pane 三个测试）。
+ *   run-viewer-tabs / step-list-pane 三个测试）；
+ * - parseStepParam 的安全整数上界 / 前导零 / 空白（终审修复波 R-17）与
+ *   snapshotMatchesSteps（详情页步骤叠加的对位判据，终审修复波 R-03）。
  * 夹具字段对着 api/uitest.api.ts 的 UitestStepRow 与 core schema 补全。
  */
 import { describe, expect, it } from "vitest";
-import type { LocatorChain, UitestStep } from "@tianshu/core/uitest/schema";
+import {
+  parseSteps,
+  type LocatorChain,
+  type UitestStep,
+} from "@tianshu/core/uitest/schema";
 import type {
   NetworkEntry,
   UitestTraceStep,
@@ -35,6 +41,7 @@ import {
   parseDiffRatio,
   parseStepParam,
   screenshotRowOf,
+  snapshotMatchesSteps,
   stepCounts,
   stepProgress,
   stepRowPosition,
@@ -727,6 +734,47 @@ describe("焦点行 / 截图行 / 首个失败步（DR31、DR32）", () => {
     expect(parseStepParam("3 ")).toBeNull();
     expect(parseStepParam("3.0")).toBeNull();
     expect(parseStepParam("3x")).toBeNull();
+  });
+
+  // 终审修复波 R-17（B Minor 4）：安全整数上界与前导零两臂此前没有用例
+  it("parseStepParam 边界（R-17）：超出安全整数范围 → null；前导零照常解析；带空白 → null", () => {
+    expect(parseStepParam("99999999999999999999")).toBeNull();
+    expect(parseStepParam("9007199254740991")).toBe(9007199254740991);
+    expect(parseStepParam("9007199254740992")).toBeNull();
+    expect(parseStepParam("007")).toBe(7);
+    expect(parseStepParam(" 2")).toBeNull();
+    expect(parseStepParam("2 ")).toBeNull();
+  });
+
+  // 终审修复波 R-03：详情页步骤叠加的对位判据
+  it("snapshotMatchesSteps：两边经 parseSteps 再比——文本不等但结构等算对得上；步骤不同或快照解析不了算对不上", () => {
+    const steps = parseSteps(
+      '[{"kind":"goto","url":"/login"},{"kind":"act","action":"click","locators":[{"by":"css","selector":"#go"}]}]',
+    );
+    // compact 与带排版的原文：结构等
+    expect(snapshotMatchesSteps(JSON.stringify(steps, null, 2), steps)).toBe(
+      true,
+    );
+    // 键序不同、可选项缺席：parseSteps 归一后仍等
+    expect(
+      snapshotMatchesSteps(
+        '[{"url":"/login","kind":"goto"},{"action":"click","kind":"act","locators":[{"selector":"#go","by":"css"}]}]',
+        steps,
+      ),
+    ).toBe(true);
+    // 那次运行之后少了一步 / 换了地址
+    expect(
+      snapshotMatchesSteps('[{"kind":"goto","url":"/login"}]', steps),
+    ).toBe(false);
+    expect(
+      snapshotMatchesSteps(
+        '[{"kind":"goto","url":"/other"},{"kind":"act","action":"click","locators":[{"by":"css","selector":"#go"}]}]',
+        steps,
+      ),
+    ).toBe(false);
+    // 快照解析不了（旧端 schema 不认识的步骤、非 JSON）
+    expect(snapshotMatchesSteps('[{"kind":"warp"}]', steps)).toBe(false);
+    expect(snapshotMatchesSteps("not json", steps)).toBe(false);
   });
 
   it("从 RunDetail.tsx 搬出的四件：视觉步判定、diff 率解析、状态色点 / 文字色", () => {

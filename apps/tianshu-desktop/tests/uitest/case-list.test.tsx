@@ -1023,7 +1023,14 @@ describe("CaseListView 统计条与近 10 次（DR14 / DR28）", () => {
     expect(cells.filter((cls) => cls.includes("bg-secondary"))).toHaveLength(8);
   });
 
-  it("DR28：查询次数不随用例数增长——201 行时 caseList / folderList / caseRunStats 各 1 次", async () => {
+  it("DR28：查询次数不随用例数增长——201 行时只有 caseList / folderList / caseRunStats 各 1 次，没有别的 UitestApi 方法被调", async () => {
+    // 与具体方法无关的断言（终审修复波 R-20）要求全体 mock 的调用记录是干净的：
+    // beforeEach 只 reset 了列表页用到的那几个，别的用例（「从团队同步」的
+    // caseSyncFromTeam 等）留下的调用记录会混进来——这里整体清一遍 calls
+    // （实现不动，beforeEach 给的返回值照旧）
+    for (const fn of Object.values(UitestApi)) {
+      if (vi.isMockFunction(fn)) fn.mockClear();
+    }
     vi.mocked(UitestApi.caseList).mockResolvedValue(
       Array.from({ length: 201 }, (_, i) =>
         caseRow({ id: i + 1, name: `用例 ${i + 1}` }),
@@ -1031,6 +1038,12 @@ describe("CaseListView 统计条与近 10 次（DR14 / DR28）", () => {
     );
     renderList();
     await screen.findByText("用例 201");
+    // 被调过的方法恰是这三个（多出任何一个都红），三个各 1 次
+    const called = Object.entries(UitestApi)
+      .filter(([, fn]) => vi.isMockFunction(fn) && fn.mock.calls.length > 0)
+      .map(([name]) => name)
+      .sort();
+    expect(called).toEqual(["caseList", "caseRunStats", "folderList"]);
     expect(UitestApi.caseList).toHaveBeenCalledTimes(1);
     expect(UitestApi.folderList).toHaveBeenCalledTimes(1);
     expect(vi.mocked(UitestApi.caseRunStats)).toHaveBeenCalledTimes(1);

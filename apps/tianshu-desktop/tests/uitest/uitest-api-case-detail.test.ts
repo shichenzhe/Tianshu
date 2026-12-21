@@ -10,7 +10,9 @@
  *   里的可空列，null 兜成 "[]"；出参恰是声明的九个键。
  * - caseRollback：乐观锁过期（UITEST_CASE_STALE 前缀）→ CaseStaleConflictError
  *   ——与 caseUpdate 同一映射（回滚经 updateCase 走同一把锁，DR61）；既有
- *   caseUpdate 路径的识别一并钉住。
+ *   caseUpdate 路径的识别一并钉住。终审修复波 R-01：Electron 的 invoke 把
+ *   处理器的错误包成「Error invoking remote method '<通道>': Error: <原文>」，
+ *   识别按子串定位——裸前缀与真实包装形状各钉一条。
  * - runCase：不带 harName 时入参形状不变（caseId, observe）；带 harName 时是
  *   (caseId, observe, undefined, undefined, harName)。
  * invoke 桩照 batch-run-store.test 的写法（vi.stubGlobal("ipcRenderer", …)——
@@ -230,6 +232,25 @@ describe("UitestApi.caseRollback（DR61：回滚到某一版，带乐观锁）",
     );
   });
 
+  // DR 批 3 终审修复波 R-01：真实运行时 Electron 的 ipcRenderer.invoke 对
+  // 处理器抛出的错误一律重新包装成「Error invoking remote method '<通道>':
+  // Error: <原文>」——主进程的 UITEST_CASE_STALE 不在 message 开头，按
+  // startsWith 识别永远命中不了（回滚冲突的 UX 走不到）；按子串定位
+  it("乐观锁过期（Electron invoke 的真实包装形状）→ 同样识别成 CaseStaleConflictError，message 只取后半段", async () => {
+    invokeMock.mockRejectedValue(
+      new Error(
+        "Error invoking remote method 'uitest:caseRollback': Error: UITEST_CASE_STALE: 用例已被其他窗口或 AI 更新，请刷新后重试",
+      ),
+    );
+    const error = await rejectionOf(
+      UitestApi.caseRollback(9, 2, EXPECTED_UPDATED_AT),
+    );
+    expect(error).toBeInstanceOf(CaseStaleConflictError);
+    expect((error as Error).message).toBe(
+      "用例已被其他窗口或 AI 更新，请刷新后重试",
+    );
+  });
+
   it("其余失败原样上抛：不是 CaseStaleConflictError，文案不改写", async () => {
     for (const message of [
       "版本不存在或已被清理",
@@ -263,6 +284,20 @@ describe("caseUpdate 的乐观锁冲突识别（R8；映射抽成与 caseRollbac
     expect(other).toBeInstanceOf(Error);
     expect(other).not.toBeInstanceOf(CaseStaleConflictError);
     expect((other as Error).message).toBe("name 必须为字符串");
+  });
+
+  // DR 批 3 终审修复波 R-01（详见 caseRollback 那条）：保存冲突的 UX 靠这条
+  it("UITEST_CASE_STALE（Electron invoke 的真实包装形状）→ CaseStaleConflictError，message 只取后半段", async () => {
+    invokeMock.mockRejectedValue(
+      new Error(
+        "Error invoking remote method 'uitest:caseUpdate': Error: UITEST_CASE_STALE: 用例已被其他窗口或 AI 更新，请刷新后重试",
+      ),
+    );
+    const stale = await rejectionOf(UitestApi.caseUpdate(9, { name: "x" }));
+    expect(stale).toBeInstanceOf(CaseStaleConflictError);
+    expect((stale as Error).message).toBe(
+      "用例已被其他窗口或 AI 更新，请刷新后重试",
+    );
   });
 
   it("成功路径：patch 原样透传（configJson 的 null 也照传——清配置），返回用例行", async () => {

@@ -252,6 +252,25 @@ describe("registerQueryInvalidation uitest 逐步结果（DR 批3 Task 14；DR30
     expect(invalidate).toHaveBeenCalledTimes(4);
   });
 
+  // 终审修复波 R-16（B Minor 2）：窗口从第一条起算、不随后来的条目顺延——长串
+  // 连发时最多每 150ms 打断一次重取。顺延语义下 t=150 这一刻应为 0 次（要等到
+  // t=250）
+  it("窗口不顺延（R-16）：t=0 发一条、t=100 再发一条 → t=150 已失效 1 次，之后不再失效", () => {
+    const client = new QueryClient();
+    const invalidate = spyInvalidate(client);
+    registerQueryInvalidation(client);
+
+    emit("uitest:stepFinished", { runId: 42, caseId: 9 });
+    vi.advanceTimersByTime(100);
+    emit("uitest:stepFinished", { runId: 42, caseId: 9 });
+    vi.advanceTimersByTime(50);
+    expect(invalidate).toHaveBeenCalledTimes(1);
+    expect(invalidatedKeys(invalidate)).toEqual([["uitest", "run", 42]]);
+    // t=100 那条已随 t=150 那一拍一起失效：再过 100ms（t=250）也没有第二次
+    vi.advanceTimersByTime(100);
+    expect(invalidate).toHaveBeenCalledTimes(1);
+  });
+
   it("坏载荷：runId 不是数字（缺 / 字符串 / 载荷不是对象）→ 不排定时器、不失效", () => {
     const client = new QueryClient();
     const invalidate = spyInvalidate(client);

@@ -16,8 +16,7 @@
  *   触发器（裁定 B3-16 / 台账 P3-90）——调用方拿它传 useCaseActions.requestDelete
  *   的 returnFocusTo。
  */
-import type { ReactElement, Ref } from "react";
-import type { JSX } from "react";
+import type { JSX, ReactElement, Ref } from "react";
 import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 
 export interface BusyMenuTriggerProps {

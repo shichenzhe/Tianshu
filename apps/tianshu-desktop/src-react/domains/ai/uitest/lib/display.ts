@@ -107,12 +107,14 @@ export function parseCaseTags(tagsJson: string | null): string[] {
   }
 }
 
-/** 逗号分隔的标签输入 → 去首尾空格、去空项后的数组（不去重）。parseCaseTags 的反向
- *  取数组；tagsToJson 与详情页保存链的 tagsJson（DR43：恒发，一个标签都没有时是
- *  "[]"——清标签；新建对话框的 tagsToJson 空时回 undefined 不合用）共用 */
+/** 逗号分隔的标签输入 → 去首尾空格、去空项后的数组（不去重）。半角 `,` 与全角
+ *  `，`（中文输入法打出来的）都当分隔符（DR 批 3 终审修复波 R-23——此前只认半角，
+ *  「冒烟，回归」会成一个标签，而字段文案写的是「逗号分隔」）。parseCaseTags 的
+ *  反向取数组；tagsToJson 与详情页保存链的 tagsJson（DR43：恒发，一个标签都没有时
+ *  是 "[]"——清标签；新建对话框的 tagsToJson 空时回 undefined 不合用）共用 */
 export function tagsToArray(text: string): string[] {
   return text
-    .split(",")
+    .split(/[,，]/)
     .map((tag) => tag.trim())
     .filter(Boolean);
 }

@@ -149,6 +149,47 @@ describe("useCaseDraft 草稿（spec R6）", () => {
     expect(localStorage.getItem("uitest-case-draft-5")).toBeNull();
     expect(result.current.persisted).toBe(false);
   });
+
+  // 终审修复波 R-06：落盘只在防抖到点时写、卸载只清定时器——最后一次击键后
+  // 800ms 内确认「离开」的话尾部改动不落盘，而守卫文案承诺「离开将保留草稿」
+  it("卸载落盘（R-06）：防抖到点前卸载 → 立刻写一次，含最后一次改动", () => {
+    vi.useFakeTimers();
+    const { result, unmount } = renderHook(() => useCaseDraft(5, SAVED));
+    act(() => result.current.beginEdit());
+    act(() => result.current.update({ name: "改名" }));
+    act(() => {
+      vi.advanceTimersByTime(400);
+    });
+    act(() => result.current.update({ name: "再改" }));
+    expect(localStorage.getItem("uitest-case-draft-5")).toBeNull();
+    unmount();
+    expect(
+      JSON.parse(localStorage.getItem("uitest-case-draft-5") ?? ""),
+    ).toMatchObject({ name: "再改" });
+  });
+
+  it("卸载落盘（R-06）：干净态卸载清残留——与防抖那一拍的干净态分支同一口径；取消编辑后卸载不动盘", () => {
+    vi.useFakeTimers();
+    const { result, unmount } = renderHook(() => useCaseDraft(5, SAVED));
+    act(() => result.current.beginEdit());
+    act(() => result.current.update({ name: "改名" }));
+    act(() => {
+      vi.advanceTimersByTime(800);
+    });
+    expect(localStorage.getItem("uitest-case-draft-5")).not.toBeNull();
+    // 改回干净态、防抖未到就卸载：残留清掉
+    act(() => result.current.update({ name: "登录冒烟" }));
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+    unmount();
+    expect(localStorage.getItem("uitest-case-draft-5")).toBeNull();
+    // 取消编辑（草稿 null）后卸载：盘上有什么都不动
+    localStorage.setItem("uitest-case-draft-5", "{}");
+    const cancelled = renderHook(() => useCaseDraft(5, SAVED));
+    cancelled.unmount();
+    expect(localStorage.getItem("uitest-case-draft-5")).toBe("{}");
+  });
 });
 
 /** DR 批3 Task 13 Step 2：草稿扩字段（裁定 B3-6）——目录、优先级、配置进草稿；

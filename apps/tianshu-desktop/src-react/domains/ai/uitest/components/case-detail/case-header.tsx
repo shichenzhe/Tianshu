@@ -86,8 +86,11 @@ export interface CaseHeaderProps {
 /** 标题行右侧按钮的外观（规范里的悬停效果，runs-classes） */
 const ACTION_CLASS = `h-7 ${HOVER_CLASS}`;
 
-/** 「⋯」触发器：在途时看着是禁用（aria-disabled），但仍然可聚焦 */
-const MENU_TRIGGER_CLASS = "h-7 w-7";
+/** 「⋯」触发器：在途时看着是禁用（aria-disabled 带出禁用外观——与用例表格的
+ *  行菜单同一串，case-table.tsx），但仍然可聚焦（终审修复波 R-10：此前只打
+ *  aria-disabled 标记、没有外观） */
+const MENU_TRIGGER_CLASS =
+  "h-7 w-7 aria-disabled:pointer-events-none aria-disabled:opacity-50";
 
 /** 导出 spec（三期 Task 8，R39 逃生舱；自旧详情页 handleExportSpec 原样搬入）：
  *  渲染层生成模板（lib/spec-export 纯模板零依赖）→ 主进程保存对话框写盘

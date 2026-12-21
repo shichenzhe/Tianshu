@@ -5,8 +5,12 @@
  * - InfoBar：标签页下面的一行——目录、优先级、入口地址、登录态凭据、标签、
  *   已启用 / 已停用、「{{相对时间}}由{{来源}}修改」，末尾「编辑信息」（canEdit
  *   为假时不出；点它与点标题行的「编辑」效果相同，由调用方的 onEdit 决定）。
- *   来源取最新一版的 source（文案 uitest:versionSource.*），相对时间走
- *   lib/relative-time；source 为 null（版本列表还没取到）时不出那一句。
+ *   来源取最新一版的 source，时间取同一版的 createdAt（页面经 modifiedAt 传入；
+ *   终审修复波 R-12——row.updatedAt 会被启停这类不产生版本的写入刷新，两者不同
+ *   源时停用一次就显示「刚刚由 AI 修改」），相对时间走 lib/relative-time；source
+ *   为 null（版本列表还没取到）时不出那一句。来源文案：human 走句内专用的
+ *   detail.info.sourceHuman（R-22，英文句里要小写的 you），其余走
+ *   lib/version-diff-view 的 versionSourceKey。被截断的值带 title（R-15）。
  *   各格的空值各有去处：目录看 row.folderId——null 是「未分组」，有 id 但目录
  *   名没取到（folderName null）显示「—」；优先级 null 是「未设置」；入口地址与
  *   标签为空显示「—」；没挂凭据显示「无（匿名重放）」。
@@ -48,7 +52,9 @@ import type {
 } from "../../api/uitest.api";
 import { parseCaseTags } from "../../lib/display";
 import { relativeTimeKey } from "../../lib/relative-time";
+import { versionSourceKey } from "../../lib/version-diff-view";
 import { FormField, FolderSelect, PrioritySelect } from "../case-table/selects";
+import { HOVER_CLASS, POPOVER_CLASS } from "../runs-classes";
 
 /** 空值的占位（与 formatDuration 的缺省同一记号） */
 const PLACEHOLDER = "—";
@@ -70,6 +76,10 @@ export interface InfoBarProps {
     | "priority"
     | "updatedAt"
   >;
+  /** 「x 由 … 修改」的时间（终审修复波 R-12）：页面传最新一版的 createdAt——与
+   *  来源同源；row.updatedAt 会被启停 / 目录 / 优先级这些不产生版本的写入刷新，
+   *  停用一次之后会显示「刚刚由 AI 修改」。null / 不传退回 row.updatedAt */
+  modifiedAt?: string | null;
   /** 目录名；null = 目录列表还没取到（显示「—」）。「未分组」看的是
    *  row.folderId === null，不看这个名字 */
   folderName: string | null;
@@ -82,7 +92,8 @@ export interface InfoBarProps {
   onEdit: () => void;
 }
 
-/** 一格：灰字标签 + 值（标签与值各是一个元素，读屏分开念） */
+/** 一格：灰字标签 + 值（标签与值各是一个元素，读屏分开念）；值被截断时靠
+ *  title 看全文（终审修复波 R-15） */
 function InfoItem({
   testId,
   label,
@@ -95,6 +106,7 @@ function InfoItem({
   return (
     <span
       data-testid={testId}
+      title={value}
       className="inline-flex min-w-0 max-w-full items-baseline gap-1.5"
     >
       <span className="shrink-0 text-xs text-muted-foreground">{label}</span>
@@ -165,6 +177,7 @@ function DescriptionLine({ text }: { text: string }): JSX.Element {
 
 export function InfoBar({
   row,
+  modifiedAt,
   folderName,
   credentialName,
   source,
@@ -172,9 +185,20 @@ export function InfoBar({
   onEdit,
 }: InfoBarProps): JSX.Element {
   const { t } = useTranslation(["uitest"]);
-  const relative = relativeTimeKey(row.updatedAt);
+  const relative = relativeTimeKey(modifiedAt ?? row.updatedAt);
   const tags = parseCaseTags(row.tagsJson);
   const description = row.description ?? "";
+  /** 「x 由 … 修改」里的来源：human 走句内专用的 detail.info.sourceHuman（终审
+   *  修复波 R-22——versionSource.human 的英文是独立的 "You"，版本历史表里独立成列、
+   *  text-transform: capitalize 会把 "AI fix" / "Team sync" 也带偏，所以不能把它改成
+   *  小写；进到 "Modified … by {{source}}" 里要用小写的 you）；其余来源照
+   *  versionSource.* */
+  const sourceText =
+    source === null
+      ? null
+      : source === "human"
+        ? t("uitest:detail.info.sourceHuman")
+        : t(versionSourceKey(source));
   return (
     <div data-testid="case-info-bar" className="space-y-1">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
@@ -232,7 +256,7 @@ export function InfoBar({
           >
             {t("uitest:detail.info.modified", {
               time: t(relative.key, relative.params),
-              source: t(`uitest:versionSource.${source}`),
+              source: sourceText ?? "",
             })}
           </span>
         )}
@@ -241,7 +265,7 @@ export function InfoBar({
             variant="ghost"
             size="sm"
             data-testid="info-edit"
-            className="ml-auto h-7 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+            className={`ml-auto h-7 ${HOVER_CLASS}`}
             onClick={onEdit}
           >
             {t("uitest:detail.editCase")}
@@ -361,7 +385,7 @@ export function InfoForm({
           <SelectTrigger id={fieldId("credential")} className="w-full">
             <SelectValue>{credentialLabel}</SelectValue>
           </SelectTrigger>
-          <SelectContent className="border border-border/50 rounded-lg shadow-lg">
+          <SelectContent className={POPOVER_CLASS}>
             <SelectItem value={NONE_VALUE}>
               {t("uitest:detail.credentialNone")}
             </SelectItem>

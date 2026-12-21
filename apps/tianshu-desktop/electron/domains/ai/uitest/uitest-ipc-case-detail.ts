@@ -33,7 +33,10 @@ import {
 import { handleUser } from "../../../commons/ipc-user";
 import { optionalIsoDate, requireIntId } from "./ipc-args";
 import { harCaseDir, listHarFiles } from "./har-files";
-import UitestRepo, { type TestCaseVersionRow } from "./uitest.repo";
+import UitestRepo, {
+  type CaseVersionSource,
+  type TestCaseVersionRow,
+} from "./uitest.repo";
 
 /** 用例不是本人的（或不存在）——两句文案不分家，不泄露存在性 */
 const NOT_OWNED_CASE = "用例不存在或无权访问";
@@ -43,7 +46,9 @@ const INVALID_EXPECTED_UPDATED_AT = "expectedUpdatedAt 必须为 ISO 字符串";
 /** caseVersions 的一行（瘦身行：不带 stepsJson） */
 export interface CaseVersionListItem {
   version: number;
-  source: string;
+  /** 这一版是谁写的（human / ai / heal / team / rollback——仓储的
+   *  CaseVersionSource，与渲染层 versionSource.* 文案键同名） */
+  source: CaseVersionSource;
   createdAt: Date;
   /** 相对上一版的变化摘要；第 1 版、或上一行不是紧邻的前一版时为 null */
   summary: CaseVersionSummary | null;
@@ -111,11 +116,13 @@ export function registerUitestCaseDetailIpc(): void {
         userId,
       );
       if (rows === null) throw new Error(NOT_OWNED_CASE);
-      // 仓储按 version 升序回（摘要逐行看上一行）；出参最新在前
+      // 仓储按 version 升序回（摘要逐行看上一行）；出参最新在前。source 列
+      // 在 Prisma 是 String——写入点只有仓储 recordVersion（入参即
+      // CaseVersionSource），库里的值恒在值集内，这里收窄
       return rows
         .map((row, i) => ({
           version: row.version,
-          source: row.source,
+          source: row.source as CaseVersionSource,
           createdAt: row.createdAt,
           summary: summaryOf(rows, i),
         }))

@@ -90,8 +90,11 @@ function makeVersionRow(
   };
 }
 
+// resetAllMocks（终审修复波 F-07）：每条用例都显式给替身设值（不靠上一条
+// 残留的实现——clearAllMocks 只清 calls）；vitest 3 起 mockReset 把
+// vi.fn(impl) 还原成 impl，electron 替身的 app.getPath 照常可用
 beforeEach(() => {
-  vi.clearAllMocks();
+  vi.resetAllMocks();
   registerUitestCaseDetailIpc();
 });
 
@@ -367,6 +370,8 @@ describe("uitest:harList（DR 批3 Task 5，DR66/DR67）", () => {
     writeHar("b.har", 4, new Date("2026-12-21T11:00:00.000Z"));
     writeHar("notes.txt", 7, new Date("2026-12-21T13:00:00.000Z"));
     mkdirSync(path.join(HAR_DIR, "1", "sub"));
+    // 名字过了 .har 守卫的子目录也不列——只有 isFile() 那一关拦得住它
+    mkdirSync(path.join(HAR_DIR, "1", "dir.har"));
     // 别的用例的录制不串门
     writeHar("other.har", 9, new Date("2026-12-21T13:00:00.000Z"), 2);
     repoStub.getCaseOwnership.mockResolvedValue({ id: 1, centralId: null });
@@ -395,6 +400,7 @@ describe("uitest:harList（DR 批3 Task 5，DR66/DR67）", () => {
 
   it("目录在但只放得下子目录与非 .har 文件 → 回 []", async () => {
     mkdirSync(path.join(HAR_DIR, "1", "sub"), { recursive: true });
+    mkdirSync(path.join(HAR_DIR, "1", "dir.har"));
     writeHar("notes.txt", 2, new Date("2026-12-21T10:00:00.000Z"));
     repoStub.getCaseOwnership.mockResolvedValue({ id: 1, centralId: null });
 

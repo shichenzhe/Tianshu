@@ -74,6 +74,9 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+// 与被测模块同一个 default 导出对象（uitest-tools 的 fs）：uitest_har 探目录
+// 的 stat 经 spyOn 注入失败（终审修复波 F-10）
+import fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -3558,7 +3561,9 @@ describe("uitest_har（工程版批 3 EN10：HAR 录制情报回喂）", () => {
         fileName,
       });
       expect(isToolError(out), fileName).toBe(true);
-      expect(toolResultText(out)).toContain("fileName 仅允许文件名");
+      expect(toolResultText(out)).toContain(
+        "fileName 仅允许该用例 HAR 目录下的 .har 文件名",
+      );
     }
   });
 
@@ -3566,6 +3571,9 @@ describe("uitest_har（工程版批 3 EN10：HAR 录制情报回喂）", () => {
   // runCase 的 harName 同一条）。带路径的照旧拒；另外不以 .har 结尾的与含
   // NUL 的也拒（清单里只有 .har，读别的后缀本就没有出处；NUL 传给 fs 会被
   // 截断）；文案不变
+  // 终审修复波 F-09：文案点明「.har 文件名」——守卫换成 isHarFileName 后多拒
+  // 的「非 .har」「含 NUL」两类，旧文案「不含路径分隔符」会把会话 LLM 引向
+  // 改路径而不是改后缀
   it("fileName 不是 .har 或含 NUL → 同一句 fail（守卫单份 isHarFileName）", async () => {
     const { byName } = makeHarness();
     for (const fileName of ["notes.txt", "x", "a\0.har"]) {
@@ -3574,7 +3582,28 @@ describe("uitest_har（工程版批 3 EN10：HAR 录制情报回喂）", () => {
         fileName,
       });
       expect(isToolError(out), JSON.stringify(fileName)).toBe(true);
-      expect(toolResultText(out)).toContain("fileName 仅允许文件名");
+      expect(toolResultText(out)).toContain(
+        "fileName 仅允许该用例 HAR 目录下的 .har 文件名",
+      );
+    }
+  });
+
+  // DR 批 3 终审修复波 F-10：探目录的 stat 只有 ENOENT 才按「目录不在」，
+  // 别的读错误（EACCES 等）原样上抛——此前任何失败都落「无 HAR 录制目录」，
+  // 权限错会被会话 LLM 读成没有录制（与 har-files 的 listHarFiles 同口径）
+  it("探目录遇到 EACCES → 上抛（只有 ENOENT 才按目录不在）", async () => {
+    const { byName } = makeHarness();
+    const statSpy = vi.spyOn(fs, "stat").mockRejectedValueOnce(
+      Object.assign(new Error("EACCES: permission denied, stat"), {
+        code: "EACCES",
+      }),
+    );
+    try {
+      await expect(
+        byName("uitest_har").execute(CTX, { caseId: 12 }),
+      ).rejects.toThrow("EACCES");
+    } finally {
+      statSpy.mockRestore();
     }
   });
 

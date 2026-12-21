@@ -48,7 +48,7 @@ export const STEP_TIMEOUT_MS = 30_000;
  */
 export const EXPECT_GRACE_MS = 1_000;
 /**
- * DR 批 3（DR73 / 裁定 B3-2）：每步截图的补图限时（ms）——只约束 runner
+ * DR 批 3（DR74 / 裁定 B3-2）：每步截图的补图限时（ms）——只约束 runner
  * 的 attachStepScreenshot（步结果产出后 driver.viewportScreenshot() 的
  * race 限时）；到时或抛错只少一张图，不改这一步的结论。不是步骤超时，
  * 与 STEP_TIMEOUT_MS 无关。

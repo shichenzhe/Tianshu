@@ -75,8 +75,8 @@ export interface HarFileInfo {
   recordedAt: Date;
 }
 
-/** 目录不存在（readdir 的 ENOENT）；别的读错误不算 */
-function isMissingDir(cause: unknown): boolean {
+/** ENOENT（目录不存在、或列举之后取属性之前文件已被删）；别的读错误不算 */
+function isEnoent(cause: unknown): boolean {
   return (cause as { code?: unknown } | null)?.code === "ENOENT";
 }
 
@@ -84,21 +84,26 @@ function isMissingDir(cause: unknown): boolean {
  * 目录里全部 .har 文件，按修改时间从新到旧（同一时刻的按文件名升序）；
  * 目录不存在回空数组（详情页据此显示「还没有录制」）。只认普通文件——
  * 子目录与符号链接不列，名字要过 isHarFileName。列举与取属性之间被删掉
- * 的文件跳过；别的读错误（权限等）原样上抛——不吞成空，空会被读成
- * 「没有录制」
+ * 的文件跳过（stat 的 ENOENT）；别的读错误（权限等，含取属性时的）原样
+ * 上抛——不吞成空，空会被读成「没有录制」
  */
 export async function listHarFiles(caseDir: string): Promise<HarFileInfo[]> {
   let entries: Dirent[];
   try {
     entries = await readdir(caseDir, { withFileTypes: true });
   } catch (cause) {
-    if (isMissingDir(cause)) return [];
+    if (isEnoent(cause)) return [];
     throw cause;
   }
   const files: HarFileInfo[] = [];
   for (const entry of entries) {
     if (!entry.isFile() || !isHarFileName(entry.name)) continue;
-    const info = await stat(path.join(caseDir, entry.name)).catch(() => null);
+    const info = await stat(path.join(caseDir, entry.name)).catch(
+      (cause: unknown) => {
+        if (isEnoent(cause)) return null;
+        throw cause;
+      },
+    );
     if (info !== null) {
       files.push({
         name: entry.name,

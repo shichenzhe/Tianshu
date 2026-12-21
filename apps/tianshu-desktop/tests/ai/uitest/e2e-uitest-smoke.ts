@@ -12192,9 +12192,10 @@ async function pathVHar(deps: PathVDeps): Promise<void> {
   }
 }
 
-/** 路径 V 的「运行中」被测页：#a 在 1500ms 后翻成 a:ready、#b 在 3000ms 后翻成
- *  b:ready——两步慢断言各等一次翻转，运行中内存表「一行 → 两行」的两个窗口
- *  才够宽（各 ≥850ms，轮询抓得到） */
+/** 路径 V 的「运行中」被测页：#a 在 2500ms 后翻成 a:ready、#b 在 5000ms 后翻
+ *  成 b:ready——两步慢断言各等一次翻转，运行中内存表「一行 → 两行」的两个
+ *  窗口才够宽（一行约 1.8 秒、两行 2.5 秒；终审修复波 F-01 加宽——原 1500 /
+ *  3000 下一行窗口只有约 0.8 秒，轮询的事件循环卡一次就假红） */
 const LIVE_PAGE_HTML = [
   '<!doctype html><html><head><meta charset="utf-8">',
   "<title>uitest e2e 批3 运行中测试页</title></head><body>",
@@ -12203,8 +12204,8 @@ const LIVE_PAGE_HTML = [
   '  <span id="a">a:pending</span> <span id="b">b:pending</span>',
   "</main>",
   "<script>",
-  "  setTimeout(function () { document.getElementById('a').textContent = 'a:ready'; }, 1500);",
-  "  setTimeout(function () { document.getElementById('b').textContent = 'b:ready'; }, 3000);",
+  "  setTimeout(function () { document.getElementById('a').textContent = 'a:ready'; }, 2500);",
+  "  setTimeout(function () { document.getElementById('b').textContent = 'b:ready'; }, 5000);",
   "</script>",
   "</body></html>",
 ].join("\n");
@@ -12226,7 +12227,8 @@ const liveSteps = (liveUrl: string): UitestStep[] => [
   },
 ];
 
-/** 场景⑥等快照的预算：两步慢断言合计约 3 秒，给到 8 秒 */
+/** 场景⑥等快照的预算：两份快照最晚在第二步落地时（约 2.5 秒；若第一份
+ *  抓到时已有两行，第二份等到第三步落地的 5 秒）都抓得到，给到 8 秒 */
 const LIVE_SNAPSHOT_BUDGET_MS = 8_000;
 
 /** electron stub 的窗口面（场景⑥临时换上一个假窗口抓 uitest:* 广播） */
@@ -12337,8 +12339,15 @@ async function pathVLiveSteps(deps: PathVDeps): Promise<void> {
       (await catchSnapshot("first", 1, "运行中没等到带步骤行的快照")) ??
       fail(LABEL, "运行在抓到第一份快照前就收口了（慢断言的窗口不够宽？）");
     const runId = caught.runId ?? fail(LABEL, "没找到这次运行的 run 行");
+    // 第二份要恰比第一份多一行：第一份抓到时已有几行，第二份就等到再推进
+    // 一行（终审修复波 F-01：不写死「两行」——轮询的事件循环卡一次时第一份
+    // 可能已带两行，写死两行会让第二份抓到的还是同一份）
     const second =
-      (await catchSnapshot("second", 2, "运行中没等到两行步骤的快照")) ??
+      (await catchSnapshot(
+        "second",
+        first.steps.length + 1,
+        "运行中没等到再推进一行的快照",
+      )) ??
       fail(LABEL, "运行在抓到第二份快照前就收口了（慢断言的窗口不够宽？）");
     const summary = await running;
     if (summary.status !== "passed" || summary.error !== null) {
@@ -12353,8 +12362,9 @@ async function pathVLiveSteps(deps: PathVDeps): Promise<void> {
       "uitest:runCase 的出参就是轮询的那个 run",
     );
 
-    // (a) 两份运行中的快照：running、行 id 从 1 起连续、没跑完（行数少于总
-    // 步数）、每步截图开着但内存行没有截图与 diff、startedAt 是 Date 实例
+    // (a) 两份运行中的快照：running、行 id 从 1 起连续、行数在 1 到总步数
+    // 之间（最后一步推进后到收口之间内存表是满的、run 仍 running）、每步
+    // 截图开着但内存行没有截图与 diff、startedAt 是 Date 实例
     const stepCount = liveSteps(liveUrl).length;
     for (const [what, snapshot] of [
       ["第一份", first],
@@ -12365,7 +12375,7 @@ async function pathVLiveSteps(deps: PathVDeps): Promise<void> {
         [
           snapshot.run.status,
           snapshot.run.id,
-          rows >= 1 && rows < stepCount,
+          rows >= 1 && rows <= stepCount,
           snapshot.steps.map((step) => step.id),
           snapshot.steps.map((step) => [
             step.screenshotPath,
@@ -12380,26 +12390,41 @@ async function pathVLiveSteps(deps: PathVDeps): Promise<void> {
           Array.from({ length: rows }, (_, i) => i + 1),
           Array.from({ length: rows }, () => [null, null, true]),
         ],
-        `${what}快照：运行 running、行数少于总步数（${stepCount}）、行 id 是从 1 起的连续序号、每步截图开着但内存行的 screenshotPath / diffImageRelPath 都是 null、startedAt 是 Date 实例`,
+        `${what}快照：运行 running、行数在 1 到总步数（${stepCount}）之间、行 id 是从 1 起的连续序号、每步截图开着但内存行的 screenshotPath / diffImageRelPath 都是 null、startedAt 是 Date 实例`,
       );
     }
+    /** 一份快照的步骤行三元组（步序号 / 步类型 / 结论） */
+    type LiveRow = [number, string, string];
+    const rowsOf = (snapshot: PathVRunDetail): LiveRow[] =>
+      snapshot.steps.map((step) => [
+        step.stepIndex,
+        step.stepKind,
+        step.status,
+      ]);
+    /** 终审修复波 F-01：两份快照不写死「恰是 goto」「恰两行」，只要求都是
+     *  终态三行的前缀、第二份恰比第一份多一行——轮询的事件循环卡一次时
+     *  第一份可能已带两行，按前缀判不假红 */
+    const FINAL_ROWS: LiveRow[] = [
+      [0, "goto", "passed"],
+      [1, "expect", "passed"],
+      [2, "expect", "passed"],
+    ];
+    const sameRow = (a: LiveRow, b: LiveRow | undefined) =>
+      b !== undefined && a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
+    const isPrefixOfFinal = (rows: LiveRow[]) =>
+      rows.length <= FINAL_ROWS.length &&
+      rows.every((row, i) => sameRow(row, FINAL_ROWS[i]));
+    const firstRows = rowsOf(first);
+    const secondRows = rowsOf(second);
     deepStrictEqual(
       [
-        first.steps.map((step) => [step.stepIndex, step.stepKind, step.status]),
-        second.steps.map((step) => [
-          step.stepIndex,
-          step.stepKind,
-          step.status,
-        ]),
+        firstRows.length >= 1 && firstRows.length < FINAL_ROWS.length,
+        isPrefixOfFinal(firstRows),
+        secondRows.length === firstRows.length + 1,
+        isPrefixOfFinal(secondRows),
       ],
-      [
-        [[0, "goto", "passed"]],
-        [
-          [0, "goto", "passed"],
-          [1, "expect", "passed"],
-        ],
-      ],
-      "第一份快照恰是 goto 那一步的结果；第二份比第一份恰多一行（每条步骤结果产生时推进一行）",
+      [true, true, true, true],
+      `第一份快照 ${JSON.stringify(firstRows)} 是终态三行的前缀（1..2 行）；第二份 ${JSON.stringify(secondRows)} 恰比第一份多一行、也是前缀（每条步骤结果产生时推进一行）`,
     );
 
     // (b) 收口后读同一个 run：passed、steps 就是 testStepResult 的库行（行数
@@ -12419,23 +12444,19 @@ async function pathVLiveSteps(deps: PathVDeps): Promise<void> {
     deepStrictEqual(
       [
         after.run.status,
-        after.steps.map((step) => [step.stepIndex, step.stepKind, step.status]),
+        rowsOf(after),
         after.steps.map((step) => step.screenshotPath),
         dbIds.every((id, i) => id === i + 1),
         dbIds[0] <= stepCount,
       ],
       [
         "passed",
-        [
-          [0, "goto", "passed"],
-          [1, "expect", "passed"],
-          [2, "expect", "passed"],
-        ],
+        FINAL_ROWS,
         [0, 1, 2].map((i) => `uitest/runs/${runId}/step-${i}.png`),
         false,
         false,
       ],
-      "收口后：passed、三步各一行、每步截图开着所以 screenshotPath 非空（uitest/runs/<runId>/step-<n>.png）、库行的 id 是自增 id（不是 1..n，也不止个位数）",
+      `收口后：passed、三步各一行（终态三行与运行中快照的前缀判据是同一个常量）、每步截图开着所以 screenshotPath 非空（uitest/runs/<runId>/step-<n>.png）、库行的 id 是自增 id（不是 1..n，首行 id 大于总步数 ${stepCount}）`,
     );
     deepStrictEqual(
       [
@@ -12481,9 +12502,12 @@ async function pathVLiveSteps(deps: PathVDeps): Promise<void> {
       ],
       "uitest:* 广播（经假窗口抓到）：runStarted 一次（runId 先行）、每条步骤结果 stepFinished 一次（载荷 {runId, caseId}）、runFinished 一次（带 status）——没有别的",
     );
+    /** 一份快照的步骤行写成 `[#1 goto/passed, …]`（PASS 行用） */
+    const showRows = (snapshot: PathVRunDetail) =>
+      `[${snapshot.steps.map((step) => `#${step.id} ${step.stepKind}/${step.status}`).join(", ")}]`;
     pass(
       "路径V 运行中的逐步结果（真浏览器真库）",
-      `用例 ${created.id}（三步：goto + 两步慢断言，每步截图开）经 uitest:runCase（observe=false）发起后不 await、轮询 uitest:runGet：第 ${caught.firstAtMs}ms 抓到第一份快照——run ${runId} running、steps 恰 [#1 goto/passed]（id 从 1 起、screenshotPath / diffImageRelPath 都是 null、startedAt 是 Date）；第 ${caught.secondAtMs}ms 抓到第二份——多了 #2 expect/passed；收口后同一 run：passed，steps 就是 testStepResult 的库行（id ${dbIds.join("/")}，不再是 1..n），三步 screenshotPath = [${after.steps.map((step) => step.screenshotPath?.split("/").pop()).join(", ")}]；广播次序 ${uitestEvents.map((event) => event.channel.replace("uitest:", "")).join(" → ")}；结束后 readLiveSteps 回 null`,
+      `用例 ${created.id}（三步：goto + 两步慢断言，每步截图开）经 uitest:runCase（observe=false）发起后不 await、轮询 uitest:runGet：第 ${caught.firstAtMs}ms 抓到第一份快照——run ${runId} running、steps ${showRows(first)}（id 从 1 起、screenshotPath / diffImageRelPath 都是 null、startedAt 是 Date）；第 ${caught.secondAtMs}ms 抓到第二份——${showRows(second)}，恰比第一份多一行；收口后同一 run：passed，steps 就是 testStepResult 的库行（id ${dbIds.join("/")}，不再是 1..n），三步 screenshotPath = [${after.steps.map((step) => step.screenshotPath?.split("/").pop()).join(", ")}]；广播次序 ${uitestEvents.map((event) => event.channel.replace("uitest:", "")).join(" → ")}；结束后 readLiveSteps 回 null`,
     );
   } finally {
     electronStub.BrowserWindow.getAllWindows = originalWindows;

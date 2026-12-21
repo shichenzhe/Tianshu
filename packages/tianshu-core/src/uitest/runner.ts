@@ -80,7 +80,8 @@
  * （attachStepScreenshot——跳过的步、视觉断言步、自带截图的步不补；
  * 限时 STEP_SCREENSHOT_TIMEOUT_MS，失败只少一张图不改这一步的结论；
  * 补图耗时计入该步 durationMs）。缺省不开；只有桌面 replayCase 会传
- * （DR75）。
+ * （DR75）。DR 批 3 终审修复波 F-03：落在补图窗内、被缺省取消的对话框
+ * 挂到通过步的 detail（补图前取标记、补图后补挂，与 finish 同一套算法）。
  */
 import { interpolateStep, UitestVarError } from "./interpolate";
 import type { InterpVars } from "./interpolate";
@@ -753,6 +754,18 @@ function needsStepScreenshot(
   return !(step.kind === "expect" && step.matcher === "screenshot");
 }
 
+/** 补图窗内被缺省取消的对话框挂到通过步（不覆盖步自己的 detail——与
+ *  runStep 的 finish 闭包同一套算法，DR 批 3 终审修复波 F-03） */
+function withDismissedInShotWindow(
+  driver: UitestDriver,
+  mark: number | undefined,
+  outcome: StepOutcome,
+): StepOutcome {
+  return outcome.status === "passed" && outcome.detail === undefined
+    ? { ...outcome, detail: dismissedDialogsSince(driver, mark) }
+    : outcome;
+}
+
 /**
  * DR 批 3 Task 1（DR74 / 裁定 B3-2）：每步截图——给 runStep 产出的结果补
  * 一张视口图（driver.viewportScreenshot()）挂到 outcome screenshot。适用面：
@@ -764,8 +777,16 @@ function needsStepScreenshot(
  *   false——不受步骤预算钳制，超时文案不标「预算耗尽」）；到时或抛错
  *   只少一张图：这一步的结论（status / detail）不动、后续步照常执行；
  * - 补图等掉的时间计入该步 durationMs——成功、回空图（png 为空或零
- *   字节，不挂图）、超时或抛错三个出口对称（withElapsed；startedAt
- *   不动——于是进运行耗时与预算，trace 的步区间也盖住补图窗）。
+ *   字节，不挂图）、超时或抛错三个出口对称（withElapsed）；startedAt 不动、
+ *   durationMs 加长，trace 的步区间 [startedAt, startedAt + durationMs) 盖住
+ *   补图窗；运行耗时（宿主按 durationMs 汇总）与预算（executeSteps 的墙钟）
+ *   都计入这段等待，与 startedAt 是否移动无关；
+ * - 补图窗内的对话框提示（DR 批 3 终审修复波 F-03）：runStep 的 finish 闭包
+ *   在步动作结束那一刻算「被缺省取消的对话框」，补图在其后、下一步的标记
+ *   在它自己开始时取——落在补图窗内的框原本两步都不提示。这里补图前对
+ *   非 goto 步取标记（dialogMarkOf，与 runStep 同口径）、补图后给通过且没有
+ *   detail 的结果补挂 dismissedDialogsSince（与 finish 同一套算法）；下一步的
+ *   标记已盖住这些条目，不会重复报。
  */
 async function attachStepScreenshot(
   driver: UitestDriver,
@@ -775,21 +796,26 @@ async function attachStepScreenshot(
 ): Promise<StepOutcome> {
   if (!needsStepScreenshot(step, outcome, opts)) return outcome;
   const startedAt = Date.now();
+  // 补图窗的对话框提示起点（与 runStep 同口径：goto 步不取）
+  const dialogMark = step.kind === "goto" ? undefined : dialogMarkOf(driver);
   /** 等掉的时间计入该步 durationMs——成功 / 空图 / 超时或抛错三个出口共用 */
   const withElapsed = (o: StepOutcome): StepOutcome => ({
     ...o,
     durationMs: o.durationMs + (Date.now() - startedAt),
   });
+  /** 三个出口共用的收口：计时 + 补图窗内的对话框提示 */
+  const settle = (o: StepOutcome): StepOutcome =>
+    withDismissedInShotWindow(driver, dialogMark, withElapsed(o));
   try {
     const png = await raceTimeout(
       driver.viewportScreenshot(),
       STEP_SCREENSHOT_TIMEOUT_MS,
       false,
     );
-    if (!png || png.length === 0) return withElapsed(outcome);
-    return { ...withElapsed(outcome), screenshot: png };
+    if (!png || png.length === 0) return settle(outcome);
+    return settle({ ...outcome, screenshot: png });
   } catch {
-    return withElapsed(outcome); // 超时或抛错：只少一张图，这一步的结论不动
+    return settle(outcome); // 超时或抛错：只少一张图，这一步的结论不动
   }
 }
 

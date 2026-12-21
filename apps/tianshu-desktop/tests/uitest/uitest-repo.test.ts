@@ -2962,6 +2962,69 @@ describe("版本记录（DR 批1 Task 6）", () => {
     expect(prismaStub.testCaseVersion.deleteMany).not.toHaveBeenCalled();
   });
 
+  // DR 批 3 终审修复波 F-08（DR62「内容字段变了才产生版本」）：可空的四个
+  // 字段「空即 null」再比——createCase 不给的键落 null，而渲染层保存恒发
+  // baseUrl: "" / description: "" / tagsJson: "[]"（回滚把 null 写回库里后
+  // 同样如此），此前新建的空壳用例进编辑态点一次「保存」就多出第 2 版。
+  // patch 仍原样转发（库里存 ""——不做落库归一，控制器裁定）
+  it('updateCase：baseUrl "" / description "" / tagsJson "[]" 对 null 行不算内容变化——不加 version、不落版本行，patch 原样转发', async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue(CONTENT);
+    prismaStub.testCase.update.mockResolvedValue(makeCaseRow());
+    await UitestRepo.updateCase(1, UID, {
+      baseUrl: "",
+      description: "",
+      tagsJson: "[]",
+    });
+    expect(prismaStub.testCase.update).toHaveBeenCalledWith({
+      where: { id: 1 },
+      data: { baseUrl: "", description: "", tagsJson: "[]" },
+    });
+    expect(prismaStub.testCaseVersion.create).not.toHaveBeenCalled();
+  });
+
+  it('updateCase：configJson "" 对 null 行同理——不加 version、不落版本行', async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue(CONTENT);
+    prismaStub.testCase.update.mockResolvedValue(makeCaseRow());
+    await UitestRepo.updateCase(1, UID, { configJson: "" });
+    expect(prismaStub.testCase.update).toHaveBeenCalledWith({
+      where: { id: 1 },
+      data: { configJson: "" },
+    });
+    expect(prismaStub.testCaseVersion.create).not.toHaveBeenCalled();
+  });
+
+  it('updateCase：反向也成立——库里是 "" / "[]"，patch 给 null（回滚把 null 写回）不算内容变化；真改了值照常加一', async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue({
+      ...CONTENT,
+      baseUrl: "",
+      description: "",
+      tagsJson: "[]",
+      configJson: "",
+    });
+    prismaStub.testCase.update.mockResolvedValue(makeCaseRow({ version: 2 }));
+    await UitestRepo.updateCase(1, UID, {
+      baseUrl: null,
+      description: null,
+      tagsJson: null,
+      configJson: null,
+    });
+    expect(prismaStub.testCase.update).toHaveBeenLastCalledWith({
+      where: { id: 1 },
+      data: {
+        baseUrl: null,
+        description: null,
+        tagsJson: null,
+        configJson: null,
+      },
+    });
+    expect(prismaStub.testCaseVersion.create).not.toHaveBeenCalled();
+    await UitestRepo.updateCase(1, UID, { baseUrl: "https://example.com" });
+    expect(prismaStub.testCase.update).toHaveBeenLastCalledWith({
+      where: { id: 1 },
+      data: { baseUrl: "https://example.com", version: { increment: 1 } },
+    });
+  });
+
   it("版本行写失败：createCase 照常返回；裁剪失败：update 照常返回——都只记 warn", async () => {
     const row = makeCaseRow();
     prismaStub.testCase.create.mockResolvedValue(row);

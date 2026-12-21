@@ -126,7 +126,7 @@ import { CONTEXT_VIEWPORT, UitestHost } from "./uitest-browser";
 import { sanitizeSpecSaveName } from "./spec-save";
 import { readUploadFiles } from "./upload-pick";
 import { runDurationMs } from "./run-duration";
-import { resolveHarReplayInput } from "./har-files";
+import { harCaseDir, resolveHarReplayInput } from "./har-files";
 import {
   failureCategoryOf,
   makeUitestTools,
@@ -818,10 +818,12 @@ export async function replayCase(
         dataRoot: appDataHome(),
         repo: UitestRepo,
       });
-      // EN8 HAR 录制：cfg.harReplay 开 → uitestHarDir()/<caseId>/<ts>.har
-      //（Playwright 语义 context close 落盘；写盘目录须存在，写前 mkdirp）
+      // EN8 HAR 录制：cfg.harReplay 开 → harCaseDir(caseId)/<ts>.har
+      //（<uitestHarDir>/<caseId>/——与 harList / runCase 取回放共用 har-files
+      // 的拼法；Playwright 语义 context close 落盘，写盘目录须存在，写前
+      // mkdirp）
       harPath = cfg?.harReplay
-        ? path.join(uitestHarDir(), String(row.id), `${Date.now()}.har`)
+        ? path.join(harCaseDir(row.id), `${Date.now()}.har`)
         : undefined;
       if (harPath !== undefined) {
         await mkdir(path.dirname(harPath), { recursive: true });

@@ -2288,10 +2288,11 @@ describe("对话框提示（PA 批 4c）", () => {
 // driver.viewportScreenshot() 补一张视口图挂到 outcome.screenshot；跳过的步
 // （skipped 补标）、视觉断言步（expect matcher screenshot——自己管截图）、
 // 自带截图的步（screenshot 步）不补；补图抛错或超 STEP_SCREENSHOT_TIMEOUT_MS
-// 只少一张图、不改这一步的结论；回空图不挂；补图等掉的时间（成功 / 超时 /
-// 抛错三路对称）计入该步 durationMs。缺省不开零调用。fake timers 口径同首
-// describe：act 步微任务即结算可直接 await；截图慢 / 不结算的用例先拿
-// running 再 advanceTimersByTimeAsync 走表。
+// 只少一张图、不改这一步的结论；回空图不挂；补图等掉的时间（成功 / 回空
+// 图 / 超时 / 抛错四路共用 withElapsed，对称）计入该步 durationMs。缺省不
+// 开零调用。fake timers 口径同首 describe：act 步微任务即结算可直接
+// await；截图慢 / 不结算的用例先拿 running 再 advanceTimersByTimeAsync 走表。
+// 终审修复波 F-03：落在补图窗内、被缺省取消的对话框挂到通过步的 detail。
 describe("每步截图（stepScreenshots，DR74）", () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -2569,5 +2570,63 @@ describe("每步截图（stepScreenshots，DR74）", () => {
     // 前提锚：对照组确为 0（fake 时钟下差值断言才可信）
     expect(off).toEqual([0]);
     expect(on.outcomes[0].durationMs - off[0]).toBe(300);
+  });
+
+  // DR 批 3 终审修复波 F-03：通过步的「出现对话框并已取消」提示原本在步动作
+  // 结束那一刻算（finish 闭包），补图在其后、下一步的标记在它自己开始时
+  // 取——落在补图窗内的框两步都不提示。补图前取标记、补图后补挂（与
+  // finish 同一套算法）；下一步的标记已盖住这些条目，不重复报
+  const dismissedConfirm: UitestDialogEntry = {
+    ts: 1,
+    seq: 1,
+    type: "confirm",
+    message: "确定删除？",
+    action: "dismiss",
+    decidedBy: "default",
+  };
+  /** 补图期间弹了框并被缺省取消的假驱动（对话框面读 entries） */
+  function driverWithDialogInShotWindow(shot: () => Promise<Buffer>) {
+    const driver = makeFakeDriver();
+    const entries: UitestDialogEntry[] = [];
+    driver.viewportScreenshot.mockImplementationOnce(async () => {
+      entries.push(dismissedConfirm);
+      return shot();
+    });
+    const withDialogs: UitestDriver = {
+      ...driver,
+      dialogs: () => [...entries],
+    };
+    return { driver, withDialogs };
+  }
+
+  it("开：框落在补图窗内 → 通过步的 detail 带提示，下一步不重复报", async () => {
+    const { withDialogs } = driverWithDialogInShotWindow(
+      async () => fakeViewport,
+    );
+    const result = await runTestSteps(withDialogs, [actA, actB], {
+      assertUrl: () => null,
+      stepScreenshots: true,
+    });
+    expect(result.status).toBe("passed");
+    expect(result.outcomes[0]).toMatchObject({
+      status: "passed",
+      screenshot: fakeViewport,
+      detail: "出现对话框并已取消（未指定 dialog）：confirm「确定删除？」",
+    });
+    expect(result.outcomes[1].detail).toBeUndefined();
+  });
+
+  it("开：补图回空图的出口同样补挂补图窗内的对话框提示", async () => {
+    const { withDialogs } = driverWithDialogInShotWindow(async () =>
+      Buffer.alloc(0),
+    );
+    const result = await runTestSteps(withDialogs, [actA], {
+      assertUrl: () => null,
+      stepScreenshots: true,
+    });
+    expect(Object.hasOwn(result.outcomes[0], "screenshot")).toBe(false);
+    expect(result.outcomes[0].detail).toBe(
+      "出现对话框并已取消（未指定 dialog）：confirm「确定删除？」",
+    );
   });
 });

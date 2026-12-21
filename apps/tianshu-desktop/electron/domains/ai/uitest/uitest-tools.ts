@@ -279,8 +279,9 @@ function buildSnapshotFeed(raw: string, legend: string): string {
   return legend === "" ? feed : `${feed}\n[frame 图例] ${legend}`;
 }
 
-/** IO 异常是否 ENOENT（基线缺失判定的窄口径——其余 IO 异常不静默吞；
- *  与 uitest-ipc 同款单份各持（两文件互不 import 内部助手）） */
+/** IO 异常是否 ENOENT（基线缺失判定与 uitest_har 探目录的窄口径——其余
+ *  IO 异常不静默吞；与 uitest-ipc / har-files 同款单份各持（文件间互不
+ *  import 内部助手）） */
 function isEnoent(cause: unknown): boolean {
   return (cause as NodeJS.ErrnoException | null)?.code === "ENOENT";
 }
@@ -1561,10 +1562,15 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
       const caseDir = path.join(deps.harDir(), String(args.caseId));
       if (args.fileName === undefined) {
         // 目录不存在与「目录在但没有录制」是两句不同的引导——listHarFiles
-        // 对前者也回空数组，先探目录（stat 的任何失败都按目录不在）
+        // 对前者也回空数组，先探目录：只有 ENOENT 按目录不在，别的读错误
+        //（权限等）原样上抛（终审修复波 F-10——此前任何失败都按目录不在，
+        // 权限错会被读成没有录制；与 listHarFiles 同口径）
         const dirExists = await fs.stat(caseDir).then(
           () => true,
-          () => false,
+          (cause: unknown) => {
+            if (isEnoent(cause)) return false;
+            throw cause;
+          },
         );
         if (!dirExists) {
           return fail(`该用例无 HAR 录制目录: ${caseDir}`);
@@ -1592,9 +1598,12 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
       // Linux 是合法文件名恒等原串而放行、流转 Windows 消费侧即真穿越，所以
       // 分隔符判定要在两个平台一致；另拒含 NUL 的，并做 basename 复检（只多
       // 拒 Windows 上带盘符的 `C:x.har`——按平台语义）；顺带要求以 .har 结尾
-      // （清单里只有 .har，读别的后缀本就没有出处）
+      // （清单里只有 .har，读别的后缀本就没有出处）。文案点明「.har 文件名」
+      //（终审修复波 F-09）：给会话 LLM 读的提示要说清改后缀而不是改路径
       if (!isHarFileName(args.fileName)) {
-        return fail("fileName 仅允许文件名（不含路径分隔符）");
+        return fail(
+          "fileName 仅允许该用例 HAR 目录下的 .har 文件名（不含路径分隔符）",
+        );
       }
       const filePath = path.join(caseDir, args.fileName);
       let raw: string;

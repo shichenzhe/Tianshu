@@ -786,8 +786,23 @@ export default class UitestRepo {
     );
   }
 
+  /** 可空内容字段的「空即 null」归一（DR 批 3 终审修复波 F-08）：baseUrl /
+   *  description / configJson 的空串、tagsJson 的 "[]"（空标签集）与 null
+   *  同义——createCase 不给的键落 null，渲染层保存却恒发 ""（回滚把 null 写回
+   *  库里后同样如此），不归一则新建的空壳用例点一次「保存」就多出一版。
+   *  只在比较时归一：patch 仍原样落库（库里存 ""），不做写入库时的归一 */
+  private static readonly EMPTY_AS_NULL: Partial<
+    Record<CaseContentField, (value: string) => boolean>
+  > = {
+    baseUrl: (value) => value === "",
+    description: (value) => value === "",
+    configJson: (value) => value === "",
+    tagsJson: (value) => value === "[]",
+  };
+
   /** 内容字段变没变（DR62）：只看 patch 里给出的内容字段（undefined=不动该
-   *  列，不参与比较），两边都归一 null 再比——configJson 显式传 null 是清
+   *  列，不参与比较），两边都归一 null 再比（可空的四个字段再按
+   *  EMPTY_AS_NULL 把空值也归成 null——F-08）——configJson 显式传 null 是清
    *  配置、算变化；没配过配置的行再传 null 不算 */
   private static contentChanged(
     before: Pick<TestCaseRow, CaseContentField>,
@@ -795,8 +810,21 @@ export default class UitestRepo {
   ): boolean {
     return CASE_CONTENT_FIELDS.some((field) => {
       const next = patch[field];
-      return next !== undefined && (next ?? null) !== (before[field] ?? null);
+      return (
+        next !== undefined &&
+        UitestRepo.normalizeContent(field, next) !==
+          UitestRepo.normalizeContent(field, before[field])
+      );
     });
+  }
+
+  /** 比较用的归一值：null 与「空值写法」（按字段）都算 null */
+  private static normalizeContent(
+    field: CaseContentField,
+    value: string | null,
+  ): string | null {
+    if (value === null) return null;
+    return UitestRepo.EMPTY_AS_NULL[field]?.(value) === true ? null : value;
   }
 
   /** 内容写径的落库与记版（updateCase 与 upsertCentralCache 刷新径共用）：

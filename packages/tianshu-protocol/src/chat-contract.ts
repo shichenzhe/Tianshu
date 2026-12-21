@@ -393,8 +393,10 @@ export const CHAT_BIZ_PREFIXED_ERROR_CODES = [
   "IMAGE_DATAURL_MIME_REJECTED",
   "IMAGE_DATAURL_TOO_LARGE",
   "SPEC_EXPORT_TOO_LARGE",
-  // 会话记录导入：detail = 损坏行的行号（逗号分隔，spec §4.6「报行号」）
+  // 会话记录导入：detail = 损坏行的行号（逗号分隔，spec §4.6「报行号」）；
+  // 体积上限的 detail = 上限（64 MiB，挂账清偿批 2）
   "TRANSCRIPT_IMPORT_CORRUPT_LINES",
+  "TRANSCRIPT_IMPORT_TOO_LARGE",
   // 生命周期 Hook（HK 批）：HOOK_PROMPT_BLOCKED 的 detail = 拦截理由；
   // HOOK_OPEN_FAILED 的 detail = 系统打开失败的说明
   "HOOK_PROMPT_BLOCKED",

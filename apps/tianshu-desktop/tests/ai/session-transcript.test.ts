@@ -12,6 +12,7 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import fsp from "node:fs/promises";
 import {
   afterEach,
   beforeEach,
@@ -57,6 +58,7 @@ import {
   encodeRecord,
   parseTranscriptText,
   SessionTranscriptProjector,
+  TRANSCRIPT_IMPORT_MAX_BYTES,
   TRANSCRIPT_MESSAGE_SELECT,
   type CompactBoundaryRecord,
   type SessionMetaRecord,
@@ -548,6 +550,13 @@ describe("用户显式动作（显示 / 导出）", () => {
     expect(safeExportName("a/b:c*?|", 7)).toBe("a_b_c___-7.jsonl");
     expect(safeExportName("  ", 7)).toBe("session-7.jsonl");
   });
+
+  // 挂账清偿批 2（P3-38 (5)）：不可见的双向控制符 / 零宽字符先剔除——
+  // 文件名里看不见，却能改写显示顺序 / 伪装扩展名
+  it("safeExportName：先删不可见控制符（U+202E 伪装扩展名 / U+200B 零宽空格）", () => {
+    expect(safeExportName("报告\u202egnp.exe", 7)).toBe("报告gnp.exe-7.jsonl");
+    expect(safeExportName("a\u200bb", 7)).toBe("ab-7.jsonl");
+  });
 });
 
 describe("importFromFile", () => {
@@ -621,6 +630,32 @@ describe("importFromFile", () => {
     await expect(
       service.importFromFile(1, 3, path.join(dir, "missing.jsonl")),
     ).rejects.toThrow("TRANSCRIPT_IMPORT_FAILED");
+  });
+
+  // 导入体积闸（挂账清偿批 2，P3-38 (4)）：读文件前按字节拒绝超限文件
+  it("导入体积闸：stat 超上限 → TRANSCRIPT_IMPORT_TOO_LARGE（不读入不解析）；未超限照常进入解析", async () => {
+    const service = makeService();
+    const file = path.join(dir, "..", "in.jsonl");
+    writeFileSync(file, "{}\n");
+    const readFile = vi.spyOn(fsp, "readFile").mockClear();
+    const stat = vi
+      .spyOn(fsp, "stat")
+      .mockResolvedValue({ size: TRANSCRIPT_IMPORT_MAX_BYTES + 1 } as never);
+    try {
+      await expect(service.importFromFile(1, 3, file)).rejects.toThrow(
+        /^TRANSCRIPT_IMPORT_TOO_LARGE: 64 MiB$/,
+      );
+      expect(readFile).not.toHaveBeenCalled();
+      // 未超限：照常进入解析（以 NOT_TRANSCRIPT 证解析已跑）
+      stat.mockResolvedValue({ size: 3 } as never);
+      await expect(service.importFromFile(1, 3, file)).rejects.toThrow(
+        "TRANSCRIPT_IMPORT_NOT_TRANSCRIPT",
+      );
+      expect(readFile).toHaveBeenCalledTimes(1);
+    } finally {
+      stat.mockRestore();
+      readFile.mockRestore();
+    }
   });
 
   it("合法记录 → 事务内建会话与消息（保留 createdAt、压缩点映射、非本人助手丢弃）", async () => {

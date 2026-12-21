@@ -35,6 +35,13 @@ export const OPTION_NAMES = {
   hooksEnabled: "hooksEnabled",
 } as const;
 
+/** 读值带缓存的应用设置项名：写入只经 settings:set（写后失效缓存）——通用
+ *  option:* 通道直写会让门面继续用旧值 */
+export const CACHED_APP_OPTION_NAMES: ReadonlySet<string> = new Set([
+  OPTION_NAMES.transcriptsEnabled,
+  OPTION_NAMES.hooksEnabled,
+]);
+
 /** prisma option delegate 结构子集（真实客户端/测试 stub 均可注入） */
 export interface OptionPrismaLike {
   findMany(args: {

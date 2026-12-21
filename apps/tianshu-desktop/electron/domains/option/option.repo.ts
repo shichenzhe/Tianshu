@@ -6,6 +6,7 @@ import { handleUser } from "../../commons/ipc-user";
 import prisma from "../../commons/prisma-client";
 import {
   APP_OPTION_TYPE,
+  CACHED_APP_OPTION_NAMES,
   RESERVED_OPTION_TYPES,
 } from "../app-settings/option-store";
 import {
@@ -56,11 +57,19 @@ export default class OptionRepository {
 
   /**
    * 保留类型（如 hook 审阅记录）不得经通用通道写入——
-   * 它们的写入口自带审计与归属校验（裁定 R49）
+   * 它们的写入口自带审计与归属校验（裁定 R49）；带读值缓存的应用设置项同理
+   * （写入口须失效缓存）
    */
-  private assertNotReserved(type: string): void {
+  private assertNotReserved(type: string, name?: string): void {
     if (RESERVED_OPTION_TYPES.has(type)) {
       throw new Error(`RESERVED_OPTION_TYPE: ${type}`);
+    }
+    if (
+      type === APP_OPTION_TYPE &&
+      name !== undefined &&
+      CACHED_APP_OPTION_NAMES.has(name)
+    ) {
+      throw new Error(`RESERVED_OPTION_NAME: ${type}/${name}`);
     }
   }
 
@@ -100,7 +109,7 @@ export default class OptionRepository {
    * @returns 新增的选项ID
    */
   async create(params: OptionCreateParams, userId: number): Promise<number> {
-    this.assertNotReserved(params.type);
+    this.assertNotReserved(params.type, params.name);
     try {
       const result = await prisma.option.create({
         data: { ...params, userId: this.ownerOf(params.type, userId) },
@@ -120,7 +129,7 @@ export default class OptionRepository {
    * @returns 是否更新成功
    */
   async update(params: OptionUpdateParams, userId: number): Promise<boolean> {
-    this.assertNotReserved(params.type);
+    this.assertNotReserved(params.type, params.name);
     try {
       const result = await prisma.option.updateMany({
         where: {
@@ -148,7 +157,7 @@ export default class OptionRepository {
    * @returns 是否删除成功
    */
   async delete(params: OptionDeleteParams, userId: number): Promise<boolean> {
-    this.assertNotReserved(params.type);
+    this.assertNotReserved(params.type, params.name);
     try {
       const result = await prisma.option.deleteMany({
         where: {

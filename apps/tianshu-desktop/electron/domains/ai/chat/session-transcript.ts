@@ -18,6 +18,7 @@ import type { HookTranscriptInput } from "@tianshu/core/hooks";
 import {
   parseTranscriptImport,
   SessionTranscriptProjector,
+  TRANSCRIPT_IMPORT_MAX_BYTES,
   TRANSCRIPT_MESSAGE_SELECT,
   type CompactRecordTrigger,
   type ImportedMessage,
@@ -57,13 +58,14 @@ const SUBAGENT_REPORT_LIMIT = 4000;
 /** 导入事务超时（交互式事务缺省 5 秒——大 blocks 的长会话可能被取消） */
 const IMPORT_TX_TIMEOUT_MS = 30_000;
 
-/** 导入解析四态 → 错误码（登记于 @tianshu/protocol：坏行码在前缀式码表、
- *  消息带行号尾参；其余三码精确匹配） */
+/** 导入解析错误 → 错误码（登记于 @tianshu/protocol：坏行码与体积码在前缀式
+ *  码表、消息带行号 / 体积尾参；其余三码精确匹配） */
 const IMPORT_ERROR_OF: Record<TranscriptImportError, string> = {
   NOT_TRANSCRIPT: "TRANSCRIPT_IMPORT_NOT_TRANSCRIPT",
   UNSUPPORTED_SCHEMA: "TRANSCRIPT_IMPORT_UNSUPPORTED_SCHEMA",
   CORRUPT_LINES: "TRANSCRIPT_IMPORT_CORRUPT_LINES",
   EMPTY: "TRANSCRIPT_IMPORT_EMPTY",
+  TOO_LARGE: "TRANSCRIPT_IMPORT_TOO_LARGE",
 };
 
 /** 成员派发收敛事件（dispatch-member-tool 的 DispatchMemberDoneEvent 同形） */
@@ -270,13 +272,18 @@ function corruptLinesError(detail: string): Error {
   return new Error(`${IMPORT_ERROR_OF.CORRUPT_LINES}: ${detail}`);
 }
 
-/** 导入解析拒绝 → 错误（坏行码带行号；其余裸码精确匹配） */
+/** 导入解析拒绝 → 错误（坏行码带行号、体积码带上限尾参；其余裸码精确匹配） */
 function importRejectOf(
   rejected: Extract<TranscriptImportResult, { ok: false }>,
 ): Error {
-  return rejected.error === "CORRUPT_LINES"
-    ? corruptLinesError(rejected.detail ?? "")
-    : new Error(IMPORT_ERROR_OF[rejected.error]);
+  if (rejected.error === "CORRUPT_LINES") {
+    return corruptLinesError(rejected.detail ?? "");
+  }
+  if (rejected.error === "TOO_LARGE") {
+    // 体积上限尾参与桌面前置闸同值（TRANSCRIPT_IMPORT_MAX_BYTES = 64 MiB）
+    return new Error(`${IMPORT_ERROR_OF.TOO_LARGE}: 64 MiB`);
+  }
+  return new Error(IMPORT_ERROR_OF[rejected.error]);
 }
 
 /** 消息 createdAt → Date：坏值即坏行，报其所在记录文件行号 */
@@ -519,6 +526,9 @@ function subagentEventRecord(event: SubagentEventInput) {
 export function safeExportName(title: string, sessionId: number): string {
   const safe = Array.from(
     title
+      // 先删不可见的双向控制符与零宽字符（U+061C、U+200B–200F、U+2028–
+      // 202E、U+2060–206F）——文件名里看不见，却能改写显示顺序 / 伪装扩展名
+      .replace(/[\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f]/g, "")
       // eslint-disable-next-line no-control-regex -- \u0000-\u001f 有意：文件名清控制字符
       .replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_")
       .replace(/\s+/g, " ")
@@ -855,6 +865,14 @@ export class SessionTranscriptService {
     workspaceId: number,
     filePath: string,
   ): Promise<SessionRecord> {
+    // 体积前置闸（按文件字节）：超限不读入不解析（纯函数入口另有按字符数的
+    // 兜底——两端同码 TOO_LARGE，尾参同为 64 MiB）
+    const { size } = await fs.stat(filePath).catch((error: unknown) => {
+      throw this.importFailed(error);
+    });
+    if (size > TRANSCRIPT_IMPORT_MAX_BYTES) {
+      throw new Error(`${IMPORT_ERROR_OF.TOO_LARGE}: 64 MiB`);
+    }
     const text = await fs.readFile(filePath, "utf8").catch((error: unknown) => {
       throw this.importFailed(error);
     });

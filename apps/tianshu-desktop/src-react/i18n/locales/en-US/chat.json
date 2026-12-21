@@ -299,6 +299,7 @@
     "TRANSCRIPT_IMPORT_UNSUPPORTED_SCHEMA": "Unsupported transcript schema version; upgrade the app before importing",
     "TRANSCRIPT_IMPORT_CORRUPT_LINES": "The transcript contains corrupted lines (lines {{detail}}) and cannot be imported",
     "TRANSCRIPT_IMPORT_EMPTY": "The transcript contains no messages to import",
+    "TRANSCRIPT_IMPORT_TOO_LARGE": "The transcript file is larger than {{detail}} and cannot be imported",
     "HOOK_PROMPT_BLOCKED": "Prompt blocked by a hook: {{detail}}",
     "HOOK_NOT_FOUND": "This hook's content has changed. Refresh the list and try again",
     "HOOK_WORKSPACE_REQUIRED": "Select a workspace first",

@@ -30,6 +30,7 @@ import {
 } from '@tianshu/core';
 import type { ChatStreamChunk } from '@tianshu/protocol';
 import {
+  messageIdOf,
   transcriptErrorMessageOf,
   turnEndStatusOf,
   type TranscriptTurnEndInput,
@@ -86,7 +87,7 @@ export interface ChatStreamDeps {
     assistantId?: number;
     error?: string;
     durationMs?: number;
-  }): Promise<void>;
+  }): Promise<unknown>;
   resolveChatCheckpointer(): SqliteSaver | undefined;
   /** 在飞轮删除（aborts 表）——finally 收尾 */
   onStreamEnd(sessionId: number): void;
@@ -450,9 +451,11 @@ export async function streamAndPersist(
       },
     });
 
-    // 持久化 assistant 消息（中断也保留已生成部分）
+    // 持久化 assistant 消息（中断也保留已生成部分）；落库行 id 进回合留痕
+    // （TR 挂账清偿批 2：turn_end.assistantMessageId 对齐桌面——mirror 同款）
+    let saved: unknown;
     if (result.blocks.length > 0 || result.errorCode) {
-      await deps.appendMessage({
+      saved = await deps.appendMessage({
         sessionId,
         role: 'assistant',
         blocks: serializeBlocks(result.blocks),
@@ -479,6 +482,7 @@ export async function streamAndPersist(
         ? `${result.errorMessage ?? ''} [fallback retried]`
         : (result.errorMessage ?? undefined),
       usage: usage ?? undefined,
+      assistantMessageId: messageIdOf(saved),
     };
     if (usage) {
       if (!result.fallbackUsed) {

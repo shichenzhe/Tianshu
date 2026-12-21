@@ -35,6 +35,7 @@ import { withMemberReportBlocks } from "../agent/dispatch-member-tool";
 import { confirmForms } from "../agent/confirm-registry";
 import type { AgentStreamOptions } from "../agent/tool-gate";
 import {
+  messageIdOf,
   transcriptErrorMessageOf,
   turnEndStatusOf,
   type TranscriptTurnEndInput,
@@ -129,16 +130,6 @@ export interface StreamDeps {
    *  压缩轮）不调；生产里非压缩轮一律注入，零 hook 配置时由门面短路。
    *  钩子自兜不抛，编排器再兜一层 */
   evaluateStop?: () => Promise<void>;
-}
-
-/** 落库返回行里的消息 id（替身返回非行对象时为 undefined） */
-function messageIdOf(saved: unknown): number | undefined {
-  return typeof saved === "object" &&
-    saved !== null &&
-    "id" in saved &&
-    typeof saved.id === "number"
-    ? saved.id
-    : undefined;
 }
 
 /**

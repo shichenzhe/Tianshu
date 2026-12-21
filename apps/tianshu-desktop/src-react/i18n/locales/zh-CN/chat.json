@@ -299,6 +299,7 @@
     "TRANSCRIPT_IMPORT_UNSUPPORTED_SCHEMA": "会话记录格式版本不受支持，请升级应用后再导入",
     "TRANSCRIPT_IMPORT_CORRUPT_LINES": "会话记录文件中有损坏的行（第 {{detail}} 行），无法导入",
     "TRANSCRIPT_IMPORT_EMPTY": "会话记录文件中没有可导入的消息",
+    "TRANSCRIPT_IMPORT_TOO_LARGE": "会话记录文件超过 {{detail}}，无法导入",
     "HOOK_PROMPT_BLOCKED": "提示被 Hook 拦截：{{detail}}",
     "HOOK_NOT_FOUND": "该 Hook 的内容已变化，请刷新列表后重试",
     "HOOK_WORKSPACE_REQUIRED": "请先选择工作空间",

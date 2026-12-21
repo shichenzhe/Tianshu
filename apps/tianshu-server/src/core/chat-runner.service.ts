@@ -1157,7 +1157,12 @@ export class ChatRunnerService implements OnModuleInit {
       assembleContext: (sessionId, userId) =>
         this.assembleContext(sessionId, userId, true),
       collectToolDefinitions: (ctx) => this.collectToolDefinitions(ctx),
-      appendMessage: (params) => this.appendMessage(params),
+      // TR 挂账清偿批 2：回合留痕取落库行 id——编排器按「行对象」经
+      // messageIdOf 取 id（mirror 同形），适配层把 appendMessage 返回的
+      // 新建行 id 装箱为行形
+      appendMessage: async (params) => ({
+        id: await this.appendMessage(params),
+      }),
       resolveChatCheckpointer: () => this.resolveChatCheckpointer(),
       voidApprovals: (sessionId) => this.approvals.voidAll(sessionId),
       // TR：回合起止钩子（门面缺席 = 测试直构，记录面零介入）
@@ -1219,7 +1224,8 @@ export class ChatRunnerService implements OnModuleInit {
     });
   }
 
-  /** 追加消息并刷新会话时间戳（mirror SessionRepository.appendMessage 同构） */ private async appendMessage(message: {
+  /** 追加消息并刷新会话时间戳（mirror SessionRepository.appendMessage 同构）；
+   *  返回新建消息行的 id（回合留痕 turn_end.assistantMessageId 用） */ private async appendMessage(message: {
     sessionId: number;
     role: 'user' | 'assistant';
     blocks: string;
@@ -1227,8 +1233,8 @@ export class ChatRunnerService implements OnModuleInit {
     assistantId?: number;
     error?: string;
     durationMs?: number;
-  }): Promise<void> {
-    await this.prisma.messageRecord.create({
+  }): Promise<number | undefined> {
+    const row = await this.prisma.messageRecord.create({
       data: {
         sessionId: message.sessionId,
         role: message.role,
@@ -1245,6 +1251,7 @@ export class ChatRunnerService implements OnModuleInit {
     });
     // TR：会话记录投影（fire-and-forget，投影器自吞错）——文件已在才追加
     void this.transcripts?.touch(message.sessionId);
+    return row.id;
   }
 
   /** 数据根就绪（技能/回收目录懒建；失败只影响对应工具的落盘，不挡 run） */

@@ -285,7 +285,8 @@ export type UitestSetBaselineResult =
  *  与分页两键必给；其余筛选键可选——等于缺省的不落键（主进程的约定是
  *  「没给就不落键」，对象里不写值为 undefined 的键）。offset 从 0 起、limit
  *  取 1–200；from 是开始时间下界（含）、to 是上界（不含），都是 ISO 字符串
- *  （主进程 new Date 解析，非法即拒）；search 是用例名的字面包含 */
+ *  （主进程只收 YYYY-MM-DDTHH:mm:ss 起头的 ISO 形状，非法即拒——这里发的是
+ *  toISOString()）；search 是用例名的字面包含 */
 export interface UitestRunListInput {
   workspaceId: number;
   caseId?: number;

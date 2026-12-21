@@ -872,7 +872,7 @@ function stubHappyPath() {
 }
 
 describe("uitest:runCase 重放（openEphemeral 无会话场景）", () => {
-  it("happy path：createRun(replay)→openEphemeral→runTestSteps→逐步落库→finishRun", async () => {
+  it("happy path：createRun(replay)→openEphemeral→runTestSteps→步骤结果整批落库→finishRun", async () => {
     const { close } = stubHappyPath();
     const summary = (await handler("uitest:runCase")(undefined, UID, 5)) as {
       id: number;

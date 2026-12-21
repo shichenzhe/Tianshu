@@ -18,7 +18,12 @@ import type { ChatStreamChunk, ToolCallBlock } from '@tianshu/protocol';
 import type { AgentStreamOptions } from 'src/core/tools/tool-gate';
 import type { ToolDefinition } from 'src/core/tools/tool-definition';
 import { ApprovalCoordinator } from 'src/core/tools/approval';
-import { waitFor } from '../support/wait-for';
+import { waitFor as sharedWaitFor } from '../support/wait-for';
+
+/** jest 版 vi.waitFor：轮询断言直至超时（审批挂起等异步时点）——实现单源在
+ *  support/wait-for 的 waitFor，这里只留本文件原预算（2s），调用点不动 */
+const waitFor = (assertion: () => void, timeoutMs = 2000): Promise<void> =>
+  sharedWaitFor(assertion, timeoutMs);
 
 const userHistory = [
   {
@@ -236,7 +241,7 @@ describe('runChatStream agent loop', () => {
     });
 
     // rm 未授权（兜底审批面剩余项）：execute 挂起等待审批
-    await waitFor(() => expect(approvals.pendingCount).toBe(1), 2000);
+    await waitFor(() => expect(approvals.pendingCount).toBe(1));
     const approvalChunk = chunks.find(
       (chunk) => chunk.type === 'approval-request',
     );

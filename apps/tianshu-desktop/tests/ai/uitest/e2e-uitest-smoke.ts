@@ -6,8 +6,9 @@
  * Task 7 增路径 M；PA 批 2 Task 5 增路径 O；PA 批 3 Task 9 把路径 C 的
  * iframe 段翻成「按 ref」、路径 O 加「按 ref」场景并把嵌套夹具换跨站；
  * PA 批 4a Task 3 增路径 P；PA 批 5 Task 4 增路径 Q / R；PA 批 5 补充修复
- * 增路径 S；DR 批1 Task 4 修复轮 1 增路径 T；DR 批2 Task 3 增路径 U）：
- * 真浏览器端到端验证——单进程跑完二十一条路径，退出码即结果：
+ * 增路径 S；DR 批1 Task 4 修复轮 1 增路径 T；DR 批2 Task 3 增路径 U；
+ * DR 批3 Task 6 增路径 V）：
+ * 真浏览器端到端验证——单进程跑完二十二条路径，退出码即结果：
  * - 路径 A 全绿重放：本地测试页（点击计数/输入框/select/800ms 迟到按钮）
  *   上经 runTestSteps + makePlaywrightDriver 真跑九步，断言全 passed 且
  *   screenshot Buffer 带 PNG 魔数（顺带核实 page.screenshot 默认 PNG——
@@ -355,8 +356,43 @@
  *   ⑤分批：新用例直插 501 条 40 天前的运行，预览恰多 501、真删后全部
  *   没了——分批的事务（500 + 1）在真库上清得掉；另两条不删的也钉在这
  *   里——运行中的（40 天前开始、没有结束时间）与近期结束的（40 天前开
- *   始、10 天前结束）都不在候选里，真删后还在。排在最后，留下的数据没
- *   有后续路径。
+ *   始、10 天前结束）都不在候选里，真删后还在。留下的数据没有后续路径
+ *   可影响（路径 V 排在它之后，读面都按自己的 id 取）；
+ * - 路径 V 详情页通道与每步截图（DR 批3 Task 6 收口门，spec 2026-12-19
+ *   DR45 / DR61–DR67 / DR74–DR76）：真 prisma + 真 SQLite + 真目录 + 真
+ *   Chromium 上走前五个任务的通道（与路径 T / U 共用一个调用器）——单测的
+ *   prisma 是桩、浏览器是替身，落盘、PNG 字节、版本行与乐观锁在真引擎上
+ *   的行为钉在这里。①每步截图开：两步用例（goto 夹具页 + expect 文本）
+ *   经 uitest:caseUpdate 把 configJson 写成 {"stepScreenshots":true} 后真
+ *   replayCase → uitest:runGet（即 getRunWithSteps，与仓储直读 deep
+ *   equal）两个通过步的 screenshotPath 是 uitest/runs/<runId>/step-<n>.png，
+ *   盘上文件在场、头四字节是 PNG 魔数，运行目录恰三件（两张图 +
+ *   trace.json）；②对照：同一用例把 configJson 清成 null 后重放 → 通过步
+ *   的 screenshotPath 是 null、运行目录只剩 trace.json；③caseUpdate 的
+ *   configJson：写 {"retryCount":1,"stepScreenshots":true} 原样落库、
+ *   testCaseVersion 多一版 human（那一版的变化摘要是 configKeys）；写
+ *   {"retryCount":9} 被拒（core 的校验文案）、行不变；写 null 清配置、再
+ *   多一版；④版本三通道：改名、加步各存一次后 caseVersions 倒序、两行的
+ *   摘要分别是 meta:["name"] 与 stepsAdded:1、行上没有 stepsJson；
+ *   caseVersionGet 回整行（带 stepsJson / configJson），版本不在回 null；
+ *   caseRollback 回到第 1 版的六个内容字段、version 加一、新版本行
+ *   source=rollback，enabled / folderId / priority 不动；过期的
+ *   expectedUpdatedAt 报 UITEST_CASE_STALE 且行不变；改名不清视觉基线，
+ *   加步与回滚（步骤变了）清；换一个 userId 调三个通道——caseVersions /
+ *   caseRollback 抛「用例不存在或无权访问」、caseVersionGet 回 null；
+ *   ⑤HAR：harReplay 用例经 uitest:runCase 跑一次 → harList 恰一个文件
+ *   （size 是盘上字节数、recordedAt 是 Date 实例）→ 服务端翻转响应后带
+ *   harName 回放 passed（「api:record」出自 HAR 桩——真穿透渲染 flipped
+ *   即红）；"../x.har" 与不存在的文件名各被拒、文案逐字，testRun 行数
+ *   不变（存在性检查在建立 run 行之前）；归属先于文件系统——他人的用例
+ *   id 带这份 harName 调 uitest:runCase、他人的 uitest:harList 都报「用例
+ *   不存在或无权访问」，不是「HAR 文件不存在」；⑥运行中的逐步结果（DR
+ *   批3 Task 4，DR30 / DR33）：三步用例（goto + 两步慢断言，每步截图开）
+ *   经 uitest:runCase 发起后不 await、轮询 uitest:runGet——运行中抓到的
+ *   快照 run.status 是 running、steps 是内存表的行（id 从 1 起连续、没有
+ *   截图与 diff）、每条步骤结果推进一行；收口后同一 run 的 steps 就是
+ *   testStepResult 的库行（id 是自增 id、每步截图的 screenshotPath 非空）；
+ *   广播次序 runStarted → stepFinished × 步数 → runFinished；结束清表。
  *
  * 运行：npm run test:e2e:uitest（node 原生 types，文件名无 .test. 段不进
  * vitest 常规集）。与 server e2e-smoke（tests/ai/console/e2e-smoke.ts）的
@@ -9900,12 +9936,20 @@ async function pathTVersionRecord(deps: PathTDeps): Promise<void> {
 }
 
 /**
- * 路径 T / U 共用：真 prisma + 已注册的通道 handler + 路径 D 用户的 token
+ * 路径 T / U / V 共用：真 prisma + 已注册的通道 handler + token
  * （registerUitestIpc → stub handlers map → generateUserToken 真签发，路径 M
  * caseRunStats 直调同形）。call 经 handleUser 注册的包装调：末参 token、
- * 剥出 userId 注入——通道看到的 userId 恒是 PATH_D_UID
+ * 剥出 userId 注入——通道看到的 userId 恒是签 token 的那个用户：缺省
+ * PATH_D_UID；路径 V 的归属腿另给一个 userId（那个用户得在 user 表里有行
+ * ——verifyUserId 验签后回查）
  */
-async function makeRegisteredCaller(workspaceId: number): Promise<{
+async function makeRegisteredCaller(
+  workspaceId: number,
+  user: { id: number; username: string } = {
+    id: PATH_D_UID,
+    username: "uitest-e2e",
+  },
+): Promise<{
   prisma: typeof import("../../../electron/commons/prisma-client.ts").default;
   workspaceId: number;
   call: <T>(channel: string, ...args: unknown[]) => Promise<T>;
@@ -9924,10 +9968,7 @@ async function makeRegisteredCaller(workspaceId: number): Promise<{
   const electronStub = (await import("electron")) as unknown as {
     ipcMain: { __handlers: Map<string, (...args: unknown[]) => unknown> };
   };
-  const token = generateUserToken({
-    id: PATH_D_UID,
-    username: "uitest-e2e",
-  });
+  const token = generateUserToken(user);
   /** 经已注册的通道 handler 调（handleUser：末参 token，剥出 userId 注入） */
   const call = async <T>(channel: string, ...args: unknown[]): Promise<T> => {
     const handler = electronStub.ipcMain.__handlers.get(channel);
@@ -11203,8 +11244,9 @@ async function pathUPruneChunked(deps: PathUDeps): Promise<void> {
  * ——本路径给同一个用户新建一个空间，夹具与查询都落在它里面；运行目录是
  * 全机一份，前面路径留下的孤儿目录照单全收（期望字节数现算）。「运行中的
  * 不删」与「按结束时间算」在第五组各钉一条：a3 是现在开始的，只靠它时
- * status <> 'running' 与 COALESCE 写错都不会红。排在最后：留下的运行中的
- * a3 与 r1、用例与 <a2> 目录没有后续路径可影响。
+ * status <> 'running' 与 COALESCE 写错都不会红。留下的运行中的 a3 与 r1、
+ * 用例与 <a2> 目录没有后续路径可影响（路径 V 排在它之后：读面都按自己的
+ * id 取，用例计数按 caseId 取，本路径的清理都已跑完）。
  */
 async function runPathU(): Promise<void> {
   const prisma = (await import("../../../electron/commons/prisma-client.ts"))
@@ -11228,6 +11270,1280 @@ async function runPathU(): Promise<void> {
   const expectedBytes = await pathUPrunePreview(deps, fx);
   await pathUPruneApply(deps, fx, expectedBytes);
   await pathUPruneChunked(deps);
+}
+
+// —— 路径 V：详情页通道与每步截图（DR 批3 Task 6 收口门，DR45 / DR61–DR67 /
+// DR74–DR76）——前五个任务的通道与 replayCase 在真库、真目录与真 Chromium 上
+// 的证据：单测的 prisma 是桩、浏览器是替身，截图与 HAR 真落盘、PNG 字节、
+// 版本行、乐观锁与清基线只有这里有真引擎的证据 ——
+
+/** 路径 V「他人」腿的 userId：显式值。版本三通道与 harList / uitest:runCase
+ *  的归属腿要签它的 token 经 handleUser 走（verifyUserId 验签后回查 user
+ *  表），所以这个用户真建行——路径 L 建的 user 8 是别的路径的副作用，不借 */
+const PATH_V_OTHER_UID = 900004;
+const PATH_V_OTHER_USERNAME = "uitest-e2e-other-batch3";
+
+/** uitest:runGet 的出参（仓储 getRunWithSteps 的回值：运行行 + 步骤行） */
+type PathVRunDetail = NonNullable<
+  Awaited<ReturnType<typeof UitestRepo.getRunWithSteps>>
+>;
+/** uitest:caseVersions 的一行（瘦身行：没有 stepsJson） */
+type PathVVersionListItem =
+  import("../../../electron/domains/ai/uitest/uitest-ipc-case-detail.ts").CaseVersionListItem;
+/** 某一版的版本行（全列，含 stepsJson / configJson） */
+type PathVVersionRow = NonNullable<
+  Awaited<ReturnType<typeof UitestRepo.getCaseVersion>>
+>;
+/** 版本行的六个内容字段——回滚写回用例的就是这六个 */
+type PathVContent = Pick<
+  PathVVersionRow,
+  "name" | "baseUrl" | "description" | "tagsJson" | "stepsJson" | "configJson"
+>;
+/** uitest:harList 的一行 */
+type PathVHarFile =
+  import("../../../electron/domains/ai/uitest/har-files.ts").HarFileInfo;
+/** replayCase 的摘要（uitest:runCase 的出参同形） */
+type PathVRunSummary = Awaited<
+  ReturnType<
+    typeof import("../../../electron/domains/ai/uitest/uitest-ipc.ts").replayCase
+  >
+>;
+/** 路径 V 六组断言共用的取证面 */
+interface PathVDeps {
+  caller: Awaited<ReturnType<typeof makeRegisteredCaller>>;
+  /** 「他人」的调用器（user PATH_V_OTHER_UID 签的 token）——归属腿用 */
+  other: Pick<
+    Awaited<ReturnType<typeof makeRegisteredCaller>>,
+    "call" | "rejectionOf"
+  >;
+  UitestRepo: typeof UitestRepo;
+  /** runCase 重放主体（截图两组直调——路径 I 同形；HAR 组经 uitest:runCase
+   *  通道进它） */
+  replayCase: typeof import("../../../electron/domains/ai/uitest/uitest-ipc.ts").replayCase;
+  /** 数据根下的几个目录：数据根本身（screenshotPath 相对它）、runs / har /
+   *  baselines */
+  dirs: {
+    appHome: string;
+    runs: string;
+    har: string;
+    baselines: string;
+  };
+}
+
+/** 期望通道被拒：报错文案等于 expected（字符串逐字；正则 test）——位置参数
+ *  原样透传；回带回的错误（detail 行引用文案用） */
+async function expectVRejected(
+  caller: Pick<Awaited<ReturnType<typeof makeRegisteredCaller>>, "rejectionOf">,
+  label: string,
+  channel: string,
+  expected: string | RegExp,
+  ...args: unknown[]
+): Promise<Error> {
+  const error = await caller.rejectionOf(channel, ...args);
+  if (
+    error === undefined ||
+    !(typeof expected === "string"
+      ? error.message === expected
+      : expected.test(error.message))
+  ) {
+    fail(
+      label,
+      `${channel} 期望被拒（「${String(expected)}」）实际${error === undefined ? "成功" : `报「${error.message}」`}`,
+    );
+  }
+  return error;
+}
+
+/** 某用例的版本行（version 升序——最旧在前，与仓储 listCaseVersions 同序） */
+async function versionRowsOf(
+  deps: PathVDeps,
+  caseId: number,
+): Promise<PathVVersionRow[]> {
+  return deps.caller.prisma.testCaseVersion.findMany({
+    where: { caseId },
+    orderBy: { version: "asc" },
+  });
+}
+
+/** 版本行的六个内容字段 */
+const contentOf = (row: PathVVersionRow): PathVContent => ({
+  name: row.name,
+  baseUrl: row.baseUrl,
+  description: row.description,
+  tagsJson: row.tagsJson,
+  stepsJson: row.stepsJson,
+  configJson: row.configJson,
+});
+
+/** 一条运行目录下的文件名（排序后） */
+const runDirEntries = (deps: PathVDeps, runId: number): string[] =>
+  readdirSync(path.join(deps.dirs.runs, String(runId))).sort();
+
+/** 每步截图用例的两步：goto 夹具页 + 断言计数初值（两步都通过——每步截图
+ *  给通过 / 失败 / 异常的步补图） */
+const pathVShotSteps = (pageUrl: string): string =>
+  JSON.stringify([
+    { kind: "goto", url: pageUrl },
+    {
+      kind: "expect",
+      matcher: "text",
+      locators: [{ by: "css", selector: "#count" }],
+      args: { text: "计数：0" },
+    },
+  ] satisfies UitestStep[]);
+
+/** 跑完的两步用例经 uitest:runGet 读回：出参与仓储 getRunWithSteps 的库行
+ *  deep equal（DR30 / DR33 的内存表顶替只在 running 时——收口后读的就是库
+ *  行），运行 passed、两步都 passed；回整个详情 */
+async function readVShotRun(
+  deps: PathVDeps,
+  summary: PathVRunSummary,
+): Promise<PathVRunDetail> {
+  if (summary.status !== "passed" || summary.error !== null) {
+    fail(
+      "路径V 每步截图重放",
+      `期望 passed 实为 ${summary.status}（error=${summary.error ?? "-"}）`,
+    );
+  }
+  const detail = await deps.caller.call<PathVRunDetail | null>(
+    "uitest:runGet",
+    summary.id,
+  );
+  deepStrictEqual(
+    detail,
+    await deps.UitestRepo.getRunWithSteps(summary.id, PATH_D_UID),
+    "uitest:runGet 对已收口的运行回的就是 getRunWithSteps 的库行",
+  );
+  if (detail === null) fail("路径V 每步截图重放", "uitest:runGet 回 null");
+  deepStrictEqual(
+    [
+      detail.run.status,
+      detail.steps.map((step) => [step.stepIndex, step.stepKind, step.status]),
+    ],
+    [
+      "passed",
+      [
+        [0, "goto", "passed"],
+        [1, "expect", "passed"],
+      ],
+    ],
+    "运行 passed，两步（goto / expect）都 passed",
+  );
+  return detail;
+}
+
+/** 场景①：每步截图开（DR74–DR76）——两步用例把 configJson 写成
+ *  {"stepScreenshots":true} 后真 replayCase：两个通过步各带一张视口图落盘。
+ *  回用例 id 给场景②（对照用同一个用例） */
+async function pathVStepScreenshotsOn(
+  deps: PathVDeps,
+  pageUrl: string,
+): Promise<number> {
+  const { call, workspaceId } = deps.caller;
+  const created = await call<PathTCaseRow>("uitest:caseCreate", {
+    workspaceId,
+    name: "e2e 批3-每步截图",
+    stepsJson: pathVShotSteps(pageUrl),
+  });
+  // 开关经 uitest:caseUpdate 写进 configJson（新建通道不收 configJson——
+  // 详情页的配置面板走的就是这条写径），回行原样带着
+  const switched = await call<PathTCaseRow>("uitest:caseUpdate", created.id, {
+    configJson: JSON.stringify({ stepScreenshots: true }),
+  });
+  deepStrictEqual(
+    switched.configJson,
+    '{"stepScreenshots":true}',
+    "caseUpdate 写开关后回行的 configJson",
+  );
+  const detail = await readVShotRun(
+    deps,
+    await deps.replayCase(PATH_D_UID, created.id),
+  );
+  const { id: runId } = detail.run;
+  const expected = [0, 1].map((i) => `uitest/runs/${runId}/step-${i}.png`);
+  deepStrictEqual(
+    detail.steps.map((step) => step.screenshotPath),
+    expected,
+    "两个通过步的 screenshotPath 非空：uitest/runs/<runId>/step-<n>.png（相对数据根、正斜杠）",
+  );
+  // 盘上：screenshotPath 指的文件在场，头四字节是 PNG 魔数 89 50 4e 47；
+  // 顺带回字节数给 detail 行
+  const sizes = expected.map((rel) => {
+    const abs = path.join(deps.dirs.appHome, rel);
+    if (!existsSync(abs)) {
+      fail("路径V 每步截图落盘", `screenshotPath 指的文件不在盘上：${abs}`);
+    }
+    const bytes = readFileSync(abs);
+    deepStrictEqual(
+      [...bytes.subarray(0, 4)],
+      [0x89, 0x50, 0x4e, 0x47],
+      `${rel} 的头四字节应是 PNG 魔数 89 50 4e 47`,
+    );
+    return bytes.length;
+  });
+  deepStrictEqual(
+    runDirEntries(deps, runId),
+    ["step-0.png", "step-1.png", "trace.json"],
+    "运行目录下恰是两张每步截图加 trace.json",
+  );
+  pass(
+    "路径V 每步截图开（真浏览器真目录）",
+    `用例 ${created.id}（两步：goto 夹具页 + expect「计数：0」）经 uitest:caseUpdate 写 configJson {"stepScreenshots":true} 后真 Chromium replayCase：run ${runId} passed 2/2；uitest:runGet（与 getRunWithSteps 的库行 deep equal）两步 screenshotPath = [${expected.join(", ")}]；盘上两个文件头四字节 89 50 4e 47（${sizes[0]}B / ${sizes[1]}B）；uitest/runs/${runId}/ 恰 [step-0.png, step-1.png, trace.json]`,
+  );
+  return created.id;
+}
+
+/** 场景②：对照（DR75：用例配置没开就不落 stepScreenshots 键）——同一用例把
+ *  configJson 清成 null 后重放：通过步不带图、运行目录没有截图 */
+async function pathVStepScreenshotsOff(
+  deps: PathVDeps,
+  caseId: number,
+): Promise<void> {
+  const { call } = deps.caller;
+  const cleared = await call<PathTCaseRow>("uitest:caseUpdate", caseId, {
+    configJson: null,
+  });
+  deepStrictEqual(
+    cleared.configJson,
+    null,
+    "caseUpdate 写 null 清配置后回行的 configJson",
+  );
+  const detail = await readVShotRun(
+    deps,
+    await deps.replayCase(PATH_D_UID, caseId),
+  );
+  deepStrictEqual(
+    detail.steps.map((step) => step.screenshotPath),
+    [null, null],
+    "对照：开关不在时两个通过步的 screenshotPath 是 null",
+  );
+  deepStrictEqual(
+    runDirEntries(deps, detail.run.id),
+    ["trace.json"],
+    "对照运行的目录下没有截图，只有 trace.json",
+  );
+  pass(
+    "路径V 每步截图关（对照）",
+    `同一用例（case ${caseId}）经 uitest:caseUpdate 把 configJson 清成 null 后同样两步真 Chromium 重放：run ${detail.run.id} passed 2/2，两步 screenshotPath 都是 null，uitest/runs/${detail.run.id}/ 只剩 trace.json——场景①的两张图只来自开关（同页同步同浏览器，唯一差别是 configJson）`,
+  );
+}
+
+/** 场景③：caseUpdate 的 configJson（DR45）——经注册 handler 写三次：合法的
+ *  原样落库并多一版；取值超上限的被拒、行不变；null 清配置、再多一版 */
+async function pathVConfigJson(deps: PathVDeps): Promise<void> {
+  const { call, workspaceId, prisma } = deps.caller;
+  const created = await call<PathTCaseRow>("uitest:caseCreate", {
+    workspaceId,
+    name: "e2e 批3-配置写入",
+    stepsJson: PATH_T_SEED_STEPS,
+  });
+  /** 用例行的 configJson / version 与版本行（version 升序的
+   *  [版本, 来源, 快照里的 configJson]） */
+  const face = async () => {
+    const row = await prisma.testCase.findUniqueOrThrow({
+      where: { id: created.id },
+      select: { configJson: true, version: true },
+    });
+    return {
+      configJson: row.configJson,
+      version: row.version,
+      versions: (await versionRowsOf(deps, created.id)).map((v) => [
+        v.version,
+        v.source,
+        v.configJson,
+      ]),
+    };
+  };
+  const seeded = {
+    configJson: null,
+    version: 1,
+    versions: [[1, "human", null]],
+  };
+  deepStrictEqual(
+    await face(),
+    seeded,
+    "前置：新建的用例没有配置、恰第 1 版 human（否则「多一版」空真）",
+  );
+  const GOOD = '{"retryCount":1,"stepScreenshots":true}';
+  const afterFirst = {
+    configJson: GOOD,
+    version: 2,
+    versions: [
+      [1, "human", null],
+      [2, "human", GOOD],
+    ],
+  };
+  // 第一次：合法配置原样落库（只校验不改写）、多一版 human（快照带这份配置）
+  const first = await call<PathTCaseRow>("uitest:caseUpdate", created.id, {
+    configJson: GOOD,
+  });
+  const reread = await call<PathTCaseRow | null>("uitest:caseGet", created.id);
+  deepStrictEqual(
+    [first.configJson, reread?.configJson],
+    [GOOD, GOOD],
+    '第一次写 {"retryCount":1,"stepScreenshots":true}：回行与 caseGet 读回的 configJson 都是原串',
+  );
+  deepStrictEqual(
+    await face(),
+    afterFirst,
+    "落库：用例 version=2，版本表多一行 v2 / human（快照带着这份配置）",
+  );
+  const configSummary = {
+    stepsAdded: 0,
+    stepsRemoved: 0,
+    stepsChanged: 0,
+    meta: [],
+    configKeys: ["retryCount", "stepScreenshots"],
+  };
+  deepStrictEqual(
+    (await call<PathVVersionListItem[]>("uitest:caseVersions", created.id)).map(
+      (row) => [row.version, row.summary],
+    ),
+    [
+      [2, configSummary],
+      [1, null],
+    ],
+    "只改配置的那一版，变化摘要是 configKeys=[retryCount, stepScreenshots]（步骤与元信息都没变）",
+  );
+  // 第二次：取值超上限——core 的 parseCaseConfig 拒收、文案原样上抛，行不变
+  const bad = await expectVRejected(
+    deps.caller,
+    "路径V configJson 非法",
+    "uitest:caseUpdate",
+    /^configJson 校验失败：retryCount/,
+    created.id,
+    { configJson: '{"retryCount":9}' },
+  );
+  deepStrictEqual(
+    await face(),
+    afterFirst,
+    "被拒的那次没写库：configJson / version / 版本表都不变",
+  );
+  // 第三次：null 清配置（算内容变化）、再多一版（快照里 configJson 是 null）
+  const third = await call<PathTCaseRow>("uitest:caseUpdate", created.id, {
+    configJson: null,
+  });
+  deepStrictEqual(
+    [third.configJson, third.version],
+    [null, 3],
+    "第三次写 null：回行 configJson 为 null、version=3",
+  );
+  deepStrictEqual(
+    await face(),
+    {
+      configJson: null,
+      version: 3,
+      versions: [
+        [1, "human", null],
+        [2, "human", GOOD],
+        [3, "human", null],
+      ],
+    },
+    "清配置落库：版本表再多一行 v3 / human（快照的 configJson 是 null）",
+  );
+  deepStrictEqual(
+    (await call<PathVVersionListItem[]>("uitest:caseVersions", created.id)).map(
+      (row) => [row.version, row.summary?.configKeys],
+    ),
+    [
+      [3, ["retryCount", "stepScreenshots"]],
+      [2, ["retryCount", "stepScreenshots"]],
+      [1, undefined],
+    ],
+    "清配置那一版的变化摘要同样是 configKeys=[retryCount, stepScreenshots]（null 与 {} 等价）",
+  );
+  pass(
+    "路径V caseUpdate 的 configJson（真库）",
+    `用例 ${created.id} 经已注册的 uitest:caseUpdate handler 写三次：写 {"retryCount":1,"stepScreenshots":true} → 回行与 caseGet 读回都是原串、用例 version 1→2、testCaseVersion 多一行 v2 / human；写 {"retryCount":9} → 被拒「${bad.message}」，configJson / version / 版本表与写之前 deep equal；写 null → configJson 清成 null、version→3、再多一行 v3 / human（快照里是 null）；caseVersions 对只改配置的 v2、v3 给出的变化摘要是 configKeys=[retryCount, stepScreenshots]`,
+  );
+}
+
+/** 场景④：版本三通道（DR61–DR65）——改名、加步各存一次后列、取、回滚；
+ *  乐观锁与归属各一条 */
+async function pathVCaseVersions(deps: PathVDeps): Promise<void> {
+  const { call, workspaceId, prisma } = deps.caller;
+  const V1_NAME = "e2e 批3-版本用例";
+  const V2_NAME = "e2e 批3-版本用例（改名）";
+  const V1_STEPS = JSON.stringify([
+    { kind: "goto", url: "http://127.0.0.1:9/v1" },
+  ] satisfies UitestStep[]);
+  /** 比 v1 多一步 expect（没对上的那一条是 added） */
+  const V2_STEPS = JSON.stringify([
+    { kind: "goto", url: "http://127.0.0.1:9/v1" },
+    {
+      kind: "expect",
+      matcher: "text",
+      locators: [{ by: "css", selector: "#state" }],
+      args: { text: "v1" },
+    },
+  ] satisfies UitestStep[]);
+  const folder = await call<PathTFolder>("uitest:folderCreate", {
+    workspaceId,
+    name: "e2e 批3-版本目录",
+    parentId: 0,
+  });
+  const created = await call<PathTCaseRow>("uitest:caseCreate", {
+    workspaceId,
+    name: V1_NAME,
+    stepsJson: V1_STEPS,
+    folderId: folder.id,
+    priority: 2,
+  });
+  // 启停经 caseUpdate（只改启停不产生版本）；三个字段都给非缺省值，回滚后
+  // 「不动」才有判别力
+  const disabled = await call<PathTCaseRow>("uitest:caseUpdate", created.id, {
+    enabled: false,
+  });
+  deepStrictEqual(
+    [disabled.enabled, disabled.folderId, disabled.priority, disabled.version],
+    [false, folder.id, 2, 1],
+    "前置：enabled=false、在目录里、priority=2、仍是第 1 版（只改启停不产生版本）",
+  );
+  // 乐观锁的时间戳钉在旧时间上：随后的改名把它翻新，拿旧时间去回滚必过期
+  // （不钉的话几次写落在同一毫秒时「过期」不成立——路径 T 钉 updatedAt 同法）
+  await prisma.testCase.update({
+    where: { id: created.id },
+    data: { updatedAt: PATH_T_PINNED_UPDATED_AT },
+  });
+  const staleIso = PATH_T_PINNED_UPDATED_AT.toISOString();
+  /** 假的视觉基线：目录在不在 = 清没清（清基线删的是整个目录） */
+  const baselineDir = path.join(deps.dirs.baselines, String(created.id));
+  const putBaseline = (): void => {
+    mkdirSync(baselineDir, { recursive: true });
+    writeFileSync(path.join(baselineDir, "step-0.png"), "baseline");
+  };
+  /** 用例行的取证面：内容两列、回滚不该动的三列、updatedAt、基线目录 */
+  const face = async () => {
+    const row = await prisma.testCase.findUniqueOrThrow({
+      where: { id: created.id },
+    });
+    return {
+      name: row.name,
+      stepsJson: row.stepsJson,
+      version: row.version,
+      enabled: row.enabled,
+      folderId: row.folderId,
+      priority: row.priority,
+      updatedAtMs: row.updatedAt.getTime(),
+      baseline: existsSync(baselineDir),
+    };
+  };
+
+  // 改名（v2）、加步（v3）：改名不清视觉基线，步骤变了才清
+  putBaseline();
+  await call<PathTCaseRow>("uitest:caseUpdate", created.id, { name: V2_NAME });
+  deepStrictEqual(
+    existsSync(baselineDir),
+    true,
+    "改名不清视觉基线（基线绑定步骤结构）",
+  );
+  await call<PathTCaseRow>("uitest:caseUpdate", created.id, {
+    stepsJson: V2_STEPS,
+  });
+  deepStrictEqual(existsSync(baselineDir), false, "步骤变了清视觉基线");
+  const beforeRollback = await face();
+  const seededVersions = [
+    [1, "human"],
+    [2, "human"],
+    [3, "human"],
+  ];
+  deepStrictEqual(
+    [
+      beforeRollback.name,
+      beforeRollback.stepsJson,
+      beforeRollback.version,
+      (await versionRowsOf(deps, created.id)).map((v) => [v.version, v.source]),
+      beforeRollback.updatedAtMs !== PATH_T_PINNED_UPDATED_AT.getTime(),
+    ],
+    [V2_NAME, V2_STEPS, 3, seededVersions, true],
+    "改名、加步各存一次后：名字是新名、步骤是两步、version=3、版本表三行 human，updatedAt 已不是钉住的旧时间（否则「过期」不成立）",
+  );
+
+  // caseVersions：倒序、瘦身行、摘要（core 的 version-diff 在真库行上现算）
+  const SUM_ADDED = {
+    stepsAdded: 1,
+    stepsRemoved: 0,
+    stepsChanged: 0,
+    meta: [],
+    configKeys: [],
+  };
+  const SUM_RENAMED = {
+    stepsAdded: 0,
+    stepsRemoved: 0,
+    stepsChanged: 0,
+    meta: ["name"],
+    configKeys: [],
+  };
+  const SLIM_KEYS = ["createdAt", "source", "summary", "version"];
+  const list = await call<PathVVersionListItem[]>(
+    "uitest:caseVersions",
+    created.id,
+  );
+  if (!list.every((row) => row.createdAt instanceof Date)) {
+    fail(
+      "路径V 版本三通道",
+      "caseVersions 的 createdAt 在出参里不是 Date 实例",
+    );
+  }
+  deepStrictEqual(
+    list.map((row) => [
+      Object.keys(row).sort(),
+      row.version,
+      row.source,
+      row.summary,
+    ]),
+    [
+      [SLIM_KEYS, 3, "human", SUM_ADDED],
+      [SLIM_KEYS, 2, "human", SUM_RENAMED],
+      [SLIM_KEYS, 1, "human", null],
+    ],
+    "caseVersions：最新在前 [3, 2, 1]；行上只有 version / source / createdAt / summary（没有 stepsJson）；v3 的摘要 stepsAdded=1，v2 的摘要 meta=[name]，v1 的摘要是 null",
+  );
+
+  // caseVersionGet：整行带 stepsJson / configJson；版本不在回 null
+  const FULL_KEYS = [
+    "baseUrl",
+    "caseId",
+    "configJson",
+    "createdAt",
+    "description",
+    "id",
+    "name",
+    "source",
+    "stepsJson",
+    "tagsJson",
+    "userId",
+    "version",
+  ];
+  const v3 = await call<PathVVersionRow | null>(
+    "uitest:caseVersionGet",
+    created.id,
+    3,
+  );
+  if (v3 === null) fail("路径V 版本三通道", "caseVersionGet(3) 回 null");
+  deepStrictEqual(
+    [
+      Object.keys(v3).sort(),
+      v3.caseId,
+      v3.version,
+      v3.source,
+      v3.name,
+      v3.stepsJson,
+      v3.configJson,
+    ],
+    [FULL_KEYS, created.id, 3, "human", V2_NAME, V2_STEPS, null],
+    "caseVersionGet(3)：整行带 stepsJson 与 configJson（与瘦身行不同），内容是第 3 版的",
+  );
+  const v1 = await call<PathVVersionRow | null>(
+    "uitest:caseVersionGet",
+    created.id,
+    1,
+  );
+  if (v1 === null) fail("路径V 版本三通道", "caseVersionGet(1) 回 null");
+  deepStrictEqual(
+    contentOf(v1),
+    {
+      name: V1_NAME,
+      baseUrl: null,
+      description: null,
+      tagsJson: null,
+      stepsJson: V1_STEPS,
+      configJson: null,
+    },
+    "caseVersionGet(1)：第 1 版的六个内容字段",
+  );
+  deepStrictEqual(
+    await call<PathVVersionRow | null>("uitest:caseVersionGet", created.id, 99),
+    null,
+    "版本不在：caseVersionGet 回 null（不抛）",
+  );
+
+  // 过期的 expectedUpdatedAt：乐观锁未命中（用例行在、时间不等）→
+  // UITEST_CASE_STALE；行与基线目录都不动
+  putBaseline();
+  await expectVRejected(
+    deps.caller,
+    "路径V 回滚过期",
+    "uitest:caseRollback",
+    "UITEST_CASE_STALE: 用例已被其他窗口或 AI 更新，请刷新后重试",
+    created.id,
+    1,
+    staleIso,
+  );
+  deepStrictEqual(
+    await face(),
+    { ...beforeRollback, baseline: true },
+    "过期的回滚被拒后行不变：名字、步骤、version、三个不动列、updatedAt 与基线目录都原样",
+  );
+
+  // 回滚到第 1 版：内容回到 v1，version 加一，enabled / folderId / priority
+  // 不动；步骤变了 → 清基线
+  const current = await prisma.testCase.findUniqueOrThrow({
+    where: { id: created.id },
+  });
+  const rolled = await call<PathTCaseRow>(
+    "uitest:caseRollback",
+    created.id,
+    1,
+    current.updatedAt.toISOString(),
+  );
+  deepStrictEqual(
+    [
+      rolled.name,
+      rolled.stepsJson,
+      rolled.configJson,
+      rolled.version,
+      rolled.enabled,
+      rolled.folderId,
+      rolled.priority,
+    ],
+    [V1_NAME, V1_STEPS, null, 4, false, folder.id, 2],
+    "caseRollback 的出参：名字与步骤回到第 1 版、version=4，enabled / folderId / priority 原样",
+  );
+  deepStrictEqual(
+    await call<PathTCaseRow | null>("uitest:caseGet", created.id),
+    rolled,
+    "caseGet 读回的行与回滚的出参是同一行（库里就是它）",
+  );
+  const afterRollback = await face();
+  deepStrictEqual(
+    [afterRollback.baseline, afterRollback.version],
+    [false, 4],
+    "回滚后步骤与之前不同 → 视觉基线目录被清；用例 version=4",
+  );
+  const rows = await versionRowsOf(deps, created.id);
+  deepStrictEqual(
+    rows.map((row) => [row.version, row.source]),
+    [
+      [1, "human"],
+      [2, "human"],
+      [3, "human"],
+      [4, "rollback"],
+    ],
+    "版本表恰四行，新版本行 source=rollback",
+  );
+  deepStrictEqual(
+    contentOf(rows[3]),
+    contentOf(rows[0]),
+    "第 4 版的快照：六个内容字段与第 1 版逐字相同（完整快照，不是增量）",
+  );
+  deepStrictEqual(
+    (await call<PathVVersionListItem[]>("uitest:caseVersions", created.id)).map(
+      (row) => [row.version, row.source, row.summary],
+    ),
+    [
+      [
+        4,
+        "rollback",
+        {
+          stepsAdded: 0,
+          stepsRemoved: 1,
+          stepsChanged: 0,
+          meta: ["name"],
+          configKeys: [],
+        },
+      ],
+      [3, "human", SUM_ADDED],
+      [2, "human", SUM_RENAMED],
+      [1, "human", null],
+    ],
+    "回滚后的 caseVersions：v4 / rollback 排最前，它的变化摘要相对 v3 是 meta=[name]、stepsRemoved=1",
+  );
+
+  // 换一个 userId：三个通道都不认这个用例——两个通道抛同一句（不泄露
+  // 存在性），单版读取回 null；别人的回滚没写库。时间戳给当下的（不过期），
+  // 拒绝只可能来自归属
+  const { other } = deps;
+  await expectVRejected(
+    other,
+    "路径V 版本三通道归属",
+    "uitest:caseVersions",
+    "用例不存在或无权访问",
+    created.id,
+  );
+  deepStrictEqual(
+    await other.call<PathVVersionRow | null>(
+      "uitest:caseVersionGet",
+      created.id,
+      1,
+    ),
+    null,
+    "他人调 caseVersionGet → null（不是本人的与版本不存在同回 null）",
+  );
+  const freshIso = (
+    await prisma.testCase.findUniqueOrThrow({ where: { id: created.id } })
+  ).updatedAt.toISOString();
+  await expectVRejected(
+    other,
+    "路径V 版本三通道归属",
+    "uitest:caseRollback",
+    "用例不存在或无权访问",
+    created.id,
+    1,
+    freshIso,
+  );
+  deepStrictEqual(
+    (await face()).version,
+    4,
+    "他人那次回滚被拒在后，用例仍是第 4 版",
+  );
+  pass(
+    "路径V 版本三通道（真库）",
+    `用例 ${created.id}（目录 ${folder.id}、priority=2、enabled=false）：改名、加步各存一次后 caseVersions 回 [v3, v2, v1]（行上只有 version / source / createdAt / summary），v3 的变化摘要 stepsAdded=1、v2 的 meta=["name"]、v1 的为 null；caseVersionGet(3) 回整行（12 列，带 stepsJson=两步与 configJson=null）、caseVersionGet(1) 的六个内容字段是第 1 版的、caseVersionGet(99) 回 null；改名不清视觉基线、加步清；过期的 expectedUpdatedAt（${staleIso}）回滚报「UITEST_CASE_STALE: 用例已被其他窗口或 AI 更新，请刷新后重试」，行与基线目录都不变；带当下的时间戳回滚到第 1 版 → 名字与步骤回到第 1 版、version 3→4、enabled=false / folderId=${folder.id} / priority=2 原样、版本表恰四行且新行 source=rollback（六个内容字段与第 1 版逐字相同）、caseVersions 里 v4 的变化摘要是 meta=["name"] + stepsRemoved=1、基线目录被清；换 userId ${PATH_V_OTHER_UID} 调三个通道——caseVersions 与 caseRollback 抛「用例不存在或无权访问」、caseVersionGet 回 null，用例仍是第 4 版`,
+  );
+}
+
+/** 路径 V 的 HAR 被测页：#api-state 随 /api/data 响应渲染（录制腿服务端回
+ *  v=record；回放腿前服务端翻成 v=flipped——回放仍渲染 record 才是出自 HAR
+ *  桩，真穿透渲染 flipped 即红） */
+const HAR_PAGE_HTML = [
+  '<!doctype html><html><head><meta charset="utf-8">',
+  "<title>uitest e2e 批3 HAR 测试页</title></head><body>",
+  "<main>",
+  "  <h1>批3 HAR 测试页</h1>",
+  '  <span id="api-state">api:pending</span>',
+  "</main>",
+  "<script>",
+  "  fetch('/api/data').then(function (r) { return r.json(); }).then(function (j) {",
+  "    document.getElementById('api-state').textContent = 'api:' + j.v;",
+  "  });",
+  "</script>",
+  "</body></html>",
+].join("\n");
+
+/** 场景⑤：HAR 列表与 harName 回放（DR46 / DR66 / DR67）——另建一个用例
+ *  （路径 I 场景③断言了它自己那个用例的 HAR 目录里恰一个文件，不往它的目录
+ *  里再录） */
+async function pathVHar(deps: PathVDeps): Promise<void> {
+  const { call, workspaceId, prisma } = deps.caller;
+  let apiBody = JSON.stringify({ v: "record" });
+  const server = await startPageServer((url) =>
+    url.split("?")[0] === "/api/data" ? apiBody : HAR_PAGE_HTML,
+  );
+  const netUrl = `http://127.0.0.1:${server.port}/`;
+  try {
+    const created = await call<PathTCaseRow>("uitest:caseCreate", {
+      workspaceId,
+      name: "e2e 批3-HAR 列表回放",
+      stepsJson: JSON.stringify([
+        { kind: "goto", url: netUrl },
+        {
+          kind: "expect",
+          matcher: "text",
+          locators: [{ by: "css", selector: "#api-state" }],
+          args: { text: "api:record" },
+        },
+      ] satisfies UitestStep[]),
+    });
+    await call<PathTCaseRow>("uitest:caseUpdate", created.id, {
+      configJson: JSON.stringify({ harReplay: true }),
+    });
+    // 录制腿：经 uitest:runCase（observe 不给——渲染层手动运行的调用形状）
+    const recordStartedAt = Date.now();
+    const record = await call<PathVRunSummary>("uitest:runCase", created.id);
+    if (record.status !== "passed" || record.error !== null) {
+      fail(
+        "路径V HAR 录制",
+        `期望 passed 实为 ${record.status}（error=${record.error ?? "-"}）`,
+      );
+    }
+    const files = await call<PathVHarFile[]>("uitest:harList", created.id);
+    const [recorded] = files;
+    if (files.length !== 1 || recorded === undefined) {
+      fail(
+        "路径V HAR 列表",
+        `录制一次后 harList 期望恰一行实为 ${files.length}：${JSON.stringify(files)}`,
+      );
+    }
+    if (!/^\d+\.har$/.test(recorded.name)) {
+      fail(
+        "路径V HAR 列表",
+        `文件名不是 <时间戳>.har 的形状：${recorded.name}`,
+      );
+    }
+    const harPath = path.join(deps.dirs.har, String(created.id), recorded.name);
+    if (!existsSync(harPath)) {
+      fail("路径V HAR 列表", `harList 列出的文件不在盘上：${harPath}`);
+    }
+    const harBytes = readFileSync(harPath);
+    const harJson = JSON.parse(harBytes.toString("utf8")) as {
+      log?: { entries?: Array<{ request?: { url?: string } }> };
+    };
+    const entryCount = harJson.log?.entries?.length ?? 0;
+    deepStrictEqual(
+      [
+        recorded.size,
+        recorded.recordedAt instanceof Date,
+        recorded.recordedAt.getTime() >= recordStartedAt,
+        (harJson.log?.entries ?? []).some((entry) =>
+          (entry.request?.url ?? "").includes("/api/data"),
+        ),
+      ],
+      [harBytes.length, true, true, true],
+      "harList 的那一行：size 是盘上文件的字节数、recordedAt 是 Date 实例且不早于录制开始、HAR 里有 /api/data 条目",
+    );
+    // 对照：翻转服务端响应——直接向服务端取一次，证明翻过去了（回放腿真
+    // 穿透会渲染 api:flipped，expect 即红）
+    apiBody = JSON.stringify({ v: "flipped" });
+    const served = await (await fetch(`${netUrl}api/data`)).text();
+    deepStrictEqual(served, apiBody, "服务端的 /api/data 已翻成 flipped");
+    // 两次被拒：文件名守卫与存在性检查都在建立 run 行之前
+    const runCount = () =>
+      prisma.testRun.count({ where: { caseId: created.id } });
+    deepStrictEqual(await runCount(), 1, "前置：这个用例恰一条运行（录制腿）");
+    await expectVRejected(
+      deps.caller,
+      "路径V harName 带路径",
+      "uitest:runCase",
+      "harName 必须是 .har 文件名（不含路径）",
+      created.id,
+      undefined,
+      undefined,
+      undefined,
+      "../x.har",
+    );
+    await expectVRejected(
+      deps.caller,
+      "路径V harName 不存在",
+      "uitest:runCase",
+      "HAR 文件不存在：1700000000000.har",
+      created.id,
+      undefined,
+      undefined,
+      undefined,
+      "1700000000000.har",
+    );
+    deepStrictEqual(
+      await runCount(),
+      1,
+      "本人那两次被拒都没有建立 run 行（存在性检查在 createRun 之前）",
+    );
+    // 归属先于文件系统：拿别人的用例 id 带这份（存在的）harName 调
+    // runCase、拿别人的用例调 harList——报的都是「用例不存在或无权访问」，
+    // 不是「HAR 文件不存在」（两句的差别会成为别人 HAR 文件的存在性探针）
+    await expectVRejected(
+      deps.other,
+      "路径V harName 归属",
+      "uitest:runCase",
+      "用例不存在或无权访问",
+      created.id,
+      undefined,
+      undefined,
+      undefined,
+      recorded.name,
+    );
+    await expectVRejected(
+      deps.other,
+      "路径V harList 归属",
+      "uitest:harList",
+      "用例不存在或无权访问",
+      created.id,
+    );
+    deepStrictEqual(await runCount(), 1, "他人那两次被拒也都没有建立 run 行");
+    // 回放腿：只传文件名，路径由主进程按 <数据根>/uitest/har/<caseId>/ 拼
+    const replay = await call<PathVRunSummary>(
+      "uitest:runCase",
+      created.id,
+      undefined,
+      undefined,
+      undefined,
+      recorded.name,
+    );
+    if (replay.status !== "passed" || replay.error !== null) {
+      fail(
+        "路径V harName 回放",
+        `期望 passed 实为 ${replay.status}（error=${replay.error ?? "-"}）——服务端已翻转，HAR 桩未生效即 failed`,
+      );
+    }
+    const runs = await prisma.testRun.findMany({
+      where: { caseId: created.id },
+      orderBy: { id: "asc" },
+    });
+    deepStrictEqual(
+      runs.map((run) => [
+        run.id,
+        run.triggerType,
+        run.status,
+        run.passedSteps,
+        run.totalSteps,
+      ]),
+      [
+        [record.id, "replay", "passed", 2, 2],
+        [replay.id, "replay", "passed", 2, 2],
+      ],
+      "两行 testRun：录制腿与回放腿都 passed 2/2、triggerType=replay",
+    );
+    // 回放腿又录了一份（用例的 harReplay 还开着）：两个文件，按修改时间
+    // 从新到旧——录制腿那份排最后
+    const after = await call<PathVHarFile[]>("uitest:harList", created.id);
+    deepStrictEqual(
+      [
+        after.length,
+        after[0]?.name === recorded.name,
+        after[after.length - 1]?.name,
+      ],
+      [2, false, recorded.name],
+      "回放腿又录了一份：harList 两个文件，录制腿那份排在最后（按修改时间从新到旧）",
+    );
+    pass(
+      "路径V HAR 列表与 harName 回放（真浏览器真目录）",
+      `另建用例 ${created.id}（configJson {"harReplay":true}）经 uitest:runCase 跑一次：run ${record.id} passed，uitest/har/${created.id}/${recorded.name} 落盘（${harBytes.length}B、${entryCount} entries 含 /api/data）；harList 恰一行——name 是时间戳.har、size 等于盘上字节数、recordedAt 是 Date 实例；服务端 /api/data 翻成 flipped（直接取回核实）后：harName "../x.har" 被拒「harName 必须是 .har 文件名（不含路径）」、不存在的 1700000000000.har 被拒「HAR 文件不存在：1700000000000.har」，本人这两次与「他人的用例 id 带这份 harName 调 uitest:runCase」「他人的 uitest:harList」（都报「用例不存在或无权访问」——归属先于文件系统）四次被拒前后 testRun 行数都是 1；带 harName=${recorded.name} 回放 → run ${replay.id} passed 2/2（「api:record」出自 HAR 桩——真穿透渲染 flipped 即红）；回放腿又录一份后 harList 两个文件、录制腿那份排最后`,
+    );
+  } finally {
+    await server.close().catch(() => {});
+  }
+}
+
+/** 路径 V 的「运行中」被测页：#a 在 1500ms 后翻成 a:ready、#b 在 3000ms 后翻成
+ *  b:ready——两步慢断言各等一次翻转，运行中内存表「一行 → 两行」的两个窗口
+ *  才够宽（各 ≥850ms，轮询抓得到） */
+const LIVE_PAGE_HTML = [
+  '<!doctype html><html><head><meta charset="utf-8">',
+  "<title>uitest e2e 批3 运行中测试页</title></head><body>",
+  "<main>",
+  "  <h1>批3 运行中测试页</h1>",
+  '  <span id="a">a:pending</span> <span id="b">b:pending</span>',
+  "</main>",
+  "<script>",
+  "  setTimeout(function () { document.getElementById('a').textContent = 'a:ready'; }, 1500);",
+  "  setTimeout(function () { document.getElementById('b').textContent = 'b:ready'; }, 3000);",
+  "</script>",
+  "</body></html>",
+].join("\n");
+
+/** 场景⑥的步骤：goto + 两步慢断言（各等一次延迟翻转） */
+const liveSteps = (liveUrl: string): UitestStep[] => [
+  { kind: "goto", url: liveUrl },
+  {
+    kind: "expect",
+    matcher: "text",
+    locators: [{ by: "css", selector: "#a" }],
+    args: { text: "a:ready" },
+  },
+  {
+    kind: "expect",
+    matcher: "text",
+    locators: [{ by: "css", selector: "#b" }],
+    args: { text: "b:ready" },
+  },
+];
+
+/** 场景⑥等快照的预算：两步慢断言合计约 3 秒，给到 8 秒 */
+const LIVE_SNAPSHOT_BUDGET_MS = 8_000;
+
+/** electron stub 的窗口面（场景⑥临时换上一个假窗口抓 uitest:* 广播） */
+interface PathVStubWindow {
+  isDestroyed: () => boolean;
+  webContents: { send: (channel: string, payload: unknown) => void };
+}
+
+/** 场景⑥：运行中的逐步结果（DR30 / DR33，DR 批3 Task 4）——发起运行不
+ *  await，轮询 uitest:runGet 抓运行中的快照：内存表顶替库行（行 id 从 1 起
+ *  连续、没有截图与 diff）、每条步骤结果推进一行；收口后读回的是库行；广播
+ *  次序 runStarted → stepFinished × 步数 → runFinished；结束清表 */
+async function pathVLiveSteps(deps: PathVDeps): Promise<void> {
+  const { call, workspaceId, prisma } = deps.caller;
+  const server = await startPageServer(() => LIVE_PAGE_HTML);
+  const liveUrl = `http://127.0.0.1:${server.port}/`;
+  const LABEL = "路径V 运行中的逐步结果";
+  /** 抓到的广播（通道 + 载荷），按发出次序 */
+  const events: Array<{ channel: string; payload: unknown }> = [];
+  const electronStub = (await import("electron")) as unknown as {
+    BrowserWindow: { getAllWindows: () => PathVStubWindow[] };
+  };
+  const originalWindows = electronStub.BrowserWindow.getAllWindows;
+  // stub 的 BrowserWindow 恒回空数组（广播落不到任何消费者）——这一组换成
+  // 一个假窗口，把生命周期事件记下来；finally 还原
+  electronStub.BrowserWindow.getAllWindows = () => [
+    {
+      isDestroyed: () => false,
+      webContents: {
+        send: (channel, payload) => {
+          events.push({ channel, payload });
+        },
+      },
+    },
+  ];
+  try {
+    const created = await call<PathTCaseRow>("uitest:caseCreate", {
+      workspaceId,
+      name: "e2e 批3-运行中的逐步结果",
+      stepsJson: JSON.stringify(liveSteps(liveUrl)),
+    });
+    await call<PathTCaseRow>("uitest:caseUpdate", created.id, {
+      configJson: JSON.stringify({ stepScreenshots: true }),
+    });
+    // 发起运行不 await（observe=false：不开帧流，广播里只剩生命周期事件）；
+    // run 行在 replayCase 开头建立，id 从库里取
+    const firedAt = Date.now();
+    const running = call<PathVRunSummary>("uitest:runCase", created.id, false);
+    void running.catch(() => {}); // 真拒了在下面 await 处报，别成未处理拒绝
+    const caught: {
+      runId: number | null;
+      first?: PathVRunDetail;
+      second?: PathVRunDetail;
+      firstAtMs?: number;
+      secondAtMs?: number;
+    } = { runId: null };
+    /** 读一次这个 run：run 行还没建回 undefined；已收口回 "ended"；否则回
+     *  快照（steps 是内存表顶替后的行） */
+    const probe = async (): Promise<PathVRunDetail | "ended" | undefined> => {
+      if (caught.runId === null) {
+        caught.runId =
+          (
+            await prisma.testRun.findFirst({
+              where: { caseId: created.id },
+              orderBy: { id: "desc" },
+              select: { id: true },
+            })
+          )?.id ?? null;
+        if (caught.runId === null) return undefined;
+      }
+      const snapshot = await call<PathVRunDetail | null>(
+        "uitest:runGet",
+        caught.runId,
+      );
+      if (snapshot === null) return undefined;
+      return snapshot.run.status === "running" ? snapshot : "ended";
+    };
+    /** 轮询到运行中的快照行数达到 minRows（记下时刻）；收口了就停——
+     *  调用点按 undefined 判「没抓到」 */
+    const catchSnapshot = async (
+      key: "first" | "second",
+      minRows: number,
+      what: string,
+    ): Promise<PathVRunDetail | undefined> => {
+      await waitUntil(
+        async () => {
+          const seen = await probe();
+          if (seen === "ended") return true;
+          if (seen !== undefined && seen.steps.length >= minRows) {
+            // 运行中 runGet 回的 steps 是内存表那个数组的引用（readLiveSteps
+            // 原样回它）——不拷的话跑完再读已经长成三行；抓到时逐行拷下来
+            caught[key] = {
+              ...seen,
+              steps: seen.steps.map((step) => ({ ...step })),
+            };
+            caught[`${key}AtMs`] = Date.now() - firedAt;
+            return true;
+          }
+          return false;
+        },
+        LIVE_SNAPSHOT_BUDGET_MS,
+        LABEL,
+        what,
+      );
+      return caught[key];
+    };
+    const first =
+      (await catchSnapshot("first", 1, "运行中没等到带步骤行的快照")) ??
+      fail(LABEL, "运行在抓到第一份快照前就收口了（慢断言的窗口不够宽？）");
+    const runId = caught.runId ?? fail(LABEL, "没找到这次运行的 run 行");
+    const second =
+      (await catchSnapshot("second", 2, "运行中没等到两行步骤的快照")) ??
+      fail(LABEL, "运行在抓到第二份快照前就收口了（慢断言的窗口不够宽？）");
+    const summary = await running;
+    if (summary.status !== "passed" || summary.error !== null) {
+      fail(
+        LABEL,
+        `期望 passed 实为 ${summary.status}（error=${summary.error ?? "-"}）`,
+      );
+    }
+    deepStrictEqual(
+      summary.id,
+      runId,
+      "uitest:runCase 的出参就是轮询的那个 run",
+    );
+
+    // (a) 两份运行中的快照：running、行 id 从 1 起连续、没跑完（行数少于总
+    // 步数）、每步截图开着但内存行没有截图与 diff、startedAt 是 Date 实例
+    const stepCount = liveSteps(liveUrl).length;
+    for (const [what, snapshot] of [
+      ["第一份", first],
+      ["第二份", second],
+    ] as const) {
+      const rows = snapshot.steps.length;
+      deepStrictEqual(
+        [
+          snapshot.run.status,
+          snapshot.run.id,
+          rows >= 1 && rows < stepCount,
+          snapshot.steps.map((step) => step.id),
+          snapshot.steps.map((step) => [
+            step.screenshotPath,
+            step.diffImageRelPath,
+            step.startedAt instanceof Date,
+          ]),
+        ],
+        [
+          "running",
+          runId,
+          true,
+          Array.from({ length: rows }, (_, i) => i + 1),
+          Array.from({ length: rows }, () => [null, null, true]),
+        ],
+        `${what}快照：运行 running、行数少于总步数（${stepCount}）、行 id 是从 1 起的连续序号、每步截图开着但内存行的 screenshotPath / diffImageRelPath 都是 null、startedAt 是 Date 实例`,
+      );
+    }
+    deepStrictEqual(
+      [
+        first.steps.map((step) => [step.stepIndex, step.stepKind, step.status]),
+        second.steps.map((step) => [
+          step.stepIndex,
+          step.stepKind,
+          step.status,
+        ]),
+      ],
+      [
+        [[0, "goto", "passed"]],
+        [
+          [0, "goto", "passed"],
+          [1, "expect", "passed"],
+        ],
+      ],
+      "第一份快照恰是 goto 那一步的结果；第二份比第一份恰多一行（每条步骤结果产生时推进一行）",
+    );
+
+    // (b) 收口后读同一个 run：passed、steps 就是 testStepResult 的库行（行数
+    // = 步数）、开了每步截图的通过步 screenshotPath 非空、id 是库的自增 id
+    // 而不是 1..n；内存表已清
+    const after = await call<PathVRunDetail | null>("uitest:runGet", runId);
+    if (after === null) fail(LABEL, "收口后 uitest:runGet 回 null");
+    deepStrictEqual(
+      after.steps,
+      await prisma.testStepResult.findMany({
+        where: { runId },
+        orderBy: [{ stepIndex: "asc" }, { id: "asc" }],
+      }),
+      "收口后 uitest:runGet 的 steps 就是 testStepResult 的库行",
+    );
+    const dbIds = after.steps.map((step) => step.id);
+    deepStrictEqual(
+      [
+        after.run.status,
+        after.steps.map((step) => [step.stepIndex, step.stepKind, step.status]),
+        after.steps.map((step) => step.screenshotPath),
+        dbIds.every((id, i) => id === i + 1),
+        dbIds[0] <= stepCount,
+      ],
+      [
+        "passed",
+        [
+          [0, "goto", "passed"],
+          [1, "expect", "passed"],
+          [2, "expect", "passed"],
+        ],
+        [0, 1, 2].map((i) => `uitest/runs/${runId}/step-${i}.png`),
+        false,
+        false,
+      ],
+      "收口后：passed、三步各一行、每步截图开着所以 screenshotPath 非空（uitest/runs/<runId>/step-<n>.png）、库行的 id 是自增 id（不是 1..n，也不止个位数）",
+    );
+    deepStrictEqual(
+      [
+        Object.keys(first.steps[0]).sort(),
+        [
+          first.steps[0].stepIndex,
+          first.steps[0].stepKind,
+          first.steps[0].status,
+        ],
+      ],
+      [
+        Object.keys(after.steps[0]).sort(),
+        [
+          after.steps[0].stepIndex,
+          after.steps[0].stepKind,
+          after.steps[0].status,
+        ],
+      ],
+      "内存行与库行同形（键集合相同），第一份快照的那一行与库里的第 1 步是同一个步、同一个结论",
+    );
+    const { readLiveSteps } =
+      await import("../../../electron/domains/ai/uitest/live-steps.ts");
+    deepStrictEqual(
+      readLiveSteps(runId),
+      null,
+      "运行结束后内存表里没有这个 run（清表）",
+    );
+
+    // (c) 广播次序（observe=false 没有帧流）：runStarted（runId 先行）→ 每条
+    // 步骤结果 stepFinished 一次 → runFinished。只看 uitest:* 通道——假窗口
+    // 收得到全部广播，别的总线这几秒里发什么与这条断言无关
+    const uitestEvents = events.filter((event) =>
+      event.channel.startsWith("uitest:"),
+    );
+    deepStrictEqual(
+      uitestEvents.map((event) => [event.channel, event.payload]),
+      [
+        ["uitest:runStarted", { runId, caseId: created.id }],
+        ["uitest:stepFinished", { runId, caseId: created.id }],
+        ["uitest:stepFinished", { runId, caseId: created.id }],
+        ["uitest:stepFinished", { runId, caseId: created.id }],
+        ["uitest:runFinished", { runId, caseId: created.id, status: "passed" }],
+      ],
+      "uitest:* 广播（经假窗口抓到）：runStarted 一次（runId 先行）、每条步骤结果 stepFinished 一次（载荷 {runId, caseId}）、runFinished 一次（带 status）——没有别的",
+    );
+    pass(
+      "路径V 运行中的逐步结果（真浏览器真库）",
+      `用例 ${created.id}（三步：goto + 两步慢断言，每步截图开）经 uitest:runCase（observe=false）发起后不 await、轮询 uitest:runGet：第 ${caught.firstAtMs}ms 抓到第一份快照——run ${runId} running、steps 恰 [#1 goto/passed]（id 从 1 起、screenshotPath / diffImageRelPath 都是 null、startedAt 是 Date）；第 ${caught.secondAtMs}ms 抓到第二份——多了 #2 expect/passed；收口后同一 run：passed，steps 就是 testStepResult 的库行（id ${dbIds.join("/")}，不再是 1..n），三步 screenshotPath = [${after.steps.map((step) => step.screenshotPath?.split("/").pop()).join(", ")}]；广播次序 ${uitestEvents.map((event) => event.channel.replace("uitest:", "")).join(" → ")}；结束后 readLiveSteps 回 null`,
+    );
+  } finally {
+    electronStub.BrowserWindow.getAllWindows = originalWindows;
+    await server.close().catch(() => {});
+  }
+}
+
+/**
+ * 路径 V 入口：真 prisma + 真 SQLite + 真目录 + 真 Chromium 上经已注册的
+ * 通道 handler 走前五个任务的通道（与路径 T / U 共用一个调用器；用例落在
+ * 路径 D 的空间里——读面都按本路径的 id 取，前面路径遗留的数据不影响）。
+ * 为什么单测不够：单测的 prisma 是桩、浏览器是替身——每步截图是否真补了
+ * 图、PNG 是否真落进 uitest/runs/<runId>/、configJson 原串是否原样落库并
+ * 多一版、版本行的完整快照、乐观锁在真库上的等值比较、回滚写回六个字段
+ * 且不动三个本地/启停列、清基线真删目录、HAR 真录真列、harName 的文件在
+ * 主进程拼的路径下真被读到并转成桩、运行中的逐步结果（内存表顶替库行、
+ * 逐条推进、stepFinished 广播、结束清表）——这些只有这里有证据。排在
+ * 路径 U 之后，留下的数据没有后续路径可影响。
+ */
+async function runPathV(workspaceId: number, pageUrl: string): Promise<void> {
+  const caller = await makeRegisteredCaller(workspaceId);
+  // 「他人」：真建 user 行（handleUser 的 verifyUserId 验签后回查 user 表），
+  // 再以它签 token——版本三通道与 harList / runCase 的归属腿都用它
+  await caller.prisma.user.create({
+    data: {
+      id: PATH_V_OTHER_UID,
+      username: PATH_V_OTHER_USERNAME,
+      password: "-",
+    },
+  });
+  const other = await makeRegisteredCaller(workspaceId, {
+    id: PATH_V_OTHER_UID,
+    username: PATH_V_OTHER_USERNAME,
+  });
+  const { default: UitestRepo } =
+    await import("../../../electron/domains/ai/uitest/uitest.repo.ts");
+  const { replayCase } =
+    await import("../../../electron/domains/ai/uitest/uitest-ipc.ts");
+  const { appDataHome, uitestBaselinesDir, uitestHarDir, uitestRunsDir } =
+    await import("../../../electron/commons/paths.ts");
+  const deps: PathVDeps = {
+    caller,
+    other,
+    UitestRepo,
+    replayCase,
+    dirs: {
+      appHome: appDataHome(),
+      runs: uitestRunsDir(),
+      har: uitestHarDir(),
+      baselines: uitestBaselinesDir(),
+    },
+  };
+  const shotCaseId = await pathVStepScreenshotsOn(deps, pageUrl);
+  await pathVStepScreenshotsOff(deps, shotCaseId);
+  await pathVConfigJson(deps);
+  await pathVCaseVersions(deps);
+  await pathVHar(deps);
+  await pathVLiveSteps(deps);
 }
 
 // —— chromium 二进制解析（真接线；source 三态皆可接受） ——
@@ -11309,7 +12625,7 @@ async function resolveChromium(): Promise<BinaryResolution> {
 // —— 入口 ——
 
 async function main(): Promise<number> {
-  log("uitest 域 E2E 冒烟启动（真浏览器二十一条路径）");
+  log("uitest 域 E2E 冒烟启动（真浏览器二十二条路径）");
   const hooksDir = mkdtempSync(path.join(os.tmpdir(), "uitest-e2e-hooks-"));
   const workDir = mkdtempSync(path.join(os.tmpdir(), "tianshu-uitest-e2e-"));
   // 路径 D 前置：数据根与 userData 隔离到临时目录（真 prisma SQLite 落
@@ -11824,6 +13140,15 @@ async function main(): Promise<number> {
     // 排在路径 T 之后：在自己的工作空间里取数，前面路径留下的运行不干扰，
     // 留下的孤儿目录照单全收）
     await runPathU();
+
+    // ㉔ 路径 V：详情页通道与每步截图（DR 批3 Task 6 收口门；真 prisma + 真
+    // 目录 + 真 Chromium 上经已注册的通道 handler 走 caseUpdate 的 configJson、
+    // 版本三通道 caseVersions / caseVersionGet / caseRollback 与 harList，
+    // replayCase 的每步截图、uitest:runCase 的 harName 回放与运行中的逐步
+    // 结果——单测的 prisma 是桩、浏览器是替身，落盘、PNG 字节、版本行、
+    // 乐观锁与内存表顶替的真引擎行为钉在这里。排在路径 U 之后：读面都按
+    // 本路径的 id 取，用例落在路径 D 的空间里也不受前面路径遗留数据的影响）
+    await runPathV(pathD.workspaceId, pageUrl);
   } finally {
     if (host) await host.dispose().catch(() => {});
     if (uitestHostRef) await uitestHostRef.dispose().catch(() => {});

@@ -2,9 +2,10 @@
  * 生命周期 hook 门面——宿主无关本体（HK 批，spec 2026-12-19 §5；HK 批 3 Task 2
  * 自桌面 hook-service.ts 上收，裁定 R73）：审阅过滤（approvals）、配置加载
  * （config-loader）、载荷与执行（runHooks）、transcript hook 行 / 近期运行 /
- * 审计 / 提示广播 / 退出时限 / 设置页数据。宿主（桌面 HookService、服务端
- * HookService）只做依赖装配：生产依赖见 HookHostDeps。fail-open：任何异常
- * 自吞不阻断主流程（同类告警只记一次，经 deps.warn 出口）。
+ * 审计 / 提示广播 / 退出时限与 SessionEnd 并发闸 / 权限模式记忆 / 设置页
+ * 数据。宿主（桌面 HookService、服务端 HookService）只做依赖装配：生产依赖
+ * 见 HookHostDeps。fail-open：任何异常自吞不阻断主流程（同类告警只记一次，
+ * 经 deps.warn 出口）。
  * 审阅制：指纹未批准一律不执行；被拒的静默跳过；待审阅的登记并广播
  * hooks:pending（每个指纹只提示一次）。
  * `noop: true` = 未装配的 no-op 实例：一切评估短路（裁定 R15），归属校验恒拒。
@@ -56,6 +57,9 @@ export const STOP_HOOK_MAX_CONTINUATIONS = 8;
 export const STOP_HOOK_LIMIT_MESSAGE = `Stop hook 续跑已达本轮上限（${STOP_HOOK_MAX_CONTINUATIONS} 次），到此结束`;
 /** 应用退出时 SessionEnd 的总预算（spec §9） */
 export const SESSION_END_BUDGET_MS = 5_000;
+/** SessionEnd 评估的并发上限：停机结算与批删经同一道闸——不设上限时，
+ *  长寿命进程退出会一次性拉起全部在册会话的 hook 子进程 */
+const SESSION_END_CONCURRENCY = 16;
 /** 近期运行环形缓冲容量（spec §5.9） */
 const RECENT_RUNS_LIMIT = 200;
 /** transcript hook 行里 target 的截断长度 */
@@ -246,6 +250,37 @@ function stopContinuation(
   };
 }
 
+/** 最小信号量：release 把名额直接交给最早的排队者。移交不经 free 计数——
+ *  若 release 先加计数、由被唤醒者事后扣减，二者之间新来的 acquire 会把这份
+ *  名额抢走，同时在跑数瞬时超限一名。不变量：free + 持有者 + 排队者 = limit */
+class Semaphore {
+  private free: number;
+  private readonly waiters: Array<() => void> = [];
+
+  constructor(limit: number) {
+    this.free = limit;
+  }
+
+  async acquire(): Promise<void> {
+    if (this.free > 0) {
+      this.free -= 1;
+      return;
+    }
+    await new Promise<void>((resolve) => {
+      this.waiters.push(resolve);
+    });
+  }
+
+  release(): void {
+    const next = this.waiters.shift();
+    if (next) {
+      next();
+    } else {
+      this.free += 1;
+    }
+  }
+}
+
 export class HookHost {
   private readonly deps: HookHostDeps;
   protected readonly noop: boolean;
@@ -254,6 +289,8 @@ export class HookHost {
   private readonly pending = new Map<string, HookDefinition>();
   /** 本进程内触发过 SessionStart 的会话（SessionEnd 的受众） */
   protected readonly startedSessions = new Set<number>();
+  /** SessionEnd 评估的并发闸（停机结算与批删共用一道） */
+  private readonly sessionEndGate = new Semaphore(SESSION_END_CONCURRENCY);
   /** SessionStart 评估在途的会话（删除面据此标记「评估期间被删」） */
   private readonly startingSessions = new Set<number>();
   /** SessionStart 评估在途期间被删除的会话（评估结束时消费，恒短命） */
@@ -267,6 +304,9 @@ export class HookHost {
    *  SessionEnd hook 才能触发；app_quit 回查落空 = 会话已解绑，与其余事件 /
    *  工具面 / 设置页同一口径回落数据根） */
   private readonly sessionCwd = new Map<number, string>();
+  /** 会话最近一次事件所用的权限模式（SessionEnd / PreCompact / SubagentStart /
+   *  SubagentStop 的调用方不带模式——载荷取记忆值，未触发过回合的会话为 default） */
+  private readonly lastPermissionMode = new Map<number, PermissionMode>();
   private readonly loggedFiles = new WeakSet<ParsedHookFile>();
   private readonly warned = new Set<string>();
   private approvals: Promise<Map<string, HookApprovalValue>> | null = null;
@@ -465,6 +505,7 @@ export class HookHost {
     await this.emit({
       event: "PreCompact",
       sessionId: input.sessionId,
+      permissionMode: this.lastPermissionMode.get(input.sessionId),
       signal: input.signal,
       fields: { trigger: input.trigger, custom_instructions: null },
     });
@@ -480,6 +521,7 @@ export class HookHost {
     await this.emit({
       event: "SubagentStart",
       sessionId: input.sessionId,
+      permissionMode: this.lastPermissionMode.get(input.sessionId),
       subagent: agent,
       fields: { agent_id: agent.id, agent_type: agent.name, task: input.task },
     });
@@ -493,6 +535,7 @@ export class HookHost {
     await this.emit({
       event: "SubagentStop",
       sessionId: input.sessionId,
+      permissionMode: this.lastPermissionMode.get(input.sessionId),
       subagent: { id: input.memberId, name: input.memberName },
       fields: {
         agent_id: input.memberId,
@@ -513,11 +556,7 @@ export class HookHost {
         this.deletedWhileStarting.add(sessionId);
       }
       if (this.startedSessions.delete(sessionId)) {
-        await this.emit({
-          event: "SessionEnd",
-          sessionId,
-          fields: { reason: "session_deleted" },
-        });
+        await this.emitSessionEnd(sessionId, "session_deleted");
       }
       this.forgetSession(sessionId);
     }
@@ -544,12 +583,7 @@ export class HookHost {
       await Promise.race([
         Promise.all(
           sessionIds.map((sessionId) =>
-            this.emit({
-              event: "SessionEnd",
-              sessionId,
-              signal: controller.signal,
-              fields: { reason: "app_quit" },
-            }),
+            this.emitSessionEnd(sessionId, "app_quit", controller.signal),
           ),
         ),
         budget,
@@ -769,6 +803,32 @@ export class HookHost {
     this.sessionContext.delete(sessionId);
     this.compactPending.delete(sessionId);
     this.sessionCwd.delete(sessionId);
+    this.lastPermissionMode.delete(sessionId);
+  }
+
+  /** SessionEnd 评估经并发闸；排队期间信号已中止的不再评估（停机预算到点
+   *  后的排队者直接放行，退出不被拖住）。名额恒在 finally 归还——早退与
+   *  异常路径同样归还，排队者不会等一个丢失的名额 */
+  private async emitSessionEnd(
+    sessionId: number,
+    reason: "app_quit" | "session_deleted",
+    signal?: AbortSignal,
+  ): Promise<void> {
+    await this.sessionEndGate.acquire();
+    try {
+      if (signal?.aborted) {
+        return;
+      }
+      await this.emit({
+        event: "SessionEnd",
+        sessionId,
+        permissionMode: this.lastPermissionMode.get(sessionId),
+        signal,
+        fields: { reason },
+      });
+    } finally {
+      this.sessionEndGate.release();
+    }
   }
 
   /** 通用触发：fail-open，永不 reject；无已批准定义时零执行；信号已中止
@@ -776,6 +836,9 @@ export class HookHost {
   private emit(input: EmitInput): Promise<HookDecision> {
     if (this.noop || input.signal?.aborted) {
       return Promise.resolve(EMPTY_HOOK_DECISION);
+    }
+    if (input.sessionId !== null && input.permissionMode !== undefined) {
+      this.lastPermissionMode.set(input.sessionId, input.permissionMode);
     }
     return this.guard(
       `emit:${input.event}`,

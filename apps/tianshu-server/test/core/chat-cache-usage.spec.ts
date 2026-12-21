@@ -41,10 +41,12 @@ describe('ChatRunnerService usage 缓存计量（B4 T5）', () => {
     resetTokenCountingForTests();
   });
 
-  /** 源头排水：等本用例的即写落库再收尾——saveCalibrationState 是
-   *  fire-and-forget，在途的 upsert 会越过下一个用例开场的 deleteMany 迟到
-   *  落库（满负载下实测过：即写锚读到陈旧的 samples=4 行）。写样本的四个
-   *  用例收尾前各排一次；fallback 轮与「即写失败自吞锚」不落库，不排 */
+  /** 源头排水的后半步：等本用例自己的即写落库再收尾——saveCalibrationState 是
+   *  fire-and-forget，在途的 upsert 会越过下一个用例的清理迟到落库（满负载下
+   *  实测过：即写锚读到陈旧的 samples=4 行）。写样本的四个用例成对使用：开场先
+   *  deleteMany 清族行——族行跨用例存续、四个用例写的又都是 samples=4，不清行
+   *  的话这里的等待会被先前已落库的行即时满足，等不到本用例的写入；收尾再调
+   *  本函数。fallback 轮与「即写失败自吞锚」不落库，不排 */
   async function awaitCalibrationRow(samples: number): Promise<void> {
     await waitForAsync(async () => {
       const row = await db.prisma.llmCalibration.findFirst({
@@ -55,6 +57,8 @@ describe('ChatRunnerService usage 缓存计量（B4 T5）', () => {
   }
 
   it('usage 携带缓存字段：uncached 总和口径写样本（比率经 clamp 上界移动）+ 缓存两列落库', async () => {
+    // 源头排水·开场：清族行，收尾的 awaitCalibrationRow 才等得到本用例自己的写入
+    await db.prisma.llmCalibration.deleteMany();
     const { session } = await seedSession(db, dirs);
     const { runner } = makeRunner(db, dirs, [
       {
@@ -94,6 +98,8 @@ describe('ChatRunnerService usage 缓存计量（B4 T5）', () => {
   }, 30000);
 
   it('旧形状 usage（无缓存字段）：样本与埋点行照常、缓存列 NULL（协议向后兼容）', async () => {
+    // 源头排水·开场：清族行，收尾的 awaitCalibrationRow 才等得到本用例自己的写入
+    await db.prisma.llmCalibration.deleteMany();
     const { session } = await seedSession(db, dirs);
     const { runner } = makeRunner(db, dirs, [
       {
@@ -179,6 +185,8 @@ describe('ChatRunnerService usage 缓存计量（B4 T5）', () => {
   // 累计 200010（/baseline ≥3 → clamp 上界 → EMA 1.6）——配对与累计两
   // 口径可辨；变异验证：usagePairingInput 改回累计口径两锚各自红。
   it('首步配对锚（校准持久化批 F-2）：N=2 步工具循环 actual=首步三值（EMA 0.79），非回合累计（1.6）', async () => {
+    // 源头排水·开场：清族行，收尾的 awaitCalibrationRow 才等得到本用例自己的写入
+    await db.prisma.llmCalibration.deleteMany();
     const { session } = await seedSession(db, dirs);
     const { runner, model } = makeRunner(db, dirs, [
       {
@@ -210,6 +218,8 @@ describe('ChatRunnerService usage 缓存计量（B4 T5）', () => {
   }, 30000);
 
   it('单轮等价锚（校准持久化批 F-2）：usage 块无首步字段——actual=总量三值和（缓存字段并入可辨）', async () => {
+    // 源头排水·开场：清族行，收尾的 awaitCalibrationRow 才等得到本用例自己的写入
+    await db.prisma.llmCalibration.deleteMany();
     const { session } = await seedSession(db, dirs);
     const { runner } = makeRunner(db, dirs, [
       {
@@ -250,8 +260,8 @@ describe('ChatRunnerService usage 缓存计量（B4 T5）', () => {
     // （samples=4）会先出现——轮询收到 samples===3（本用例 2 预置 + 1 运行
     // 样本）才停，等到的必是本用例的写入；写入缺席/写错值时轮询超时，
     // expect 仍以 samples:3 判红，断言不弱化）
-    // 陈旧行的源头（同文件四个写样本用例的在途 upsert）已由它们收尾前的
-    // awaitCalibrationRow 排水；这里的条件保留为第二道防线
+    // 陈旧行的源头（同文件四个写样本用例的在途 upsert）已由它们「开场清族行、
+    // 收尾等自己的写入落库」排干；这里的条件保留为第二道防线
     let row: {
       familyKey: string;
       providerType: string;

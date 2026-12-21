@@ -13,6 +13,7 @@ import {
 import { ChatRunnerService } from 'src/core/chat-runner.service';
 import { ScriptedChatModel } from '../helpers/scripted-chat-model';
 import { createTestDb, type TestDb } from '../support/test-db';
+import { waitForAsync } from '../support/wait-for';
 import {
   makeDirs,
   makeRunner,
@@ -39,6 +40,19 @@ describe('ChatRunnerService usage 缓存计量（B4 T5）', () => {
   beforeEach(() => {
     resetTokenCountingForTests();
   });
+
+  /** 源头排水：等本用例的即写落库再收尾——saveCalibrationState 是
+   *  fire-and-forget，在途的 upsert 会越过下一个用例开场的 deleteMany 迟到
+   *  落库（满负载下实测过：即写锚读到陈旧的 samples=4 行）。写样本的四个
+   *  用例收尾前各排一次；fallback 轮与「即写失败自吞锚」不落库，不排 */
+  async function awaitCalibrationRow(samples: number): Promise<void> {
+    await waitForAsync(async () => {
+      const row = await db.prisma.llmCalibration.findFirst({
+        where: { familyKey: FAMILY },
+      });
+      expect(row?.samples).toBe(samples);
+    });
+  }
 
   it('usage 携带缓存字段：uncached 总和口径写样本（比率经 clamp 上界移动）+ 缓存两列落库', async () => {
     const { session } = await seedSession(db, dirs);
@@ -76,6 +90,7 @@ describe('ChatRunnerService usage 缓存计量（B4 T5）', () => {
       cacheReadTokens: 1_000_000,
       cacheCreationTokens: 0,
     });
+    await awaitCalibrationRow(4);
   }, 30000);
 
   it('旧形状 usage（无缓存字段）：样本与埋点行照常、缓存列 NULL（协议向后兼容）', async () => {
@@ -107,6 +122,7 @@ describe('ChatRunnerService usage 缓存计量（B4 T5）', () => {
     expect(row?.inputTokens).toBe(8);
     expect(row?.cacheReadTokens).toBeNull();
     expect(row?.cacheCreationTokens).toBeNull();
+    await awaitCalibrationRow(4);
   }, 30000);
 
   it('fallback 轮不写样本（T2 ⚠️ 路由钉）：备选模型 usage 不作主模型样本', async () => {
@@ -190,6 +206,7 @@ describe('ChatRunnerService usage 缓存计量（B4 T5）', () => {
     // N=2 步工具循环成真（write 直执行回喂驱动第二轮模型调用）
     expect(model.calls).toBe(2);
     expect(calibrationRatio(FAMILY)).toBeCloseTo(0.79, 5);
+    await awaitCalibrationRow(4);
   }, 30000);
 
   it('单轮等价锚（校准持久化批 F-2）：usage 块无首步字段——actual=总量三值和（缓存字段并入可辨）', async () => {
@@ -208,6 +225,7 @@ describe('ChatRunnerService usage 缓存计量（B4 T5）', () => {
     // → EMA 1.6（现状口径——单轮首步=总量语义等价）；若回退面误丢总量
     // 缓存字段（actual=10 → 0.79 红）
     expect(calibrationRatio(FAMILY)).toBeCloseTo(1.6, 5);
+    await awaitCalibrationRow(4);
   }, 30000);
 
   it('即写锚（校准持久化批）：采样后 llmCalibration 族行 upsert——真库行与内存 EMA 同源', async () => {
@@ -232,6 +250,8 @@ describe('ChatRunnerService usage 缓存计量（B4 T5）', () => {
     // （samples=4）会先出现——轮询收到 samples===3（本用例 2 预置 + 1 运行
     // 样本）才停，等到的必是本用例的写入；写入缺席/写错值时轮询超时，
     // expect 仍以 samples:3 判红，断言不弱化）
+    // 陈旧行的源头（同文件四个写样本用例的在途 upsert）已由它们收尾前的
+    // awaitCalibrationRow 排水；这里的条件保留为第二道防线
     let row: {
       familyKey: string;
       providerType: string;

@@ -58,4 +58,15 @@ describe('support/wait-for', () => {
     await gate;
     expect(reached).toBe(true);
   });
+
+  it('断言返回的 thenable 随后拒绝：仍以 TypeError 快失败，且不留被丢弃的拒绝', async () => {
+    // 刻意混用（见上）：这个断言的 Promise 会 reject，却没有任何人 await 它
+    // eslint-disable-next-line @typescript-eslint/no-misused-promises -- 刻意混用，见上
+    const rejectingAssertion: () => void = () =>
+      Promise.reject(new Error('异步断言的失败无人接'));
+    await expect(waitFor(rejectingAssertion)).rejects.toThrow(TypeError);
+    // 拒绝要到微任务里才传到：让事件循环转一圈——若守卫没接住它，jest 的
+    // unhandledRejection 守卫会把这条用例判红
+    await new Promise((resolve) => setImmediate(resolve));
+  });
 });

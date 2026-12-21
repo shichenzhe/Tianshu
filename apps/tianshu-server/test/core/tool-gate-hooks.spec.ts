@@ -101,6 +101,7 @@ function setup(
     run,
     finalStates,
     stats,
+    onChunk,
     // 断言面取装配后的 agent 回调（override 进 agentOver 的实现可被追踪——
     // 桌面 twin 同款口径）
     approvals: agent.requestApproval as jest.Mock,
@@ -560,5 +561,142 @@ describe('中止竞速（spec §5.7：「停止」不被 hook 拖住）', () => 
     controller.abort();
     expect(await pending).toEqual({ text: 'ok', error: false });
     expect(hooks.abortTurn).not.toHaveBeenCalled();
+  });
+});
+
+// 桌面 twin「审阅顺手修」批的同适用用例（成员循环两条服务端无此面不抄；
+// bash 用例按本仓硬线差异面加 allowDangerousTools——R78 危险工具门）
+describe('审阅顺手修', () => {
+  it('abortTurn 抛错不吃掉已算出的结果（Pre stop 与 Post stop）', async () => {
+    const abortTurn = jest.fn(() => {
+      throw new Error('boom');
+    });
+    const pre = makeHooks({
+      preToolUse: async () => ({
+        decision: 'none',
+        context: [],
+        stop: true,
+        stopReason: '预算用尽',
+      }),
+      abortTurn,
+    });
+    expect(await setup(pre).run(makeDef(async () => 'ok'))).toEqual({
+      text: '预算用尽',
+      error: true,
+    });
+    const post = makeHooks({
+      postToolUse: async () => ({
+        context: [],
+        blockReasons: [{ label: '门禁', text: '测试未过' }],
+        stop: true,
+      }),
+      abortTurn,
+    });
+    expect(await setup(post).run(makeDef(async () => 'ok'))).toEqual({
+      text: 'ok\n\n[hook 门禁] 测试未过',
+      error: false,
+    });
+    expect(abortTurn).toHaveBeenCalledTimes(2);
+  });
+
+  it('Post 的 continue:false：先出带尾注的终态 chunk，再请求中止', async () => {
+    const abortTurn = jest.fn();
+    const hooks = makeHooks({
+      postToolUse: async () => ({
+        context: [],
+        blockReasons: [],
+        stop: true,
+        stopReason: '停',
+      }),
+      abortTurn,
+    });
+    const t = setup(hooks);
+    await t.run(makeDef(async () => 'ok'));
+    const lastChunk = t.onChunk.mock.invocationCallOrder.at(-1) ?? 0;
+    expect(lastChunk).toBeLessThan(abortTurn.mock.invocationCallOrder[0]);
+    expect(abortTurn).toHaveBeenCalledWith('停');
+  });
+
+  it('长输出的卡片预览保留尾注（回喂模型的文本完整）', async () => {
+    const hooks = makeHooks({
+      postToolUse: async () => ({
+        context: [{ label: 'lint', text: '注意' }],
+        blockReasons: [],
+        stop: false,
+      }),
+    });
+    const long = 'x'.repeat(3000);
+    const t = setup(hooks);
+    const outcome = await t.run(makeDef(async () => long));
+    expect(outcome.text).toBe(`${long}\n\n[hook lint] 注意`);
+    const preview = t.updates().at(-1)?.output ?? '';
+    expect(preview.length).toBeLessThanOrEqual(2000);
+    expect(preview.endsWith('\n\n[hook lint] 注意')).toBe(true);
+  });
+
+  it('尾注自身超长：卡片预览给工具输出保底一半（TOOL_OUTPUT_SLICE / 2）、尾注被截断、总长恰为上限；回喂模型的文本里尾注完整', async () => {
+    const note = 'y'.repeat(2500);
+    const hooks = makeHooks({
+      postToolUse: async () => ({
+        context: [{ label: 'lint', text: note }],
+        blockReasons: [],
+        stop: false,
+      }),
+    });
+    const long = 'x'.repeat(3000);
+    const t = setup(hooks);
+    const outcome = await t.run(makeDef(async () => long));
+    // 回喂模型的文本不受影响：工具输出 + 完整尾注
+    expect(outcome.text).toBe(`${long}\n\n[hook lint] ${note}`);
+    const preview = t.updates().at(-1)?.output ?? '';
+    // 保底一半：预览以工具输出开头（不被尾注整个占掉），尾注被截断
+    expect(preview.startsWith(`${long.slice(0, 1000)}\n\n[hook lint] `)).toBe(
+      true,
+    );
+    expect(preview).not.toContain(note);
+    expect(preview.length).toBe(2000);
+  });
+
+  it('改写成 HIGH 命令仍被危险分级拦下（各道门按改写后的输入重跑）', async () => {
+    const hooks = makeHooks({
+      preToolUse: async () => ({
+        decision: 'allow',
+        updatedInput: { command: 'rm -rf /tmp/cache' },
+        context: [],
+        stop: false,
+      }),
+    });
+    const execute = jest.fn(async () => 'ok');
+    const t = setup(hooks, {
+      workspacePath: workspace,
+      allowDangerousTools: true,
+    });
+    const outcome = await t.run(
+      makeDef(execute, { name: 'bash', kind: 'write' }),
+      { command: 'echo hi' },
+    );
+    expect(t.approvals).toHaveBeenCalledTimes(1);
+    expect(execute).not.toHaveBeenCalled();
+    expect(outcome.error).toBe(true);
+  });
+
+  it('allow + full 档 + HIGH 命令：危险确认照挂（硬线不被 hook 覆盖）', async () => {
+    const hooks = makeHooks({
+      preToolUse: async () => ({ decision: 'allow', context: [], stop: false }),
+    });
+    const execute = jest.fn(async () => 'ok');
+    const t = setup(hooks, {
+      workspacePath: workspace,
+      allowDangerousTools: true,
+      fullAccess: () => true,
+      requestApproval: jest.fn(async () => false),
+    });
+    const outcome = await t.run(
+      makeDef(execute, { name: 'bash', kind: 'write' }),
+      { command: 'rm -rf /tmp/cache' },
+    );
+    expect(t.approvals).toHaveBeenCalledTimes(1);
+    expect(execute).not.toHaveBeenCalled();
+    expect(outcome).toEqual({ text: '用户拒绝了此操作', error: true });
   });
 });

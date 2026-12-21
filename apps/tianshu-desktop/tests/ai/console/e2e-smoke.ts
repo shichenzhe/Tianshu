@@ -99,6 +99,20 @@
  * 文件名无 .test. 段不进 vitest 常规集）。退出码：断言组有失败，或直连 /
  * 中继任一条链路整体抛错（不进 outcomes 的链路级异常）→ 1，否则 0。
  *
+ * - 本机复跑带 UITEST_BROWSER_PATH（指向已缓存的 Chrome for Testing 可
+ *   执行文件）：⑥ 用例的直连链在 dev 态解析链下会首用下载浏览器（约
+ *   192 MiB），下载耗时与服务端下载超时、轮询窗口（STREAM_TIMEOUT_MS）
+ *   同为 120 秒量级，慢网络下必红；指向已缓存的二进制可避开下载。聊天
+ *   冒烟的模型来源须 E2E_MODEL_* 全配——回退读 mirror dev 库那条路，
+ *   服务端打不开库里的模型密钥（上「真实模型」段的回退档本机不可用）
+ * - 脚本开头会构建 tianshu-server（TIANSHU_E2E_SKIP_BUILD=1 可跳过）——
+ *   dist/src 的 mtime 晚于 openapi.json，其后要再跑服务端 jest 须先
+ *   node scripts/export-openapi.mjs，否则被 pretest 新鲜度闸（按 mtime
+ *   比较 openapi.json 与 dist/src）挡在测试之前
+ * - worktree 软链态下 node 从本文件上溯解析 @tianshu/protocol，缺
+ *   gitignored 软链 apps/tianshu-desktop/node_modules/@tianshu/protocol →
+ *   ../../../../packages/tianshu-protocol 时会解析到主树旧 dist
+ *
  * 基建单源：spawnScan / DirectControl / parseSseBlock / 握手解析 /
  * getFreePort / 停进程 / 包装体 call / resolveModel / 断言锚等自
  * e2e-helpers.ts 导入（2026-10-31 五副本归一，血统见其头注释）；本脚本

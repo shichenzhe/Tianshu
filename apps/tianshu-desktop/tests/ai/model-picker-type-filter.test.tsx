@@ -124,7 +124,13 @@ function openDropdownMenu() {
 }
 
 describe("选择器按模型类型过滤", () => {
-  afterEach(cleanup);
+  // cleanup 后让出一轮宏任务：Radix FocusScope 卸载时的自动聚焦走
+  // setTimeout(0)（reactjs/react#17894 规避），不排空的话定时器会落到测试
+  // 环境拆除之后派发事件——vitest 报未处理错误（用例全过、退出码 1）
+  afterEach(async () => {
+    cleanup();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
 
   beforeEach(() => {
     vi.clearAllMocks();

@@ -409,6 +409,9 @@ function fail(label: string, detail: string): never {
 }
 
 // —— 自重启：strip-types 不支持参数属性（UitestHost），需 transform-types ——
+// （2026-12-21 实测：--experimental-transform-types 在 Node 26 已移除——
+//  node: bad option；且 Node 26 缺省的 strip-types 仍不支持参数属性。本
+//  脚本只能在带该 flag 的 Node（22–25）上跑）
 
 if (
   !process.execArgv.some((arg) => arg.includes("experimental-transform-types"))

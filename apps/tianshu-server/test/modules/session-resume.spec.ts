@@ -329,13 +329,16 @@ describe('POST /session/resumeTurn + status 扩形 (e2e)', () => {
     for (const event of chunkEvents(session.id)) {
       expect(Object.keys(event.payload).sort()).toEqual(['chunk', 'sessionId']);
     }
-    // 收尾 enriched session.updated（chatSend 同款收尾事件）
-    expect(
-      events.some(
-        (event) =>
-          event.type === 'session.updated' && event.payload.id === session.id,
-      ),
-    ).toBe(true);
+    // 收尾 enriched session.updated（chatSend 同款收尾事件）——与 finish 块
+    // 之间隔一次 Prisma 读（getSessionSummary），须轮询等而非同步断言
+    await waitFor(() =>
+      expect(
+        events.some(
+          (event) =>
+            event.type === 'session.updated' && event.payload.id === session.id,
+        ),
+      ).toBe(true),
+    );
     // assistant 落行（M-3：resume 段落单行）
     await waitFor(() => {
       expect(activeModel.calls).toBeGreaterThan(0);

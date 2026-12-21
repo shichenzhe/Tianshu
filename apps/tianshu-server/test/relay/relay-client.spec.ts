@@ -375,11 +375,20 @@ describe('shutdownAndExit（统一信号收口，main.ts gracefullShutdown 消�
     const brokenClose = jest.fn(() =>
       Promise.reject(new Error('close failed')),
     );
-    await expect(
-      shutdownAndExit({ close: brokenClose }),
-    ).resolves.toBeUndefined();
-    expect(brokenClose).toHaveBeenCalledTimes(1);
-    expect(exitCalls).toEqual([0]);
+    // close 异常分支走真 console.error 打 [shutdown] 行——罩住免污染输出
+    //（「结算失败仍退出」用例同款先例）；断言不动
+    const errorSpy = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => undefined);
+    try {
+      await expect(
+        shutdownAndExit({ close: brokenClose }),
+      ).resolves.toBeUndefined();
+      expect(brokenClose).toHaveBeenCalledTimes(1);
+      expect(exitCalls).toEqual([0]);
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 
   it('关闭前的异步步骤（HK 批 3 R82：SessionEnd 结算）先于 app.close()；步骤抛错仍继续关闭并退出', async () => {

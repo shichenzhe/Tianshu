@@ -42,8 +42,9 @@ import { asApiBody } from '../helpers/api-body';
 import { waitForAsync } from '../support/wait-for';
 
 /** 轮询等待（schedule-run-now 背景批收尾无同步完成面——run 行终态轮询；
- *  谓词可异步、为假即重试）：实现单源在 support/wait-for 的 waitForAsync，
- *  这里只留预算（5s）与超时文案 */
+ *  谓词可异步、为假即重试；谓词抛错同样重试、预算耗尽后抛最后一个错——原实现抛错即红；节拍随
+ *  共享助手统一为 20ms，原 25ms）：实现单源在 support/wait-for 的
+ *  waitForAsync，这里只留预算（5s）与超时文案 */
 const waitFor = (
   assertion: () => boolean | Promise<boolean>,
   timeoutMs = 5000,

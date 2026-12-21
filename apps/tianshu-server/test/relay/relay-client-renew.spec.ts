@@ -213,8 +213,8 @@ async function sleep(ms: number): Promise<void> {
 }
 
 /** 同步谓词轮询等待（默认 10s：CI 重负载帧链路可超 5s，文件级
- * jest.setTimeout(20s) 预算内）：实现单源在 support/wait-for 的 waitForAsync，
- *  这里只留预算与超时文案 */
+ * jest.setTimeout(20s) 预算内；谓词抛错同样重试、预算耗尽后抛最后一个错——原实现抛错即红）：实现单源在
+ *  support/wait-for 的 waitForAsync，这里只留预算与超时文案 */
 const waitFor = (predicate: () => boolean, timeoutMs = 10_000): Promise<void> =>
   waitForAsync(() => {
     if (!predicate()) throw new Error('waitFor 超时');

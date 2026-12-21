@@ -90,8 +90,9 @@ async function startStubAdmin(initialPayload: unknown): Promise<StubAdmin> {
 const sleep = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
 
-/** 轮询等待条件成立（谓词为假即重试）：实现单源在 support/wait-for 的
- *  waitForAsync，这里只留预算（3s）与超时文案 */
+/** 轮询等待条件成立：谓词为假即重试；谓词抛错同样重试、预算耗尽后抛最后一个错——原实现抛错即红——现有
+ *  谓词都是纯布尔表达式或库查询，持久性错误照样红）。实现单源在
+ *  support/wait-for 的 waitForAsync，这里只留预算（3s）与超时文案 */
 const waitFor = (probe: () => boolean, timeoutMs = 3000): Promise<void> =>
   waitForAsync(() => {
     if (!probe()) throw new Error('waitFor 超时：条件未满足');

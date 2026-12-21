@@ -150,7 +150,8 @@ const NO_RECONNECT_WATCH_MS = 1_600;
 
 type TapDirection = "toRelay" | "fromRelay";
 interface TapFrame {
-  /** 发帧侧的 relay 角色（server=被控端腿 / client=控制端腿） */
+  /** 发帧侧的 relay 角色（server=被控端腿 / client=控制端腿；null=上游帧先于
+   *  任何下行帧到达、角色尚未从首帧嗅出；"?" 是历史遗留值，本 E2E 不产出） */
   role: "server" | "client" | "?" | null;
   dir: TapDirection;
   text: string;

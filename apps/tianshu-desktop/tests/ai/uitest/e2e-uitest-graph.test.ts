@@ -105,6 +105,12 @@ interface WalkResult {
 const repoRel = (file: string): string => path.relative(MIRROR_ROOT, file);
 const desktopRel = (file: string): string => path.relative(DESKTOP_ROOT, file);
 
+/** 冒烟脚本里 `hookFileUrl("…")` 的全部字面量文件名。实参前后可能换行、
+ *  实参后也可能带尾逗号再闭合（prettier 的两种折行形态）——都要认 */
+const hookFileNames = (script: string): string[] => [
+  ...script.matchAll(/hookFileUrl\(\s*"([^"]+)"[\s,]*\)/g).map((m) => m[1]),
+];
+
 function specsOf(text: string): ImportSpec[] {
   const out: ImportSpec[] = [];
   for (const m of text.matchAll(STATIC_IMPORT)) {
@@ -280,23 +286,28 @@ describe("uitest E2E 冒烟的运行时模块图", () => {
 
   it("redirects 指向的 .ts 拷贝件都在已知范围（core 拷贝件 ∪ COPIED_DESKTOP）", () => {
     const coreNames = new Set(coreRoots.map((root) => path.basename(root)));
-    const hookTsNames = [
-      ...script.matchAll(/hookFileUrl\(\s*"([^"]+\.ts)"\s*\)/g),
-    ].map((m) => m[1]);
+    const hookTsNames = hookFileNames(script).filter((name) =>
+      name.endsWith(".ts"),
+    );
     const unknown = hookTsNames.filter(
       (name) => !coreNames.has(name) && !(name in COPIED_DESKTOP),
     );
     expect(unknown).toEqual([]);
   });
 
-  it("COPIED_DESKTOP 的每个键仍被冒烟脚本引用（防拷贝件表悄悄过期）", () => {
-    const referenced = new Set(
-      [...script.matchAll(/hookFileUrl\(\s*"([^"]+)"\s*\)/g)].map((m) => m[1]),
-    );
+  it("COPIED_DESKTOP 的每个键仍被冒烟脚本引用、每个值仍被重定向（防拷贝件表悄悄过期）", () => {
+    const referenced = new Set(hookFileNames(script));
     const stale = Object.keys(COPIED_DESKTOP).filter(
       (name) => !referenced.has(name),
     );
     expect(stale).toEqual([]);
+    // 表的另一半：值（被改写拷贝的桌面源文件）必须仍被 redirects 重定向——
+    // 键路径改了而表没改时，上面两条拷贝件用例全绿，而源文件因不再被
+    // 重定向而进了闭包
+    const orphaned = Object.values(COPIED_DESKTOP).filter(
+      (rel) => !stubbed.has(path.normalize(rel)),
+    );
+    expect(orphaned).toEqual([]);
   });
 
   /** 临时目录造文件的最小夹具：目录路径交给回调，用完必删 */
@@ -315,6 +326,10 @@ describe("uitest E2E 冒烟的运行时模块图", () => {
       const from = path.join(dir, "a.ts");
       expect(resolveRelative(from, "./x.js")).toBe(path.join(dir, "x.ts"));
       expect(resolveRelative(from, "./x")).toBe(path.join(dir, "x.ts"));
+      // 真 .js 文件在场时以它为先（说明符逐字解析），不被同名 .ts 候选抢走
+      fs.writeFileSync(path.join(dir, "y.js"), "export {};\n");
+      fs.writeFileSync(path.join(dir, "y.ts"), "export {};\n");
+      expect(resolveRelative(from, "./y.js")).toBe(path.join(dir, "y.js"));
     });
   });
 

@@ -53,11 +53,14 @@ function startRelay(port: number): Promise<RelayHandle> {
     child.stdout!.on("data", onData);
     child.stderr!.on("data", onData);
     child.once("error", (e) => reject(new Error(`relay 启动失败: ${e}`)));
+    // 启动闸 20s：实测 spawn→启动行在安静 / CPU 饱和下都只有 36–67ms，
+    // 超时只来自宿主机级罕见停顿尾巴（内存高压 + 存储扫描突发）——闸门
+    // 吸收尾巴，真起不来仍在用例预算内以「启动超时」判红
     const timer = setTimeout(() => {
       cleanup();
       void killRelay(child);
       reject(new Error(`relay 启动超时，输出: ${output}`));
-    }, 8000);
+    }, 20_000);
     function cleanup(): void {
       clearTimeout(timer);
     }
@@ -263,7 +266,7 @@ describe.skipIf(!hasRelay)("RelayTransport（真 relay + 假被控端）", () =>
     } finally {
       await relay.kill();
     }
-  }, 20000);
+  }, 30000);
 
   it("relay 断线重连：杀 relay → reconnecting；重启 + 被控端重注册 → 重 open + request 恢复", async () => {
     const port = await reservePort();
@@ -293,7 +296,7 @@ describe.skipIf(!hasRelay)("RelayTransport（真 relay + 假被控端）", () =>
     } finally {
       await relay.kill();
     }
-  }, 25000);
+  }, 45000);
 
   it("request 超时拒绝（默认 10s，注入缩短）：被控端不回 res", async () => {
     const port = await reservePort();
@@ -318,7 +321,7 @@ describe.skipIf(!hasRelay)("RelayTransport（真 relay + 假被控端）", () =>
     } finally {
       await relay.kill();
     }
-  }, 15000);
+  }, 30000);
 
   it("close 拒绝在途请求", async () => {
     const port = await reservePort();
@@ -340,7 +343,7 @@ describe.skipIf(!hasRelay)("RelayTransport（真 relay + 假被控端）", () =>
     } finally {
       await relay.kill();
     }
-  }, 15000);
+  }, 30000);
 
   it("活性判死：被控端不应 pong → 无入站超窗主动重连（重 open）", async () => {
     const port = await reservePort();
@@ -367,5 +370,5 @@ describe.skipIf(!hasRelay)("RelayTransport（真 relay + 假被控端）", () =>
     } finally {
       await relay.kill();
     }
-  }, 20000);
+  }, 30000);
 });

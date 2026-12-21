@@ -42,6 +42,7 @@ import { AutomationScheduler } from 'src/modules/automation/automation-scheduler
 import type { AutomationSchedulerConfig } from 'src/modules/automation/automation-scheduler';
 import { createTestDb, type TestDb } from '../support/test-db';
 import { createTestApp, type WrappedBody } from '../support/test-app';
+import { waitForAsync } from '../support/wait-for';
 
 const createChatModelMock = createChatModel as jest.Mock;
 
@@ -211,23 +212,6 @@ const INTERVAL_5MIN = {
   value: 5,
   unit: 'minute',
 };
-
-/** 异步断言轮询（异步回调的拒绝会被 support/wait-for 的 try/catch 漏接，
- * automation-scheduler.spec waitForDb 同款；默认 10s 与 support/wait-for
- * 同因上调——CI 重负载真实链路可超 5s，用例已配 15s 显式超时，轮询
- * 预算须在其内） */
-async function waitFor(check: () => void | Promise<void>, ms = 10_000) {
-  const startedAt = Date.now();
-  for (;;) {
-    try {
-      await check();
-      return;
-    } catch (e) {
-      if (Date.now() - startedAt > ms) throw e;
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-  }
-}
 
 describe('graph/automation 九端点 + 事件（GA-T6 e2e）', () => {
   let app: INestApplication;
@@ -401,7 +385,7 @@ describe('graph/automation 九端点 + 事件（GA-T6 e2e）', () => {
     expect(typeof body.data.runId).toBe('number');
     const runId = body.data.runId;
 
-    await waitFor(() => {
+    await waitForAsync(() => {
       if (runEvents[runEvents.length - 1]?.state !== 'succeeded') {
         throw new Error('run 未到终态');
       }
@@ -449,7 +433,7 @@ describe('graph/automation 九端点 + 事件（GA-T6 e2e）', () => {
       expect(String(body.message)).toContain('db down');
 
       // cleanup 恒执行（finally 链段）
-      await waitFor(() => {
+      await waitForAsync(() => {
         if (graphTestInflight.has(graphId)) {
           throw new Error('inflight 未清理');
         }
@@ -472,7 +456,7 @@ describe('graph/automation 九端点 + 事件（GA-T6 e2e）', () => {
     // 会在下一用例 beforeEach mockReset 后拿不到模型实现（signalWait 挂起
     // 死锁/undefined 崩）——inflight 永占 graphId 污染后续用例（graph/
     // runResume 首轮即 GRAPH_ALREADY_RUNNING，2026-11-26 实测暴露）
-    await waitFor(() => {
+    await waitForAsync(() => {
       if (graphTestInflight.has(graphId)) throw new Error('恢复 run 未收尾');
     });
   }, 15000);
@@ -486,7 +470,7 @@ describe('graph/automation 九端点 + 事件（GA-T6 e2e）', () => {
       inputs: { q: 'hi' },
     }).expect(202);
     const runId = (res.body as WrappedBody<{ runId: number }>).data.runId;
-    await waitFor(() => {
+    await waitForAsync(() => {
       if (model.calls < 1) throw new Error('模型未进入');
     });
 
@@ -495,7 +479,7 @@ describe('graph/automation 九端点 + 事件（GA-T6 e2e）', () => {
     expect(abortedBody.code).toBe('2000');
     expect(abortedBody.data).toEqual({ aborted: true });
 
-    await waitFor(() => {
+    await waitForAsync(() => {
       if (runEvents[runEvents.length - 1]?.state !== 'aborted') {
         throw new Error('run 未到 aborted 终态');
       }
@@ -536,11 +520,11 @@ describe('graph/automation 九端点 + 事件（GA-T6 e2e）', () => {
     }).expect(202);
     const originalRunId = (first.body as WrappedBody<{ runId: number }>).data
       .runId;
-    await waitFor(() => {
+    await waitForAsync(() => {
       const last = runEvents.filter((e) => e.runId === originalRunId).pop();
       if (last?.state !== 'failed') throw new Error('首 run 未到 failed 终态');
     });
-    await waitFor(() => {
+    await waitForAsync(() => {
       if (graphTestInflight.has(graphId)) throw new Error('inflight 未清理');
     });
 
@@ -553,7 +537,7 @@ describe('graph/automation 九端点 + 事件（GA-T6 e2e）', () => {
     const newRunId = resumedBody.data.runId;
     expect(newRunId).not.toBe(originalRunId);
 
-    await waitFor(() => {
+    await waitForAsync(() => {
       const last = runEvents.filter((e) => e.runId === newRunId).pop();
       if (last?.state !== 'succeeded') throw new Error('续跑未到终态');
     });
@@ -606,7 +590,7 @@ describe('graph/automation 九端点 + 事件（GA-T6 e2e）', () => {
       inputs: { topic: '续跑拒绝' },
     }).expect(202);
     const okRunId = (ok.body as WrappedBody<{ runId: number }>).data.runId;
-    await waitFor(() => {
+    await waitForAsync(() => {
       const last = runEvents.filter((e) => e.runId === okRunId).pop();
       if (last?.state !== 'succeeded') throw new Error('run 未到终态');
     });
@@ -640,7 +624,7 @@ describe('graph/automation 九端点 + 事件（GA-T6 e2e）', () => {
       inputs: { topic: '周报' },
     }).expect(202);
     const runId = (first.body as WrappedBody<{ runId: number }>).data.runId;
-    await waitFor(() => {
+    await waitForAsync(() => {
       const last = runEvents.filter((e) => e.runId === runId).pop();
       if (last?.state !== 'interrupted')
         throw new Error('run 未到 interrupted');
@@ -669,7 +653,7 @@ describe('graph/automation 九端点 + 事件（GA-T6 e2e）', () => {
     });
     // 分支未执行：模型恰 1 次
     expect(modelCalls).toBe(1);
-    await waitFor(() => {
+    await waitForAsync(() => {
       if (graphTestInflight.has(approveGraphId)) {
         throw new Error('inflight 未清理');
       }
@@ -697,7 +681,7 @@ describe('graph/automation 九端点 + 事件（GA-T6 e2e）', () => {
     }).expect(202);
     const newRunId = (res.body as WrappedBody<{ runId: number }>).data.runId;
     expect(newRunId).not.toBe(runId);
-    await waitFor(() => {
+    await waitForAsync(() => {
       const last = runEvents.filter((e) => e.runId === newRunId).pop();
       if (last?.state !== 'succeeded') throw new Error('恢复 run 未到终态');
     });
@@ -745,7 +729,7 @@ describe('graph/automation 九端点 + 事件（GA-T6 e2e）', () => {
     expect(typeof body.data.nextRunAt).toBe('string');
     const taskId = body.data.id;
 
-    await waitFor(() => {
+    await waitForAsync(() => {
       if (changedEvents.length < 1) throw new Error('事件未到');
     });
     expect(changedEvents[0]).toMatchObject({ taskId });
@@ -838,7 +822,7 @@ describe('graph/automation 九端点 + 事件（GA-T6 e2e）', () => {
     expect(body.code).toBe('2000');
     expect(body.data).toEqual({ accepted: true });
 
-    await waitFor(() => {
+    await waitForAsync(() => {
       const run = db.prisma.automationRun.findFirst({
         where: { taskId, triggerType: 'manual' },
       });
@@ -853,7 +837,7 @@ describe('graph/automation 九端点 + 事件（GA-T6 e2e）', () => {
     expect(task.status).toBe('active');
     expect(task.lastRunAt).toBeNull();
 
-    await waitFor(() => {
+    await waitForAsync(() => {
       if (!changedEvents.some((e) => e.taskId === taskId)) {
         throw new Error('automation.changed 未到');
       }

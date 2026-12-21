@@ -31,6 +31,7 @@ import {
 } from 'src/modules/webhook/webhook.service';
 import { createTestDb, type TestDb } from '../support/test-db';
 import { createTestApp, type WrappedBody } from '../support/test-app';
+import { waitForAsync } from '../support/wait-for';
 import { asApiBody } from '../helpers/api-body';
 
 jest.mock('src/core/provider/model-factory', () => ({
@@ -96,22 +97,6 @@ function singleNodeGraphJson(modelId: number): string {
     ],
     edges: [{ from: 'x', to: 'END' }],
   });
-}
-
-/** 异步断言轮询（graph-api.spec waitFor 同款；默认 10s 与
- * support/wait-for 同因上调——CI 重负载真实链路可超 5s，用例已配
- * 15–20s 显式超时，轮询预算须在其内） */
-async function waitFor(check: () => void | Promise<void>, ms = 10_000) {
-  const startedAt = Date.now();
-  for (;;) {
-    try {
-      await check();
-      return;
-    } catch (e) {
-      if (Date.now() - startedAt > ms) throw e;
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-  }
 }
 
 /** 原样文本体消费：模板响应 Content-Type 为 application/json 但体非 JSON
@@ -278,7 +263,7 @@ describe('webhook 端点（GA-T7 e2e）', () => {
     // 轮询到终态：内存结果带完整 output（run 行先落 success、内存结果后写
     // ——回落体的 output 恒空，等到带值即内存结果就位，mirror 同序）
     let finalBody: { status?: string; output?: string } = {};
-    await waitFor(async () => {
+    await waitForAsync(async () => {
       const poll = await request(server)
         .get(`/webhook/${reg.token}/jobs/${jobId}`)
         .expect(200);
@@ -580,7 +565,7 @@ describe('webhook 端点（GA-T7 e2e）', () => {
     const enabled = await service.enableWebhook(hangGraphId);
     const token = enabled.url.slice('/webhook/'.length);
     const pending = service.trigger(token, { q: 'hang' }, 'http://t');
-    await waitFor(async () => {
+    await waitForAsync(async () => {
       const run = await db.prisma.automationRun.findFirstOrThrow({
         where: { graphId: hangGraphId, triggerType: 'webhook' },
         orderBy: { id: 'desc' },
@@ -592,7 +577,7 @@ describe('webhook 端点（GA-T7 e2e）', () => {
     const outcome = await pending;
     expect(outcome.status).toBe(200);
     expect((outcome.body as { status: string }).status).toBe('failed');
-    await waitFor(async () => {
+    await waitForAsync(async () => {
       const run = await db.prisma.automationRun.findFirstOrThrow({
         where: { graphId: hangGraphId, triggerType: 'webhook' },
         orderBy: { id: 'desc' },

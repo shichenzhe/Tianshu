@@ -33,14 +33,13 @@ describe('support/wait-for', () => {
     ).rejects.toThrow('异步拒绝');
   });
 
-  it('两者不能混用：同步 waitFor 不等断言返回的 Promise——异步断言会被假通过', async () => {
-    // 回调把闸门的 Promise 返回给 waitFor：同步版不 await 它，返回时回调尚未
-    // 结束（若哪天改成 await 断言，这里会等过闸门而红）。闸门恒 resolve——不
-    // 制造被丢弃的拒绝（Node 缺省 --unhandled-rejections=throw，逃逸会击穿进程）。
-    // 刻意混用：把返回 Promise 的断言交给只收同步断言的 waitFor。类型上靠显式
-    // 标注的 void 回调变量 + 下面一行 lint 豁免写明「这是故意的」——生产代码里
-    // no-misused-promises 本来就拦得住这种混用，这里绕过它只为钉住「万一绕过，
-    // waitFor 不会等它」
+  it('两者不能混用：同步 waitFor 遇到异步断言直接拒绝（运行时守卫快失败）', async () => {
+    // 回调把闸门的 Promise 返回给 waitFor：同步版不 await 它——运行时守卫对
+    // thenable 即抛 TypeError，不再「假通过」、也不空转到超时。闸门恒 resolve——
+    // 不制造被丢弃的拒绝（Node 缺省 --unhandled-rejections=throw，逃逸会击穿
+    // 进程）。类型上靠显式标注的 void 回调变量 + 下面一行 lint 豁免写明「这是
+    // 故意的」——生产代码里 no-misused-promises 本来就拦得住这种混用，这里绕过
+    // 它只为钉住运行时守卫真的拦
     let release: () => void = () => {};
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -51,7 +50,9 @@ describe('support/wait-for', () => {
       gate.then(() => {
         reached = true;
       });
-    await waitFor(asyncAssertion);
+    await expect(waitFor(asyncAssertion)).rejects.toThrow(
+      'waitFor 只收同步断言——异步断言请用 waitForAsync',
+    );
     expect(reached).toBe(false);
     release();
     await gate;

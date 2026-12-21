@@ -30,27 +30,9 @@ import {
   resetGraphExecutorRuntime,
 } from 'src/core/graph/executor-runtime';
 import { createTestDb, type TestDb } from '../support/test-db';
+import { waitForAsync } from '../support/wait-for';
 
 const createChatModelMock = createChatModel as jest.Mock;
-
-/** 异步断言轮询（automation-scheduler.spec waitForDb 同款；默认 10s
- * 同因上调——CI 重负载真实链路可超 5s，用例已配 15s 显式超时，轮询
- * 预算须在其内） */
-async function waitForDb(
-  check: () => void | Promise<void>,
-  timeoutMs = 10_000,
-): Promise<void> {
-  const startedAt = Date.now();
-  for (;;) {
-    try {
-      await check();
-      return;
-    } catch (e) {
-      if (Date.now() - startedAt > timeoutMs) throw e;
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-  }
-}
 
 /** 间隔 5 分钟调度（推进后 nextRunAt 必在 5 分钟外，测试窗口内不二跳） */
 const INTERVAL_5MIN = { mode: 'interval', value: 5, unit: 'minute' } as const;
@@ -229,7 +211,7 @@ describe('automation/save enabled 显式写入（GA-T9/Ruling 14）', () => {
       data: { nextRunAt: new Date() },
     });
     scheduler.start();
-    await waitForDb(async () => {
+    await waitForAsync(async () => {
       const runs = await db.prisma.automationRun.findMany({
         where: { taskId: created.id },
       });

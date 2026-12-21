@@ -43,28 +43,13 @@ import {
   resetGraphExecutorRuntime,
 } from 'src/core/graph/executor-runtime';
 import { createTestDb, type TestDb } from '../support/test-db';
+import { waitForAsync } from '../support/wait-for';
 
-/** 异步断言轮询（support/wait-for 仅收同步断言——异步回调的拒绝会被其
- * try/catch 漏接造成假通过，本组 DB 轮询用例需异步版；同步检查亦可收） */
-async function waitForDb(
-  check: () => void | Promise<void>,
-  // CI 重负载 runner 的 runNow 异步链路可超 5s（2026-10-28 两轮实证），
-  // 快机器轮询 20ms 粒度通过即返回、提额零代价
-  timeoutMs = 12000,
-): Promise<void> {
-  const startedAt = Date.now();
-  for (;;) {
-    try {
-      await check();
-      return;
-    } catch (e) {
-      if (Date.now() - startedAt > timeoutMs) {
-        throw e;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-  }
-}
+/** 本组 DB 轮询的预算 12s（CI 重负载 runner 的 runNow 异步链路可超 5s，
+ *  2026-10-28 两轮实证；快机器 20ms 粒度通过即返回、提额零代价）——实现
+ *  单源在 support/wait-for 的 waitForAsync，这里只留预算差异 */
+const waitForDb = (check: () => void | Promise<void>): Promise<void> =>
+  waitForAsync(check, 12_000);
 
 const createChatModelMock = createChatModel as jest.Mock;
 

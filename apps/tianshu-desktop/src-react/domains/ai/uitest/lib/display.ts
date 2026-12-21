@@ -3,7 +3,7 @@
  * uitest 展示小工具（T11，automation run-display 先例；T12 收敛）：
  * 状态/触发来源/步骤 kind 的 i18n key 拼接、步骤计数、parseSteps 校验
  * 文案与步骤摘要。upperFirst、parseStepsOrEmpty（兜底解析→空列表）、
- * 「parseSteps 抛错→文案」与「标签输入→tagsJson」单份在此
+ * 「parseSteps 抛错→文案」与「标签输入→数组 / tagsJson」单份在此
  * （StepTimeline/create-case-dialog/CaseDetailView/RunView 等共用）。
  * runStatusKey 对 status 穷举但消费侧不写依赖 running 死分支的穷举
  * switch（runCase 返回恒为终态）。
@@ -107,13 +107,20 @@ export function parseCaseTags(tagsJson: string | null): string[] {
   }
 }
 
-/** 逗号分隔的标签输入 → 去首尾空格、去空项后的数组 JSON；一个都不剩就不传
- *  （新建用例对话框的标签字段：空的可选键不传）。parseCaseTags 的反向 */
-export function tagsToJson(text: string): string | undefined {
-  const list = text
+/** 逗号分隔的标签输入 → 去首尾空格、去空项后的数组（不去重）。parseCaseTags 的反向
+ *  取数组；tagsToJson 与详情页保存链的 tagsJson（DR43：恒发，一个标签都没有时是
+ *  "[]"——清标签；新建对话框的 tagsToJson 空时回 undefined 不合用）共用 */
+export function tagsToArray(text: string): string[] {
+  return text
     .split(",")
     .map((tag) => tag.trim())
     .filter(Boolean);
+}
+
+/** 逗号分隔的标签输入 → 去首尾空格、去空项后的数组 JSON；一个都不剩就不传
+ *  （新建用例对话框的标签字段：空的可选键不传）。parseCaseTags 的反向 */
+export function tagsToJson(text: string): string | undefined {
+  const list = tagsToArray(text);
   return list.length > 0 ? JSON.stringify(list) : undefined;
 }
 

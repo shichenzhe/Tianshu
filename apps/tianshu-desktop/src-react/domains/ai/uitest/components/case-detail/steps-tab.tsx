@@ -1,7 +1,8 @@
 // src-react/domains/ai/uitest/components/case-detail/steps-tab.tsx
 /**
- * 用例详情页「步骤」标签页（DR 批3 Task 13-A；规格 DR42，裁定 B3-14、B3-22）：
- * 工具条上的「叠加最近一次运行的结果」开关 + StepList。
+ * 用例详情页「步骤」标签页（DR 批3 Task 13-A / 13-B；规格 DR42、DR43，裁定 B3-14、
+ * B3-21、B3-22）。
+ * 查看态——工具条上的「叠加最近一次运行的结果」开关 + StepList：
  * - 开关只在用例有运行记录（lastRunId 非 null）时出，默认开，是页面内的本地状态
  *   （不进地址）。开着时查最近一次运行 ["uitest","run",lastRunId]（与运行结果页
  *   同一份缓存），经 groupRunSteps 归组交给 StepList；关着时 groups 为 null、行
@@ -12,8 +13,12 @@
  * - 步骤解析不了（PA 批 4b 终审修复波；stepsJson 不是字符串的异常行同按解析失败
  *   处理）：不出清单与开关，出「步骤无法解析：原因」与原始 JSON。
  * - 没有步骤时显示 detail.emptySteps。
- * 编辑态（步骤编辑器、拾取提示条）在 Task 13-B 接上，那时 props 加 editing / draft /
- * updateDraft / recorder。
+ * 编辑态（DR43：原样复用步骤编辑器，录制和拾取的工具条也在里面）——StepsEditor：
+ *   onChange 经 updateDraft 把步骤写回草稿；选中卡的上报与外部锚点推进取自
+ *   recorder（B3-21：选中步的 ref 与 externalSelect 归 hooks/use-case-recorder）；
+ *   地址上的 ?step=N（DR5 / B3-22）由页面合成进 recorder.externalSelect 下发到编辑
+ *   器。步骤解析不了的行经「恢复草稿」进编辑面时照出编辑器——保存链的第一道闸兜底
+ *   （PA 批 4b 终审 I-1：旧草稿不能写回去覆盖解析不了的步骤）。
  */
 import { useId, useMemo, useState, type JSX } from "react";
 import { useTranslation } from "react-i18next";
@@ -23,23 +28,74 @@ import type { UitestStep } from "@tianshu/core/uitest/schema";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { UitestApi, type UitestCaseRow } from "../../api/uitest.api";
+import type { CaseRecorder } from "../../hooks/use-case-recorder";
 import { parseStepsOrError } from "../../lib/display";
 import { RUNS_PATH } from "../../lib/run-list";
 import { groupRunSteps } from "../../lib/run-viewer";
+import StepsEditor from "../editor/steps-editor";
+import type { CaseEditDraft } from "../editor/use-case-draft";
 import { StepList } from "../step-list";
 
 export interface StepsTabProps {
   row: UitestCaseRow;
+  /** 编辑态：出步骤编辑器而不是清单 */
+  editing: boolean;
+  draft: CaseEditDraft | null;
+  updateDraft: (
+    patch:
+      | Partial<CaseEditDraft>
+      | ((prev: CaseEditDraft) => Partial<CaseEditDraft>),
+  ) => void;
+  recorder: CaseRecorder;
 }
 
-export function StepsTab({ row }: StepsTabProps): JSX.Element {
-  // 异常的行（stepsJson 不是字符串）同按解析失败处理：解析前先归一
+export function StepsTab({
+  row,
+  editing,
+  draft,
+  updateDraft,
+  recorder,
+}: StepsTabProps): JSX.Element {
+  // 异常的行（stepsJson 不是字符串）同按解析失败处理：解析前先归一。解析在分支
+  // 之前——hook 不能随 editing 翻转增减
   const stepsJson: string | undefined = row.stepsJson;
   const parsed = useMemo(() => parseStepsOrError(stepsJson ?? ""), [stepsJson]);
+  if (editing && draft !== null) {
+    return (
+      <EditPane draft={draft} updateDraft={updateDraft} recorder={recorder} />
+    );
+  }
   if (parsed.error !== null) {
     return <BrokenSteps message={parsed.error} raw={stepsJson ?? ""} />;
   }
   return <StepPane row={row} steps={parsed.steps} />;
+}
+
+/** 编辑态：步骤编辑器（受控——步骤在草稿里，改动经 updateDraft 写回） */
+function EditPane({
+  draft,
+  updateDraft,
+  recorder,
+}: {
+  draft: CaseEditDraft;
+  updateDraft: StepsTabProps["updateDraft"];
+  recorder: CaseRecorder;
+}): JSX.Element {
+  return (
+    <div
+      data-testid="case-steps-tab"
+      className="flex min-h-0 flex-1 flex-col gap-3"
+    >
+      <div className="min-h-0 flex-1 overflow-auto">
+        <StepsEditor
+          steps={draft.steps}
+          onChange={(steps) => updateDraft({ steps })}
+          externalSelect={recorder.externalSelect}
+          onSelectedChange={recorder.onSelectedChange}
+        />
+      </div>
+    </div>
+  );
 }
 
 /** 步骤解析不了：说明带原因 + 原始 JSON */

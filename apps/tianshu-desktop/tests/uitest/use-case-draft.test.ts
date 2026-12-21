@@ -6,6 +6,9 @@
  * - cancelEdit 丢弃 draft；clearPersisted 清 localStorage 残留；
  * - 防抖 800ms 落盘：dirty 变更写 uitest-case-draft-<id>、persisted 翻
  *   true；改回干净态落盘时清残留、persisted 翻回 false。
+ * DR 批3 Task 13（裁定 B3-6）：草稿扩到九个字段——目录、优先级（本地字段）与
+ * 配置（宽松形态的草稿）进草稿；基准由 draftOfRow 从用例行算出；盘上批 3 之前
+ * 落的草稿只有前六个键，恢复时用当前基准补、不误报脏（Review Focus 1）。
  */
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -29,11 +32,30 @@ vi.hoisted(() => {
 });
 
 import {
+  draftOfRow,
   useCaseDraft,
   type CaseEditDraft,
 } from "../../src-react/domains/ai/uitest/components/editor/use-case-draft";
+import {
+  emptyConfigDraft,
+  configDraftFromJson,
+} from "../../src-react/domains/ai/uitest/lib/case-config";
+import type { UitestCaseRow } from "../../src-react/domains/ai/uitest/api/uitest.api";
 
 const SAVED: CaseEditDraft = {
+  name: "登录冒烟",
+  baseUrl: "https://a.com",
+  description: "",
+  tags: "smoke",
+  credentialId: null,
+  steps: [{ kind: "goto", url: "/login" }],
+  folderId: null,
+  priority: null,
+  config: emptyConfigDraft(),
+};
+
+/** 批 3 之前落的草稿（盘上原文）：只有前六个键 */
+const OLD_FORMAT_DRAFT = {
   name: "登录冒烟",
   baseUrl: "https://a.com",
   description: "",
@@ -126,5 +148,97 @@ describe("useCaseDraft 草稿（spec R6）", () => {
     });
     expect(localStorage.getItem("uitest-case-draft-5")).toBeNull();
     expect(result.current.persisted).toBe(false);
+  });
+});
+
+/** DR 批3 Task 13 Step 2：草稿扩字段（裁定 B3-6）——目录、优先级、配置进草稿；
+ *  基准 draftOfRow；旧格式草稿按当前基准补缺的键 */
+describe("useCaseDraft 草稿扩字段（DR 批3 Task 13，B3-6）", () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it("恢复旧格式的草稿（Review Focus 1）：盘上没有后三个键 → config 是空草稿、folderId / priority 是行上的值，dirty 是 false", () => {
+    localStorage.setItem(
+      "uitest-case-draft-5",
+      JSON.stringify(OLD_FORMAT_DRAFT),
+    );
+    // 行也没配配置；目录与优先级同值（基准里有，盘上没有）
+    const saved: CaseEditDraft = { ...SAVED, folderId: 1, priority: 2 };
+    const { result } = renderHook(() => useCaseDraft(5, saved));
+    expect(result.current.persisted).toBe(true);
+    act(() => result.current.restorePersisted());
+    expect(result.current.draft?.config).toEqual(emptyConfigDraft());
+    expect(result.current.draft?.folderId).toBe(1);
+    expect(result.current.draft?.priority).toBe(2);
+    // 前六个字段照盘上的
+    expect(result.current.draft?.name).toBe("登录冒烟");
+    expect(result.current.dirty).toBe(false);
+  });
+
+  it("配置计入 dirty：改 config.retryCount → dirty true", () => {
+    const { result } = renderHook(() => useCaseDraft(5, SAVED));
+    act(() => result.current.beginEdit());
+    expect(result.current.dirty).toBe(false);
+    act(() =>
+      result.current.update((prev) => ({
+        config: { ...prev.config, retryCount: "1" },
+      })),
+    );
+    expect(result.current.draft?.config.retryCount).toBe("1");
+    expect(result.current.dirty).toBe(true);
+  });
+
+  it("draftOfRow：用例行 → 草稿基准九个字段逐个对；configJson 是 null 时 config 是空草稿", () => {
+    const ISO = "2026-11-26T00:00:00.000Z";
+    const row: UitestCaseRow = {
+      id: 12,
+      userId: 1,
+      workspaceId: 7,
+      name: "登录冒烟",
+      description: "旧描述",
+      baseUrl: "https://a.test",
+      stepsJson: '[{"kind":"goto","url":"/login"}]',
+      configJson: '{"retryCount":1}',
+      tagsJson: '["a","b"]',
+      enabled: true,
+      storageStateRelPath: null,
+      credentialId: 9,
+      centralId: null,
+      createdBySessionId: null,
+      createdAt: ISO,
+      updatedAt: ISO,
+      lastRunAt: null,
+      folderId: 3,
+      priority: 2,
+      lastRunId: null,
+      lastRunStatus: null,
+      version: 1,
+    };
+    const draft = draftOfRow(row);
+    expect(draft.name).toBe("登录冒烟");
+    expect(draft.baseUrl).toBe("https://a.test");
+    expect(draft.description).toBe("旧描述");
+    expect(draft.tags).toBe("a, b");
+    expect(draft.credentialId).toBe(9);
+    expect(draft.steps).toEqual([{ kind: "goto", url: "/login" }]);
+    expect(draft.folderId).toBe(3);
+    expect(draft.priority).toBe(2);
+    expect(draft.config).toEqual(configDraftFromJson('{"retryCount":1}'));
+    // 空值的去处：baseUrl / description / tagsJson 为 null → 空串；优先级 0–3
+    // 之外 → 未设置；configJson 为 null → 空草稿
+    const empty = draftOfRow({
+      ...row,
+      description: null,
+      baseUrl: null,
+      tagsJson: null,
+      priority: 9,
+      configJson: null,
+    });
+    expect(empty.baseUrl).toBe("");
+    expect(empty.description).toBe("");
+    expect(empty.tags).toBe("");
+    expect(empty.priority).toBeNull();
+    expect(empty.config).toEqual(emptyConfigDraft());
   });
 });

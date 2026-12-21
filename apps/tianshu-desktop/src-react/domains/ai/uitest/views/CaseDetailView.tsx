@@ -1,9 +1,9 @@
 // src-react/domains/ai/uitest/views/CaseDetailView.tsx
 /**
- * 用例详情页（DR 批3 Task 13-A 重建——查看态；路由 /module/ai/uitest/case/:id，在
+ * 用例详情页（DR 批3 Task 13-A / 13-B 重建；路由 /module/ai/uitest/case/:id，在
  * 模块壳下——顶栏分段标签由壳注册，本页不调 usePageHeader，DR1 的「/case/:id 高亮
- * 用例」靠壳的回落生效；规格 DR5、DR23、DR38–DR42、DR44–DR47；裁定 B3-5、B3-9、
- * B3-15、B3-16、B3-18、B3-22、B3-24）。
+ * 用例」靠壳的回落生效；规格 DR5、DR23、DR38–DR47、DR80；裁定 B3-5 至 B3-9、
+ * B3-12、B3-15、B3-16、B3-18、B3-21、B3-22、B3-24）。
  * 两层结构（照批 2 的 RunView / RunPage）：
  * - CaseDetailView（外层，对 caseId 始终挂载）：路由参数、用例查询（键
  *   lib/case-detail-route 的 caseDetailKey——挂在用例列表前缀之下，列表侧写操作后的
@@ -14,9 +14,9 @@
  *   与版本历史标签页同一个键）、运行统计（键与 hooks/use-case-table 同一字面量
  *   ["uitest","runStats",workspaceId]，共用缓存：running / flaky）、HAR 文件（用例开了
  *   HAR 录制才取）、运行记录（caseRunsKey(caseId, 页码)，挂在 ["uitest","runs"] 之下
- *   ——runStarted / runFinished 的全局失效盖得到，B3-15）、目录名与凭据名（信息条）、
- *   URL 参数（?tab= / ?page= 写回地址，replace 不堆历史；查看态不消费 ?step=、也不
- *   清掉它，B3-22）、标题行、标签栏、信息条、四个标签页。
+ *   ——runStarted / runFinished 的全局失效盖得到，B3-15）、目录名与凭据名（信息条 /
+ *   信息表单）、URL 参数（?tab= / ?page= 写回地址，replace 不堆历史；查看态不消费
+ *   ?step=、也不清掉它，B3-22）、标题行、标签栏、信息条、四个标签页。
  * - 运行入口（DR23 / DR46）：「运行 ▾ → 运行」或「回放 <HAR 文件名>」都经 useRunCase
  *   ——只跟本页发起的那一次（旧页 replayWantedRef 的语义）；配置标签页里的「回放并
  *   运行」同一个函数，查看态对团队只读行也出（DR46 回放是运行——评审修复轮 1 M1）。
@@ -26,11 +26,23 @@
  *   前缀失效不会把还挂着的本页重拉成「查无此用例」的空态（旧页同一道考虑）。
  * - 「返回」（B3-18）：判据是 lib/history-entry 的 hasPreviousEntry——站内历史里有前
  *   一项就后退，没有（直接落在页面上）去用例页。
- * 编辑态（信息表单、编辑器、保存链、?edit=1、底部操作条）、录制编排、离开守卫与草稿
- * 提示是 Task 13-B 的：这一半「编辑」「录制」「编辑信息」三个入口照常渲染，点击传
- * 空操作。
+ * 编辑态（DR43；裁定 B3-6 至 B3-8、B3-12、B3-22）：
+ * - 进入编辑态的入口——标题行「编辑」、信息条「编辑信息」、?edit=1、「恢复草稿」
+ *   （标题行「录制」= 进编辑态并开录，录制接线在 Step 5 接）——都经 enterEdit：先记
+ *   乐观锁基准（B3-7：进入那一刻的 updatedAt，保存时用它而不是保存那一拍的行值——
+ *   编辑期间 AI 存过一次、刷新会把行值换新，旧草稿会静默覆盖那一次修改），再落
+ *   草稿。草稿是 CaseEditDraft（components/editor/use-case-draft），基准每次渲染从
+ *   用例行重算（draftOfRow）；目录、优先级与配置都在草稿里（B3-6：离开守卫盖得到）。
+ * - 布局：标题行的操作区不出（B3-8：编辑态没有运行入口），信息条换成信息表单
+ *   （InfoForm），步骤标签页是步骤编辑器、配置标签页可改、运行记录与版本历史只读
+ *   （回滚不出），底部固定「取消」「保存」。
+ * - ?edit=1（DR5 / DR25：新建用例后的落点）：用例加载完、没有内存草稿也没有盘上
+ *   草稿、且这行可编辑才进编辑态；无论进没进都只删 edit 一个参数。?step=N 只在
+ *   编辑态消费（B3-22）：选中第 N 步，越界落到最后一步，每次变化消费一次。
+ * - 保存（DR43：一个动作、至多三次调用）见 handleSaveEdit。
+ * - 盘上有草稿而没在编辑态时出提示条（「恢复草稿」「丢弃」）。
  */
-import { useMemo, useRef, useState, type JSX } from "react";
+import { useEffect, useMemo, useRef, useState, type JSX } from "react";
 import { useTranslation } from "react-i18next";
 import {
   useLocation,
@@ -44,12 +56,14 @@ import {
   type UseQueryResult,
 } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { serializeSteps } from "@tianshu/core/uitest/schema";
 import { CircleAlert, FileX, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import {
   UitestApi,
+  CaseStaleConflictError,
   type UitestCaseRow,
   type UitestCaseVersionSource,
   type UitestHarFile,
@@ -60,21 +74,36 @@ import {
   CaseHeader,
 } from "../components/case-detail/case-header";
 import { ConfigTab } from "../components/case-detail/config-tab";
-import { InfoBar } from "../components/case-detail/info-bar";
+import { InfoBar, InfoForm } from "../components/case-detail/info-bar";
 import { RunsTab } from "../components/case-detail/runs-tab";
 import { StepsTab } from "../components/case-detail/steps-tab";
 import { VersionsTab } from "../components/case-detail/versions-tab";
 import { DuplicateCaseDialog } from "../components/case-table/duplicate-case-dialog";
 import { PublishCarryDialog } from "../components/case-table/publish-carry-dialog";
 import { EmptyState } from "../components/empty-state";
-import { stepsSourceError } from "../components/editor/step-forms";
+import {
+  firstIncompleteStep,
+  stepsDraftError,
+  stepsReadOnlyNote,
+  stepsSourceError,
+} from "../components/editor/step-forms";
+import {
+  draftOfRow,
+  useCaseDraft,
+  type CaseEditDraft,
+} from "../components/editor/use-case-draft";
 import { HOVER_CLASS } from "../components/runs-classes";
 import { folderListQueryOptions } from "../hooks/use-folder-list";
 import { invalidateAfterCaseWrite } from "../hooks/invalidate-after-case-write";
 import { useCaseActions, type CaseActions } from "../hooks/use-case-actions";
+import { useCaseRecorder, type CaseRecorder } from "../hooks/use-case-recorder";
 import { useRunStartedFollow } from "../hooks/use-run-observe";
 import { useTeamConnId } from "../hooks/use-team-conn-id";
-import { configDraftFromJson } from "../lib/case-config";
+import {
+  configJsonToWire,
+  validateConfigDraft,
+  type ConfigIssue,
+} from "../lib/case-config";
 import {
   CASE_DETAIL_TABS,
   CASES_PATH,
@@ -88,9 +117,47 @@ import {
   type CaseDetailTab,
 } from "../lib/case-detail-route";
 import { isPublished } from "../lib/case-table";
-import { countSteps } from "../lib/display";
+import { countSteps, tagsToArray } from "../lib/display";
 import { hasPreviousEntry } from "../lib/history-entry";
 import { RUNS_PATH, RUNS_PAGE_SIZE } from "../lib/run-list";
+
+// —— 保存链的本地字段 ——
+
+/** 专用通道单发：失败只 toast 原因、不抛（见 applyMetaEdit） */
+async function reportFailure(run: () => Promise<unknown>): Promise<void> {
+  try {
+    await run();
+  } catch (e) {
+    toast.error(mapIpcError(e));
+  }
+}
+
+/** 保存成功后的目录与优先级（DR58 本地字段，不参与乐观锁）：与用例行当前值不同才
+ *  各调一次专用通道（caseIds 只有本例；不带 expectedUpdatedAt——本地字段直接写列）。
+ *  专用通道失败只提示原因、不回滚已成功的 caseUpdate，调用方照旧失效缓存 */
+async function applyMetaEdit(
+  draft: CaseEditDraft,
+  row: UitestCaseRow,
+): Promise<void> {
+  if (draft.folderId !== row.folderId) {
+    await reportFailure(() =>
+      UitestApi.caseSetFolder({
+        workspaceId: row.workspaceId,
+        caseIds: [row.id],
+        folderId: draft.folderId,
+      }),
+    );
+  }
+  if (draft.priority !== row.priority) {
+    await reportFailure(() =>
+      UitestApi.caseSetPriority({
+        workspaceId: row.workspaceId,
+        caseIds: [row.id],
+        priority: draft.priority,
+      }),
+    );
+  }
+}
 
 // —— 取数 ——
 
@@ -127,6 +194,10 @@ function useRunCase(
   // 即清；runCase 落定时在 finally 复位——发起在落库前就被拒的话不会有 runStarted，
   // 别处之后发起的运行不能被当成本页发起的
   const wantedRef = useRef(false);
+  // 在途守卫（13-A 复审）：配置页的「回放并运行」在发起期间不禁用，连点会发第二次
+  // runCase（标题行「运行 ▾」是 disabled 的，只有这一个入口漏）。用 ref 判定、不读
+  // starting——同一拍连点两次时 state 还没更新
+  const inFlightRef = useRef(false);
   const [starting, setStarting] = useState(false);
 
   /** 本用例的运行记录键前缀（caseRunsKey(caseId, 页码) 的前缀） */
@@ -148,6 +219,8 @@ function useRunCase(
   });
 
   async function run(harName?: string): Promise<void> {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     wantedRef.current = true;
     setStarting(true);
     try {
@@ -165,6 +238,7 @@ function useRunCase(
       toast.error(t("uitest:list.actionFailed", { message: mapIpcError(e) }));
     } finally {
       wantedRef.current = false;
+      inFlightRef.current = false;
       setStarting(false);
     }
   }
@@ -183,8 +257,8 @@ function useBack(): () => void {
   };
 }
 
-/** 编辑态与录制在 Task 13-B 接线：这一半「编辑」「录制」「编辑信息」三个入口与配置
- *  表单的改动都传空操作（查看态下配置控件禁用，不会被调） */
+/** 空操作占位：标题行「录制」（录制接线在 Step 5 接）与查看态下 ConfigTab 的
+ *  onChange（控件禁用，不会被调） */
 const notWired = (): void => {};
 
 // —— 三态里的两态 ——
@@ -323,10 +397,59 @@ function TabBar({
   );
 }
 
+/** 草稿提示条（R6 消费方契约）：persisted 且未在编辑才显示——restorePersisted 后
+ *  persisted 仍 true，仅凭 persisted 门控会横幅滞留 */
+function DraftBanner({
+  onRestore,
+  onDiscard,
+}: {
+  onRestore: () => void;
+  onDiscard: () => void;
+}): JSX.Element {
+  const { t } = useTranslation(["uitest"]);
+  return (
+    <div
+      data-testid="draft-banner"
+      className="flex shrink-0 items-center justify-between gap-3 border-b border-border/50 bg-primary-subtle px-3 py-2"
+    >
+      <span className="text-sm text-foreground">
+        {t("uitest:detail.draftFound")}
+      </span>
+      <div className="flex shrink-0 gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className={`h-7 ${HOVER_CLASS}`}
+          onClick={onRestore}
+        >
+          {t("uitest:detail.restoreDraft")}
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className={`h-7 ${HOVER_CLASS}`}
+          onClick={onDiscard}
+        >
+          {t("uitest:detail.discardDraft")}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** 编辑器的外部选中推进（StepsEditor 的 externalSelect，按对象身份触发） */
+interface EditorSelect {
+  index: number;
+  nonce: number;
+}
+
 // —— 就绪态 ——
 
-/** 就绪态的页面：标题行 + 标签栏 + 信息条 + 当前标签页。以 row.id 为 key——换用例
- *  时标签页选择、叠加开关等页面内状态随之复位 */
+/** 就绪态的页面：标题行 + 标签栏 + 信息条 / 信息表单 + 当前标签页（+ 编辑态的底部
+ *  操作条）。以 row.id 为 key——换用例时标签页选择、叠加开关、编辑草稿等页面内状态
+ *  随之复位 */
 function CasePage({
   row,
   starting,
@@ -341,14 +464,18 @@ function CasePage({
   /** 删除进行中让外层停掉详情查询（见 setDetailHeld） */
   onDetailHeldChange: (held: boolean) => void;
 }): JSX.Element {
+  const { t } = useTranslation(["uitest", "common"]);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const query = parseCaseDetailQuery(searchParams);
   const published = isPublished(row);
   const teamConnId = useTeamConnId();
   const actions = useCaseActions({ row, teamConnId });
   const [duplicateOpen, setDuplicateOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  // 配置校验没过时交给 ConfigTab 标红出问题的行（B3-12；保存被拦后才有内容）
+  const [configIssues, setConfigIssues] = useState<ConfigIssue[]>([]);
 
   // 版本列表：标签栏计数与信息条的「x 由 … 修改」取它（最新在前）；版本历史标签页
   // 里是同一个键，共用一次取数
@@ -361,19 +488,23 @@ function CasePage({
     queryKey: ["uitest", "runStats", row.workspaceId],
     queryFn: () => UitestApi.caseRunStats(row.workspaceId),
   });
-  // 信息条的两个名字：目录名（目录列表还没取到或读取失败时 null——信息条显示「—」）、
-  // 凭据名（与编辑表单的凭据下拉同一个查询，13-B 接上）
+  // 信息条的两个名字（目录名没取到或读取失败时 null——信息条显示「—」）；编辑态
+  // 的信息表单直接用同两个查询的结果（目录下拉、凭据下拉）
   const folders = useQuery(folderListQueryOptions(row.workspaceId));
   const credentials = useQuery({
     queryKey: ["uitest", "credentials"],
     queryFn: () => UitestApi.credentialList(),
   });
   const runs = useCaseRuns(row, query.page);
-  // 配置：查看态是库内值的草稿形态（ConfigTab 只读）；开了 HAR 录制才取已录文件
-  const config = useMemo(
-    () => configDraftFromJson(row.configJson),
-    [row.configJson],
-  );
+
+  // 编辑草稿（DR43）：基准每次渲染从用例行重算（draftOfRow 两次调用深等——行 id 确定，
+  // 「草稿对基准深不等」就是脏）；draft 非 null 即编辑态
+  const saved = draftOfRow(row);
+  const draftState = useCaseDraft(row.id, saved);
+  const { draft, persisted } = draftState;
+  const editing = draft !== null;
+  // 当前生效的配置：编辑态是草稿里的（HAR 组跟着草稿的开关取文件），查看态是库内值
+  const config = editing && draft !== null ? draft.config : saved.config;
   const har = useQuery({
     queryKey: caseHarKey(row.id),
     queryFn: () => UitestApi.harList(row.id),
@@ -386,14 +517,38 @@ function CasePage({
   // 私有行且步骤解析得了才可编辑（录制 / 编辑 / 编辑信息）；步骤解析不了的判定
   // 单份在 components/editor/step-forms 的 stepsSourceError（stepsJson 不是字符串的
   // 异常行同按解析失败处理）。回滚不绑在这上面（评审修复轮 1 M7）：查看态私有行都
-  // 给——步骤解析不了的行不能编辑、导出 spec 也失败，回到能解析的旧版只剩这条路
+  // 给——步骤解析不了的行不能编辑、导出 spec 也失败，回到能解析的旧版只剩这条路；
+  // 编辑态不出（B3-8：版本历史在编辑态只读）
   const stepsError = useMemo(
     () => stepsSourceError(row.stepsJson),
     [row.stepsJson],
   );
   const canEdit = !published && stepsError === null;
-  // 13-B 接编辑态时加 `&& !editing`
-  const canRollback = !published;
+  const canRollback = !published && !editing;
+
+  // 录制编排（DR80 / B3-21）：录制与拾取的状态、所有权、三个录制事件的订阅都在
+  // hooks/use-case-recorder；页面只把草稿、用例的入口地址与 updateDraft 交给它
+  const recorder = useCaseRecorder({
+    caseId: row.id,
+    baseUrl: row.baseUrl,
+    draft,
+    updateDraft: draftState.update,
+  });
+  // 编辑器的外部选中推进：两个来源——录制插入后 hook 把选中推到新插入的那一行
+  // （recorder.externalSelect）、地址上的 ?step=N 指到第 N 步。谁后到谁生效，在页面
+  // 合成一条流交给 StepsTab（StepsEditor 只认一个 externalSelect）
+  const [editorSelect, setEditorSelect] = useState<EditorSelect | null>(null);
+  useEffect(() => {
+    if (recorder.externalSelect !== null) {
+      setEditorSelect(recorder.externalSelect);
+    }
+  }, [recorder.externalSelect]);
+  const pushEditorSelect = (index: number) =>
+    setEditorSelect((prev) => ({ index, nonce: (prev?.nonce ?? 0) + 1 }));
+  const editorRecorder: CaseRecorder = {
+    ...recorder,
+    externalSelect: editorSelect,
+  };
 
   const folderName =
     row.folderId === null
@@ -412,7 +567,7 @@ function CasePage({
     versions.data?.[0]?.source ?? null;
 
   /** 切标签页 / 翻页写回地址（replace，不堆历史）：以当前地址上的参数为底——查看态
-   *  不消费 step、也不清掉它（B3-22），edit 留给 13-B */
+   *  不消费 step、也不清掉它（B3-22）；编辑态地址上没有 edit（进编辑不写地址） */
   function writeQuery(patch: Partial<CaseDetailParams>): void {
     navigate(
       toCasePath(row.id, {
@@ -430,6 +585,175 @@ function CasePage({
   const openRun = (runId: number) =>
     navigate(`${RUNS_PATH}/${runId}`, { state: { caseId: row.id } });
 
+  // 乐观锁基准（B3-7）：进入编辑态那一刻用例行的 updatedAt——保存时用它，不用保存
+  // 那一拍的行值。五个入口都经 enterEdit 记它；盘上恢复的草稿不存基准，取恢复那一刻
+  // 的行值
+  const lockBaseRef = useRef(row.updatedAt);
+  // 同一次 ?edit=1 只处理一次（见下面的 effect）
+  const handledEditRef = useRef(false);
+  // 编辑态下 ?step=N 每次变化消费一次（B3-22）：记下已消费的 N；退出编辑态后重新武装
+  const consumedStepRef = useRef<number | null>(null);
+
+  /** 进入编辑态（「编辑」「编辑信息」「录制」、?edit=1、恢复草稿五个入口都经这里）：
+   *  先记乐观锁基准，再按来源落草稿——盘上恢复的草稿由 restorePersisted 用当前基准
+   *  补缺的键（批 3 之前落的草稿没有目录 / 优先级 / 配置） */
+  function enterEdit({ restore = false }: { restore?: boolean } = {}) {
+    lockBaseRef.current = row.updatedAt;
+    setConfigIssues([]);
+    if (restore) draftState.restorePersisted();
+    else draftState.beginEdit();
+  }
+
+  // 接住 ?edit=1（DR5 / DR25：新建用例对话框创建成功后的落点）：用例加载完
+  // （CasePage 只在就绪态挂载）、内存里没有草稿、盘上也没有 persisted 草稿、且这行
+  // 可编辑才进编辑态——走的是「编辑」同一条路（没有编辑入口的行——已发布行、步骤
+  // 解析不了的行——同样进不去）。无论进没进都只删 edit 一个参数（replace，不留一条
+  // 带参历史——不清的话，之后每次回到非编辑态（取消）都会被再拉回编辑态；tab /
+  // step / page 留着，13-A 的 writeQuery 同一口径）。同一次 ?edit=1 只处理一次：
+  // RouterProvider 把路由状态同步给 React 要滞后一拍（实测：router.state 已清参、
+  // useSearchParams 还读到带参的旧地址）——这期间别的更新（取消编辑、丢弃草稿）让
+  // effect 重跑，不能再进一次编辑态、也不能再发一次清参导航。参数从地址上消失后
+  // 重新武装，之后再来的 ?edit=1 照常接
+  useEffect(() => {
+    if (!query.edit) {
+      handledEditRef.current = false;
+      return;
+    }
+    if (handledEditRef.current) return;
+    handledEditRef.current = true;
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete("edit");
+        return next;
+      },
+      { replace: true },
+    );
+    if (draft !== null || persisted || !canEdit) return;
+    enterEdit();
+    // enterEdit 读的是这一拍的 row / draftState：effect 只在这几个值变化时重跑，
+    // 重跑时 handledEditRef 已拦住后续
+  }, [query.edit, draft, persisted, canEdit, setSearchParams]);
+
+  // 编辑态消费 ?step=N（DR5 / B3-22：从运行结果页「在编辑器里看这一步」跳来）：
+  // 选中第 N 步（从 0 起的顶层序号）——recorder 的选中步 ref 与编辑器的展开卡都推到
+  // 那一步；越界的 N 落到最后一步。每次 N 变化消费一次；查看态忽略它、不主动清掉
+  useEffect(() => {
+    if (!editing) {
+      consumedStepRef.current = null;
+      return;
+    }
+    if (
+      draft === null ||
+      query.step === null ||
+      consumedStepRef.current === query.step
+    ) {
+      return;
+    }
+    consumedStepRef.current = query.step;
+    const last = draft.steps.length - 1;
+    if (last < 0) return;
+    const index = Math.min(query.step, last);
+    recorder.onSelectedChange(index);
+    pushEditorSelect(index);
+  });
+
+  /** 取消编辑：丢掉草稿（盘上已落的草稿留着，可恢复）、清掉配置的标红 */
+  function handleCancelEdit() {
+    setConfigIssues([]);
+    draftState.cancelEdit();
+  }
+
+  /** 保存（DR43：一个动作、至多三次调用）。闸的次序照旧页 handleSaveEdit——
+   *  1. 草稿基准解析不了（只有经「恢复草稿」进来的编辑面会碰到）→ toast 带原因，不发请求
+   *     （终审修复波：解析失败会被吞成空草稿，完整度门对空数组放行）；
+   *  2. 完整度闸（firstIncompleteStep 单源——团队区 CentralCaseEditor 共用）；
+   *  3. schema 校验（stepsDraftError，台账 P3-12——完整度闸不镜像的规则：上传文件名
+   *     含 / 或反斜杠、内容长度上限等；落库后详情面即转只读，编辑器里没有修复出口）；
+   *  4. 配置校验（B3-12：渲染层先做一遍，文案走 i18n；主进程再裁决一次）——只在配置
+   *     改了（configJsonToWire 有产出）时才跑：库里合法的 {"vars":{"a":""}} 读出草稿即报
+   *     varValueRequired，先校验的话只改名称的保存也会被拦（Task 8 的订正）；拦下后切到
+   *     配置标签页、issues 交给 ConfigTab 标红；
+   *  5. caseUpdate 带乐观锁。字段语义（终审 #1/#2）：baseUrl/description 恒发（空串=
+   *     清空——条件展开「不传键不更新」≠「清空」）；stepsJson 仅 steps 深不等才发
+   *     （repo 以文本不等判清视觉基线，库内可能是带排版原文，恒发 compact 序列化会误清
+   *     基线，含「改了又改回」假阳性）；tagsJson 恒发（"[]" 即清标签）；configJson 只在
+   *     与库内值归一后不同才发（否则没配过配置的用例每次保存都多出一版；null = 清掉）。
+   *  成功后依次：clearPersisted → cancelEdit → 目录与优先级和用例行当前值不同才各调
+   *  一次专用通道（不带锁、失败只 toast、不回滚）→ 失效详情键与版本 / 列表 → toast
+   *  「已保存」。冲突（CaseStaleConflictError）不 cancelEdit——保持编辑态由用户决定，
+   *  toast + 失效详情键拉新行（重试即用新 updatedAt，无需重进编辑）；其余失败同样
+   *  保持编辑态。保存不导航 */
+  async function handleSaveEdit() {
+    const current = draft;
+    if (current === null) return;
+    if (stepsError !== null) {
+      toast.error(stepsReadOnlyNote(t, stepsError));
+      return;
+    }
+    const incomplete = firstIncompleteStep(current.steps);
+    if (incomplete !== null) {
+      toast.error(
+        t("uitest:editor.incomplete", {
+          index: incomplete.index + 1,
+          reason: t(`uitest:editor.${incomplete.reason}`),
+        }),
+      );
+      return;
+    }
+    const draftError = stepsDraftError(current.steps);
+    if (draftError !== null) {
+      toast.error(t("uitest:editor.stepsInvalid", { message: draftError }));
+      return;
+    }
+    const configJson = configJsonToWire(current.config, row.configJson);
+    if (configJson !== undefined) {
+      const issues = validateConfigDraft(current.config);
+      if (issues.length > 0) {
+        setConfigIssues(issues);
+        writeQuery({ tab: "config" });
+        toast.error(t(issues[0].messageKey));
+        return;
+      }
+    }
+    setConfigIssues([]);
+    setSaving(true);
+    try {
+      await UitestApi.caseUpdate(row.id, {
+        name: current.name.trim(),
+        baseUrl: current.baseUrl.trim(),
+        description: current.description,
+        tagsJson: JSON.stringify(tagsToArray(current.tags)),
+        credentialId: current.credentialId,
+        ...(JSON.stringify(current.steps) !== JSON.stringify(saved.steps)
+          ? { stepsJson: serializeSteps(current.steps) }
+          : {}),
+        ...(configJson !== undefined ? { configJson } : {}),
+        expectedUpdatedAt: lockBaseRef.current,
+      });
+      draftState.clearPersisted();
+      draftState.cancelEdit();
+      await applyMetaEdit(current, row);
+      // 详情键在 ["uitest","cases"] 前缀之下（B3-5）：invalidateAfterCaseWrite 的
+      // 前缀失效一并盖到它，不再单独失效详情键——两次失效同一拍各触发一次重取
+      // （第二次 cancelRefetch 掉第一次），caseGet 会多打一次
+      await invalidateAfterCaseWrite(queryClient);
+      toast.success(t("uitest:detail.saved"));
+    } catch (e) {
+      if (e instanceof CaseStaleConflictError) {
+        // 冲突没有写入：只拉新行（重试即用新 updatedAt），列表 / 版本不用刷
+        toast.error(t("uitest:detail.staleConflict"));
+        await queryClient.invalidateQueries({
+          queryKey: caseDetailKey(row.id),
+        });
+      } else {
+        toast.error(t("uitest:list.actionFailed", { message: mapIpcError(e) }));
+      }
+    } finally {
+      setSaving(false);
+    }
+  }
+
   // 标题行拿到的动作：删除成功后离开详情页去用例页（requestDelete 回 true = 已删）
   const headerActions: CaseActions = {
     ...actions,
@@ -445,7 +769,10 @@ function CasePage({
   };
 
   const counts: TabCounts = {
-    steps: countSteps(row.stepsJson),
+    steps:
+      editing && draft !== null
+        ? draft.steps.length
+        : countSteps(row.stepsJson),
     runs: runs.data?.total ?? null,
     config: null,
     versions: versions.data?.length ?? null,
@@ -457,7 +784,7 @@ function CasePage({
         row={row}
         running={running}
         flaky={flaky}
-        editing={false}
+        editing={editing}
         canEdit={canEdit}
         harFiles={harFiles}
         starting={starting}
@@ -465,27 +792,51 @@ function CasePage({
         onRun={() => void run()}
         onReplayHar={(name) => void run(name)}
         onRecord={notWired}
-        onEdit={notWired}
+        onEdit={() => enterEdit()}
         onDuplicate={() => setDuplicateOpen(true)}
         actions={headerActions}
       />
+      {persisted && !editing && (
+        <DraftBanner
+          onRestore={() => enterEdit({ restore: true })}
+          onDiscard={draftState.clearPersisted}
+        />
+      )}
       <TabBar
         tab={query.tab}
         counts={counts}
         onSelect={(tab) => writeQuery({ tab })}
       />
       <div className="shrink-0 border-b border-border/50 px-3 py-2">
-        <InfoBar
-          row={row}
-          folderName={folderName}
-          credentialName={credentialName}
-          source={source}
-          canEdit={canEdit}
-          onEdit={notWired}
-        />
+        {editing && draft !== null ? (
+          // 编辑态：信息条换成信息表单（DR43；值是草稿的子集，改动直接回草稿）
+          <InfoForm
+            value={draft}
+            folders={folders.data ?? []}
+            credentials={credentials.data ?? []}
+            onChange={draftState.update}
+          />
+        ) : (
+          <InfoBar
+            row={row}
+            folderName={folderName}
+            credentialName={credentialName}
+            source={source}
+            canEdit={canEdit}
+            onEdit={() => enterEdit()}
+          />
+        )}
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-3 p-3">
-        {query.tab === "steps" && <StepsTab row={row} />}
+        {query.tab === "steps" && (
+          <StepsTab
+            row={row}
+            editing={editing}
+            draft={draft}
+            updateDraft={draftState.update}
+            recorder={editorRecorder}
+          />
+        )}
         {query.tab === "runs" && (
           <RunsTab
             query={runs}
@@ -495,17 +846,27 @@ function CasePage({
             onOpenRun={openRun}
           />
         )}
-        {query.tab === "config" && (
-          <ConfigTab
-            value={config}
-            readOnly
-            onChange={notWired}
-            harFiles={harFiles}
-            // 「回放并运行」查看态随标题行「运行 ▾」：两种行都给（DR46 回放是运行，
-            // 团队只读行照常——评审修复轮 1 M1）；13-B 的编辑态不传
-            onReplayHar={(name) => void run(name)}
-          />
-        )}
+        {query.tab === "config" &&
+          (editing && draft !== null ? (
+            // 编辑态：配置可改、是草稿的一部分（B3-12）；「回放并运行」不出（B3-8）
+            <ConfigTab
+              value={draft.config}
+              readOnly={false}
+              onChange={(config) => draftState.update({ config })}
+              issues={configIssues}
+              harFiles={harFiles}
+            />
+          ) : (
+            <ConfigTab
+              value={saved.config}
+              readOnly
+              onChange={notWired}
+              harFiles={harFiles}
+              // 「回放并运行」查看态随标题行「运行 ▾」：两种行都给（DR46 回放是运行，
+              // 团队只读行照常——评审修复轮 1 M1）
+              onReplayHar={(name) => void run(name)}
+            />
+          ))}
         {query.tab === "versions" && (
           <VersionsTab
             caseId={row.id}
@@ -520,6 +881,38 @@ function CasePage({
           />
         )}
       </div>
+      {editing && (
+        // 编辑态底部固定「取消」「保存」（DR43）；保存期间「保存」禁用并转圈
+        <div
+          data-testid="case-edit-footer"
+          className="flex shrink-0 justify-end gap-2 border-t border-border/50 px-3 py-2"
+        >
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className={`h-7 ${HOVER_CLASS}`}
+            onClick={handleCancelEdit}
+          >
+            {t("common:cancel")}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            className="h-7"
+            disabled={saving}
+            onClick={() => void handleSaveEdit()}
+          >
+            {saving && (
+              <Loader2
+                className="h-3.5 w-3.5 animate-spin"
+                aria-hidden="true"
+              />
+            )}
+            {t("uitest:detail.save")}
+          </Button>
+        </div>
+      )}
       {actions.confirmDialog}
       {/* 登录态用例发布携带对话框：团队只读行没有发布入口，对话框也不挂 */}
       {published ? null : (

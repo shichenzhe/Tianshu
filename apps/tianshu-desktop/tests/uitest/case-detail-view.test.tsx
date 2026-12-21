@@ -17,13 +17,19 @@
  *   B3-24）/ 就绪；步骤解析不了不出清单与编辑入口，但回滚的口子留着。
  * - 入口口径（评审修复轮 1）：配置页「回放并运行」查看态随标题行（团队只读行照常，
  *   M1）；回滚不绑在可编辑上（M7）。
- * 编辑态、录制接线、离开守卫、草稿提示与 ?edit=1 是 13-B 的（用例从 git 历史取回
- * 重写）。旧用例按迁移表迁入：A1–A8、B7、B8、C8、C16–C18、D1、D2、X1–X3。
- * 路由壳：createMemoryRouter + RouterProvider（data router，13-B 的 useBlocker 要求；
- * 本文件只用到 navigate / 真实历史栈）；api mock：UitestApi + CaseStaleConflictError 同
- * mock 命名空间单实例（版本历史的 instanceof 判别成立）；发布 / 同步的目标连接
- * useTeamConnId 打桩为「没有可用连接」；ipc 事件桩照 live-frame.test（window.ipcRenderer
- * on/off 数组注册表）；Radix 交互桩用 case-table-test-utils；真实 i18n（zh-CN）。
+ * 编辑态、录制接线、离开守卫、草稿提示与 ?edit=1（DR 批3 Task 13-B；规格 DR5、DR43、
+ * DR45、DR80；裁定 B3-6 至 B3-8、B3-12、B3-17、B3-21、B3-22）：旧用例从 git 历史取回、
+ * 按迁移表重写（B1–B6、B9–B11、C1–C7、C9–C15、D3、D4、E1–E33、F1–F3、G1–G3）加
+ * 新用例 N6–N12。入口：查看态的「录制」「编辑」在标题行（case-record / case-edit）、
+ * 「编辑信息」在信息条（info-edit）；编辑态的「录制 / 停止录制」「添加断言」「选取
+ * 元素」在编辑器里（steps-editor 这个 testid 不变），底部是「取消」「保存」；信息表单
+ * 的可见标签就是「用例名称」「目录」「优先级」「入口地址」「描述」「标签（逗号分隔）」
+ * 「登录态凭据」（B3-17，没有 sr-only 前缀）。
+ * 路由壳：createMemoryRouter + RouterProvider（data router，useBlocker 要求；导航
+ * 经真实历史栈）；api mock：UitestApi + CaseStaleConflictError 同 mock 命名空间单实例
+ * （instanceof 判别成立）；发布 / 同步的目标连接 useTeamConnId 打桩为「没有可用连接」；
+ * ipc 事件桩照 live-frame.test（window.ipcRenderer on/off 数组注册表）；Radix 交互桩用
+ * case-table-test-utils；真实 i18n（zh-CN）。
  */
 import {
   act,
@@ -53,12 +59,14 @@ import {
   vi,
 } from "vitest";
 import "../../src-react/i18n";
+import { serializeSteps, type UitestStep } from "@tianshu/core/uitest/schema";
 import type {
   UitestCaseRow,
   UitestCaseRunStats,
   UitestCaseVersionDetail,
   UitestCaseVersionRow,
   UitestCaseVersionSource,
+  UitestCredentialRow,
   UitestHarFile,
   UitestRunDetail,
   UitestRunListPage,
@@ -70,12 +78,14 @@ import { parseStepsError } from "../../src-react/domains/ai/uitest/lib/display";
 import { SPEC_HEADER_NOTE } from "../../src-react/domains/ai/uitest/lib/spec-export";
 import {
   deferred,
+  folder,
   installRadixStubs,
   removeRadixStubs,
+  selectOption,
 } from "./case-table-test-utils";
 
 vi.mock("../../src-react/domains/ai/uitest/api/uitest.api", () => {
-  // 版本历史的冲突判别类：mock 命名空间单实例——视图与本测试导入同源
+  // 保存与版本历史的冲突判别类：mock 命名空间单实例——视图与本测试导入同源
   class CaseStaleConflictError extends Error {}
   return {
     CaseStaleConflictError,
@@ -97,6 +107,13 @@ vi.mock("../../src-react/domains/ai/uitest/api/uitest.api", () => {
       casePublishToTeam: vi.fn(),
       caseSyncFromTeam: vi.fn(),
       caseDuplicate: vi.fn(),
+      // 13-B：录制 / 拾取四个 IPC 与目录 / 优先级两个专用通道
+      recordStart: vi.fn(),
+      recordStop: vi.fn(),
+      pickStart: vi.fn(),
+      pickCancel: vi.fn(),
+      caseSetFolder: vi.fn(),
+      caseSetPriority: vi.fn(),
     },
   };
 });
@@ -106,7 +123,10 @@ vi.mock("../../src-react/domains/ai/uitest/hooks/use-team-conn-id", () => ({
   useTeamConnId: () => null,
 }));
 
-import { UitestApi } from "../../src-react/domains/ai/uitest/api/uitest.api";
+import {
+  UitestApi,
+  CaseStaleConflictError,
+} from "../../src-react/domains/ai/uitest/api/uitest.api";
 import CaseDetailView from "../../src-react/domains/ai/uitest/views/CaseDetailView";
 
 // localStorage stub（use-case-draft.test 同款）：本仓 vitest jsdom 环境下裸
@@ -200,6 +220,51 @@ const THREE_STEPS_JSON = JSON.stringify([
   { kind: "act", action: "click", locators: [{ by: "css", selector: "#go" }] },
   { kind: "goto", url: "/home" },
 ]);
+
+/** 带排版原文的 stepsJson（CreateCaseDialog 原样透传形状）——与 serializeSteps
+ *  compact 文本不等但结构等，终审 #2「误清基线」钉 */
+const PRETTY_STEPS_JSON = JSON.stringify(
+  [{ kind: "goto", url: "/login" }],
+  null,
+  2,
+);
+
+/** 凭据下拉两行（信息表单的凭据下拉数据源；13-A 起凭据列表恒取，缺省空） */
+const CREDENTIALS: UitestCredentialRow[] = [
+  {
+    id: 9,
+    name: "生产账号",
+    kind: "storageState",
+    encrypted: true,
+    byteSize: 512,
+    updatedAt: ISO,
+    lastUsedAt: null,
+    refCount: 0,
+  },
+  {
+    id: 11,
+    name: "测试账号",
+    kind: "storageState",
+    encrypted: true,
+    byteSize: 256,
+    updatedAt: ISO,
+    lastUsedAt: null,
+    refCount: 1,
+  },
+];
+
+/** 批 3 之前落的草稿（盘上原文只有前六个字段）——草稿恢复各用例的夹具；
+ *  六个字段与 caseRow() 的缺省行一致（恢复后不误报脏），name 由调用方给 */
+function oldFormatDraft(name = "草稿名"): string {
+  return JSON.stringify({
+    name,
+    baseUrl: "https://a.test",
+    description: "",
+    tags: "",
+    credentialId: null,
+    steps: [{ kind: "goto", url: "/login" }],
+  });
+}
 
 /** 运行记录的一行（runListAll 替身） */
 function listRunRow(id: number, caseId = 12): UitestRunListRow {
@@ -429,9 +494,40 @@ beforeEach(() => {
   vi.mocked(UitestApi.exportSpec)
     .mockReset()
     .mockResolvedValue("D:/out/x.spec.ts");
+  // 录制 / 拾取四个 IPC；两个专用通道缺省成功（改一行）
+  vi.mocked(UitestApi.recordStart).mockReset();
+  // recordStop / pickCancel 返回 Promise（stopOwnedRecording / cancelPick 链
+  // .catch——裸 undefined 会同步抛中断点击处理）
+  vi.mocked(UitestApi.recordStop).mockReset().mockResolvedValue(undefined);
+  vi.mocked(UitestApi.pickStart).mockReset();
+  vi.mocked(UitestApi.pickCancel).mockReset().mockResolvedValue(undefined);
+  vi.mocked(UitestApi.caseSetFolder)
+    .mockReset()
+    .mockResolvedValue({ updated: 1, skipped: 0 });
+  vi.mocked(UitestApi.caseSetPriority)
+    .mockReset()
+    .mockResolvedValue({ updated: 1, skipped: 0 });
 });
 
 afterEach(cleanup);
+
+/** 进编辑态（标题行「编辑」）；rowOverride 先于渲染重设 caseGet 行（相对地址 /
+ *  凭据 / 步骤等场景）。录制接线与 drag 目标定位链、表单模式保存三组共用 */
+async function enterEditView(rowOverride?: Partial<UitestCaseRow>) {
+  if (rowOverride !== undefined) {
+    vi.mocked(UitestApi.caseGet)
+      .mockReset()
+      .mockResolvedValue(caseRow(rowOverride));
+  }
+  renderCaseView();
+  await screen.findByText("登录冒烟");
+  fireEvent.click(screen.getByTestId("case-edit"));
+  await screen.findByTestId("steps-editor");
+}
+
+/** 编辑态底部操作条的两个按钮 */
+const saveButton = (): HTMLButtonElement =>
+  screen.getByRole("button", { name: "保存" }) as HTMLButtonElement;
 
 /** 跟随新运行（DR 批2 Task 9，规格 DR23；裁定 R-25；终审修复 B2-I1）：视图层订阅
  *  uitest:runStarted——payload.caseId 匹配当前用例时失效本用例的运行记录键前缀；只有
@@ -605,9 +701,9 @@ describe("CaseDetailView 跟随新运行与运行入口（DR23 / DR46，R-25）"
     expect(listeners.get("uitest:runFinished")).toBeUndefined();
     unmount();
     expect((listeners.get("uitest:runStarted") ?? []).length).toBe(0);
-    // 查看态只有 runStarted 一个订阅（录制的三个订阅随编辑态在 Task 13-B 接回，
-    // 届时是 4 个 off）
-    expect(offSpies).toHaveLength(1);
+    // 四订阅各一个 off（runStarted + 录制三事件订阅 recordStep / recordStatus /
+    // pickResult——useCaseRecorder 在页面里恒挂，非编辑态也订阅），且全部已调用
+    expect(offSpies).toHaveLength(4);
     for (const spy of offSpies) {
       expect(spy).toHaveBeenCalled();
     }
@@ -1206,6 +1302,46 @@ describe("CaseDetailView 解析不了的步骤转只读（PA 批 4b 终审修复
     expect(note).toContain("步骤无法解析：");
     expect(screen.getByTestId("steps-raw").textContent).toBe("");
   });
+
+  it("带 ?edit=1 进入：入口条件与「编辑」「编辑信息」同一道，同样不开编辑面（参数照清）", async () => {
+    vi.mocked(UitestApi.caseGet).mockResolvedValue(
+      caseRow({ stepsJson: WARP_STEPS_JSON }),
+    );
+    const { router } = renderCaseView("/module/ai/uitest/case/12?edit=1");
+    await screen.findByText("登录冒烟");
+    expect(screen.queryByLabelText("用例名称")).toBeNull();
+    expect(screen.queryByTestId("steps-editor")).toBeNull();
+    expect(screen.getByTestId("steps-error")).toBeTruthy();
+    await waitFor(() => expect(router.state.location.search).toBe(""));
+  });
+
+  it("编辑器自身的保存入口：编辑面挂载后点保存 → 直接拒绝（toast 带原因），caseUpdate 没被调", async () => {
+    // 两个编辑入口都已收走，还能让编辑面挂载的是恢复残留草稿——保存闸
+    // 不看草稿从哪来，只看草稿基准（当前用例的 stepsJson）解析不了
+    localStorage.setItem("uitest-case-draft-12", oldFormatDraft());
+    vi.mocked(UitestApi.caseGet).mockResolvedValue(
+      caseRow({ stepsJson: WARP_STEPS_JSON }),
+    );
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByRole("button", { name: "恢复草稿" }));
+    await screen.findByTestId("steps-editor");
+    fireEvent.click(saveButton());
+    await waitFor(() =>
+      expect(
+        toast
+          .getToasts()
+          .some(
+            (t) =>
+              (t as ToastT).title ===
+              `步骤校验失败：${parseStepsError(WARP_STEPS_JSON)}——已转为只读`,
+          ),
+      ).toBe(true),
+    );
+    expect(UitestApi.caseUpdate).not.toHaveBeenCalled();
+    // 编辑态保持（拦截不退出）
+    expect(screen.getByTestId("steps-editor")).toBeTruthy();
+  });
 });
 
 /** 评审修复轮 1 的两条裁定（控制器定）：配置标签页的「回放并运行」查看态随标题行
@@ -1266,5 +1402,848 @@ describe("CaseDetailView 配置页与版本历史的入口口径（评审修复�
     // 只是还没取到
     await screen.findByTestId("versions-this-heading");
     expect(screen.queryByTestId("versions-rollback")).toBeNull();
+  });
+});
+
+/** 编辑态（DR 批3 Task 13-B；规格 DR43、DR45；裁定 B3-6、B3-7、B3-8、B3-12）：顶部是
+ *  信息表单（名称 / 目录 / 优先级 / 入口地址 / 描述 / 标签 / 登录态凭据），步骤标签页
+ *  是编辑器，底部固定「取消」「保存」。保存是一个动作、至多三次调用：先 caseUpdate
+ *  带乐观锁保存内容，成功后目录与优先级有变化才各调一次专用通道。保存链的闸照旧页：
+ *  草稿基准解析不了 → 完整度闸 → schema 校验 → 配置校验（Task 8 的订正：配置改了才
+ *  校验）→ caseUpdate；冲突 toast 且保持编辑态。乐观锁基准取进入编辑态那一刻的
+ *  updatedAt（B3-7）。旧用例按迁移表迁入：B1–B3、B9–B11。 */
+describe("CaseDetailView 编辑态：信息表单与保存链（DR43 / B3-7 / B3-12）", () => {
+  it("编辑信息：改名称与凭据 → caseUpdate 全量 patch 含 expectedUpdatedAt；保存后退出编辑态", async () => {
+    vi.mocked(UitestApi.credentialList).mockResolvedValue(CREDENTIALS);
+    vi.mocked(UitestApi.caseUpdate).mockResolvedValue(
+      caseRow({ name: "登录冒烟2", credentialId: 9 }),
+    );
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    fireEvent.change(screen.getByLabelText("用例名称"), {
+      target: { value: "登录冒烟2" },
+    });
+    await selectOption(screen.getByLabelText("登录态凭据"), "生产账号");
+    fireEvent.click(saveButton());
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.caseUpdate)).toHaveBeenCalledTimes(1),
+    );
+    // 全量 patch：元数据（baseUrl/description 恒发，终审 #1）+ 凭据 + tagsJson +
+    // 乐观锁 expectedUpdatedAt；steps 未动 → stepsJson 键不发（终审 #2：repo 文本
+    // 不等判清基线，深等不触发）
+    expect(vi.mocked(UitestApi.caseUpdate)).toHaveBeenCalledWith(
+      12,
+      expect.objectContaining({
+        name: "登录冒烟2",
+        credentialId: 9,
+        tagsJson: "[]",
+        expectedUpdatedAt: ISO,
+      }),
+    );
+    expect(
+      "stepsJson" in vi.mocked(UitestApi.caseUpdate).mock.calls[0][1],
+    ).toBe(false);
+    // 保存成功退出编辑态（表单消失）+ toast「已保存」+ 草稿残留已清
+    await waitFor(() => expect(screen.queryByLabelText("用例名称")).toBeNull());
+    expect(hasToast("已保存")).toBe(true);
+    expect(localStorage.getItem("uitest-case-draft-12")).toBeNull();
+  });
+
+  it("保存前置完整度闸：含不完整步 → toast 拦截且不调 caseUpdate", async () => {
+    // goto url 空：schema 合法（z.string()）但 stepIncompleteReason 判不完整
+    vi.mocked(UitestApi.caseGet).mockResolvedValue(
+      caseRow({ stepsJson: '[{"kind":"goto","url":""}]' }),
+    );
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(hasToast("不完整")).toBe(true));
+    expect(vi.mocked(UitestApi.caseUpdate)).not.toHaveBeenCalled();
+    // 编辑态保持（拦截不退出）
+    expect(screen.getByLabelText("用例名称")).toBeTruthy();
+  });
+
+  it("保存冲突（CaseStaleConflictError）→ toast staleConflict 且保持编辑态（不 cancelEdit）", async () => {
+    vi.mocked(UitestApi.caseUpdate).mockRejectedValue(
+      new CaseStaleConflictError("已被更新"),
+    );
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    fireEvent.change(screen.getByLabelText("用例名称"), {
+      target: { value: "改名" },
+    });
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(hasToast("已被其他窗口")).toBe(true));
+    // 编辑态保持：表单仍在且保留用户输入（由用户决定去留）
+    expect((screen.getByLabelText("用例名称") as HTMLInputElement).value).toBe(
+      "改名",
+    );
+    // 冲突后失效详情键拉新行（初始 1 次 + 冲突失效 1 次）
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.caseGet)).toHaveBeenCalledTimes(2),
+    );
+  });
+
+  /** 终审 #1：baseUrl/description 条件展开 =「不传键不更新」≠「清空」——清空字段
+   *  保存须落空串（IPC caseUpdate 收 string，DB 列空串可存） */
+  it('编辑清空 baseUrl/描述 → 保存 → caseUpdate 收 baseUrl:""/description:""（键存在空串）', async () => {
+    vi.mocked(UitestApi.caseGet).mockResolvedValue(
+      caseRow({ description: "旧描述", baseUrl: "https://a.test" }),
+    );
+    vi.mocked(UitestApi.caseUpdate).mockResolvedValue(
+      caseRow({ baseUrl: "", description: "" }),
+    );
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    fireEvent.change(screen.getByLabelText("入口地址"), {
+      target: { value: "" },
+    });
+    fireEvent.change(screen.getByLabelText("描述"), {
+      target: { value: "" },
+    });
+    fireEvent.click(saveButton());
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.caseUpdate)).toHaveBeenCalledTimes(1),
+    );
+    // 键存在且为空串（undefined = 条件展开漏发；恒发才可清空）
+    const patch = vi.mocked(UitestApi.caseUpdate).mock.calls[0][1];
+    expect(patch.baseUrl).toBe("");
+    expect(patch.description).toBe("");
+    expect("baseUrl" in patch).toBe(true);
+    expect("description" in patch).toBe(true);
+    // 保存成功退出编辑态
+    await waitFor(() => expect(screen.queryByLabelText("用例名称")).toBeNull());
+  });
+
+  /** 终审 #2：恒发 compact serializeSteps 与库内带排版原文文本不等 → repo 误清
+   *  视觉基线；仅 steps 深不等才发 stepsJson 键。配置没动同样不发（B3-12：否则没配
+   *  过配置的用例每次保存都多出一版） */
+  it("仅改 name（steps 结构不动，库内带排版原文）→ patch 不含 stepsJson 键（防误清基线），也不含 configJson", async () => {
+    vi.mocked(UitestApi.caseGet).mockResolvedValue(
+      caseRow({ stepsJson: PRETTY_STEPS_JSON }),
+    );
+    vi.mocked(UitestApi.caseUpdate).mockResolvedValue(
+      caseRow({ name: "改名" }),
+    );
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    fireEvent.change(screen.getByLabelText("用例名称"), {
+      target: { value: "改名" },
+    });
+    fireEvent.click(saveButton());
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.caseUpdate)).toHaveBeenCalledTimes(1),
+    );
+    const patch = vi.mocked(UitestApi.caseUpdate).mock.calls[0][1];
+    // 库内 stepsJson 为带排版原文（compact 序列化文本不等）但结构未动 → 键不发
+    expect("stepsJson" in patch).toBe(false);
+    expect("configJson" in patch).toBe(false);
+  });
+
+  /** 终审 #2 正向面：steps 深变（删步）→ stepsJson 键仍发（清基线语义保持） */
+  it("steps 深变（删步）→ patch 含 stepsJson 键（结构变则清基线仍生效）", async () => {
+    vi.mocked(UitestApi.caseGet).mockResolvedValue(
+      caseRow({ stepsJson: PRETTY_STEPS_JSON }),
+    );
+    vi.mocked(UitestApi.caseUpdate).mockResolvedValue(caseRow());
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByTestId("case-edit"));
+    await screen.findByTestId("steps-editor");
+    fireEvent.click(screen.getAllByRole("button", { name: "删除此步" })[0]);
+    fireEvent.click(saveButton());
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.caseUpdate)).toHaveBeenCalledTimes(1),
+    );
+    expect(vi.mocked(UitestApi.caseUpdate)).toHaveBeenCalledWith(
+      12,
+      expect.objectContaining({ stepsJson: "[]" }),
+    );
+  });
+
+  it("编辑态的入口（B3-8）：标题行没有运行 / 录制 / 编辑 / ⋯；底部有取消 / 保存；版本历史没有回滚；HAR 组没有「回放并运行」", async () => {
+    vi.mocked(UitestApi.caseGet).mockResolvedValue(
+      caseRow({ version: 2, configJson: '{"harReplay":true}' }),
+    );
+    vi.mocked(UitestApi.caseVersions).mockResolvedValue([
+      versionRow(2),
+      versionRow(1),
+    ]);
+    vi.mocked(UitestApi.caseVersionGet).mockImplementation(
+      async (_caseId, version) => versionDetail(version),
+    );
+    vi.mocked(UitestApi.harList).mockResolvedValue(HAR_FILES);
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByTestId("case-edit"));
+    await screen.findByTestId("steps-editor");
+    // 标题行：返回还在，操作区整个不出（编辑态没有运行入口）
+    const header = screen.getByTestId("case-header");
+    expect(within(header).getByRole("button", { name: "返回" })).toBeTruthy();
+    expect(within(header).queryByTestId("case-actions")).toBeNull();
+    expect(within(header).queryByTestId("case-run-menu")).toBeNull();
+    expect(within(header).queryByTestId("case-record")).toBeNull();
+    expect(within(header).queryByTestId("case-edit")).toBeNull();
+    expect(within(header).queryByTestId("case-menu")).toBeNull();
+    // 底部固定「取消」「保存」；四个标签页照常
+    expect(screen.getByRole("button", { name: "取消" })).toBeTruthy();
+    expect(saveButton()).toBeTruthy();
+    for (const key of ["steps", "runs", "config", "versions"]) {
+      expect(screen.getByTestId(`case-tab-${key}`)).toBeTruthy();
+    }
+    // 版本历史只读：选中一个旧版也不出「回滚到这一版」
+    fireEvent.click(screen.getByTestId("case-tab-versions"));
+    fireEvent.click(await screen.findByTestId("version-row-1"));
+    await screen.findByTestId("versions-this-heading");
+    expect(screen.queryByTestId("versions-rollback")).toBeNull();
+    // 配置标签页：HAR 文件照列，但没有「回放并运行」
+    fireEvent.click(screen.getByTestId("case-tab-config"));
+    expect(await screen.findAllByTestId("config-har-file")).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: "回放并运行" })).toBeNull();
+  });
+
+  it("编辑期间行被改写（Review Focus 3，B3-7）：保存发的是进入编辑态那一刻的基准（旧 updatedAt）、主进程回冲突 → toast 冲突、仍在编辑态", async () => {
+    const LATER = "2026-11-27T00:00:00.000Z";
+    vi.mocked(UitestApi.caseUpdate).mockRejectedValue(
+      new CaseStaleConflictError("已被更新"),
+    );
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByTestId("case-edit"));
+    await screen.findByTestId("steps-editor");
+    // AI 存过一次：详情键重取后行值换成新的 updatedAt（基准仍是进入那一刻的）
+    vi.mocked(UitestApi.caseGet).mockResolvedValue(
+      caseRow({ updatedAt: LATER }),
+    );
+    await act(async () => {
+      await queryClient.invalidateQueries({
+        queryKey: ["uitest", "cases", "detail", 12],
+      });
+    });
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.caseGet)).toHaveBeenCalledTimes(2),
+    );
+    fireEvent.change(screen.getByLabelText("用例名称"), {
+      target: { value: "改名" },
+    });
+    fireEvent.click(saveButton());
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.caseUpdate)).toHaveBeenCalledTimes(1),
+    );
+    // 发的是旧基准——不拿保存那一拍的行值（否则旧草稿静默覆盖 AI 那次修改）
+    expect(vi.mocked(UitestApi.caseUpdate)).toHaveBeenCalledWith(
+      12,
+      expect.objectContaining({ expectedUpdatedAt: ISO }),
+    );
+    await waitFor(() => expect(hasToast("已被其他窗口")).toBe(true));
+    expect(screen.getByLabelText("用例名称")).toBeTruthy();
+    expect((screen.getByLabelText("用例名称") as HTMLInputElement).value).toBe(
+      "改名",
+    );
+  });
+
+  it("保存时的 configJson（B3-12）：没动配置 → patch 不含；把重试改成 1 → '{\"retryCount\":1}'；库里有、清回 0 → null", async () => {
+    vi.mocked(UitestApi.caseUpdate).mockResolvedValue(caseRow());
+    // 没动配置：patch 不含 configJson
+    const untouched = renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByTestId("case-edit"));
+    await screen.findByTestId("steps-editor");
+    fireEvent.change(screen.getByLabelText("用例名称"), {
+      target: { value: "改名" },
+    });
+    fireEvent.click(saveButton());
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.caseUpdate)).toHaveBeenCalledTimes(1),
+    );
+    expect(
+      "configJson" in vi.mocked(UitestApi.caseUpdate).mock.calls[0][1],
+    ).toBe(false);
+    untouched.unmount();
+
+    // 把重试改成 1：配置随那一次保存一起写入
+    renderCaseView("/module/ai/uitest/case/12?tab=config");
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByTestId("case-edit"));
+    await selectOption(screen.getByLabelText("失败重试次数"), "1 次");
+    fireEvent.click(saveButton());
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.caseUpdate)).toHaveBeenCalledTimes(2),
+    );
+    const changed = vi.mocked(UitestApi.caseUpdate).mock.calls[1][1];
+    expect(changed.configJson).toBe('{"retryCount":1}');
+    await waitFor(() => expect(screen.queryByLabelText("用例名称")).toBeNull());
+    cleanup();
+
+    // 库里 {"retryCount":1}、清回 0：发 null（清掉配置——不是不发）
+    vi.mocked(UitestApi.caseGet).mockResolvedValue(
+      caseRow({ configJson: '{"retryCount":1}' }),
+    );
+    renderCaseView("/module/ai/uitest/case/12?tab=config");
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByTestId("case-edit"));
+    await selectOption(screen.getByLabelText("失败重试次数"), "不重试");
+    fireEvent.click(saveButton());
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.caseUpdate)).toHaveBeenCalledTimes(3),
+    );
+    const cleared = vi.mocked(UitestApi.caseUpdate).mock.calls[2][1];
+    expect("configJson" in cleared).toBe(true);
+    expect(cleared.configJson).toBeNull();
+  });
+
+  it("配置不合法的保存（B3-12）：两个同名变量 → 保存被拦、自动切到配置标签页、toast 指名原因、出错的行标红", async () => {
+    vi.mocked(UitestApi.caseUpdate).mockResolvedValue(caseRow());
+    const { router } = renderCaseView("/module/ai/uitest/case/12?tab=config");
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByTestId("case-edit"));
+    // 两个同名变量（各有值——空值的行报的是 varValueRequired，不是重名）
+    fireEvent.click(screen.getByRole("button", { name: "添加变量" }));
+    fireEvent.click(screen.getByRole("button", { name: "添加变量" }));
+    const names = screen.getAllByLabelText("名称") as HTMLInputElement[];
+    const values = screen.getAllByLabelText("值") as HTMLInputElement[];
+    fireEvent.change(names[0], { target: { value: "a" } });
+    fireEvent.change(names[1], { target: { value: "a" } });
+    fireEvent.change(values[0], { target: { value: "x" } });
+    fireEvent.change(values[1], { target: { value: "y" } });
+    // 回到步骤标签页再保存：被拦后自动切到配置标签页
+    fireEvent.click(screen.getByTestId("case-tab-steps"));
+    await screen.findByTestId("steps-editor");
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(hasToast("名称与另一个变量重复")).toBe(true));
+    expect(vi.mocked(UitestApi.caseUpdate)).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("case-tab-config").getAttribute("aria-selected"),
+      ).toBe("true"),
+    );
+    await waitFor(() =>
+      expect(router.state.location.search).toBe("?tab=config"),
+    );
+    // 出问题的那一行标红（ConfigTab 的 issues）
+    const flagged = screen.getAllByLabelText("名称") as HTMLInputElement[];
+    expect(flagged[0].getAttribute("aria-invalid")).toBeNull();
+    expect(flagged[1].getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByTestId("config-var-issue").textContent).toContain(
+      "名称与另一个变量重复",
+    );
+    // 仍在编辑态
+    expect(saveButton()).toBeTruthy();
+  });
+
+  it('配置解析不了（Review Focus 2）：configJson: "{oops" → 配置标签页出说明；编辑态只改名称保存 → patch 不含 configJson', async () => {
+    vi.mocked(UitestApi.caseGet).mockResolvedValue(
+      caseRow({ configJson: "{oops" }),
+    );
+    vi.mocked(UitestApi.caseUpdate).mockResolvedValue(caseRow());
+    renderCaseView("/module/ai/uitest/case/12?tab=config");
+    await screen.findByText("登录冒烟");
+    // 查看态：说明带原因 + 原文，没有「粘贴 JSON 导入」
+    const message = screen.getByTestId("config-broken-message");
+    expect(message.textContent).toContain("配置无法解析");
+    expect(screen.getByTestId("config-broken-raw").textContent).toBe("{oops");
+    expect(screen.queryByTestId("config-import-json")).toBeNull();
+    // 编辑态：说明照出，多出「粘贴 JSON 导入」整体替换的出口
+    fireEvent.click(screen.getByTestId("case-edit"));
+    expect(screen.getByTestId("config-broken-message")).toBeTruthy();
+    expect(screen.getByTestId("config-import-json")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("用例名称"), {
+      target: { value: "改名" },
+    });
+    fireEvent.click(saveButton());
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.caseUpdate)).toHaveBeenCalledTimes(1),
+    );
+    // 坏草稿只可能来自库内值：configJsonToWire 回 undefined，保存不发它
+    expect(
+      "configJson" in vi.mocked(UitestApi.caseUpdate).mock.calls[0][1],
+    ).toBe(false);
+    await waitFor(() => expect(screen.queryByLabelText("用例名称")).toBeNull());
+  });
+
+  it("防重复发起（13-A 复审）：配置页「回放并运行」在 runCase 挂起期间连点 → runCase 恰一次；落定后再点才发第二次", async () => {
+    vi.mocked(UitestApi.caseGet).mockResolvedValue(
+      caseRow({ configJson: '{"harReplay":true}' }),
+    );
+    vi.mocked(UitestApi.harList).mockResolvedValue(HAR_FILES);
+    const pending = deferred<UitestRunSummary>();
+    vi.mocked(UitestApi.runCase)
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValue(RUN_DONE);
+    renderCaseView("/module/ai/uitest/case/12?tab=config");
+    await screen.findByText("登录冒烟");
+    const rows = await screen.findAllByTestId("config-har-file");
+    const button = within(rows[0] as HTMLElement).getByRole("button", {
+      name: "回放并运行",
+    });
+    // 同一拍连点两次（配置页的按钮不禁用——标题行「运行 ▾」是 disabled 的）
+    act(() => {
+      fireEvent.click(button);
+      fireEvent.click(button);
+    });
+    expect(vi.mocked(UitestApi.runCase)).toHaveBeenCalledTimes(1);
+    // 在途期间再点：仍是一次
+    fireEvent.click(button);
+    expect(vi.mocked(UitestApi.runCase)).toHaveBeenCalledTimes(1);
+    await waitFor(() =>
+      expect(screen.getByTestId("case-run-menu").hasAttribute("disabled")).toBe(
+        true,
+      ),
+    );
+    await act(async () => {
+      pending.resolve(RUN_DONE);
+      await pending.promise;
+    });
+    // 落定后守卫解除：再点发第二次
+    await waitFor(() =>
+      expect(screen.getByTestId("case-run-menu").hasAttribute("disabled")).toBe(
+        false,
+      ),
+    );
+    fireEvent.click(button);
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.runCase)).toHaveBeenCalledTimes(2),
+    );
+  });
+});
+
+/** 目录与优先级（DR 批1 Task 15，DR58 本地字段；DR 批3 B3-6 起进草稿——离开守卫盖
+ *  得到，保存时与用例行当前值不同才各调一次专用通道，不带 expectedUpdatedAt）；
+ *  ?edit=1（DR5 / B3-22：新建用例后的落点——加载完直接进编辑态，随后只删 edit 一个
+ *  参数）；草稿恢复提示条与 ?step=N 选中步。旧用例按迁移表迁入：B4、C1–C3、C6、
+ *  C7、C9–C15。 */
+describe("CaseDetailView 编辑态：目录、优先级、?edit=1 与草稿（DR43 / DR5 / B3-22）", () => {
+  /** 目录下拉的数据源：一个「登录」目录 */
+  const loginFolder = () =>
+    vi.mocked(UitestApi.folderList).mockResolvedValue([folder(1, 0, "登录")]);
+
+  it("编辑信息里改目录和优先级 → 保存成功后各调一次专用通道（不带 expectedUpdatedAt；调用次序在 caseUpdate 之后）", async () => {
+    loginFolder();
+    vi.mocked(UitestApi.caseUpdate).mockResolvedValue(
+      caseRow({ folderId: 1, priority: 1 }),
+    );
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    await selectOption(screen.getByLabelText("目录"), "登录");
+    await selectOption(screen.getByLabelText("优先级"), "P1");
+    fireEvent.click(saveButton());
+    await waitFor(() =>
+      expect(UitestApi.caseSetFolder).toHaveBeenCalledWith({
+        workspaceId: 7,
+        caseIds: [12],
+        folderId: 1,
+      }),
+    );
+    expect(UitestApi.caseSetPriority).toHaveBeenCalledWith({
+      workspaceId: 7,
+      caseIds: [12],
+      priority: 1,
+    });
+    // 专用通道在 caseUpdate 成功之后才调（保存至多三次调用：先内容、后本地字段）
+    const updateAt = vi.mocked(UitestApi.caseUpdate).mock
+      .invocationCallOrder[0];
+    expect(
+      vi.mocked(UitestApi.caseSetFolder).mock.invocationCallOrder[0],
+    ).toBeGreaterThan(updateAt);
+    expect(
+      vi.mocked(UitestApi.caseSetPriority).mock.invocationCallOrder[0],
+    ).toBeGreaterThan(updateAt);
+  });
+
+  it("目录和优先级没改 → 不调专用通道", async () => {
+    vi.mocked(UitestApi.caseGet).mockResolvedValue(
+      caseRow({ folderId: 1, priority: 1 }),
+    );
+    loginFolder();
+    vi.mocked(UitestApi.caseUpdate).mockResolvedValue(
+      caseRow({ name: "改名" }),
+    );
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    // 两个下拉按用例当前的目录与优先级初始化（不是占位，也不是「未分组 / 未设置」）
+    await waitFor(() =>
+      expect(screen.getByLabelText("目录").textContent).toBe("登录"),
+    );
+    expect(screen.getByLabelText("优先级").textContent).toBe("P1");
+    // 只改名称：目录与优先级没动 → 保存不发专用通道
+    fireEvent.change(screen.getByLabelText("用例名称"), {
+      target: { value: "改名" },
+    });
+    fireEvent.click(saveButton());
+    // 等整条保存链走完（caseUpdate → 专用通道的比较 → 退出编辑态）再断言
+    await waitFor(() => expect(screen.queryByLabelText("用例名称")).toBeNull());
+    expect(UitestApi.caseUpdate).toHaveBeenCalledTimes(1);
+    expect(UitestApi.caseSetFolder).not.toHaveBeenCalled();
+    expect(UitestApi.caseSetPriority).not.toHaveBeenCalled();
+  });
+
+  it("选「未分组」/「未设置」后下拉跟着变（不被回落成旧值）；保存时专用通道各收到 null", async () => {
+    vi.mocked(UitestApi.caseGet).mockResolvedValue(
+      caseRow({ folderId: 1, priority: 1 }),
+    );
+    loginFolder();
+    vi.mocked(UitestApi.caseUpdate).mockResolvedValue(caseRow());
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    await waitFor(() =>
+      expect(screen.getByLabelText("目录").textContent).toBe("登录"),
+    );
+    await selectOption(screen.getByLabelText("目录"), "未分组");
+    await selectOption(screen.getByLabelText("优先级"), "未设置");
+    // 所见即所存：触发器显示「未分组」「未设置」，不是用例原来的目录 / P1
+    await waitFor(() =>
+      expect(screen.getByLabelText("目录").textContent).toBe("未分组"),
+    );
+    await waitFor(() =>
+      expect(screen.getByLabelText("优先级").textContent).toBe("未设置"),
+    );
+    fireEvent.click(saveButton());
+    await waitFor(() =>
+      expect(UitestApi.caseSetFolder).toHaveBeenCalledWith({
+        workspaceId: 7,
+        caseIds: [12],
+        folderId: null,
+      }),
+    );
+    expect(UitestApi.caseSetPriority).toHaveBeenCalledWith({
+      workspaceId: 7,
+      caseIds: [12],
+      priority: null,
+    });
+  });
+
+  it("只改优先级 → 只调 caseSetPriority，不调 caseSetFolder", async () => {
+    vi.mocked(UitestApi.caseUpdate).mockResolvedValue(caseRow({ priority: 2 }));
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    await selectOption(screen.getByLabelText("优先级"), "P2");
+    fireEvent.click(saveButton());
+    await waitFor(() =>
+      expect(UitestApi.caseSetPriority).toHaveBeenCalledWith({
+        workspaceId: 7,
+        caseIds: [12],
+        priority: 2,
+      }),
+    );
+    await waitFor(() => expect(screen.queryByLabelText("用例名称")).toBeNull());
+    expect(UitestApi.caseSetFolder).not.toHaveBeenCalled();
+  });
+
+  it("目录改了但专用通道失败：提示原因，不回滚已成功的 caseUpdate，缓存照旧失效", async () => {
+    loginFolder();
+    vi.mocked(UitestApi.caseSetFolder).mockRejectedValue(
+      new Error("目录不存在"),
+    );
+    vi.mocked(UitestApi.caseUpdate).mockResolvedValue(caseRow());
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    await selectOption(screen.getByLabelText("目录"), "登录");
+    fireEvent.click(saveButton());
+    await waitFor(() =>
+      expect(
+        toast.getToasts().some((t) => (t as ToastT).title === "目录不存在"),
+      ).toBe(true),
+    );
+    expect(UitestApi.caseUpdate).toHaveBeenCalledTimes(1);
+    // 详情键照旧失效（初始 1 次 + 失效 1 次）
+    await waitFor(() => expect(UitestApi.caseGet).toHaveBeenCalledTimes(2));
+    // 保存本身成功：照旧退出编辑态
+    await waitFor(() => expect(screen.queryByLabelText("用例名称")).toBeNull());
+  });
+
+  it("带 ?edit=1 进入页面：加载完直接是编辑态", async () => {
+    renderCaseView("/module/ai/uitest/case/12?edit=1");
+    expect(await screen.findByLabelText("用例名称")).toBeTruthy();
+    expect(screen.getByTestId("steps-editor")).toBeTruthy();
+  });
+
+  it("?edit=1 进入后只删 edit 一个参数（replace）：tab 留着；退出编辑态不会再被拉回编辑态", async () => {
+    const { router } = renderCaseView(
+      "/module/ai/uitest/case/12?edit=1&tab=config",
+    );
+    await screen.findByLabelText("用例名称");
+    // 清参是 replace（初始是 POP；push 会留一条带 ?edit=1 的历史）；tab 没被清
+    await waitFor(() =>
+      expect(router.state.location.search).toBe("?tab=config"),
+    );
+    expect(router.state.historyAction).toBe("REPLACE");
+    expect(screen.getByTestId("case-config-tab")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    await waitFor(() => expect(screen.queryByLabelText("用例名称")).toBeNull());
+    // 参数没清的话，draft 归空后 effect 会再进一次编辑态
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.queryByLabelText("用例名称")).toBeNull();
+    expect(screen.getByTestId("case-config-tab")).toBeTruthy();
+  });
+
+  it("已发布行带 ?edit=1 进入：不进编辑态（已发布行没有编辑入口，R69），参数照清", async () => {
+    vi.mocked(UitestApi.caseGet).mockResolvedValue(
+      caseRow({ centralId: "c-1" }),
+    );
+    const { router } = renderCaseView("/module/ai/uitest/case/12?edit=1");
+    await screen.findByText("登录冒烟");
+    await waitFor(() => expect(router.state.location.search).toBe(""));
+    expect(screen.queryByLabelText("用例名称")).toBeNull();
+    expect(screen.queryByTestId("steps-editor")).toBeNull();
+  });
+
+  it("本地有未保存的草稿时带 ?edit=1 进入：不强行进入编辑态，草稿提示条照出，参数照清", async () => {
+    localStorage.setItem("uitest-case-draft-12", oldFormatDraft());
+    const { router } = renderCaseView("/module/ai/uitest/case/12?edit=1");
+    await screen.findByText("登录冒烟");
+    expect(screen.getByText("检测到未保存的草稿")).toBeTruthy();
+    expect(screen.queryByLabelText("用例名称")).toBeNull();
+    await waitFor(() => expect(router.state.location.search).toBe(""));
+    // 丢弃草稿回到非编辑态后，也不会被参数拉进编辑态（参数已清）
+    fireEvent.click(screen.getByRole("button", { name: "丢弃" }));
+    await waitFor(() =>
+      expect(screen.queryByText("检测到未保存的草稿")).toBeNull(),
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.queryByLabelText("用例名称")).toBeNull();
+  });
+
+  it("草稿恢复提示：localStorage 有残留草稿 → 提示条出现；点恢复进编辑态显示草稿名、横幅消失", async () => {
+    localStorage.setItem("uitest-case-draft-12", oldFormatDraft());
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    expect(screen.getByText("检测到未保存的草稿")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "恢复草稿" }));
+    expect((screen.getByLabelText("用例名称") as HTMLInputElement).value).toBe(
+      "草稿名",
+    );
+    await screen.findByTestId("steps-editor");
+    // 恢复后 draft !== null → 横幅按门控消失（persisted 仍 true 不滞留）
+    expect(screen.queryByText("检测到未保存的草稿")).toBeNull();
+  });
+
+  it("恢复草稿进编辑态（Review Focus 1）：旧格式草稿缺的三个键按当前行补——目录与优先级下拉按用例当前值初始化，且不误报脏", async () => {
+    // 行的内容与盘上草稿的前六个字段一致（同一步 goto），只多目录 / 优先级
+    vi.mocked(UitestApi.caseGet).mockResolvedValue(
+      caseRow({
+        folderId: 1,
+        priority: 3,
+        stepsJson: '[{"kind":"goto","url":"/login"}]',
+      }),
+    );
+    loginFolder();
+    // 盘上草稿的六个字段与用例行一致
+    localStorage.setItem("uitest-case-draft-12", oldFormatDraft("登录冒烟"));
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByRole("button", { name: "恢复草稿" }));
+    await screen.findByTestId("steps-editor");
+    await waitFor(() =>
+      expect(screen.getByLabelText("目录").textContent).toBe("登录"),
+    );
+    expect(screen.getByLabelText("优先级").textContent).toBe("P3");
+    // 不误报脏：干净态落盘时清残留（脏的话 800ms 后会把整份草稿再写回去）
+    await waitFor(
+      () => expect(localStorage.getItem("uitest-case-draft-12")).toBeNull(),
+      { timeout: 2000 },
+    );
+    // 恢复草稿这一个入口也记乐观锁基准（B3-7）：盘上不存基准，取恢复那一刻的行值
+    fireEvent.click(saveButton());
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.caseUpdate)).toHaveBeenCalledWith(
+        12,
+        expect.objectContaining({ expectedUpdatedAt: ISO }),
+      ),
+    );
+  });
+
+  it("?edit=1&step=1（Review Focus 4，DR5 / B3-22）：编辑器选中第 2 步；地址上 step=1 还在、edit 没了；step=99 → 落到最后一步、不报错", async () => {
+    vi.mocked(UitestApi.caseGet).mockResolvedValue(
+      caseRow({ stepsJson: THREE_STEPS_JSON }),
+    );
+    const { router } = renderCaseView(
+      "/module/ai/uitest/case/12?edit=1&step=1",
+    );
+    await screen.findByTestId("steps-editor");
+    // 选中第 2 步（从 0 起）：它的表单挂在第 2 张卡里
+    await waitFor(() => {
+      const forms = screen.getAllByTestId("step-form-act");
+      expect(forms).toHaveLength(1);
+      expect(screen.getAllByTestId("step-card")[1].contains(forms[0])).toBe(
+        true,
+      );
+    });
+    await waitFor(() => expect(router.state.location.search).toBe("?step=1"));
+    cleanup();
+
+    // 越界的 N 落到最后一步，不报错
+    renderCaseView("/module/ai/uitest/case/12?edit=1&step=99");
+    await screen.findByTestId("steps-editor");
+    await waitFor(() => {
+      const forms = screen.getAllByTestId("step-form-goto");
+      expect(forms).toHaveLength(1);
+      expect(screen.getAllByTestId("step-card")[2].contains(forms[0])).toBe(
+        true,
+      );
+    });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(toast.getToasts()).toHaveLength(0);
+  });
+
+  it("点「取消」退出编辑态后离开不弹（脏守卫以编辑态为前提）", async () => {
+    loginFolder();
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    await selectOption(screen.getByLabelText("目录"), "登录");
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    await waitFor(() => expect(screen.queryByLabelText("用例名称")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "返回" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("uitest-list-stub").textContent).toBe(
+        "/module/ai/uitest/cases",
+      ),
+    );
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("保存成功后离开不弹", async () => {
+    loginFolder();
+    vi.mocked(UitestApi.caseUpdate).mockResolvedValue(caseRow());
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    await selectOption(screen.getByLabelText("目录"), "登录");
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(screen.queryByLabelText("用例名称")).toBeNull());
+    await waitFor(() =>
+      expect(UitestApi.caseSetFolder).toHaveBeenCalledTimes(1),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "返回" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("uitest-list-stub").textContent).toBe(
+        "/module/ai/uitest/cases",
+      ),
+    );
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+});
+
+// PA 批 4b 合并后补充修复（台账 P3-12）：表单模式保存先过一遍 parseSteps。
+// 完整度闸不镜像 schema 的全部规则——手写文件名含 `/` 的 upload 步按闸是
+// 「完整」的（文件名非空、内容非空），此前能从表单模式落库；落库后详情面
+// 即转只读（上方「解析不了的步骤转只读」一组的 stepsError 守卫），编辑器
+// 里没有修复出口。JSON 模式早有同款错误面（editor.stepsInvalid）。
+describe("CaseDetailView 表单模式保存过 schema（PA 批 4b 合并后补充修复）", () => {
+  const CONTENT = "id,name\n1,x";
+  /** 合法的 upload 步（用例的基准步骤） */
+  const UPLOAD_STEP: UitestStep = {
+    kind: "act",
+    action: "upload",
+    locators: [{ by: "css", selector: "#file" }],
+    files: [{ name: "a.csv", content: CONTENT }],
+  };
+  /** 文件名含 `/`——过得了完整度闸、过不了 schema */
+  const SLASH_NAME_STEP: UitestStep = {
+    ...UPLOAD_STEP,
+    files: [{ name: "docs/a.csv", content: CONTENT }],
+  };
+  /** 保存被拒的 toast：原因取真实 parseSteps 的报错（不在测试里重写 zod 文案） */
+  const INVALID_NOTE = `步骤校验失败：${parseStepsError(
+    serializeSteps([SLASH_NAME_STEP]),
+  )}`;
+
+  /** 进编辑态、展开 upload 步，经表单把文件名改成 name */
+  async function renameUploadFile(name: string) {
+    await enterEditView({ stepsJson: JSON.stringify([UPLOAD_STEP]) });
+    fireEvent.click(screen.getAllByTestId("step-card-toggle")[0]);
+    fireEvent.change(screen.getByLabelText("文件名"), {
+      target: { value: name },
+    });
+  }
+
+  /** 保存被拒的三点观察：toast 带原因、更新接口没被调、仍在编辑态（保存
+   *  按钮没停在 saving 态） */
+  async function expectSaveRejected() {
+    await waitFor(() =>
+      expect(
+        toast.getToasts().some((t) => (t as ToastT).title === INVALID_NOTE),
+      ).toBe(true),
+    );
+    expect(UitestApi.caseUpdate).not.toHaveBeenCalled();
+    expect(screen.getByTestId("steps-editor")).toBeTruthy();
+    expect(saveButton().disabled).toBe(false);
+  }
+
+  /** toast 标题里带「步骤校验失败：」前缀的——schema 校验那条（来源守卫的
+   *  只读说明同前缀，本组场景的来源都解析得了，不会出） */
+  const schemaToasts = () =>
+    toast.getToasts().filter((t) => {
+      const title = (t as ToastT).title;
+      return typeof title === "string" && title.includes("步骤校验失败：");
+    });
+
+  it("完整但过不了 schema 的 upload 步（文件名含 /）→ 保存被拒：toast 带原因、caseUpdate 没被调、仍在编辑态", async () => {
+    vi.mocked(UitestApi.caseUpdate).mockResolvedValue(caseRow());
+    await renameUploadFile("docs/a.csv");
+    fireEvent.click(saveButton());
+    await expectSaveRejected();
+    // 草稿不丢：文件名仍是用户填的值，就地可改
+    expect((screen.getByLabelText("文件名") as HTMLInputElement).value).toBe(
+      "docs/a.csv",
+    );
+  });
+
+  it("把文件名改成合法的再保存 → 照常发出更新（闸没有多拦）：patch 的 stepsJson 是改后的步骤", async () => {
+    vi.mocked(UitestApi.caseUpdate).mockResolvedValue(caseRow());
+    await renameUploadFile("docs/a.csv");
+    fireEvent.click(saveButton());
+    await expectSaveRejected();
+    fireEvent.change(screen.getByLabelText("文件名"), {
+      target: { value: "b.csv" },
+    });
+    fireEvent.click(saveButton());
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.caseUpdate)).toHaveBeenCalledTimes(1),
+    );
+    expect(vi.mocked(UitestApi.caseUpdate)).toHaveBeenCalledWith(
+      12,
+      expect.objectContaining({
+        stepsJson: serializeSteps([
+          { ...UPLOAD_STEP, files: [{ name: "b.csv", content: CONTENT }] },
+        ]),
+      }),
+    );
+  });
+
+  it("闸的先后：第 1 步不完整、第 2 步的 upload 文件名含 / → 只出完整度那条 toast（schema 校验排在完整度闸之后）", async () => {
+    await enterEditView({
+      stepsJson: JSON.stringify([{ kind: "goto", url: "" }, UPLOAD_STEP]),
+    });
+    // 夹具不能直接带非法步骤（来源解析不了会转只读）——第 2 步经表单改出非法文件名
+    fireEvent.click(screen.getAllByTestId("step-card-toggle")[1]);
+    fireEvent.change(screen.getByLabelText("文件名"), {
+      target: { value: "docs/a.csv" },
+    });
+    fireEvent.click(saveButton());
+    await waitFor(() =>
+      expect(
+        toast
+          .getToasts()
+          .some((t) => (t as ToastT).title === "第 1 步不完整：缺少目标地址"),
+      ).toBe(true),
+    );
+    // schema 那条没出（顺序反过来会先报第 2 步的文件名）；更新接口没被调
+    expect(schemaToasts()).toHaveLength(0);
+    expect(UitestApi.caseUpdate).not.toHaveBeenCalled();
   });
 });

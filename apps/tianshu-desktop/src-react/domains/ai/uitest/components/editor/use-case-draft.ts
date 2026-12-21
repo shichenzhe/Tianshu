@@ -6,9 +6,22 @@
  * update 兼收函数补丁（录制回路 fix #2，照 React setState 函数式语义）：
  * 补丁基于最新 draft 计算——背靠背事件（recordStep 连发）在渲染回流
  * 前先后到达时，对象补丁会以陈旧 base 整组覆盖丢前发。
+ * DR 批3 Task 13（裁定 B3-6）：草稿扩到九个字段——目录与优先级（DR58 本地
+ * 字段，保存时走专用通道、不进 caseUpdate）与配置（DR45 / B3-12，宽松形态的
+ * CaseConfigDraft，表格里打到一半的值也得能存能恢复）进草稿，离开守卫盖得到。
+ * 基准由 draftOfRow 从用例行算出，页面每次渲染传给 saved（两次调用深等——行 id
+ * 确定，「草稿对基准深不等」可以判脏）；restorePersisted 用当前基准补盘上旧格式
+ * 草稿缺的键（批 3 之前落的草稿只有前六个字段）。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { UitestStep } from "@tianshu/core/uitest/schema";
+import type { UitestCaseRow, UitestPriority } from "../../api/uitest.api";
+import {
+  configDraftFromJson,
+  type CaseConfigDraft,
+} from "../../lib/case-config";
+import { toPriority } from "../../lib/case-table";
+import { parseCaseTags, parseStepsOrEmpty } from "../../lib/display";
 
 export interface CaseEditDraft {
   name: string;
@@ -19,6 +32,11 @@ export interface CaseEditDraft {
   credentialId: number | null;
   /** 结构化编辑态（非 JSON 文本） */
   steps: UitestStep[];
+  /** DR43：目录是本地字段——进草稿（离开守卫盖得到），保存时走专用通道 */
+  folderId: number | null;
+  priority: UitestPriority | null;
+  /** DR45：配置草稿 */
+  config: CaseConfigDraft;
 }
 
 const DEBOUNCE_MS = 800;
@@ -26,6 +44,24 @@ const keyOf = (caseId: number) => `uitest-case-draft-${caseId}`;
 
 function deepEqual(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/** 用例行 → 草稿基准（页面每次渲染传给 useCaseDraft 的 saved）：tags 是逗号
+ *  分隔的原始输入、steps 结构化、目录与优先级取行上的值（优先级 0–3 之外当未
+ *  设置）、配置是 configDraftFromJson（configJson 为 null 时是空草稿）。空值的
+ *  去处同保存时的恒发字段：baseUrl / description 为 null 时是空串 */
+export function draftOfRow(row: UitestCaseRow): CaseEditDraft {
+  return {
+    name: row.name,
+    baseUrl: row.baseUrl ?? "",
+    description: row.description ?? "",
+    tags: parseCaseTags(row.tagsJson).join(", "),
+    credentialId: row.credentialId,
+    steps: parseStepsOrEmpty(row.stepsJson),
+    folderId: row.folderId,
+    priority: toPriority(row.priority),
+    config: configDraftFromJson(row.configJson),
+  };
 }
 
 export function useCaseDraft(caseId: number, saved: CaseEditDraft | null) {
@@ -78,17 +114,20 @@ export function useCaseDraft(caseId: number, saved: CaseEditDraft | null) {
     localStorage.removeItem(keyOf(caseId));
     setPersistedTick((n) => n + 1);
   }, [caseId]);
+  // 盘上的草稿盖在当前基准上：批 3 之前落的草稿没有后三个键（config /
+  // folderId / priority），缺的按当前用例行补——目录与优先级按当前值初始化、
+  // 配置按库内值，不误报脏
   const restorePersisted = useCallback(() => {
     const raw = localStorage.getItem(keyOf(caseId));
-    if (raw === null) return;
+    if (raw === null || saved === null) return;
     try {
-      const parsed = JSON.parse(raw) as CaseEditDraft;
-      setDraft(parsed);
+      const parsed = JSON.parse(raw) as Partial<CaseEditDraft>;
+      setDraft({ ...saved, ...parsed });
     } catch {
       localStorage.removeItem(keyOf(caseId));
       setPersistedTick((n) => n + 1);
     }
-  }, [caseId]);
+  }, [caseId, saved]);
 
   return {
     draft,

@@ -36,13 +36,13 @@
 - **B3-18 「返回」判据复用批 2 的 R-17**：把 `views/RunView.tsx` 的 `historyIndex` / `hasPreviousEntry` 抽到 `lib/history-entry.ts`，两页共用；详情页的兜底去处是用例页。
 - **B3-20 版本历史的默认选中是当前版本**（右边看「上一版 → 当前」的改动，这是最常见的查看目的）；「回滚」对当前版本与团队只读行不出；回滚先确认。
 - **B3-21 `useCaseRecorder` 的边界**：hook 拥有 `recording`、`pickingKind`、所有权与在途的四个 ref、选中步的 ref 与 `externalSelect`，以及三个录制事件的订阅；页面只负责把草稿、用例的入口地址和 `updateDraft` 交给它。
-- **B3-22 `?step=N` 只在编辑态消费**（从 0 起的顶层序号，沿用批 2 的 R-10；每次 N 变化消费一次，越界或不是数字按没有处理）；查看态忽略它、不主动清掉。
+- **B3-22 `?step=N` 只在编辑态消费**（从 0 起的顶层序号，沿用批 2 的 R-10；每次 N 变化消费一次；不是数字或负数按没有处理，不小于步骤数的 N 落到最后一步）；查看态忽略它、不主动清掉。
 - **B3-24 查无此用例改成页内空态**（标题行只剩「返回」，正文「用例不存在或无权访问」加「返回用例」），不再 toast 后跳转——与批 2 的 DR34 同一口径，也免得往历史栈里塞一条跳转。
 
 **配置与版本**
 
 - **B3-4 `summarizeVersionDiff` 回结构化计数，不回句子。** core 零依赖、没有 i18n；句子由渲染层 `lib/version-diff-view.ts` 的 `describeVersionSummary(t, summary)` 拼。规格 DR63 的「出一句话摘要」按此读。
-- **B3-12 配置草稿。** 草稿里的配置是宽松形态的 `CaseConfigDraft`（数值字段都是字符串、表格行带稳定 id），不是 JSON 文本——表格里打到一半的值也得能存、能恢复。表单只改已知键，表单盖不住的键原样透传（`extra`）；「未设置」不落键；`{}` 与 `null` 等价（归一后比较）。保存时 `configJson` **只在与库内值归一后不同才发**（同 `stepsJson` 的做法）——否则没配过配置的用例每次保存都会多出一个版本。校验在渲染层先做一遍（文案走 i18n），主进程 `uitest:caseUpdate` 用 core 的 `parseCaseConfig` 再裁决一次（DR45）。
+- **B3-12 配置草稿。** 草稿里的配置是宽松形态的 `CaseConfigDraft`（数值字段都是字符串、表格行带稳定 id），不是 JSON 文本——表格里打到一半的值也得能存、能恢复。表单只改已知键，表单盖不住的键原样透传（顶层的放 `extra`；规则行里 `respond.headers` / `respond.bodyBase64` 与行上的未知键放行上的 `extra`——HAR 转出来的规则带 `bodyBase64`，丢了会改变被桩的响应）；「未设置」不落键；`{}` 与 `null` 等价（归一后比较）。保存时 `configJson` **只在与库内值归一后不同才发**（同 `stepsJson` 的做法）——否则没配过配置的用例每次保存都会多出一个版本。校验在渲染层先做一遍（文案走 i18n），主进程 `uitest:caseUpdate` 用 core 的 `parseCaseConfig` 再裁决一次（DR45）。
 
 **小修**
 
@@ -78,7 +78,7 @@
 | 2 | 库里的 `configJson` 解析不了（旧端写坏、schema 演进后不再合法） | 配置标签页说明「配置无法解析」并给得出原文；改别的字段保存时不把配置清掉；可以用「粘贴 JSON 导入」整体替换 | Task 8（`configDraftFromJson` / `configJsonToWire` 的坏输入三条）、Task 11、Task 13 |
 | 3 | 编辑期间这一行被 AI 或别的窗口改写 | 保存时报冲突、留在编辑态，而不是拿旧草稿静默覆盖那一次修改 | Task 13（「编辑期间行被改写 → 保存报冲突」） |
 | 4 | `?edit=1&step=N` 的边界：N 越界、不是数字、盘上已有草稿、团队只读行 | 该进编辑态的落到最近的一步；不该进的只清掉 `edit`，其余参数留着，不报错 | Task 7（`parseCaseDetailQuery` 四条）、Task 13（「带 ?edit=1&step=1 进入 → 编辑器选中第 2 步、step 参数留着」等） |
-| 5 | 团队只读行在四个新入口上：录制、改配置、回滚、HAR 回放 | 入口不出现；绕过界面直接调通道也被拒 | Task 5（回滚与 `caseUpdate` 的归属与 R69 各一条）、Task 13（「团队只读行：标题行只剩复制一份、导出 spec、从团队同步」） |
+| 5 | 团队只读行在三个新入口上：录制、改配置、回滚 | 入口不出现；绕过界面直接调通道也被拒（HAR 回放是「运行」的一种，照常出——DR46 没有按行型限制） | Task 5（回滚与 `caseUpdate` 的归属与 R69 各一条）、Task 13（N5「⋯」菜单随行型变） |
 
 ## 文件结构与任务拆分
 
@@ -920,10 +920,13 @@ export interface ConfigNetMockRow {
   delayMs: string;
   abortMode: NonNullable<UitestNetMock["abort"]>;
   times: string;
+  /** 表单不出、原样保留的部分：行上的未知键，以及 respond 里表单不出的键
+   *  （headers、bodyBase64 及未知键——以 respond 为键收）。写回时先铺它再铺表单字段 */
+  extra: Record<string, unknown>;
 }
 export interface CaseConfigDraft {
   stopOnFailure: boolean;                // 表单开关「失败即停」；true 是运行时缺省，不落键
-  retryCount: string;                    // "" | "0" | "1" | "2"
+  retryCount: string;                    // "0" | "1" | "2"；空草稿是 "0"，空串按 "0" 处理
   stepScreenshots: boolean;
   viewportPreset: string;                // "default" | "<宽>x<高>"（见 VIEWPORT_PRESETS）| "custom"
   viewportWidth: string;
@@ -972,6 +975,7 @@ export function stepScreenshotsEnabled(json: string | null): boolean;
   | 没动过不发 | 库内 `{"retryCount":1}`、草稿由它解出 → undefined；库内 null、草稿是空的 → undefined |
   | 改了才发 | 草稿把 `retryCount` 改成 `"1"`（库内 null）→ `"{"retryCount":1}"`；库内 `{"retryCount":1}`、草稿清回 `"0"` → null |
   | 值是数组的变量 | `{"vars":{"list":["a","b"],"one":"x"}}` → `list` 行两个值、`one` 行一个值；往返一致 |
+  | 规则行里表单不出的子键透传 | `{"netMocks":[{"urlPattern":"**/x","method":"GET","respond":{"status":200,"headers":{"a":"b"},"body":"eHg=","bodyBase64":true,"future":1},"note":"keep"}]}`：往返归一后等于原 JSON；没动过 → `configJsonToWire` 是 undefined；把状态码改成 `"201"` 后 `headers` / `bodyBase64` / `respond.future` / `note` 都还在 |
   | 数据集的列 | `[{"b":"1","a":"2"},{"a":"3"}]` → `columns` 是 `["b","a"]`，第二行是 `["","3"]` |
   | 视口预设 | `{"viewport":{"width":1280,"height":720}}` → `viewportPreset` 是 `"1280x720"`；`{"viewport":{"width":1000,"height":700}}` → `"custom"`，宽高是 `"1000"` / `"700"` |
   | 全空的行丢弃 | 名称与值都空的变量行、地址与其余都空的规则行：不进 JSON，也不报错 |
@@ -999,7 +1003,7 @@ export function stepScreenshotsEnabled(json: string | null): boolean;
 
 - [ ] **Step 3: 实现 `lib/case-config.ts`**
 
-  头注写明三条约定：只改已知键、未知键原样透传；「未设置」不落键；`{}` 与 `null` 等价。读：`parseCaseConfig` 抛错或顶层不是对象就整份标成 `brokenRaw`；能解析时已知键取校验后的对象、未知键取原文里剩下的。写：先铺 `extra`，再按固定次序写已知键——`stopOnFailure` 只在 false 时落、`retryCount` 只在非 `"0"` 时落、两个开关只在 true 时落、语言与时区去首尾空格后非空才落、视口在 `viewportPreset` 不是 `"default"` 时落；变量一行一个键（一个值落字符串、多个值落数组）；数据集的列去掉空名；规则行按 mode 落 `respond`（状态码整数、延时 ≥ 0 的整数才落、`body` 非空才落）或 `abort`，方法非空、次数是 ≥ 1 的整数才落。归一用一个按键排序的 `canonicalJson`。
+  头注写明三条约定：只改已知键、未知键原样透传；「未设置」不落键；`{}` 与 `null` 等价。读：`parseCaseConfig` 抛错或顶层不是对象就整份标成 `brokenRaw`；能解析时已知键取校验后的对象、未知键取原文里剩下的。写：先铺 `extra`，再按固定次序写已知键——`stopOnFailure` 只在 false 时落、`retryCount` 只在非 `"0"` 时落、两个开关只在 true 时落、语言与时区去首尾空格后非空才落、视口在 `viewportPreset` 不是 `"default"` 时落；变量一行一个键（一个值落字符串、多个值落数组）；数据集的列去掉空名；规则行按 mode 落 `respond`（状态码整数、延时 ≥ 0 的整数才落、`body` 非空才落）或 `abort`，方法非空、次数是 ≥ 1 的整数才落。规则行读时把表单不管的部分收进行上的 `extra`（行上的未知键；`respond` 里 `headers`、`bodyBase64` 与未知键，以 `respond` 为键收），写时先铺 `extra` 再铺表单字段，`respond` 一层合并（`extra.respond` 在前）。归一用一个按键排序的 `canonicalJson`。
 
 - [ ] **Step 4: 跑测试确认通过**
 
@@ -1571,8 +1575,9 @@ export function draftOfRow(row: UitestCaseRow): CaseEditDraft;
   | `detail.saved` | 已保存 |
   | `detail.loading` | 正在读取用例… |
   | `detail.backToCases` | 返回用例 |
+  | `detail.header.edit` | 编辑（标题行的那个；`detail.editCase` 的译文是「编辑信息」，留给信息条的链接） |
 
-  标题行与菜单复用现成的键：`recorder.record`（录制）、`rowMenu.run`（运行）、`table.rowMenu`（更多操作）、`rowMenu.duplicate`（复制一份）、`rowMenu.disable` / `enable`、`detail.editCase`（编辑）、`detail.exportSpec`、`detail.deleteCase`、`list.deleteTitle` / `deleteBody` / `toastDeleted`、`list.publish*` / `toastSynced`。删掉随旧页退场的键（删之前逐个 grep 确认没有别的读者）：`detail.replay`、`detail.enabled`、`detail.stepsTitle`、`detail.stepsCount`、`detail.editSteps`、`detail.editFolder`、`detail.editPriority`、`detail.leaveMetaDirtyBody`、`detail.leaveBothDirtyBody`、`detail.caseDeleted`、`detail.stepsSaved`、`detail.stepsReadOnly`、`detail.runsTitle`、`detail.runsEmpty`、`detail.runsLoadFailed`。
+  标题行与菜单复用现成的键：`recorder.record`（录制）、`rowMenu.run`（运行）、`table.rowMenu`（更多操作）、`rowMenu.duplicate`（复制一份）、`rowMenu.disable` / `enable`、`detail.exportSpec`、`detail.deleteCase`、`list.deleteTitle` / `deleteBody` / `toastDeleted`、`list.publish*` / `toastSynced`。删掉随旧页退场的键（删之前逐个 grep 确认没有别的读者）：`detail.replay`、`detail.enabled`、`detail.stepsTitle`、`detail.stepsCount`、`detail.editSteps`、`detail.editFolder`、`detail.editPriority`、`detail.leaveMetaDirtyBody`、`detail.leaveBothDirtyBody`、`detail.caseDeleted`、`detail.stepsSaved`、`detail.stepsReadOnly`、`detail.runsTitle`、`detail.runsEmpty`、`detail.runsLoadFailed`、`detail.deleteConfirmTitle` / `deleteConfirmBody`（删除确认框走 `useCaseActions`，文案是 `list.*`）。
 
 - [ ] **Step 2: 草稿扩字段（先做——`use-case-draft.test.ts` 先红）**
 
@@ -1584,7 +1589,7 @@ export function draftOfRow(row: UitestCaseRow): CaseEditDraft;
 
 - [ ] **Step 3: 查看态——标题行、标签栏、信息条、步骤标签页、运行入口、并入壳下**
 
-  `CaseHeader`：返回、用例名、最近结果（`StatusPill`：`running` 为真出「运行中」，否则 `lastRunStatus ?? "never"`）、「不稳定」徽标（`flaky`）；右侧「运行 ▾」（菜单一项「运行」；`harFiles` 非空时分隔后每个文件一项「回放 <文件名>」）、「录制」、「编辑」、「⋯」（复制一份 / 导出 spec / 私有行「发布到团队」或已发布行「从团队同步」/ 私有行「停用」或「启用」/ 分隔 / 删除用例）。团队只读行（`isPublished`）没有录制、编辑、启停、删除；`canEdit` 为假时没有录制、编辑。导出照旧页 `handleExportSpec` 搬进来。删除确认框传 `returnFocusTo`：「⋯」触发器（B3-16）。
+  `CaseHeader`：返回、用例名、最近结果（`StatusPill`：`running` 为真出「运行中」，否则 `lastRunStatus ?? "never"`）、「不稳定」徽标（`flaky`）；右侧「运行 ▾」（菜单一项「运行」；`harFiles` 非空时分隔后每个文件一项「回放 <文件名>」——团队只读行照常，回放是运行）、「录制」、「编辑」、「⋯」（复制一份 / 导出 spec / 私有行「发布到团队」或已发布行「从团队同步」/ 私有行「停用」或「启用」/ 分隔 / 删除用例）。团队只读行（`isPublished`）没有录制、编辑、启停、删除；`canEdit` 为假时没有录制、编辑。导出照旧页 `handleExportSpec` 搬进来。删除确认框传 `returnFocusTo`：「⋯」触发器（B3-16）。
 
   `StepsTab` 查看态：工具条上「叠加最近一次运行的结果」开关（`row.lastRunId !== null` 才出，默认开）；开了就查 `["uitest","run",row.lastRunId]`、经 `groupRunSteps(run.steps, parseStepsOrEmpty(row.stepsJson))` 归组交给 `StepList`，点行去 `${RUNS_PATH}/${row.lastRunId}?step=${index}`（带 `state.caseId`）。步骤解析不了时不出清单与开关，出 `detail.stepsError` 与原始 JSON。`edit=1&step=N` 的 `externalSelect` 也在这一段接进编辑器（编辑态才有，见 Step 4）。
 
@@ -1702,7 +1707,7 @@ export function draftOfRow(row: UitestCaseRow): CaseEditDraft;
 | N2 | 四态 | 读取中、读取失败（带重试）、查无此用例、就绪 |
 | N3 | 步骤叠加 | 有 `lastRunId` → 开关默认开、`runGet` 被调；点第 2 行 → `/runs/<id>?step=1`；关掉开关 → 行里没有 `button` |
 | N4 | 「运行 ▾」的 HAR | 没开 HAR → 菜单只有「运行」；开了且有文件 → 列出文件，点一个 → `runCase(9, { harName: "a.har" })` |
-| N5 | 「⋯」菜单随行型变（Review Focus 5） | 私有行：复制一份 / 导出 spec / 发布到团队 / 停用 / 删除用例；已发布行：复制一份 / 导出 spec / 从团队同步——没有录制、编辑、启停、删除 |
+| N5 | 「⋯」菜单随行型变（Review Focus 5） | 私有行：复制一份 / 导出 spec / 发布到团队 / 停用 / 删除用例；已发布行：复制一份 / 导出 spec / 从团队同步——没有录制、编辑、启停、删除；「运行 ▾」两种行都照常出 |
 | N6 | 「录制」= 进编辑态并开录 | 查看态点「录制」→ 编辑态，`recordStart` 恰一次、带 startUrl / credentialId / caseId |
 | N7 | `?edit=1&step=1`（Review Focus 4） | 编辑器选中第 2 步；地址上 `step=1` 还在、`edit` 没了；`?edit=1&step=99` → 落到最后一步、不报错 |
 | N8 | 编辑态的入口（B3-8） | 标题行没有运行 / 录制 / 编辑 / ⋯；底部有取消 / 保存；版本历史没有回滚；HAR 组没有「回放并运行」 |
@@ -1780,7 +1785,7 @@ export function draftOfRow(row: UitestCaseRow): CaseEditDraft;
 
 **Files:**
 - Delete: `src-react/domains/ai/uitest/store/uitest.store.ts`
-- Modify（按这个次序删 `uitest:runList`）: `src-react/domains/ai/uitest/api/uitest.api.ts`（`runList` :510-526）→ `electron/domains/ai/uitest/uitest-ipc.ts`（处理器 :1219-1233、头注 :20-21）与 `uitest.repo.ts`（`listRuns` :1102-1113）→ `tests/ai/uitest/e2e-uitest-smoke.ts`（仓储替身的 `listRuns` :1404、:2843）→ `tests/uitest/uitest-ipc.test.ts`（计数与三例）、`uitest-repo.test.ts`（两例）、`tests/commons/ipc-channels.test.ts`（计数）→ 最后 `electron/commons/ipc-channels.ts`（:213；:201 的「运行查二」改成「运行查一」）
+- Modify（按这个次序删 `uitest:runList`）: `src-react/domains/ai/uitest/api/uitest.api.ts`（`runList` :510-526）→ `electron/domains/ai/uitest/uitest-ipc.ts`（处理器 :1219-1233、头注 :20-21）与 `uitest.repo.ts`（`listRuns` :1102-1113）→ `tests/ai/uitest/e2e-uitest-smoke.ts`（仓储替身的 `listRuns` :1404、:2843）→ `tests/uitest/uitest-ipc.test.ts`（计数与三例）、`uitest-repo.test.ts`（两例）、`tests/commons/ipc-channels.test.ts`（计数）→ 最后 `electron/commons/ipc-channels.ts`（:213；:201 的「运行查二」改成「运行查一」）。`uitest.repo.ts` 里另外两处注释（:229、:343 的「listRuns 同口径」）随方法删除改成自述口径，不留悬空引用
 - Modify: `src-react/domains/ai/uitest/components/TeamLibraryPanel.tsx`（:273）、`src-react/i18n/locales/en-US/uitest.json`（:569）
 - Test: `tests/uitest/team-library-panel.test.tsx`（补一条）、上面列的几份
 

@@ -20,7 +20,8 @@
  * 编辑，Task 11 据此出说明；保存时也不发 configJson）。写：configDraftToJson
  * 的前置是 validateConfigDraft 回空——不合法的数值在这里只是不落键（防御），
  * 报错归校验。空行不进 JSON：变量行名称与值都空、规则行地址与其余都空
- * （状态码的缺省 200 不算填了——表单「添加规则」的新行就带着它）。
+ * （状态码的缺省 200 不算填了——表单「添加规则」的新行就带着它）、数据集行
+ * 一个键都落不下（空格是 undefined，DR 批3 Task 11 控制器裁定）。
  * 行 id 是确定的：读出时变量行按名称（"var:<名称>"）、规则行按下标
  * （"mock:<下标>"）——同一个 JSON 两次解出的草稿深等（页面用「草稿对基准
  * 深不等」判脏，基准每次渲染都从用例行重算）；newRowId()（随机）只给用户
@@ -42,9 +43,10 @@ export interface ConfigVarRow {
    *  loop over） */
   isArray: boolean;
 }
-/** 列由用户添加。rows[i] 与 columns 等长：源里缺的格是 undefined（写回时
- *  省略这个键——补成空串会把盖在下面的同名变量盖成空），表单里清空的格是
- *  空串（照写） */
+/** 列由用户添加。rows[i] 与 columns 等长：格是 undefined 表示这一行不带这个
+ *  变量（写回时省略这个键——补成空串会把盖在下面的同名变量盖成空）。配置
+ *  表单（Task 11）里空着的格、用户清空的格都是 undefined，从不写空串；空串
+ *  只来自库内原文，没被用户动过的格照写 */
 export interface ConfigDatasetDraft {
   columns: string[];
   rows: (string | undefined)[][];
@@ -143,6 +145,7 @@ const ISSUE = {
   varValueRequired: "uitest:config.issue.varValueRequired",
   varNameDuplicate: "uitest:config.issue.varNameDuplicate",
   datasetColumnDuplicate: "uitest:config.issue.datasetColumnDuplicate",
+  datasetColumnNameRequired: "uitest:config.issue.datasetColumnNameRequired",
   mockUrlRequired: "uitest:config.issue.mockUrlRequired",
   mockStatusRange: "uitest:config.issue.mockStatusRange",
   mockDelayInvalid: "uitest:config.issue.mockDelayInvalid",
@@ -422,15 +425,36 @@ function varIssues(rows: ConfigVarRow[]): ConfigIssue[] {
   return issues;
 }
 
-function datasetIssues(columns: string[]): ConfigIssue[] {
+/** 有值却没起名的列的下标（写回时空名列连同它的值一起被丢掉，所以要报）。
+ *  格是 undefined 才算没值——"" 是带一个空值（变量行 varNameRequired 的同款
+ *  守卫）；校验项 datasetColumnNameRequired 与表单标列头共用这一判据 */
+export function unnamedValueColumns(datasets: ConfigDatasetDraft): number[] {
+  return datasets.columns
+    .map((name, index) => ({ name, index }))
+    .filter(
+      ({ name, index }) =>
+        name === "" &&
+        datasets.rows.some((cells) => cells[index] !== undefined),
+    )
+    .map(({ index }) => index);
+}
+
+/** 列名重复（每个重名的列从第二个起一条），其后是有值却没起名的列（每个
+ *  一条）；两种都不带 rowId（列没有 id） */
+function datasetIssues(datasets: ConfigDatasetDraft): ConfigIssue[] {
   const issues: ConfigIssue[] = [];
   const seen = new Set<string>();
-  for (const name of columns) {
+  for (const name of datasets.columns) {
     // 空名列写回时去掉，不算重复
     if (name === "") continue;
     if (seen.has(name)) issues.push(issue(ISSUE.datasetColumnDuplicate));
     seen.add(name);
   }
+  issues.push(
+    ...unnamedValueColumns(datasets).map(() =>
+      issue(ISSUE.datasetColumnNameRequired),
+    ),
+  );
   return issues;
 }
 
@@ -480,7 +504,7 @@ export function validateConfigDraft(draft: CaseConfigDraft): ConfigIssue[] {
     ...(retryOk ? [] : [issue(ISSUE.retryInvalid)]),
     ...viewportIssues(draft),
     ...varIssues(draft.vars),
-    ...datasetIssues(draft.datasets.columns),
+    ...datasetIssues(draft.datasets),
     ...mockIssues(draft.netMocks),
   ];
 }
@@ -521,7 +545,10 @@ function varsToJson(
   return Object.keys(vars).length > 0 ? vars : undefined;
 }
 
-/** 空名列去掉；没有留下来的列就不落键；缺的格（undefined）省略键 */
+/** 空名列去掉；没有留下来的列就不落键；缺的格（undefined）省略键；一个键都
+ *  落不下的行不落（格全是 undefined，或只有空名列下的值——与变量行、规则行
+ *  「空行不进 JSON」同一约定：表单「添加一行」后没填就保存，不会写出让用例
+ *  多跑一遍的 {}；有一格是 "" 或别的值照旧保留）；一行都没留下也不落键 */
 function datasetsToJson(
   draft: ConfigDatasetDraft,
 ): Record<string, string>[] | undefined {
@@ -529,13 +556,15 @@ function datasetsToJson(
     .map((name, i) => ({ name, i }))
     .filter((column) => column.name !== "");
   if (kept.length === 0) return undefined;
-  return draft.rows.map((cells) => {
+  const records: Record<string, string>[] = [];
+  for (const cells of draft.rows) {
     const record: Record<string, string> = {};
     for (const { name, i } of kept) {
       if (cells[i] !== undefined) setOwnKey(record, name, cells[i]);
     }
-    return record;
-  });
+    if (Object.keys(record).length > 0) records.push(record);
+  }
+  return records.length > 0 ? records : undefined;
 }
 
 /** respond 一层合并：extra.respond 在前（headers / bodyBase64 等表单不出的键

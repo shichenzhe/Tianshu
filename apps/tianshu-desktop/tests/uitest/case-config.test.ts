@@ -342,6 +342,27 @@ describe("configDraftToJson（写）", () => {
     expect(configDraftToJson(draft)).toBe("{}");
   });
 
+  it("数据集全空的行（每格都是 undefined）写回时丢掉；有一格是空串或别的值的行照旧保留；只剩全空的行时 datasets 不落键", () => {
+    const draft = emptyConfigDraft();
+    draft.datasets = {
+      columns: ["a", "b"],
+      rows: [
+        [undefined, undefined],
+        ["", undefined],
+        [undefined, "x"],
+      ],
+    };
+    expect(JSON.parse(configDraftToJson(draft))).toEqual({
+      datasets: [{ a: "" }, { b: "x" }],
+    });
+    // 表单「添加一行」后没填就保存：不会写出一个让用例多跑一遍的 {}
+    draft.datasets = { columns: ["a"], rows: [[undefined]] };
+    expect(configDraftToJson(draft)).toBe("{}");
+    // 值只填在没起名的列下：那一列写回时本就去掉，这一行同样一个键都不剩
+    draft.datasets = { columns: ["", "a"], rows: [["x", undefined]] };
+    expect(configDraftToJson(draft)).toBe("{}");
+  });
+
   it("规则行：方法任意不落、响应体空不落；延时 0、次数 1 照落", () => {
     const draft = emptyConfigDraft();
     draft.netMocks = [
@@ -533,6 +554,33 @@ describe("validateConfigDraft（校验）", () => {
       { messageKey: "uitest:config.issue.datasetColumnDuplicate" },
     ]);
     expect(issues[0]).not.toHaveProperty("rowId");
+  });
+
+  it("有值的列没起名 → datasetColumnNameRequired（每个这样的列一条、不带 rowId），排在列名重复之后；没值的空列不报", () => {
+    const issues = validateConfigDraft({
+      ...emptyConfigDraft(),
+      datasets: {
+        columns: ["", "a", "", "a", ""],
+        rows: [
+          ["x", "1", undefined, "2", undefined],
+          [undefined, "3", "", "4", undefined],
+        ],
+      },
+    });
+    // 第 1 列有值、第 3 列有一格空串（库内原文的空串是带一个空值，算有值）→ 报；
+    // 第 5 列格全是 undefined（刚「添加列」）→ 不报
+    expect(issues).toEqual([
+      { messageKey: "uitest:config.issue.datasetColumnDuplicate" },
+      { messageKey: "uitest:config.issue.datasetColumnNameRequired" },
+      { messageKey: "uitest:config.issue.datasetColumnNameRequired" },
+    ]);
+    expect(issues[1]).not.toHaveProperty("rowId");
+    expect(
+      validateConfigDraft({
+        ...emptyConfigDraft(),
+        datasets: { columns: [""], rows: [[undefined]] },
+      }),
+    ).toEqual([]);
   });
 
   it("规则行填了别的、地址是空 → mockUrlRequired", () => {

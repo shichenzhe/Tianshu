@@ -15,8 +15,6 @@ import {
   type E2ESession,
 } from '@tianshu/core';
 
-import { startRelayWithRetry } from '../support/relay-retry';
-
 /**
  * relay 链路成员身份（团队批 2026-11-28 Task 4，R51/R56）：
  * - req 帧 `memberAk` 字段 → 被控端 `fastify.inject` headers 重建
@@ -186,15 +184,14 @@ describe('relay 链路成员身份（req 帧 memberAk → inject x-tianshu-membe
   beforeEach(async () => {
     relay = await startFakeRelay();
     injects = [];
-    const relayOptions = {
+    await startHeadlessRelay({
       app: fakeAppRecordingInject(injects),
       relayUrl: `ws://127.0.0.1:${relay.port}/ws`,
       relayToken: RELAY_TOKEN,
       bearerToken: GUARD_TOKEN,
       pingIntervalMs: 60_000,
       deadAfterMs: 60_000,
-    };
-    await startRelayWithRetry(() => startHeadlessRelay(relayOptions));
+    });
     await relay.connections[0].waitForFrame((f) => f.kind === 'register');
   });
 
@@ -323,16 +320,14 @@ describe('relay 链路成员身份（req 帧 memberAk → inject x-tianshu-membe
     // 被控端走完整握手，与前三用例的明文装配解耦
     stopHeadlessRelay();
     injects = [];
-    await startRelayWithRetry(() =>
-      startHeadlessRelay({
-        app: fakeAppRecordingInject(injects),
-        relayUrl: `ws://127.0.0.1:${relay.port}/ws`,
-        relayToken: RELAY_TOKEN,
-        bearerToken: GUARD_TOKEN,
-        pingIntervalMs: 60_000,
-        deadAfterMs: 60_000,
-      }),
-    );
+    await startHeadlessRelay({
+      app: fakeAppRecordingInject(injects),
+      relayUrl: `ws://127.0.0.1:${relay.port}/ws`,
+      relayToken: RELAY_TOKEN,
+      bearerToken: GUARD_TOKEN,
+      pingIntervalMs: 60_000,
+      deadAfterMs: 60_000,
+    });
     const conn = relay.connections[relay.connections.length - 1];
     await conn.waitForFrame((f) => f.kind === 'register');
 

@@ -6,7 +6,6 @@ import {
   type HeadlessRelayApp,
   type RelayAkCredentials,
 } from 'src/relay/relay-client';
-import { startRelayWithRetry } from '../support/relay-retry';
 
 /**
  * relay-client AK 凭证通道（Task 14，spec §5.4 消费侧）：
@@ -427,16 +426,13 @@ describe('relay-client AK 凭证通道', () => {
     fetchMock.mockImplementation(() => {
       throw new Error('static 模式不应发起 AK 请求');
     });
-    // 首连瞬态有界重试（挂账清偿批 4）：本用例只观测首连成功后的 auth 帧
-    await startRelayWithRetry(() =>
-      startHeadlessRelay({
-        app: fakeApp(),
-        relayUrl: `ws://127.0.0.1:${relay.port}/ws`,
-        relayToken: 'static-tok',
-        ak: AK,
-        pingIntervalMs: 60_000,
-      }),
-    );
+    await startHeadlessRelay({
+      app: fakeApp(),
+      relayUrl: `ws://127.0.0.1:${relay.port}/ws`,
+      relayToken: 'static-tok',
+      ak: AK,
+      pingIntervalMs: 60_000,
+    });
     const auth = await relay.connections[0].waitForFrame(
       (f) => f.kind === 'auth',
     );

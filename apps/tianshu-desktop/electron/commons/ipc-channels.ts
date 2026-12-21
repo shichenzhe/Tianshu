@@ -281,6 +281,18 @@ export const IPC_INVOKE_ALLOWLIST = [
   // { count, bytes }；dryRun=true 只统计；归属同 runListAll（候选在 repo 的
   // SQL 里按 userId + workspaceId 过滤，运行中的不删，顺带删孤儿目录）
   "uitest:runPrune",
+  // 详情页四通道（uitest DR 批3 Task 5，DR45/DR61–DR64/DR66）：caseVersions
+  // 版本历史瘦身行（变化摘要现算、最新在前）；caseVersionGet 某一版整行
+  // （含 stepsJson）——入参都是位置参数 (caseId[, version])，不是本人的与
+  // 不存在同报
+  "uitest:caseVersions",
+  "uitest:caseVersionGet",
+  // caseRollback 回滚到某一版：入参 (caseId, version, expectedUpdatedAt)，
+  // 出参更新后的用例行；经 updateCase——团队只读行被拒、带乐观锁、落新版
+  "uitest:caseRollback",
+  // harList 该用例已录的 HAR 文件（名 / 字节数 / 修改时间，新到旧）——
+  // 「运行 ▾」菜单挑一份录制回放的数据源
+  "uitest:harList",
   // 监控模块（token/工具监控）
   "monitor:stats",
   // 编排域（LangGraph）

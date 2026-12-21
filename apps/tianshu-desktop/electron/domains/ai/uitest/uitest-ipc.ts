@@ -13,11 +13,15 @@
  * - IPC 通道数照实况数（目录与本地字段七个、复制用例一个与用例运行统计
  *   一个在 uitest-ipc-organize.ts，批量运行两个在 uitest-ipc-batch.ts，跨
  *   用例的运行查询（uitest:runListAll）与清理旧记录（uitest:runPrune）两个
- *   在 uitest-ipc-runs.ts，都由本文件末尾转调注册；
+ *   在 uitest-ipc-runs.ts，详情页四个（uitest:caseVersions / caseVersionGet
+ *   / caseRollback / harList，DR 批3 Task 5）在 uitest-ipc-case-detail.ts，都
+ *   由本文件末尾转调注册；
  *   handleUser userId）：
  *   CRUD 直通
  *   repo（caseCreate 多收目录与优先级两个可选键，DR 批1 Task 5 / DR67——目录
- *   给了先过归属 DR66）；runList 先 getCase 验
+ *   给了先过归属 DR66；caseUpdate 多收 configJson，DR 批3 Task 5 / DR45——
+ *   字符串先过 core 的 parseCaseConfig、不合法原样报错，null=清配置）；
+ *   runList 先 getCase 验
  *   归属（testRun 无 userId 列——null 拒绝不查 runs）；runGet 走
  *   getRunWithSteps（归属内含）；traceRead（工程版批 5 EN13）同归属
  *   形态读 runs/<runId>/trace.json（replayCase run 终态经 core
@@ -133,6 +137,7 @@ import {
 import { registerUitestOrganizeIpc } from "./uitest-ipc-organize";
 import { registerUitestBatchIpc } from "./uitest-ipc-batch";
 import { registerUitestRunsIpc } from "./uitest-ipc-runs";
+import { registerUitestCaseDetailIpc } from "./uitest-ipc-case-detail";
 import type { BatchProgressEvent } from "./case-batch-run";
 import {
   resolveStorageState,
@@ -653,6 +658,19 @@ async function resolveRunCaseHarInput(
   return resolveHarReplayInput(caseId, harReplayPath, harName);
 }
 
+/** uitest:caseUpdate 的 configJson 入参（DR 批3 Task 5，DR45）：字符串或
+ *  null（null=清配置回全缺省）；字符串先过 core 的 parseCaseConfig——不合法
+ *  原样上抛（坏配置落库后要到重放时才炸，保存时就该报）；类型不对抛
+ *  「configJson 必须为字符串或 null」。只校验不改写——落库的是渲染层给的
+ *  原串 */
+function requireCaseConfigJson(value: unknown): string | null {
+  if (value !== null && typeof value !== "string") {
+    throw new Error("configJson 必须为字符串或 null");
+  }
+  if (typeof value === "string") parseCaseConfig(value);
+  return value;
+}
+
 /** runCase 重放主体（无会话场景，spec §6）：createRun(triggerType 缺省
  *  replay) → 独立临时 context 跑 runTestSteps → 步骤结果整批落库
  *  （runTestSteps 返回后 persistUitestOutcomes 一次写入，含失败步截图）→
@@ -1068,7 +1086,10 @@ export async function replayCase(
  *  registerUitestBatchIpc——批量运行两通道在 uitest-ipc-batch（replayCase
  *  由这里注入）；DR 批2 Task 1 起末尾另调 registerUitestRunsIpc——跨用例
  *  的运行查询通道 runListAll（Task 1）与清理旧记录通道 runPrune（Task 2）
- *  在 uitest-ipc-runs；通道计数照实况数，见裁定 9） */
+ *  在 uitest-ipc-runs；DR 批3 Task 5 起末尾另调
+ *  registerUitestCaseDetailIpc——详情页四通道 caseVersions / caseVersionGet
+ *  / caseRollback / harList 在 uitest-ipc-case-detail；通道计数照实况数，
+ *  见裁定 9） */
 export function registerUitestIpc(
   registry: ConnectionRegistry = serverConnections,
 ): void {
@@ -1152,6 +1173,7 @@ export function registerUitestIpc(
         baseUrl?: unknown;
         stepsJson?: unknown;
         tagsJson?: unknown;
+        configJson?: unknown;
         enabled?: unknown;
         credentialId?: unknown;
         expectedUpdatedAt?: unknown;
@@ -1164,6 +1186,7 @@ export function registerUitestIpc(
         baseUrl?: string;
         stepsJson?: string;
         tagsJson?: string;
+        configJson?: string | null;
         enabled?: boolean;
         credentialId?: number | null;
       } = {};
@@ -1196,6 +1219,11 @@ export function registerUitestIpc(
           throw new Error("credentialId 必须为整数或 null");
         }
         clean.credentialId = patch.credentialId as number | null;
+      }
+      // DR 批3 Task 5（DR45）：用例级配置——字符串先过 core 的 parseCaseConfig
+      // （不合法原样报错：坏配置落库后要到重放时才炸），null=清配置回全缺省
+      if (patch?.configJson !== undefined) {
+        clean.configJson = requireCaseConfigJson(patch.configJson);
       }
       // 编辑器一批 R8：本地乐观锁——仅人工编辑写径携带（AI save_case
       // 直调 repo 不经此，最后写入胜）
@@ -1956,4 +1984,9 @@ export function registerUitestIpc(
   // SQL 里；入参校验在 uitest-ipc-runs（ipc-args 助手）。DR 批2 Task 2 起
   // 同一次调用另注册清理旧记录通道 uitest:runPrune（DR37）
   registerUitestRunsIpc();
+
+  // 详情页四通道（DR 批3 Task 5，DR45/DR61–DR64/DR66）：版本历史 / 单版
+  // 读取 / 回滚，与已录 HAR 文件清单——归属校验与入参校验在
+  // uitest-ipc-case-detail，版本差异摘要在那里现算（core 的 version-diff）
+  registerUitestCaseDetailIpc();
 }

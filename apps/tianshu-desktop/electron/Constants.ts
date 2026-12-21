@@ -48,7 +48,8 @@ export class Constants {
   // steps.ensureTestCaseCentralUniqueIndex，非 script/vN 目录）
   // v19 = uitest 工程版批 1 EN1（2026-12-07：testCase.configJson 用例级
   // 配置列——vars/datasets/netMocks/viewport/locale/timezone/
-  // stopOnFailure/retryCount/harReplay 序列化文本，null=全缺省；代码步骤
+  // stopOnFailure/retryCount/harReplay/stepScreenshots（第十键，DR 批3 DR73
+  // 加）序列化文本，null=全缺省；代码步骤
   // steps.ensureTestCaseConfigColumn 幂等补列）
   // v20 = uitest 桌面端界面重做 DR 批1（2026-12-19，spec §6 DR56/DR57：
   // testFolder 用例目录表 + testCaseVersion 版本历史表；testCase 加

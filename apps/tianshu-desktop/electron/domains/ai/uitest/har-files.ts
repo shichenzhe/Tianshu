@@ -2,8 +2,10 @@
  * HAR 回放的文件面（DR 批3 Task 3，DR46 / 裁定 B3-10）：渲染层只传文件名，
  * 路径由主进程按 <数据根>/uitest/har/<caseId>/ 拼出来——「运行 ▾」菜单挑
  * 一份录制回放（uitest:runCase 的第五个位置参数 harName）不经渲染层给路径。
- * - isHarFileName：文件名守卫——非空字符串、不含 / 与 \、不是 . 或 ..、
- *   以 .har 结尾（大小写不限）才认；
+ * - isHarFileName：文件名守卫——非空字符串、不含 / 与 \、不含 NUL、不是
+ *   . 或 ..、以 .har 结尾（大小写不限）、且 basename 等于自身才认。规则
+ *   单份（DR 批3 Task 5）：uitest:runCase 的 harName 与 uitest_har 工具的
+ *   fileName 都过它，不再各写一份；
  * - resolveHarPath：<uitestHarDir>/<caseId>/<文件名>（调用方先过守卫）；
  * - resolveHarReplayInput：uitest:runCase 两个 HAR 入参（harReplayPath /
  *   harName）合成一个回放路径——都没给回 undefined；只给 harReplayPath 原样
@@ -11,16 +13,21 @@
  *   报错；harName 过守卫、文件须存在（不存在的在建立 run 行之前报；存在性
  *   检查与 replayCase 随后的读盘之间文件被删时读盘报错原样上抛——同样在
  *   建立 run 行之前）。
- * 穿越守卫与 uitest_har 工具里那份（uitest-tools.ts：fileName 含 / 或 \ 即
- * 拒）是同一条规则：basename 按平台分隔符解析，`..\x.har` 在 Linux 是合法
- * 文件名恒等原串而放行、流转到 Windows 消费侧即真穿越——所以两个分隔符
- * 任一出现即拒，两平台口径一致。Task 5 把工具的清单改成本文件的列举函数。
+ * - listHarFiles（DR 批3 Task 5，DR66/DR67）：某个用例 HAR 目录里的全部
+ *   .har 文件，按修改时间从新到旧——详情页的录制清单（uitest:harList）与
+ *   uitest_har 工具的清单段共用这一次列举（工具段自己再按文件名排）。
+ * 穿越守卫的「两个分隔符任一出现即拒」：basename 按平台分隔符解析，
+ * `..\x.har` 在 Linux 是合法文件名恒等原串而放行、流转到 Windows 消费侧即
+ * 真穿越——所以不能只靠 basename；basename 复检并进来是为 Windows 上带盘符
+ * 的 `C:x.har`（不含分隔符，但 basename 不等原串）。含 NUL 的名字传给 fs
+ * 会被截断成前半段，先拒。
  * 归属校验不在这里（本模块不碰仓储）：调用方先验用例归属、再调
- * resolveHarReplayInput——反过来的话，报错文案的差别（「HAR 文件不存在」
- * 对「用例不存在或无权访问」）会成为别人 HAR 文件的存在性探针
+ * resolveHarReplayInput / listHarFiles——反过来的话，报错文案的差别（「HAR
+ * 文件不存在」对「用例不存在或无权访问」）会成为别人 HAR 文件的存在性探针
  * （uitest:runCase 处理器照此排序，uitest-ipc.test 钉住）。
  */
-import { existsSync } from "node:fs";
+import { existsSync, type Dirent } from "node:fs";
+import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { uitestHarDir } from "../../../commons/paths";
 
@@ -29,7 +36,8 @@ const HAR_EXTENSION = /\.har$/i;
 
 /**
  * 是不是一个可以安全拼进 <数据根>/uitest/har/<caseId>/ 的 HAR 文件名：
- * 非空字符串、不含 / 与 \、不是 . 或 ..、以 .har 结尾（大小写不限）
+ * 非空字符串、不含 / 与 \、不含 NUL、不是 . 或 ..、以 .har 结尾（大小写
+ * 不限）、basename 等于自身
  */
 export function isHarFileName(value: unknown): value is string {
   if (typeof value !== "string") return false;
@@ -40,20 +48,78 @@ export function isHarFileName(value: unknown): value is string {
     value !== ".." &&
     !value.includes("/") &&
     !value.includes("\\") &&
+    !value.includes("\0") &&
+    // 不含分隔符时两个平台只有 Windows 的盘符形态（`C:x.har`）不等
+    path.basename(value) === value &&
     HAR_EXTENSION.test(value)
   );
 }
 
+/** 该用例的 HAR 目录：<uitestHarDir>/<caseId>/（录制器落盘、runCase 取回放、
+ *  详情页列清单共用这一个拼法） */
+export function harCaseDir(caseId: number): string {
+  return path.join(uitestHarDir(), String(caseId));
+}
+
 /** 该用例某个 HAR 文件的绝对路径——调用方先过 isHarFileName */
 export function resolveHarPath(caseId: number, fileName: string): string {
-  return path.join(uitestHarDir(), String(caseId), fileName);
+  return path.join(harCaseDir(caseId), fileName);
+}
+
+/** 目录里的一个 .har 文件（uitest:harList 的一行） */
+export interface HarFileInfo {
+  name: string;
+  /** 字节数 */
+  size: number;
+  /** 文件修改时间——录制落盘的时刻 */
+  recordedAt: Date;
+}
+
+/** 目录不存在（readdir 的 ENOENT）；别的读错误不算 */
+function isMissingDir(cause: unknown): boolean {
+  return (cause as { code?: unknown } | null)?.code === "ENOENT";
+}
+
+/**
+ * 目录里全部 .har 文件，按修改时间从新到旧（同一时刻的按文件名升序）；
+ * 目录不存在回空数组（详情页据此显示「还没有录制」）。只认普通文件——
+ * 子目录与符号链接不列，名字要过 isHarFileName。列举与取属性之间被删掉
+ * 的文件跳过；别的读错误（权限等）原样上抛——不吞成空，空会被读成
+ * 「没有录制」
+ */
+export async function listHarFiles(caseDir: string): Promise<HarFileInfo[]> {
+  let entries: Dirent[];
+  try {
+    entries = await readdir(caseDir, { withFileTypes: true });
+  } catch (cause) {
+    if (isMissingDir(cause)) return [];
+    throw cause;
+  }
+  const files: HarFileInfo[] = [];
+  for (const entry of entries) {
+    if (!entry.isFile() || !isHarFileName(entry.name)) continue;
+    const info = await stat(path.join(caseDir, entry.name)).catch(() => null);
+    if (info !== null) {
+      files.push({
+        name: entry.name,
+        size: info.size,
+        recordedAt: info.mtime,
+      });
+    }
+  }
+  return files.sort(
+    (a, b) =>
+      b.recordedAt.getTime() - a.recordedAt.getTime() ||
+      (a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
+  );
 }
 
 /**
  * uitest:runCase 的两个 HAR 入参合成一个回放路径：都没给回 undefined；都给
  * 了报错；harName 过文件名守卫，文件须存在（抛错文案见头注所列——「HAR
  * 文件不存在：<文件名>」）。只给 harReplayPath 时原样回——调用方先验用例
- * 归属（见头注）
+ * 归属（见头注）；类型在这里也兜一道：非字符串不当作路径（处理器的
+ * 「harReplayPath 必须为字符串」在前，本函数不靠它）
  */
 export async function resolveHarReplayInput(
   caseId: number,
@@ -61,8 +127,8 @@ export async function resolveHarReplayInput(
   harName: unknown,
 ): Promise<string | undefined> {
   if (harName === undefined) {
-    // 没给 harName：harReplayPath 原样透传（类型校验在处理器原位）
-    return harReplayPath as string | undefined;
+    // 没给 harName：harReplayPath 原样透传（字符串才是路径）
+    return typeof harReplayPath === "string" ? harReplayPath : undefined;
   }
   if (harReplayPath !== undefined) {
     throw new Error("harReplayPath 与 harName 只能给一个");

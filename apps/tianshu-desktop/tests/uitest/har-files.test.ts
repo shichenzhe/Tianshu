@@ -2,8 +2,10 @@
  * har-files 单测（DR 批3 Task 3，DR46 / 裁定 B3-10）：HAR 回放的文件名守卫、
  * 路径拼装与 uitest:runCase 两个 HAR 入参的合成——渲染层只传文件名，路径由
  * 主进程按 <数据根>/uitest/har/<caseId>/ 拼出来。
- * - isHarFileName：非空字符串、不含 / 与 \、不是 . 或 ..、以 .har 结尾
- *   （大小写不限）才认；
+ * - isHarFileName：非空字符串、不含 / 与 \、不含 NUL、不是 . 或 ..、basename
+ *   等于自身、以 .har 结尾（大小写不限）才认（DR 批3 Task 5 起规则单份：
+ *   uitest_har 的 fileName 也过它，另拒含 NUL 的——basename 复检的平台差异
+ *   不在这里钉）；
  * - resolveHarPath：<uitestHarDir>/<caseId>/<文件名>；
  * - resolveHarReplayInput：都没给回 undefined；只给 harReplayPath 原样回
  *   （既有透传面，不碰文件系统）；都给了报错；harName 过文件名守卫，文件
@@ -62,6 +64,15 @@ describe("isHarFileName（DR46 / 裁定 B3-10）", () => {
   it("拒绝不是字符串的", () => {
     for (const bad of [5, null, undefined, {}]) {
       expect(isHarFileName(bad), String(bad)).toBe(false);
+    }
+  });
+
+  // DR 批3 Task 5：守卫成单份规则（uitest_har 的 fileName 也过它）——含 NUL
+  // 的名字在传给 fs 时会被截断成前半段，先拒；basename 复检并进来（带盘符
+  // 的 `C:x.har` 在 Windows 上 basename 不等原串，同拒——平台相关，不在这里钉）
+  it("拒绝含 NUL 的文件名", () => {
+    for (const bad of ["a\0.har", "\0", "a\0"]) {
+      expect(isHarFileName(bad), JSON.stringify(bad)).toBe(false);
     }
   });
 });

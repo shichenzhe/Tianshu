@@ -35,6 +35,11 @@
  * 谓词（候选里混进别人的运行也删不到——重算与删目录同样只针对真正删掉
  * 的）、判孤儿的 findMany 恰按批查且不带归属、事务超时 30 秒、目录读取失败
  * 包成「运行目录读取失败: …」而库的错误原样上抛。
+ * DR 批3 Task 5（DR61/DR63/DR64）：版本历史读取与回滚——listCaseVersions
+ * 先验用例归属（别人的回 null、不查版本表）、按 version 升序；getCaseVersion
+ * 的归属在 where 三键里；rollbackCase 把某一版的六个内容字段经 updateCase
+ * 写回（spyOn 替身钉转调实参：来源 rollback、expectedUpdatedAt 透传），版本
+ * 行不在抛「版本不存在或已被清理」。
  */
 import {
   existsSync,
@@ -96,10 +101,13 @@ const prismaStub = vi.hoisted(() => ({
     deleteMany: vi.fn(),
   },
   // 版本历史表（testCaseVersion，DR 批1 v20）：Task 6 起版本记录在仓储层
-  // （createCase / updateCase / upsertCentralCache 落行、deleteCase 连带删）
+  // （createCase / updateCase / upsertCentralCache 落行、deleteCase 连带删）；
+  // DR 批3 Task 5 起版本历史读取与回滚也读它（findMany / findFirst）
   testCaseVersion: {
     create: vi.fn(),
     deleteMany: vi.fn(),
+    findMany: vi.fn(),
+    findFirst: vi.fn(),
   },
 }));
 
@@ -128,6 +136,7 @@ vi.mock("../../electron/domains/security/secret-field", () => secretFieldMock);
 
 import UitestRepo, {
   type TestCaseRow,
+  type TestCaseVersionRow,
   type TestFolderRow,
   type TestRunRow,
 } from "../../electron/domains/ai/uitest/uitest.repo";
@@ -274,7 +283,7 @@ describe("用例 CRUD", () => {
     expect(created).toBe(row);
   });
 
-  it("createCase：configJson 透传落库（用例级配置 EN1 工程版批 1——vars/datasets/netMocks/viewport/locale/timezone/stopOnFailure/retryCount/harReplay 序列化文本）", async () => {
+  it("createCase：configJson 透传落库（用例级配置 EN1 工程版批 1——vars/datasets/netMocks/viewport/locale/timezone/stopOnFailure/retryCount/harReplay/stepScreenshots（DR 批3 DR73）十键序列化文本）", async () => {
     const row = makeCaseRow({ configJson: '{"vars":{"u":"alice"}}' });
     prismaStub.testCase.create.mockResolvedValue(row);
     const created = await UitestRepo.createCase({
@@ -3093,6 +3102,173 @@ describe("版本记录（DR 批1 Task 6）", () => {
       "已发布用例请在团队区编辑",
     );
     expect(prismaStub.testCaseVersion.deleteMany).not.toHaveBeenCalled();
+  });
+});
+
+/** 版本历史读取与回滚（DR 批3 Task 5，DR61/DR63/DR64）：listCaseVersions 先
+ *  验用例归属（别人的用例回 null、不查版本表），getCaseVersion 的归属在
+ *  where 里（caseId + version + userId 三键），rollbackCase 把某一版的六个
+ *  内容字段经 updateCase 写回——R69 只读强制、乐观锁、落一版来源 rollback
+ *  都在 updateCase 里（转调面用 spyOn 替身钉实参；回滚落版本行的语义即
+ *  「版本记录」describe 里 updateCase 的版本用例）。 */
+describe("版本历史读取与回滚（DR 批3 Task 5）", () => {
+  /** 用例 1 的归属人（本组不沿用文件级的 UID=3——caseId / userId 两个
+   *  数字分得开，实参里的归属键钉得住） */
+  const OWNER = 7;
+
+  /** testCaseVersion 的一行（全列——DR64 完整快照；tagsJson 是可空列，
+   *  建用例的写径落 null，照库里的样子造） */
+  function makeVersionRow(
+    overrides: Partial<TestCaseVersionRow> = {},
+  ): TestCaseVersionRow {
+    return {
+      id: 101,
+      userId: OWNER,
+      caseId: 1,
+      version: 1,
+      source: "human",
+      name: "登录冒烟",
+      baseUrl: "https://example.com",
+      description: null,
+      tagsJson: null,
+      stepsJson: '[{"kind":"goto","url":"/"}]',
+      configJson: null,
+      createdAt: new Date("2026-12-20T00:00:00.000Z"),
+      ...overrides,
+    };
+  }
+
+  beforeEach(() => {
+    // 本组挂 mockResolvedValueOnce 队列——逐测还原实现，上一测的残留不
+    // 跨测生效（顶层 clearAllMocks 只清调用记录）
+    for (const fn of [
+      prismaStub.testCase.findFirst,
+      prismaStub.testCaseVersion.findMany,
+      prismaStub.testCaseVersion.findFirst,
+    ]) {
+      fn.mockReset();
+    }
+  });
+
+  it("listCaseVersions：不是本人的用例 → null，且不查版本表", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue(null);
+
+    await expect(UitestRepo.listCaseVersions(1, OWNER)).resolves.toBeNull();
+
+    // 归属查询只取两列（id + centralId——getCaseOwnership 的形状）；别人的
+    // 用例不碰版本表（版本行是别人的数据）
+    expect(prismaStub.testCase.findFirst).toHaveBeenCalledWith({
+      where: { id: 1, userId: OWNER },
+      select: { id: true, centralId: true },
+    });
+    expect(prismaStub.testCaseVersion.findMany).not.toHaveBeenCalled();
+  });
+
+  it("listCaseVersions：本人的用例 → 按 version 升序取全部版本行（全列，含 stepsJson）", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue({ id: 1, centralId: null });
+    const rows = [makeVersionRow(), makeVersionRow({ id: 102, version: 2 })];
+    prismaStub.testCaseVersion.findMany.mockResolvedValue(rows);
+
+    await expect(UitestRepo.listCaseVersions(1, OWNER)).resolves.toBe(rows);
+
+    // 归属两键都在 where 里（userId 是版本行的列——建版本行时取自用例行）
+    expect(prismaStub.testCaseVersion.findMany).toHaveBeenCalledWith({
+      where: { caseId: 1, userId: 7 },
+      orderBy: { version: "asc" },
+    });
+  });
+
+  it("getCaseVersion：where 带 caseId / version / userId 三个键；查不到回 null", async () => {
+    const row = makeVersionRow({ id: 102, version: 2 });
+    prismaStub.testCaseVersion.findFirst
+      .mockResolvedValueOnce(row)
+      .mockResolvedValueOnce(null);
+
+    await expect(UitestRepo.getCaseVersion(1, 2, OWNER)).resolves.toBe(row);
+    await expect(UitestRepo.getCaseVersion(1, 9, OWNER)).resolves.toBeNull();
+
+    expect(prismaStub.testCaseVersion.findFirst).toHaveBeenNthCalledWith(1, {
+      where: { caseId: 1, version: 2, userId: OWNER },
+    });
+    // 归属在 where 里：别人的 userId 查不到（与版本不存在同报 null）
+    expect(prismaStub.testCaseVersion.findFirst).toHaveBeenNthCalledWith(2, {
+      where: { caseId: 1, version: 9, userId: OWNER },
+    });
+  });
+
+  it("rollbackCase：转调 updateCase——六个内容字段取自版本行（可空列照原样写回）、来源 rollback、expectedUpdatedAt 透传；返回值就是 updateCase 的返回值", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue({ id: 1, centralId: null });
+    prismaStub.testCaseVersion.findFirst.mockResolvedValue(
+      makeVersionRow({
+        id: 102,
+        version: 2,
+        name: "第二版",
+        description: "第二版的描述",
+        configJson: '{"retryCount":1}',
+      }),
+    );
+    const updated = makeCaseRow({
+      id: 1,
+      userId: OWNER,
+      name: "第二版",
+      version: 4,
+    });
+    const spy = vi.spyOn(UitestRepo, "updateCase").mockResolvedValue(updated);
+    try {
+      await expect(
+        UitestRepo.rollbackCase(1, 2, OWNER, {
+          expectedUpdatedAt: "2026-12-21T00:00:00.000Z",
+        }),
+      ).resolves.toBe(updated);
+      // 只读强制（R69）、乐观锁、落一版来源 rollback 都在 updateCase 里
+      // ——这里只钉转调的实参
+      expect(spy).toHaveBeenCalledWith(
+        1,
+        OWNER,
+        {
+          name: "第二版",
+          baseUrl: "https://example.com",
+          description: "第二版的描述",
+          tagsJson: null,
+          stepsJson: '[{"kind":"goto","url":"/"}]',
+          configJson: '{"retryCount":1}',
+        },
+        {
+          versionSource: "rollback",
+          expectedUpdatedAt: "2026-12-21T00:00:00.000Z",
+        },
+      );
+    } finally {
+      spy.mockRestore();
+    }
+    // 版本行按三键取（归属在 where 里），在转调之前
+    expect(prismaStub.testCaseVersion.findFirst).toHaveBeenCalledWith({
+      where: { caseId: 1, version: 2, userId: OWNER },
+    });
+  });
+
+  it("rollbackCase：版本行不在 → 抛「版本不存在或已被清理」，不调 updateCase", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue({ id: 1, centralId: null });
+    prismaStub.testCaseVersion.findFirst.mockResolvedValue(null);
+    const spy = vi.spyOn(UitestRepo, "updateCase");
+    try {
+      await expect(UitestRepo.rollbackCase(1, 9, OWNER)).rejects.toThrow(
+        "版本不存在或已被清理",
+      );
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("rollbackCase：用例不是本人的 → 抛「用例不存在或无权访问」，不查版本表", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue(null);
+
+    await expect(UitestRepo.rollbackCase(99, 1, OWNER)).rejects.toThrow(
+      "用例不存在或无权访问",
+    );
+
+    expect(prismaStub.testCaseVersion.findFirst).not.toHaveBeenCalled();
   });
 });
 

@@ -21,11 +21,11 @@
  * 可选键；duplicateCase 复制出私有行（指定的目标目录过 requireFolderInWorkspace
  * ——带目录 id 建用例的两条写径共用的归属校验）。
  * DR 批1 Task 6（DR61/DR62/DR64/DR65）：版本记录在仓储层——写入点是
- * createCase、updateCase、upsertCentralCache（rollbackCase 批 3 才出现，来源
- * 类型已备）。内容字段变了才产生版本（启停、凭据、团队挂接、目录、优先级、
- * 内容没变的写入都不产生）；产生时用例行 version 自增，版本行存落库后的
- * 完整快照；每个用例最多留 CASE_VERSION_KEEP 版。版本写入失败只记日志，
- * 不让保存失败；deleteCase 连带删版本行。
+ * createCase、updateCase、upsertCentralCache（rollbackCase 自 DR 批3 Task 5
+ * 起出现，来源类型当时已备）。内容字段变了才产生版本（启停、凭据、团队
+ * 挂接、目录、优先级、内容没变的写入都不产生）；产生时用例行 version
+ * 自增，版本行存落库后的完整快照；每个用例最多留 CASE_VERSION_KEEP 版。
+ * 版本写入失败只记日志，不让保存失败；deleteCase 连带删版本行。
  * DR 批1 Task 7（DR28/DR72）：caseRunStats 取代工程版批 6 的 flakeSummaries
  * ——恒两条原生查询（从 testCase 左连接的每用例近 10 次终态窗口 + 正在
  * 运行的用例），查询次数不随用例数增长；归属在 SQL 里按 userId +
@@ -45,6 +45,10 @@
  * workspaceId 选回本人用例，候选实参里混进别人的运行也删不到——重算与删
  * 目录同样只针对真正删掉的）、事务超时放宽到 30 秒、目录读取失败包成
  * 「运行目录读取失败: …」。
+ * DR 批3 Task 5（DR61/DR63/DR64）：版本历史读取与回滚——listCaseVersions
+ * （先验用例归属、按 version 升序的全列行）、getCaseVersion（归属在 where
+ * 里）、rollbackCase（把某一版的六个内容字段经 updateCase 写回，来源
+ * rollback——只读强制、乐观锁、落新版都在 updateCase 里）。
  * 纯 repo 无 IPC（通道在 T9 注册，automation.repo 先例的分壳位）；
  * prisma 单例直引，测试经 vi.mock commons/prisma-client stub。
  * 截图证据落数据根 uitest/ 子树（R9：不复用 artifact 表）——落盘根经
@@ -88,6 +92,11 @@ export type TestStepResultRow = NonNullable<
  *  不随团队同步 */
 export type TestFolderRow = NonNullable<
   Awaited<ReturnType<typeof prisma.testFolder.findFirst>>
+>;
+/** 版本历史表的一行（testCaseVersion，DR 批1 v20；DR61/DR64 完整快照——
+ *  六个内容字段 + 来源与时间） */
+export type TestCaseVersionRow = NonNullable<
+  Awaited<ReturnType<typeof prisma.testCaseVersion.findFirst>>
 >;
 /** 运行状态值集（testRun.status 列；与渲染层 uitest.api.ts 的同名类型同值） */
 export type UitestRunStatus = "running" | "passed" | "failed" | "error";
@@ -174,7 +183,7 @@ export interface CentralCacheInput {
 
 /** 版本来源（DR61）：这次内容变化是谁写的——human（UI 新建 / 编辑 / 复制，
  *  缺省）、ai（save_case 新建与非自愈更新）、heal（save_case 自愈）、team
- *  （拉取与同步）；rollback 的写入点 rollbackCase 批 3 才出现，类型先备好 */
+ *  （拉取与同步）、rollback（详情页回滚——写入点 rollbackCase，DR 批3） */
 export type CaseVersionSource = "human" | "ai" | "heal" | "team" | "rollback";
 /** 每个用例最多留的版本数（DR65）：超出时删最旧的 */
 export const CASE_VERSION_KEEP = 100;
@@ -700,17 +709,21 @@ export default class UitestRepo {
    *  自增并落一版，来源取 opts.versionSource（缺省 human；save_case 传
    *  ai / heal）——启停、凭据引用、登录态文件路径、内容没变的写入不产生
    *  版本。归属查询因此多取五个内容字段（旧值比对），落库与记版见
-   *  writeCaseContent */
+   *  writeCaseContent。
+   *  可空内容字段（baseUrl / description / tagsJson / configJson）的 null
+   *  是「清空」——UI 写径（uitest:caseUpdate）只收字符串与 configJson 的
+   *  null；其余三个的 null 只有 rollbackCase 会写（DR 批3 Task 5：把版本行
+   *  逐字写回，版本里存的 null 就是 null） */
   static async updateCase(
     id: number,
     userId: number,
     patch: {
       name?: string;
-      description?: string;
-      baseUrl?: string;
+      description?: string | null;
+      baseUrl?: string | null;
       stepsJson?: string;
       configJson?: string | null;
-      tagsJson?: string;
+      tagsJson?: string | null;
       enabled?: boolean;
       credentialId?: number | null;
       storageStateRelPath?: null;
@@ -862,6 +875,77 @@ export default class UitestRepo {
     await prisma.testCaseVersion.deleteMany({
       where: { caseId, version: { lte: version - CASE_VERSION_KEEP } },
     });
+  }
+
+  /** 这个用例的全部版本行（DR 批3 Task 5，DR64 完整快照——全列，含
+   *  stepsJson），按 version 升序（最旧在前：通道算「相对上一版」的变化
+   *  摘要要这个次序，出参再倒成最新在前）。先验用例归属：不是本人的用例
+   *  回 null、不查版本表（版本行是别人的数据）；本人的用例正常至少有第 1
+   *  版（v20 回填 + createCase 落版），空数组只在版本写入失败（只记 warn，
+   *  见 recordVersion）之后出现 */
+  static async listCaseVersions(
+    caseId: number,
+    userId: number,
+  ): Promise<TestCaseVersionRow[] | null> {
+    if ((await UitestRepo.getCaseOwnership(caseId, userId)) === null) {
+      return null;
+    }
+    return prisma.testCaseVersion.findMany({
+      where: { caseId, userId },
+      orderBy: { version: "asc" },
+    });
+  }
+
+  /** 某一版的版本行（全列）；归属在 where 里（userId 是版本行的列，建版本
+   *  行时取自用例行）——不是本人的与版本不存在同回 null，不泄露存在性 */
+  static async getCaseVersion(
+    caseId: number,
+    version: number,
+    userId: number,
+  ): Promise<TestCaseVersionRow | null> {
+    return prisma.testCaseVersion.findFirst({
+      where: { caseId, version, userId },
+    });
+  }
+
+  /** 回滚（DR 批3 Task 5，DR61）：把某一版的六个内容字段经 updateCase 写回
+   *  （versionSource: "rollback"）——于是带乐观锁、团队只读行被拒（R69）、
+   *  产生一个来源为 rollback 的新版本，这些都沿用 updateCase 的口径（回滚
+   *  到的内容与当前完全相同时照 DR62 不产生新版本）。可空列照版本行逐字
+   *  写回——版本里存的 null 写回 null。次序：先验用例归属（不是本人的抛
+   *  「用例不存在或无权访问」，不查版本表——先报版本不在会让版本号成为别人
+   *  用例的存在性探针），再取版本行（不在抛「版本不存在或已被清理」——每个
+   *  用例只留 CASE_VERSION_KEEP 版），再转调；updateCase 自己的归属查询与
+   *  只读判定照走（带 expectedUpdatedAt 时乐观锁在那一步） */
+  static async rollbackCase(
+    caseId: number,
+    version: number,
+    userId: number,
+    opts: { expectedUpdatedAt?: string } = {},
+  ): Promise<TestCaseRow> {
+    if ((await UitestRepo.getCaseOwnership(caseId, userId)) === null) {
+      throw new Error("用例不存在或无权访问");
+    }
+    const row = await UitestRepo.getCaseVersion(caseId, version, userId);
+    if (!row) throw new Error("版本不存在或已被清理");
+    return UitestRepo.updateCase(
+      caseId,
+      userId,
+      {
+        name: row.name,
+        baseUrl: row.baseUrl,
+        description: row.description,
+        tagsJson: row.tagsJson,
+        stepsJson: row.stepsJson,
+        configJson: row.configJson,
+      },
+      {
+        versionSource: "rollback",
+        ...(opts.expectedUpdatedAt !== undefined
+          ? { expectedUpdatedAt: opts.expectedUpdatedAt }
+          : {}),
+      },
+    );
   }
 
   static async getCase(

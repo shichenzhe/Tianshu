@@ -50,6 +50,12 @@
  * runTestSteps 的 onStep 推进内存表（live-steps）并广播 uitest:stepFinished
  * （经 runnerOverride.lastOptions.onStep 手动驱动）；运行结束与重放中断都
  * 清表；uitest:runGet 在 running 且内存里有行时顶替库里的步骤行。
+ * DR 批3 Task 5（DR45 / DR61–DR64）：uitest:caseUpdate 多收 configJson（字符串
+ * 先过 parseCaseConfig、不合法原样报错；null=清配置）；详情页四通道
+ * caseVersions / caseVersionGet / caseRollback / harList（注册在
+ * uitest-ipc-case-detail.ts）——通道总数四十一，这里只钉注册，入参校验与
+ * 透传在 uitest-ipc-case-detail.test；runGet 对别人的 runId 回 null（归属先于
+ * 内存表顶替）。
  */
 import {
   existsSync,
@@ -433,7 +439,7 @@ beforeEach(() => {
 });
 
 describe("registerUitestIpc 通道注册", () => {
-  it("三十七通道全注册（handleUser 捕获；三期 Task 5 起含凭据三通道 + Task 6 setBaseline + Task 8 exportSpec；四期 T4 +中心库编排三通道；四期四线 T3 +团队凭据上传编排；第二批 Task 4 +录制四通道；工程版批 5 +traceRead；DR 批1 Task 7 +caseRunStats 取代批 6 flakeSummary；PA 批 4b +pickUploadFiles；DR 批1 Task 4 +目录与本地字段七通道；DR 批1 Task 5 +caseDuplicate；DR 批1 Task 8 +runMany/runManyCancel；DR 批2 Task 1 +runListAll；DR 批2 Task 2 +runPrune）", () => {
+  it("四十一通道全注册（handleUser 捕获；三期 Task 5 起含凭据三通道 + Task 6 setBaseline + Task 8 exportSpec；四期 T4 +中心库编排三通道；四期四线 T3 +团队凭据上传编排；第二批 Task 4 +录制四通道；工程版批 5 +traceRead；DR 批1 Task 7 +caseRunStats 取代批 6 flakeSummary；PA 批 4b +pickUploadFiles；DR 批1 Task 4 +目录与本地字段七通道；DR 批1 Task 5 +caseDuplicate；DR 批1 Task 8 +runMany/runManyCancel；DR 批2 Task 1 +runListAll；DR 批2 Task 2 +runPrune；DR 批3 Task 5 +详情页四通道 caseVersions/caseVersionGet/caseRollback/harList）", () => {
     const channels = vi
       .mocked(handleUserMock)
       .mock.calls.map(([ch]) => ch as string);
@@ -476,9 +482,13 @@ describe("registerUitestIpc 通道注册", () => {
         "uitest:runManyCancel",
         "uitest:runListAll",
         "uitest:runPrune",
+        "uitest:caseVersions",
+        "uitest:caseVersionGet",
+        "uitest:caseRollback",
+        "uitest:harList",
       ]),
     );
-    expect(channels).toHaveLength(37);
+    expect(channels).toHaveLength(41);
   });
 
   it("caseGet 透传 getCase（userId 归属）", async () => {
@@ -2121,6 +2131,88 @@ describe("caseUpdate 扩展（编辑器第一批 spec R8/R9）", () => {
     expect(prismaStub.testCase.findFirst).not.toHaveBeenCalled();
   });
 
+  // DR 批3 Task 5（DR45）：configJson 进 patch——字符串或 null（null=清配置
+  // 回全缺省）；字符串先过 core 的 parseCaseConfig，不合法原样报错（坏配置
+  // 落库后要到重放时才炸）；类型不对在触仓储之前拒。patch 里没给 configJson
+  // 的既有用例（上面几条）钉的是「不落键」
+  it("configJson 合法 → 透传 repo（data 含那个字符串）", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue({
+      id: 5,
+      stepsJson: "[]",
+      centralId: null,
+    });
+    prismaStub.testCase.update.mockResolvedValue(makeCaseRow());
+    const configJson = JSON.stringify({
+      vars: { u: "alice" },
+      stepScreenshots: true,
+    });
+
+    await handler("uitest:caseUpdate")(undefined, UID, 5, { configJson });
+
+    expect(prismaStub.testCase.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 5 },
+        data: expect.objectContaining({ configJson }),
+      }),
+    );
+  });
+
+  it('configJson 是 {"retryCount":9}（取值超上限）→ 抛「configJson 校验失败：…」，不触仓储', async () => {
+    await expect(
+      handler("uitest:caseUpdate")(undefined, UID, 5, {
+        configJson: '{"retryCount":9}',
+      }),
+    ).rejects.toThrow("configJson 校验失败：");
+    expect(prismaStub.testCase.findFirst).not.toHaveBeenCalled();
+    expect(prismaStub.testCase.update).not.toHaveBeenCalled();
+  });
+
+  it("configJson 不是合法 JSON → 抛「configJson 解析失败：…」，不触仓储", async () => {
+    await expect(
+      handler("uitest:caseUpdate")(undefined, UID, 5, {
+        configJson: '{"vars":',
+      }),
+    ).rejects.toThrow("configJson 解析失败：");
+    expect(prismaStub.testCase.findFirst).not.toHaveBeenCalled();
+    expect(prismaStub.testCase.update).not.toHaveBeenCalled();
+  });
+
+  it("configJson: null → data 里 configJson: null（清配置回全缺省）", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue({
+      id: 5,
+      stepsJson: "[]",
+      centralId: null,
+    });
+    prismaStub.testCase.update.mockResolvedValue(makeCaseRow());
+
+    await handler("uitest:caseUpdate")(undefined, UID, 5, { configJson: null });
+
+    expect(prismaStub.testCase.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 5 },
+        data: expect.objectContaining({ configJson: null }),
+      }),
+    );
+  });
+
+  // 标题的 %s 取第一列的标签而不是值本身：%j 碰上数组实参会按 printf
+  // 参数表展开，%s 碰上对象只给 [object Object]
+  it.each([
+    ["数字", 5],
+    ["对象", {}],
+    ["布尔", true],
+    ["数组", []],
+  ])(
+    "configJson 是%s → 抛「configJson 必须为字符串或 null」，不触仓储",
+    async (_label, configJson) => {
+      await expect(
+        handler("uitest:caseUpdate")(undefined, UID, 5, { configJson }),
+      ).rejects.toThrow("configJson 必须为字符串或 null");
+      expect(prismaStub.testCase.findFirst).not.toHaveBeenCalled();
+      expect(prismaStub.testCase.update).not.toHaveBeenCalled();
+    },
+  );
+
   it('caseCreate stepsJson 缺省 → 落库 "[]"（空壳用例 R10）', async () => {
     prismaStub.testCase.create.mockResolvedValue(makeCaseRow());
     await handler("uitest:caseCreate")(undefined, UID, {
@@ -3093,7 +3185,10 @@ describe("replayCase 网络执行面（工程版批 2 Task 5：EN7 netMocks/EN8 
     // netMocks 缺席 → runner 不调 applyNetMocks（route 面在也不触）
     expect(pages[0].route as Mock).not.toHaveBeenCalled();
     // DR 批3 Task 3（DR75）：没开每步截图 → runTestSteps 的选项不落
-    // stepScreenshots 键（只有 === true 才透传）
+    // stepScreenshots 键（只有 === true 才透传）；先钉选项对象在——runTestSteps
+    // 没被调时 lastOptions 还是 beforeEach 留的 null，单报「选项对象不在」
+    // 比下一句在 null 上抛 TypeError 好读
+    expect(runnerOverride.lastOptions).toBeTypeOf("object");
     expect(runnerOverride.lastOptions).not.toHaveProperty("stepScreenshots");
   });
 
@@ -3213,6 +3308,7 @@ describe("replayCase 每步截图与 harName（DR 批3 Task 3：DR46 / DR74–DR
 
     await replayCase(UID, 5);
 
+    expect(runnerOverride.lastOptions).toBeTypeOf("object");
     expect(runnerOverride.lastOptions).not.toHaveProperty("stepScreenshots");
   });
 
@@ -4824,5 +4920,31 @@ describe("运行中的逐步结果（DR 批3 Task 4：内存表 + uitest:stepFin
     )) as { steps: unknown[] };
 
     expect(result.steps).toEqual([]);
+  });
+
+  it("uitest:runGet：别人的 runId → 即使主进程内存表里有这个 runId 的行也回 null（归属先于顶替）", async () => {
+    // run 9 归别人的用例：归属查询不命中 → getRunWithSteps 回 null
+    stubRunDetail("running", [DB_STEP_ROW]);
+    prismaStub.testCase.findFirst.mockResolvedValue(null);
+    // 内存表按 runId 分桶、不带归属——别人的 run 若正在跑，表里就有它的行
+    pushLiveStep(LIVE_RUN, {
+      index: 0,
+      kind: "goto",
+      status: "passed",
+      durationMs: 3,
+    });
+
+    await expect(
+      handler("uitest:runGet")(undefined, UID, LIVE_RUN),
+    ).resolves.toBeNull();
+
+    // 归属链照走（顶替在 getRunWithSteps 回 null 的早退之后，不是绕开它）
+    expect(prismaStub.testRun.findUnique).toHaveBeenCalledWith({
+      where: { id: LIVE_RUN },
+    });
+    expect(prismaStub.testCase.findFirst).toHaveBeenCalledWith({
+      where: { id: 5, userId: UID },
+      select: { id: true },
+    });
   });
 });

@@ -82,7 +82,10 @@
  *   归属预检（final review P2-1——多账号数据根隔离面），列/读批 2 HAR
  *   录制产物（<harDir>/<caseId>/<ts>.har）供会话 LLM 提炼 netMocks 草案
  *   ——仅请求面摘要回喂（≤20 条截断计数，body 不出），提炼结果经
- *   save_case 的 configJson.netMocks 落库；
+ *   save_case 的 configJson.netMocks 落库；DR 批3 Task 5：清单的列举与
+ *   fileName 的穿越守卫改用 har-files 的 listHarFiles / isHarFileName（规则
+ *   单份——详情页的 HAR 清单通道与 runCase 的 harName 同一条），清单的
+ *   输出文本不变；
  * - save_case：steps 省略汇总轨迹（白名单 goto/act/expect/screenshot
  *   进，snapshot/extract/close 不进——R11 extract 是证据型无重放语义，
  *   Review Focus 3）；保存后 openEphemeral 独立 context 同步验证重放
@@ -164,6 +167,7 @@ import { sealSecret } from "../../security/secret-field";
 import type { ToolContext, ToolDefinition } from "../agent/file-tools";
 import { fail } from "../agent/file-tools";
 import { describeCause } from "./ipc-args";
+import { isHarFileName, listHarFiles } from "./har-files";
 import { runDurationMs } from "./run-duration";
 import { CONTEXT_VIEWPORT, type UitestHost } from "./uitest-browser";
 import { annotateSnapshotFrames } from "./uitest-frame";
@@ -1556,38 +1560,40 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
       }
       const caseDir = path.join(deps.harDir(), String(args.caseId));
       if (args.fileName === undefined) {
-        let names: string[];
-        try {
-          names = (await fs.readdir(caseDir))
-            .filter((n) => n.endsWith(".har"))
-            .sort();
-        } catch {
+        // 目录不存在与「目录在但没有录制」是两句不同的引导——listHarFiles
+        // 对前者也回空数组，先探目录（stat 的任何失败都按目录不在）
+        const dirExists = await fs.stat(caseDir).then(
+          () => true,
+          () => false,
+        );
+        if (!dirExists) {
           return fail(`该用例无 HAR 录制目录: ${caseDir}`);
         }
-        if (names.length === 0) {
+        // 清单按文件名升序（录制文件名是时间戳，即从旧到新）——listHarFiles
+        // 的次序（修改时间从新到旧）是给详情页的，这里排回会话侧一直以来的
+        // 次序；列举本身共用那一处（DR 批3 Task 5）
+        const files = (await listHarFiles(caseDir)).sort((a, b) =>
+          a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+        );
+        if (files.length === 0) {
           return fail(
             "该用例无 HAR 录制文件（replayCase 开 harReplay 后重放即录制）",
           );
         }
-        const lines = await Promise.all(
-          names.map(async (n) => {
-            const st = await fs.stat(path.join(caseDir, n)).catch(() => null);
-            return `- ${n}${st ? `（${Math.max(1, Math.round(st.size / 1024))}KB）` : ""}`;
-          }),
+        const lines = files.map(
+          (f) => `- ${f.name}（${Math.max(1, Math.round(f.size / 1024))}KB）`,
         );
         return [`HAR 录制清单（用例 ${args.caseId}）：`, ...lines].join("\n");
       }
       // P2-1 路径穿越守卫（批 3 传导收口）：fileName 经 path.join 拼
       // caseDir——`../`/`..\\` 形态可逃出 <harDir>/<caseId>/ 读数据根外
-      // 任意文件；照 storageState 先例（:421-427）双分隔符判定：basename
-      // 按平台 sep 解析，`..\\sec.har` 在 Linux 是合法文件名恒等原串而
-      // 放行、流转 Windows 消费侧即真穿越——`/`/`\` 任一出现即拒，两平台
-      // 口径一致（basename 复检保留为冗余防线）
-      if (
-        args.fileName.includes("/") ||
-        args.fileName.includes("\\") ||
-        args.fileName !== path.basename(args.fileName)
-      ) {
+      // 任意文件。规则单份在 har-files 的 isHarFileName（DR 批3 Task 5）：
+      // 两个分隔符任一出现即拒——basename 按平台 sep 解析，`..\\sec.har` 在
+      // Linux 是合法文件名恒等原串而放行、流转 Windows 消费侧即真穿越，所以
+      // 分隔符判定要在两个平台一致；另拒含 NUL 的，并做 basename 复检（只多
+      // 拒 Windows 上带盘符的 `C:x.har`——按平台语义）；顺带要求以 .har 结尾
+      // （清单里只有 .har，读别的后缀本就没有出处）
+      if (!isHarFileName(args.fileName)) {
         return fail("fileName 仅允许文件名（不含路径分隔符）");
       }
       const filePath = path.join(caseDir, args.fileName);

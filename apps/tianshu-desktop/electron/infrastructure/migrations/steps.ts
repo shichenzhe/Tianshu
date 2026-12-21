@@ -503,7 +503,8 @@ export async function ensureTestCaseCentralUniqueIndex(): Promise<void> {
 /**
  * testCase 表加列（uitest 工程版批 1，EN1 2026-12-07）：用例级配置
  * configJson（vars/datasets/netMocks/viewport/locale/timezone/
- * stopOnFailure/retryCount/harReplay）。启动幂等补建
+ * stopOnFailure/retryCount/harReplay/stepScreenshots——第十键，DR 批3 DR73
+ * 加）。启动幂等补建
  * （ensureProviderColumns 先例——SQLite ALTER ADD COLUMN 无 IF NOT
  * EXISTS 形态，先查 pragma_table_info 判列存在再补；不走 v1 快照避免
  * 指纹变化触发旧库 drop 重建）。

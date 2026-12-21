@@ -3559,6 +3559,22 @@ describe("uitest_har（工程版批 3 EN10：HAR 录制情报回喂）", () => {
     }
   });
 
+  // DR 批3 Task 5：穿越守卫改用 har-files 的 isHarFileName（规则单份——与
+  // runCase 的 harName 同一条）。带路径的照旧拒；另外不以 .har 结尾的与含
+  // NUL 的也拒（清单里只有 .har，读别的后缀本就没有出处；NUL 传给 fs 会被
+  // 截断）；文案不变
+  it("fileName 不是 .har 或含 NUL → 同一句 fail（守卫单份 isHarFileName）", async () => {
+    const { byName } = makeHarness();
+    for (const fileName of ["notes.txt", "x", "a\0.har"]) {
+      const out = await byName("uitest_har").execute(CTX, {
+        caseId: 12,
+        fileName,
+      });
+      expect(isToolError(out), JSON.stringify(fileName)).toBe(true);
+      expect(toolResultText(out)).toContain("fileName 仅允许文件名");
+    }
+  });
+
   it("fileName 指向非 JSON 文件 → fail 指名（非法 JSON）", async () => {
     const dir = path.join(tmpRoot, "har", "12");
     mkdirSync(dir, { recursive: true });

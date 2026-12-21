@@ -15,6 +15,8 @@ import {
   type E2ESession,
 } from '@tianshu/core';
 
+import { startRelayWithRetry } from '../support/relay-retry';
+
 /**
  * relay 链路成员身份（团队批 2026-11-28 Task 4，R51/R56）：
  * - req 帧 `memberAk` 字段 → 被控端 `fastify.inject` headers 重建
@@ -169,37 +171,6 @@ function fakeAppRecordingInject(recorded: RecordedInject[]): HeadlessRelayApp {
       return { subscribe: () => () => undefined };
     },
   };
-}
-
-interface RelayRetryOptions {
-  /** 最多尝试次数（含首次） */
-  attempts?: number;
-  /** 两次尝试之间的退避 */
-  backoffMs?: number;
-}
-
-/** 首连瞬态有界重试（probe-e1 定因）：满负载下本机 loopback 首连的
- * TCP/HTTP 升级偶发传输层瞬断（探针实证 ECONNRESET 即致「relay 首连
- * 失败」），生产语义是「重连自愈 + main.ts catch 记日志」，测试侧把
- * setup 前置对齐为有界重试。退避须 < 重连基数 1000ms：失败那次排下的
- * 重连定时器总被下一次 start 内的 stopHeadlessRelay 清掉，不会先触发
- * 产生僵尸连接；未完成升级的失败尝试不进 connections（桩的 connection
- * 事件只在升级完成后发），relay.connections[0] 仍是成功那次连接。
- * 任何启动失败都重试——static token 模式下 startHeadlessRelay 的
- * reject 只有首连失败一种来源；确定性错误到上限仍以原错误抛出，不掩盖 */
-async function startRelayWithRetry(
-  connect: () => Promise<void>,
-  { attempts = 3, backoffMs = 200 }: RelayRetryOptions = {},
-): Promise<void> {
-  for (let attempt = 1; ; attempt++) {
-    try {
-      await connect();
-      return;
-    } catch (error) {
-      if (attempt >= attempts) throw error;
-      await new Promise((resolve) => setTimeout(resolve, backoffMs));
-    }
-  }
 }
 
 describe('relay 链路成员身份（req 帧 memberAk → inject x-tianshu-member）', () => {
@@ -403,42 +374,5 @@ describe('relay 链路成员身份（req 帧 memberAk → inject x-tianshu-membe
     expect(injects[0].headers).toMatchObject({
       'x-tianshu-member': 'tsm-def456',
     });
-  });
-});
-
-describe('startRelayWithRetry（首连瞬态有界重试）', () => {
-  it('首次失败、第二次成功 → 成功，共调用 2 次', async () => {
-    let calls = 0;
-    const connect = (): Promise<void> => {
-      calls += 1;
-      return calls === 1
-        ? Promise.reject(new Error('relay 首连失败'))
-        : Promise.resolve();
-    };
-    await startRelayWithRetry(connect, { backoffMs: 0 });
-    expect(calls).toBe(2);
-  });
-
-  it('连续失败到上限 → 以最后一次的原错误抛出，恰调用 3 次', async () => {
-    const failure = new Error('relay 首连失败');
-    let calls = 0;
-    const connect = (): Promise<void> => {
-      calls += 1;
-      return Promise.reject(failure);
-    };
-    await expect(startRelayWithRetry(connect, { backoffMs: 0 })).rejects.toBe(
-      failure,
-    );
-    expect(calls).toBe(3);
-  });
-
-  it('首次成功不重试', async () => {
-    let calls = 0;
-    const connect = (): Promise<void> => {
-      calls += 1;
-      return Promise.resolve();
-    };
-    await startRelayWithRetry(connect, { backoffMs: 0 });
-    expect(calls).toBe(1);
   });
 });

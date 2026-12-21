@@ -61,7 +61,8 @@
  *   （消息包含）、download 可选 args.name（文件名 glob），两者无定位（免定位
  *   集合在 lib/frames-usage.ts：不出定位链编辑器与所在框架区块、闸不查
  *   frames、切过去只清不完整的 frames）。
- * 表单头 kind 图标复用 StepTimeline 的 KIND_ICON（导出化单源）。
+ * 表单头 kind 图标复用 components/step-kind 的 KIND_ICON（单源：与步骤时间线、
+ * 步骤编辑器同一份映射）。
  */
 import { useId, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -88,7 +89,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { KIND_ICON } from "../StepTimeline";
+import { KIND_ICON } from "../step-kind";
 import { kindLabelKey, parseStepsError } from "../../lib/display";
 import {
   formShowsFrameBlock,

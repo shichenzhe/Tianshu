@@ -11,21 +11,12 @@
  */
 import { useTranslation } from "react-i18next";
 import {
-  Camera,
   Check,
   CircleAlert,
   CircleX,
-  GitBranch,
-  Globe,
   MinusCircle,
-  MousePointerClick,
-  Repeat,
-  ScanText,
-  SearchCheck,
-  Timer,
   type LucideIcon,
 } from "lucide-react";
-import type { UitestStep } from "@tianshu/core/uitest/schema";
 import { Badge } from "@/components/ui/badge";
 import type { UitestStepRow, UitestStepStatus } from "../api/uitest.api";
 import {
@@ -34,6 +25,7 @@ import {
   stepStatusKey,
   stepSummaryText,
 } from "../lib/display";
+import { KIND_ICON } from "./step-kind";
 
 export interface StepTimelineProps {
   /** 用例 stepsJson（或 run 的 stepsSnapshotJson） */
@@ -41,20 +33,6 @@ export interface StepTimelineProps {
   /** 运行详情态（可选）：按 stepIndex 对齐的步骤结果行 */
   results?: UitestStepRow[];
 }
-
-// 编辑器第一批 Task 5 导出化：step-forms 表单头复用同一映射（单源）。
-// EN3（工程版批 1）：loop/branch 两键编译闭合（Repeat/GitBranch）——
-// 块 kind 的完整编辑 UI 后置批 7，此处只保时间线可渲染
-export const KIND_ICON: Record<UitestStep["kind"], LucideIcon> = {
-  goto: Globe,
-  act: MousePointerClick,
-  extract: ScanText,
-  expect: SearchCheck,
-  wait: Timer,
-  screenshot: Camera,
-  loop: Repeat,
-  branch: GitBranch,
-};
 
 const STEP_STATUS_CLASS: Record<UitestStepStatus, string> = {
   passed: "text-emerald-600 dark:text-emerald-400",

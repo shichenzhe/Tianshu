@@ -14,6 +14,7 @@ import { invoke } from "@/lib/ipc";
 import type { UitestTrace } from "@tianshu/core/uitest/runner";
 import type { UitestUploadPickResult } from "@tianshu/core/uitest/upload";
 import type { UitestFailureHint } from "@tianshu/core/uitest/failure-classify";
+import type { CaseVersionSummary } from "@tianshu/core/uitest/version-diff";
 
 // screencast 帧载荷单份透出（单源 electron uitest-screencast.ts；照
 // automation.api UitestTarget re-export 先例——electron 相对路径直引源码，
@@ -65,7 +66,7 @@ export interface UitestCaseRow {
   stepsJson: string;
   /** 用例级配置 JSON（EN1 工程版批 1：@tianshu/core parseCaseConfig 域
    *  vars/datasets/netMocks/viewport/locale/timezone/stopOnFailure/
-   *  retryCount/harReplay；null=全缺省） */
+   *  retryCount/harReplay/stepScreenshots（DR73）；null=全缺省） */
   configJson: string | null;
   tagsJson: string | null;
   enabled: boolean;
@@ -122,6 +123,10 @@ export interface UitestCasePatch {
   baseUrl?: string;
   stepsJson?: string;
   tagsJson?: string;
+  /** 用例配置 JSON 文本（DR67）：字符串由主进程过 core 的 parseCaseConfig
+   *  校验、不合法原样报错；null = 清掉配置（回全缺省）——清配置传 null、别传
+   *  ""：空串会被判成内容变了，多出一版 */
+  configJson?: string | null;
   enabled?: boolean;
   credentialId?: number | null;
   expectedUpdatedAt?: string;
@@ -336,6 +341,48 @@ export interface UitestRunPruneResult {
   bytes: number;
 }
 
+/** 版本的来源（testCaseVersion.source 列）：human 人工保存 / ai 会话 save_case
+ *  / heal 自愈 / team 拉取与同步 / rollback 回滚（DR 批3 Task 7，DR61） */
+export type UitestCaseVersionSource =
+  "human" | "ai" | "heal" | "team" | "rollback";
+
+/** 版本历史的一行（uitest:caseVersions 出参，DR64 的瘦身行）：最新在前、不带
+ *  stepsJson——单版的整行走 caseVersionGet */
+export interface UitestCaseVersionRow {
+  version: number;
+  source: UitestCaseVersionSource;
+  /** 主进程回 Date 实例，这里归一成 ISO */
+  createdAt: string;
+  /** 相对上一版的变化摘要（core 的 version-diff 现算，字段单份在 core）；
+   *  null = 第 1 版，或上一版已被裁剪（无从对照） */
+  summary: CaseVersionSummary | null;
+}
+
+/** 某一版的整行（uitest:caseVersionGet 出参，DR64 完整快照）：版本对照与
+ *  「看这一版」的数据源 */
+export interface UitestCaseVersionDetail {
+  version: number;
+  source: UitestCaseVersionSource;
+  createdAt: string;
+  name: string;
+  baseUrl: string | null;
+  description: string | null;
+  /** 标签 JSON 文本；库里是可空列，null 归一成 "[]"（空标签集） */
+  tagsJson: string;
+  stepsJson: string;
+  configJson: string | null;
+}
+
+/** 该用例已录的一个 HAR 文件（uitest:harList 出参，DR46）：「运行 ▾」菜单挑
+ *  一份录制回放的数据源 */
+export interface UitestHarFile {
+  name: string;
+  /** 字节数 */
+  size: number;
+  /** 文件修改时间——录制落盘的时刻；主进程回 Date 实例，这里归一成 ISO */
+  recordedAt: string;
+}
+
 /** wire 行日期字段：结构化克隆到达为 Date，JSON 中转则为 string */
 type WireDate = Date | string;
 
@@ -388,6 +435,29 @@ interface FolderWireRow extends Omit<
 > {
   createdAt: WireDate;
   updatedAt: WireDate;
+}
+
+interface CaseVersionWireRow extends Omit<UitestCaseVersionRow, "createdAt"> {
+  createdAt: WireDate;
+}
+
+/** 某一版整行的线上形状：testCaseVersion 表全列——比 UitestCaseVersionDetail
+ *  多出 id / userId / caseId 三个库列（渲染层没有消费方，归一时不带出）；
+ *  tagsJson 是可空列，建用例的写径会落 null */
+interface CaseVersionWireDetail {
+  version: number;
+  source: UitestCaseVersionSource;
+  createdAt: WireDate;
+  name: string;
+  baseUrl: string | null;
+  description: string | null;
+  tagsJson: string | null;
+  stepsJson: string;
+  configJson: string | null;
+}
+
+interface HarWireFile extends Omit<UitestHarFile, "recordedAt"> {
+  recordedAt: WireDate;
 }
 
 /** 日期归一 ISO（两种 wire 形状统一出口） */
@@ -451,6 +521,44 @@ function toCredentialRow(row: CredentialWireRow): UitestCredentialRow {
   };
 }
 
+function toCaseVersionRow(row: CaseVersionWireRow): UitestCaseVersionRow {
+  return { ...row, createdAt: iso(row.createdAt) };
+}
+
+/** 逐字段写出（不展开整行）：出参恰是声明的九个键——三个库列不带出，
+ *  tagsJson 的 null 兜成 "[]"（core 的 CaseVersionContent 要 string） */
+function toCaseVersionDetail(
+  row: CaseVersionWireDetail,
+): UitestCaseVersionDetail {
+  return {
+    version: row.version,
+    source: row.source,
+    createdAt: iso(row.createdAt),
+    name: row.name,
+    baseUrl: row.baseUrl,
+    description: row.description,
+    tagsJson: row.tagsJson ?? "[]",
+    stepsJson: row.stepsJson,
+    configJson: row.configJson,
+  };
+}
+
+function toHarFile(file: HarWireFile): UitestHarFile {
+  return { ...file, recordedAt: iso(file.recordedAt) };
+}
+
+/** 用例人工编辑写径（caseUpdate / caseRollback——回滚经主进程的 updateCase
+ *  走同一把乐观锁，DR61）的冲突识别（R8）：仅 UITEST_CASE_STALE 前缀命中时
+ *  剥前缀转抛 CaseStaleConflictError，其余错误原样上抛 */
+function rethrowStaleConflict(e: unknown): never {
+  if (e instanceof Error && e.message.startsWith("UITEST_CASE_STALE")) {
+    throw new CaseStaleConflictError(
+      e.message.slice("UITEST_CASE_STALE: ".length),
+    );
+  }
+  throw e;
+}
+
 export class UitestApi {
   /** 用例列表（当前工作空间，最近编辑在前） */
   static async caseList(workspaceId: number): Promise<UitestCaseRow[]> {
@@ -473,14 +581,7 @@ export class UitestApi {
         await invoke<CaseWireRow>("uitest:caseUpdate", id, patch),
       );
     } catch (e) {
-      // R8 乐观锁冲突识别：仅 UITEST_CASE_STALE 前缀命中时剥前缀转抛，
-      // 其余错误原样上抛
-      if (e instanceof Error && e.message.startsWith("UITEST_CASE_STALE")) {
-        throw new CaseStaleConflictError(
-          e.message.slice("UITEST_CASE_STALE: ".length),
-        );
-      }
-      throw e;
+      rethrowStaleConflict(e);
     }
   }
 
@@ -499,12 +600,25 @@ export class UitestApi {
    *  opts.observe（R21，缺省 true）：runId 维度 screencast 帧推运行结果页
    *  的实时画面区（RunView 经 useRunFrames 订阅；runStarted 事件自 DR 批1
    *  起恒发，不受 observe 门控）——用户在场按按钮即观察；显式 false 关帧流
-   *  省带宽 */
+   *  省带宽。opts.harName（DR 批3 Task 3，DR46 / DR67）：挑一份该用例已录的
+   *  HAR 回放（harList 给的文件名）——通道的后三个位置参数是 varsOverride /
+   *  harReplayPath / harName，这里只用首尾两个，中间两个补 undefined；不给
+   *  harName 时入参形状不变（只有 caseId 与 observe） */
   static async runCase(
     caseId: number,
-    opts?: { observe?: boolean },
+    opts?: { observe?: boolean; harName?: string },
   ): Promise<UitestRunSummary> {
-    return invoke<UitestRunSummary>("uitest:runCase", caseId, opts?.observe);
+    if (opts?.harName === undefined) {
+      return invoke<UitestRunSummary>("uitest:runCase", caseId, opts?.observe);
+    }
+    return invoke<UitestRunSummary>(
+      "uitest:runCase",
+      caseId,
+      opts?.observe,
+      undefined,
+      undefined,
+      opts.harName,
+    );
   }
 
   /** 某用例运行历史（最新在前；opts.limit 缺省全量）；opts.slim=true 主
@@ -832,5 +946,63 @@ export class UitestApi {
   /** 停止当前批量（跑完手里这个再停）：没有批量在跑时返回 cancelled:false */
   static async runManyCancel(): Promise<{ cancelled: boolean }> {
     return invoke<{ cancelled: boolean }>("uitest:runManyCancel");
+  }
+
+  // —— 用例详情页的四个通道（DR 批3 Task 7；主进程契约在 DR 批3 Task 3 /
+  //    Task 5，规格 DR46、DR61–DR67）：通道是位置参数；入参校验、归属与错误
+  //    文案全在主进程，这里只做薄封装——日期归一 ISO，失败原样上抛（回滚
+  //    的乐观锁冲突例外，见 caseRollback）——
+
+  /** 版本历史（最新在前；瘦身行不带 stepsJson，单版走 caseVersionGet）。
+   *  别人的用例主进程抛「用例不存在或无权访问」 */
+  static async caseVersions(caseId: number): Promise<UitestCaseVersionRow[]> {
+    const rows = await invoke<CaseVersionWireRow[]>(
+      "uitest:caseVersions",
+      caseId,
+    );
+    return rows.map(toCaseVersionRow);
+  }
+
+  /** 某一版的整行（含 stepsJson / configJson）；null = 版本不存在或不是本人 */
+  static async caseVersionGet(
+    caseId: number,
+    version: number,
+  ): Promise<UitestCaseVersionDetail | null> {
+    const row = await invoke<CaseVersionWireDetail | null>(
+      "uitest:caseVersionGet",
+      caseId,
+      version,
+    );
+    return row === null ? null : toCaseVersionDetail(row);
+  }
+
+  /** 回滚到某一版（DR61）：主进程把那一版的六个内容字段经 updateCase 写回，
+   *  产生来源为 rollback 的新版本，返回更新后的用例行。expectedUpdatedAt
+   *  必给（ISO——回滚覆盖当前内容，先确认看到的就是库里的）：过期时与
+   *  caseUpdate 同一映射，转抛 CaseStaleConflictError；版本不在、团队只读行
+   *  等其余拒绝原样上抛（文案是中文，调用方直接 toast） */
+  static async caseRollback(
+    caseId: number,
+    version: number,
+    expectedUpdatedAt: string,
+  ): Promise<UitestCaseRow> {
+    try {
+      return toCaseRow(
+        await invoke<CaseWireRow>(
+          "uitest:caseRollback",
+          caseId,
+          version,
+          expectedUpdatedAt,
+        ),
+      );
+    } catch (e) {
+      rethrowStaleConflict(e);
+    }
+  }
+
+  /** 该用例已录的 HAR 文件（按录制时间从新到旧；没录过是空数组） */
+  static async harList(caseId: number): Promise<UitestHarFile[]> {
+    const files = await invoke<HarWireFile[]>("uitest:harList", caseId);
+    return files.map(toHarFile);
   }
 }

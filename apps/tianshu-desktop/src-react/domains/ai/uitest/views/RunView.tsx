@@ -6,8 +6,10 @@
  * run-header）+ 两栏——左 320px 步骤清单（StepListPane），右自适应：实时画面
  * （LiveFrame）、错误摘要卡（ErrorSummaryCard）、运行查看器（RunViewer）。
  * - 取数：runId 取自路由参数（纯数字才合法，否则按「不存在」处理、不发
- *   runGet）；运行 ["uitest","run",runId]（runGet）、用例 ["uitest","case",
- *   caseId]（caseGet——拿到运行之后才查，RunPage 只在就绪态挂）、trace
+ *   runGet）；运行 ["uitest","run",runId]（runGet）、用例
+ *   ["uitest","cases","detail",caseId]（caseGet——键是 lib/case-detail-route 的
+ *   caseDetailKey，DR 批3 Task 7 / B3-5：挂在用例列表前缀之下，与详情页共用
+ *   一份缓存；拿到运行之后才查，RunPage 只在就绪态挂）、trace
  *   ["uitest","trace",runId]（readTrace，retry: false，运行结束后才启用——
  *   运行中拉到的只会是 {trace:null}：省一次读、不闪「没有诊断数据」；旧详情页
  *   的同一道门）；帧 useRunFrames(runId ?? 0)（运行 id 从 1 起，0 不会有帧命中）。
@@ -69,8 +71,10 @@ import {
   type StepCounts,
 } from "../components/run-viewer/step-list-pane";
 import { useRunFrames, useRunStartedFollow } from "../hooks/use-run-observe";
+import { caseDetailKey } from "../lib/case-detail-route";
 import { parseStepsOrEmpty } from "../lib/display";
 import { buildHealPrompt, HEAL_PROMPT_STORAGE_KEY } from "../lib/heal-prompt";
+import { hasPreviousEntry } from "../lib/history-entry";
 import { RUNS_PATH } from "../lib/run-list";
 import {
   defaultStepIndex,
@@ -252,26 +256,8 @@ function useHeal(
   };
 }
 
-/** 站内历史栈的下标（浏览器 / hash 历史）——react-router 的 getUrlBasedHistory
- *  把它放在 window.history.state.idx：本窗口的第一条应用记录是 0，push 才 +1、
- *  replace 只换 key 不换下标；拿不到（内存路由、还没初始化）为 null */
-function historyIndex(): number | null {
-  const state: unknown = window.history.state;
-  if (typeof state !== "object" || state === null) return null;
-  const idx = (state as { idx?: unknown }).idx;
-  return typeof idx === "number" ? idx : null;
-}
-
-/** 站内历史里有没有可以回去的前一项（R-17）。不能只看 location.key：点某一步
- *  的 setSearchParams(…, { replace: true }) 会换 key——直接落在运行页的用户点过
- *  一步就会被判成「站内来过」，后退一格会退到应用之外。所以有下标时以下标为
- *  准（0 就是首项）；拿不到下标（测试里的内存路由）才退回 key 判据 */
-function hasPreviousEntry(locationKey: string): boolean {
-  const idx = historyIndex();
-  return idx === null ? locationKey !== "default" : idx > 0;
-}
-
-/** 返回按钮的去处（R-17）：站内有前一项就后退；直接落在运行页（首项、没有
+/** 「返回」按钮的去处（R-17；判据单份在 lib/history-entry——用例详情页共用，
+ *  DR 批3 Task 7 / B3-18）：站内有前一项就后退；直接落在运行页（首项、没有
  *  可退的）就去运行记录页 */
 function useBack(): () => void {
   const navigate = useNavigate();
@@ -484,8 +470,10 @@ function RunPage({
   frame: string | null;
 }): JSX.Element {
   const { run, steps } = detail;
+  // 键与用例详情页同一份（caseDetailKey）：同一用例两页共用缓存，列表侧的
+  // ["uitest","cases"] 前缀失效也盖得到这里
   const caseQuery = useQuery({
-    queryKey: ["uitest", "case", run.caseId],
+    queryKey: caseDetailKey(run.caseId),
     queryFn: () => UitestApi.caseGet(run.caseId),
   });
   useCaseLoadFailureNotice(caseQuery.isError, caseQuery.error);

@@ -79,7 +79,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { KIND_ICON } from "../StepTimeline";
+import { KIND_ICON } from "../step-kind";
 import {
   kindLabelKey,
   parseStepsError,

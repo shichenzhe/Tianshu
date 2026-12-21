@@ -205,6 +205,15 @@ describe('server resume-first（审批消费批 Task 3）', () => {
           continuationChunks.some((chunk) => chunk.type === 'approval-request'),
         ).toBe(true);
       });
+      // 挂起登记晚于 approval-request chunk：agent 侧先读一次
+      // lastUserMessageId 才登记（chat-context-assembly 的 requestApproval）。
+      // 按登记面等齐再决议——只等 chunk 时，负载下决议可能早于登记，
+      // respond 找不到条目返回 false（2026-12-21 终验满负载实证；桌面 twin
+      // agent-loop / member-loop 用例同款按 pendingCount 等）
+      const internals = runner as unknown as RunnerInternals;
+      await waitFor(() => {
+        expect(internals.approvals.pendingCount).toBe(1);
+      });
       // 远程决议拒绝 → denied 回喂 → 流继续 finish
       expect(runner.approve('new-2', false)).toBe(true);
       await waitFor(() => {
@@ -214,7 +223,6 @@ describe('server resume-first（审批消费批 Task 3）', () => {
       });
       // 拒绝语义落地：文件未被删除（挂起审批未直通）
       expect(existsSync(join(dirs.workspace, 'b.txt'))).toBe(false);
-      const internals = runner as unknown as RunnerInternals;
       expect(internals.approvals.pendingCount).toBe(0);
       expect(await db.prisma.approvalPending.count()).toBe(0);
     } finally {

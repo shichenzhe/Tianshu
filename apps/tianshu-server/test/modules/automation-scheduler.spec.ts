@@ -406,6 +406,19 @@ describe('automation runner/scheduler 副本（GA-T5）', () => {
     );
 
     // 到期任务 + tick 轰几轮：在途不决策不双跑（run 行恒 1 条）
+    // start() 的崩溃残留回收（running 的 run 全部置 failed(interrupted)）会与
+    // 本用例刚建、仍在途的 run 行抢时序：run 行先于回收落库，即被回收成
+    // failed(interrupted)（2026-12-21 终验满负载实证）。生产里 start 只在
+    // 进程启动时调一次（无在途 run）；本用例验证的是 tick 不双跑，回收面
+    // 不在验证范围——钉成空操作（回收语义见「启动回收」用例）
+    jest
+      .spyOn(
+        scheduler as unknown as {
+          recoverInterruptedRuns: () => Promise<void>;
+        },
+        'recoverInterruptedRuns',
+      )
+      .mockResolvedValue(undefined);
     scheduler.start();
     await new Promise((resolve) => setTimeout(resolve, 250));
     const runs = await db.prisma.automationRun.findMany({
@@ -579,6 +592,31 @@ describe('automation runner/scheduler 副本（GA-T5）', () => {
     await new Promise((resolve) => setImmediate(resolve));
     expect(loggerSpy).toHaveBeenCalledTimes(1);
     expect(String(loggerSpy.mock.calls[0][0])).toContain('first db touch down');
+  });
+
+  it('启动回收：残留的 running run 置 failed(interrupted)——finishedAt 落值、不抛（崩溃残留语义）', async () => {
+    const task = await createTask(db, wsId, modelId, {
+      nextRunAt: new Date(Date.now() + 3_600_000),
+    });
+    const stale = await db.prisma.automationRun.create({
+      data: {
+        taskId: task.id,
+        workspaceId: wsId,
+        triggerType: 'schedule',
+        status: 'running',
+      },
+    });
+    scheduler.start();
+    await waitForDb(async () => {
+      const run = await db.prisma.automationRun.findUnique({
+        where: { id: stale.id },
+      });
+      if (run?.status !== 'failed') {
+        throw new Error('未回收');
+      }
+      expect(run.error).toBe('interrupted');
+      expect(run.finishedAt).not.toBeNull();
+    });
   });
 
   it('批3A：pickRetryTaskIds 指数退避 + 配置类不重试（@tianshu/core 单源消费面）', () => {

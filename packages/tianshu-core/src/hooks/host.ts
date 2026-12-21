@@ -304,8 +304,9 @@ export class HookHost {
    *  SessionEnd hook 才能触发；app_quit 回查落空 = 会话已解绑，与其余事件 /
    *  工具面 / 设置页同一口径回落数据根） */
   private readonly sessionCwd = new Map<number, string>();
-  /** 会话最近一次事件所用的权限模式（SessionEnd / PreCompact / SubagentStart /
-   *  SubagentStop 的调用方不带模式——载荷取记忆值，未触发过回合的会话为 default） */
+  /** 会话最近一次所用的权限模式：每回合起点刷新（onTurnStart），带模式的事件
+   *  emit 时也写；SessionEnd / PreCompact / SubagentStart / SubagentStop 的调用方
+   *  不带模式——载荷取记忆值，未触发过回合的会话为 default */
   private readonly lastPermissionMode = new Map<number, PermissionMode>();
   private readonly loggedFiles = new WeakSet<ParsedHookFile>();
   private readonly warned = new Set<string>();
@@ -359,6 +360,12 @@ export class HookHost {
     if (!(await this.isEnabled())) {
       return undefined;
     }
+    // 每回合起点都刷新记忆值：onTurnStart 只在首回合 / 压缩补发时 emit，模式
+    // 变更否则只能靠 UserPromptSubmit / Stop / 工具事件带进记忆——重新生成路径
+    // 没有 UserPromptSubmit，无工具调用且被中止 / 出错的轮会让 PreCompact /
+    // SessionEnd 报上一回合的旧模式。被「停止」收割的回合起点同样留下模式值
+    // （只是载荷信息字段，可接受）
+    this.lastPermissionMode.set(input.sessionId, input.permissionMode);
     return this.guard(
       "onTurnStart",
       async () => {
@@ -814,6 +821,9 @@ export class HookHost {
     reason: "app_quit" | "session_deleted",
     signal?: AbortSignal,
   ): Promise<void> {
+    // 模式在排队前取快照：排队期间该会话若被并发再删一次，第二个
+    // sessionDeleted 不再 emit 却仍清会话态（含记忆值）——不取快照会报 default
+    const permissionMode = this.lastPermissionMode.get(sessionId);
     await this.sessionEndGate.acquire();
     try {
       if (signal?.aborted) {
@@ -822,7 +832,7 @@ export class HookHost {
       await this.emit({
         event: "SessionEnd",
         sessionId,
-        permissionMode: this.lastPermissionMode.get(sessionId),
+        permissionMode,
         signal,
         fields: { reason },
       });

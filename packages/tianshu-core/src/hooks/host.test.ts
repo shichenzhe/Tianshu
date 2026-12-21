@@ -297,7 +297,6 @@ describe("SessionEnd 并发闸（挂账清偿批 2 H）", () => {
       // 16 + 16 + 8：每轮放行后恰好补进下一批
       expect(rounds).toBe(3);
       expect(executor.peak()).toBe(SESSION_END_CONCURRENCY);
-      expect(executor.peak()).toBeLessThanOrEqual(SESSION_END_CONCURRENCY);
       expect(new Set(executor.seen).size).toBe(40);
       // 预算定时器随结算完成收掉（修复轮 F-3 随并发闸保持）
       expect(vi.getTimerCount()).toBe(0);
@@ -518,5 +517,55 @@ describe("四个事件的 permission_mode 取会话记忆值（挂账清偿批 2
       ["PreCompact", "default"],
       ["PreCompact", "full"],
     ]);
+  });
+
+  it("每回合起点刷新记忆值：第二回合换了模式且没有别的事件 emit，PreCompact / SessionEnd 报新模式", async () => {
+    const t = await rememberedHost();
+    await startSession(t.host, 1, "default");
+    // 第二回合：会话已 start 过，onTurnStart 不 emit；也没有 UserPromptSubmit /
+    // 工具事件带进新模式（重新生成路径、无工具调用且被中止 / 出错的轮）
+    await startSession(t.host, 1, "full");
+    expect(t.command).not.toHaveBeenCalled();
+    await t.host.preCompact({ sessionId: 1, trigger: "manual" });
+    await t.host.sessionDeleted([1]);
+    expect(modesOf(t.command)).toEqual([
+      ["PreCompact", "full"],
+      ["SessionEnd", "full"],
+    ]);
+  });
+
+  it("SessionEnd 在闸外排队期间对该会话再删一次：载荷仍报排队前的模式快照", async () => {
+    const executor = gatedExecutor();
+    const { host } = await sessionEndHost(executor, 60_000);
+    // 16 个会话占满名额
+    const running = sessionIdsFrom(1, 16);
+    for (const sessionId of running) {
+      await startSession(host, sessionId);
+    }
+    const inFlight = running.map((sessionId) =>
+      host.sessionDeleted([sessionId]),
+    );
+    await tick();
+    expect(executor.inFlight()).toBe(16);
+    // 会话 20 的 SessionEnd 在闸外排队
+    await startSession(host, 20, "full");
+    const queued = host.sessionDeleted([20]);
+    await tick();
+    expect(executor.seen).not.toContain("20");
+    // 排队期间并发再删一次：不再 emit（未在册），但会话态照清（含记忆值）
+    await host.sessionDeleted([20]);
+    // 轮到它评估：载荷仍是排队前的快照
+    while (executor.release() > 0) {
+      await tick();
+    }
+    await Promise.all([...inFlight, queued]);
+    const payload = payloadsOf(executor.command).find(
+      (p) => p.session_id === "20",
+    );
+    expect(payload).toMatchObject({
+      hook_event_name: "SessionEnd",
+      reason: "session_deleted",
+      permission_mode: "full",
+    });
   });
 });

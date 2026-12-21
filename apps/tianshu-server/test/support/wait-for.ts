@@ -19,3 +19,25 @@ export async function waitFor(
     }
   }
 }
+
+/** 异步断言轮询：断言返回 Promise（库态——fire-and-forget 落库之后才查
+ *  得到的行等）。同步版 waitFor 的 try/catch 接不住异步回调的拒绝——异步
+ *  断言传给它会假通过，故另立；同步检查亦可收（await 同步返回值无副作用）。
+ *  默认上限同 waitFor（10s）——用例显式超时须大于它 */
+export async function waitForAsync(
+  assertion: () => void | Promise<void>,
+  timeoutMs = 10_000,
+): Promise<void> {
+  const startedAt = Date.now();
+  for (;;) {
+    try {
+      await assertion();
+      return;
+    } catch (e) {
+      if (Date.now() - startedAt > timeoutMs) {
+        throw e;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  }
+}

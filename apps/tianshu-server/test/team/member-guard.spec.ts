@@ -20,6 +20,7 @@ import { TeamStatusFilter } from 'src/modules/team/team-status.filter';
 import { LoggerFactory } from 'src/commons/log/logger-factory';
 import { TeamMemberService } from 'src/modules/team/team-member.service';
 import { createTestDb, type TestDb } from '../support/test-db';
+import { waitForAsync } from '../support/wait-for';
 import { createTeamTestApp } from './team-test-app';
 import { asApiBody } from '../helpers/api-body';
 
@@ -76,6 +77,28 @@ describe('MemberGuard（一线团队鉴权 spec 2026-11-28）', () => {
     return svc.joinByInvite(inviteCode, displayName);
   };
 
+  /** 等审计行数增到 before+1（审计写入 fire-and-forget——按库态轮询；固定
+   *  sleep 在满负载下会抢在落库前数行，R162） */
+  const waitForAuditCount = async (before: number): Promise<void> => {
+    await waitForAsync(async () => {
+      expect(await db.prisma.memberActionLog.count()).toBe(before + 1);
+    });
+  };
+
+  /** 等最新一条审计行落库且 action 命中（同上按库态轮询） */
+  const latestAuditLog = async (action: string) => {
+    let log: Awaited<
+      ReturnType<TestDb['prisma']['memberActionLog']['findFirst']>
+    > | null = null;
+    await waitForAsync(async () => {
+      log = await db.prisma.memberActionLog.findFirst({
+        orderBy: { createdAt: 'desc' },
+      });
+      expect(log?.action).toBe(action);
+    });
+    return log!;
+  };
+
   beforeAll(async () => {
     originalToken = process.env[TOKEN_KEY];
     delete process.env[TOKEN_KEY]; // dev 放行：本 spec 不测静态 token 语义
@@ -108,13 +131,9 @@ describe('MemberGuard（一线团队鉴权 spec 2026-11-28）', () => {
     const before = await db.prisma.memberActionLog.count();
     const res = await request(server).get('/probe/team').expect(401);
     expect(asApiBody(res).success).toBe(false);
-    // I1 起审计 fire-and-forget（fail-open）——让出事件循环后行应已落库
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(await db.prisma.memberActionLog.count()).toBe(before + 1);
-    const log = await db.prisma.memberActionLog.findFirst({
-      orderBy: { createdAt: 'desc' },
-    });
-    expect(log!.action).toBe('authFail');
+    // I1 起审计 fire-and-forget（fail-open）——按库态轮询等行落库
+    await waitForAuditCount(before);
+    const log = await latestAuditLog('authFail');
     expect(log!.memberId).toBe('');
   });
 
@@ -126,13 +145,9 @@ describe('MemberGuard（一线团队鉴权 spec 2026-11-28）', () => {
       .set('X-Tianshu-Member', badAk)
       .expect(401);
     expect(asApiBody(res).success).toBe(false);
-    // I1 起审计 fire-and-forget（fail-open）——让出事件循环后行应已落库
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(await db.prisma.memberActionLog.count()).toBe(before + 1);
-    const log = await db.prisma.memberActionLog.findFirst({
-      orderBy: { createdAt: 'desc' },
-    });
-    expect(log!.action).toBe('authFail');
+    // I1 起审计 fire-and-forget（fail-open）——按库态轮询等行落库
+    await waitForAuditCount(before);
+    const log = await latestAuditLog('authFail');
     expect(log!.memberId).toBe('');
     expect(log!.detail).toContain(sha256Hex(badAk).slice(0, 16));
     expect(log!.detail).not.toContain(badAk);
@@ -162,12 +177,13 @@ describe('MemberGuard（一线团队鉴权 spec 2026-11-28）', () => {
       .get('/probe/team')
       .set('X-Tianshu-Member', issued.ak)
       .expect(200);
-    // fire-and-forget：让出事件循环后心动行应已落库
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    const row = await db.prisma.teamMember.findUnique({
-      where: { id: issued.memberId },
+    // fire-and-forget：按库态轮询等心动行落值
+    await waitForAsync(async () => {
+      const row = await db.prisma.teamMember.findUnique({
+        where: { id: issued.memberId },
+      });
+      expect(row!.lastSeenAt).toBeTruthy();
     });
-    expect(row!.lastSeenAt).toBeTruthy();
   });
 
   it('吊销后下一请求即拒（Review Focus 3）：revoke 硬删后同 AK 401 + authFail', async () => {
@@ -182,9 +198,8 @@ describe('MemberGuard（一线团队鉴权 spec 2026-11-28）', () => {
       .get('/probe/team')
       .set('X-Tianshu-Member', issued.ak)
       .expect(401);
-    // I1 起审计 fire-and-forget（fail-open）——让出事件循环后行应已落库
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(await db.prisma.memberActionLog.count()).toBe(before + 1);
+    // I1 起审计 fire-and-forget（fail-open）——按库态轮询等行落库
+    await waitForAuditCount(before);
   });
 
   it('直插 revoked 状态行同拒（resolveByAk 旁路防御面）', async () => {
@@ -197,10 +212,14 @@ describe('MemberGuard（一线团队鉴权 spec 2026-11-28）', () => {
         status: 'revoked',
       },
     });
+    const before = await db.prisma.memberActionLog.count();
     await request(server)
       .get('/probe/team')
       .set('X-Tianshu-Member', plain)
       .expect(401);
+    // 本用例的 authFail 审计行同样等落库——否则它会迟到进下一个用例的
+    // 计数窗口（下一个用例断言「恰多一行」，被迟到的旧行凑数或顶成 +2）
+    await waitForAuditCount(before);
   });
 
   it('member 角色打 owner 路由 → 403 真状态码 + forbidden 审计行（R54）', async () => {
@@ -213,13 +232,9 @@ describe('MemberGuard（一线团队鉴权 spec 2026-11-28）', () => {
     const body = asApiBody(res);
     expect(body.success).toBe(false);
     expect(body.code).toBe('4030');
-    // I1 起审计 fire-and-forget（fail-open）——让出事件循环后行应已落库
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(await db.prisma.memberActionLog.count()).toBe(before + 1);
-    const log = await db.prisma.memberActionLog.findFirst({
-      orderBy: { createdAt: 'desc' },
-    });
-    expect(log!.action).toBe('forbidden');
+    // I1 起审计 fire-and-forget（fail-open）——按库态轮询等行落库
+    await waitForAuditCount(before);
+    const log = await latestAuditLog('forbidden');
     expect(log!.memberId).toBe(issued.memberId);
     expect(log!.detail).toContain('required=owner');
     expect(log!.detail).toContain('role=member');
@@ -233,12 +248,8 @@ describe('MemberGuard（一线团队鉴权 spec 2026-11-28）', () => {
   it('直连腿（无 via 头）authFail 记 ip= 且不含 via=relay（R49 直连半边）', async () => {
     const before = await db.prisma.memberActionLog.count();
     await request(server).get('/probe/team').expect(401);
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(await db.prisma.memberActionLog.count()).toBe(before + 1);
-    const log = await db.prisma.memberActionLog.findFirst({
-      orderBy: { createdAt: 'desc' },
-    });
-    expect(log!.action).toBe('authFail');
+    await waitForAuditCount(before);
+    const log = await latestAuditLog('authFail');
     expect(log!.detail).toContain('ip=');
     expect(log!.detail).not.toContain('via=relay');
   });
@@ -250,12 +261,8 @@ describe('MemberGuard（一线团队鉴权 spec 2026-11-28）', () => {
       .set('X-Tianshu-Via', 'relay')
       .expect(401);
     expect(asApiBody(res).success).toBe(false);
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(await db.prisma.memberActionLog.count()).toBe(before + 1);
-    const log = await db.prisma.memberActionLog.findFirst({
-      orderBy: { createdAt: 'desc' },
-    });
-    expect(log!.action).toBe('authFail');
+    await waitForAuditCount(before);
+    const log = await latestAuditLog('authFail');
     expect(log!.detail).toContain('via=relay');
     expect(log!.detail).not.toContain('ip=');
   });
@@ -266,12 +273,8 @@ describe('MemberGuard（一线团队鉴权 spec 2026-11-28）', () => {
       .get('/probe/team')
       .set('X-Tianshu-Via', 'relay-evil')
       .expect(401);
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(await db.prisma.memberActionLog.count()).toBe(before + 1);
-    const log = await db.prisma.memberActionLog.findFirst({
-      orderBy: { createdAt: 'desc' },
-    });
-    expect(log!.action).toBe('authFail');
+    await waitForAuditCount(before);
+    const log = await latestAuditLog('authFail');
     expect(log!.detail).toContain('ip=');
     expect(log!.detail).not.toContain('via=relay');
   });
@@ -283,11 +286,7 @@ describe('MemberGuard（一线团队鉴权 spec 2026-11-28）', () => {
       .set('X-Tianshu-Member', issued.ak)
       .expect(403);
     expect(asApiBody(res).code).toBe('4030');
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    const log = await db.prisma.memberActionLog.findFirst({
-      orderBy: { createdAt: 'desc' },
-    });
-    expect(log!.action).toBe('forbidden');
+    const log = await latestAuditLog('forbidden');
     expect(log!.detail).toContain('ip=');
     expect(log!.detail).not.toContain('via=relay');
   });
@@ -300,11 +299,7 @@ describe('MemberGuard（一线团队鉴权 spec 2026-11-28）', () => {
       .set('X-Tianshu-Via', 'relay')
       .expect(403);
     expect(asApiBody(res).code).toBe('4030');
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    const log = await db.prisma.memberActionLog.findFirst({
-      orderBy: { createdAt: 'desc' },
-    });
-    expect(log!.action).toBe('forbidden');
+    const log = await latestAuditLog('forbidden');
     expect(log!.detail).toContain('via=relay');
     expect(log!.detail).not.toContain('ip=');
   });

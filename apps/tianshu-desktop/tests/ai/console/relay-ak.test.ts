@@ -70,7 +70,10 @@ interface TrackedConn {
 async function startFakeRelay() {
   const conns: TrackedConn[] = [];
   const sockets: import("ws").WebSocket[] = [];
-  const wss = new WebSocketServer({ port: 0 });
+  // 监听显式绑 127.0.0.1（= 客户端拨号的地址）：macOS 上缺省的双栈通配监听可以与
+  // 别的进程的 127.0.0.1 监听共用同一个端口号而被接管，全量并行时偶发首连失败
+  // 即此（2026-12-21 挂账清偿批 4，裁定 R210 / R213）
+  const wss = new WebSocketServer({ host: "127.0.0.1", port: 0 });
   wss.on("connection", (ws) => {
     sockets.push(ws);
     const frames: Array<Record<string, unknown>> = [];

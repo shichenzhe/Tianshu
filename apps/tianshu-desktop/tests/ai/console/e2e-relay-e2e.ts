@@ -175,7 +175,10 @@ class RelayTapProxy {
   }
 
   static async start(upstreamBaseUrl: string): Promise<RelayTapProxy> {
-    const wss = new WebSocketServer({ port: 0 });
+    // 监听显式绑 127.0.0.1（= 客户端拨号的地址）：macOS 上缺省的双栈通配监听可以与
+    // 别的进程的 127.0.0.1 监听共用同一个端口号而被接管，全量并行时偶发首连失败
+    // 即此（2026-12-21 挂账清偿批 4，裁定 R210 / R213）
+    const wss = new WebSocketServer({ host: "127.0.0.1", port: 0 });
     const proxy = new RelayTapProxy(wss);
     wss.on("connection", (downstream, req) => {
       proxy.connections += 1;

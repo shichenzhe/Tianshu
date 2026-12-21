@@ -119,7 +119,15 @@
     "stepsReadOnly": "——已转为只读",
     "runsTitle": "运行历史（{{count}}）",
     "runsEmpty": "暂无运行记录，点「重放」跑一次",
-    "runsLoadFailed": "运行历史加载失败：{{message}}"
+    "runsLoadFailed": "运行历史加载失败：{{message}}",
+    "info": {
+      "tags": "标签",
+      "enabled": "已启用",
+      "disabled": "已停用",
+      "modified": "{{time}}由{{source}}修改",
+      "expand": "展开",
+      "collapse": "收起"
+    }
   },
   "step": {
     "kindGoto": "打开",
@@ -672,5 +680,22 @@
     "done": "已删除 {{count}} 条运行记录，释放约 {{size}}",
     "doneOrphans": "没有可清理的运行记录；已清理约 {{size}} 的残留目录",
     "failed": "清理失败：{{message}}"
+  },
+  "stepList": {
+    "label": "用例步骤"
+  },
+  "versionSource": {
+    "human": "你",
+    "ai": "AI",
+    "heal": "AI 修复",
+    "team": "团队同步",
+    "rollback": "回滚"
+  },
+  "relativeTime": {
+    "justNow": "刚刚",
+    "minutesAgo": "{{n}} 分钟前",
+    "hoursAgo": "{{n}} 小时前",
+    "daysAgo": "{{n}} 天前",
+    "date": "{{date}}"
   }
 }

@@ -32,7 +32,8 @@
  *   不能因此没有「停止」）。
  * - 目录树收起且范围不是「全部用例」时，工具条上给一枚「目录：X ✕」范围
  *   标签（收起后没有别处写着表格显示的是哪个目录）。
- * - 发布 / 同步的目标连接照旧页面取（["server","connections"]），经
+ * - 发布 / 同步的目标连接取自 hooks/use-team-conn-id 的 useTeamConnId
+ *   （["server","connections"]，DR 批3 Task 10 起与用例详情页共用），经
  *   rowActions 传给每一行的菜单。
  */
 import {
@@ -45,7 +46,7 @@ import {
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
   CircleAlert,
@@ -58,7 +59,6 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import ServerApi from "@/domains/ai/server/api/server.api";
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import { CreateCaseDialog } from "../components/case-table/create-case-dialog";
 import { DuplicateCaseDialog } from "../components/case-table/duplicate-case-dialog";
@@ -98,6 +98,7 @@ import {
   type UseCaseTableResult,
 } from "../hooks/use-case-table";
 import { invalidateAfterCaseWrite } from "../hooks/invalidate-after-case-write";
+import { useTeamConnId } from "../hooks/use-team-conn-id";
 
 export default function CaseListView() {
   const table = useCaseTable();
@@ -181,24 +182,6 @@ function useBackgroundFailureNotice(failure: BackgroundFailure | null): void {
       toast.error(t("uitest:list.loadFailed", { message }));
     }
   }, [message, attempt, t]);
-}
-
-/** 发布 / 同步的目标连接（R72 同源口径）：已配置 memberAk 且已连接者取首个；
- *  无则发布面 toast 连接提示（团队 tab 面板独立判定，本地面互不影响） */
-function useTeamConnId(): string | null {
-  const connsQuery = useQuery({
-    queryKey: ["server", "connections"],
-    queryFn: () => ServerApi.listConnections(),
-  });
-  return useMemo(() => {
-    const usable = (connsQuery.data?.connections ?? []).filter(
-      (c) =>
-        typeof c.memberAk === "string" &&
-        c.memberAk.length > 0 &&
-        c.state === "connected",
-    );
-    return usable.length > 0 ? usable[0].id : null;
-  }, [connsQuery.data]);
 }
 
 /** 工具条的筛选有没有条件在生效（空白搜索等于没搜） */

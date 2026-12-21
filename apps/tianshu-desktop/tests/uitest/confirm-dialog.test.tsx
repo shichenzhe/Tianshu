@@ -4,6 +4,8 @@
  * 结果、红色确定按钮、缺省文案、前一个未答复又来一个时的收口。用一个探针
  * 组件调用 useConfirm，把 confirm 与 dialog 暴露给测试。真实 i18n（zh-CN）
  * 据文案断言；仓库未装 jest-dom，断言直读 DOM。
+ * DR 批3 Task 10（裁定 B3-16 / 台账 P3-90）：关框后焦点还给打开确认框那一刻
+ * 聚焦的元素，returnFocusTo 可指定别的目标（元素或 ref）。
  */
 import type { ReactNode } from "react";
 import {
@@ -60,12 +62,18 @@ let resolved: boolean | null = null;
 /** 每次发起的确认各自的结果，按发起顺序（null = 未决） */
 let outcomes: Array<boolean | null> = [];
 
-/** 探针组件：调用 useConfirm，把两个产物交给测试，并渲染 dialog */
-function Probe() {
+/** 探针组件：调用 useConfirm，把两个产物交给测试，并渲染 children（放一个
+ *  打开确认框前聚焦着的按钮）与 dialog */
+function Probe({ children }: { children?: ReactNode }) {
   const { confirm, dialog } = useConfirm();
   exposed.confirm = confirm;
   exposed.dialog = dialog;
-  return <>{dialog}</>;
+  return (
+    <>
+      {children}
+      {dialog}
+    </>
+  );
 }
 
 /** 发起一次确认并记下它的结果 */
@@ -84,8 +92,8 @@ beforeEach(() => {
   outcomes = [];
 });
 
-function renderProbe() {
-  return render(<Probe />);
+function renderProbe(children?: ReactNode) {
+  return render(<Probe>{children}</Probe>);
 }
 
 describe("useConfirm", () => {
@@ -174,5 +182,53 @@ describe("useConfirm", () => {
     unmount();
     await waitFor(() => expect(resolved).toBe(false));
     expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("关框后焦点还给打开确认框那一刻聚焦的元素（DR 批3 Task 10，裁定 B3-16 / 台账 P3-90）", async () => {
+    renderProbe(<button type="button">甲</button>);
+    const jia = screen.getByRole("button", { name: "甲" });
+    act(() => {
+      jia.focus();
+    });
+    expect(document.activeElement).toBe(jia);
+    ask({ title: "删除用例" });
+    // 框开着时焦点在框里
+    const cancel = await screen.findByRole("button", { name: "取消" });
+    expect(document.activeElement).toBe(cancel);
+    fireEvent.click(cancel);
+    await waitFor(() => expect(resolved).toBe(false));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    // 关框后还给甲（Radix 在 setTimeout(0) 里派发关闭事件，等一拍）
+    await waitFor(() => expect(document.activeElement).toBe(jia));
+  });
+
+  it("returnFocusTo 优先：甲聚焦时打开、传 returnFocusTo: 乙，点「取消」后是乙；给 ref 时聚焦关框那一刻的值，取不到就不聚焦", async () => {
+    renderProbe(
+      <>
+        <button type="button">甲</button>
+        <button type="button">乙</button>
+      </>,
+    );
+    const jia = screen.getByRole("button", { name: "甲" });
+    const yi = screen.getByRole("button", { name: "乙" });
+    act(() => {
+      jia.focus();
+    });
+    ask({ title: "删除用例", returnFocusTo: yi });
+    fireEvent.click(await screen.findByRole("button", { name: "取消" }));
+    await waitFor(() => expect(outcomes).toEqual([false]));
+    await waitFor(() => expect(document.activeElement).toBe(yi));
+    // ref 形态：关框那一刻读 current——还没挂上（null）就不聚焦，焦点落回 body
+    const ref = { current: null as HTMLElement | null };
+    ask({ title: "删除用例", returnFocusTo: ref });
+    fireEvent.click(await screen.findByRole("button", { name: "取消" }));
+    await waitFor(() => expect(outcomes).toEqual([false, false]));
+    await waitFor(() => expect(document.activeElement).toBe(document.body));
+    // 挂上了就聚焦
+    ref.current = jia;
+    ask({ title: "删除用例", returnFocusTo: ref });
+    fireEvent.click(await screen.findByRole("button", { name: "取消" }));
+    await waitFor(() => expect(outcomes).toEqual([false, false, false]));
+    await waitFor(() => expect(document.activeElement).toBe(jia));
   });
 });

@@ -119,7 +119,15 @@
     "stepsReadOnly": " — set to read-only",
     "runsTitle": "Run history ({{count}})",
     "runsEmpty": "No runs yet. Hit Replay to run once",
-    "runsLoadFailed": "Failed to load runs: {{message}}"
+    "runsLoadFailed": "Failed to load runs: {{message}}",
+    "info": {
+      "tags": "Tags",
+      "enabled": "Enabled",
+      "disabled": "Disabled",
+      "modified": "Modified {{time}} by {{source}}",
+      "expand": "Expand",
+      "collapse": "Collapse"
+    }
   },
   "step": {
     "kindGoto": "Open",
@@ -672,5 +680,22 @@
     "done": "Deleted {{count}} runs, freed about {{size}}",
     "doneOrphans": "No runs to delete; about {{size}} of leftover run folders were removed.",
     "failed": "Clean-up failed: {{message}}"
+  },
+  "stepList": {
+    "label": "Case steps"
+  },
+  "versionSource": {
+    "human": "You",
+    "ai": "AI",
+    "heal": "AI fix",
+    "team": "Team sync",
+    "rollback": "Rollback"
+  },
+  "relativeTime": {
+    "justNow": "Just now",
+    "minutesAgo": "{{n}} min ago",
+    "hoursAgo": "{{n}} hr ago",
+    "daysAgo": "{{n}} d ago",
+    "date": "{{date}}"
   }
 }

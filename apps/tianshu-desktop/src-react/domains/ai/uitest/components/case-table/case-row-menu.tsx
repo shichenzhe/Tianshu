@@ -11,29 +11,19 @@
  *   lib/case-table 的 isPublished）：打开、运行、从团队同步、在团队区打开、
  *   移动到…、优先级…（目录与优先级是本地字段，DR70；启停与删除被 R69 拦，
  *   UI 双层不给入口）。
- * - 发布相关的分流是旧 CaseRow 的原样搬迁，逻辑不改：publishBlockKey /
- *   handlePublish / doPublish / handleSync 与三种同步提示——
- *   R62/R73 拒发 UI 预检双层（登录态文件行永久拒发，文案引导重录铸凭据；
- *   缺 baseUrl 拒发）；credentialId 行（R85 三态）开携带对话框
- *   （PublishCarryDialog）而不是裸拒发；无团队连接前置提示不开对话框
- *   （评审 M1）；同步 detached=true=中心已删（已恢复私有可编辑）、
- *   credentialSkipped=团队凭据软删跳过对齐、否则已同步。发布成功后失效
- *   列表即得只读行（centralId 由主进程回填）。
+ * - 启停 / 删除 / 发布 / 同步四件事的行为（发布拒发预检分流、携带对话框的开合
+ *   状态、在途防重的 ref 守卫与 busy、删除确认框）自 DR 批3 Task 10 起在
+ *   hooks/use-case-actions 的 useCaseActions（用例详情页标题行的「⋯」也用它）；
+ *   这里的 useRowMenuActions 只留打开 / 在团队区打开两个导航，其余取自它。删除
+ *   项把「⋯」触发器经 requestDelete 的 returnFocusTo 传回去——确认框关框后焦点
+ *   回到触发器，而不是随菜单项卸载落到 body（裁定 B3-16 / 台账 P3-90）。
  * - 复制与移动的对话框在页面那层：复制要全量行做源下拉，移动对话框批量条
  *   （Task 14）也要用——这里只回调 onDuplicate / onMove。携带对话框只属于
- *   这一行，状态留在菜单里；优先级对话框是共享件（priority-dialog.tsx，
- *   批量条也用），这里只持有开合状态。「在团队区打开」跳团队分区
- *   （TeamView 接 ?focus=）。删除走 useConfirm（list.deleteTitle /
- *   list.deleteBody，红色确定）。
- * - 改动了用例数据（启停、删除、发布、同步、运行、优先级）之后失效
- *   ["uitest","cases"] 前缀键——同时命中带与不带 workspaceId 的列表查询。删除
- *   与从团队同步另外失效运行列表（invalidateAfterCaseWrite：删用例级联删运行行，
- *   运行记录页 JOIN 不到这一行了；同步把团队侧的用例名写回本地，运行列表行的
- *   caseName 跟着变）。
- * - 在途防重（DR 批1 终审修复）：启停 / 删除 / 发布 / 同步四件事共用一个 ref
- *   守卫 + busy 状态——useConfirm 一确认就关框、菜单项选中时菜单也已关，在途
- *   窗口里没有留驻的闸；在途中「⋯」触发器看着是禁用（aria-disabled）并
- *   转圈（可见反馈），入口函数里直接返回（判据）。触发器不用原生 disabled
+ *   这一行，开合状态在 useCaseActions 里，对话框由这里挂；优先级对话框是共享件
+ *   （priority-dialog.tsx，批量条也用），这里只持有开合状态。「在团队区打开」跳
+ *   团队分区（TeamView 接 ?focus=）。
+ * - 在途防重（DR 批1 终审修复）：在途中「⋯」触发器看着是禁用（aria-disabled）
+ *   并转圈（可见反馈），入口函数里直接返回（判据）。触发器不用原生 disabled
  *   （P3-87）：Radix 关菜单时把焦点还给触发器，原生禁用的按钮聚不上焦，键盘
  *   用户做完一次操作后焦点会掉到页面底部——所以在途时触发器「看着是禁用、
  *   打不开菜单，但仍然可聚焦」，开菜单的动作由触发器上的两个事件守卫拦掉，
@@ -77,10 +67,9 @@ import {
 import { cn } from "@/lib/utils";
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import { UitestApi, type UitestCaseRow } from "../../api/uitest.api";
-import { invalidateAfterCaseWrite } from "../../hooks/invalidate-after-case-write";
+import { useCaseActions, type CaseActions } from "../../hooks/use-case-actions";
 import { isPublished, toPriority } from "../../lib/case-table";
 import { runStatusKey } from "../../lib/display";
-import { useConfirm } from "../confirm-dialog";
 import { PriorityDialog } from "./priority-dialog";
 import { PublishCarryDialog } from "./publish-carry-dialog";
 
@@ -147,193 +136,21 @@ export interface CaseRowMenuProps extends CaseRowActions {
   children: ReactElement;
 }
 
-/** 发布拒发 UI 预检（R62/R73 双层的 UI 侧；主进程前置仍兜底）——四期四线
- *  R85 三态：登录态文件行永久拒发（legacy 不可携带，文案引导重录铸凭据）；
- *  缺 baseUrl 拒发；credentialId 行不再裸拒发——开携带对话框（勾选面） */
-function publishBlockKey(row: UitestCaseRow): string | null {
-  if (row.storageStateRelPath !== null) {
-    return "uitest:list.publishBlockedLegacy";
-  }
-  if (!row.baseUrl) {
-    return "uitest:list.publishBlockedBaseUrl";
-  }
-  return null;
-}
-
-/** 携带对话框确认时交给发布通道的选项 */
-interface PublishOptions {
-  carryCredential: boolean;
-  teamCredentialName?: string;
-}
-
-interface RowMenuActions {
-  openDetail: () => void;
-  openInTeam: () => void;
-  toggleEnabled: (next: boolean) => void;
-  requestDelete: () => Promise<void>;
-  publish: () => void;
-  doPublish: (opts?: PublishOptions) => Promise<void>;
-  sync: () => Promise<void>;
-  /** 启停 / 删除 / 发布 / 同步四件事里有在途的：触发器显示禁用态（aria-disabled，
-   *  不用原生 disabled——理由见触发器处）并转圈 */
-  busy: boolean;
-  /** 登录态用例的携带对话框开没开 */
-  carryOpen: boolean;
-  setCarryOpen: (open: boolean) => void;
-  /** 确认框的渲染结果，持有者把它放在 JSX 里 */
-  confirmDialog: ReactNode;
-}
-
-/** 行菜单各项的行为：打开 / 启停 / 删除 / 发布 / 同步。发布分流四件是旧
- *  CaseRow 的原样搬迁。
- *  在途防重：useConfirm 一确认就关框，菜单项选中时菜单也已关——在途窗口里
- *  没有留驻的闸。四件事共用一个 ref 守卫（判据：state 更新是异步的，挡不住
- *  同一轮的连点）加一个 busy 状态（可见反馈：「⋯」触发器看着是禁用并转圈
- *  ——aria-disabled，不用原生 disabled，理由见触发器处）。
- *  守卫放在动作入口（删除在出确认框之前；发布 / 同步在前置提示之后、通道
- *  调用之前） */
+/** 行菜单各项的行为：打开 / 在团队区打开两个导航在这里；启停 / 删除 / 发布 /
+ *  同步与它们的在途状态（busy）、携带对话框的开合、确认框都取自 useCaseActions
+ *  （hooks/use-case-actions，DR 批3 Task 10 搬出；发布分流的说明在那里） */
 function useRowMenuActions({
   row,
   teamConnId,
 }: {
   row: UitestCaseRow;
   teamConnId: string | null;
-}): RowMenuActions {
-  const { t } = useTranslation(["uitest"]);
+}): {
+  openDetail: () => void;
+  openInTeam: () => void;
+} & CaseActions {
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
-  const { confirm, dialog } = useConfirm();
-  const busyRef = useRef(false);
-  const [busy, setBusy] = useState(false);
-  const [carryOpen, setCarryOpen] = useState(false);
-
-  /** 四件事共用的在途闸：在途中再进来直接返回；跑完（成功或失败）复位 */
-  async function exclusive(action: () => Promise<void>): Promise<void> {
-    if (busyRef.current) return;
-    busyRef.current = true;
-    setBusy(true);
-    try {
-      await action();
-    } finally {
-      busyRef.current = false;
-      setBusy(false);
-    }
-  }
-
-  function reportFailure(e: unknown): void {
-    toast.error(t("uitest:list.actionFailed", { message: mapIpcError(e) }));
-  }
-
-  /** 失效用例列表（["uitest","cases"] 前缀键，带与不带 workspaceId 的都命中）——
-   *  只有启停 / 发布用（不进运行列表）；删除与从团队同步走
-   *  invalidateAfterCaseWrite（连带运行列表） */
-  async function invalidateCases(): Promise<void> {
-    await queryClient.invalidateQueries({ queryKey: ["uitest", "cases"] });
-  }
-
-  async function handleToggle(next: boolean) {
-    await exclusive(async () => {
-      try {
-        await UitestApi.caseUpdate(row.id, { enabled: next });
-        await invalidateCases();
-      } catch (e) {
-        reportFailure(e);
-      }
-    });
-  }
-
-  /** 删除：先确认（红色确定、写明运行历史一并删），确认后调通道、提示、失效
-   *  用例列表与运行列表（运行历史随用例级联删了）；失败 toast。入口守卫在出确认框
-   *  之前 */
-  async function requestDelete() {
-    if (busyRef.current) return;
-    const confirmed = await confirm({
-      title: t("uitest:list.deleteTitle"),
-      description: t("uitest:list.deleteBody", { name: row.name }),
-      destructive: true,
-    });
-    if (!confirmed || busyRef.current) return;
-    await exclusive(async () => {
-      try {
-        await UitestApi.caseDelete(row.id);
-        toast.success(t("uitest:list.toastDeleted"));
-        await invalidateAfterCaseWrite(queryClient);
-      } catch (e) {
-        reportFailure(e);
-      }
-    });
-  }
-
-  /** 发布到团队（R61 + 四期四线 R85 三态）：UI 预检分流——legacy 登录态
-   *  文件拒发引导重录 / 缺 baseUrl 拒发 / 无连接前置提示（评审 M1——不
-   *  开携带对话框）/ 登录态行开携带对话框（勾选面）/ 普通行直发（通道
-   *  调用与二线零 diff）；成功 toast 后失效列表——centralId 已由主进程
-   *  回填，行即转只读缓存形态。在途中前置提示照旧给，通道不再发 */
-  function handlePublish() {
-    const blocked = publishBlockKey(row);
-    if (blocked !== null) {
-      toast.error(t(blocked));
-      return;
-    }
-    if (teamConnId === null) {
-      // 评审 M1：连接前置——无连接不进携带对话框（确认前即提示）
-      toast.error(t("uitest:list.publishNoConnection"));
-      return;
-    }
-    if (row.credentialId !== null) {
-      // 登录态用例：携带对话框（勾选默认开 + 团队名缺省本地凭据名）
-      if (!busyRef.current) setCarryOpen(true);
-      return;
-    }
-    void doPublish(undefined);
-  }
-
-  /** 通道调用收口（普通行直发 opts=undefined——载荷恰 {caseId, connId}
-   *  二线零 diff；携带路径带 carryCredential/teamCredentialName）。携带对话框
-   *  的「发布」也走这里：对话框开着时在途窗口里再确认一次不会发第二个 */
-  async function doPublish(opts?: PublishOptions) {
-    if (teamConnId === null) {
-      toast.error(t("uitest:list.publishNoConnection"));
-      return;
-    }
-    await exclusive(async () => {
-      try {
-        await (opts === undefined
-          ? UitestApi.casePublishToTeam(row.id, teamConnId)
-          : UitestApi.casePublishToTeam(row.id, teamConnId, opts));
-        toast.success(t("uitest:list.publishOk"));
-        await invalidateCases();
-      } catch (e) {
-        reportFailure(e);
-      }
-    });
-  }
-
-  /** 从团队同步（R67/R68）：detached=true=中心已删（主进程已恢复私有
-   *  可编辑），toast 后失效列表即得；成功为五字段权威刷新——用例名也在其中
-   *  （主进程经 upsertCentralCache 落 name），所以连同运行列表一起失效 */
-  async function handleSync() {
-    if (teamConnId === null) {
-      toast.error(t("uitest:list.publishNoConnection"));
-      return;
-    }
-    await exclusive(async () => {
-      try {
-        const result = await UitestApi.caseSyncFromTeam(row.id, teamConnId);
-        if (result.detached) {
-          toast.info(t("uitest:list.toastDetached"));
-        } else if (result.credentialSkipped === true) {
-          // R83：中心凭据软删跳过对齐——本地保留副本，用例照常可用
-          toast.warning(t("uitest:team.credentialSkippedToast"));
-        } else {
-          toast.success(t("uitest:list.toastSynced"));
-        }
-        await invalidateAfterCaseWrite(queryClient);
-      } catch (e) {
-        reportFailure(e);
-      }
-    });
-  }
+  const actions = useCaseActions({ row, teamConnId });
 
   return {
     openDetail: () => navigate(`/module/ai/uitest/case/${row.id}`),
@@ -342,15 +159,7 @@ function useRowMenuActions({
       navigate(
         `/module/ai/uitest/team?focus=${encodeURIComponent(row.centralId as string)}`,
       ),
-    toggleEnabled: (next) => void handleToggle(next),
-    requestDelete,
-    publish: handlePublish,
-    doPublish,
-    sync: handleSync,
-    busy,
-    carryOpen,
-    setCarryOpen,
-    confirmDialog: dialog,
+    ...actions,
   };
 }
 
@@ -431,6 +240,10 @@ export function CaseRowMenu({
   const [priorityOpen, setPriorityOpen] = useState(false);
   const actions = useRowMenuActions({ row, teamConnId });
   const published = isPublished(row);
+  // 「⋯」触发器的元素：删除确认框关框后焦点还到它（裁定 B3-16）。ref 放在
+  // DropdownMenuTrigger 上——Radix 把它与自己内部的 triggerRef 合并，asChild 再
+  // 转给传入的子按钮，拿到的就是那个按钮
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
   /** 在途时拦掉开菜单的指针动作（Radix 的触发器在 pointerdown 上切换开合） */
   function guardPointerDown(event: PointerEvent<HTMLButtonElement>): void {
@@ -463,6 +276,7 @@ export function CaseRowMenu({
       <DropdownMenu>
         <DropdownMenuTrigger
           asChild
+          ref={triggerRef}
           aria-busy={actions.busy}
           aria-disabled={actions.busy}
           onPointerDown={guardPointerDown}
@@ -546,7 +360,11 @@ export function CaseRowMenu({
                 icon={<Trash2 aria-hidden="true" />}
                 label={t("uitest:rowMenu.delete")}
                 destructive
-                onSelect={() => void actions.requestDelete()}
+                // 确认框关框后焦点还到「⋯」触发器（传 ref：真删后行已卸载、取不到
+                // 当前值就不聚焦——裁定 B3-16 / 台账 P3-90 的行菜单删除路径）
+                onSelect={() =>
+                  void actions.requestDelete({ returnFocusTo: triggerRef })
+                }
                 disabled={actions.busy}
               />
             </>

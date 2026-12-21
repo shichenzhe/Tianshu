@@ -647,6 +647,29 @@ describe("CaseListView 行菜单（DR18）", () => {
     expect(UitestApi.caseDelete).not.toHaveBeenCalled();
   });
 
+  it("删除确认框点「取消」后焦点回到这一行的「⋯」触发器（DR 批3 Task 10，裁定 B3-16 / 台账 P3-90：经菜单打开的确认框把触发器显式传回去——菜单项选中那一刻聚焦的是即将卸载的菜单项，缺省还不到）。真实 Radix 菜单与对话框跑，不走替身", async () => {
+    renderList();
+    await screen.findByText("登录冒烟");
+    // 菜单开着时 Radix 给菜单外的一切加 aria-hidden，getByRole 找不到触发器——
+    // 先拿到它再开菜单
+    const trigger = within(screen.getByTestId("case-row-1")).getByRole(
+      "button",
+      { name: "更多操作" },
+    );
+    openRowMenu(1);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "删除用例" }));
+    const dialog = await screen.findByRole("alertdialog");
+    // 框开着时焦点在框里（菜单关下时想还给触发器，被对话框的焦点陷阱拦回）
+    await waitFor(() =>
+      expect(dialog.contains(document.activeElement)).toBe(true),
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(UitestApi.caseDelete).not.toHaveBeenCalled();
+    // 关框后回到「⋯」触发器（Radix 在 setTimeout(0) 里派发关闭事件，等一拍）
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+  });
+
   it("打开：菜单「打开」→ 进详情页（恰好一次——菜单项的点击不泄漏成行点击）", async () => {
     renderList();
     await screen.findByText("登录冒烟");

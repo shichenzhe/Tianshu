@@ -7,9 +7,9 @@
  *   回到来处，不回到模块根再被弹一次）
  * - cases / runs / credentials / team 四个子路由渲染在模块壳（真实的 UitestView）
  *   下：壳是它们的父节点、顶栏槽位注册着分段标签且当前分区选中
- * - /module/ai/uitest/runs/:id（运行结果页，DR 批2 Task 7）同样是壳的子路由
- * - /module/ai/uitest/case/:id 与壳平级（详情页自己注册顶栏）：渲染在
- *   AI 布局下、模块壳没挂
+ * - /module/ai/uitest/runs/:id（运行结果页，DR 批2 Task 7）与 /module/ai/uitest/case/:id
+ *   （用例详情页，DR 批3 Task 13-A 并入壳下）同样是壳的子路由：前者高亮「运行」，
+ *   后者高亮「用例」
  * 懒加载视图与布局打桩：布局桩（MainLayout / AiLayout）只渲染 <Outlet/>
  * 保住路由层级，视图桩渲染一个带 testid 的 div；壳用真实的——它很轻
  * （一个 store 注册 + 一个 div），顺带核它的懒加载导入路径。
@@ -157,13 +157,17 @@ describe("uitest 模块路由表（routes/index.tsx，真实 router）", () => {
     ).toEqual(["false", "true", "false", "false"]);
   });
 
-  it("用例详情 /module/ai/uitest/case/:id 与壳平级：渲染在 AI 布局下，模块壳没挂、顶栏不被它注册", async () => {
+  it("用例详情 /module/ai/uitest/case/:id 渲染在模块壳下（DR 批3 Task 13-A）：壳是它的父节点，顶栏槽位注册着分段标签、「用例」选中（路径不命中分区，壳回落 cases——DR1）", async () => {
     usePageHeaderStore.getState().setPageHeader(null);
     await open("/module/ai/uitest/case/9");
     const view = await screen.findByTestId("case-detail-view");
-    expect(view.parentElement).toBe(screen.getByTestId("ai-layout"));
+    const shell = view.parentElement;
+    expect(shell?.classList.contains("flex-col")).toBe(true);
+    expect(shell?.parentElement).toBe(screen.getByTestId("ai-layout"));
     expect(router.state.location.pathname).toBe("/module/ai/uitest/case/9");
-    expect(usePageHeaderStore.getState().slot).toBeNull();
+    expect(
+      headerTabs().map((tab) => tab.getAttribute("aria-selected")),
+    ).toEqual(["true", "false", "false", "false"]);
   });
 
   it("/module/ai/uitest/runs/:id 渲染在模块壳下（DR 批2 Task 7）", async () => {

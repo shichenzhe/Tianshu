@@ -6,9 +6,9 @@
  * 页 /runs/:runId 也落在「运行」之下（DR2）；分区本体由子路由（cases / runs /
  * credentials / team）经 Outlet 渲染，模块根 index 路由重定向到 /cases。标签 href
  * 用绝对路径——顶栏槽位在 TopBar 位置渲染，相对链接按彼处路由上下文解析会丢模块
- * 前缀。用例详情页（CaseDetailView）仍独立挂 /module/ai/uitest/case/:id——它自己调
- * usePageHeader 注册返回按钮与标题，两处注册会互相覆盖，批 3 重建详情页时再并入
- * 壳下（届时 DR1 的「/case/:id 高亮用例」生效）。
+ * 前缀。用例详情页 /case/:id（DR 批3 Task 13-A 起）也是壳的子路由：路径不命中任何
+ * 分区时回落「用例」，DR1 的「/case/:id 高亮用例」靠这个回落生效；详情页自己不再
+ * 调 usePageHeader（两处注册会互相覆盖）。
  * 壳提供撑满高度的 flex 列——子页根节点的 flex-1 依赖它。
  */
 import { useTranslation } from "react-i18next";

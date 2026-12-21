@@ -112,6 +112,8 @@ describe("UitestView 模块壳与路由", () => {
     ["/module/ai/uitest/team", ["false", "false", "false", "true"]],
     // 运行结果页也在「运行」之下（DR2：/runs/:runId 高亮「运行」）
     ["/module/ai/uitest/runs/123", ["false", "true", "false", "false"]],
+    // 用例详情页在「用例」之下（DR1：/case/:id 高亮「用例」——DR 批3 Task 13-A 起）
+    ["/module/ai/uitest/case/1", ["true", "false", "false", "false"]],
   ])(
     "顶栏注册四个分段标签（用例 / 运行 / 凭据 / 团队），都是链接；在 %s 下只有当前分区的标签选中",
     (pathname, selected) => {

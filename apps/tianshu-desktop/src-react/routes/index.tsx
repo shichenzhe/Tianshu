@@ -68,7 +68,7 @@ const CredentialsView = lazy(
 );
 // 团队用例库（uitest 模块 team 子路由）
 const TeamView = lazy(() => import("@/domains/ai/uitest/views/TeamView"));
-// UI 测试用例详情（T11：步骤时间线/重放/运行历史）
+// UI 测试用例详情（DR 批3 Task 13：标题行 + 标签页 + 信息条，在模块壳下）
 const CaseDetailView = lazy(
   () => import("@/domains/ai/uitest/views/CaseDetailView"),
 );
@@ -297,6 +297,16 @@ export const router = createHashRouter([
                     ),
                   },
                   {
+                    // 用例详情（DR 批3 Task 13-A 起并入壳下：顶栏「用例」标签高亮——
+                    // 路径不命中任何分区时壳回落到 cases，DR1）
+                    path: "case/:id",
+                    element: (
+                      <LazyWrapper>
+                        <CaseDetailView />
+                      </LazyWrapper>
+                    ),
+                  },
+                  {
                     // 运行记录页（DR 批2 Task 8；跨用例的运行历史，筛选在 URL 上）
                     path: "runs",
                     element: (
@@ -331,15 +341,6 @@ export const router = createHashRouter([
                     ),
                   },
                 ],
-              },
-              {
-                // 用例详情（批 3 重建时并入壳下——届时 DR1 的「/case/:id 高亮用例」生效）
-                path: "uitest/case/:id",
-                element: (
-                  <LazyWrapper>
-                    <CaseDetailView />
-                  </LazyWrapper>
-                ),
               },
               {
                 path: "server",

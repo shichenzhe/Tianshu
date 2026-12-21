@@ -269,7 +269,10 @@ export default class AutomationRepository {
 
   /** 工具禁用清单闭包（SP6 裁定 2）：Application 注入（实时读安全配置），
    * 缺省不滤（测试）；runNow 手动触发与调度执行走同一过滤 */
-  constructor(private disabledTools: () => string[] = () => []) {
+  private readonly disabledTools: () => string[];
+
+  constructor(disabledTools: () => string[] = () => []) {
+    this.disabledTools = disabledTools;
     this.registerHandlers();
     // create_schedule 静态注册进聚合 registry（SkillRepository 构造
     // 注册 create_skill 先例）；落库复用本类 createTask（归属校验 +

@@ -278,8 +278,9 @@
  * - 路径 S 录制回路 · 录表单 → 回放（PA 批 5 补充修复，清偿台账 P2-13）：
  *   /rec-form 夹具（文本框、下拉框、多行文本、中性按钮）上 headed 真事件录
  *   制六步——点文本框 → 输入 → 点别处（失焦的 change 不上抛，不多录 act
- *   select）、下拉框键盘改选（聚焦后按方向键——selectOption 派发的事件不可
- *   信；input 不上抛，恰录一步 act select）、点多行文本 → 输入 → 按 Tab 失焦
+ *   select）、下拉框键盘改选（selectOption 派发的事件不可信；Windows 聚焦后
+ *   按方向键、macOS 键入选项文案首字走前导查找——两平台都派发受信的 input +
+ *   change，input 不上抛，恰录一步 act select）、点多行文本 → 输入 → 按 Tab 失焦
  *   （没有后续点击，末步 fill 由 stop 冲刷）；六步的动作、定位链尾、带值步逐
  *   一深等、步数恰为六，再把六步原样回放到不带注入脚本的新页面——全部
  *   passed、表单值一致；夹具的文本控件带 label——同类无名控件的回放缺陷
@@ -289,15 +290,14 @@
  * vitest 常规集）。与 server e2e-smoke（tests/ai/console/e2e-smoke.ts）的
  * 结构与断言风格对齐（createE2eReporter 复用）。
  *
- * 为何需要模块钩子与 transform-types 自重启：本脚本直接 import 桌面
- * electron 域源码（uitest-tools/uitest-browser/assert-url/file-tools）与
- * @tianshu/core src——桌面域文件使用无扩展名相对导入（vitest/alias 语义），
- * node 原生解析不吃；UitestHost 的 constructor(private readonly deps) 参数
- * 属性超出 strip-types 能力；core 包 package.json 为 "type":"commonjs"，
- * 其 .ts 原地会被 node 按 CJS 解析。自举三件（启动时写入 os.tmpdir 临时
- * 目录——自带 package.json "type":"module" 治 scope，且 node 拒绝对
- * node_modules 下 .ts 做 strip——后 module.register；配置内联不走
- * init(data)——hooks 线程 init 与首次 resolve 有竞态）：
+ * 为何需要模块钩子：本脚本直接 import 桌面 electron 域源码
+ * （uitest-tools/uitest-browser/assert-url/file-tools）与 @tianshu/core
+ * src——桌面域文件使用无扩展名相对导入（vitest/alias 语义），node 原生
+ * 解析不吃；core 包 package.json 为 "type":"commonjs"，其 .ts 原地会被
+ * node 按 CJS 解析。自举三件（启动时写入 os.tmpdir 临时目录——自带
+ * package.json "type":"module" 治 scope，且 node 拒绝对 node_modules 下
+ * .ts 做 strip——后 module.register；配置内联不走 init(data)——hooks 线程
+ * init 与首次 resolve 有竞态）：
  * - resolve 钩子：无扩展名相对说明符 → .ts/.tsx/index 补齐；
  * - @tianshu/core → core src 拷贝件 shim 重导出（uitest 六模块（三期
  *   增 visual.ts——pixelmatch/pngjs 说明符改写绝对 URL）+ 路径 D
@@ -316,8 +316,13 @@
  *   runner 缺省通知闭包——注入 mock 后不真弹；路径 E 起 ipcMain.handle
  *   把 handleUser 注册面记录进 handlers map（__ipcHandlers 导出）——
  *   registerUitestIpc 后经真 IPC handler 调 uitest:setBaseline）。
- * transform-types 缺失时 spawnSync 自身一次重启（保 package.json 脚本行
- * 为纯 `node <file>`）；需 Node ≥ 22.7（transform-types 引入版本）。
+ * 只用 strip 能力（node 原生 type stripping）：运行时闭包内不得有参数
+ * 属性 / enum 等不可擦除语法——闭包内已清零，
+ * tests/ai/uitest/e2e-uitest-graph.test.ts 守卫（2026-12-21 挂账清偿批 3；
+ * 此前靠 --experimental-transform-types 兜参数属性，该 flag 在 Node 26
+ * 已移除，脚本只能在 Node 22–25 上跑）。缺省未开 type stripping 的老
+ * Node 带 --experimental-strip-types spawnSync 自身一次重启（保
+ * package.json 脚本行为纯 `node <file>`）。
  *
  * chromium 二进制：真 resolveChromiumBinary 接线（browsers.json 经
  * createRequire resolve playwright-core/package.json 拼 browsers.json 取
@@ -408,17 +413,24 @@ function fail(label: string, detail: string): never {
   return reporter.fail(label, detail);
 }
 
-// —— 自重启：strip-types 不支持参数属性（UitestHost），需 transform-types ——
-// （2026-12-21 实测：--experimental-transform-types 在 Node 26 已移除——
-//  node: bad option；且 Node 26 缺省的 strip-types 仍不支持参数属性。本
-//  脚本只能在带该 flag 的 Node（22–25）上跑）
+// —— 自重启：缺省未开 type stripping 的老 Node 带 --experimental-strip-types
+// 重启自身一次（22.6 起接受该 flag；保 package.json 脚本行为纯
+// `node <file>`）。process.features.typescript === "strip" 即已在 strip 模式
+// （缺省开启 type stripping 的 Node 版本），免重启；execArgv 兜底防循环
+// （22.10 之前的版本没有 features.typescript）。只用 strip 能力——运行时
+// 闭包内零不可擦除语法（tests/ai/uitest/e2e-uitest-graph.test.ts 守卫）；
+// --experimental-transform-types 在 Node 26 已移除，不再使用 ——
 
-if (
-  !process.execArgv.some((arg) => arg.includes("experimental-transform-types"))
-) {
+const inStripMode =
+  (process.features as { typescript?: string | boolean }).typescript ===
+  "strip";
+const stripFlagGiven = process.execArgv.some((arg) =>
+  arg.includes("experimental-strip-types"),
+);
+if (!inStripMode && !stripFlagGiven) {
   const rerun = spawnSync(
     process.execPath,
-    ["--experimental-transform-types", ...process.argv.slice(1)],
+    ["--experimental-strip-types", ...process.argv.slice(1)],
     { stdio: "inherit", env: process.env },
   );
   process.exit(rerun.status ?? 1);
@@ -730,7 +742,7 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
   // 文件 URL 的 ESM interop 在 node ≤ 24 破损（default 恒空对象、namespace
   // 出现字面 module.exports 键——@prisma/adapter-better-sqlite3 静态
   // import Database 即拿空壳，connect 报「Database is not a constructor」；
-  // node 26 起才修复，但 26 已无 transform-types 旗标跑不了本脚本）——壳
+  // node 26 起才修复，壳链不依赖它——各 Node 版本走同一条路）——壳
   // 改经 createRequire 锚定 .native-node 副本内走 CJS 加载链（与
   // Module._resolveFilename 补丁同缓存实例），default 即 Database 构造器
   writeFileSync(
@@ -746,7 +758,7 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
     ].join("\n"),
   );
   // AR-T2 迁移注册表拷贝件（路径 D 前置）：registry.ts 以 __dirname 锚定
-  // script 目录，但 __dirname 在 ESM .ts（transform-types 直跑）下不可靠
+  // script 目录，但 __dirname 在 ESM .ts（node 原生直跑）下不可靠
   // ——实测被注入成链上前一个 CJS 模块的目录（prisma generated），两候选
   // 全落空即抛「script 目录不可达」；拷贝件把 __dirname 字面量钉死为真实
   // migrations 目录，两个相对导入改绝对 URL（拷贝件居 hooksDir，相对解析
@@ -5821,7 +5833,7 @@ const REC_LINK_SETTLE_MS = 200;
  *  见复杂度台账 P2-15，不在本路径的覆盖内 */
 const REC_FORM_PAGE = htmlPage(
   '<label for="name">姓名</label><input id="name" /><select id="color">' +
-    '<option value="a">红</option><option value="b">蓝</option><option value="c">绿</option>' +
+    '<option value="a">a 红</option><option value="b">b 蓝</option><option value="c">c 绿</option>' +
     "</select>" +
     '<label for="note">备注</label><textarea id="note"></textarea><button id="inc">加一</button>',
 );
@@ -8408,13 +8420,23 @@ async function recSTextBox(page: Page, sink: RecorderSink): Promise<void> {
 }
 
 /** 第 4 步：下拉框改选。selectOption 派发的 input / change 是不可信事件、过不了
- *  注入脚本的信任门（PA 批 5 补充修复计划期实测），改用键盘：聚焦后按方向键，
- *  受信的 input + change 都落在 <select> 上——input 不上抛，恰录一步 act select
- *  （Windows 上实测闭合的下拉框直接改选；macOS 未实证，spec §11） */
+ *  注入脚本的信任门（PA 批 5 补充修复计划期实测），改用键盘按平台分流（2026-12-21
+ *  macOS 实测收口，spec §11 的已知边界就此闭环）：Windows 聚焦后按方向键直接改选
+ *  （受信的 input + change 都落在 <select> 上——input 不上抛，恰录一步 act select）；
+ *  macOS 方向键弹出原生菜单不改选也不派发事件，键入选项文案的首个拉丁字母走
+ *  Blink 前导查找改选、同样派发受信的 input + change */
 async function recSSelect(page: Page, sink: RecorderSink): Promise<void> {
+  // macOS：闭合的下拉框按方向键是弹出原生菜单而非改选——不派发 input / change
+  // （2026-12-21 本机实测，headed / headless 皆然，再按 Enter 也不改）；改走
+  // Blink 的前导查找：键入选项文案的首字，受信的 input + change 落在 <select> 上
+  // （夹具选项文案带拉丁首字前缀正是为此）。其它平台维持方向键（Windows 实测）
+  const changeSelect =
+    process.platform === "darwin"
+      ? () => page.keyboard.type("b")
+      : () => page.keyboard.press("ArrowDown");
   await recAct(sink, 4, "下拉框的 select 步未上浮", "路径S", async () => {
     await page.focus("#color");
-    await page.keyboard.press("ArrowDown");
+    await changeSelect();
   });
 }
 

@@ -59,6 +59,14 @@ interface SessionRecord {
   context: PlaywrightContextLike;
 }
 
+interface UitestHostDeps {
+  launch: (opts: {
+    executablePath?: string;
+    channel?: string;
+  }) => Promise<PlaywrightBrowserLike>;
+  resolveBinary?: () => Promise<BinaryResolution>;
+}
+
 export class UitestHost {
   private browser: PlaywrightBrowserLike | null = null;
   private launchPromise: Promise<PlaywrightBrowserLike> | null = null;
@@ -66,15 +74,11 @@ export class UitestHost {
   private generation = 0;
   private readonly sessions = new Map<number, SessionRecord>();
 
-  constructor(
-    private readonly deps: {
-      launch: (opts: {
-        executablePath?: string;
-        channel?: string;
-      }) => Promise<PlaywrightBrowserLike>;
-      resolveBinary?: () => Promise<BinaryResolution>;
-    },
-  ) {}
+  private readonly deps: UitestHostDeps;
+
+  constructor(deps: UitestHostDeps) {
+    this.deps = deps;
+  }
 
   /** 懒启动单例 browser（幂等；并发首开去重为一次 launch/resolve） */
   async ensureBrowser(): Promise<void> {

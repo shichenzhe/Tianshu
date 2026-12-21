@@ -12,8 +12,11 @@ import type { FramePath, LocatorChain, UitestStep } from "./schema";
 export type InterpVars = Record<string, string | string[]>;
 
 export class UitestVarError extends Error {
-  constructor(public readonly variable: string) {
+  readonly variable: string;
+
+  constructor(variable: string) {
     super(`引用了未定义变量「${variable}」`);
+    this.variable = variable;
     this.name = "UitestVarError";
   }
 }

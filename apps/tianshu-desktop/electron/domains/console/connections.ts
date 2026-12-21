@@ -406,8 +406,11 @@ const defaultTransportFactory: TransportFactory = (config) =>
  * 凭证失效呈现面），save 重建自愈；unavailable（瞬态）由下次请求重建
  * 自愈、invalid-ak 仅显式激活/保存重试 */
 class StaleRelayCredentialTransport extends TransportBase {
-  constructor(private readonly failureMessage: string) {
+  private readonly failureMessage: string;
+
+  constructor(failureMessage: string) {
     super();
+    this.failureMessage = failureMessage;
     this.setState("closed");
   }
 

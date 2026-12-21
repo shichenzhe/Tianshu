@@ -307,7 +307,11 @@ export class RecorderHost {
   /** 会话世代：入队时记下，会话终结后自增——在途子 frame 事件据此作废 */
   private sessionGeneration = 0;
 
-  constructor(private readonly deps: RecorderHostDeps) {}
+  private readonly deps: RecorderHostDeps;
+
+  constructor(deps: RecorderHostDeps) {
+    this.deps = deps;
+  }
 
   /**
    * 启动录制会话：并发重入共享同一次启动（startPromise 备忘录——后到

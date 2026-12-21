@@ -302,6 +302,38 @@ describe('headless relay 客户端（真 relay + 真 Nest app）', () => {
   });
 });
 
+describe('首连失败的可观测性（不需要 relay 在场）', () => {
+  it('连接被拒 → reject 与告警日志都带传输层原因', async () => {
+    const warn = jest
+      .spyOn(console, 'warn')
+      .mockImplementation(() => undefined);
+    try {
+      // 端口 1 无进程监听 → connect ECONNREFUSED（走真实 relay-client 首连失败路径）
+      await expect(
+        startHeadlessRelay({
+          relayUrl: 'ws://127.0.0.1:1/ws',
+          relayToken: RELAY_TOKEN,
+          app: {
+            inject: () =>
+              Promise.resolve({
+                statusCode: 200,
+                json: () => null,
+                body: null,
+              }),
+            get: () => ({ subscribe: () => () => undefined }),
+          },
+        }),
+      ).rejects.toThrow(/^relay 首连失败：.*ECONNREFUSED/);
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('[relay-client] 连接错误 ws://127.0.0.1:1/ws:'),
+      );
+    } finally {
+      stopHeadlessRelay();
+      warn.mockRestore();
+    }
+  });
+});
+
 /** 异步谓词轮询等待（waitFor 只收同步断言，此处请求探活为异步） */
 async function pollUntil(
   fn: () => Promise<boolean>,

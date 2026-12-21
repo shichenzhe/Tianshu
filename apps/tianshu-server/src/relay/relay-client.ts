@@ -528,6 +528,7 @@ function connectOnce(): Promise<void> {
     const epoch = ++wsEpoch;
     let settled = false;
     let opened = false;
+    let connectError: string | null = null;
     // 握手 URL 只承载路径——鉴权走首帧 auth（安全批 I 起凭证出 query）
     const ws = new WebSocket(relayUrl);
     ws.on('open', () => {
@@ -575,11 +576,16 @@ function connectOnce(): Promise<void> {
         settled = true;
         // 首连失败也进重连循环（relay 未起/网络未通，后续恢复自愈）
         scheduleReconnect();
-        reject(new Error('relay 首连失败'));
+        reject(new Error(connectError ?? 'relay 首连失败'));
       }
     });
-    ws.on('error', () => {
-      /* ws 语义：error 后必发 close，收口在 close 分支 */
+    ws.on('error', (error: Error) => {
+      // ws 语义：error 后必发 close，收口在 close 分支；这里只留下传输层原因
+      // （ECONNREFUSED / ECONNRESET / Unexpected server response: 404 …）——
+      // 吞掉它，「首连失败」的日志里就只剩签名、看不到真因
+      if (epoch !== wsEpoch) return;
+      connectError = `relay 首连失败：${error.message}`;
+      console.warn(`[relay-client] 连接错误 ${relayUrl}: ${error.message}`);
     });
   });
 }

@@ -116,7 +116,10 @@ import {
   type FaceE2eMode,
   type ServerFaceConfig,
 } from "../../../electron/domains/face/server-face";
-import { setServerFaceDeps } from "../../../electron/domains/face/deps";
+import {
+  setServerFaceDeps,
+  type ServerFaceDeps,
+} from "../../../electron/domains/face/deps";
 import {
   startRelayClient,
   stopRelayClient,
@@ -148,7 +151,7 @@ const NO_RECONNECT_WATCH_MS = 1_600;
 type TapDirection = "toRelay" | "fromRelay";
 interface TapFrame {
   /** 发帧侧的 relay 角色（server=被控端腿 / client=控制端腿） */
-  role: "server" | "client" | "?";
+  role: "server" | "client" | "?" | null;
   dir: TapDirection;
   text: string;
 }
@@ -354,8 +357,15 @@ async function stopRealRelay(child: ChildProcess): Promise<void> {
 /** 链路内可变的会话数据源（session/query 数据面） */
 const sessionStore: SessionRecord[] = [];
 
+/** 只装配本 E2E 消费的数据面（session/query 与 info）：已给的成员按被控面接口
+ *  检查形状（改名 / 返回类型过期时 E2E 类型门会红），未给的面本 E2E 不会
+ *  触达——触达即 `undefined is not a function` 直接红 */
+type FaceDepsStandIn = {
+  [K in keyof ServerFaceDeps]?: Partial<ServerFaceDeps[K]>;
+};
+
 function makeFaceDeps(): void {
-  setServerFaceDeps({
+  const standIn: FaceDepsStandIn = {
     sessions: {
       async getSession() {
         return null;
@@ -382,7 +392,9 @@ function makeFaceDeps(): void {
         return {
           page,
           pageSize,
-          records: matched.slice((page - 1) * pageSize, page * pageSize),
+          records: matched
+            .slice((page - 1) * pageSize, page * pageSize)
+            .map((row) => ({ ...row, unreadCount: 0, lastMessage: null })),
           total: matched.length,
         };
       },
@@ -401,7 +413,9 @@ function makeFaceDeps(): void {
     },
     resolveUserId: async () => 7,
     resolveDefaultWorkspaceId: async () => 3,
-    approvals: { respond: () => false },
+    approvals: {
+      respondRemember: async () => ({ hit: false, remembered: false }),
+    },
     providers: { listBundle: async () => ({ providers: [], models: [] }) },
     images: { readImage: async () => null },
     info: async () => ({
@@ -411,7 +425,8 @@ function makeFaceDeps(): void {
       capabilities: ["chat", "provider"],
       username: "测试用户",
     }),
-  });
+  };
+  setServerFaceDeps(standIn as ServerFaceDeps);
 }
 
 const faceConfig = (e2e: FaceE2eMode): ServerFaceConfig => ({

@@ -105,6 +105,10 @@
  *   同为 120 秒量级，慢网络下必红；指向已缓存的二进制可避开下载。聊天
  *   冒烟的模型来源须 E2E_MODEL_* 全配——回退读 mirror dev 库那条路，
  *   服务端打不开库里的模型密钥（上「真实模型」段的回退档本机不可用）
+ * - 两条链的浏览器只访问 127.0.0.1：无头端子进程经 --import 预载
+ *   tests/lib/browser-direct-proxy.mjs 直连、不随系统代理解析——系统代理是
+ *   取不回来的 PAC 时，Chromium 首个请求要等 PAC 取回超时 30 秒，⑥ 批
+ *   runList 必红
  * - 脚本开头会构建 tianshu-server（TIANSHU_E2E_SKIP_BUILD=1 可跳过）——
  *   dist/src 的 mtime 晚于 openapi.json，其后要再跑服务端 jest 须先
  *   node scripts/export-openapi.mjs，否则被 pretest 新鲜度闸（按 mtime
@@ -124,6 +128,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { ENDPOINTS } from "@tianshu/protocol";
@@ -170,6 +175,23 @@ const RELAY_ENTRY = path.join(
   "relay",
   "relay-main.js",
 );
+/** 无头端子进程的预载参数：子进程里起的测试浏览器直连、不随系统代理解析
+ *  （见 tests/lib/browser-direct-proxy.mjs）——relay 子进程与 build 不带。
+ *  --import 按 ESM 解析规则取模块，给 file URL（Windows 上裸盘符路径会被
+ *  当成 c: 协议拒掉） */
+const SERVER_PRELOAD_ARGS = [
+  "--import",
+  pathToFileURL(
+    path.join(
+      MIRROR_ROOT,
+      "apps",
+      "tianshu-desktop",
+      "tests",
+      "lib",
+      "browser-direct-proxy.mjs",
+    ),
+  ).href,
+];
 
 const PROVIDER_NAME = "e2e-smoke";
 const SEND_PROMPT = "请只回复 pong";
@@ -3209,7 +3231,7 @@ async function runDirect(
     );
     const spawned = await spawnScan(
       process.execPath,
-      [SERVER_ENTRY],
+      [...SERVER_PRELOAD_ARGS, SERVER_ENTRY],
       /^TIANSHU_HANDSHAKE /,
       {
         NODE_ENV: "e2e",
@@ -3319,7 +3341,7 @@ async function runRelay(
     );
     const server = await spawnScan(
       process.execPath,
-      [SERVER_ENTRY],
+      [...SERVER_PRELOAD_ARGS, SERVER_ENTRY],
       /^TIANSHU_HANDSHAKE /,
       {
         NODE_ENV: "e2e",

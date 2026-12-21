@@ -333,6 +333,12 @@
  * 树）经 junction 复用同一缓存目录，免二次下载。source 三态（downloaded/
  * cached/channel）皆 PASS，输出注明实际 source。无浏览器环境（下载失败
  * 且系统无 Edge，如 CI 无网）→ 打印 SKIP 退出 0，不阻塞常规测试。
+ *
+ * 浏览器直连：本冒烟的四个浏览器启动位（含产品闭包 uitest-ipc.ts 的那个）
+ * 全在本进程，入口处 import tests/lib/browser-direct-proxy.mjs 给
+ * chromium.launch 追加 --proxy-server=direct://——被测页只在 127.0.0.1，
+ * 不随系统代理解析（系统代理是取不回来的 PAC 时，Chromium 首个请求要等
+ * PAC 取回超时 30 秒，恰等于步骤预算，各路径首步必红）。
  */
 import { spawnSync } from "node:child_process";
 import { deepStrictEqual } from "node:assert";
@@ -8642,6 +8648,14 @@ async function main(): Promise<number> {
   redirectNativeSqliteResolution();
   await ensureHooksInstalled(hooksDir);
 
+  // 浏览器直连、不随系统代理解析（见文件头「浏览器直连」）——须先于任何
+  // chromium.launch；补丁打在 chromium.launch 实例属性上，之后 import 到的
+  // chromium（含产品闭包里的）是同一实例
+  await import(
+    pathToFileURL(
+      path.join(DESKTOP_ROOT, "tests", "lib", "browser-direct-proxy.mjs"),
+    ).href
+  );
   const { chromium } = await import("playwright-core");
   const { UitestHost } =
     await import("../../../electron/domains/ai/uitest/uitest-browser.ts");

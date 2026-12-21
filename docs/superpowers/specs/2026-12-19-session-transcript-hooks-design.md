@@ -627,7 +627,7 @@
 - 审阅制不覆盖「已批准命令所引用的工作空间文件内容」这一向量（批 2 继承、批 3 在多成员面放大）：批准引用工作空间内文件的命令 = 信任该工作空间全部写者（含成员经会话 `write` 工具的写入）——部署须知见 §5.11 与 `apps/tianshu-server/README.md`；引擎级缓解候选（相对路径脚本内容哈希入指纹 / 工作空间 HEAD 变更即复审）记复杂度台账 P3-40（裁定 R118）。
 - 详见复杂度台账 P3-39（批 2 关账项，其中 (3) 已随门面上收改指 core `host.ts`）与 P3-40（批 3 关账项，含终审后推迟处置的各项）。
 
-**执行期裁定（R87–R122，2026-12-21）**
+**执行期裁定（R87–R135，2026-12-21；R123–R135 为挂账清偿批，计划见 `docs/superpowers/plans/2026-12-21-session-hooks-parkings.md`）**
 
 | 裁定 | 决定 | 理由 | 代价 / 影响 |
 |---|---|---|---|
@@ -662,6 +662,19 @@
 | R120 | `relay-admin/main.ts` 的旧关停形态不入修复波 | 该图没有 `HooksModule`，没有 SessionEnd 可丢；后果是销毁钩子可能各跑两次、仍以 0 退出 | relay-admin 停机时偶发一次重复的 `$disconnect` 日志 |
 | R121 | 范围化复审后的残留处置：复审新增的 Minor（F6.1 用例注释把不会触发的 `onModuleInit` 写成事实）由原实现者顺手订正；复审的范围外观察只入账不改码——`library-disk.repository.ts` 的第三份 `expandHome` / 无参 `resolveDataRoot()`、`session-transcript.service.ts` 的 `workspaceDirectoryOf` 不 trim 不规范化、`hooks.controller.ts` 的 `decide` 约 30 行、`relay-client.spec.ts` 以真 `console.error` 打一行；修复波处方 F6.2 把 `polishChatText` 举为非流式入口示例不准（真正经 `auxDeps()` 的是 `usageBreakdown`） | SDD：终审修复波后无第二个修复波，复审只此一次；顺手订正只限注释 | 处方示例的偏差不回改，在计划执行记录里订正 |
 | R122 | 终验首跑的两条非零退出码判为既有抖动，同一棵树重跑全零即放行，不在本批修 | 桌面 `tests/ai/model-picker-type-filter.test.tsx`（Radix FocusScope 卸载后的自动聚焦定时器落在测试环境拆除之后）与服务端 `test/modules/session-resume.spec.ts` ④（`finish` 块后对 `session.updated` 的同步断言，两者之间隔一次 Prisma 读）两处文件本批未改；本批加在恢复轮上的 Stop 评估与回合留痕都排在 `finish` 之前，没有拉长这段间隙 | 若实为本批引入的竞态：恢复轮偶发少一条收尾事件——与 E2E 64/64、隔离重跑 3/3、全量重跑 1722/1722 不符；两条记复杂度台账 P3-40 (15) |
+| R123 | （挂账清偿批）范围定为十一条低风险挂账（计划 A1–A6、B1–B5）；功能缺口、大重构、spec §10 后续项不动；推送与 worktree 目录回收留给用户 | 用户「继续」承接的是待办清单里可自行完成的部分 | 若用户想要功能项，需另开批（无返工） |
+| R124 | 服务端 `session.updated` 断言只改 `session-resume.spec.ts` ④ 一处 | 其余各处要么已在 `waitFor` 内，要么前序 await 就是发布该事件的请求链 | 别处日后抖动时重查 |
+| R125 | `quitAndInstall` 静态核实为三平台皆经 `before-quit`，不改码、不加守护测试，只在 `install()` 入注并回写台账 | electron-updater 6.8.9 / Electron 44 / Squirrel.Mac 三方源码互证；未在打包态实跑 | 若实际路径绕过 `before-quit`，更新重启时丢一次 SessionEnd 结算 |
+| R126 | `test:e2e:uitest` 在 Node 26 无解，不在本批修，只把事实写进脚本注释与台账 | flag 已移除且缺省 strip-types 不支持参数属性；出路是 Node 22–25 + 对应 ABI 的 better-sqlite3 副本 | 无（仅文档） |
+| R127 | 两个任务一次派给同一实现者，整分支一次审阅 | 十一条改动同形且小、共享文件为零 | 某条的质量问题要到整分支审阅才暴露，多一轮修复 |
+| R128 | 服务端 `workspaceDirectoryOf` 加 `export` 仅供直测 | 桌面侧同名函数本就导出 | 多一个文件内工具函数的导出面 |
+| R129 | 允许把服务端 twin spec 的 `setup` 既有 `onChunk` mock 经返回值暴露出来 | 暴露既有夹具、不是新造；桌面 twin 的 `setup` 同样带 `onChunk` | 无（测试面） |
+| R130 | twin 用例「先出终态 chunk 再中止」的调用序断言两端各补一行 `expect(t.onChunk).toHaveBeenCalled()`（含桌面原件） | `?? 0` 在零 chunk 时空过，同病同修（审阅 Minor 4） | 桌面 twin spec 多一行断言 |
+| R131 | 服务端 lint 格式债（`test/team/uitest-run.controller.spec.ts`）本批入库清偿，单独一笔纯格式提交 | 每批验证都要 restore 一次；prettier 重排零风险 | 一笔纯格式提交混在 chore 批里 |
+| R132 | `hook-service.ts` 的「（R67）」误引同批订正 | R67 是目录记忆裁定，复位行为在 §5.12 表后要点无编号；它是 `init-updater.ts` 误引的源头 | 批 2 文件多一处注释改动 |
+| R133 | `relay-admin/main.ts` 对齐 `nestedShutdownSignals()` 定性为修复性对齐，不算「零行为变更」 | relay-admin 在 SIGTERM / SIGINT 上的销毁链从两套监听器各跑一次变为只经统一收口跑一次（R120 的挂账） | 无 |
+| R134 | 补抄的两条 bash twin 用例加 `allowDangerousTools: true` 追认为必要的服务端装配差异 | 服务端独有危险工具门先于 PreToolUse 拒绝 bash，不加则 hook 不跑 | 这两条在服务端少覆盖「危险工具门」一维（那一维由同 spec 既有用例覆盖） |
+| R135 | `e2e-smoke.ts` 头注释补三条而非计划的两条 | 复杂度台账 P3-38 (14) 的处置原文点名把 `UITEST_BROWSER_PATH` 与 `E2E_MODEL_*` 写进头注释 | 无（注释） |
 
 ## §6 模块落点
 

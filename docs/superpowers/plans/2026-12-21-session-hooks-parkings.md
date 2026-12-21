@@ -15,7 +15,7 @@
 - 不新增依赖（桌面 `dependencies` 受 vite external 白名单互锁；服务端同）。
 - 服务端源码 import 用相对路径；不新增非相对 `src/…` import。
 - 不弱化任何既有断言：flaky 的修法是「等对信号」，不是放宽期望或加跳过。
-- 不改生产行为，Task 2 的唯一例外是 B2（纯空白 `directoryPath` 记为 `null`，与 hook 面 / 组装面同口径）。
+- 不改生产行为，Task 2 的例外两处：B2（纯空白 `directoryPath` 记为 `null`，与 hook 面 / 组装面同口径）与 B3（relay-admin 关停形态对齐主入口——修复性：SIGTERM / SIGINT 上的销毁链从两套监听器各跑一次变为只经统一收口跑一次；执行期订正，R133）。
 - 用户可见文案走 `t()`（本批不新增任何用户可见文案）。
 - 验证看真实退出码：命令经 `rtk proxy`、输出重定向到文件；禁用 `cmd | tail` 判成败。
 - worktree 软链态禁 `npx` / `npm exec` / `npm install`；git 一律 `/usr/bin/git`；不用裸 `git stash`。
@@ -291,3 +291,70 @@ export const install = () => {
 
 - `npm run test:e2e:uitest` 在 Node 26 跑不了：2026-12-21 实测 `node --experimental-transform-types` 报 `bad option`，且不带 flag 时缺省 strip-types 对参数属性报错——只能用带该 flag 的 Node（22–25）跑，另需对应 ABI 的 better-sqlite3 副本。本批只把这一事实写进脚本注释（A6）。
 - `HookOutcome.denied` 成员、`HooksGroup.tsx` 的状态与早退、`tool-gate.ts` 硬线去重（A5）、`chat-runner.service.ts` 外迁（A8）、零 hook 开销优化、长寿命进程会话态：维持原裁定，不动。
+
+## 执行记录（2026-12-21）
+
+分支 `chore/session-hooks-parkings`（worktree `.claude/worktrees/session-jsonl-hooks`），基线 main `b8d56047`。两个任务一次派给同一实现者（R127），整分支一次审阅（opus）→ 修复轮 1（五条 Minor）→ 范围化复审（全部 addressed）。上文各任务里的逐字代码是「处方」，凡与本节冲突以本节与 spec §5.13 为准；裁定的权威副本在 spec §5.13「执行期裁定」表（R123–R135）。
+
+### 提交
+
+| 环节 | 提交 |
+|---|---|
+| 本计划 | `d9c91aa5` |
+| Task 1 测试面（A1–A6） | `c8ef6ebd` |
+| Task 2 生产面（B1–B5） | `1da8087d` |
+| 审阅修复轮（F1–F4） | `74230aa5` |
+| 服务端 lint 格式债清偿（F5，单独提交） | `b10a3a34` |
+| 收官文档 | 本提交 |
+
+### 各项落点
+
+| 项 | 落点 | 证据 |
+|---|---|---|
+| A1 | `test/modules/session-resume.spec.ts` ④ | `session.updated` 断言包进 `waitFor`，条件不变（5 条） |
+| A2 | `tests/ai/model-picker-type-filter.test.tsx` | `cleanup` 后让出一轮宏任务（9 条） |
+| A3 | `test/core/tool-gate-hooks.spec.ts` | 26 → 32 条 |
+| A4 | `test/relay/relay-client.spec.ts` | close 异常段的 `console.error` 加 spy（12 条） |
+| A5 / A6 | `e2e-smoke.ts` 头注释三条 / `e2e-uitest-smoke.ts` 自重启段注释 | 注释性，事实逐条对照源码 |
+| B1 | `library-disk.repository.ts` + drift 基线 223 → 212 | `test/modules/library.spec.ts` 37 条 |
+| B2 | 两端 `workspaceDirectoryOf` | 新增 `session-transcript-cwd.spec.ts` / `.test.ts` 各 4 条 |
+| B3 | `relay-admin/main.ts` | 新增 `test/relay-admin/main-wiring.spec.ts` |
+| B4 | `hooks.controller.ts` | `test/team/hooks.controller.spec.ts` 20 条 |
+| B5 | `init-updater.ts` 的 `install()` 注释 | 注释性 |
+
+### 验证矩阵（修复轮后终态树 `b10a3a34`）
+
+脚本 `/tmp/tr-parkings/matrix.sh pk2 worktree e2e`（全部经 `rtk proxy`、输出重定向、看真实退出码；server 步骤顺序 build → bundle → `export-openapi` → jest）。09:15:56–09:20:56，首跑全零；修复轮前的树（`1da8087d`）同矩阵同样首跑全零（09:03:09–09:07:45）。
+
+| 步骤 | 实测 |
+|---|---|
+| 桌面 vitest 全量 | exit 0（637 文件 / 7411 条，无未处理错误） |
+| 桌面 typecheck（三段） | exit 0 |
+| 根 lint / 服务端 lint | 均 exit 0；格式债入库后服务端 lint 不再重排任何文件（修复轮前的那一轮仍需还原 `uitest-run.controller.spec.ts`） |
+| `npm run check:drift` | exit 0（59 对——告警 0 / 错误 0；`library-disk-repository` 差异 212 = 基线 212） |
+| 服务端 `nest build` / bundle / `export-openapi` | 均 exit 0 |
+| 服务端 jest 全量 | exit 0（159 套件 / 1733 条） |
+| 桌面 E2E `test:e2e:server` | exit 0（64 / 64，含 `SessionEnd(app_quit) 真信号结算`） |
+| 终验后工作树 | 干净（`tracked-changes-after=0`） |
+
+### 计划与实际的订正
+
+- **Global Constraints**：原文「不改生产行为，Task 2 的唯一例外是 B2」不准——B3 改变了 relay-admin 在 SIGTERM / SIGINT 上的关停行为（销毁链从两套监听器各跑一次变为只经统一收口跑一次），属修复性对齐（R133）；本计划该行已订正为「例外两处」。
+- **A3**：两处装配差异超出「只改夹具名」——`setup` 返回对象补一行 `onChunk,` 暴露既有 mock（R129）；两条 bash 用例加 `allowDangerousTools: true`（服务端独有危险工具门，R134）。
+- **A5**：头注释补三条而非两条（R135）。
+- **B1**：drift 差异实际 −11（计划估约 −15），基线 223 → 212；清单条目的 `note` 由修复轮补过账记录。
+- **B2**：计划前提「hook 面已是 trim 形态」在桌面端不成立——桌面 hook 面经同一个 `workspaceDirectoryOf` 取目录，纯空白此前得到规范化后的空白路径，现为 `null`（修复轮在注释里补了一句）。
+- **B5**：处方的注释把裁定编号写成「HK 批 2 R67」（R67 是目录记忆裁定；复位行为在 spec §5.12 表后要点无编号），修复轮改为指向 spec §5.1 的 `app_quit` 触发点，并同批订正源头 `hook-service.ts` 的同款误引（R132）。
+
+### 审阅
+
+- **整分支审阅**（opus，`d9c91aa5..1da8087d`，16 文件）：Spec 合规，**Approved——0 Critical / 0 Important / 7 Minor**。
+- **修复轮 1**（F1–F5 → `74230aa5` / `b10a3a34`）：F1 `install()` 注释的裁定引用；F1b `hook-service.ts` 同源误引；F2 桌面 hook 面涟漪入注；F3 两端 twin 用例调用序断言补 `expect(t.onChunk).toHaveBeenCalled()`；F4 drift 清单 `note` 过账记录；F5 服务端 lint 格式债入库。Minor 2（台账 P3-39 (1)）与 Minor 6（措辞）由收官文档处理。
+- **范围化复审**（opus）：F1–F5 全部 addressed，无新问题。
+
+### 残留
+
+1. **未实跑验证**：`quitAndInstall` 的静态核实结论没有在打包态跑过；Windows 上安装器的等待窗口与 SessionEnd 的 5 秒结算预算是否冲突未实测（台账 P3-39 (1) 已注明）。
+2. **环境事实**：`npm run test:e2e:uitest` 只能在 Node 22–25 跑（R126）；`test:e2e:server` 的首用浏览器下载在慢网络下必红、团队链在 ⑥ 抛错后聊天冒烟不执行（台账 P3-38 (14) 余下两点）。
+3. **仍挂账**（复杂度台账）：`tool-gate.ts` 硬线去重、`chat-runner.service.ts` 外迁、长寿命进程的门面会话态、E2E 真信号用例循环的第二份（P3-40 (14) 余项）；审阅制第三向量的引擎级缓解（P3-40 (13)）；twin 收编（P3-40 (9)）。
+4. **twin 死分支**：两端 twin 用例里 `invocationCallOrder.at(-1) ?? 0` 的 `?? 0` 在补了 `toHaveBeenCalled()` 之后不再可达，保留以维持两端同形。

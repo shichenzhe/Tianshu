@@ -48,6 +48,7 @@ import {
   scriptedChatModel,
   type StepScript,
 } from '../helpers/scripted-chat-model';
+import { waitFor } from '../support/wait-for';
 
 // ---------- 夹具 ----------
 
@@ -369,18 +370,6 @@ describe('B. dormant preseed 面（drift 同构镜像的行为本地钉）', () 
   });
 });
 
-/** 微任务排空的轮询等待（fire-and-forget 落行/删行断言用；approval.spec 同构） */
-async function waitForSpy(assert: () => void, timeoutMs = 1000): Promise<void> {
-  const start = Date.now();
-  for (;;) {
-    try {
-      assert();
-      return;
-    } catch (e) {
-      if (Date.now() - start > timeoutMs) {
-        throw e;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-  }
-}
+/** 微任务排空的轮询等待（fire-and-forget 落行/删行断言用；approval.spec 同构）：
+ *  实现单源在 support/wait-for 的 waitFor，这里只留预算差异（1s） */
+const waitForSpy = (assert: () => void): Promise<void> => waitFor(assert, 1000);

@@ -6,6 +6,7 @@ import {
   type HeadlessRelayApp,
   type RelayAkCredentials,
 } from 'src/relay/relay-client';
+import { waitForAsync } from '../support/wait-for';
 
 /**
  * relay-client AK 凭证通道（Task 14，spec §5.4 消费侧）：
@@ -211,20 +212,13 @@ async function sleep(ms: number): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** 异步谓词轮询等待（默认 10s：CI 重负载帧链路可超 5s，文件级
- * jest.setTimeout(20s) 预算内） */
-async function waitFor(
-  predicate: () => boolean,
-  timeoutMs = 10_000,
-  stepMs = 20,
-): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    if (predicate()) return;
-    if (Date.now() > deadline) throw new Error('waitFor 超时');
-    await sleep(stepMs);
-  }
-}
+/** 同步谓词轮询等待（默认 10s：CI 重负载帧链路可超 5s，文件级
+ * jest.setTimeout(20s) 预算内）：实现单源在 support/wait-for 的 waitForAsync，
+ *  这里只留预算与超时文案 */
+const waitFor = (predicate: () => boolean, timeoutMs = 10_000): Promise<void> =>
+  waitForAsync(() => {
+    if (!predicate()) throw new Error('waitFor 超时');
+  }, timeoutMs);
 
 describe('relay-client AK 凭证通道', () => {
   let fetchMock: jest.SpyInstance;

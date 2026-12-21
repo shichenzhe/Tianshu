@@ -39,19 +39,18 @@ import { LoggerFactory } from 'src/commons/log/logger-factory';
 import { createTestDb, type TestDb } from '../support/test-db';
 import { createTeamTestApp } from './team-test-app';
 import { asApiBody } from '../helpers/api-body';
+import { waitForAsync } from '../support/wait-for';
 
-/** 轮询等待（schedule-run-now 背景批收尾无同步完成面——run 行终态轮询） */
-async function waitFor(
+/** 轮询等待（schedule-run-now 背景批收尾无同步完成面——run 行终态轮询；
+ *  谓词可异步、为假即重试）：实现单源在 support/wait-for 的 waitForAsync，
+ *  这里只留预算（5s）与超时文案 */
+const waitFor = (
   assertion: () => boolean | Promise<boolean>,
   timeoutMs = 5000,
-): Promise<void> {
-  const start = Date.now();
-  for (;;) {
-    if (await assertion()) return;
-    if (Date.now() - start > timeoutMs) throw new Error('waitFor 超时');
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-}
+): Promise<void> =>
+  waitForAsync(async () => {
+    if (!(await assertion())) throw new Error('waitFor 超时');
+  }, timeoutMs);
 
 describe('UitestRunController（四期三线 server 执行 spec 2026-11-29）', () => {
   let db: TestDb;

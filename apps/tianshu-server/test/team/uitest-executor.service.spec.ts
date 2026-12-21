@@ -44,6 +44,7 @@ import type { VaultService } from 'src/modules/team/vault.service';
 import { VaultKeyMismatchError } from 'src/modules/team/vault.service';
 import type { PlaywrightPageLike } from '@tianshu/core';
 import { createTestDb, type TestDb } from '../support/test-db';
+import { waitForAsync } from '../support/wait-for';
 
 // —— fake browser page 替身（runner.test.ts / playwright-driver.test.ts 先例）——
 
@@ -152,19 +153,16 @@ function routeOf(
   >;
 }
 
-/** 轮询等待（真实 timers，队列循环/异步收尾无 fake-timer 干扰；25ms 节拍
- *  防 DB 断言轮询对引擎的突发压力） */
-async function waitFor(
+/** 轮询等待（谓词可异步、为假即重试；真实 timers，队列循环/异步收尾无
+ *  fake-timer 干扰）：实现单源在 support/wait-for 的 waitForAsync，这里只留
+ *  预算（3s）与超时文案 */
+const waitFor = (
   assertion: () => boolean | Promise<boolean>,
   timeoutMs = 3000,
-): Promise<void> {
-  const start = Date.now();
-  for (;;) {
-    if (await assertion()) return;
-    if (Date.now() - start > timeoutMs) throw new Error('waitFor 超时');
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-}
+): Promise<void> =>
+  waitForAsync(async () => {
+    if (!(await assertion())) throw new Error('waitFor 超时');
+  }, timeoutMs);
 
 /** 黑底合成 png + 左上角 bw×bh 白色实心块（视觉用例基线/实际图，与
  *  core runner.test.ts 同口径） */

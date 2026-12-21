@@ -18,6 +18,7 @@ import type { ChatStreamChunk, ToolCallBlock } from '@tianshu/protocol';
 import type { AgentStreamOptions } from 'src/core/tools/tool-gate';
 import type { ToolDefinition } from 'src/core/tools/tool-definition';
 import { ApprovalCoordinator } from 'src/core/tools/approval';
+import { waitFor } from '../support/wait-for';
 
 const userHistory = [
   {
@@ -235,7 +236,7 @@ describe('runChatStream agent loop', () => {
     });
 
     // rm 未授权（兜底审批面剩余项）：execute 挂起等待审批
-    await waitFor(() => expect(approvals.pendingCount).toBe(1));
+    await waitFor(() => expect(approvals.pendingCount).toBe(1), 2000);
     const approvalChunk = chunks.find(
       (chunk) => chunk.type === 'approval-request',
     );
@@ -563,19 +564,3 @@ describe('runChatStream 工具终态判定（C1 批 Task 4：错误态唯一来�
     expect(result.errorCode).toBeUndefined();
   });
 });
-
-/** jest 版 vi.waitFor：轮询断言直至超时（审批挂起等异步时点） */
-async function waitFor(assertion: () => void, timeoutMs = 2000): Promise<void> {
-  const startedAt = Date.now();
-  for (;;) {
-    try {
-      assertion();
-      return;
-    } catch (e) {
-      if (Date.now() - startedAt > timeoutMs) {
-        throw e;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-  }
-}

@@ -9,6 +9,7 @@ import {
   type ApprovalPendingMeta,
 } from 'src/core/tools/approval';
 import { approvalArgsDigest } from '@tianshu/core';
+import { waitFor } from '../support/wait-for';
 
 describe('ApprovalCoordinator 会话隔离作废', () => {
   it('voidAll(sessionId) 只作废该会话未决审批，他会的仍可决议', async () => {
@@ -263,21 +264,9 @@ describe('approvalResumeDirective（决议续跑指令）', () => {
   });
 });
 
-/** 微任务排空的轮询等待（fire-and-forget 落行/删行断言用） */
-async function waitForSpy(assert: () => void, timeoutMs = 1000): Promise<void> {
-  const start = Date.now();
-  for (;;) {
-    try {
-      assert();
-      return;
-    } catch (e) {
-      if (Date.now() - start > timeoutMs) {
-        throw e;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-  }
-}
+/** 微任务排空的轮询等待（fire-and-forget 落行/删行断言用）：
+ *  实现单源在 support/wait-for 的 waitFor，这里只留预算差异（1s） */
+const waitForSpy = (assert: () => void): Promise<void> => waitFor(assert, 1000);
 
 describe('ApprovalCoordinator 落行摘要（审批消费批 Task 1，mirror 同构钉）', () => {
   it('request 落行带 argsDigest（context.args 经 @tianshu/core 单源摘要，硬编码锚）', async () => {

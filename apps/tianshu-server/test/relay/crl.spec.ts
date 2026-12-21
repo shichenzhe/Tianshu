@@ -10,6 +10,7 @@ import {
   type AccessClaims,
 } from 'src/relay/jwt-eddsa';
 import { parseCliArgs, startRelay } from 'src/relay/relay-main';
+import { waitForAsync } from '../support/wait-for';
 
 /**
  * CRL 吊销名单拉取单测（多租户批 Task 6，spec §4.4）：
@@ -89,14 +90,12 @@ async function startStubAdmin(initialPayload: unknown): Promise<StubAdmin> {
 const sleep = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
 
-/** 轮询等待条件成立（真实定时器，10ms 步进） */
-async function waitFor(probe: () => boolean, timeoutMs = 3000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!probe()) {
-    if (Date.now() > deadline) throw new Error('waitFor 超时：条件未满足');
-    await sleep(10);
-  }
-}
+/** 轮询等待条件成立（谓词为假即重试）：实现单源在 support/wait-for 的
+ *  waitForAsync，这里只留预算（3s）与超时文案 */
+const waitFor = (probe: () => boolean, timeoutMs = 3000): Promise<void> =>
+  waitForAsync(() => {
+    if (!probe()) throw new Error('waitFor 超时：条件未满足');
+  }, timeoutMs);
 
 describe('CrlStore（stub 控制平面）', () => {
   const LIST = { epoch: 1, revokedAk: ['ak1'], revokedTenant: ['t9'] };

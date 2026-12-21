@@ -160,6 +160,7 @@
         "config": "Config"
       },
       "showJson": "View JSON",
+      "unrecognizedStep": "Unrecognized step — view the JSON",
       "rollback": "Roll back to this version",
       "rollbackTitle": "Roll back to version {{version}}?",
       "rollbackBody": "The current steps, config, name, base URL, description and tags will be replaced with those of version {{version}}, and a new version will be recorded. The login credential, enabled state, folder and priority stay as they are. If the rolled-back steps differ from the current ones, existing visual-assertion baselines will be cleared.",

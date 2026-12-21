@@ -7,11 +7,15 @@
  * 形态；并排时几张图均分宽度）。
  * - 没有截图（这一步被跳过没落图；视觉步没有实际截图时整组按空态处理——
  *   DR31 订正）时按三种出（DR31 批 2 终审订正；DR 批3 Task 14；DR73）：
- *   运行中——「运行结束后可以查看这一步的截图」（运行中的结果行在主进程内存
- *   里、恒无图，裁定 B3-1）；跑完、知道用例没开「每步截图」——「这一步没有
- *   截图」+ 怎么开的那一句 +「打开配置」（R-27 的收法：落在用例详情页的配置
- *   标签页）；跑完、开了或不知道开关（用例没取到——号召性的提示不先出再撤）
- *   ——这一步本来就没有图，只有「这一步没有截图」与「打开用例」（NoScreenshot）；
+ *   运行中——「运行结束后可以查看这一步的截图」只对跑完会有图的步说（开了
+ *   「每步截图」、失败的步落整页图兜底、视觉步恒有实际图；缺省开关关着的通过
+ *   步跑完也没有图，不说这句空话——直接出跑完的那种空态；终审修复波 V-05；
+ *   运行中的结果行在主进程内存里恒无图，裁定 B3-1）；跑完、知道用例没开「每步
+ *   截图」——「这一步没有截图」+ 怎么开的那一句 +「打开配置」（R-27 的收法：落在
+ *   用例详情页的配置标签页）；跑完、开了或不知道开关（用例没取到——号召性的
+ *   提示不先出再撤）——这一步本来就没有图，只有「这一步没有截图」与「打开用例」
+ *   （NoScreenshot）；用例已删除（caseMissing，终审修复波 V-07）两个去处都是
+ *   死链——不出链接；
  * - 非视觉步：失败截图一张（图位 run-step-shot）；
  * - 视觉步（三期 R27 双信源判定）：容器 run-step-visual——模式按钮组
  *   「实际 / 基线 / 差异」各只加载那一张（R-20；差异图行上带了才出「差异」
@@ -36,6 +40,7 @@ import type { UitestRunStatus, UitestStepRow } from "../../api/uitest.api";
 import { UitestApi } from "../../api/uitest.api";
 import { toCasePath } from "../../lib/case-detail-route";
 import {
+  focusRowOf,
   isVisualStepRow,
   parseDiffRatio,
   screenshotRowOf,
@@ -100,23 +105,44 @@ function shotImages(
   return images;
 }
 
-/** 没有截图的步：一行说明 + 一个去处，按运行中 / 跑完后开关的三态出（头注
- *  第一条）——运行中只说结束后可看；跑完且「知道没开」才劝开并链到配置标签
- *  页；开了、或不知道开关（用例没取到）只说没图 */
+/** 这一步跑完会不会有图（运行中的结果行恒无图，只能预判）：开了「每步截图」、
+ *  失败的步落整页图兜底、视觉步恒有实际图 */
+function willHaveShot(
+  group: StepGroup,
+  stepScreenshotsOn: boolean | undefined,
+): boolean {
+  const focusRow = focusRowOf(group);
+  return (
+    stepScreenshotsOn === true ||
+    focusRow.status === "failed" ||
+    isVisualStepRow(focusRow, group.step)
+  );
+}
+
+/** 没有截图的步：一行说明 + 一个去处（头注第一条）——运行中只对跑完会有图的
+ *  步说结束后可看，否则直接出跑完的那种空态（V-05，不空许诺）；跑完且「知道
+ *  没开」才劝开并链到配置标签页；开了、或不知道开关（用例没取到）只说没图；
+ *  用例已删除时两个去处都是死链，不出链接（V-07） */
 function NoScreenshot({
   caseId,
   running,
   stepScreenshotsOn,
+  caseMissing,
+  group,
 }: {
   caseId: number;
   running: boolean;
   /** 用例是否打开了「每步截图」：true 开 / false 知道没开 / undefined 不知道 */
   stepScreenshotsOn: boolean | undefined;
+  /** 用例已不存在（页面按标题行同一判据传）：去处都是死链，不出链接 */
+  caseMissing?: boolean;
+  group: StepGroup;
 }): JSX.Element {
   const { t } = useTranslation(["uitest"]);
-  // 劝开只对「跑完又知道没开」出（号召性的提示不先出再撤——不知道时不劝）；
-  // 那个状态下去处换成配置标签页（同一页，只给一个入口）
-  const suggestConfig = !running && stepScreenshotsOn === false;
+  const pending = running && willHaveShot(group, stepScreenshotsOn);
+  // 劝开只对「（相当于）跑完又知道没开」出（号召性的提示不先出再撤——不知道时
+  // 不劝）；那个状态下去处换成配置标签页（同一页，只给一个入口）
+  const suggestConfig = !pending && stepScreenshotsOn === false;
   return (
     <div
       data-testid="run-view-no-screenshot"
@@ -124,24 +150,26 @@ function NoScreenshot({
     >
       <p>
         {t(
-          running ? "uitest:viewer.shotPending" : "uitest:viewer.noScreenshot",
+          pending ? "uitest:viewer.shotPending" : "uitest:viewer.noScreenshot",
         )}
       </p>
       {suggestConfig && <p>{t("uitest:viewer.enableStepScreenshots")}</p>}
-      <Link
-        to={
-          suggestConfig
-            ? toCasePath(caseId, { tab: "config" })
-            : toCasePath(caseId)
-        }
-        className="text-primary hover:underline"
-      >
-        {t(
-          suggestConfig
-            ? "uitest:viewer.openConfig"
-            : "uitest:runView.openCase",
-        )}
-      </Link>
+      {caseMissing !== true && (
+        <Link
+          to={
+            suggestConfig
+              ? toCasePath(caseId, { tab: "config" })
+              : toCasePath(caseId)
+          }
+          className="text-primary hover:underline"
+        >
+          {t(
+            suggestConfig
+              ? "uitest:viewer.openConfig"
+              : "uitest:runView.openCase",
+          )}
+        </Link>
+      )}
     </div>
   );
 }
@@ -388,8 +416,11 @@ export interface ScreenshotTabProps {
   runStatus: UitestRunStatus;
   /** 用例是否打开了「每步截图」（DR73；页面从用例查询算 stepScreenshotsEnabled
    *  传下来）——三态：true 开 / false 知道没开 / 不给或 undefined = 不知道（用例
-   *  没取到）。只决定跑完之后的空态劝不劝开开关：只有 false 才劝 */
+   *  没取到）。决定空态：只有 false 才劝开开关；运行中 true 才说结束后可看
+   *  （V-05：失败的步与视觉步不看它也会有图） */
   stepScreenshotsOn?: boolean;
+  /** 用例已不存在（终审修复波 V-07）：空态里的两个去处都是死链，不出链接 */
+  caseMissing?: boolean;
   /** 查看器正在看的那一组结果行 */
   group: StepGroup;
   /** 看图状态（调用方持有） */
@@ -402,6 +433,7 @@ export function ScreenshotTab({
   caseId,
   runStatus,
   stepScreenshotsOn,
+  caseMissing,
   group,
   view,
   onViewChange,
@@ -410,13 +442,15 @@ export function ScreenshotTab({
   const shotRow = screenshotRowOf(group);
   const shotPath = shotRow?.screenshotPath ?? null;
   // screenshotRowOf 只返回有图的行：拿不到图就是整组没有截图（运行中的内存行
-  // 恒无图——空态说结束后可看，不说成结论）
+  // 恒无图——跑完会有图的步说结束后可看，不说成结论；不会有图的不空许诺）
   if (shotRow === null || shotPath === null) {
     return (
       <NoScreenshot
         caseId={caseId}
         running={runStatus === "running"}
         stepScreenshotsOn={stepScreenshotsOn}
+        caseMissing={caseMissing}
+        group={group}
       />
     );
   }

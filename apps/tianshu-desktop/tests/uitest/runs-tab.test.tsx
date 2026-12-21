@@ -11,6 +11,8 @@
  * - 越界页回拨（批 2 的 R-23）：这一页空着而页码超出总页数 → onPageChange(总页数)，
  *   回拨在途显示读取态、不闪空态；占位数据本身是空的（翻页期间顶着的上一份）也
  *   算未落定。
+ * - 有数据时后台重取失败不惊动（头注的承诺；终审修复波 V-10 补测）：表格与分页
+ *   照旧，不出错框。
  * query 用真 Query Client 包一层 useQuery 的小壳构造；路由壳用 MemoryRouter
  * （RunTable 的行内链接是 react-router 的 Link）。真实 i18n（zh-CN）据成品文案
  * 断言；仓库未装 jest-dom，断言直读 DOM。
@@ -188,6 +190,38 @@ describe("RunsTab 四态（DR44）", () => {
     expect(screen.queryByTestId("runs-page-info")).toBeNull();
     expect(screen.queryByTestId("runs-loading")).toBeNull();
     expect(screen.queryByTestId("run-row-42")).toBeNull();
+  });
+});
+
+describe("RunsTab 有数据时后台重取失败不惊动（头注的承诺；终审修复波 V-10 补测）", () => {
+  it("数据到手后重取被拒：表格与分页照旧，不出错框、不回 onRetry", async () => {
+    let fail = false;
+    const fetchPage: FetchPage = async () => {
+      if (fail) throw new Error("数据库已关闭");
+      return PAGE;
+    };
+    const { queryClient, onRetry } = mount({ fetchPage, pageNo: 1 });
+    await screen.findByTestId("run-row-42");
+    fail = true;
+    await act(async () => {
+      await queryClient.invalidateQueries({
+        queryKey: ["uitest", "runs", "case", 9, 1],
+      });
+    });
+    // React Query 的订阅通知经 setTimeout(0) 批量派发：等一个宏任务让组件跟上
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(
+      queryClient.getQueryState(["uitest", "runs", "case", 9, 1])?.status,
+    ).toBe("error");
+    expect(screen.getByTestId("run-row-42")).toBeTruthy();
+    expect(screen.getByTestId("runs-page-info").textContent).toBe(
+      "第 1 / 3 页 · 共 120 条",
+    );
+    expect(screen.queryByTestId("runs-error")).toBeNull();
+    expect(screen.queryByTestId("runs-loading")).toBeNull();
+    expect(onRetry).not.toHaveBeenCalled();
   });
 });
 

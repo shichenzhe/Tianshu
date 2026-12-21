@@ -26,6 +26,11 @@
  *   这次回滚的改动：上一版 → 这一版，没有回滚按钮；控制器裁定）；浏览时点过一行就
  *   停在那儿；没另选过时选中跟着当前版本走（页面的 currentVersion 变了就选中新的
  *   当前版本）。
+ * - 终审修复波（V-01 / V-02 / V-03 / V-06 / V-09 / V-10）：差异面板喂了过不了
+ *   schema 的步骤（旧快照里的 {"kind":"branch"}、{"kind":"expect","matcher":"text"}）
+ *   渲染得出——描述换成说明、图标问号、「查看 JSON」照出；有数据时后台重取失败
+ *   不进出错态；右栏出错时不出回滚按钮、出错框撑满滚动区；「查看 JSON」的展开状态
+ *   不串到另一版的同位条目；每格的类型图标有断言。
  * vi.mock 只替 uitest.api 的三个通道；差异经 core 的 diffCaseVersions 真算；真实
  * QueryClient 上 spyOn invalidateQueries 断言失效的键。Radix 交互桩见
  * case-table-test-utils；真实 i18n（zh-CN）据成品文案断言；仓库未装 jest-dom，
@@ -212,6 +217,20 @@ const ROWS: UitestCaseVersionRow[] = [
   { version: 1, source: "human", createdAt: TWO_DAYS_AGO, summary: null },
 ];
 
+/** 回滚产生的新一版（列表行；与 V4 整行对应） */
+const ROW4: UitestCaseVersionRow = {
+  version: 4,
+  source: "rollback",
+  createdAt: FIVE_MINUTES_AGO,
+  summary: {
+    stepsAdded: 1,
+    stepsRemoved: 1,
+    stepsChanged: 1,
+    meta: ["name"],
+    configKeys: [],
+  },
+};
+
 function caseRow(patch: Partial<UitestCaseRow> = {}): UitestCaseRow {
   return {
     id: CASE_ID,
@@ -364,6 +383,9 @@ describe("VersionsTab 四态（DR47）", () => {
     const error = await screen.findByTestId("versions-error");
     expect(error.textContent).toContain("版本历史读取失败");
     expect(error.textContent).toContain("数据库已关闭");
+    // 列表的出错框按 flex-1 撑开，不用右栏那套 h-full（终审修复波 V-06）
+    expect(error.className).toContain("flex-1");
+    expect(error.className).not.toContain("h-full");
     expect(screen.getByTestId("versions-retry").textContent).toBe("重试");
     expect(UitestApi.caseVersions).toHaveBeenCalledTimes(1);
     vi.mocked(UitestApi.caseVersions).mockResolvedValue(ROWS);
@@ -516,6 +538,8 @@ describe("VersionsTab 默认选中当前版本（B3-20）与差异面板（DR47�
     await screen.findByTestId("version-row-3");
     const pane = await screen.findByTestId("versions-diff");
     const cell = within(pane).getAllByTestId("version-step-cell")[0]!;
+    // 类型图标（终审修复波 V-10 补断言）：这一格是 goto，图标是地球
+    expect(cell.querySelector("svg")?.getAttribute("class")).toContain("globe");
     expect(within(cell).getByTestId("version-step-number").textContent).toBe(
       "1",
     );
@@ -534,6 +558,126 @@ describe("VersionsTab 默认选中当前版本（B3-20）与差异面板（DR47�
       JSON.stringify({ kind: "goto", url: "/a" }, null, 2),
     );
     fireEvent.click(toggle);
+    expect(screen.queryByTestId("version-step-json")).toBeNull();
+  });
+
+  /** 第 2 → 3 版的步骤对照里夹一个过不了 schema 的对象（终审修复波 V-01）：
+   *  prevBad 在上一版第 2 步、nextBad 在这一版第 2 步——同位的 changed 条目；
+   *  返回这一条的两个格子 [上一版, 这一版] */
+  async function mountWithBadStep(prevBad: unknown, nextBad: unknown) {
+    vi.mocked(UitestApi.caseVersionGet).mockImplementation(
+      async (_caseId, version) =>
+        version === 2
+          ? versionDetail({
+              version: 2,
+              name: "旧名称",
+              stepsJson: JSON.stringify([goto("/a"), prevBad, goto("/k")]),
+            })
+          : version === 3
+            ? versionDetail({
+                version: 3,
+                name: "新名称",
+                stepsJson: JSON.stringify([goto("/a"), nextBad, goto("/k")]),
+              })
+            : (DETAILS[version] ?? null),
+    );
+    mount();
+    await screen.findByTestId("version-row-3");
+    const pane = await screen.findByTestId("versions-diff");
+    const entries = within(pane).getAllByTestId("version-step-entry");
+    expect(entries.map((entry) => entry.getAttribute("data-op"))).toEqual([
+      "same",
+      "changed",
+      "same",
+    ]);
+    return within(entries[1]!).getAllByTestId("version-step-cell");
+  }
+
+  it('过不了 schema 的步骤（旧快照里的 {kind:"branch"}，缺 condition）：格子渲染得出——描述换成一句说明、图标是问号、「查看 JSON」照出且能看原文（终审修复波 V-01）', async () => {
+    const [before, after] = await mountWithBadStep(
+      { kind: "branch" },
+      goto("/x"),
+    );
+    expect(within(before!).getByTestId("version-step-desc").textContent).toBe(
+      "无法识别这一步，展开 JSON 查看",
+    );
+    expect(before!.querySelector("svg")?.getAttribute("class")).toContain(
+      "circle",
+    );
+    fireEvent.click(within(before!).getByRole("button", { name: "查看 JSON" }));
+    expect(within(before!).getByTestId("version-step-json").textContent).toBe(
+      JSON.stringify({ kind: "branch" }, null, 2),
+    );
+    // 同一条的另一格是过得了 schema 的步，照常一句话描述、地球图标
+    expect(within(after!).getByTestId("version-step-desc").textContent).toBe(
+      "打开 /x",
+    );
+    expect(after!.querySelector("svg")?.getAttribute("class")).toContain(
+      "globe",
+    );
+  });
+
+  it('过不了 schema 的步骤（{kind:"expect","matcher":"text"}，缺 args）：同样渲染得出、出说明（终审修复波 V-01）', async () => {
+    const [, after] = await mountWithBadStep(goto("/x"), {
+      kind: "expect",
+      matcher: "text",
+    });
+    expect(within(after!).getByTestId("version-step-desc").textContent).toBe(
+      "无法识别这一步，展开 JSON 查看",
+    );
+    expect(after!.querySelector("svg")?.getAttribute("class")).toContain(
+      "circle",
+    );
+    expect(
+      within(after!).getByRole("button", { name: "查看 JSON" }),
+    ).toBeTruthy();
+  });
+
+  it('kind 是原型上的名字（"toString"）：图标退到问号，不把 Object.prototype.toString 当组件渲染（终审修复波 V-01）', async () => {
+    const [before] = await mountWithBadStep({ kind: "toString" }, goto("/x"));
+    expect(before!.querySelector("svg")?.getAttribute("class")).toContain(
+      "circle",
+    );
+    expect(before!.textContent).not.toContain("[object");
+    expect(within(before!).queryByTestId("version-step-kind")).toBeNull();
+  });
+
+  it("「查看 JSON」的展开状态不串到另一版（终审修复波 V-09）：三版都在缓存里后，在第 3 版展开了第一条的 JSON、切到第 2 版——同位的条目是另一步，不再展开", async () => {
+    mount();
+    await screen.findByTestId("versions-diff");
+    // 先来回一趟把第 1、2、3 版都取进缓存：之后切换不再经过取数中（面板不卸载）
+    fireEvent.click(screen.getByTestId("version-row-2"));
+    await waitFor(() =>
+      expect(screen.getByTestId("versions-this-heading").textContent).toBe(
+        "这一版（第 2 版）",
+      ),
+    );
+    await screen.findByTestId("versions-prev-heading");
+    fireEvent.click(screen.getByTestId("version-row-3"));
+    await waitFor(() =>
+      expect(screen.getByTestId("versions-this-heading").textContent).toBe(
+        "这一版（第 3 版）",
+      ),
+    );
+    const first = screen.getAllByTestId("version-step-entry")[0]!;
+    expect(first.getAttribute("data-op")).toBe("same");
+    fireEvent.click(
+      within(first).getAllByRole("button", { name: "查看 JSON" })[0]!,
+    );
+    expect(screen.getByTestId("version-step-json").textContent).toContain(
+      '"/a"',
+    );
+    // 第 1 → 2 版没有对得上的步：同位的第 0 条是 changed（/login → /a）——不是刚展开的那一条
+    fireEvent.click(screen.getByTestId("version-row-2"));
+    await waitFor(() =>
+      expect(screen.getByTestId("versions-this-heading").textContent).toBe(
+        "这一版（第 2 版）",
+      ),
+    );
+    expect(screen.queryByTestId("versions-diff-loading")).toBeNull();
+    expect(
+      screen.getAllByTestId("version-step-entry")[0]!.getAttribute("data-op"),
+    ).toBe("changed");
     expect(screen.queryByTestId("version-step-json")).toBeNull();
   });
 
@@ -717,21 +861,7 @@ describe("VersionsTab 回滚（DR47、B3-11）", () => {
     const rolled = caseRow({ version: 4 });
     vi.mocked(UitestApi.caseRollback).mockResolvedValue(rolled);
     vi.mocked(UitestApi.caseVersions).mockResolvedValueOnce(ROWS);
-    vi.mocked(UitestApi.caseVersions).mockResolvedValue([
-      {
-        version: 4,
-        source: "rollback",
-        createdAt: FIVE_MINUTES_AGO,
-        summary: {
-          stepsAdded: 1,
-          stepsRemoved: 1,
-          stepsChanged: 1,
-          meta: ["name"],
-          configKeys: [],
-        },
-      },
-      ...ROWS,
-    ]);
+    vi.mocked(UitestApi.caseVersions).mockResolvedValue([ROW4, ...ROWS]);
     mount({ followRolledBack: true });
     fireEvent.click(await selectSecond());
     fireEvent.click(
@@ -1054,11 +1184,80 @@ describe("VersionsTab 右栏差异区的四态：取数中 / 取数失败 / 这�
     vi.mocked(UitestApi.caseVersionGet).mockImplementation(
       async (_caseId, version) => DETAILS[version] ?? null,
     );
+    const callsBefore = vi.mocked(UitestApi.caseVersionGet).mock.calls.length;
     fireEvent.click(screen.getByTestId("versions-diff-retry"));
     expect(
       (await screen.findByTestId("versions-prev-heading")).textContent,
     ).toBe("上一版（第 2 版）");
     expect(screen.queryByTestId("versions-diff-error")).toBeNull();
+    // 只重拉失败的那一个查询（第 2 版）；第 3 版在缓存里好好的（终审修复波 V-02 补断言）
+    expect(
+      vi.mocked(UitestApi.caseVersionGet).mock.calls.length - callsBefore,
+    ).toBe(1);
+    expect(UitestApi.caseVersionGet).toHaveBeenLastCalledWith(CASE_ID, 2);
+  });
+
+  it("有数据时后台重取失败不进出错态（终审修复波 V-02）：两个详情查询重取都被拒，手里的数据还在——差异照旧显示、不出错框", async () => {
+    mount();
+    expect(await screen.findByTestId("versions-diff")).toBeTruthy();
+    vi.mocked(UitestApi.caseVersionGet).mockRejectedValue(
+      new Error("数据库已关闭"),
+    );
+    // 失效这一版与上一版两个详情键（caseVersionKey 的前缀 ["uitest","version",caseId]）
+    await act(async () => {
+      await queryClient.invalidateQueries({
+        queryKey: ["uitest", "version", CASE_ID],
+      });
+    });
+    expect(UitestApi.caseVersionGet).toHaveBeenCalledTimes(4);
+    // 两个查询都已是 error 态、数据还在（React Query 对重取失败保留手里的数据）
+    const states = queryClient
+      .getQueryCache()
+      .getAll()
+      .filter((query) => query.queryKey[1] === "version")
+      .map((query) => query.state);
+    expect(states).toHaveLength(2);
+    for (const state of states) {
+      expect(state.status).toBe("error");
+      expect(state.data).toBeDefined();
+    }
+    // React Query 的订阅通知经 setTimeout(0) 批量派发：等一个宏任务让渲染层跟上
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(screen.getByTestId("versions-diff")).toBeTruthy();
+    expect(
+      within(screen.getByTestId("versions-diff")).getAllByTestId(
+        "version-step-entry",
+      ),
+    ).toHaveLength(7);
+    expect(screen.queryByTestId("versions-diff-error")).toBeNull();
+  });
+
+  it("上一版首次取数失败：右栏是出错框时底下不出「回滚到这一版」（终审修复波 V-03）；右栏的出错框撑满滚动区（V-06）", async () => {
+    vi.mocked(UitestApi.caseVersions).mockResolvedValue([ROW4, ...ROWS]);
+    vi.mocked(UitestApi.caseVersionGet).mockImplementation(
+      async (_caseId, version) => {
+        if (version === 2) throw new Error("数据库已关闭");
+        return DETAILS[version] ?? null;
+      },
+    );
+    mount({ currentVersion: 4 });
+    await screen.findByTestId("version-row-4");
+    // 当前是第 4 版：选中第 3 版（不是当前版本、内容在手——平时该出回滚）
+    fireEvent.click(screen.getByTestId("version-row-3"));
+    const error = await screen.findByTestId("versions-diff-error");
+    expect(error.textContent).toContain("数据库已关闭");
+    expect(screen.queryByTestId("versions-rollback")).toBeNull();
+    // 右栏的出错框撑满滚动区（与转圈同款；列表的那个是 flex-1）
+    expect(error.className).toContain("h-full");
+    // 重试成功后：差异出来、回滚按钮跟着出
+    vi.mocked(UitestApi.caseVersionGet).mockImplementation(
+      async (_caseId, version) => DETAILS[version] ?? null,
+    );
+    fireEvent.click(screen.getByTestId("versions-diff-retry"));
+    expect(await screen.findByTestId("versions-prev-heading")).toBeTruthy();
+    expect(screen.getByTestId("versions-rollback")).toBeTruthy();
   });
 
   it("这一版已不在（caseVersionGet 回 null 而列表行还在）：右栏说明「这一版已被清理，无法显示」；没有回滚按钮", async () => {

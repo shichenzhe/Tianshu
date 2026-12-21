@@ -154,4 +154,11 @@ describe("「信息变化」两边的显示值", () => {
     expect(configKeyValue("{bad", "retryCount")).toBe("—");
     expect(configKeyValue("[1,2]", "retryCount")).toBe("—");
   });
+
+  it("只认自有键（终审修复波 V-04）：键名撞上原型上的名字（toString、constructor）时，没有这个键的一侧显示「—」，不取到原型上的函数", () => {
+    expect(configKeyValue('{"toString":1}', "toString")).toBe("1");
+    expect(configKeyValue("{}", "toString")).toBe("—");
+    expect(configKeyValue(null, "constructor")).toBe("—");
+    expect(configKeyValue('{"__proto__":2}', "__proto__")).toBe("2");
+  });
 });

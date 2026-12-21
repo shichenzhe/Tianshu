@@ -14,13 +14,17 @@
  * - 差异：选中的版本与它的上一版各一个 uitest:caseVersionGet 查询（键 caseVersionKey），
  *   经 core 的 diffCaseVersions 现算（DR63，不落库）；上一版不在列表里（已裁剪）
  *   就不取，交「无法对照」的说明。右栏四态照 RunsTabBody 的次序：取数中转圈 →
- *   取数失败出「读取失败」+ 重试（失败不说成「已清理」）→ 这一版已不在（通道回
- *   null）出说明 → 才画面板。「回滚到这一版」只在选中那一版的内容已在手时出——
- *   看不见内容的版本不能发起回滚。
+ *   取数失败出「读取失败」+ 重试（失败不说成「已清理」；手里有数据时后台重取
+ *   失败不进出错态——差异照旧显示，终审修复波 V-02）→ 这一版已不在（通道回
+ *   null）出说明 → 才画面板。「回滚到这一版」只在选中那一版的内容已在手、且
+ *   右栏没有失败的详情查询时出——看不见内容的版本不能发起回滚，右栏是出错框
+ *   时底下也不出（V-03；「上一版已裁剪」的说明态是正常态、照旧出）。
  * - 回滚（DR61 / B3-11）：先确认（useConfirm；正文写明替换范围与清基线），确认后
  *   uitest:caseRollback(caseId, version, expectedUpdatedAt)——产生来源 rollback 的新
- *   版本。成功：toast、失效版本列表与用例（invalidateAfterCaseWrite——用例行的
- *   version / updatedAt 跟着刷新）、清掉「另选」、onRolledBack 收到更新后的用例行。
+ *   版本。三段：确认 / 执行 + 失效 / 收尾。成功：toast、失效版本列表与用例
+ *   （invalidateAfterCaseWrite——用例行的 version / updatedAt 跟着刷新）、收尾清掉
+ *   「另选」、onRolledBack 收到更新后的用例行（收尾在 try 之后——它抛了不会被
+ *   当成回滚失败再弹「操作失败」，V-04）。
  *   冲突
  *   （CaseStaleConflictError）：toast 冲突提示并同样失效（页面的乐观锁基准随后
  *   刷新，旧页保存冲突的口径）；其余失败 toast 操作失败、不失效。当前版本与
@@ -238,6 +242,7 @@ function VersionsPane({
   currentVersion: number;
   canRollback: boolean;
 }): JSX.Element {
+  const failed = failedDetails(state);
   return (
     <div className="flex min-h-0 flex-1 gap-3">
       <VersionList
@@ -248,11 +253,13 @@ function VersionsPane({
       />
       <div className="flex min-w-0 flex-1 flex-col gap-3">
         <div className="min-h-0 flex-1 overflow-auto">
-          <DiffArea state={state} />
+          <DiffArea state={state} failed={failed} />
         </div>
         {canRollback &&
           state.selected !== currentVersion &&
-          state.selectedLoaded && (
+          state.selectedLoaded &&
+          // 与右栏同源：右栏是出错框时不出（终审修复波 V-03）
+          failed.length === 0 && (
             <RollbackBar
               rolling={state.rolling}
               onClick={() => void state.requestRollback(state.selected)}
@@ -267,8 +274,15 @@ function VersionsPane({
 /** 右栏的差异，四态照 RunsTabBody 的次序：取数中转圈 → 取数失败出说明与重试 →
  *  这一版已不在出说明 → 才画面板。两个 `?? null` 只是为了喂 useMemo（取数中是
  *  undefined），不拿它做提前返回——先判 isPending / isError 才不会把「取数中 / 失败」
- *  与「已不在」归成同一个 null（评审修复轮 1） */
-function DiffArea({ state }: { state: VersionsTabState }): JSX.Element {
+ *  与「已不在」归成同一个 null（评审修复轮 1）。failed 由 VersionsPane 算好交进来
+ *  （回滚栏与这里是同一个判据） */
+function DiffArea({
+  state,
+  failed,
+}: {
+  state: VersionsTabState;
+  failed: DetailResult[];
+}): JSX.Element {
   const { t } = useTranslation(["uitest"]);
   const current = state.thisVersion.data ?? null;
   const before = state.prevInList ? state.prevVersion.data : undefined;
@@ -280,7 +294,6 @@ function DiffArea({ state }: { state: VersionsTabState }): JSX.Element {
         : diffCaseVersions(prev, current),
     [prev, current],
   );
-  const failed = failedDetails(state);
   if (
     state.thisVersion.isPending ||
     (state.prevInList && state.prevVersion.isPending)
@@ -295,6 +308,7 @@ function DiffArea({ state }: { state: VersionsTabState }): JSX.Element {
         area="diff"
         error={failed[0]!.error}
         onRetry={() => void Promise.all(failed.map((query) => query.refetch()))}
+        className="h-full"
       />
     );
   }
@@ -319,12 +333,14 @@ function DiffArea({ state }: { state: VersionsTabState }): JSX.Element {
   );
 }
 
-/** 取数失败的那几个详情查询（这一版，或列表里有的上一版）；重试重拉它们 */
+/** 取数失败的那几个详情查询（这一版，或列表里有的上一版）；重试重拉它们。
+ *  只算手里没有数据的（终审修复波 V-02）：有数据时后台重取失败，手里的差异
+ *  照旧显示——与列表层同一个判据 */
 function failedDetails(state: VersionsTabState): DetailResult[] {
   const queries = state.prevInList
     ? [state.thisVersion, state.prevVersion]
     : [state.thisVersion];
-  return queries.filter((query) => query.isError);
+  return queries.filter((query) => query.isError && query.data === undefined);
 }
 
 function VersionList({
@@ -432,15 +448,29 @@ function useRollback(
   const busyRef = useRef(false);
   const [rolling, setRolling] = useState(false);
 
-  async function requestRollback(version: number): Promise<void> {
-    if (busyRef.current) return;
+  /** 确认：对话框关了就关了，在途窗口里没有留驻的闸——关框后再守一次 */
+  async function confirmRollback(version: number): Promise<boolean> {
     const confirmed = await confirm({
       title: t(`${KEYS}.rollbackTitle`, { version }),
       description: t(`${KEYS}.rollbackBody`, { version }),
       confirmLabel: t(`${KEYS}.rollbackConfirm`),
     });
-    // 一确认框就关了，在途窗口里没有留驻的闸：这里再守一次
-    if (!confirmed || busyRef.current) return;
+    return confirmed && !busyRef.current;
+  }
+
+  /** 失败的提示与失效：冲突 toast 冲突提示并同样失效（页面的乐观锁基准随后
+   *  刷新，旧页保存冲突的口径）；其余失败 toast 操作失败、不失效 */
+  async function reportRollbackFailure(e: unknown): Promise<void> {
+    if (e instanceof CaseStaleConflictError) {
+      toast.error(t("uitest:detail.staleConflict"));
+      await invalidateAfterCaseWrite(queryClient);
+    } else {
+      toast.error(t("uitest:list.actionFailed", { message: mapIpcError(e) }));
+    }
+  }
+
+  /** 执行 + 失效：成功 toast、失效版本列表与用例，回更新后的用例行；失败回 null */
+  async function runRollback(version: number): Promise<UitestCaseRow | null> {
     busyRef.current = true;
     setRolling(true);
     try {
@@ -451,20 +481,26 @@ function useRollback(
       );
       toast.success(t(`${KEYS}.rollbackDone`, { version }));
       await invalidateAfterCaseWrite(queryClient);
-      // 回滚成功就清掉「另选」：选中跟着当前版本走到新产生的那一版，右栏随即是
-      // 「上一版 → 这一版」——这次回滚到底改了什么（控制器裁定）
-      resetSelection();
-      onRolledBack(row);
+      return row;
     } catch (e) {
-      if (e instanceof CaseStaleConflictError) {
-        toast.error(t("uitest:detail.staleConflict"));
-        await invalidateAfterCaseWrite(queryClient);
-      } else {
-        toast.error(t("uitest:list.actionFailed", { message: mapIpcError(e) }));
-      }
+      await reportRollbackFailure(e);
+      return null;
     } finally {
       busyRef.current = false;
       setRolling(false);
+    }
+  }
+
+  async function requestRollback(version: number): Promise<void> {
+    if (busyRef.current) return;
+    if (!(await confirmRollback(version))) return;
+    const row = await runRollback(version);
+    // 收尾（在 try 之后：它抛了不会被当成回滚失败再弹「操作失败」，终审修复波
+    // V-04）：回滚成功就清掉「另选」——选中跟着当前版本走到新产生的那一版，右栏
+    // 随即是「上一版 → 这一版」，这次回滚到底改了什么（控制器裁定）
+    if (row !== null) {
+      resetSelection();
+      onRolledBack(row);
     }
   }
   return { rolling, requestRollback, confirmDialog: dialog };
@@ -532,22 +568,28 @@ function VersionsLoading({
 }
 
 /** 读取失败 + 重试：列表（versions-error / versions-retry）或右栏差异
- *  （versions-diff-error / versions-diff-retry） */
+ *  （versions-diff-error / versions-diff-retry）。占位方式同转圈那个：列表里
+ *  flex-1、右栏滚动区里 h-full（否则贴着顶、不居中；终审修复波 V-06） */
 function VersionsLoadError({
   error,
   onRetry,
   area,
+  className,
 }: {
   error: Error | null;
   onRetry: () => void;
   area: "list" | "diff";
+  className?: string;
 }): JSX.Element {
   const { t } = useTranslation(["uitest", "common"]);
   const prefix = area === "list" ? "versions" : "versions-diff";
   return (
     <div
       data-testid={`${prefix}-error`}
-      className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center"
+      className={cn(
+        "flex flex-col items-center justify-center gap-3 p-8 text-center",
+        className ?? "flex-1",
+      )}
     >
       <CircleAlert
         className="h-10 w-10 text-destructive/60"

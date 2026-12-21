@@ -915,7 +915,7 @@ describe("RunView 实时区与跟随新运行（Review Focus 4）", () => {
     expect(bar.getAttribute("aria-valuenow")).toBe("0");
   });
 
-  it("运行中逐步到位（DR30 / DR33；DR 批3 Task 14）：全局失效那一个运行键（uitest:stepFinished 合并后做的事）→ 左栏出现已出结果的步、进度条跟着走；运行中的步没有截图——截图标签说结束后可看", async () => {
+  it("运行中逐步到位（DR30 / DR33；DR 批3 Task 14）：全局失效那一个运行键（uitest:stepFinished 合并后做的事）→ 左栏出现已出结果的步、进度条跟着走；运行中的步没有截图——用例没开「每步截图」的通过步跑完也不会有图，截图标签不空许诺「结束后可看」（终审修复波 V-05）", async () => {
     // 跟到一个刚开始的运行：主进程内存表还空
     let live: UitestRunDetail = withId(1, runningDetail());
     vi.mocked(UitestApi.runGet).mockImplementation(async () => live);
@@ -939,10 +939,13 @@ describe("RunView 实时区与跟随新运行（Review Focus 4）", () => {
     expect(
       screen.getByTestId("run-steps-progress").getAttribute("aria-valuenow"),
     ).toBe("33");
-    // 运行中的行没有截图：右栏截图标签说结束后可看，不读图
-    expect(screen.getByTestId("run-view-no-screenshot").textContent).toContain(
-      "运行结束后可以查看这一步的截图",
-    );
+    // 运行中的行没有截图、用例没开「每步截图」（CASE_ROW 的 configJson 为 null）：
+    // 这一步是通过步，跑完也不会有图——不说「结束后可看」，直接出劝开的那种空态；
+    // 不读图
+    const empty = screen.getByTestId("run-view-no-screenshot").textContent;
+    expect(empty).not.toContain("运行结束后可以查看这一步的截图");
+    expect(empty).toContain("这一步没有截图");
+    expect(empty).toContain("每步截图");
     expect(UitestApi.readScreenshot).not.toHaveBeenCalled();
   });
 
@@ -1215,12 +1218,27 @@ describe("RunView 截图空态与「每步截图」开关（DR31 / DR73；DR 批
     expect(within(failed).queryByRole("link", { name: "打开配置" })).toBeNull();
   });
 
-  it("用例已不存在：不知道开关——不出「劝开」，也不出指向已删页面的「打开配置」；空态同批 2", async () => {
+  it("用例已不存在：不知道开关——不出「劝开」，也不出指向已删页面的「打开配置」；空态里连「打开用例」也不出——两个去处都是死链（终审修复波 V-07）", async () => {
     vi.mocked(UitestApi.runGet).mockResolvedValue(passedDetail());
     vi.mocked(UitestApi.caseGet).mockResolvedValue(null);
     renderRunView();
     // 用例查到 null：标题说「已删除」（同 RunHeader 的 caseMissing 判据）
     await screen.findByTestId("run-view-case-missing");
+    const empty = screen.getByTestId("run-view-no-screenshot");
+    expect(empty.textContent).toContain("这一步没有截图");
+    expect(empty.textContent).not.toContain("每步截图");
+    expect(within(empty).queryByRole("link")).toBeNull();
+  });
+
+  it("团队只读行（已发布 / 已拉取，centralId 非空）也收到「劝开」：开关按不知道算——不劝开、不给「打开配置」（终审修复波 V-08）；用例还在，「打开用例」照出", async () => {
+    vi.mocked(UitestApi.runGet).mockResolvedValue(passedDetail());
+    vi.mocked(UitestApi.caseGet).mockResolvedValue({
+      ...CASE_ROW,
+      centralId: "c-1",
+      configJson: null,
+    });
+    renderRunView();
+    await caseLoaded();
     const empty = screen.getByTestId("run-view-no-screenshot");
     expect(empty.textContent).toContain("这一步没有截图");
     expect(empty.textContent).not.toContain("每步截图");
@@ -1230,5 +1248,36 @@ describe("RunView 截图空态与「每步截图」开关（DR31 / DR73；DR 批
         .getByRole("link", { name: "打开用例" })
         .getAttribute("href"),
     ).toBe("/module/ai/uitest/case/12");
+  });
+
+  it("用例查询出错但缓存里有行（重取失败）：开关按手里的行算——没开就劝开（终审修复波 V-08 顺手）", async () => {
+    vi.mocked(UitestApi.runGet).mockResolvedValue(passedDetail());
+    vi.mocked(UitestApi.caseGet).mockResolvedValue({
+      ...CASE_ROW,
+      configJson: null,
+    });
+    renderRunView();
+    await caseLoaded();
+    vi.mocked(UitestApi.caseGet).mockRejectedValue(new Error("数据库已关闭"));
+    await act(async () => {
+      await queryClient.invalidateQueries({
+        queryKey: ["uitest", "cases", "detail", 12],
+      });
+    });
+    // React Query 的订阅通知经 setTimeout(0) 批量派发：等一个宏任务让页面跟上
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(
+      queryClient.getQueryState(["uitest", "cases", "detail", 12])?.status,
+    ).toBe("error");
+    // 手里的行没变：不先劝再撤——仍按没开劝开
+    const empty = screen.getByTestId("run-view-no-screenshot");
+    expect(empty.textContent).toContain("每步截图");
+    expect(
+      within(empty)
+        .getByRole("link", { name: "打开配置" })
+        .getAttribute("href"),
+    ).toBe("/module/ai/uitest/case/12?tab=config");
   });
 });

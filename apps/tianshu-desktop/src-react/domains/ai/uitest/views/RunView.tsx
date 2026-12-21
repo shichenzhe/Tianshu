@@ -36,9 +36,12 @@
  *   出现的那一刻右栏切过去；点过的步不动。
  * - 截图标签的空态（DR31 / DR73；DR 批3 Task 14）：用例是否打开了「每步截图」
  *   从用例查询算（stepScreenshotsEnabled(caseRow.configJson)）传给查看器——
- *   三态：用例查询落定且用例在才是 true / false；没落定（读取中、读取失败）或
- *   用例已不存在（同 RunHeader 的 caseMissing 判据）传 undefined（不知道）——
- *   号召性的「劝开」不先出再撤。
+ *   三态：用例查询手里有行（落定，或重取失败但缓存里有行——终审修复波 V-08）、
+ *   用例在、且是私有行才是 true / false；没取到行（读取中、首次读取失败）、
+ *   用例已不存在（同 RunHeader 的 caseMissing 判据）或团队只读行（已发布 /
+ *   已拉取——改不了配置，劝开与「打开配置」都没有意义，V-08）传 undefined
+ *   （不知道）——号召性的「劝开」不先出再撤。用例已不存在另经 caseMissing 传给
+ *   查看器：截图空态里不出「打开用例」（死链，V-07）。
  * - 「重新运行」（DR23、R-19）：runCase 不等结果——invoke 挂到整次运行结束
  *   才返回，开跑后 runStarted 已把页面切到新运行；发起失败 toast、不切页；
  *   「正在发起」在 finally 里组件仍挂载才清。
@@ -82,6 +85,7 @@ import {
 import { useRunFrames, useRunStartedFollow } from "../hooks/use-run-observe";
 import { stepScreenshotsEnabled } from "../lib/case-config";
 import { caseDetailKey } from "../lib/case-detail-route";
+import { isPublished } from "../lib/case-table";
 import { parseStepsOrEmpty } from "../lib/display";
 import { buildHealPrompt, HEAL_PROMPT_STORAGE_KEY } from "../lib/heal-prompt";
 import { hasPreviousEntry } from "../lib/history-entry";
@@ -432,6 +436,7 @@ function RunDetailPane({
   traceState,
   caseId,
   stepScreenshotsOn,
+  caseMissing,
   onHeal,
 }: {
   run: UitestRunRow;
@@ -443,8 +448,10 @@ function RunDetailPane({
   traceState: TraceLoadState;
   caseId: number | null;
   /** 用例是否打开了「每步截图」（DR73）——三态：true 开 / false 知道没开 /
-   *  undefined 不知道（用例没取到）。截图标签空态只有 false 才劝开 */
+   *  undefined 不知道（用例没取到 / 团队只读行）。截图标签空态只有 false 才劝开 */
   stepScreenshotsOn: boolean | undefined;
+  /** 用例已不存在（标题行同一判据）：截图空态里不出链接（终审修复波 V-07） */
+  caseMissing: boolean;
   onHeal: () => void;
 }): JSX.Element {
   return (
@@ -468,6 +475,7 @@ function RunDetailPane({
             trace={trace}
             traceState={traceState}
             stepScreenshotsOn={stepScreenshotsOn}
+            caseMissing={caseMissing}
           />
         </div>
       )}
@@ -502,16 +510,20 @@ function RunPage({
   const caseRow = caseQuery.data ?? null;
   // 用例查到 null = 已删除（标题行与下面的开关三态共用这一条判据）
   const caseMissing = caseQuery.isSuccess && caseQuery.data === null;
-  // 「每步截图」开着没（DR73）——三态：用例查询落定且用例在才算 true / false；
-  // 没落定（读取中 / 读取失败）或用例已不存在 → undefined（不知道——截图空态
-  // 不劝开，号召性的提示不先出再撤）。本页每来一帧都重渲染（frame 透传）——
+  // 「每步截图」开着没（DR73）——三态：手里有用例行（落定，或重取失败但缓存里
+  // 还有——不先劝再撤，终审修复波 V-08）、用例在、且是私有行（团队只读行改不了
+  // 配置，劝开没有意义，V-08）才算 true / false；其余 → undefined（不知道——截图
+  // 空态不劝开，号召性的提示不先出再撤）。本页每来一帧都重渲染（frame 透传）——
   // 配置只在变了时解析一次
   const stepScreenshotsOn = useMemo(
     () =>
-      caseQuery.isSuccess && !caseMissing
-        ? stepScreenshotsEnabled(caseRow?.configJson ?? null)
+      caseQuery.data !== undefined &&
+      !caseMissing &&
+      caseRow !== null &&
+      !isPublished(caseRow)
+        ? stepScreenshotsEnabled(caseRow.configJson)
         : undefined,
-    [caseQuery.isSuccess, caseMissing, caseRow],
+    [caseQuery.data, caseMissing, caseRow],
   );
   const heal = useHeal(run, steps, caseRow);
   const back = useBack();
@@ -539,6 +551,7 @@ function RunPage({
           traceState={trace.state}
           caseId={caseRow?.id ?? null}
           stepScreenshotsOn={stepScreenshotsOn}
+          caseMissing={caseMissing}
           onHeal={heal}
         />
       </div>

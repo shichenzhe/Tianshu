@@ -12,7 +12,12 @@
  *   （绿底）、删除只有左格（红底）、修改两格都在（黄底）、没变的灰；每格是序号、
  *   类型图标与徽标、一句话描述（stepSentence），下面「查看 JSON」展开这一步的 JSON
  *   （循环 / 分支的子步不展开——core 整步算一个单位，块内差异看 JSON）。有一版的
- *   步骤解析不了时不出条目、出一句说明（stepsUnparsable）。
+ *   步骤解析不了时不出条目、出一句说明（stepsUnparsable）。core 的差异只查「是不是
+ *   对象数组」——旧快照里缺字段的步（{"kind":"branch"}、{"kind":"expect","matcher":
+ *   "text"}）照样成为条目：格子先按步骤清单同一个 parseSteps 判这一步过不过
+ *   schema，过不了的描述换成一句说明（unrecognizedStep）、图标问号，「查看 JSON」
+ *   照出（路由层没有错误边界，喂给 stepSentence 一抛整窗白屏；DR 批3 终审修复波
+ *   V-01）。
  * 颜色沿用先例：新增 emerald、删除 destructive（与通过 / 失败同色系）、修改 amber
  * （与「不稳定」徽标同色系）。回滚按钮不在这里——versions-tab 持有。
  */
@@ -22,7 +27,7 @@ import { useTranslation } from "react-i18next";
 import { ArrowRight, CircleHelp } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
-import type { UitestStep } from "@tianshu/core/uitest/schema";
+import { parseSteps, type UitestStep } from "@tianshu/core/uitest/schema";
 import type {
   CaseVersionContent,
   CaseVersionDiff,
@@ -206,8 +211,8 @@ function StepChanges({ diff }: { diff: CaseVersionDiff }): JSX.Element {
   } else {
     body = (
       <ul data-testid="versions-steps" className="mt-1 space-y-1">
-        {diff.steps.map((entry, position) => (
-          <StepEntry key={position} entry={entry} />
+        {diff.steps.map((entry) => (
+          <StepEntry key={entryKey(entry)} entry={entry} />
         ))}
       </ul>
     );
@@ -220,6 +225,24 @@ function StepChanges({ diff }: { diff: CaseVersionDiff }): JSX.Element {
       {body}
     </section>
   );
+}
+
+/** 条目的 React key：操作 + 两侧序号，而不是显示次序——换到另一版后同位的
+ *  多半是另一步，按次序复用会让上一条的「查看 JSON」展开状态串到它身上
+ *  （终审修复波 V-09）。两侧序号各自在条目间唯一，拼起来不会撞 */
+const entryKey = (entry: StepDiffEntry): string =>
+  `${entry.op}:${entry.beforeIndex ?? "-"}:${entry.afterIndex ?? "-"}`;
+
+/** 这一步过不过 schema（与步骤清单用的同一个 parseSteps）：core 的差异只查「是不是
+ *  对象数组」，旧快照里缺字段的步照样成为条目；过不了的格子不喂 stepSentence
+ *  （它假定入参合法，喂了会抛） */
+function passesSchema(step: UitestStep): boolean {
+  try {
+    parseSteps(JSON.stringify([step]));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** 一条对照条目：左格上一版、右格这一版；没有的那一侧留空格对齐 */
@@ -258,7 +281,8 @@ function StepEntry({ entry }: { entry: StepDiffEntry }): JSX.Element {
   );
 }
 
-/** 一格里的一步：类型图标、序号、类型徽标、一句话描述；「查看 JSON」展开 JSON */
+/** 一格里的一步：类型图标、序号、类型徽标、一句话描述；「查看 JSON」展开 JSON。
+ *  过不了 schema 的步（旧快照）描述换成一句说明，其余照出 */
 function StepCell({
   side,
   index,
@@ -274,8 +298,13 @@ function StepCell({
   t: TFunction;
 }): JSX.Element {
   const [showJson, setShowJson] = useState(false);
-  // 旧快照不经 schema 校验：对不上已知 kind 的步没有图标，用问号
-  const Icon = KIND_ICON[step.kind] ?? CircleHelp;
+  // 过不了 schema 的步与对不上已知 kind 的步都用问号。只认自有键——kind 是
+  // "toString" 之类原型上的名字时 KIND_ICON[...] 会取到原型上的函数
+  const recognized = passesSchema(step);
+  const Icon =
+    recognized && Object.hasOwn(KIND_ICON, step.kind)
+      ? KIND_ICON[step.kind]
+      : CircleHelp;
   const kindKey = stepKindLabelKey(step.kind);
   const say: SentenceT = t;
   return (
@@ -308,7 +337,7 @@ function StepCell({
           data-testid="version-step-desc"
           className="min-w-0 flex-1 break-words text-sm text-foreground"
         >
-          {stepSentence(say, step)}
+          {recognized ? stepSentence(say, step) : t(`${KEYS}.unrecognizedStep`)}
         </span>
       </div>
       <button

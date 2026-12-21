@@ -160,6 +160,7 @@
         "config": "配置"
       },
       "showJson": "查看 JSON",
+      "unrecognizedStep": "无法识别这一步，展开 JSON 查看",
       "rollback": "回滚到这一版",
       "rollbackTitle": "回滚到第 {{version}} 版？",
       "rollbackBody": "当前的步骤、配置、名称、入口地址、描述和标签会被第 {{version}} 版的内容替换，并留下一个新版本。登录态凭据、启用状态、目录、优先级不变。回滚后的步骤与当前不同时，视觉断言已有的基线会被清掉。",

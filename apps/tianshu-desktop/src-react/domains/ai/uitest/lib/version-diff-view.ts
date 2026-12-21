@@ -93,10 +93,12 @@ export function metaFieldValue(
   }
 }
 
-/** 某个配置顶层键在某一版里的 JSON 值；这一版没有这个键（或配置解析不了）显示「—」 */
+/** 某个配置顶层键在某一版里的 JSON 值；这一版没有这个键（或配置解析不了）显示「—」。
+ *  只认自有键（终审修复波 V-04）：`in` 走原型链，键名撞上 "toString" 这类名字时
+ *  没有这个键的一侧会取到原型上的函数 */
 export function configKeyValue(configJson: string | null, key: string): string {
   const record = configRecord(configJson);
-  return key in record ? JSON.stringify(record[key]) : PLACEHOLDER;
+  return Object.hasOwn(record, key) ? JSON.stringify(record[key]) : PLACEHOLDER;
 }
 
 /** 配置 JSON → 顶层键值表；null、解析不了的、不是对象的都当 {}（core 的差异同口径） */

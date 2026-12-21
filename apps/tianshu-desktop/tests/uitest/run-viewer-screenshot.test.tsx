@@ -7,11 +7,14 @@
  *   （R-20）；开「并排」后有几张图摆几张；diff 率徽标与「设为新基线」
  *   （gating / 成功失效基线缓存 / 业务拒绝 toast 照三期 R29①）；
  * - 没有截图的步（DR31；DR 批3 Task 14 / DR73）按三种出：运行中——「运行结束后
- *   可以查看这一步的截图」（不说成结论：内存行没有图，跑完落库才有）；跑完、
+ *   可以查看这一步的截图」（不说成结论：内存行没有图，跑完落库才有；终审修复波
+ *   V-05：只对跑完会有图的步说——开了「每步截图」、失败的步落整页图、视觉步恒有
+ *   实际图；缺省开关关着的通过步不说这句空话，直接出跑完的那种空态）；跑完、
  *   知道用例没开「每步截图」（stepScreenshotsOn 为 false）——「这一步没有截图」
  *   + 劝开的那一句 +「打开配置」（落在用例详情页的配置标签页）；跑完、开了或
  *   不知道开关（true / 不给——号召性的提示不先出再撤）——只有「这一步没有
- *   截图」与「打开用例」（这一步本来就没有图，不劝）；
+ *   截图」与「打开用例」（这一步本来就没有图，不劝）；用例已删除（caseMissing，
+ *   终审修复波 V-07）两个去处都是死链——不出链接；
  * - 读图件 RunImage 只有一种形态：放大显示（DR31「当前步的截图放大显示，可
  *   点开全屏」）。
  * 标「迁自 N」的用例来自 run-detail.test.tsx 第 N 行。本批的形态有意变了
@@ -157,11 +160,11 @@ function ShotViewHarness(props: HarnessProps) {
 }
 
 /** 挂截图标签；extra 给用例是否打开了「每步截图」——三态：true 开 / false
- *  没开 / 不给 = 不知道（缺省） */
+ *  没开 / 不给 = 不知道（缺省）——与用例是否已删除（caseMissing，V-07） */
 function renderTab(
   group: StepGroup,
   runStatus: UitestRunStatus = "failed",
-  extra: Pick<ScreenshotTabProps, "stepScreenshotsOn"> = {},
+  extra: Pick<ScreenshotTabProps, "stepScreenshotsOn" | "caseMissing"> = {},
 ) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -449,6 +452,49 @@ describe("ScreenshotTab 单图 / 并排与空态（R-20、R-27）", () => {
         .getAttribute("href"),
     ).toBe("/module/ai/uitest/case/12");
     expect(UitestApi.readScreenshot).not.toHaveBeenCalled();
+  });
+
+  it("没有截图的步（运行中、用例没开「每步截图」、通过的步）：不出「运行结束后可以查看」——跑完也不会有图；直接出跑完的那种空态（劝开 +「打开配置」）（终审修复波 V-05）", () => {
+    const group = groupRunSteps([row(0, { stepKind: "goto" })], STEPS)[0]!;
+    renderTab(group, "running", { stepScreenshotsOn: false });
+    const empty = screen.getByTestId("run-view-no-screenshot");
+    expect(empty.textContent).not.toContain("运行结束后可以查看这一步的截图");
+    expect(empty.textContent).toContain("这一步没有截图");
+    expect(empty.textContent).toContain(
+      "在用例的配置里打开「每步截图」，以后每一步都会留图。",
+    );
+    expect(
+      within(empty)
+        .getByRole("link", { name: "打开配置" })
+        .getAttribute("href"),
+    ).toBe("/module/ai/uitest/case/12?tab=config");
+    expect(UitestApi.readScreenshot).not.toHaveBeenCalled();
+  });
+
+  it("没有截图的步（运行中、用例没开「每步截图」、失败的步）：跑完整页图兜底会有——照说「运行结束后可以查看」（终审修复波 V-05）", () => {
+    const rows = [
+      row(0, { stepKind: "goto" }),
+      row(1, {
+        status: "failed",
+        action: "click",
+        detail: "元素未找到：登录",
+      }),
+    ];
+    const group = groupRunSteps(rows, STEPS)[1]!;
+    renderTab(group, "running", { stepScreenshotsOn: false });
+    const empty = screen.getByTestId("run-view-no-screenshot");
+    expect(empty.textContent).toContain("运行结束后可以查看这一步的截图");
+    expect(empty.textContent).not.toContain("这一步没有截图");
+    expect(within(empty).queryByRole("link", { name: "打开配置" })).toBeNull();
+  });
+
+  it("没有截图的步（跑完、用例已删除 caseMissing）：两个去处都是死链——不出链接（终审修复波 V-07）", () => {
+    const group = groupRunSteps([row(0, { stepKind: "goto" })], STEPS)[0]!;
+    renderTab(group, "failed", { stepScreenshotsOn: false, caseMissing: true });
+    const empty = screen.getByTestId("run-view-no-screenshot");
+    expect(empty.textContent).toContain("这一步没有截图");
+    expect(empty.textContent).toContain("每步截图");
+    expect(within(empty).queryByRole("link")).toBeNull();
   });
 
   it("并排开关：打开后有几张图摆几张（基线 + 实际 = 2 张），关掉回到单图", async () => {

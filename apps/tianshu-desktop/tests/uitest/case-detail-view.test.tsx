@@ -187,6 +187,11 @@ const hasToast = (fragment: string): boolean =>
 
 const ISO = "2026-11-26T00:00:00.000Z";
 
+/** detail.staleConflictSave 的 zh-CN 译文（评审前补修：保存冲突的 toast 说明后果；
+ *  回滚冲突仍用 detail.staleConflict） */
+const STALE_CONFLICT_SAVE =
+  "用例已被其他窗口或 AI 更新，可在「版本历史」里查看。再点「保存」会用你的修改覆盖它";
+
 function caseRow(overrides: Partial<UitestCaseRow> = {}): UitestCaseRow {
   return {
     id: 12,
@@ -1411,8 +1416,10 @@ describe("CaseDetailView 配置页与版本历史的入口口径（评审修复�
  *  是编辑器，底部固定「取消」「保存」。保存是一个动作、至多三次调用：先 caseUpdate
  *  带乐观锁保存内容，成功后目录与优先级有变化才各调一次专用通道。保存链的闸照旧页：
  *  草稿基准解析不了 → 完整度闸 → schema 校验 → 配置校验（Task 8 的订正：配置改了才
- *  校验）→ caseUpdate；冲突 toast 且保持编辑态。乐观锁基准取进入编辑态那一刻的
- *  updatedAt（B3-7）。旧用例按迁移表迁入：B1–B3、B9–B11。 */
+ *  校验）→ caseUpdate；冲突 toast（staleConflictSave，说明后果）且保持编辑态。乐观锁
+ *  基准取进入编辑态那一刻的 updatedAt（B3-7）；保存冲突后换成详情重取拉回来的行值
+ *  ——再点「保存」以草稿覆盖对方那次修改（评审前补修），重取失败则基准不变。旧用例
+ *  按迁移表迁入：B1–B3、B9–B11。 */
 describe("CaseDetailView 编辑态：信息表单与保存链（DR43 / B3-7 / B3-12）", () => {
   it("编辑信息：改名称与凭据 → caseUpdate 全量 patch 含 expectedUpdatedAt；保存后退出编辑态", async () => {
     vi.mocked(UitestApi.credentialList).mockResolvedValue(CREDENTIALS);
@@ -1466,7 +1473,7 @@ describe("CaseDetailView 编辑态：信息表单与保存链（DR43 / B3-7 / B3
     expect(screen.getByLabelText("用例名称")).toBeTruthy();
   });
 
-  it("保存冲突（CaseStaleConflictError）→ toast staleConflict 且保持编辑态（不 cancelEdit）", async () => {
+  it("保存冲突（CaseStaleConflictError）→ toast staleConflictSave（说明后果）且保持编辑态（不 cancelEdit）", async () => {
     vi.mocked(UitestApi.caseUpdate).mockRejectedValue(
       new CaseStaleConflictError("已被更新"),
     );
@@ -1477,7 +1484,9 @@ describe("CaseDetailView 编辑态：信息表单与保存链（DR43 / B3-7 / B3
       target: { value: "改名" },
     });
     fireEvent.click(saveButton());
-    await waitFor(() => expect(hasToast("已被其他窗口")).toBe(true));
+    await waitFor(() => expect(hasToast(STALE_CONFLICT_SAVE)).toBe(true));
+    // 旧文案（「请刷新后重试」——保存路径不再用；回滚冲突仍用 detail.staleConflict）
+    expect(hasToast("请刷新后重试")).toBe(false);
     // 编辑态保持：表单仍在且保留用户输入（由用户决定去留）
     expect((screen.getByLabelText("用例名称") as HTMLInputElement).value).toBe(
       "改名",
@@ -1641,11 +1650,88 @@ describe("CaseDetailView 编辑态：信息表单与保存链（DR43 / B3-7 / B3
       12,
       expect.objectContaining({ expectedUpdatedAt: ISO }),
     );
-    await waitFor(() => expect(hasToast("已被其他窗口")).toBe(true));
+    await waitFor(() => expect(hasToast(STALE_CONFLICT_SAVE)).toBe(true));
     expect(screen.getByLabelText("用例名称")).toBeTruthy();
     expect((screen.getByLabelText("用例名称") as HTMLInputElement).value).toBe(
       "改名",
     );
+  });
+
+  /** 评审前补修（控制器裁定）：B3-7 堵的是「不知道就被覆盖」——冲突 toast 说明后果
+   *  之后用户是知情的，下一次保存应当成功：冲突后把基准换成详情重取拉回来的行值，
+   *  再点「保存」以草稿覆盖对方那次修改。重取失败则基准不变（下一次再冲突一次） */
+  it("冲突后换用新基准（评审前补修）：冲突 toast 后详情重取到新的 updatedAt → 再点「保存」带的是新基准、退出编辑态、toast「已保存」", async () => {
+    const LATER = "2026-11-27T00:00:00.000Z";
+    // 初始加载是旧行；冲突后详情键失效重取，拿到别人存过的那一版
+    vi.mocked(UitestApi.caseGet)
+      .mockReset()
+      .mockResolvedValueOnce(caseRow())
+      .mockResolvedValue(caseRow({ updatedAt: LATER }));
+    const update = vi.mocked(UitestApi.caseUpdate);
+    update
+      .mockRejectedValueOnce(new CaseStaleConflictError("已被更新"))
+      .mockResolvedValueOnce(caseRow({ name: "改名", updatedAt: LATER }));
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByTestId("case-edit"));
+    await screen.findByTestId("steps-editor");
+    fireEvent.change(screen.getByLabelText("用例名称"), {
+      target: { value: "改名" },
+    });
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    // 第一次发的仍是进入编辑态那一刻的基准
+    expect(update.mock.calls[0][1]).toEqual(
+      expect.objectContaining({ expectedUpdatedAt: ISO }),
+    );
+    await waitFor(() => expect(hasToast(STALE_CONFLICT_SAVE)).toBe(true));
+    // 冲突后的重取落定、保存按钮恢复可点（保存期间禁用）
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.caseGet)).toHaveBeenCalledTimes(2),
+    );
+    await waitFor(() => expect(saveButton().disabled).toBe(false));
+    // 再点保存：带的是拉回来的新行值 → 主进程放行 → 退出编辑态、toast 已保存
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
+    expect(update.mock.calls[1][1]).toEqual(
+      expect.objectContaining({ expectedUpdatedAt: LATER }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("steps-editor")).toBeNull(),
+    );
+    await waitFor(() => expect(hasToast("已保存")).toBe(true));
+  });
+
+  it("冲突后详情重取失败（caseGet 回拒）→ 基准不变：再点「保存」仍带旧基准、仍在编辑态", async () => {
+    vi.mocked(UitestApi.caseGet)
+      .mockReset()
+      .mockResolvedValueOnce(caseRow())
+      .mockRejectedValue(new Error("boom"));
+    const update = vi.mocked(UitestApi.caseUpdate);
+    update.mockRejectedValue(new CaseStaleConflictError("已被更新"));
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByTestId("case-edit"));
+    await screen.findByTestId("steps-editor");
+    fireEvent.change(screen.getByLabelText("用例名称"), {
+      target: { value: "改名" },
+    });
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(hasToast(STALE_CONFLICT_SAVE)).toBe(true));
+    // 重取失败：缓存里仍是旧行，页面照旧是编辑态（旧数据还在，不转加载失败态）
+    await waitFor(() => expect(saveButton().disabled).toBe(false));
+    expect(screen.queryByTestId("case-detail-error")).toBeNull();
+    expect((screen.getByLabelText("用例名称") as HTMLInputElement).value).toBe(
+      "改名",
+    );
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
+    // 基准没换：第二次仍带旧基准（主进程会再冲突一次、再提示一次——安全的）
+    expect(update.mock.calls[1][1]).toEqual(
+      expect.objectContaining({ expectedUpdatedAt: ISO }),
+    );
+    expect(screen.getByLabelText("用例名称")).toBeTruthy();
   });
 
   it("保存时的 configJson（B3-12）：没动配置 → patch 不含；把重试改成 1 → '{\"retryCount\":1}'；库里有、清回 0 → null", async () => {

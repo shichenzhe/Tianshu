@@ -101,6 +101,7 @@
     "editCase": "Edit info",
     "deleteCase": "Delete case",
     "staleConflict": "This case was updated by another window or AI — refresh and retry",
+    "staleConflictSave": "This case was updated by another window or AI (see \"Version history\"). Saving again will overwrite that change with yours.",
     "credential": "Login credential",
     "credentialNone": "None (anonymous replay)",
     "tags": "Tags (comma separated)",

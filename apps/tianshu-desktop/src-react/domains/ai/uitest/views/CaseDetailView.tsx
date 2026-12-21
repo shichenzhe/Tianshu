@@ -30,7 +30,8 @@
  * - 进入编辑态的五个入口——标题行「编辑」「录制」、信息条「编辑信息」、?edit=1、
  *   「恢复草稿」——都经 enterEdit：先记乐观锁基准（B3-7：进入那一刻的 updatedAt，
  *   保存时用它而不是保存那一拍的行值——编辑期间 AI 存过一次、刷新会把行值换新，
- *   旧草稿会静默覆盖那一次修改），再落草稿。草稿是 CaseEditDraft
+ *   旧草稿会静默覆盖那一次修改；保存冲突后 toast 说明后果、基准换成拉回来的新行
+ *   值，再存即覆盖），再落草稿。草稿是 CaseEditDraft
  *   （components/editor/use-case-draft），基准每次渲染从用例行重算（draftOfRow）；
  *   目录、优先级与配置都在草稿里（B3-6：离开守卫盖得到）。
  *   「录制」是「进编辑态并立刻开录」：置标记，等草稿非 null 的那一拍在 effect 里
@@ -602,7 +603,7 @@ function CasePage({
 
   // 乐观锁基准（B3-7）：进入编辑态那一刻用例行的 updatedAt——保存时用它，不用保存
   // 那一拍的行值。五个入口都经 enterEdit 记它；盘上恢复的草稿不存基准，取恢复那一刻
-  // 的行值
+  // 的行值；保存冲突后换成详情重取拉回来的行值（再存即覆盖，见 handleSaveEdit）
   const lockBaseRef = useRef(row.updatedAt);
   // 同一次 ?edit=1 只处理一次（见下面的 effect）
   const handledEditRef = useRef(false);
@@ -754,11 +755,12 @@ function CasePage({
    *  成功后依次：clearPersisted → cancelEdit → 录制中就停录 → 目录与优先级和用例行
    *  当前值不同才各调一次专用通道（不带锁、失败只 toast、不回滚）→ 失效（详情键、
    *  版本、列表——经 invalidateAfterCaseWrite 一次调全，见函数内注释）→
-   *  toast「已保存」。冲突（CaseStaleConflictError）不 cancelEdit——保持
-   *  编辑态由用户决定，toast + 失效详情键拉新行；基准不换（B3-7：换了的话再点保存就是
-   *  静默覆盖）——要存下来得重新进入编辑态：取消后点「编辑」（基准换成新行值），或
-   *  刷新页面后经草稿提示条「恢复草稿」回来（草稿已落盘的话；恢复那一刻的行值当基准）。
-   *  其余失败同样保持编辑态。保存不导航 */
+   *  toast「已保存」。冲突（CaseStaleConflictError）不 cancelEdit——保持编辑态由
+   *  用户决定：toast 说明后果（staleConflictSave）+ 失效详情键拉新行，拉回后基准
+   *  换成缓存里的行值（评审前补修：B3-7 堵的是「不知道就被覆盖」——toast 之后
+   *  用户是知情的，再点「保存」带新基准、以草稿覆盖对方那次修改；重取失败时
+   *  缓存里没有更新的行，基准等于没换，下一次保存再冲突一次、再提示一次）。其余
+   *  失败同样保持编辑态。保存不导航 */
   async function handleSaveEdit() {
     const current = draft;
     if (current === null) return;
@@ -819,12 +821,20 @@ function CasePage({
       toast.success(t("uitest:detail.saved"));
     } catch (e) {
       if (e instanceof CaseStaleConflictError) {
-        // 冲突没有写入：只拉新行（让用户看到别人改了什么；基准仍是进入编辑态那
-        // 一刻的值——见 handleSaveEdit 头注），列表 / 版本不用刷
-        toast.error(t("uitest:detail.staleConflict"));
+        // 冲突没有写入：拉新行（让用户看到别人改了什么），列表 / 版本不用刷
+        toast.error(t("uitest:detail.staleConflictSave"));
         await queryClient.invalidateQueries({
           queryKey: caseDetailKey(row.id),
         });
+        // 基准换成缓存里当前的行值（评审前补修，见 handleSaveEdit 头注）：重取
+        // 成功就是别人存过的那一版，再点「保存」带新基准——以草稿覆盖对方那次
+        // 修改。重取失败时缓存留的是失败前的行：有比基准新的就用它（那一版已经
+        // 显示在页面上、toast 也说明了后果），没有等于没换——下一次保存再冲突
+        // 一次、再提示一次。行读不到（查无此用例）不动
+        const latest = queryClient.getQueryData<UitestCaseRow | null>(
+          caseDetailKey(row.id),
+        );
+        if (latest != null) lockBaseRef.current = latest.updatedAt;
       } else {
         toast.error(t("uitest:list.actionFailed", { message: mapIpcError(e) }));
       }

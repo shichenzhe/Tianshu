@@ -101,6 +101,7 @@
     "editCase": "编辑信息",
     "deleteCase": "删除用例",
     "staleConflict": "用例已被其他窗口或 AI 更新，请刷新后重试",
+    "staleConflictSave": "用例已被其他窗口或 AI 更新，可在「版本历史」里查看。再点「保存」会用你的修改覆盖它",
     "credential": "登录态凭据",
     "credentialNone": "无（匿名重放）",
     "tags": "标签（逗号分隔）",

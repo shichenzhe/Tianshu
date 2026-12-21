@@ -358,10 +358,15 @@ async function stopRealRelay(child: ChildProcess): Promise<void> {
 const sessionStore: SessionRecord[] = [];
 
 /** 只装配本 E2E 消费的数据面（session/query 与 info）：已给的成员按被控面接口
- *  检查形状（改名 / 返回类型过期时 E2E 类型门会红），未给的面本 E2E 不会
- *  触达——触达即 `undefined is not a function` 直接红 */
+ *  检查形状（改名 / 返回类型过期时 E2E 类型门会红）——对象型的面取 Partial
+ *  （只查已给的成员），函数型的成员查整个签名（Partial 对函数类型是空对象，
+ *  什么都查不到）；未给的面本 E2E 不会触达——触达即
+ *  `undefined is not a function` 直接红 */
+type StandInMember<Member> = Member extends (...args: never[]) => unknown
+  ? Member
+  : Partial<Member>;
 type FaceDepsStandIn = {
-  [K in keyof ServerFaceDeps]?: Partial<ServerFaceDeps[K]>;
+  [K in keyof ServerFaceDeps]?: StandInMember<ServerFaceDeps[K]>;
 };
 
 function makeFaceDeps(): void {

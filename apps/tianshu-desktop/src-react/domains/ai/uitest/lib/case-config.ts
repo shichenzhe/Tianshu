@@ -20,12 +20,19 @@
  * 编辑，Task 11 据此出说明；保存时也不发 configJson）。写：configDraftToJson
  * 的前置是 validateConfigDraft 回空——不合法的数值在这里只是不落键（防御），
  * 报错归校验。空行不进 JSON：变量行名称与值都空、规则行地址与其余都空
- * （状态码的缺省 200 不算填了——表单「添加规则」的新行就带着它）、数据集行
- * 一个键都落不下（空格是 undefined，DR 批3 Task 11 控制器裁定）。
+ * （状态码的缺省 200 不算填了——表单「添加规则」的新行就带着它；中断方式选了
+ * 非缺省值算填了）、数据集行一个键都落不下（空格是 undefined，DR 批3 Task 11
+ * 控制器裁定）。
  * 行 id 是确定的：读出时变量行按名称（"var:<名称>"）、规则行按下标
  * （"mock:<下标>"）——同一个 JSON 两次解出的草稿深等（页面用「草稿对基准
  * 深不等」判脏，基准每次渲染都从用例行重算）；newRowId()（随机）只给用户
  * 在表单里新加的行。
+ * 校验（validateConfigDraft）可带基准草稿（DR 批3 终审修复波 C-01）：
+ * {"a":""}、{"a":[]}、{"":"x"} 是 core 收、运行时合法的形态，读出草稿就带
+ * varValueRequired / varNameRequired——与基准里同 id 的行深等（列：下标相同
+ * 且列名相同）的行 / 列，名称、值、格式三类不报；重名类与「有值却没起名的
+ * 列」不滤（滤掉会静默丢数据）。变量名与数据集列名还受格式校验（C-03：
+ * 运行时只认 ${\w+}，nameInvalid）。
  * 零 React 依赖；一律不改入参。
  */
 import {
@@ -87,8 +94,10 @@ export interface CaseConfigDraft {
   brokenRaw: string | null;
 }
 export interface ConfigIssue {
+  /** 出问题的行 id（变量行 / 规则行）；数据集的列没有 id——格式不对的列用
+   *  "column:<下标>"（终审修复波 C-03），其余两条列级校验项不带 rowId */
   rowId?: string;
-  messageKey: string; // "uitest:config.issue.<名>"
+  messageKey: ConfigIssueKey; // "uitest:config.issue.<名>"
 }
 
 /** 视口预设下拉里 "default" 之外的六项（"default" 是不带 viewport 键时的
@@ -139,13 +148,15 @@ const MOCK_ROW_KEYS = [
 const MOCK_RESPOND_FORM_KEYS = ["status", "body", "delayMs"] as const;
 const RETRY_VALUES = ["0", "1", "2"];
 
-/** 校验文案键（Task 11 的表单按它出文案） */
+/** 校验文案键（Task 11 的表单按它出文案；config-form 的 FIELD_OF_ISSUE 与它
+ *  经 ConfigIssueKey 绑定——终审修复波 C-08） */
 const ISSUE = {
   varNameRequired: "uitest:config.issue.varNameRequired",
   varValueRequired: "uitest:config.issue.varValueRequired",
   varNameDuplicate: "uitest:config.issue.varNameDuplicate",
   datasetColumnDuplicate: "uitest:config.issue.datasetColumnDuplicate",
   datasetColumnNameRequired: "uitest:config.issue.datasetColumnNameRequired",
+  nameInvalid: "uitest:config.issue.nameInvalid",
   mockUrlRequired: "uitest:config.issue.mockUrlRequired",
   mockStatusRange: "uitest:config.issue.mockStatusRange",
   mockDelayInvalid: "uitest:config.issue.mockDelayInvalid",
@@ -153,6 +164,14 @@ const ISSUE = {
   viewportInvalid: "uitest:config.issue.viewportInvalid",
   retryInvalid: "uitest:config.issue.retryInvalid",
 } as const;
+
+export type ConfigIssueKey = (typeof ISSUE)[keyof typeof ISSUE];
+
+/** 变量名 / 数据集列名的格式（C-03）：运行时插值只认 ${\w+}，数据集的列名在
+ *  运行时就是变量名 */
+const NAME_RE = /^\w+$/;
+/** 格式不对的列在校验项上的 rowId 前缀（列没有 id；后跟列下标） */
+const COLUMN_ID_PREFIX = "column:";
 
 export function emptyConfigDraft(): CaseConfigDraft {
   return {
@@ -238,7 +257,7 @@ function orUndefined(value: number | null): number | undefined {
   return value === null ? undefined : value;
 }
 
-function issue(messageKey: string, rowId?: string): ConfigIssue {
+function issue(messageKey: ConfigIssueKey, rowId?: string): ConfigIssue {
   return rowId === undefined ? { messageKey } : { rowId, messageKey };
 }
 
@@ -407,7 +426,7 @@ export function configDraftFromJson(json: string | null): CaseConfigDraft {
 
 // ---------- 校验 ----------
 
-/** 一行至多一条：先名称、再值、再重名 */
+/** 一行至多一条：先名称（空 → 格式）、再值、再重名 */
 function varIssues(rows: ConfigVarRow[]): ConfigIssue[] {
   const issues: ConfigIssue[] = [];
   const seen = new Set<string>();
@@ -415,6 +434,8 @@ function varIssues(rows: ConfigVarRow[]): ConfigIssue[] {
     if (isBlankVarRow(row)) continue;
     if (row.name === "") {
       issues.push(issue(ISSUE.varNameRequired, row.id));
+    } else if (!NAME_RE.test(row.name)) {
+      issues.push(issue(ISSUE.nameInvalid, row.id));
     } else if (row.values.every((value) => value === "")) {
       issues.push(issue(ISSUE.varValueRequired, row.id));
     } else if (seen.has(row.name)) {
@@ -439,17 +460,23 @@ export function unnamedValueColumns(datasets: ConfigDatasetDraft): number[] {
     .map(({ index }) => index);
 }
 
-/** 列名重复（每个重名的列从第二个起一条），其后是有值却没起名的列（每个
- *  一条）；两种都不带 rowId（列没有 id） */
+/** 列名重复（每个重名的列从第二个起一条）、格式不对的列名（C-03，rowId 是
+ *  "column:<下标>"——表单据此标列头），其后是有值却没起名的列（每个一条）；
+ *  前后两种不带 rowId（列没有 id） */
 function datasetIssues(datasets: ConfigDatasetDraft): ConfigIssue[] {
   const issues: ConfigIssue[] = [];
   const seen = new Set<string>();
   for (const name of datasets.columns) {
-    // 空名列写回时去掉，不算重复
+    // 空名列写回时去掉，不算重复、也不算格式不对
     if (name === "") continue;
     if (seen.has(name)) issues.push(issue(ISSUE.datasetColumnDuplicate));
     seen.add(name);
   }
+  datasets.columns.forEach((name, index) => {
+    if (name !== "" && !NAME_RE.test(name)) {
+      issues.push(issue(ISSUE.nameInvalid, `${COLUMN_ID_PREFIX}${index}`));
+    }
+  });
   issues.push(
     ...unnamedValueColumns(datasets).map(() =>
       issue(ISSUE.datasetColumnNameRequired),
@@ -496,17 +523,69 @@ function mockIssues(rows: ConfigNetMockRow[]): ConfigIssue[] {
 }
 
 /** 校验草稿（保存前渲染层先做一遍；文案走 i18n）。次序是表单的分组次序：
- *  运行 → 浏览器 → 变量 → 数据集 → 网络模拟；空行跳过、不报错 */
-export function validateConfigDraft(draft: CaseConfigDraft): ConfigIssue[] {
+ *  运行 → 浏览器 → 变量 → 数据集 → 网络模拟；空行跳过、不报错。给了基准草稿
+ *  （库内值解出的那份）时，与基准深等的行 / 列上的名称、值、格式三类校验项
+ *  不报（exemptUntouched，终审修复波 C-01） */
+export function validateConfigDraft(
+  draft: CaseConfigDraft,
+  baseline?: CaseConfigDraft,
+): ConfigIssue[] {
   const retryOk =
     draft.retryCount === "" || RETRY_VALUES.includes(draft.retryCount);
-  return [
+  const issues: ConfigIssue[] = [
     ...(retryOk ? [] : [issue(ISSUE.retryInvalid)]),
     ...viewportIssues(draft),
     ...varIssues(draft.vars),
     ...datasetIssues(draft.datasets),
     ...mockIssues(draft.netMocks),
   ];
+  return exemptUntouched(issues, draft, baseline);
+}
+
+/** 没碰过的行 / 列上可以不报的校验项（C-01） */
+const UNTOUCHED_EXEMPT: ReadonlySet<ConfigIssueKey> = new Set([
+  ISSUE.varNameRequired,
+  ISSUE.varValueRequired,
+  ISSUE.nameInvalid,
+]);
+
+/** 这一行 / 列与基准里的同一个比，没动过：行按 id 找、深等；列没有 id，按下标
+ *  对位、列名相同（所以列的「没动过」只看列名——格里的值改了不算动这一列） */
+function isUntouched(
+  draft: CaseConfigDraft,
+  baseline: CaseConfigDraft,
+  rowId: string,
+): boolean {
+  if (rowId.startsWith(COLUMN_ID_PREFIX)) {
+    const index = Number(rowId.slice(COLUMN_ID_PREFIX.length));
+    return draft.datasets.columns[index] === baseline.datasets.columns[index];
+  }
+  const current = draft.vars.find((row) => row.id === rowId);
+  const saved = baseline.vars.find((row) => row.id === rowId);
+  return (
+    current !== undefined &&
+    saved !== undefined &&
+    JSON.stringify(current) === JSON.stringify(saved)
+  );
+}
+
+/** 滤掉没碰过的行 / 列上的名称、值、格式三类校验项（C-01）：那些是库内原样、
+ *  主进程收的形态，用户只改了配置里别的键不该被它们拦住。重名类与
+ *  datasetColumnNameRequired 不在 UNTOUCHED_EXEMPT 里——滤掉会静默丢数据 */
+function exemptUntouched(
+  issues: readonly ConfigIssue[],
+  draft: CaseConfigDraft,
+  baseline: CaseConfigDraft | undefined,
+): ConfigIssue[] {
+  if (baseline === undefined) return [...issues];
+  return issues.filter(
+    (item) =>
+      !(
+        item.rowId !== undefined &&
+        UNTOUCHED_EXEMPT.has(item.messageKey) &&
+        isUntouched(draft, baseline, item.rowId)
+      ),
+  );
 }
 
 // ---------- 写：草稿 → configJson ----------
@@ -516,12 +595,16 @@ function isBlankVarRow(row: ConfigVarRow): boolean {
 }
 
 /** 规则行的「其余都空」：方法、响应体、延时、次数都没填；状态码是缺省的
- *  200（表单「添加规则」的新行就带着它）或没填。中断方式是下拉、总有值，
- *  不参与 */
+ *  200（表单「添加规则」的新行就带着它）或没填。中断方式是下拉、总有值——
+ *  只在选了非缺省值时算填了东西（终审修复波 C-02：只选了中断方式的规则不再
+ *  当空行静默丢掉，校验会要地址） */
 function isBlankMockRow(row: ConfigNetMockRow): boolean {
   const statusBlank =
     row.mode === "abort" || row.status === "" || row.status === "200";
+  const abortChosen =
+    row.mode === "abort" && row.abortMode !== DEFAULT_ABORT_MODE;
   return (
+    !abortChosen &&
     row.urlPattern === "" &&
     row.method === "" &&
     row.body === "" &&
@@ -531,8 +614,10 @@ function isBlankMockRow(row: ConfigNetMockRow): boolean {
   );
 }
 
-/** 变量一行一个键：isArray 落非空值组成的数组，否则落第一个非空值的字符串
- *  （值里的空串是没填的框，不写） */
+/** 变量一行一个键：落数组的两种情形——isArray（原文是数组，或表单「再加一个
+ *  值」过）或非空值不止一个（终审修复波 C-11：isArray 没置上却填了两个值，
+ *  只落第一个等于静默丢一个值）；否则落第一个非空值的字符串（值里的空串是
+ *  没填的框，不写） */
 function varsToJson(
   rows: ConfigVarRow[],
 ): Record<string, string | string[]> | undefined {
@@ -540,7 +625,11 @@ function varsToJson(
   for (const row of rows) {
     if (isBlankVarRow(row)) continue;
     const values = row.values.filter((value) => value !== "");
-    setOwnKey(vars, row.name, row.isArray ? values : (values[0] ?? ""));
+    setOwnKey(
+      vars,
+      row.name,
+      row.isArray || values.length > 1 ? values : (values[0] ?? ""),
+    );
   }
   return Object.keys(vars).length > 0 ? vars : undefined;
 }

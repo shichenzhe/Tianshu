@@ -200,6 +200,21 @@ describe("configDraftFromJson（读）", () => {
     expect(configJsonToWire(configDraftFromJson(json), json)).toBeUndefined();
   });
 
+  it('规则行的延时读路径（终审修复波 C-07）：respond.delayMs 150 读进草稿是 "150"，往返等值、没动过不发', () => {
+    const json =
+      '{"netMocks":[{"urlPattern":"**/x","respond":{"status":200,"delayMs":150,"body":"{}"}}]}';
+    const draft = configDraftFromJson(json);
+    expect(draft.netMocks[0]).toMatchObject({
+      id: "mock:0",
+      mode: "respond",
+      status: "200",
+      delayMs: "150",
+      body: "{}",
+    });
+    expect(roundTrip(json)).toBe(normalizeConfigJson(json));
+    expect(configJsonToWire(draft, json)).toBeUndefined();
+  });
+
   it("数据集的列：按首次出现的顺序收齐，源里缺的格是 undefined；往返一致", () => {
     const json = '{"datasets":[{"b":"1","a":"2"},{"a":"3"}]}';
     const draft = configDraftFromJson(json);
@@ -281,6 +296,18 @@ describe("configDraftToJson（写）", () => {
     );
   });
 
+  it("只选了中断方式的规则不算空行（终审修复波 C-02）：地址空 → 校验报 mockUrlRequired、写回不被静默丢；中断方式是缺省值的仍算空行", () => {
+    const draft = emptyConfigDraft();
+    const chosen = mockRow({ mode: "abort", abortMode: "timeout" });
+    draft.netMocks = [chosen, mockRow({ mode: "abort", status: "" })];
+    expect(validateConfigDraft(draft)).toEqual([
+      { rowId: chosen.id, messageKey: "uitest:config.issue.mockUrlRequired" },
+    ]);
+    expect(JSON.parse(configDraftToJson(draft))).toEqual({
+      netMocks: [{ urlPattern: "", abort: "timeout" }],
+    });
+  });
+
   it("空草稿写回是 {}；未设置不落键——写了才落", () => {
     expect(configDraftToJson(emptyConfigDraft())).toBe("{}");
     const draft = emptyConfigDraft();
@@ -315,17 +342,26 @@ describe("configDraftToJson（写）", () => {
     });
   });
 
-  it("变量：isArray 落非空值组成的数组，否则落第一个非空值的字符串；没填的空框不写", () => {
+  it("变量：isArray 或填了多个值落非空值组成的数组，否则落第一个非空值的字符串；没填的空框不写", () => {
     const draft = emptyConfigDraft();
     draft.vars = [
       varRow({ name: "one", values: ["x", ""] }),
       varRow({ name: "many", values: ["", "a", "b"], isArray: true }),
       varRow({ name: "single", values: ["only"], isArray: true }),
-      // isArray 没置上却填了两个值：按裁定落第一个（表单「再加一个值」时负责置 true）
+      // isArray 没置上却填了两个值（终审修复波 C-11）：落数组，不再只落第一个——
+      // 只落第一个等于静默丢一个值
       varRow({ name: "forgot", values: ["a", "b"] }),
+      // isArray 没置上、非空值只有一个（另一个是没填的空框）：落字符串
+      varRow({ name: "padded", values: ["", "c"] }),
     ];
     expect(JSON.parse(configDraftToJson(draft))).toEqual({
-      vars: { one: "x", many: ["a", "b"], single: ["only"], forgot: "a" },
+      vars: {
+        one: "x",
+        many: ["a", "b"],
+        single: ["only"],
+        forgot: ["a", "b"],
+        padded: "c",
+      },
     });
   });
 
@@ -377,7 +413,7 @@ describe("configDraftToJson（写）", () => {
     });
   });
 
-  it('键名是 "__proto__" 的未知键 / 变量 / 列照常落（赋值会改原型、落不下键）', () => {
+  it('键名是 "__proto__" 的未知键 / 变量 / 列照常落（只对 lib 成立——写回的文本里有它；运行时 core 的 zod 会把这个键剥掉，C-03 的格式校验 ^\\w+$ 对下划线放行）', () => {
     const draft = emptyConfigDraft();
     draft.extra = JSON.parse('{"__proto__":{"x":1}}');
     draft.vars = [varRow({ name: "__proto__", values: ["p"] })];
@@ -689,6 +725,131 @@ describe("validateConfigDraft（校验）", () => {
         validateConfigDraft({ ...emptyConfigDraft(), retryCount }),
       ).toEqual([]);
     }
+  });
+
+  it("变量名 / 数据集列名的格式（终审修复波 C-03）：只认 ^\\w+$——my-var、带空格、中文都报 nameInvalid；字母数字下划线不报", () => {
+    const bad = varRow({ name: "my-var", values: ["1"] });
+    expect(validateConfigDraft({ ...emptyConfigDraft(), vars: [bad] })).toEqual(
+      [{ rowId: bad.id, messageKey: "uitest:config.issue.nameInvalid" }],
+    );
+    for (const name of ["a b", "我的变量", "a.b"]) {
+      const row = varRow({ name, values: ["1"] });
+      expect(
+        validateConfigDraft({ ...emptyConfigDraft(), vars: [row] }),
+      ).toEqual([
+        { rowId: row.id, messageKey: "uitest:config.issue.nameInvalid" },
+      ]);
+    }
+    expect(
+      validateConfigDraft({
+        ...emptyConfigDraft(),
+        vars: [varRow({ name: "ok_1", values: ["1"] })],
+      }),
+    ).toEqual([]);
+    // 列：没有 id，rowId 是 "column:<下标>"；空名列不报格式（它报的是 datasetColumnNameRequired）
+    expect(
+      validateConfigDraft({
+        ...emptyConfigDraft(),
+        datasets: { columns: ["ok_1", "my-col"], rows: [["1", "2"]] },
+      }),
+    ).toEqual([
+      { rowId: "column:1", messageKey: "uitest:config.issue.nameInvalid" },
+    ]);
+    expect(
+      validateConfigDraft({
+        ...emptyConfigDraft(),
+        datasets: { columns: ["我的列"], rows: [] },
+      }),
+    ).toEqual([
+      { rowId: "column:0", messageKey: "uitest:config.issue.nameInvalid" },
+    ]);
+    // 一行至多一条：没起名又没值的行仍只报格式（先名称后值），不叠加
+    const nameOnly = varRow({ name: "a-b" });
+    expect(
+      validateConfigDraft({ ...emptyConfigDraft(), vars: [nameOnly] }),
+    ).toEqual([
+      { rowId: nameOnly.id, messageKey: "uitest:config.issue.nameInvalid" },
+    ]);
+  });
+
+  it('带基准的校验（终审修复波 C-01）：库内合法的空值形态（{"a":""}、{"a":[]}、{"":"x"}）读出草稿、没碰过的行不报——只改别的键也不拦', () => {
+    const draft = configDraftFromJson('{"vars":{"a":"","b":[],"":"x"}}');
+    // 不给基准：照旧报（表单新加的行就是这种形态）
+    expect(validateConfigDraft(draft).map((i) => i.messageKey)).toEqual([
+      "uitest:config.issue.varValueRequired",
+      "uitest:config.issue.varValueRequired",
+      "uitest:config.issue.varNameRequired",
+    ]);
+    expect(validateConfigDraft(draft, draft)).toEqual([]);
+    const changed = { ...draft, retryCount: "1" as const };
+    expect(validateConfigDraft(changed, draft)).toEqual([]);
+    // 基准给的是同一份 JSON 解出的另一份草稿也行（深等，不要求同一引用）
+    expect(
+      validateConfigDraft(
+        changed,
+        configDraftFromJson('{"vars":{"a":"","b":[],"":"x"}}'),
+      ),
+    ).toEqual([]);
+  });
+
+  it("带基准的校验：同一行改了值又清空 → 照报；空值行与新增的同名行 → 重名照报；没起名的列照报", () => {
+    const baseline = configDraftFromJson('{"vars":{"a":"x","b":""}}');
+    const emptied = {
+      ...baseline,
+      vars: baseline.vars.map((row) =>
+        row.name === "a" ? { ...row, values: [""] } : row,
+      ),
+    };
+    expect(validateConfigDraft(emptied, baseline)).toEqual([
+      { rowId: "var:a", messageKey: "uitest:config.issue.varValueRequired" },
+    ]);
+    const twin = {
+      ...baseline,
+      vars: [...baseline.vars, varRow({ name: "b", values: ["y"] })],
+    };
+    const twinIssues = validateConfigDraft(twin, baseline);
+    expect(twinIssues).toHaveLength(1);
+    expect(twinIssues[0]!.messageKey).toBe(
+      "uitest:config.issue.varNameDuplicate",
+    );
+    expect(twinIssues[0]!.rowId).not.toBe("var:b");
+    // 列：datasetColumnNameRequired 不滤
+    const unnamed = {
+      ...baseline,
+      datasets: { columns: [""], rows: [["v"]] },
+    };
+    expect(validateConfigDraft(unnamed, baseline)).toEqual([
+      { messageKey: "uitest:config.issue.datasetColumnNameRequired" },
+    ]);
+  });
+
+  it("带基准的校验：列的格式（C-03）只对改动过的列报——下标相同且列名与基准相同算没动过", () => {
+    const baseline = configDraftFromJson(
+      '{"datasets":[{"my-col":"1","ok":"2"}]}',
+    );
+    expect(baseline.datasets.columns).toEqual(["my-col", "ok"]);
+    expect(validateConfigDraft(baseline)).toEqual([
+      { rowId: "column:0", messageKey: "uitest:config.issue.nameInvalid" },
+    ]);
+    expect(validateConfigDraft(baseline, baseline)).toEqual([]);
+    // 改了那一列的格（列名没动）→ 仍不报；改了列名成不合法的 → 报；改成合法的 → 不报
+    const cellChanged = {
+      ...baseline,
+      datasets: { columns: ["my-col", "ok"], rows: [["9", "2"]] },
+    };
+    expect(validateConfigDraft(cellChanged, baseline)).toEqual([]);
+    const renamedBad = {
+      ...baseline,
+      datasets: { columns: ["my-col", "a b"], rows: [["1", "2"]] },
+    };
+    expect(validateConfigDraft(renamedBad, baseline)).toEqual([
+      { rowId: "column:1", messageKey: "uitest:config.issue.nameInvalid" },
+    ]);
+    const renamedOk = {
+      ...baseline,
+      datasets: { columns: ["my-col", "ok_2"], rows: [["1", "2"]] },
+    };
+    expect(validateConfigDraft(renamedOk, baseline)).toEqual([]);
   });
 });
 

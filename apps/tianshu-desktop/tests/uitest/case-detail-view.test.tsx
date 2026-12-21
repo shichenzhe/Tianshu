@@ -2085,6 +2085,59 @@ describe("CaseDetailView 编辑态：信息表单与保存链（DR43 / B3-7 / B3
     expect(saveButton()).toBeTruthy();
   });
 
+  it("库内有空值变量、只改了另一个开关（终审修复波 C-01）：保存不被「至少给一个值」拦住，caseUpdate 带上了那个开关与原样的空值变量", async () => {
+    vi.mocked(UitestApi.caseGet).mockResolvedValue(
+      caseRow({ configJson: '{"vars":{"a":""}}' }),
+    );
+    vi.mocked(UitestApi.caseUpdate).mockResolvedValue(caseRow());
+    renderCaseView("/module/ai/uitest/case/12?tab=config");
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByTestId("case-edit"));
+    fireEvent.click(screen.getByRole("switch", { name: "每步截图" }));
+    fireEvent.click(saveButton());
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.caseUpdate)).toHaveBeenCalledTimes(1),
+    );
+    const patch = vi.mocked(UitestApi.caseUpdate).mock.calls[0][1];
+    expect(patch.configJson).toBe('{"vars":{"a":""},"stepScreenshots":true}');
+    expect(hasToast("至少给一个值")).toBe(false);
+    await waitFor(() => expect(screen.queryByLabelText("用例名称")).toBeNull());
+  });
+
+  it("harList 被拒（终审修复波 C-04）：配置标签页出「HAR 文件列表读取失败。」与「重试」，不出「还没有录制的文件」；点重试重新取、文件到了换回列表", async () => {
+    vi.mocked(UitestApi.caseGet).mockResolvedValue(
+      caseRow({ configJson: '{"harReplay":true}' }),
+    );
+    vi.mocked(UitestApi.harList).mockRejectedValueOnce(
+      new Error("数据库已关闭"),
+    );
+    renderCaseView("/module/ai/uitest/case/12?tab=config");
+    await screen.findByText("登录冒烟");
+    const status = await screen.findByTestId("config-har-status");
+    await waitFor(() =>
+      expect(status.textContent).toContain("HAR 文件列表读取失败。"),
+    );
+    expect(status.textContent).not.toContain("还没有录制的文件");
+    vi.mocked(UitestApi.harList).mockResolvedValue(HAR_FILES);
+    fireEvent.click(within(status).getByRole("button", { name: "重试" }));
+    expect(await screen.findAllByTestId("config-har-file")).toHaveLength(2);
+    expect(screen.queryByTestId("config-har-status")).toBeNull();
+  });
+
+  it("查看态的「查看 JSON」显示库内原文（终审修复波 C-05）：排版与显式写的键原样", async () => {
+    const raw = '{\n  "stopOnFailure": true\n}';
+    vi.mocked(UitestApi.caseGet).mockResolvedValue(
+      caseRow({ configJson: raw }),
+    );
+    renderCaseView("/module/ai/uitest/case/12?tab=config");
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByRole("button", { name: "查看 JSON" }));
+    expect(
+      ((await screen.findByTestId("config-json-text")) as HTMLTextAreaElement)
+        .value,
+    ).toBe(raw);
+  });
+
   it('配置解析不了（Review Focus 2）：configJson: "{oops" → 配置标签页出说明；编辑态只改名称保存 → patch 不含 configJson', async () => {
     vi.mocked(UitestApi.caseGet).mockResolvedValue(
       caseRow({ configJson: "{oops" }),

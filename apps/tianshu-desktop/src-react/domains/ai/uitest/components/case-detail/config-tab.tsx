@@ -7,9 +7,14 @@
  * - 六个分组各带标题：前五个分组的控件在 config-form.tsx，HAR 组在这里——开关
  *   「录制网络到 HAR」加已录文件（时间、大小、「回放并运行」）。harFiles 为
  *   null 表示没开录制，只出开关；onReplayHar 不传就不出回放（编辑态不传；查看态
- *   随标题行「运行 ▾」——团队只读行照常，回放是运行，DR46）。
+ *   随标题行「运行 ▾」——团队只读行照常，回放是运行，DR46）。文件列表的取数
+ *   在途 / 失败经 harStatus 交进来（终审修复波 C-04，DR81 四态）：那两种状态下
+ *   页面给的 harFiles 是空数组——出「正在读取」/「读取失败」+「重试」，只有 ready
+ *   且空才出「还没有录制的文件」（取数失败折成空态是与事实相反的话）。
  * - 两个出口（表单盖不住的键还有路可走）：「查看 JSON」是对话框里的只读文本
- *   configDraftToJson(value)，与保存进库的是同一份；「粘贴 JSON 导入」只读时
+ *   configDraftToJson(value)，与保存进库的是同一份；查看态页面另交 rawJson（库内
+ *   原文，终审修复波 C-05）时显示它——草稿往返文本会丢排版、抹掉显式写的缺省键
+ *   与数据集的空行；「粘贴 JSON 导入」只读时
  *   不出，提交时先 configDraftFromJson(text)——brokenRaw 非空就留在对话框里
  *   显示原因（core parseCaseConfig 的报错文案，经 mapIpcError），不往 onChange
  *   发坏草稿（控制器裁定：坏草稿只可能来自库内值）。extra 里有键时出一句
@@ -63,8 +68,16 @@ export interface ConfigTabProps {
   issues?: readonly ConfigIssue[];
   /** 用例的 HAR 文件；没开 HAR 录制时 null（HAR 组只出开关） */
   harFiles: readonly UitestHarFile[] | null;
+  /** HAR 文件列表的取数状态（终审修复波 C-04）：loading / error 时文件区出状态
+   *  文案而不是「还没有录制的文件」；不给或 ready 照 harFiles 画 */
+  harStatus?: "loading" | "error" | "ready";
+  /** HAR 文件列表读取失败时的「重试」；不传就不出按钮 */
+  onRetryHar?: () => void;
   /** 「回放并运行」；不传就不出（编辑态不传；查看态随标题行「运行 ▾」，团队只读行照常） */
   onReplayHar?: (name: string) => void;
+  /** 「查看 JSON」显示的库内原文（终审修复波 C-05）：查看态页面传 row.configJson；
+   *  不传 / null 时显示 configDraftToJson(value)（编辑态——显示将要保存的文本） */
+  rawJson?: string | null;
 }
 
 export function ConfigTab({
@@ -73,7 +86,10 @@ export function ConfigTab({
   onChange,
   issues,
   harFiles,
+  harStatus,
+  onRetryHar,
   onReplayHar,
+  rawJson,
 }: ConfigTabProps): JSX.Element {
   const { t } = useTranslation(["uitest"]);
   const idPrefix = useId();
@@ -111,9 +127,20 @@ export function ConfigTab({
         <NetMocksGroup {...group} />
       </ConfigSection>
       <ConfigSection title={t("uitest:config.title.har")}>
-        <HarGroup {...group} harFiles={harFiles} onReplayHar={onReplayHar} />
+        <HarGroup
+          {...group}
+          harFiles={harFiles}
+          harStatus={harStatus}
+          onRetryHar={onRetryHar}
+          onReplayHar={onReplayHar}
+        />
       </ConfigSection>
-      <ConfigExits value={value} readOnly={readOnly} onChange={onChange} />
+      <ConfigExits
+        value={value}
+        readOnly={readOnly}
+        onChange={onChange}
+        rawJson={rawJson}
+      />
     </div>
   );
 }
@@ -142,9 +169,13 @@ function HarGroup({
   onChange,
   idPrefix,
   harFiles,
+  harStatus,
+  onRetryHar,
   onReplayHar,
 }: ConfigGroupProps & {
   harFiles: readonly UitestHarFile[] | null;
+  harStatus?: "loading" | "error" | "ready";
+  onRetryHar?: () => void;
   onReplayHar?: (name: string) => void;
 }): JSX.Element {
   const { t } = useTranslation(["uitest"]);
@@ -158,8 +189,48 @@ function HarGroup({
         disabled={readOnly}
         onCheckedChange={(harReplay) => onChange({ ...value, harReplay })}
       />
-      {harFiles !== null && (
-        <HarFileList files={harFiles} onReplayHar={onReplayHar} />
+      {harFiles !== null &&
+        (harStatus === "loading" || harStatus === "error" ? (
+          <HarStatus status={harStatus} onRetry={onRetryHar} />
+        ) : (
+          <HarFileList files={harFiles} onReplayHar={onReplayHar} />
+        ))}
+    </div>
+  );
+}
+
+/** 文件列表取数中 / 失败（终审修复波 C-04）：这两种状态下页面的 harFiles 是
+ *  空数组——说「正在读取」/「读取失败」+「重试」，不说成「还没有录制的文件」 */
+function HarStatus({
+  status,
+  onRetry,
+}: {
+  status: "loading" | "error";
+  onRetry?: () => void;
+}): JSX.Element {
+  const { t } = useTranslation(["uitest", "common"]);
+  return (
+    <div
+      data-testid="config-har-status"
+      className="space-y-2 text-sm text-muted-foreground"
+    >
+      <p>
+        {t(
+          status === "loading"
+            ? "uitest:config.harLoading"
+            : "uitest:config.harLoadError",
+        )}
+      </p>
+      {status === "error" && onRetry !== undefined && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className={`h-7 ${HOVER_CLASS}`}
+          onClick={onRetry}
+        >
+          {t("common:retry")}
+        </Button>
       )}
     </div>
   );
@@ -224,15 +295,18 @@ function HarFileList({
 
 // —— 两个出口 ——
 
-/** 表单盖不住的键那一句 + 「查看 JSON」「粘贴 JSON 导入」（只读不出后者） */
+/** 表单盖不住的键那一句 + 「查看 JSON」「粘贴 JSON 导入」（只读不出后者）。
+ *  查看态给了 rawJson 时「查看 JSON」显示它（库内原文，终审修复波 C-05） */
 function ConfigExits({
   value,
   readOnly,
   onChange,
+  rawJson,
 }: {
   value: CaseConfigDraft;
   readOnly: boolean;
   onChange: (next: CaseConfigDraft) => void;
+  rawJson?: string | null;
 }): JSX.Element {
   const { t } = useTranslation(["uitest"]);
   const extraKeys = Object.keys(value.extra);
@@ -250,7 +324,7 @@ function ConfigExits({
         </p>
       )}
       <div className="flex items-center gap-2">
-        <ViewJsonEntry json={configDraftToJson(value)} />
+        <ViewJsonEntry json={rawJson ?? configDraftToJson(value)} />
         {!readOnly && <ImportJsonEntry onChange={onChange} />}
       </div>
     </div>
@@ -287,8 +361,8 @@ function JsonDialog({
   );
 }
 
-/** 「查看 JSON」：按钮 + 只读对话框（文本是 configDraftToJson(value)——与保存
- *  进库的是同一份，不是归一后的） */
+/** 「查看 JSON」：按钮 + 只读对话框（文本由调用方给：编辑态是 configDraftToJson(value)
+ *  ——与保存进库的是同一份，不是归一后的；查看态是库内原文） */
 function ViewJsonEntry({ json }: { json: string }): JSX.Element {
   const { t } = useTranslation(["uitest"]);
   const [open, setOpen] = useState(false);

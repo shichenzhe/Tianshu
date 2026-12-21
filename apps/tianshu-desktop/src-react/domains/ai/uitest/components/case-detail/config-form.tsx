@@ -8,9 +8,12 @@
  *   这里不留副本；readOnly（查看态、团队只读行）时控件一律禁用。
  * - 校验项（issues）由页面在保存被拦后带进来，这里只管呈现：出问题的控件
  *   aria-invalid="true" + aria-describedby 指向那条文案（t(issue.messageKey)）。
- *   落在哪个控件看 messageKey（FIELD_OF_ISSUE）：变量行至多一条、文案在行下；
- *   规则行按控件各标、文案在规则下；数据集的两条列级校验项没有行 id——重名的
- *   列头、有值却没起名的列头各自标、文案在表下。
+ *   落在哪个控件看 messageKey（FIELD_OF_ISSUE，键经 lib 的 ConfigIssueKey 绑定）：
+ *   变量行至多一条、文案在行下；规则行按控件各标、文案在规则下；数据集的三条
+ *   列级校验项没有行 id——重名的列头、有值却没起名的列头各自标、文案在表下；
+ *   列名格式不对（终审修复波 C-03）的列头按 lib 给的 "column:<下标>" 标。
+ * - 旁注（C-06）：视口组下、语言 / 时区下一行 text-xs text-muted-foreground 的说明
+ *   （与「每步截图」的提示同款），不挂在控件上（不是 aria-describedby）。
  * - 新加的行一律 newRowId()，形态与 lib/case-config 的「空行」判定对齐（变量行
  *   values: [""]；规则行行为 respond、状态码缺省 "200"、其余空）——新加后不填
  *   就保存不拦、也不进 JSON。「再加一个值」把该行置成 isArray: true（写回才落
@@ -52,6 +55,7 @@ import {
   type CaseConfigDraft,
   type ConfigDatasetDraft,
   type ConfigIssue,
+  type ConfigIssueKey,
   type ConfigMockMethod,
   type ConfigNetMockRow,
   type ConfigVarRow,
@@ -89,16 +93,25 @@ const MOCK_ABORTS: readonly ConfigNetMockRow["abortMode"][] = [
   "notfound",
   "timeout",
 ];
-const DATASET_COLUMN_DUPLICATE = "uitest:config.issue.datasetColumnDuplicate";
-const DATASET_COLUMN_NAME_REQUIRED =
+const DATASET_COLUMN_DUPLICATE: ConfigIssueKey =
+  "uitest:config.issue.datasetColumnDuplicate";
+const DATASET_COLUMN_NAME_REQUIRED: ConfigIssueKey =
   "uitest:config.issue.datasetColumnNameRequired";
+/** 列名格式不对（终审修复波 C-03）：lib 给的 rowId 是 "column:<下标>"——表单据此
+ *  标列头（基准豁免在 lib 那边算过，这里不再按列名重算） */
+const COLUMN_NAME_INVALID: ConfigIssueKey = "uitest:config.issue.nameInvalid";
+const COLUMN_ID_PREFIX = "column:";
 
-/** 校验项落在哪个控件上（键与 lib/case-config 的校验项同名；数据集的两条列级
- *  校验项没有行 id，在 DatasetsGroup 里另算） */
-const FIELD_OF_ISSUE: Readonly<Record<string, string>> = {
+/** 校验项落在哪个控件上（键与 lib/case-config 的校验项同名、经 ConfigIssueKey
+ *  绑定——lib 加键这里漏写会过不了类型，终审修复波 C-08）；数据集的两条列级
+ *  校验项没有行 id，在 DatasetsGroup 里另算，这里的 "column" 不参与 issueOn */
+const FIELD_OF_ISSUE: Readonly<Record<ConfigIssueKey, string>> = {
   "uitest:config.issue.varNameRequired": "name",
   "uitest:config.issue.varNameDuplicate": "name",
   "uitest:config.issue.varValueRequired": "value",
+  "uitest:config.issue.nameInvalid": "name",
+  "uitest:config.issue.datasetColumnDuplicate": "column",
+  "uitest:config.issue.datasetColumnNameRequired": "column",
   "uitest:config.issue.mockUrlRequired": "url",
   "uitest:config.issue.mockStatusRange": "status",
   "uitest:config.issue.mockDelayInvalid": "delay",
@@ -381,6 +394,10 @@ export function BrowserGroup({
           )}
         </div>
       )}
+      {/* 旁注（终审修复波 C-06）：基线文件名带视口尺寸，改了视口旧基线就对不上 */}
+      <p className="text-xs text-muted-foreground">
+        {t("uitest:config.viewportHint")}
+      </p>
       <div className="grid gap-3 sm:grid-cols-2">
         <FormField id={`${idPrefix}-locale`} label={t("uitest:config.locale")}>
           <Input
@@ -406,6 +423,11 @@ export function BrowserGroup({
           />
         </FormField>
       </div>
+      {/* 旁注（C-06）：语言留空回落设置里的「UI 测试浏览器语言」（uitest.locale），
+          时区留空用浏览器默认——叫法与设置面板那一项（settings:general.uitestLocale）一致 */}
+      <p className="text-xs text-muted-foreground">
+        {t("uitest:config.localeHint")}
+      </p>
     </div>
   );
 }
@@ -451,7 +473,10 @@ function VarRow({
   handlers: VarRowHandlers;
 }): JSX.Element {
   const { t } = useTranslation(["uitest"]);
-  const issueId = `config-var-issue-${row.id}`;
+  // 文案的 id 用 React 生成的（终审修复波 C-10）：行 id 是 var:<名称>——拿它拼
+  // id 会把变量名（空格、中文、符号）带进 aria-describedby 的引用里
+  const base = useId();
+  const issueId = `config-var-issue-${base}`;
   const faulty =
     issue === undefined ? undefined : FIELD_OF_ISSUE[issue.messageKey];
   return (
@@ -692,6 +717,38 @@ function setCell(
   });
 }
 
+/** 列级校验项落在哪些列头上：重名的列头、格式不对的列头（终审修复波 C-03，
+ *  按 lib 给的 "column:<下标>"——基准豁免在 lib 算过，这里不按列名重算）、有值
+ *  却没起名的列头。三条都没有行 id：只在对应的校验项带来时才标，前两条的判据
+ *  与 lib 的 datasetIssues 同一份 */
+function datasetMarks(
+  issues: readonly ConfigIssue[],
+  value: CaseConfigDraft,
+): {
+  duplicates: Set<string>;
+  badlyNamed: Set<number>;
+  unnamed: Set<number>;
+} {
+  const has = (key: ConfigIssueKey) =>
+    issues.some((issue) => issue.messageKey === key);
+  const badlyNamed = issues
+    .filter(
+      (issue) =>
+        issue.messageKey === COLUMN_NAME_INVALID &&
+        issue.rowId?.startsWith(COLUMN_ID_PREFIX),
+    )
+    .map((issue) => Number(issue.rowId!.slice(COLUMN_ID_PREFIX.length)));
+  return {
+    duplicates: has(DATASET_COLUMN_DUPLICATE)
+      ? duplicatedColumns(value.datasets.columns)
+      : new Set(),
+    badlyNamed: new Set(badlyNamed),
+    unnamed: has(DATASET_COLUMN_NAME_REQUIRED)
+      ? new Set(unnamedValueColumns(value.datasets))
+      : new Set(),
+  };
+}
+
 export function DatasetsGroup({
   value,
   readOnly,
@@ -701,28 +758,27 @@ export function DatasetsGroup({
 }: ConfigGroupProps): JSX.Element {
   const { t } = useTranslation(["uitest"]);
   const { columns, rows } = value.datasets;
-  // 两条列级校验项都没有行 id：重名的列头、有值却没起名的列头——只在对应的
-  // 校验项带来时才标，判据与 lib 的 datasetIssues 同一份
+  const marks = datasetMarks(issues, value);
   const duplicateIssue = issues.find(
     (issue) => issue.messageKey === DATASET_COLUMN_DUPLICATE,
   );
   const nameIssue = issues.find(
     (issue) => issue.messageKey === DATASET_COLUMN_NAME_REQUIRED,
   );
-  const duplicates =
-    duplicateIssue === undefined
-      ? new Set<string>()
-      : duplicatedColumns(columns);
-  const unnamed =
-    nameIssue === undefined
-      ? new Set<number>()
-      : new Set(unnamedValueColumns(value.datasets));
+  const formatIssues = issues.filter(
+    (issue) =>
+      issue.messageKey === COLUMN_NAME_INVALID &&
+      issue.rowId?.startsWith(COLUMN_ID_PREFIX),
+  );
   const duplicateIssueId = `${idPrefix}-dataset-duplicate-issue`;
   const nameIssueId = `${idPrefix}-dataset-name-issue`;
+  const formatIssueId = `${idPrefix}-dataset-format-issue`;
   const headerAttrs = (name: string, index: number) => {
-    if (duplicates.has(name))
+    if (marks.duplicates.has(name))
       return invalidAttrs(duplicateIssue, duplicateIssueId);
-    if (unnamed.has(index)) return invalidAttrs(nameIssue, nameIssueId);
+    if (marks.badlyNamed.has(index))
+      return invalidAttrs(formatIssues[0], formatIssueId);
+    if (marks.unnamed.has(index)) return invalidAttrs(nameIssue, nameIssueId);
     return {};
   };
   // 没起名的列头与格用序号称呼（占位也是它）；起了名的格按列名叫
@@ -735,7 +791,8 @@ export function DatasetsGroup({
           <TableRow>
             {columns.map((name, index) => (
               <TableHead key={index} scope="col" className="p-1">
-                <div className="flex items-center gap-1">
+                {/* th 里只放行内内容：包裹用 span（flex 布局不受影响），不放 div */}
+                <span className="flex items-center gap-1">
                   <Input
                     aria-label={columnName(index)}
                     placeholder={columnName(index)}
@@ -750,7 +807,7 @@ export function DatasetsGroup({
                     disabled={readOnly}
                     onClick={() => onChange(removeColumn(value, index))}
                   />
-                </div>
+                </span>
               </TableHead>
             ))}
             <TableHead scope="col" className="w-10" />
@@ -814,6 +871,9 @@ export function DatasetsGroup({
           <IssueText id={duplicateIssueId}>
             {t(duplicateIssue.messageKey)}
           </IssueText>
+        )}
+        {formatIssues.length > 0 && (
+          <IssueText id={formatIssueId}>{t(COLUMN_NAME_INVALID)}</IssueText>
         )}
         {nameIssue !== undefined && (
           <IssueText id={nameIssueId}>{t(nameIssue.messageKey)}</IssueText>

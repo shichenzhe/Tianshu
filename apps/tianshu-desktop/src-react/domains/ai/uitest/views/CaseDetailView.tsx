@@ -533,6 +533,17 @@ function CasePage({
   const harFiles: UitestHarFile[] | null = config.harReplay
     ? (har.data ?? [])
     : null;
+  // HAR 文件列表的取数状态（终审修复波 C-04，DR81 四态）：开录制时才有——首次读取
+  // 在途 / 失败交 ConfigTab 出状态文案，不折成「还没有录制的文件」；手里有数据时
+  // 后台重取失败不进出错态（与版本历史右栏同口径）。标题行「运行 ▾」拿的
+  // harFiles 不动
+  const harStatus: "loading" | "error" | "ready" | undefined = !config.harReplay
+    ? undefined
+    : har.data === undefined
+      ? har.isError
+        ? "error"
+        : "loading"
+      : "ready";
 
   // 私有行且步骤解析得了才可编辑（录制 / 编辑 / 编辑信息）；步骤解析不了的判定
   // 单份在 components/editor/step-forms 的 stepsSourceError（stepsJson 不是字符串的
@@ -802,7 +813,9 @@ function CasePage({
     }
     const configJson = configJsonToWire(current.config, row.configJson);
     if (configJson !== undefined) {
-      const issues = validateConfigDraft(current.config);
+      // 带基准（终审修复波 C-01）：库内原样、没碰过的空值行不拦——那些是 core
+      // 收的形态，用户只改了配置里别的键不该被它们挡住
+      const issues = validateConfigDraft(current.config, saved.config);
       if (issues.length > 0) {
         setConfigIssues(issues);
         writeQuery({ tab: "config" });
@@ -966,6 +979,8 @@ function CasePage({
               onChange={(config) => draftState.update({ config })}
               issues={configIssues}
               harFiles={harFiles}
+              harStatus={harStatus}
+              onRetryHar={() => void har.refetch()}
             />
           ) : (
             <ConfigTab
@@ -973,6 +988,10 @@ function CasePage({
               readOnly
               onChange={notWired}
               harFiles={harFiles}
+              harStatus={harStatus}
+              onRetryHar={() => void har.refetch()}
+              // 查看态的「查看 JSON」显示库内原文（终审修复波 C-05）
+              rawJson={row.configJson}
               // 「回放并运行」查看态随标题行「运行 ▾」：两种行都给（DR46 回放是运行，
               // 团队只读行照常——评审修复轮 1 M1）
               onReplayHar={(name) => void run(name)}

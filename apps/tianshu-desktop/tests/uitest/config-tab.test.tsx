@@ -17,6 +17,9 @@
  *   JSON 导入」合法才发 onChange 并关框，非法留在框里显示原因（core
  *   parseCaseConfig 的报错）。配置解析不了（brokenRaw）时不出表单，只出说明与
  *   原文——brokenRaw 只可能来自库内值，粘贴导入不往 onChange 发坏草稿。
+ * - 终审修复波：变量名 / 列名格式不对的标红（C-03）、HAR 文件列表的取数状态
+ *   （C-04）、查看态「查看 JSON」的库内原文（C-05）、两句旁注（C-06）、列头包裹是
+ *   span（C-09）、出错行文案的 id 不带变量名（C-10）。
  * Radix Dialog / Select 交互桩与 selectOption 在 case-table-test-utils；真实
  * i18n（zh-CN）据成品文案断言；仓库未装 jest-dom，断言直读 DOM。
  */
@@ -65,7 +68,12 @@ interface HarnessProps {
   initial: CaseConfigDraft;
   readOnly?: boolean;
   harFiles?: readonly UitestHarFile[] | null;
+  /** HAR 文件列表的取数状态（终审修复波 C-04）；不给 = 不出状态文案 */
+  harStatus?: "loading" | "error" | "ready";
+  onRetryHar?: () => void;
   onReplayHar?: (name: string) => void;
+  /** 查看态「查看 JSON」显示的库内原文（终审修复波 C-05） */
+  rawJson?: string | null;
   /** 页面保存被拦后带进来的校验项；缺省没有 */
   issuesOf?: (draft: CaseConfigDraft) => readonly ConfigIssue[];
 }
@@ -76,7 +84,10 @@ function Harness({
   initial,
   readOnly = false,
   harFiles = null,
+  harStatus,
+  onRetryHar,
   onReplayHar,
+  rawJson,
   issuesOf,
   onChange,
 }: HarnessProps & { onChange: (next: CaseConfigDraft) => void }) {
@@ -92,7 +103,10 @@ function Harness({
       onChange={handleChange}
       issues={issuesOf?.(draft)}
       harFiles={harFiles}
+      harStatus={harStatus}
+      onRetryHar={onRetryHar}
       onReplayHar={onReplayHar}
+      rawJson={rawJson}
     />
   );
 }
@@ -233,6 +247,25 @@ describe("ConfigTab（DR 批3 Task 11，DR45 / DR73，裁定 B3-12）", () => {
     expect(lastDraft(onChange).timezone).toBe("Asia/Shanghai");
   });
 
+  it("两句旁注（终审修复波 C-06）：视口组下「截图基线按视口保存…」；语言 / 时区下「留空时沿用设置里的「UI 测试浏览器语言」…」——与设置面板里那一项同一个叫法", () => {
+    renderTab();
+    const viewportHint = screen.getByText(
+      "截图基线按视口保存。改了视口，已有的基线就对不上，需要重新捕获。",
+    );
+    const localeHint = screen.getByText(
+      "留空时沿用设置里的「UI 测试浏览器语言」；时区留空时用浏览器的默认时区。",
+    );
+    // 旁注是说明文字（与「每步截图」的提示同款样式），不挂在任何控件上
+    expect(viewportHint.tagName).toBe("P");
+    expect(localeHint.tagName).toBe("P");
+    expect(
+      screen.getByLabelText("时区").getAttribute("aria-describedby"),
+    ).toBeNull();
+    expect(
+      screen.getByLabelText("语言").getAttribute("aria-describedby"),
+    ).toBeNull();
+  });
+
   it('变量与出错行：「添加变量」两行、填上同名同值；校验给第二行一条 varNameDuplicate → 第二行名称框 aria-invalid="true"、行下出那条文案，第一行不标', () => {
     const onChange = renderTab({ issuesOf: validateConfigDraft });
     fireEvent.click(screen.getByRole("button", { name: "添加变量" }));
@@ -270,6 +303,25 @@ describe("ConfigTab（DR 批3 Task 11，DR45 / DR73，裁定 B3-12）", () => {
     expect(rows[1].nextElementSibling?.contains(message)).toBe(true);
     expect(rows[0].nextElementSibling).toBe(rows[1]);
     expect(second.getAttribute("aria-describedby")).toBe(message.id);
+  });
+
+  it('变量的名称格式不对（终审修复波 C-03 / C-10）：库内 {"my-var":"x"} 读出的行报 nameInvalid → 名称框 aria-invalid、行下出文案；aria-describedby 的 id 不带变量名（行 id 是 var:my-var，id 另取）', () => {
+    const initial = configDraftFromJson('{"vars":{"my-var":"x","ok":"y"}}');
+    renderTab({ initial, issuesOf: validateConfigDraft });
+    const rows = screen.getAllByTestId("config-var-row");
+    expect(
+      within(rows[0]!).getByLabelText("名称").getAttribute("aria-invalid"),
+    ).toBe("true");
+    const message = screen.getByText("名称只能用字母、数字和下划线");
+    expect(rows[0]!.nextElementSibling?.contains(message)).toBe(true);
+    const describedBy = within(rows[0]!)
+      .getByLabelText("名称")
+      .getAttribute("aria-describedby")!;
+    expect(describedBy).toBe(message.id);
+    expect(describedBy).not.toContain("my-var");
+    expect(
+      within(rows[1]!).getByLabelText("名称").getAttribute("aria-invalid"),
+    ).toBeNull();
   });
 
   it("变量：「再加一个值」多一个值框、该行置成 isArray: true；填两个值都在草稿里；删掉一个值框后值也删", () => {
@@ -415,6 +467,29 @@ describe("ConfigTab（DR 批3 Task 11，DR45 / DR73，裁定 B3-12）", () => {
       headerBoxes().map((box) => box.getAttribute("aria-invalid")),
     ).toEqual([null, null, null]);
     expect(screen.queryByText("请填写列名")).toBeNull();
+  });
+
+  it("数据集的列名格式不对（终审修复波 C-03 / C-09）：校验给 nameInvalid（rowId 是 column:<下标>）→ 那一列的列头输入框 aria-invalid、aria-describedby 指向表下「名称只能用字母、数字和下划线」；列头里的包裹是 span 不是 div（th 里不放块级）", () => {
+    const initial = configDraftFromJson(
+      '{"datasets":[{"ok":"1","my-col":"2"}]}',
+    );
+    const onChange = renderTab({ initial, issuesOf: validateConfigDraft });
+    const headerBoxes = () =>
+      within(datasetTable())
+        .getAllByRole("columnheader")
+        .map((header) => within(header).queryByRole("textbox"))
+        .filter((box): box is HTMLElement => box !== null);
+    expect(
+      headerBoxes().map((box) => box.getAttribute("aria-invalid")),
+    ).toEqual([null, "true"]);
+    const message = screen.getByText("名称只能用字母、数字和下划线");
+    expect(headerBoxes()[1]!.getAttribute("aria-describedby")).toBe(message.id);
+    expect(headerBoxes()[1]!.parentElement?.tagName).toBe("SPAN");
+    // 改成合法的列名：不报、不标
+    fireEvent.change(headerBoxes()[1]!, { target: { value: "my_col" } });
+    expect(validateConfigDraft(lastDraft(onChange))).toEqual([]);
+    expect(headerBoxes()[1]!.getAttribute("aria-invalid")).toBeNull();
+    expect(screen.queryByText("名称只能用字母、数字和下划线")).toBeNull();
   });
 
   it("网络规则：「添加规则」→ 行为默认「返回」、状态码默认 200、方法默认「任意方法」；切「中断」→ 出中断方式、不出状态码与响应体", async () => {
@@ -564,6 +639,29 @@ describe("ConfigTab（DR 批3 Task 11，DR45 / DR73，裁定 B3-12）", () => {
     expect(screen.queryByRole("button", { name: "回放并运行" })).toBeNull();
   });
 
+  it("HAR 文件列表的取数状态（终审修复波 C-04）：loading → 「正在读取 HAR 文件…」、不出空态文案；error → 「HAR 文件列表读取失败。」+「重试」回 onRetryHar；ready 且空才出「还没有录制的文件…」", () => {
+    // 页面取数在途 / 失败时 harFiles 是 []（没有数据）——不能被折成「还没有录制的文件」
+    renderTab({ harFiles: [], harStatus: "loading" });
+    expect(screen.getByTestId("config-har-status").textContent).toBe(
+      "正在读取 HAR 文件…",
+    );
+    expect(screen.queryByText(/还没有录制的文件/)).toBeNull();
+    cleanup();
+    const onRetryHar = vi.fn<() => void>();
+    renderTab({ harFiles: [], harStatus: "error", onRetryHar });
+    expect(screen.getByTestId("config-har-status").textContent).toContain(
+      "HAR 文件列表读取失败。",
+    );
+    expect(screen.queryByText(/还没有录制的文件/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "重试" }));
+    expect(onRetryHar).toHaveBeenCalledTimes(1);
+    cleanup();
+    renderTab({ harFiles: [], harStatus: "ready" });
+    expect(screen.getByText(/还没有录制的文件/)).toBeTruthy();
+    expect(screen.queryByTestId("config-har-status")).toBeNull();
+    expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
+  });
+
   it('配置解析不了（Review Focus 2）：brokenRaw 是 "{oops" → 出「配置无法解析」与原文，不出表单；可编辑时仍有「粘贴 JSON 导入」、没有「查看 JSON」', () => {
     renderTab({ initial: configDraftFromJson("{oops") });
     expect(screen.getByTestId("config-broken-message").textContent).toMatch(
@@ -674,6 +772,26 @@ describe("ConfigTab（DR 批3 Task 11，DR45 / DR73，裁定 B3-12）", () => {
     expect(screen.getByTestId("config-json-text")).toHaveProperty(
       "value",
       configDraftToJson(value),
+    );
+  });
+
+  it("查看态给了 rawJson（终审修复波 C-05）：「查看 JSON」显示库内原文——排版与显式写的键都原样，不是草稿往返文本；编辑态不给、照旧", () => {
+    const raw =
+      '{\n  "stopOnFailure": true,\n  "datasets": [{ "a": "1" }, {}]\n}';
+    renderTab({
+      initial: configDraftFromJson(raw),
+      rawJson: raw,
+      readOnly: true,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "查看 JSON" }));
+    expect(screen.getByTestId("config-json-text")).toHaveProperty("value", raw);
+    cleanup();
+    // 没给 rawJson（编辑态）：草稿往返文本——显式 true 的 stopOnFailure 与空行 {} 被抹平
+    renderTab({ initial: configDraftFromJson(raw) });
+    fireEvent.click(screen.getByRole("button", { name: "查看 JSON" }));
+    expect(screen.getByTestId("config-json-text")).toHaveProperty(
+      "value",
+      '{"datasets":[{"a":"1"}]}',
     );
   });
 

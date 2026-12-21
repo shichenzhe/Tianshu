@@ -610,9 +610,23 @@ function makeCaptureVisual(
 
 /**
  * 验证重放产物落库（save_case 与 uitest:runCase 重放共用，T9 抽取单份）：
- * 失败步强制截图（spec §6）+ screenshot 步产物归档 runs 域 + 逐步
- * recordStepResult；截图失败仅缺 screenshotPath 不拦当步记录，
- * recordStepResult 失败向上抛由外层统一收口（error finishRun）。
+ * 逐步 recordStepResult，截图按两条规则落 runs 域（DR 批3 Task 3，DR76
+ * ——替换此前按分支的三条）：
+ * 1. 结果带 screenshot 就写它——视觉 expect 步的比对用视口图（三期 T2
+ *    语义：成败均归档，「设为新基线」的数据源 R29①——基线须视口图，
+ *    fullPage 与 R28 尺寸检查自锁，所以带图的恒走这条、不被整页兜底
+ *    覆盖）、screenshot 步的产物、每步截图补的图（DR74：开关打开时
+ *    通过 / 失败 / 异常的步各带一张视口图）；不限定 kind；
+ * 2. 没带图而状态是 failed：整轮跑完后的整页图兜底（spec §6 失败步强制
+ *    存证）——error 不兜（防基线污染的既有意图），跳过的步不截。
+ * 对开关没开的现有输入逐条等价：视觉断言步和截图步本来就带图，走第一条；
+ * 其余失败步不带图，走第二条。开关打开时失败步带的是失败当时的视口图
+ * ——比整轮跑完后的整页图更接近出错现场，兜底不再触达（DR76 原意）。
+ * 落盘面只此一处变动：uitest_save_case 的验证重放不传开关（行为不变）；
+ * 无头端有自己的一份落盘实现（apps/tianshu-server 的 uitest-executor
+ * service），不传开关、不动（DR75 / DR76）。
+ * 截图失败仅缺 screenshotPath 不拦当步记录，recordStepResult 失败向上抛由
+ * 外层统一收口（error finishRun）。
  * 三期 R27 扩参（步行持久化面透传）：diffImageRelPathByStep 由
  * replayCase 视觉 ctx（T6 接线）在 saveDiff 落盘后按步收集，缺省
  * undefined 行为逐字不变（无 diff 图步 diffImageRelPath 落 null）。
@@ -641,10 +655,8 @@ export async function persistUitestOutcomes(
     const occurrence = indexOccurrence.get(outcome.index) ?? 0;
     indexOccurrence.set(outcome.index, occurrence + 1);
     let screenshotPath: string | undefined;
-    if (outcome.kind === "expect" && outcome.screenshot) {
-      // 视觉 expect 步（三期 T2 语义）：outcome.screenshot=比对用视口图，
-      // 成败均归档（「设为新基线」数据源 R29①）——优先于失败步强制
-      // fullPage 存证（基线须视口图，fullPage 与 R28 尺寸检查自锁）
+    if (outcome.screenshot) {
+      // 结果带图就写它（视觉步的比对图、截图步的产物、每步截图补的图）
       screenshotPath = await repo.saveStepScreenshot(
         runId,
         outcome.index,
@@ -653,6 +665,7 @@ export async function persistUitestOutcomes(
         occurrence,
       );
     } else if (outcome.status === "failed") {
+      // 没带图而状态是 failed：整轮跑完后的整页图兜底（error 不兜——防基线污染的既有意图）
       const data = await driver.screenshot().catch(() => null);
       if (data) {
         screenshotPath = await repo.saveStepScreenshot(
@@ -663,14 +676,6 @@ export async function persistUitestOutcomes(
           occurrence,
         );
       }
-    } else if (outcome.kind === "screenshot" && outcome.screenshot) {
-      screenshotPath = await repo.saveStepScreenshot(
-        runId,
-        outcome.index,
-        outcome.screenshot,
-        shotsRootDir,
-        occurrence,
-      );
     }
     const diffImageRelPath = opts?.diffImageRelPathByStep?.get(outcome.index);
     await repo.recordStepResult(runId, {

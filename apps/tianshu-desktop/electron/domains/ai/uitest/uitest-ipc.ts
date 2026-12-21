@@ -33,6 +33,10 @@
  *   经临时文件，finally 删；
  *   三期 Task 6：runTestSteps 注入真实文件 IO 的视觉 ctx——基线/ diff 落盘
  *   + saveDiff 相对路径经 persist 面入 testStepResult.diffImageRelPath）；
+ *   DR 批3 Task 3：位置参数从四个变五个——第五个 harName（DR46 / DR67，HAR
+ *   回放只传文件名，路径由主进程拼、归属先于文件系统，见
+ *   resolveRunCaseHarInput）；用例配置开了 stepScreenshots 时 runTestSteps
+ *   透传每步截图（DR75）；
  *   uitest:setBaseline（三期 R29①）：视觉步「设为新基线」——校验 run→用例
  *   归属 + 视觉步判定（快照对位 expect matcher:screenshot，双层 gating 的
  *   IPC 侧）后复制该步视口 actual 覆盖基线；createRun 后落库中断
@@ -116,6 +120,7 @@ import { CONTEXT_VIEWPORT, UitestHost } from "./uitest-browser";
 import { sanitizeSpecSaveName } from "./spec-save";
 import { readUploadFiles } from "./upload-pick";
 import { runDurationMs } from "./run-duration";
+import { resolveHarReplayInput } from "./har-files";
 import {
   failureCategoryOf,
   makeUitestTools,
@@ -616,6 +621,30 @@ interface ReplayRunSummary {
   error: string | null;
 }
 
+/**
+ * uitest:runCase 的 HAR 回放入参解析（DR 批3 Task 3，DR46 / DR67）：两个入参
+ * （harReplayPath 路径形态——桌面 E2E 在用；harName 文件名形态——渲染层
+ * 「运行 ▾」菜单用）合成一个回放路径，规则在 har-files.ts。给了 harName
+ * 时先验用例归属、再碰文件系统：反过来的话，报错文案的差别（「HAR 文件
+ * 不存在」对「用例不存在或无权访问」）会成为别人 HAR 文件的存在性探针；
+ * 归属一律按 userId（仓库约定）。不给 harName 时不查行——既有
+ * harReplayPath 面的调用次序逐字不变（归属由 replayCase 开头那次查行把关）
+ */
+async function resolveRunCaseHarInput(
+  userId: number,
+  caseId: number,
+  harReplayPath: unknown,
+  harName: unknown,
+): Promise<string | undefined> {
+  if (
+    harName !== undefined &&
+    (await UitestRepo.getCase(caseId, userId)) === null
+  ) {
+    throw new Error("用例不存在或无权访问");
+  }
+  return resolveHarReplayInput(caseId, harReplayPath, harName);
+}
+
 /** runCase 重放主体（无会话场景，spec §6）：createRun(triggerType 缺省
  *  replay) → 独立临时 context 跑 runTestSteps → 步骤结果整批落库
  *  （runTestSteps 返回后 persistUitestOutcomes 一次写入，含失败步截图）→
@@ -661,6 +690,10 @@ interface ReplayRunSummary {
  *  cfg.harReplay 开 → openEphemeral 注入 recordHarPath
  *  （uitest/har/<caseId>/<ts>.har，context close 落盘、写前 mkdirp），
  *  录制未落盘 Log.warn 留痕（close 链吞错的可观测面，不改 run 结论）。
+ *  DR 批3 Task 3（DR75）：cfg.stepScreenshots === true 时给 runTestSteps
+ *  落 stepScreenshots 键（每步截图——core 补的视口图挂在 outcome
+ *  screenshot 上，落盘规则见 persistUitestOutcomes）；没开不落键。只有本
+ *  函数会传（uitest_save_case 的验证重放与无头端都不传，DR76）。
  *  DR 批1 Task 2（DR60）：每条 run 行随 createRun 落数据集序号
  *  datasetIndex（datasets 展开时第几组、从 1 起；无数据集不落键）与尝试
  *  序号 attempt（从 1 起，重试每轮加一）；finishRun 带失败归类
@@ -826,6 +859,9 @@ export async function replayCase(
           harMocks.length > 0
             ? { netMocks: [...(cfg?.netMocks ?? []), ...harMocks] }
             : {}),
+          // DR 批3 Task 3（DR75）：每步截图只有桌面的 replayCase 会传——
+          // 用例配置开了（=== true）才落键，没开不落（选项对象逐键不变）
+          ...(cfg?.stepScreenshots === true ? { stepScreenshots: true } : {}),
         });
         // EN13 trace 轻量版（批 5 裁定 6）：run 终态组装落盘——aria 经
         // 返回 outcomes 按引用可见（裁定 1，不经 onStep）；network 缓冲
@@ -1173,6 +1209,7 @@ export function registerUitestIpc(
       observe: unknown,
       varsOverride: unknown,
       harReplayPath: unknown,
+      harName: unknown,
     ) => {
       // observe 可选（R21：手动重放用户在场，缺省 true 开实时观察流）；
       // automation 定时批不经此通道（executeUitestTask 直调 replayCase，
@@ -1206,12 +1243,19 @@ export function registerUitestIpc(
       if (harReplayPath !== undefined && typeof harReplayPath !== "string") {
         throw new Error("harReplayPath 必须为字符串");
       }
-      return replayCase(userId, requireIntId(caseId, "caseId"), {
+      // 两个 HAR 入参合成一个回放路径（DR 批3 Task 3：harName 只传文件名，
+      // 路径由主进程拼；归属先于文件系统——见 resolveRunCaseHarInput）
+      const id = requireIntId(caseId, "caseId");
+      const harPath = await resolveRunCaseHarInput(
+        userId,
+        id,
+        harReplayPath,
+        harName,
+      );
+      return replayCase(userId, id, {
         observe: observe !== false,
         ...(vars !== undefined ? { varsOverride: vars } : {}),
-        ...(harReplayPath !== undefined
-          ? { harReplayPath: harReplayPath as string }
-          : {}),
+        ...(harPath !== undefined ? { harReplayPath: harPath } : {}),
       });
     },
   );

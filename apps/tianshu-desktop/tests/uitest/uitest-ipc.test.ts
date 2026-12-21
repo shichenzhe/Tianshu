@@ -42,6 +42,10 @@
  * DR 批2 Task 2（DR37）：uitest:runPrune（同在 uitest-ipc-runs.ts）——通道
  * 总数三十七；入参校验与透传在 uitest-ipc-runs.test，候选 SQL / 删行 /
  * 重算 / 删目录在 uitest-repo.test 的 pruneRuns describe，这里只钉注册。
+ * DR 批3 Task 3（DR46 / DR74–DR76）：replayCase 的每步截图接线
+ * （cfg.stepScreenshots 透传 runTestSteps——runnerOverride.lastOptions 锚）
+ * 与 uitest:runCase 的第五个位置参数 harName（路径由主进程拼；归属先于
+ * 文件系统——fs 替身锚 existsSync / readFile 记调用）。
  */
 import {
   existsSync,
@@ -213,21 +217,41 @@ vi.mock("../../electron/domains/ai/uitest/binary-resolver", () => ({
  *  （runner 全真，既有用例零影响）；个别用例经 next 塞一次返回值——要钉
  *  「finishRun 的 durationMs 不含块汇总行」得让 outcomes 带一条汇总行，
  *  真跑 runner 对 fake page 的各步行耗时都是 0、没有判别力（uitest-tools.test
- *  的 runnerCalls.options 同款包装）。用例之间在 beforeEach 清掉没消费的 */
+ *  的 runnerCalls.options 同款包装）。用例之间在 beforeEach 清掉没消费的。
+ *  DR 批3 Task 3：另记最近一次调用的选项实参（lastOptions，第 3 参）——
+ *  cfg.stepScreenshots 落键与否的透传锚（next 替换与否都记，beforeEach 清） */
 const runnerOverride = vi.hoisted(() => ({
   next: null as null | (() => Promise<unknown>),
+  lastOptions: null as unknown,
 }));
 vi.mock("@tianshu/core", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@tianshu/core")>();
   return {
     ...actual,
     runTestSteps: (...args: Parameters<typeof actual.runTestSteps>) => {
+      runnerOverride.lastOptions = args[2];
       const once = runnerOverride.next;
       if (once === null) return actual.runTestSteps(...args);
       runnerOverride.next = null;
       return once() as ReturnType<typeof actual.runTestSteps>;
     },
   };
+});
+
+/** fs 替身锚（DR 批3 Task 3）：包装转发 + 记调用——harName 的归属用例要钉
+ *  「先验用例归属、再碰文件系统」（existsSync / readFile 零调用），harName
+ *  命中用例要钉读盘路径就是拼出来的那个。实现透传真 fs，行为逐字不变
+ *  （skill-loader-peek.test 的 readFileSync 包装同款） */
+const fsSpy = vi.hoisted(() => ({ existsSync: vi.fn(), readFile: vi.fn() }));
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  fsSpy.existsSync.mockImplementation(actual.existsSync);
+  return { ...actual, existsSync: fsSpy.existsSync };
+});
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  fsSpy.readFile.mockImplementation(actual.readFile);
+  return { ...actual, readFile: fsSpy.readFile };
 });
 
 /** 录制宿主装配 deps 形状（RecorderHostDeps 的测试侧投影——参数宽化，
@@ -298,7 +322,7 @@ import {
 } from "../../electron/domains/ai/uitest/uitest-storage-state";
 import { registerUitestBatchIpc } from "../../electron/domains/ai/uitest/uitest-ipc-batch";
 import type { BatchReplayResult } from "../../electron/domains/ai/uitest/case-batch-run";
-import { appDataHome } from "../../electron/commons/paths";
+import { appDataHome, uitestHarDir } from "../../electron/commons/paths";
 
 /** 测试用户 id（handleUser 剥 token 后注入） */
 const UID = 3;
@@ -393,6 +417,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   browserWindowMock.getAllWindows.mockReturnValue([]);
   runnerOverride.next = null;
+  runnerOverride.lastOptions = null;
   registerUitestIpc();
 });
 
@@ -2871,9 +2896,10 @@ describe("replayCase 工程版参数化（Task 11：EN2 vars/EN5 datasets·retry
   });
 });
 
-/** EN8 测试件：最小 HAR 写盘（withOversized=true 时含 body 超 1MB 条目——
- *  harToNetMocks 跳过锚）；落 appDataHome 测试根下随运行隔离 */
-function writeHarFixture(withOversized: boolean): string {
+/** EN8 测试件：最小 HAR 内容（withOversized=true 时含 body 超 1MB 条目——
+ *  harToNetMocks 跳过锚）。DR 批3 Task 3 起 harName 用例现建的录制文件也
+ *  写这一份（回放内容的断言面同款） */
+function harFixtureJson(withOversized: boolean): string {
   const entries = [
     {
       request: { method: "GET", url: "https://cdn.example.com/lib.js" },
@@ -2892,9 +2918,15 @@ function writeHarFixture(withOversized: boolean): string {
         ]
       : []),
   ];
+  return JSON.stringify({ log: { entries } });
+}
+
+/** EN8 测试件：最小 HAR 写盘（内容见 harFixtureJson）；落 appDataHome 测试
+ *  根下随运行隔离，回文件路径——harReplayPath 入参用 */
+function writeHarFixture(withOversized: boolean): string {
   const fixturePath = path.join(appDataHome(), "uitest", "har-fixture.har");
   mkdirSync(path.dirname(fixturePath), { recursive: true });
-  writeFileSync(fixturePath, JSON.stringify({ log: { entries } }));
+  writeFileSync(fixturePath, harFixtureJson(withOversized));
   return fixturePath;
 }
 
@@ -3021,7 +3053,7 @@ describe("replayCase 网络执行面（工程版批 2 Task 5：EN7 netMocks/EN8 
     expect(lastRunSql).not.toContain("updatedAt");
   });
 
-  it("无 config/无 harReplayPath → 逐行为零变化（openEphemeral 无 recordHar 键、opts 无 netMocks 键）", async () => {
+  it("无 config/无 harReplayPath → 逐行为零变化（openEphemeral 无 recordHar 键、opts 无 netMocks / stepScreenshots 键）", async () => {
     const { pages } = stubRuns({}, [{ id: 9 }]);
 
     const summary = await replayCase(UID, 5);
@@ -3031,6 +3063,9 @@ describe("replayCase 网络执行面（工程版批 2 Task 5：EN7 netMocks/EN8 
     expect(hostMock.openEphemeral).toHaveBeenCalledWith({ locale: "en-US" });
     // netMocks 缺席 → runner 不调 applyNetMocks（route 面在也不触）
     expect(pages[0].route as Mock).not.toHaveBeenCalled();
+    // DR 批3 Task 3（DR75）：没开每步截图 → runTestSteps 的选项不落
+    // stepScreenshots 键（只有 === true 才透传）
+    expect(runnerOverride.lastOptions).not.toHaveProperty("stepScreenshots");
   });
 
   it("HAR 录制未落盘 → warn 留痕且不改 run 结论（close 链吞错可观测）", async () => {
@@ -3085,6 +3120,140 @@ describe("replayCase 网络执行面（工程版批 2 Task 5：EN7 netMocks/EN8 
     ).rejects.toThrow("harReplayPath 必须为字符串");
     expect(prismaStub.testRun.create.mock.calls.length).toBe(created);
   });
+});
+
+/** DR 批3 Task 3（DR46 / DR74–DR76，裁定 B3-2 / B3-3 / B3-10）：replayCase 的
+ *  每步截图接线与 uitest:runCase 的第五个位置参数 harName——
+ *  - cfg.stepScreenshots === true 才给 runTestSteps 落 stepScreenshots 键
+ *   （DR75：只有桌面 replayCase 会传；没开不落键，选项对象逐键不变）；
+ *  - harName 只传文件名，路径由主进程按 uitest/har/<caseId>/ 拼（DR46）：
+ *   命中 → 回放路径就是拼出来的那个、内容并入 netMocks 并建 run；文件不
+ *   存在 / 带路径 / 与 harReplayPath 同给 → 在建立 run 行之前报错；用例不是
+ *   本人的 → 先验归属再碰文件系统（existsSync / readFile 零调用——否则报错
+ *   文案的差别会成为别人 HAR 文件的存在性探针）。
+ *  HAR 文件在用例里现建于 uitest/har/5/，afterEach 删掉（上一个 describe
+ *  同款）。 */
+describe("replayCase 每步截图与 harName（DR 批3 Task 3：DR46 / DR74–DR76）", () => {
+  beforeEach(() => {
+    // 还原缺省空行（locale 用例覆写残留——clearAllMocks 不清实现）
+    prismaStub.option.findMany.mockResolvedValue([]);
+  });
+
+  afterEach(() => {
+    rmSync(path.join(appDataHome(), "uitest", "har"), {
+      recursive: true,
+      force: true,
+    });
+  });
+
+  /** 用例 5 的 HAR 目录里现建一份录制（内容同 harReplayPath 用例的夹具），
+   *  回绝对路径 */
+  function recordHar(fileName: string): string {
+    const file = path.join(uitestHarDir(), "5", fileName);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, harFixtureJson(false));
+    return file;
+  }
+
+  /** 经通道带 harName 运行（observe=false 不开观察流；varsOverride 缺省） */
+  const runWithHarName = (harName: unknown, harReplayPath?: unknown) =>
+    handler("uitest:runCase")(
+      undefined,
+      UID,
+      5,
+      false,
+      undefined,
+      harReplayPath,
+      harName,
+    );
+
+  it("configJson 开了 stepScreenshots → runTestSteps 收到 stepScreenshots: true（DR75）", async () => {
+    stubRuns({ configJson: JSON.stringify({ stepScreenshots: true }) }, [
+      { id: 9 },
+    ]);
+
+    await replayCase(UID, 5);
+
+    expect(runnerOverride.lastOptions).toMatchObject({ stepScreenshots: true });
+  });
+
+  it("configJson 的 stepScreenshots: false → 不落键（只有 === true 才透传）", async () => {
+    stubRuns({ configJson: JSON.stringify({ stepScreenshots: false }) }, [
+      { id: 9 },
+    ]);
+
+    await replayCase(UID, 5);
+
+    expect(runnerOverride.lastOptions).not.toHaveProperty("stepScreenshots");
+  });
+
+  it("harName 指向存在的文件 → 回放路径是 <uitestHarDir>/<caseId>/<文件名>：读的就是它，内容并入 netMocks，建 run", async () => {
+    const file = recordHar("a.har");
+    const { pages } = stubRuns({}, [{ id: 9 }]);
+
+    const summary = await runWithHarName("a.har");
+
+    expect(summary).toMatchObject({ id: 9, status: "passed" });
+    // 读盘路径就是拼出来的那个（渲染层只给了文件名）
+    expect(fsSpy.readFile).toHaveBeenCalledWith(file, "utf8");
+    // 文件内容经 harToNetMocks 并入 netMocks（断言面同 harReplayPath 用例）
+    const route = pages[0].route as Mock;
+    expect(route).toHaveBeenCalledTimes(1);
+    expect(
+      (route.mock.calls[0][0] as RegExp).test("https://cdn.example.com/lib.js"),
+    ).toBe(true);
+    expect(prismaStub.testRun.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("harName 的文件不存在 → 抛「HAR 文件不存在：<文件名>」，不建 run", async () => {
+    stubRuns({}, [{ id: 9 }]);
+
+    await expect(runWithHarName("x.har")).rejects.toThrow(
+      "HAR 文件不存在：x.har",
+    );
+    expect(prismaStub.testRun.create).not.toHaveBeenCalled();
+  });
+
+  it("harName 带路径 → 抛「harName 必须是 .har 文件名（不含路径）」，不建 run", async () => {
+    stubRuns({}, [{ id: 9 }]);
+
+    await expect(runWithHarName("../x.har")).rejects.toThrow(
+      "harName 必须是 .har 文件名（不含路径）",
+    );
+    expect(prismaStub.testRun.create).not.toHaveBeenCalled();
+  });
+
+  it("harName 与 harReplayPath 同给 → 抛「harReplayPath 与 harName 只能给一个」，不建 run", async () => {
+    stubRuns({}, [{ id: 9 }]);
+
+    await expect(runWithHarName("a.har", "/elsewhere/x.har")).rejects.toThrow(
+      "harReplayPath 与 harName 只能给一个",
+    );
+    expect(prismaStub.testRun.create).not.toHaveBeenCalled();
+  });
+
+  // 归属先于文件系统（控制器裁定）：文件在时文案与「先查存在性再验归属」
+  // 的实现相同，只能靠 fs 调用断言区分；文件不在时文案本身就是次序探针
+  it.each([
+    { label: "文件在", fileExists: true },
+    { label: "文件不在", fileExists: false },
+  ])(
+    "harName 给了但用例不是本人的（$label）→ 抛「用例不存在或无权访问」，不碰文件系统、不建 run",
+    async ({ fileExists }) => {
+      stubRuns({}, [{ id: 9 }]);
+      prismaStub.testCase.findFirst.mockResolvedValue(null);
+      if (fileExists) recordHar("a.har");
+
+      await expect(runWithHarName("a.har")).rejects.toThrow(
+        "用例不存在或无权访问",
+      );
+
+      // 文件在不在都不该被看到：存在性检查与读盘零调用
+      expect(fsSpy.existsSync).not.toHaveBeenCalled();
+      expect(fsSpy.readFile).not.toHaveBeenCalled();
+      expect(prismaStub.testRun.create).not.toHaveBeenCalled();
+    },
+  );
 });
 
 /** 工程版批 5（EN13 trace 轻量版 Task 2）：replayCase run 终态

@@ -60,6 +60,11 @@
  * 与 run 的 triggerType 同一个判定（自愈记 heal、其余记 ai），新建记 ai；
  * 钉进既有用例对 repo.updateCase / createCase 的 toHaveBeenCalledWith（第 4
  * 参 / 第 2 参）。
+ * DR 批3 Task 3（2026-12-21，DR76 / 裁定 B3-3）：persistUitestOutcomes 落盘
+ * 两条规则——结果带 screenshot 就写它（不再限定 kind）、没带而状态是 failed
+ * 才用整页图兜底；通过的普通步带补图与 error 步带图是新增的两种，error 步
+ * 不带图不兜；上面 save_case 的两条既有用例（验证重放不传开关）是等价性
+ * 的回归网。
  */
 import {
   existsSync,
@@ -3660,6 +3665,122 @@ describe("persistUitestOutcomes occurrence 计数（EN3 平铺落表）", () => 
     );
     // 平铺行本身照常逐条落库（无 (runId, stepIndex) 唯一约束）
     expect(repo.recordStepResult).toHaveBeenCalledTimes(3);
+  });
+});
+
+// DR 批3 Task 3（DR76 / 裁定 B3-3）：落盘规则两条——结果带 screenshot 就写
+// 它（不再限定 kind：每步截图打开时通过的普通步也带图）；没带而状态是
+// failed 才用整轮跑完后的整页图兜底（error 不兜——防基线污染的既有意图）。
+// 对现有输入逐条等价：上面 save_case 的两条既有用例（通过步不落图、失败步
+// 兜底落图）与 occurrence 计数用例是回归网；这里钉新增的两种与 error 步的
+// 两种。
+describe("persistUitestOutcomes 落盘两条规则（DR 批3 Task 3，DR76）", () => {
+  /** 最小驱动：整页截图面记调用（兜底分支的唯一驱动触点） */
+  function makeShotDriver() {
+    const screenshot = vi.fn(async () => Buffer.from("fullpage"));
+    const driver: UitestDriver = {
+      goto: async () => {},
+      act: async () => {},
+      extract: async () => "",
+      expect: async () => ({ passed: true, diff: "" }),
+      wait: async () => {},
+      screenshot,
+      viewportScreenshot: async () => Buffer.alloc(0),
+    };
+    return { driver, screenshot };
+  }
+
+  it("通过的普通步带补图（DR76 第一条）→ 写这张图；driver.screenshot 没被调", async () => {
+    const repo = makeRepoMock();
+    const { driver, screenshot } = makeShotDriver();
+    const png = Buffer.from("step-shot");
+
+    await persistUitestOutcomes(
+      repo,
+      77,
+      [
+        {
+          index: 0,
+          kind: "goto",
+          status: "passed",
+          durationMs: 1,
+          screenshot: png,
+        },
+      ],
+      driver,
+      "/tmp/shots",
+    );
+
+    expect(repo.saveStepScreenshot).toHaveBeenCalledTimes(1);
+    expect(repo.saveStepScreenshot).toHaveBeenCalledWith(
+      77,
+      0,
+      png,
+      "/tmp/shots",
+      0,
+    );
+    expect(screenshot).not.toHaveBeenCalled();
+    // 步骤结果行照落，带 screenshotPath
+    expect(repo.recordStepResult).toHaveBeenCalledWith(
+      77,
+      expect.objectContaining({
+        stepIndex: 0,
+        status: "passed",
+        screenshotPath: "uitest/runs/77/step-0.png",
+      }),
+    );
+  });
+
+  it("error 步带图 → 图被存（带图就写，不分状态）", async () => {
+    const repo = makeRepoMock();
+    const { driver, screenshot } = makeShotDriver();
+    const png = Buffer.from("error-shot");
+
+    await persistUitestOutcomes(
+      repo,
+      77,
+      [
+        {
+          index: 1,
+          kind: "goto",
+          status: "error",
+          durationMs: 1,
+          screenshot: png,
+        },
+      ],
+      driver,
+      "/tmp/shots",
+    );
+
+    expect(repo.saveStepScreenshot).toHaveBeenCalledWith(
+      77,
+      1,
+      png,
+      "/tmp/shots",
+      0,
+    );
+    expect(screenshot).not.toHaveBeenCalled();
+  });
+
+  it("error 步不带图 → 不存图，driver.screenshot 也没被调（兜底只给 failed）", async () => {
+    const repo = makeRepoMock();
+    const { driver, screenshot } = makeShotDriver();
+
+    await persistUitestOutcomes(
+      repo,
+      77,
+      [{ index: 1, kind: "goto", status: "error", durationMs: 1 }],
+      driver,
+      "/tmp/shots",
+    );
+
+    expect(repo.saveStepScreenshot).not.toHaveBeenCalled();
+    expect(screenshot).not.toHaveBeenCalled();
+    // 步骤结果行照落，不带 screenshotPath 键
+    expect(repo.recordStepResult).toHaveBeenCalledWith(
+      77,
+      expect.not.objectContaining({ screenshotPath: expect.anything() }),
+    );
   });
 });
 

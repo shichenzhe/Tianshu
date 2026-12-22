@@ -13,6 +13,11 @@
  *   模型，边框挪到单元格；做法见 runs-table.tsx 表格处的说明）。值照 runs-table /
  *   case-table 两张既有表的表头逐字；凭据表（Task 10）起从这里引，两张既有表在
  *   Task 12 改引。
+ * - LIST_FRAME_CLASS（DR 批4 Task 11 加）：团队页四个行列表（中心用例、调度、运行、
+ *   团队凭据）的外框——圆角边框盒，行与行之间一条分隔线代替行距（裁定 B4-25，
+ *   DR55「表格样式」的落地：行是两行的卡片式信息，不做带列头的 <table>）。行自己
+ *   不带圆角；overflow-hidden 是为了把首尾两行悬停底色的直角裁进外框的圆角（行里的
+ *   菜单、提示都是 portal 或 fixed 定位的浮层，不会被裁）。
  * uitest 域其余文件里（用例页、团队面板、编辑器等）的同款类名串不在本批收
  * 编——全域的收口入复杂度台账 P3-70，这里不动（悬停串的字面量 2026-12-22 数是
  * 17 个文件 45 处，含上面这份定义本身；数字随各批改动走，以台账为准）。
@@ -25,3 +30,6 @@ export const POPOVER_CLASS = "border border-border/50 rounded-lg shadow-lg";
 
 export const STICKY_HEADER_CLASS =
   "sticky top-0 z-10 bg-background [&_tr]:border-b-0 [&_th]:border-b [&_th]:border-primary/10";
+
+export const LIST_FRAME_CLASS =
+  "rounded-lg border border-border/50 divide-y divide-border/50 overflow-hidden";

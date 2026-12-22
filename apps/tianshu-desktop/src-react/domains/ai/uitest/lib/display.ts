@@ -4,7 +4,7 @@
  * 状态/触发来源/步骤 kind 的 i18n key 拼接、步骤计数、parseSteps 校验
  * 文案与步骤摘要。upperFirst、parseStepsOrEmpty（兜底解析→空列表）、
  * 「parseSteps 抛错→文案」与「标签输入→数组 / tagsJson」单份在此
- * （StepTimeline/create-case-dialog/CaseDetailView/RunView 等共用）。
+ * （团队面板/create-case-dialog/CaseDetailView/RunView 等共用）。
  * runStatusKey 对 status 穷举但消费侧不写依赖 running 死分支的穷举
  * switch（runCase 返回恒为终态）。
  * stepKindLabelKey（DR 批2 Task 6）：结果行上的 stepKind 是 string（不是
@@ -88,7 +88,8 @@ export function parseStepsOrEmpty(stepsJson: string): UitestStep[] {
   }
 }
 
-/** 步骤计数（解析失败计 0——StepTimeline 同步显示错误态，不在此重复抛错） */
+/** 步骤计数（解析失败计 0——解析不了的说明由调用方自己出，如团队面板的只读说明，
+ *  不在此重复抛错） */
 export function countSteps(stepsJson: string): number {
   return parseStepsOrEmpty(stepsJson).length;
 }
@@ -276,8 +277,8 @@ function waitSummary(step: Extract<UitestStep, { kind: "wait" }>): string {
   return `${head}selector ${chain}`.trim();
 }
 
-/** 各 kind 摘要正文（kind 名/图标之外的补充信息；StepTimeline 与编辑器
- *  StepsEditor 共用单份——运行结果页的清单走 lib/step-sentence） */
+/** 各 kind 摘要正文（kind 名/图标之外的补充信息；DR 批4 Task 11 起只有编辑器
+ *  StepsEditor 的卡片摘要消费——运行结果页的清单走 lib/step-sentence） */
 export function stepSummaryText(step: UitestStep): string {
   switch (step.kind) {
     case "goto":

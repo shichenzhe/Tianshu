@@ -28,6 +28,9 @@
  *   的——保存先过一遍 parseSteps，被拒时 toast 带原因、不发 update、保持
  *   编辑态；改合法后照常落库；两道闸的先后（完整度门先于 schema 校验）
  *   （文件末尾 describe）
+ * - 「在团队区打开」焦点（?focus= 透传，DR 批4 Task 11 / 台账 P3-78）：列表到手后
+ *   命中就开详情并消费参数；没命中也消费参数并 toast 说明找不到、不开详情；
+ *   没命中而列表正在重取（挂载时拿到的是过期缓存）时等重取落地再判
  * mock：ServerApi.listConnections / TeamApi.teamInfo / CaseLibraryApi /
  * UitestApi.casePullFromTeam / WorkspaceApi.list / sonner——真实 i18n
  * （zh-CN）据文案断言。
@@ -71,6 +74,7 @@ import {
 import { toast } from "sonner";
 import TeamLibraryPanel from "../../src-react/domains/ai/uitest/components/TeamLibraryPanel";
 import { parseStepsError } from "../../src-react/domains/ai/uitest/lib/display";
+import { deferred } from "./case-table-test-utils";
 
 // Radix Select 交互桩（team-panel.test / create-task-project.test 先例）
 beforeAll(() => {
@@ -642,6 +646,56 @@ describe("TeamLibraryPanel 连接选择器滞留（P2-7）", () => {
   });
 });
 
+// DR 批4 Task 11（裁定 B4-28 / 台账 P3-78）：地址里的 ?focus= 指向的中心用例
+// 不在列表里时，原来参数一直留着、没有任何提示
+describe("TeamLibraryPanel 「在团队区打开」焦点（?focus=）", () => {
+  it("焦点命中：列表到手后开详情并消费参数，不提示", async () => {
+    const consumed = vi.fn();
+    renderPanel({ focusCaseId: "cc-1", onFocusConsumed: consumed });
+    expect(await screen.findByTestId("team-case-detail")).toBeTruthy();
+    expect(consumed).toHaveBeenCalledTimes(1);
+    expect(toast.info).not.toHaveBeenCalled();
+    expect(toast.warning).not.toHaveBeenCalled();
+  });
+
+  it("焦点未命中（P3-78）：也消费参数并说明找不到，不开详情", async () => {
+    const consumed = vi.fn();
+    renderPanel({ focusCaseId: "cc-missing", onFocusConsumed: consumed });
+    await waitFor(() => expect(consumed).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(toast.info).mock.calls[0]?.[0]).toBe(
+      "团队用例库里没有找到这个用例（可能已被删除）",
+    );
+    expect(screen.queryByTestId("team-case-detail")).toBeNull();
+  });
+
+  it("焦点未命中而列表正在重取（挂载时拿到的是过期缓存）：等重取落地再判——新列表里有它就开详情，不提示", async () => {
+    const consumed = vi.fn();
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    // 过期缓存里没有这个用例（刚发布、缓存还是发布前那份）；staleTime 缺省 0
+    // → 注册相位一开即重取
+    client.setQueryData(["uitest", "centralCases", "c1"], []);
+    const refetch = deferred<CentralCaseSummary[]>();
+    vi.mocked(CaseLibraryApi.list).mockReturnValue(refetch.promise);
+    render(
+      <QueryClientProvider client={client}>
+        <TeamLibraryPanel focusCaseId="cc-1" onFocusConsumed={consumed} />
+      </QueryClientProvider>,
+    );
+    // 重取在途：缓存里没有它，但不急着说找不到、也不消费
+    await waitFor(() => expect(CaseLibraryApi.list).toHaveBeenCalled());
+    expect(consumed).not.toHaveBeenCalled();
+    expect(toast.info).not.toHaveBeenCalled();
+    await act(async () => {
+      refetch.resolve([centralCase({ id: "cc-1", name: "登录冒烟" })]);
+    });
+    expect(await screen.findByTestId("team-case-detail")).toBeTruthy();
+    expect(consumed).toHaveBeenCalledTimes(1);
+    expect(toast.info).not.toHaveBeenCalled();
+  });
+});
+
 describe("TeamLibraryPanel 回滚与编辑器竞争（P2-7）", () => {
   it("回滚成功时编辑态激活 → 丢弃草稿复位只读时间线 + toast 提示", async () => {
     renderPanel();
@@ -846,6 +900,18 @@ describe("TeamLibraryPanel 解析不了的中心用例转只读（PA 批 4b 终�
     );
     // 只读时间线照常（它自己的错误态不在本用例范围）
     expect(CaseLibraryApi.update).not.toHaveBeenCalled();
+  });
+
+  // 控制器对 Task 11 的改 2：解析失败时不画步骤清单——有步骤却解析不了的用例
+  // 不该显示「用例暂无步骤」的空态；说明只有面板自己那一句
+  it("解析不了时不画步骤清单：没有 step-list-empty、没有 step-row，说明只有只读说明那一句", async () => {
+    vi.mocked(CaseLibraryApi.get).mockResolvedValue(warpedDetail());
+    renderPanel();
+    fireEvent.click(await screen.findByText("登录冒烟"));
+    await screen.findByTestId("steps-readonly-note");
+    expect(screen.queryByTestId("step-list-empty")).toBeNull();
+    expect(screen.queryByText("用例暂无步骤")).toBeNull();
+    expect(screen.queryAllByTestId("step-row")).toHaveLength(0);
   });
 
   it("编辑中详情刷新成解析不了的步骤（保存撞 409 冲突刷新）→ 再点保存被拒：toast 带原因，不再发 update", async () => {

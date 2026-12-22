@@ -239,9 +239,7 @@
     "kindBranch": "Branch"
   },
   "timeline": {
-    "invalid": "Failed to parse steps",
-    "empty": "No steps in this case",
-    "not": "NOT"
+    "empty": "No steps in this case"
   },
   "run": {
     "triggerReplay": "Replay",
@@ -275,7 +273,6 @@
     "traceDomTitle": "DOM snapshot (aria)",
     "traceLoadFailed": "Failed to load trace"
   },
-  "flakeBadge": "Flaky {{failed}}/{{total}}",
   "flakeTooltip": "{{failed}} of the last {{window}} runs failed — alternating pass/fail, this case is unstable",
   "flakeRetryHint": "No failure retry configured — consider enabling retry in the case config",
   "failureHint_assertion": "Assertion failure",
@@ -301,6 +298,7 @@
     "loadFailed": "Failed to load team status: {{message}}",
     "empty": "No shared cases in the team library",
     "listLoadFailed": "Failed to load team cases: {{message}}",
+    "focusMissing": "This case isn't in the team library (it may have been deleted)",
     "versionLabel": "v{{version}}",
     "lastModifiedBy": "Modified by {{name}}",
     "editingBadge": "\"{{name}}\" is editing",

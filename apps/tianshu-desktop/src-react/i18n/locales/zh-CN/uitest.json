@@ -239,9 +239,7 @@
     "kindBranch": "分支"
   },
   "timeline": {
-    "invalid": "步骤解析失败",
-    "empty": "用例暂无步骤",
-    "not": "非"
+    "empty": "用例暂无步骤"
   },
   "run": {
     "triggerReplay": "重放",
@@ -275,7 +273,6 @@
     "traceDomTitle": "DOM 快照（aria）",
     "traceLoadFailed": "trace 加载失败"
   },
-  "flakeBadge": "抖动 {{failed}}/{{total}}",
   "flakeTooltip": "近 {{window}} 次运行中 {{failed}} 次失败——通过/失败交替，属不稳定用例",
   "flakeRetryHint": "该用例未配置失败重试，建议在用例配置中开启重试",
   "failureHint_assertion": "断言失败",
@@ -301,6 +298,7 @@
     "loadFailed": "团队状态加载失败：{{message}}",
     "empty": "团队区暂无共享用例",
     "listLoadFailed": "团队用例列表加载失败：{{message}}",
+    "focusMissing": "团队用例库里没有找到这个用例（可能已被删除）",
     "versionLabel": "v{{version}}",
     "lastModifiedBy": "修改人 {{name}}",
     "editingBadge": "「{{name}}」正在编辑",

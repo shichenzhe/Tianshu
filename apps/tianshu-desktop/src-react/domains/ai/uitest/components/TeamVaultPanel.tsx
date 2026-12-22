@@ -68,6 +68,7 @@ import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import { UitestApi, type UitestCredentialRow } from "../api/uitest.api";
 import VaultApi, { type VaultSummary } from "../api/vault.api";
 import { useReturnFocus } from "../hooks/use-return-focus";
+import { LIST_FRAME_CLASS } from "./runs-classes";
 
 /** 版本历史（versions 倒序快照链，R82 列表随 summary 下发零额外请求）：
  *  版本/修改人/时间/大小 + 行内回滚（rollback connId 末位——软删行 404
@@ -351,7 +352,7 @@ function VaultRow({ row, connId }: { row: VaultSummary; connId: string }) {
     <div>
       <div
         data-testid={`team-vault-row-${row.id}`}
-        className={`flex items-center gap-3 rounded-lg px-3 py-2.5 ${
+        className={`flex items-center gap-3 px-3 py-2.5 ${
           deleted ? "opacity-60" : "cursor-pointer hover:bg-primary-subtle"
         }`}
         onClick={deleted ? undefined : () => setExpanded((v) => !v)}
@@ -530,8 +531,9 @@ function VaultRow({ row, connId }: { row: VaultSummary; connId: string }) {
 }
 
 /** 团队凭据管理区主体（父面已过 teamVault 能力门 + registered 相位）：
- *  错误态/加载态/空态/列表 + 上传对话框，CaseListView/CredentialPanel
- *  同款分支形态 */
+ *  错误态/加载态/空态/列表 + 上传对话框，CaseListView/CredentialsView
+ *  同款分支形态；列表套 LIST_FRAME_CLASS 外框、纵向间距 gap-3（DR 批4 Task 11，
+ *  裁定 B4-25） */
 export default function TeamVaultPanel({ connId }: { connId: string }) {
   const { t } = useTranslation(["uitest"]);
   const [uploadOpen, setUploadOpen] = useState(false);
@@ -543,7 +545,7 @@ export default function TeamVaultPanel({ connId }: { connId: string }) {
   return (
     <section
       data-testid="team-vault-section"
-      className="space-y-1.5 border-t border-border/50 pt-3"
+      className="flex flex-col gap-3 border-t border-border/50 pt-3"
     >
       <div className="flex items-center justify-between">
         <h3 className="flex items-center gap-1.5 text-sm font-medium text-foreground">
@@ -576,7 +578,7 @@ export default function TeamVaultPanel({ connId }: { connId: string }) {
       </div>
 
       {listQuery.isError ? (
-        <div className="flex flex-col items-center gap-2 py-4">
+        <div className="flex flex-col items-center gap-3 py-4">
           <CircleAlert className="h-8 w-8 text-destructive/60" />
           <p className="text-sm text-destructive">
             {t("uitest:team.vaultLoadFailed", {
@@ -605,9 +607,11 @@ export default function TeamVaultPanel({ connId }: { connId: string }) {
           {t("uitest:team.vaultEmpty")}
         </p>
       ) : (
-        (listQuery.data ?? []).map((row) => (
-          <VaultRow key={row.id} row={row} connId={connId} />
-        ))
+        <div className={LIST_FRAME_CLASS}>
+          {(listQuery.data ?? []).map((row) => (
+            <VaultRow key={row.id} row={row} connId={connId} />
+          ))}
+        </div>
       )}
 
       <UploadDialog

@@ -18,7 +18,7 @@ import { Button } from "@/components/ui/button";
 import { formatDuration, localizeRunError } from "../lib/run-display";
 import type { RunRecord, UitestResultItem } from "../api/automation.api";
 
-/** 五枚举 → 徽标色类（主题 token；passed 绿照 uitest RunStatusBadge
+/** 五枚举 → 徽标色类（主题 token；passed 绿照 uitest StatusPill
  *  emerald 先例，case_missing 计入通知防回归集缩水——警示色） */
 const ITEM_CLASSES: Record<UitestResultItem["status"], string> = {
   passed:

@@ -25,6 +25,9 @@
  * - 对话框关框后焦点还给打开它的按钮（DR 批4 Task 9，裁定 B4-22 / 台账 P3-90）：
  *   新建调度对话框与调度行的删除确认经 hooks/use-return-focus 接
  *   onCloseAutoFocus（没有 trigger 的受控对话框，Radix 关框时不还焦点）
+ * - 外观（DR 批4 Task 11，规格 DR55，裁定 B4-25 / B4-26）：运行状态徽标是
+ *   StatusPill（运行中带转圈，与模块其余地方一致）；调度 / 运行两个行列表各套
+ *   LIST_FRAME_CLASS 外框（分隔线代替行距），面板与子区块的纵向间距 gap-3
  */
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -86,7 +89,8 @@ import UitestRunApi, {
 } from "../api/uitest-run.api";
 import { stepStatusKey, upperFirst } from "../lib/display";
 import { useReturnFocus } from "../hooks/use-return-focus";
-import { RunStatusBadge } from "./RunStatusBadge";
+import { LIST_FRAME_CLASS } from "./runs-classes";
+import { StatusPill } from "./status-pill";
 import {
   StepTraceBlock,
   traceStepAtRow,
@@ -332,7 +336,7 @@ function ScheduleRow({
   return (
     <div
       data-testid={`team-schedule-row-${row.taskId}`}
-      className="rounded-lg px-3 py-2.5 hover:bg-primary-subtle"
+      className="px-3 py-2.5 hover:bg-primary-subtle"
     >
       <div className="flex items-center gap-2">
         <p className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
@@ -577,7 +581,7 @@ function TeamRunDetailSection({
       className="space-y-1.5 rounded-lg border border-border/50 bg-muted/20 p-2.5"
     >
       <div className="flex flex-wrap items-center gap-2">
-        <RunStatusBadge status={detail.status} />
+        <StatusPill status={detail.status} />
         <Badge
           variant="outline"
           className="border-primary/30 px-1.5 py-0 font-medium text-primary"
@@ -693,7 +697,10 @@ function TeamRunDetailSection({
   );
 }
 
-/** run 列表行：用例名/状态/触发来源 + 时间/触发者/步骤统计；点击展开详情 */
+/** run 列表行：用例名/状态/触发来源 + 时间/触发者/步骤统计；点击展开详情。
+ *  行与展开的详情同在一个格子里（列表外框的分隔线落在两次运行之间，不切在
+ *  行和它自己的详情之间）；详情卡随行的 px-3 缩进、上下各留一点空，不贴着
+ *  行底、分隔线与外框的侧边 */
 function RunRow({
   row,
   connId,
@@ -710,17 +717,17 @@ function RunRow({
 }) {
   const { t } = useTranslation(["uitest"]);
   return (
-    <>
+    <div>
       <div
         data-testid={`team-run-row-${row.id}`}
-        className="cursor-pointer rounded-lg px-3 py-2.5 hover:bg-primary-subtle"
+        className="cursor-pointer px-3 py-2.5 hover:bg-primary-subtle"
         onClick={onToggle}
       >
         <p className="flex flex-wrap items-center gap-1.5 text-sm">
           <span className="min-w-0 flex-1 truncate font-medium text-foreground">
             {caseName}
           </span>
-          <RunStatusBadge status={row.status} />
+          <StatusPill status={row.status} />
           <Badge
             variant="outline"
             className="border-primary/30 px-1.5 py-0 font-medium text-primary"
@@ -741,8 +748,12 @@ function RunRow({
           </span>
         </p>
       </div>
-      {open && <TeamRunDetailSection connId={connId} runId={row.id} />}
-    </>
+      {open && (
+        <div className="px-3 py-1.5">
+          <TeamRunDetailSection connId={connId} runId={row.id} />
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -819,10 +830,10 @@ export default function TeamRunPanel({
   return (
     <section
       data-testid="team-run-section"
-      className="space-y-3 border-t border-border/50 pt-3"
+      className="flex flex-col gap-3 border-t border-border/50 pt-3"
     >
       {/* —— 调度区（R89）—— */}
-      <div className="space-y-1.5">
+      <div className="flex flex-col gap-3">
         <div className="flex items-center justify-between">
           <h3 className="flex items-center gap-1.5 text-sm font-medium text-foreground">
             <CalendarClock className="h-4 w-4 text-muted-foreground" />
@@ -857,27 +868,29 @@ export default function TeamRunPanel({
             {t("uitest:team.scheduleEmpty")}
           </p>
         ) : (
-          (schedulesQuery.data ?? []).map((row) => (
-            <ScheduleRow
-              key={row.taskId}
-              row={row}
-              connId={connId}
-              // 权限显示门（R89 + fix F1）：owner 全量或行归属自证 mine
-              // （被控端 createdByMemberId === 本机 memberId）——创建者
-              // 自管理恢复；其余成员 fail-closed 显徽标（M4：本人行不再
-              // 显「仅创建者或 owner」噪声）
-              canManage={role === "owner" || row.mine}
-              following={followingKeys.has(`schedule:${String(row.taskId)}`)}
-              onToggleFollow={() =>
-                onToggleFollow("schedule", String(row.taskId))
-              }
-            />
-          ))
+          <div className={LIST_FRAME_CLASS}>
+            {(schedulesQuery.data ?? []).map((row) => (
+              <ScheduleRow
+                key={row.taskId}
+                row={row}
+                connId={connId}
+                // 权限显示门（R89 + fix F1）：owner 全量或行归属自证 mine
+                // （被控端 createdByMemberId === 本机 memberId）——创建者
+                // 自管理恢复；其余成员 fail-closed 显徽标（M4：本人行不再
+                // 显「仅创建者或 owner」噪声）
+                canManage={role === "owner" || row.mine}
+                following={followingKeys.has(`schedule:${String(row.taskId)}`)}
+                onToggleFollow={() =>
+                  onToggleFollow("schedule", String(row.taskId))
+                }
+              />
+            ))}
+          </div>
         )}
       </div>
 
       {/* —— 运行区（R95 全员可读）—— */}
-      <div className="space-y-1.5">
+      <div className="flex flex-col gap-3">
         <div className="flex items-center justify-between">
           <h3 className="flex items-center gap-1.5 text-sm font-medium text-foreground">
             <PlayCircle className="h-4 w-4 text-muted-foreground" />
@@ -924,20 +937,22 @@ export default function TeamRunPanel({
             {t("uitest:team.runEmpty")}
           </p>
         ) : (
-          (runsQuery.data ?? []).map((row) => (
-            <RunRow
-              key={row.id}
-              row={row}
-              connId={connId}
-              caseName={
-                caseNameById.get(row.centralCaseId) ?? row.centralCaseId
-              }
-              open={openRunId === row.id}
-              onToggle={() =>
-                setOpenRunId((id) => (id === row.id ? null : row.id))
-              }
-            />
-          ))
+          <div className={LIST_FRAME_CLASS}>
+            {(runsQuery.data ?? []).map((row) => (
+              <RunRow
+                key={row.id}
+                row={row}
+                connId={connId}
+                caseName={
+                  caseNameById.get(row.centralCaseId) ?? row.centralCaseId
+                }
+                open={openRunId === row.id}
+                onToggle={() =>
+                  setOpenRunId((id) => (id === row.id ? null : row.id))
+                }
+              />
+            ))}
+          </div>
         )}
       </div>
 

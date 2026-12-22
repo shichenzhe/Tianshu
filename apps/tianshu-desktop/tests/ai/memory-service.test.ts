@@ -6,7 +6,16 @@
  * 环境即崩——照 memory-scheduler.test 先例 mock electron 与 prisma-client；
  * 集成用例另以 importOriginal 局部改写 compileMemory 为可控 deferred。
  */
-import { describe, expect, it, vi } from "vitest";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("electron", () => ({
   ipcMain: { handle: vi.fn() },
@@ -59,8 +68,14 @@ vi.mock(
   },
 );
 
-import { createMemoryHandlers } from "../../electron/domains/ai/personalization/memory.service";
-import { resolveMemorySources } from "../../electron/domains/ai/personalization/memory.service";
+import MemoryService, {
+  createMemoryHandlers,
+  resolveMemorySources,
+} from "../../electron/domains/ai/personalization/memory.service";
+import {
+  installMemoryFile,
+  uninstallMemoryFile,
+} from "../../electron/domains/ai/personalization/memory-file";
 import type { MemoryModelContext } from "../../electron/domains/ai/personalization/memory-compiler";
 import MemoryScheduler from "../../electron/domains/ai/personalization/memory-scheduler";
 import {
@@ -488,5 +503,62 @@ describe("共享在途互斥（scheduler × service，spec §5.2）", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("生产装配（执行级，RM34）", () => {
+  let root: string;
+  beforeEach(() => {
+    root = mkdtempSync(path.join(os.tmpdir(), "memory-service-"));
+    installMemoryFile({
+      userDir: (userId) => path.join(root, String(userId)),
+    });
+    compileMemoryMock.mockReset();
+    compileMemoryMock.mockResolvedValue(fourSectionMemory());
+  });
+  afterEach(() => {
+    uninstallMemoryFile();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("指令整理与手动整理喂给模型的当前记忆是记忆文件全文（超限不截到 8000）", async () => {
+    const full = "z".repeat(9000);
+    const file = path.join(root, "7", "memory.md");
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, full);
+    const service = new MemoryService({
+      providerRepo: {
+        getRuntimeInfo: async () => ({
+          type: "openai-compatible",
+          baseUrl: "http://x",
+        }),
+      },
+      modelRepo: {
+        getById: async (id: number) => ({
+          id,
+          providerId: 1,
+          modelId: "m1",
+          enabled: true,
+        }),
+        listAllEnabledAnyUser: async () => [
+          { id: 1, providerId: 1, modelId: "m1", enabled: true },
+        ],
+      },
+    });
+    expect(await service.applyInstruction("记住", 7)).toEqual({
+      ok: true,
+      memory: fourSectionMemory(),
+    });
+    // 整理产物经记忆文件真源落盘：整写回之后文件不再超限
+    expect(readFileSync(file, "utf8")).toBe(fourSectionMemory());
+    writeFileSync(file, full);
+    expect(await service.compileNow(7)).toEqual({
+      ok: true,
+      memory: fourSectionMemory(),
+    });
+    const fed = compileMemoryMock.mock.calls.map(
+      (call) => (call[0] as { currentMemory: string }).currentMemory,
+    );
+    expect(fed).toEqual([full, full]);
   });
 });

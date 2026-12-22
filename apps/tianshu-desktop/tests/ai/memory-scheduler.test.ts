@@ -7,6 +7,15 @@
  * prisma-client 两个基建模块；运行时用例另以 importOriginal 局部改写
  * compileMemory 为可控桩（网络调用不落地）。
  */
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("electron", () => ({
@@ -85,6 +94,10 @@ vi.mock(
 import MemoryScheduler, {
   decideMemoryTick,
 } from "../../electron/domains/ai/personalization/memory-scheduler";
+import {
+  installMemoryFile,
+  uninstallMemoryFile,
+} from "../../electron/domains/ai/personalization/memory-file";
 
 const base = {
   enabled: true,
@@ -457,6 +470,55 @@ describe("批9 per-user 整理迭代（P2.1）", () => {
       scheduler.stop();
     } finally {
       vi.useRealTimers();
+    }
+  });
+});
+
+describe("整理输入取记忆文件全文（RM34，生产装配）", () => {
+  it("超限文件：夜间整理喂给模型的当前记忆是不截限的全文，产物整写回文件", async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "memory-scheduler-"));
+    const file = path.join(root, "1", "memory.md");
+    const full = "z".repeat(9000);
+    installMemoryFile({
+      userDir: (userId) => path.join(root, String(userId)),
+    });
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, full);
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(atSeconds(1, 0, 0));
+      resetRuntimeStubs();
+      prismaStubs.optionRows.push({
+        name: "personalization.memoryEnabled",
+        value: "true",
+      });
+      compileMemoryMock.mockReset();
+      compileMemoryMock.mockResolvedValue(COMPILED_MD);
+      const scheduler = mkScheduler();
+      scheduler.start();
+      // 01:01:30 补跑评估：从未整理过 → 补跑整理一次
+      await vi.advanceTimersByTimeAsync(90_000);
+      // 记忆文件面的读写是真实 fs I/O，fake timers 的异步推进只在每个伪定时器
+      // 之间让出一个真实事件循环轮次——链路收尾需要轮询补足（收尾用轮询，
+      // 不写固定 sleep；泵到整理产物整写回文件为止）
+      for (
+        let i = 0;
+        i < 200 && readFileSync(file, "utf8") !== COMPILED_MD;
+        i += 1
+      ) {
+        await vi.advanceTimersByTimeAsync(0);
+      }
+      expect(compileMemoryMock).toHaveBeenCalledTimes(1);
+      expect(
+        (compileMemoryMock.mock.calls[0][0] as { currentMemory: string })
+          .currentMemory,
+      ).toBe(full);
+      expect(readFileSync(file, "utf8")).toBe(COMPILED_MD);
+      scheduler.stop();
+    } finally {
+      vi.useRealTimers();
+      uninstallMemoryFile();
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });

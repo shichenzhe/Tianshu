@@ -109,18 +109,34 @@ export const MEMORY_COMPILER_SYSTEM_PROMPT = [
   "- 只输出 markdown 本体，不要解释，不要代码块围栏",
 ].join("\n");
 
+/**
+ * 当前记忆超过画像上限时的说明（RM34）：整理输入是记忆文件全文，而输出校验只保留
+ * 尾部 8000 字符——不说明的话超出部分被机械丢弃；要求模型通读后把新记忆压回上限内
+ */
+function overLimitNotice(currentMemory: string): string {
+  if (currentMemory.length <= MEMORY_PROFILE_LIMIT) {
+    return "";
+  }
+  return (
+    `注意：本次提供的当前记忆有 ${currentMemory.length} 字符，超过上限 ` +
+    `${MEMORY_PROFILE_LIMIT} 字符。请在维护记忆时通读以上全部内容，并把输出的` +
+    `新记忆压缩到 ${MEMORY_PROFILE_LIMIT} 字符以内：合并同主题的条目，删去已过时` +
+    "或参考价值低的条目，优先保留仍然有效、对后续对话最有用的内容。\n\n"
+  );
+}
+
 export function buildCompileUserPrompt(
   currentMemory: string,
   material: string,
 ): string {
-  return `当前记忆：\n${currentMemory || "（空）"}\n\n近期对话材料：\n${material}`;
+  return `当前记忆：\n${currentMemory || "（空）"}\n\n${overLimitNotice(currentMemory)}近期对话材料：\n${material}`;
 }
 
 export function buildInstructionUserPrompt(
   currentMemory: string,
   instruction: string,
 ): string {
-  return `当前记忆：\n${currentMemory || "（空）"}\n\n用户指令（应用增删改后输出完整新记忆）：\n${instruction}`;
+  return `当前记忆：\n${currentMemory || "（空）"}\n\n${overLimitNotice(currentMemory)}用户指令（应用增删改后输出完整新记忆）：\n${instruction}`;
 }
 
 /**

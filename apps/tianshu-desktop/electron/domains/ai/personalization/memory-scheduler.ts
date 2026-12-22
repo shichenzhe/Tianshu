@@ -20,7 +20,10 @@ import {
   type ProviderRuntimeSource,
 } from "./memory-compiler";
 import { loadPersonalization } from "./personalization.repo";
-import { persistPersonalizationOption } from "./memory-file";
+import {
+  persistPersonalizationOption,
+  readMemoryCompileText,
+} from "./memory-file";
 import {
   PERSONALIZATION_LIMITS,
   memoryLastErrorKeyFor,
@@ -206,23 +209,28 @@ export default class MemoryScheduler {
     userId: number,
     signal: AbortSignal,
   ): Promise<void> {
-    const config = await loadPersonalization(userId);
+    const currentMemory = await this.currentMemoryOf(userId);
     const material = await fetchRecentConversation(prisma, 7, 30000, userId);
-    if (material === "") {
-      return; // 无对话材料直接跳过（spec §5.3，不更新 LastCompiledAt）
-    }
-    const model = await this.resolveModel();
-    if (!model) {
-      return; // 无可用模型静默跳过（spec §5.3）
+    const model = material === "" ? null : await this.resolveModel();
+    if (model === null) {
+      // 无对话材料 / 无可用模型：静默跳过（spec §5.3，不更新 LastCompiledAt）
+      return;
     }
     const memory = await compileMemory({
-      currentMemory: config.memoryProfile,
+      currentMemory,
       material,
       instructionMode: false,
       model,
       signal,
     });
     await this.persist(userId, memory);
+  }
+
+  /** 整理输入用的当前记忆（RM34）：记忆文件全文（带整理输入安全帽）；文件缺席
+   *  回落生效副本 */
+  private async currentMemoryOf(userId: number): Promise<string> {
+    const config = await loadPersonalization(userId);
+    return readMemoryCompileText(userId, config.memoryProfile);
   }
 
   private resolveModel(): Promise<MemoryModelContext | null> {

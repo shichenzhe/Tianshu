@@ -17,10 +17,14 @@ import {
   type MemoryModelContext,
 } from "./memory-compiler";
 import { loadPersonalization } from "./personalization.repo";
-import { persistPersonalizationOption } from "./memory-file";
+import {
+  persistPersonalizationOption,
+  readMemoryCompileText,
+} from "./memory-file";
 import {
   memoryLastCompiledAtKeyFor,
   memoryProfileKeyFor,
+  type PersonalizationConfig,
 } from "./personalization.config";
 import { acquire, release } from "./memory-inflight";
 import { handleUser } from "../../../commons/ipc-user";
@@ -43,7 +47,8 @@ export interface MemoryServiceResult {
 const MEMORY_INSTRUCTION_LIMIT = 2000;
 
 export interface MemoryHandlerDeps {
-  /** 批9 P2.1：读配置/取素材/落库均按当次 userId（画像 per-user 命名空间） */
+  /** 读配置/取素材/落库均按当次 userId（画像 per-user 命名空间）；memoryProfile 是
+   *  整理输入用的当前记忆——生产装配取记忆文件全文（RM34） */
   loadConfig: (userId: number) => Promise<{
     memoryEnabled: boolean;
     memoryProfile: string;
@@ -211,6 +216,18 @@ export async function resolveMemorySources(
     }));
 }
 
+/** 整理用的配置读取（RM34）：画像换成记忆文件全文（带整理输入安全帽）——超限文件
+ *  的整理不丢尾部；其余字段与 loadPersonalization 一致 */
+async function loadCompileConfig(
+  userId: number,
+): Promise<PersonalizationConfig> {
+  const config = await loadPersonalization(userId);
+  return {
+    ...config,
+    memoryProfile: await readMemoryCompileText(userId, config.memoryProfile),
+  };
+}
+
 /** MemoryService 依赖注入面（repo 为 Application 已建实例） */
 export type MemoryServiceDeps = Pick<
   MemorySchedulerDeps,
@@ -251,7 +268,7 @@ export default class MemoryService {
   > {
     if (this.handlers === null) {
       this.handlers = createMemoryHandlers({
-        loadConfig: (userId) => loadPersonalization(userId),
+        loadConfig: loadCompileConfig,
         fetchMaterial: (userId) =>
           fetchRecentConversation(prisma, 7, 30000, userId),
         resolveModel: () =>

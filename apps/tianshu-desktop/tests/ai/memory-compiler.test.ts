@@ -43,6 +43,7 @@ vi.mock(
 import { HumanMessage, SystemMessage } from "@langchain/core/messages";
 
 import { createChatModel } from "../../electron/domains/ai/orchestration/langchain-model-factory";
+import { MEMORY_PROFILE_LIMIT } from "../../src-react/domains/app-settings/model/memory-markdown";
 import {
   MEMORY_COMPILER_SYSTEM_PROMPT,
   buildCompileUserPrompt,
@@ -129,6 +130,38 @@ describe("prompt 构建", () => {
   it("当前记忆为空时以（空）占位", () => {
     expect(buildCompileUserPrompt("", "材料")).toContain("（空）");
     expect(buildInstructionUserPrompt("", "指令")).toContain("（空）");
+  });
+  it("未超限的 prompt 与改动前逐字一致（超限说明不出现）", () => {
+    expect(buildCompileUserPrompt("当前记忆", "对话材料")).toBe(
+      "当前记忆：\n当前记忆\n\n近期对话材料：\n对话材料",
+    );
+    expect(buildInstructionUserPrompt("当前记忆", "删掉天气")).toBe(
+      "当前记忆：\n当前记忆\n\n用户指令（应用增删改后输出完整新记忆）：\n删掉天气",
+    );
+    const edge = "x".repeat(MEMORY_PROFILE_LIMIT);
+    expect(buildCompileUserPrompt(edge, "材料")).not.toContain("注意：");
+    expect(buildInstructionUserPrompt(edge, "指令")).not.toContain("注意：");
+  });
+  it("超限说明（RM34）：当前记忆超过画像上限时，两种 prompt 都要求压回上限内", () => {
+    const over = "x".repeat(MEMORY_PROFILE_LIMIT + 1);
+    const compile = buildCompileUserPrompt(over, "材料");
+    const instruction = buildInstructionUserPrompt(over, "指令");
+    for (const p of [compile, instruction]) {
+      expect(p).toContain(
+        `注意：本次提供的当前记忆有 ${MEMORY_PROFILE_LIMIT + 1} 字符`,
+      );
+      expect(p).toContain(`超过上限 ${MEMORY_PROFILE_LIMIT} 字符`);
+      expect(p).toContain(`压缩到 ${MEMORY_PROFILE_LIMIT} 字符以内`);
+      expect(p).toContain("通读以上全部内容");
+    }
+    // 说明紧随当前记忆之后、在材料 / 指令之前
+    expect(compile).toContain(`${over}\n\n注意：`);
+    expect(compile.indexOf("注意：")).toBeLessThan(
+      compile.indexOf("近期对话材料："),
+    );
+    expect(instruction.indexOf("注意：")).toBeLessThan(
+      instruction.indexOf("用户指令（"),
+    );
   });
 });
 
@@ -418,6 +451,20 @@ describe("compileMemory", () => {
     });
     expect(modelText.mock.calls[0][1]).toContain("用户指令");
     expect(modelText.mock.calls[0][1]).toContain("删掉天气");
+  });
+  it("当前记忆超限（RM34）：全文原样进入 prompt，并带超限说明", async () => {
+    const modelText = vi.fn(async () => FULL_MD);
+    const over = "x".repeat(MEMORY_PROFILE_LIMIT + 1000);
+    await compileMemory({
+      currentMemory: over,
+      material: "对话材料",
+      instructionMode: false,
+      model,
+      modelText,
+    });
+    const prompt = modelText.mock.calls[0][1];
+    expect(prompt).toContain(over);
+    expect(prompt).toContain(`超过上限 ${MEMORY_PROFILE_LIMIT} 字符`);
   });
   it("输出无任何标题 → 全进工作背景节（二次放宽，不再抛错）", async () => {
     const memory = await compileMemory({

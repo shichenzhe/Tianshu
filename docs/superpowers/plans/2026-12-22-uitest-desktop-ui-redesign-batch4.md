@@ -2079,7 +2079,7 @@ export interface CaseTableProps {
 **现状（2026-12-22 清点，`src-react/domains/ai/uitest` 下）**：悬停串 `hover:bg-primary-subtle hover:text-primary hover:border-primary/30` 在 16 个文件 44 处（含 `runs-classes.ts` 的定义本身），其中六处是各文件私有的同值常量（`case-table/batch-bar.tsx` 与 `batch-progress-bar.tsx` 的 `HOVER_CLASS`、`case-toolbar.tsx` 的 `HOVER_CLASS`（它另有一份私有的同名 `POPOVER_CLASS`）、`folder-tree.tsx` 的 `ROW_ACTION_HOVER`、`selects.tsx` 的 `OUTLINE_BUTTON_HOVER`、`editor/upload-files-field.tsx` 的 `OUTLINE_HOVER`）；弹出层串 `border border-border/50 rounded-lg shadow-lg` 在 14 个文件 19 处（含定义本身；`case-toolbar.tsx` 另有一份私有的 `POPOVER_CLASS`）。Task 10 删掉 `CredentialPanel.tsx` 后再少 5 + 1 处。 2026-12-23 复点（任务 14 落地后、派单前，`git log -S` 核过任务 7、10 之后没有再变）：悬停串 14 个文件 37 处、弹出层串 12 个文件 17 处（都不含 `runs-classes.ts` 的定义本身），与下面两份 Modify 清单对得上——弹出层多出的那个文件是 `case-toolbar.tsx`（私有的同名 `POPOVER_CLASS`，已列在悬停清单里）。
 
 **Files:**
-- Rename: `apps/tianshu-desktop/src-react/domains/ai/uitest/components/runs-classes.ts` → `components/ui-classes.ts`（引用它的每个文件改 import 路径——`git grep -l runs-classes` 为准，写计划时是 17 个文件，2026-12-23 是 29 个（26 个在 `components/` 下、3 个在 `views/`；import 路径三种写法 `./runs-classes` / `../runs-classes` / `../components/runs-classes`，都以 `/runs-classes"` 结尾）。Step 3 要替换的悬停 / 弹出层 25 个文件里，21 个此前不引它（新增 import），三个团队面板与 `prune-runs-dialog.tsx` 已引 `LIST_FRAME_CLASS`（并进同一条 import））
+- Rename: `apps/tianshu-desktop/src-react/domains/ai/uitest/components/runs-classes.ts` → `components/ui-classes.ts`（引用它的每个文件改 import 路径——`git grep -l runs-classes` 为准，写计划时是 17 个文件，2026-12-23 是 29 个（26 个在 `components/` 下、3 个在 `views/`；import 路径三种写法 `./runs-classes` / `../runs-classes` / `../components/runs-classes`，都以 `/runs-classes"` 结尾）。Step 3 要替换的悬停 / 弹出层文件，两份清单去重后是 21 个（4 个同时在两份里：`folder-form-dialog.tsx`、`selects.tsx`、`TeamRunPanel.tsx`、`TeamVaultPanel.tsx`），其中 17 个此前不引它、要新增 import；另 4 个已引——三个团队面板并入既有的 import，`prune-runs-dialog.tsx` 本就引着 `POPOVER_CLASS`、import 不动）
 - Modify（悬停串）: `components/TeamLibraryPanel.tsx`、`TeamRunPanel.tsx`、`TeamVaultPanel.tsx`、`components/editor/steps-editor.tsx`、`frame-path-editor.tsx`、`locator-chain-editor.tsx`、`upload-files-field.tsx`、`components/case-table/batch-bar.tsx`、`batch-progress-bar.tsx`、`case-toolbar.tsx`、`folder-form-dialog.tsx`、`folder-tree.tsx`、`selects.tsx`、`views/CaseListView.tsx`
 - Modify（弹出层串）: `components/case-table/case-row-menu.tsx`、`create-case-dialog.tsx`、`duplicate-case-dialog.tsx`、`folder-form-dialog.tsx`、`move-to-dialog.tsx`、`priority-dialog.tsx`、`publish-carry-dialog.tsx`、`selects.tsx`、`components/prune-runs-dialog.tsx`、`components/TeamRunPanel.tsx`、`components/TeamVaultPanel.tsx`
 - Modify（表格骨架与概览的两串——任务 6、10 评审延后到这里收，控制器裁定并进本任务）: `components/credentials/credentials-table.tsx`、`components/runs-table.tsx`、`components/case-table/case-table.tsx`（骨架四串）；`components/overview/section-card.tsx`、`metric-card.tsx`、`overview-range.tsx`、`components/runs-toolbar.tsx`（卡片外框与下拉触发器基串）
@@ -2103,14 +2103,14 @@ export interface CaseTableProps {
   ```bash
   cd apps/tianshu-desktop
   git mv src-react/domains/ai/uitest/components/runs-classes.ts src-react/domains/ai/uitest/components/ui-classes.ts
-  git grep -l 'runs-classes' -- src-react tests | xargs sed -i 's#/runs-classes"/#/ui-classes"/#g'
+  git grep -l 'runs-classes' -- src-react tests | xargs sed -i 's#/runs-classes"/#/ui-classes"/#g'   # 本机的 sed -i 在包装层下不可靠——执行期改用落盘的 node 脚本做同一个替换，git diff 逐行核对
   ```
 
   Run（仓库根）: `npm run typecheck` 然后 `npm run lint`
   Expected: 0 错（漏改的 import 在这里现形）
 
   Run（`apps/tianshu-desktop`）: `/usr/bin/grep -rn "runs-classes" src-react tests`
-  Expected: 命中数 0。`sed` 只改 import 路径，注释里的旧名要手改：`components/case-detail/case-header.tsx`、`case-table/case-table.tsx`、`credentials/credentials-table.tsx`、`runs-table.tsx` 的头注释各一处，加上文件自己头注释的路径行（文档里的旧名是历史记录，不改）。改完看 `git diff --cached --stat`：除改名的那一对，每个文件恰好 1 行改动。
+  Expected: 命中数 0。`sed` 只改 import 路径，注释里的旧名要手改：`components/case-detail/case-header.tsx`、`case-table/case-table.tsx`、`credentials/credentials-table.tsx`、`runs-table.tsx` 的头注释各一处，加上文件自己头注释的路径行（文档里的旧名是历史记录，不改）。机械替换之后看 `git diff --cached --stat`：每个文件恰好 1 行改动（随后手改注释的那 4 个文件是 2 行；多行 import 变短后 prettier 可能要求并成一行，照 prettier 改）。
 
   ```bash
   git add -u apps/tianshu-desktop/src-react apps/tianshu-desktop/tests
@@ -2192,7 +2192,8 @@ export interface CaseTableProps {
 
   | 加在 / 改在 | 用例 | 断言 |
   |---|---|---|
-  | `tests/uitest/batch-run-store.test.ts` L243 | 用例名改成「markStopping 只改标志」；`setState` 里的 `result: null` 与 L272-274 那三行（`result` 非空 → `clearResult()` → 为空）删掉 | 其余断言不动 |
+  | `tests/uitest/batch-run-store.test.ts` L243 | 用例名改成「markStopping 只改标志」；L272-274 那三行（`result` 非空 → `clearResult()` → 为空）删掉（L268-271 的 `done` 事件留着——下一段「没有进度时点停止」靠它把进度清掉） | 其余断言不动 |
+  | 同上，文件级 | `setState` 里的 `result: null` 一共四处（`beforeEach` 的 L44 与 L234、L253、L290）全删；L307 的用例名去掉「并落 result …上一批的摘要作废」、改成「摘要只从返回值出」；头注释 L10 的「；clearResult 清摘要」删掉 | store 的 state 里没有 `result` 了——`.ts` 单测不在类型检查门内，这几处照样写对 |
   | 同上 L342-347 | 删掉 `expect(useBatchRunStore.getState().result).toEqual(done)`；最后一句改成 `expect(useBatchRunStore.getState().onBatchProgress({ phase: "started", index: 1, total: 2, caseId: 2 })).toBeNull()` | 摘要只从返回值出：新的一批开始时回 `null` |
   | `tests/uitest/runs-view.test.tsx` | 目录列表还没到：停在读取态，不出一帧「未分组」（P3-140） | `folderList` 回手攥的 `deferred`、`runListAll` 已 resolve（夹具里挑一行带 `folderId` 的，目录列表桩里放那个目录）→ 此时 `runs-loading` 在、表格不在；resolve 后那一行显示目录名 |
   | `tests/uitest/prune-runs-dialog.test.tsx` | 真删结果 0 条且 0 字节：不说「已清理约 0 B」（P3-140） | `runPrune` 先回 `{ count: 0, bytes: 4096, … }`（预览）、再回 `{ count: 0, bytes: 0, … }`（真删）→ `toast.success` 的第一条实参是「这个范围之内没有可清理的记录」 |
@@ -2222,8 +2223,8 @@ export interface CaseTableProps {
   | 加在 / 改在 | 用例 | 断言 |
   |---|---|---|
   | `tests/uitest/case-list-batch.test.tsx` L734 | 既有断言里的「移动 3 个用例到」 | 改成「移动 3 个用例」 |
-  | `tests/uitest/case-list.test.tsx` L711 | 既有断言里的「移动 1 个用例到」 | 改成「移动 1 个用例」 |
-  | `tests/uitest/case-list-batch.test.tsx` | 已有批量在跑时「运行」带说明原因（P3-86 (4)） | 照本文件里让 store 进入「批量运行中」的那条用例的做法，就绪后 `barButton("batch-run").disabled` 是 `true`、`getAttribute("title")` 是「已有批量运行在进行中」；没有批量在跑时没有 `title` |
+  | `tests/uitest/case-list.test.tsx`（按文字找「移动 1 个用例到」——2026-12-23 在 L768，行号随前面的任务走） | 既有断言里的「移动 1 个用例到」 | 改成「移动 1 个用例」 |
+  | `tests/uitest/case-list-batch.test.tsx` | 已有批量在跑时「运行」带说明原因（P3-86 (4)） | 进入「批量运行中」照本文件「进度条不依赖批量条：没选行也出…」那条的做法——`act(() => useBatchRunStore.getState().onBatchProgress({ phase: "started", index: 3, total: 5, caseId: 999 }))`；就绪后 `barButton("batch-run").disabled` 是 `true`、`getAttribute("title")` 是「已有批量运行在进行中」；没有批量在跑时（勾选行、不进批量运行）`barButton("batch-run")` 没有 `title` |
 
   Run（`apps/tianshu-desktop`）: `npx vitest run tests/uitest/case-list-batch.test.tsx tests/uitest/case-list.test.tsx`
   Expected: 恰三条 FAIL（两条既有断言钉着旧标题、一条新用例），其余与改动前同一基线
@@ -2264,7 +2265,7 @@ export interface CaseTableProps {
 
 - [ ] **Step 6: 孤儿文案键扫描**
 
-  写一个不入库的脚本（放仓库外的临时目录，`node <脚本>` 跑），口径：
+  写一个不入库的脚本（放 SDD 工作区，绝对路径在派单消息里；`node <脚本>` 跑），口径：
 
   1. 读两份 `uitest.json`，摊平成 `uitest:<key>` 全集。
   2. 读 `src-react` 下所有 `.ts` / `.tsx` 源码文本拼成一个大串。

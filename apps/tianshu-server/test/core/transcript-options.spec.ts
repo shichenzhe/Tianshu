@@ -11,6 +11,27 @@ const getOf =
   <T>(key: string, def: T): T =>
     key === 'tianshu' ? (tianshu as T) : def;
 
+/** 以给定的 TIANSHU_DATA_ROOT 跑一段断言并还原（缺席传 undefined）。resolveDataRoot('')
+ *  未设环境变量时是空串（expandHome('') = ''），jest 环境不设该变量——环境变量分支
+ *  都要显式设置（与 skills-tail.spec 同款） */
+function withDataRootEnv<T>(value: string | undefined, body: () => T): T {
+  const prev = process.env.TIANSHU_DATA_ROOT;
+  if (value === undefined) {
+    delete process.env.TIANSHU_DATA_ROOT;
+  } else {
+    process.env.TIANSHU_DATA_ROOT = value;
+  }
+  try {
+    return body();
+  } finally {
+    if (prev === undefined) {
+      delete process.env.TIANSHU_DATA_ROOT;
+    } else {
+      process.env.TIANSHU_DATA_ROOT = prev;
+    }
+  }
+}
+
 describe('transcriptOptionsOf', () => {
   it('config.yml 缺 transcript 段：retention 回落缺省（开启 30 天，RM9）', () => {
     const options = transcriptOptionsOf(getOf({ dataRoot: '/tmp/rmp-root' }));
@@ -30,33 +51,16 @@ describe('transcriptOptionsOf', () => {
   });
 
   it('数据根经 resolveDataRoot 解析：TIANSHU_DATA_ROOT 环境变量优先于配置值', () => {
-    // resolveDataRoot('') 未设环境变量时是空串（expandHome('') = ''），jest
-    // 环境不设该变量——按实际语义钉环境变量优先分支（前后保存/删除隔离，
-    // 与 skills-tail.spec 同款）
-    const prev = process.env.TIANSHU_DATA_ROOT;
-    process.env.TIANSHU_DATA_ROOT = '/tmp/rmp-root-env';
-    try {
-      const options = transcriptOptionsOf(getOf({ dataRoot: '' }));
-      expect(options.dataRoot).toBe('/tmp/rmp-root-env');
-    } finally {
-      if (prev === undefined) {
-        delete process.env.TIANSHU_DATA_ROOT;
-      } else {
-        process.env.TIANSHU_DATA_ROOT = prev;
-      }
-    }
+    const options = withDataRootEnv('/tmp/rmp-root-env', () =>
+      transcriptOptionsOf(getOf({ dataRoot: '' })),
+    );
+    expect(options.dataRoot).toBe('/tmp/rmp-root-env');
   });
 
   it('数据根：环境变量缺席时用配置值', () => {
-    const prev = process.env.TIANSHU_DATA_ROOT;
-    delete process.env.TIANSHU_DATA_ROOT;
-    try {
-      const options = transcriptOptionsOf(getOf({ dataRoot: '/tmp/rmp-root' }));
-      expect(options.dataRoot).toBe('/tmp/rmp-root');
-    } finally {
-      if (prev !== undefined) {
-        process.env.TIANSHU_DATA_ROOT = prev;
-      }
-    }
+    const options = withDataRootEnv(undefined, () =>
+      transcriptOptionsOf(getOf({ dataRoot: '/tmp/rmp-root' })),
+    );
+    expect(options.dataRoot).toBe('/tmp/rmp-root');
   });
 });

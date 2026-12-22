@@ -4,7 +4,7 @@
  * IPC 处理器、会话记录门面与文件系统走通验收链路。库、门面、文件系统
  * 不用替身（electron / Log / undici 为桩），不改 ~/.tianshu。
  * §11.5（无头端配置）由服务端 spec 覆盖；§11.8（备份档）由 tests/ai/backup 覆盖；
- * 设置页上的点击与输入由组件测试覆盖。
+ * 设置页上的点击与输入由组件测试覆盖；§11.10 的模型调用是替身。
  */
 import {
   existsSync,
@@ -87,6 +87,20 @@ vi.mock("../../electron/commons/Log", () => ({
   default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
+// §11.10 走真实的 MemoryService 装配（整理输入取全文，RM34）：模型调用不落地——
+// 其余导出（素材提取 / 模型解析 / 输出校验）保留真实实现
+const compileMemoryMock = vi.hoisted(() => vi.fn());
+vi.mock(
+  "../../electron/domains/ai/personalization/memory-compiler",
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import("../../electron/domains/ai/personalization/memory-compiler")
+      >();
+    return { ...actual, compileMemory: compileMemoryMock };
+  },
+);
+
 import { ipcMain } from "electron";
 import Log from "../../electron/commons/Log";
 import { Constants } from "../../electron/Constants";
@@ -106,6 +120,7 @@ import {
   backfillMemoryFiles,
   installMemoryFile,
 } from "../../electron/domains/ai/personalization/memory-file";
+import MemoryService from "../../electron/domains/ai/personalization/memory.service";
 import { loadPersonalization } from "../../electron/domains/ai/personalization/personalization.repo";
 import {
   PERSONALIZATION_KEYS,
@@ -138,8 +153,12 @@ const putFile = (
   return file;
 };
 
-/** 真库里种一行工作空间 + 会话 + 一条 user 消息，返回消息正文（重建断言用） */
-const seedSession = async (sessionId: number): Promise<string> => {
+/** 真库里种一行工作空间 + 会话 + 一条 user 消息，返回消息正文（重建断言用）；
+ *  userId 缺省 4201 */
+const seedSession = async (
+  sessionId: number,
+  userId: number = 4201,
+): Promise<string> => {
   const workspace = await prisma.workspace.create({
     data: { name: `验收工作空间 ${sessionId}` },
   });
@@ -148,7 +167,7 @@ const seedSession = async (sessionId: number): Promise<string> => {
       id: sessionId,
       workspaceId: workspace.id,
       title: `验收会话 ${sessionId}`,
-      userId: 4201,
+      userId,
     },
   });
   const text = `rm-acceptance-${sessionId}`;
@@ -185,12 +204,42 @@ const drainRetentionSweep = async (): Promise<void> => {
   );
 };
 
+/** 收起控制台四路输出并收集成行；返回收集到的行与恢复函数 */
+function captureConsole(): { lines: string[]; restore: () => void } {
+  const lines: string[] = [];
+  const spies = (["info", "log", "warn", "error"] as const).map((method) =>
+    vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
+      lines.push(`${method} ${args.join(" ")}`);
+    }),
+  );
+  return {
+    lines,
+    restore: () => spies.forEach((spy) => spy.mockRestore()),
+  };
+}
+
+/** 迁移期间收起控制台输出（SQL 执行器逐文件打印），只在迁移抛错时回放——红跑时
+ *  失败信息不被淹没，迁移本身坏了时轨迹还在 */
+async function runMigrationsQuietly(): Promise<void> {
+  const { lines, restore } = captureConsole();
+  try {
+    const result = await runMigrations(Constants.DATABASE_VERSION);
+    expect(result.from).toBe(0);
+  } catch (error) {
+    lines.forEach((line) => {
+      process.stderr.write(`${line}\n`);
+    });
+    throw error;
+  } finally {
+    restore();
+  }
+}
+
 beforeAll(async () => {
   // 路径解析必须落在闸校验过的根下（transcriptsDir / memoryUserDir 不经桩）
   expect(transcriptsDir().startsWith(dataRoot)).toBe(true);
   expect(memoryUserDir(4201).startsWith(dataRoot)).toBe(true);
-  const result = await runMigrations(Constants.DATABASE_VERSION);
-  expect(result.from).toBe(0);
+  await runMigrationsQuietly();
   installMemoryFile({ userDir: memoryUserDir });
   new SettingsService();
 });
@@ -204,6 +253,8 @@ afterEach(async () => {
   rmSync(transcriptsDir(), { recursive: true, force: true });
   rmSync(memoryUserDir(4201), { recursive: true, force: true });
   rmSync(memoryUserDir(4202), { recursive: true, force: true });
+  rmSync(memoryUserDir(4203), { recursive: true, force: true });
+  compileMemoryMock.mockReset();
 });
 
 afterAll(async () => {
@@ -357,5 +408,51 @@ describe("RM spec §11 验收条目（真库集成）", () => {
     const info = await new MemoryFileService().fileInfo(4201);
     expect(info?.overLimit).toBe(true);
     expect(readFileSync(memoryFileOf(4201), "utf8")).toHaveLength(9000);
+  });
+
+  it("§11.10 超限文件被整理：模型收到文件全文，产物整写回后不再超限", async () => {
+    await seedSession(910_020, 4203);
+    mkdirSync(memoryUserDir(4203), { recursive: true });
+    const full = "z".repeat(9000);
+    writeFileSync(memoryFileOf(4203), full);
+    const compiled =
+      "## 工作背景\n压缩后的画像\n\n## 个人背景\nb\n\n## 当前关注\nc\n\n## 近期动态\nd";
+    compileMemoryMock.mockResolvedValue(compiled);
+    const service = new MemoryService({
+      providerRepo: {
+        getRuntimeInfo: async () => ({
+          type: "openai-compatible",
+          baseUrl: "http://x",
+        }),
+      },
+      modelRepo: {
+        getById: async (id: number) => ({
+          id,
+          providerId: 1,
+          modelId: "m1",
+          enabled: true,
+        }),
+        listAllEnabledAnyUser: async () => [
+          { id: 1, providerId: 1, modelId: "m1", enabled: true },
+        ],
+      },
+    });
+    expect(await service.compileNow(4203)).toEqual({
+      ok: true,
+      memory: compiled,
+    });
+    const fed = (
+      compileMemoryMock.mock.calls[0][0] as {
+        currentMemory: string;
+      }
+    ).currentMemory;
+    expect(fed).toBe(full);
+    expect(readFileSync(memoryFileOf(4203), "utf8")).toBe(compiled);
+    expect((await new MemoryFileService().fileInfo(4203))?.overLimit).toBe(
+      false,
+    );
+    await prisma.option.deleteMany({
+      where: { name: { startsWith: "personalization.4203." } },
+    });
   });
 });

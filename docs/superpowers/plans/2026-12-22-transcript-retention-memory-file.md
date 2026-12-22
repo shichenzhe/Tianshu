@@ -50,7 +50,7 @@
 | RM-T2 | — | `option-store.ts`、`chat/session-transcript.ts`、`settings.service.ts`、`ipc-channels.ts`、`Application.ts`；测试 `tests/ai/session-transcript.test.ts`、`tests/ai/settings.service.test.ts`、`tests/app-settings/option-repo-reserved.test.ts`、`tests/commons/ipc-channels.test.ts` |
 | RM-T3 | `tests/app-settings/storage-group-transcript-retention.test.tsx` | `api/settings.api.ts`、`components/StorageGroup.tsx`、两份 `settings.json`；测试 `tests/app-settings/settings-entry.test.tsx`、`tests/app-settings/memory-group.test.tsx` |
 | RM-T4 | — | `tianshu-config.entity.ts`、`transcript.module.ts`、`session-transcript.service.ts`、`src/config/config.yml`；测试 `test/core/session-transcript.spec.ts` |
-| RM-T5 | `electron/domains/ai/personalization/memory-file.ts`、`tests/ai/memory-file.test.ts` | core `personalization-config.ts`、桌面 `personalization.config.ts`、`commons/paths.ts`、`personalization.repo.ts`、`memory.service.ts`、`memory-scheduler.ts`、`settings.service.ts`、`Application.ts`、`backup/snapshot.ts`；测试 `tests/ai/settings.service.test.ts`、`tests/ai/backup/snapshot.test.ts`、`tests/commons/paths.test.ts`、core `personalization-budget.test.ts` |
+| RM-T5 | `electron/domains/ai/personalization/memory-file.ts`、`tests/ai/memory-file.test.ts` | core `personalization-config.ts`、桌面 `personalization.config.ts`、`commons/paths.ts`、`personalization.repo.ts`、`memory.service.ts`、`memory-scheduler.ts`、`settings.service.ts`、`Application.ts`、`backup/snapshot.ts`；测试 `tests/ai/settings.service.test.ts`、`tests/ai/backup/snapshot.test.ts`、`tests/commons/paths.test.ts`、core `personalization-budget.test.ts`；drift 基线 `packages/tianshu-core/scripts/drift-manifest.json` |
 | RM-T6 | `electron/domains/ai/personalization/memory-file-ipc.ts`、`tests/ai/memory-file-ipc.test.ts` | `api/memory.api.ts`、`components/MemoryGroup.tsx`、`ipc-channels.ts`、`Application.ts`、两份 `settings.json`；测试 `tests/app-settings/memory-group.test.tsx`、`tests/app-settings/memory-i18n.test.ts`、`tests/commons/ipc-channels.test.ts` |
 | RM-T7 | — | `CLAUDE.md`、`docs/architecture/glossary.md` |
 
@@ -2180,6 +2180,7 @@ Expected: 两个 `exit=0`（lint 带 `--fix`，若有文件被自动改格式，
 - Modify: `apps/tianshu-desktop/electron/domains/app-settings/settings.service.ts`
 - Modify: `apps/tianshu-desktop/electron/Application.ts`
 - Modify: `apps/tianshu-desktop/electron/domains/backup/snapshot.ts`
+- Modify: `packages/tianshu-core/scripts/drift-manifest.json`（drift 基线过账：读段差异 +3 行）
 - Test: `apps/tianshu-desktop/tests/ai/memory-file.test.ts`、`tests/ai/settings.service.test.ts`、`tests/ai/backup/snapshot.test.ts`、`tests/commons/paths.test.ts`
 
 **Interfaces:**
@@ -2449,8 +2450,9 @@ describe("writeMemoryProfile / readMemoryProfile（RM11 / RM14）", () => {
   });
 
   it("影子行写失败只告警、不致命；文件（真源）已写成功", async () => {
+    // updateMany 拒绝即抛、走不到 create——不给 create 排一次性拒绝（clearAllMocks
+    // 不清一次性队列，残留会泄漏到后续用例）
     optionStub.updateMany.mockRejectedValueOnce(new Error("EACCES"));
-    optionStub.create.mockRejectedValueOnce(new Error("EACCES"));
     await expect(writeMemoryProfile(7, "画像")).resolves.toBeUndefined();
     expect(readFileSync(fileOf(7), "utf8")).toBe("画像");
     expect(Log.warn).toHaveBeenCalled();
@@ -3143,6 +3145,12 @@ rtk proxy node node_modules/.bin/eslint packages/tianshu-core/src/personalizatio
 npm run typecheck > /tmp/rm-tsc.log 2>&1; echo "exit=$?"
 ```
 
+`check:drift` 会因读段（`personalization-repo-read`）差异行增长而 `exit=1`：按 CLAUDE.md 的流程跑 `npm run check:drift -- --rebase > /tmp/rm-drift.log 2>&1; echo "exit=$?"` 过账——该条目 `baselineLines` 133 → 136，并把过账理由补进条目 `note` 末尾（接在「基线 106→133」之后）：
+
+> `；RM 批（2026-12-22）mirror 单侧叠加记忆文件读值（画像真源迁到 memory/<userId>/memory.md）——server 不接记忆文件面（RM20），有意分叉过账：基线 133→136`
+
+随后复跑确认通过：
+
 ```bash
 npm run check:drift > /tmp/rm-drift.log 2>&1; echo "exit=$?"
 ```
@@ -3150,7 +3158,7 @@ npm run check:drift > /tmp/rm-drift.log 2>&1; echo "exit=$?"
 Expected: 四个 `exit=0`。
 
 ```bash
-/usr/bin/git add packages/tianshu-core/src/personalization-config.ts packages/tianshu-core/src/personalization-budget.test.ts apps/tianshu-desktop/electron/commons/paths.ts apps/tianshu-desktop/electron/domains/ai/personalization/personalization.config.ts apps/tianshu-desktop/electron/domains/ai/personalization/memory-file.ts apps/tianshu-desktop/electron/domains/ai/personalization/personalization.repo.ts apps/tianshu-desktop/electron/domains/ai/personalization/memory.service.ts apps/tianshu-desktop/electron/domains/ai/personalization/memory-scheduler.ts apps/tianshu-desktop/electron/domains/app-settings/settings.service.ts apps/tianshu-desktop/electron/Application.ts apps/tianshu-desktop/electron/domains/backup/snapshot.ts apps/tianshu-desktop/tests/ai/memory-file.test.ts apps/tianshu-desktop/tests/ai/settings.service.test.ts apps/tianshu-desktop/tests/ai/backup/snapshot.test.ts apps/tianshu-desktop/tests/commons/paths.test.ts
+/usr/bin/git add packages/tianshu-core/src/personalization-config.ts packages/tianshu-core/src/personalization-budget.test.ts packages/tianshu-core/scripts/drift-manifest.json apps/tianshu-desktop/electron/commons/paths.ts apps/tianshu-desktop/electron/domains/ai/personalization/personalization.config.ts apps/tianshu-desktop/electron/domains/ai/personalization/memory-file.ts apps/tianshu-desktop/electron/domains/ai/personalization/personalization.repo.ts apps/tianshu-desktop/electron/domains/ai/personalization/memory.service.ts apps/tianshu-desktop/electron/domains/ai/personalization/memory-scheduler.ts apps/tianshu-desktop/electron/domains/app-settings/settings.service.ts apps/tianshu-desktop/electron/Application.ts apps/tianshu-desktop/electron/domains/backup/snapshot.ts apps/tianshu-desktop/tests/ai/memory-file.test.ts apps/tianshu-desktop/tests/ai/settings.service.test.ts apps/tianshu-desktop/tests/ai/backup/snapshot.test.ts apps/tianshu-desktop/tests/commons/paths.test.ts
 /usr/bin/git commit -m "feat(personalization): 个人记忆本地文件——画像真源迁到 memory/<userId>/memory.md、四个写入口收敛、两个读入口叠加、启动回填与备份范围（RM-T5）"
 ```
 

@@ -1,0 +1,428 @@
+# 会话记录保留期与个人记忆本地文件（RM 批）设计（2026-12-22）
+
+> **来源**：用户问答「会话 jsonl 有过期自动清理机制吗？记忆有本地也提供抽取对应的 memory.md 文件吗？」——对代码核实后两者皆无；用户指示「都要做，参照业界主流的成熟方案做」。流程沿用 TR/HK 战线：业界取证 → spec → plan → 子代理（SDD）推进到完成，疑问对照业界自行裁定、不设确认门。
+>
+> **代号**：**RM**（retention + memory file）。两部分：**RP**（retention period，会话记录保留期）与 **MF**（memory file，个人记忆本地文件）；任务号 `RM-Tn`；裁定编号 **RMn**（字母前缀 + 数字，不与任何 spec 的 `R\d+` 撞号）。代码注释里引用时带主题词（如「RM6（尾链内复核）」）。
+>
+> **关联 spec**：`2026-12-19-session-transcript-hooks-design.md`（TR/HK 战线——记录文件的生成、同步、开关与 hook 取 `transcript_path` 全部沿用，本 spec 只在其上加保留期）；`2026-10-18-pers-lib-design.md`（个性化库——画像记忆的整理链路与 option 行键位）。
+>
+> **调研基线**：main @ `5bd8c64a`（2026-12-22）。路径约定同 TR spec：桌面路径相对 `apps/tianshu-desktop/`，服务端相对 `apps/tianshu-server/`，共享包相对 `packages/*/src`。取证来源见 §3.3（均为 2026-12-22 当日访问的官方文档或官方源码）。
+
+## §1 Intent 与 Why
+
+**现状一（记录文件只增不减）**：TR 批把每个会话落成 `transcripts/<sessionId>.jsonl`，删会话与孤儿清扫之外没有任何过期机制——TR spec §3.1 当时的结论是「保留期只有 Claude Code 与 Gemini CLI 有明确的缺省 30 天」，并明确把体积问题留给后续。文件数随会话数线性增长。
+
+**现状二（画像记忆只是一行 option）**：夜间整理 / 指令整理产出的画像记忆（`memoryProfile`，四段式 markdown）只存在于 option 表的 `personalization.<userId>.memoryProfile` 行。用户在设置页只能只读查看，不能像文件一样打开、手改、拷走；对话里的模型工具也碰不到它。
+
+**业界**：这两件事在成熟产品里都已有稳定答案——
+
+1. **会话记录按最后活动时间过期**：缺省 30 天是最常见的档位（Claude Code、Gemini CLI、OpenClaw），时钟取「最后活动」而非创建时间，进程启动时清扫并节流，整文件粒度，人人都有防误删闸；
+2. **记忆就是一份纯 markdown 文件，文件即真源，用户随时可改**：Claude Code / OpenClaw / Hermes / Cline / Letta 无一例外（OpenClaw 的说法是 "there is no hidden state"）。文件派里没有一家把画像 markdown 存进数据库再投影出来。
+
+天枢两者皆缺。两部分落在同一条数据根目录线上、互不依赖，合为一份 spec、一次计划落地；它们的唯一交界是：**记录保留期的清扫不得波及记忆文件**（Claude Code 明文把记忆目录排除在会话清扫之外）。
+
+## §2 Goals / Non-goals / Anti-goals / Constraints
+
+### Goals
+
+1. **记录文件有保留期**：超过保留天数未更新的会话记录文件自动删除；缺省开启 30 天，可关闭；桌面与无头端同语义。
+2. **宁可不删**：保留期配置不可解析时暂停清扫并留告警，绝不按猜测的参数删文件。
+3. **画像记忆落成个人记忆文件**：每用户一份 `memory.md`，是画像记忆的真源；用户可直接阅读、手工编辑，改动从下一次对话起生效。
+4. **升级不断忆、回滚不断忆**：升级后库内既有画像自动落成文件；降级到旧版本仍能读到最近一次程序写入的画像。
+5. **记忆文件随备份走**：真源在盘上，就必须进备份范围与数据根迁移清单。
+6. **不新增依赖、不动数据库 schema**。
+
+### Non-goals（不入本批的范围，即 RM20）
+
+- 磁盘预算轨（按总字节驱逐）、归档中间态、置顶会话豁免——见 §10。
+- 无头端的记忆文件面（无头端不实现记忆整理，`memoryProfile` 仍读 option 行，本批不动）。
+- 手动记忆 `personalization.memory`、项目记忆（项目资产空间的 `memory.md`）——保持原样。
+- 模型在对话里自主维护记忆文件的工具与提示词；每日日志 / 话题文件 / frontmatter。
+- 会话内冻结快照（业界多处是「会话启动时注入一次」；天枢每请求现读画像，沿用既有「设置修改对下一轮对话即刻生效」的裁定，不做快照）。
+
+### Anti-goals
+
+- **不把保留期做成「0 = 永不过期」**：取证范围内没有一家这么定义（0 要么校验失败要么被拒绝），而且 0 与「立即全删」只差一次手滑——关闭用独立的 `enabled` 开关表达。
+- **不把记忆文件做成「库的只读投影」**：那样用户手改不生效，就失去了文件的意义；也不做「库为真源 + 文件镜像 + 读前对账」的双向同步——两个真源需要对账状态与冲突规则，业界没有先例，且恢复备份时镜像会盖掉恢复出来的数据。
+- **不在保留期设置的每次按键上触发清扫**：逐位输入的中间值（把 90 改成 180 的过程中的 1）会触发一次「按 1 天」的清扫。
+
+### Constraints
+
+- i18n：用户可见文案一律 `t()`，zh-CN 与 en-US 同批补齐；禁止硬编码主题色。
+- core 子路径模块（`@tianshu/core/session-transcript`）只用 Node 内建，不进主 barrel，禁用 `enum` 与构造参数属性，源码内 import 一律相对路径；renderer 与 mobile 不得 import core 子路径。
+- 桌面与服务端都不新增依赖；`option-store.ts` 不得新增值导入（它在 uitest E2E 冒烟的 plain-node 模块图内）；`ipc-channels.ts` 保持零依赖。
+- 桌面单实例（生产只允许一个窗口）是记忆文件「单写者」假设的前提；主进程单测不 mock electron 也能 import 到的模块，不得新增对 `paths.ts` 的静态依赖。
+
+## §3 业界对照（调研纪要）
+
+### §3.1 会话记录保留期
+
+| 产品 | 是否清理 | 缺省 | 配置 | 时钟 | 触发 | 防误删 |
+|---|---|---|---|---|---|---|
+| Claude Code | 有 | 30 天 | `cleanupPeriodDays`（整数，最小 1；写 0 校验报错） | 最后活动日期 | 会话启动后的后台清扫；每会话至多一次，同机 24 小时内跑过则延迟 | 无法安全判定保留期即暂停；记忆目录排除在清扫之外 |
+| Gemini CLI | 有 | 30 天 | `general.sessionRetention`：`enabled` / `maxAge`（如 `30d`，写 0 被拒）/ `minRetention`（缺省 `1d`） | 会话元数据 `lastUpdated` | CLI 启动时 | 活动会话永不删；`minRetention` 硬下限；清理失败不阻断启动 |
+| OpenClaw | 有（时间 + 磁盘预算双轨） | `pruneAfter` 30 天、`maxDiskBytes` 10gb | `session.maintenance.*`：`mode`（enforce 或 warn）、`pruneAfter`、`maxDiskBytes`、`coldStorage` 等 | 非活跃时长 | 维护清扫 | 受保护行可超上限保留；`preserveRecent` |
+| Hermes Agent | 有 | 90 天（源码缺省） | `sessions.retention_days`（负数拒绝）；`sessions.auto_prune: false` 关闭 | 已结束会话的年龄 | 自动巡查，最小间隔 24 小时 | 置顶会话豁免；过期的未结束会话只关闭不删 |
+| Codex CLI、OpenCode | 无 | 永久保留 | 官方配置参考里没有任何保留项 | 不适用 | 不适用 | 不适用 |
+| Cursor、Windsurf、Zed | 官方隐私页无本地保留期表述 | 未查到 | 未查到 | 不适用 | 不适用 | 不适用 |
+
+**共识**（每条至少两家官方佐证）：30 天是最常见缺省；时钟取最后活动而非创建时间；触发在进程启动并带节流，没有一家在写入路径上同步清理；删除粒度是整个会话文件；都有防误删闸；多数提供显式关闭。
+
+**分歧**：纯时间还是时间加容量；有无归档中间态；置顶豁免主要针对容量驱逐而非按龄删除。
+
+**对天枢的取舍**：取「纯时间 + 缺省 30 天 + 可关闭 + 启动触发」的主流形态；常驻进程补一个每日定时器；防误删取最严的一家（Claude Code 的 fail-safe）与 Gemini 的活动会话豁免。不做磁盘预算与归档（§10）。
+
+### §3.2 本地记忆文件
+
+| 产品 | 文件 | 真源 | 可否人工编辑 | 读取时机 | 上限与超限 |
+|---|---|---|---|---|---|
+| Claude Code | `~/.claude/projects/<项目>/memory/MEMORY.md` + 话题文件 | 纯 markdown 文件 | 可，随时编辑或删除 | 会话启动注入 `MEMORY.md` 前 200 行或 25KB；话题文件按需读 | 超限写入成功但报错；记忆文件不做会话清扫 |
+| OpenClaw | 工作区 `USER.md`（画像）、`MEMORY.md`（长期）、`memory/YYYY-MM-DD.md`（日志） | 文件（"no hidden state"） | 可 | 会话启动注入；日志按需检索 | `USER.md` 固定 4000 字符；超预算时盘上文件不动，只截断注入副本 |
+| Hermes Agent | `~/.hermes/memories/MEMORY.md`、`USER.md` | 文件 | 可 | 会话启动冻结快照注入系统提示 | 2200 / 1375 字符；超限拒写、不自动压缩 |
+| Letta | git 仓库投影出的 `persona.md`、`human.md`、`MEMORY.md` 等 | git 仓库 | 可 | 根目录文件每轮重读注入 | 按仓库容量计 |
+| Windsurf | `~/.codeium/windsurf/memories/`；规则 `global_rules.md` | 记忆为本地文件、规则为手写文件 | 可 | 记忆按相关性检索；全局规则常开 | 全局规则 6000 字符 |
+| Codex CLI | `~/.codex/memories/`：`memory_summary.md`、`MEMORY.md`、`raw_memories.md` | 抽取中间态在状态库，合并产物在文件 | 可（git 跟踪） | `memory_summary.md` 预注入 | 注入上限约 10k token |
+| mem0 | 无本地 markdown | SQL 库 | 经 API | 调用方检索后注入 | 未查到 |
+
+**共识**：文件派一律以纯 markdown 文件为真源、用户随时可改；用户画像与 agent 笔记分文件、各自小预算（画像一侧 1375 到 6000 字符）；超限策略都定义了「不静默丢用户内容」的语义（拒写、只截断注入副本、告警）；自动抽取普遍默认可关并带审批或脱敏。
+
+**对天枢的取舍**：画像记忆迁到文件为真源（RM11）；超限取 OpenClaw 的语义——盘上文件不动，只截断生效副本，并在界面提示（RM13）；上限沿用现行 8000 字符（落在区间偏上一档，不借本批调预算）；整理链路（夜间整理、指令整理、开关）不动。
+
+### §3.3 来源清单
+
+会话记录保留期：
+
+- Claude Code 设置参考 `cleanupPeriodDays`：<https://code.claude.com/docs/en/settings-reference>；目录清理说明 <https://code.claude.com/docs/en/claude-directory>
+- Gemini CLI 会话管理 <https://raw.githubusercontent.com/google-gemini/gemini-cli/main/docs/cli/session-management.md>；清理实现 `packages/cli/src/utils/sessionCleanup.ts` 与配置 schema `packages/cli/src/config/settingsSchema.ts`（同仓 main 分支）
+- OpenClaw 会话维护 <https://docs.openclaw.ai/gateway/config-agents/sessions>
+- Hermes Agent `session_retention.py`：<https://raw.githubusercontent.com/NousResearch/hermes-agent/main/session_retention.py>
+- Codex CLI 配置参考 <https://developers.openai.com/codex/config-reference>；OpenCode 配置 <https://opencode.ai/docs/config>
+
+本地记忆文件：
+
+- Claude Code 记忆 <https://code.claude.com/docs/en/memory>
+- OpenClaw `docs/concepts/memory.md` 与 `user-model.md`：<https://raw.githubusercontent.com/openclaw/openclaw/main/docs/concepts/memory.md>
+- Hermes Agent 记忆 <https://raw.githubusercontent.com/NousResearch/Hermes-Agent/main/apps/docs/content/en/user-guide/features/memory.md>
+- Letta MemFS <https://docs.letta.com/concepts/memfs/index.md>
+- Windsurf 记忆与规则 <https://docs.windsurf.com/windsurf/cascade/memories>
+- Codex CLI `codex-rs/memories/README.md`：<https://raw.githubusercontent.com/openai/codex/main/codex-rs/memories/README.md>
+- Gemini CLI Auto Memory <https://raw.githubusercontent.com/google-gemini/gemini-cli/main/docs/cli/auto-memory.md>
+
+未能核实、未采信的项：Cursor 记忆的落盘路径与格式（官方页未披露，规则页在本次网络下不可达）；Cline 的 "MemoryBoards"；Windsurf 记忆的条数上限。
+
+## §4 RP：会话记录保留期
+
+### §4.1 配置形态与缺省（RM1、RM3、RM9、RM10）
+
+桌面设置项落 option 表（type=app）一行，名 `transcriptsRetention`，值为 JSON 对象：
+
+```json
+{ "enabled": true, "days": 30 }
+```
+
+- 与仓内 `automation.runRetention`、与 Gemini CLI 的 `enabled + maxAge` 同形：**关闭用 `enabled: false` 表达**，`days` 永远是一个正数（RM1）。
+- 行缺席 = 缺省（开启、30 天）。记录文件功能 2026-12-19 才上线，不存在超过 30 天的文件，升级首启不会删任何东西。
+- 读值经专用通道 `settings:getTranscriptRetention`，写入经 `settings:setTranscriptRetention(patch)`：与当前值做 patch 合并后整行落库（同 `settings:setRunRetention`）；主进程校验合并结果——`enabled` 必须是布尔、`days` 必须是 `[1, 3650]` 内的整数，否则拒绝（错误码 `TRANSCRIPT_RETENTION_INVALID`），不做任何夹取。界面输入框的 min / max 只是第一道。
+- `transcriptsRetention` 并入 `CACHED_APP_OPTION_NAMES`：通用 `option:create/update/delete` 通道拒写（读值带缓存，绕过 `settings:set` 会让门面继续用旧值）。
+
+归一规则单份在 core（`@tianshu/core/session-transcript` 的 `parseTranscriptRetention(raw)`），桌面（传 option 行的字符串）与服务端（传 `config.yml` 里的对象）共用（RM9）：
+
+| 输入 | 结果 | `malformed` |
+|---|---|---|
+| 缺席（undefined） | 开启、30 天 | 否 |
+| `{"enabled":true,"days":30}` | 开启、30 天 | 否 |
+| `{"enabled":false,"days":30}` 或任意 days | 关闭、days 可用则归一否则 30 | 否 |
+| days 缺席 | 开启、30 天 | 否 |
+| days 为非整数数值（如 30.7） | 取整为 30 | 否 |
+| days 大于 3650 | 夹到 3650 | 否 |
+| days 不是有限数、或取整后小于 1 | **关闭、30 天** | 是 |
+| `enabled` 在场但不是布尔 | 关闭、30 天 | 是 |
+| 行不是 JSON、不是对象（null / 数组 / 数字） | 关闭、30 天 | 是 |
+
+`malformed` 为真时调用方告警一次（读值有缓存，每个进程至多一次）。**不可解析 = 关闭**是刻意的：行在场却读不出可信的天数时，按缺省删是按猜测删——Claude Code 的做法是暂停清扫（"as long as it can safely determine the retention period"）（RM3）。
+
+服务端配置在 `config.yml` 的 `tianshu` 段新增 `transcript.retention`，字段与桌面同名同义，缺省开启 30 天；段缺席回落缺省（RM9）：
+
+```yaml
+tianshu:
+  transcript:
+    retention:
+      enabled: true
+      days: 30
+```
+
+### §4.2 清扫算法（RM2、RM4、RM6、RM7）
+
+core 投影器新增 `sweepExpired(retentionDays): Promise<number>`，返回实际删除的文件数：
+
+```
+days 不是整数或小于 1            → 返回 0（防线：坏参数不删任何东西）
+cutoff = 当前时间 − days × 24h
+ids    = 记录目录内的会话 id     （目录不存在 = 空表）
+候选   = modifiedAt 落在 cutoff 之前的文件
+        （逐文件 stat 取 mtime；单个 stat 失败只告警、跳过该文件）
+对每个候选，经该会话的尾链执行：
+    该会话有未收尾回合           → 跳过
+    尾链内重新 stat：文件已不在，
+    或 mtime 已不早于 cutoff     → 跳过（初筛之后被写过）
+    删除文件并弃内存态            （失败只告警，不中断其余候选）
+```
+
+- **时钟 = 记录文件的 mtime**，即最后一次写入（RM2）。记录文件只在会话有写入（消息落库、回合起止、hook 运行）时才变化，mtime 就是「最后活动」；不引入 `session.lastMessageAt` 之类的库内时钟——文件系统时间就是文件自己的年龄，拷贝导致 mtime 变新只会让删除延后，不会提前。
+- **粒度 = 整个会话文件**。会话本身、库内消息、会话列表完全不受影响。文件不会在消息落库时重建（TR 同步规则 1：`touch` 只追加、不建文件），而是在该会话的下一个回合起点、或用户导出 / 显示文件时，由库回填重建（origin=backfill）。丢的只有文件独有的留痕行（删尾墓碑、旧的回合与 hook 运行记录）。
+- **不受记录开关约束**（RM4）：清扫是清理不是写入，与 `remove` / `sweepOrphans` 同一纪律——关闭只停写入，旧文件照样过期。
+- **尾链内复核 + 未收尾回合让位**（RM6）：初筛与删除之间有时间窗，期间的写入会让文件变新；复核放在该会话的尾链里，保证不会与同一会话的追加交错。有未收尾回合的会话一律跳过，下一轮清扫再判。
+- **不设置顶 / 归档豁免**（RM7）：天枢的记录文件是可回填的投影，按龄删除的代价只是留痕丢失；业界的置顶豁免主要针对容量驱逐。
+- 文件层新增 `modifiedAt(sessionId)`：文件不存在返回 -1，其余错误上抛。
+
+### §4.3 触发（RM5）
+
+| 端 | 启动 | 周期 | 设置变更后 |
+|---|---|---|---|
+| 桌面 | `Application` 启动序列里紧随 `sweepOrphans()`，fire-and-forget | 每 24 小时一次，`setInterval(...).unref()`（不挡退出） | `settings:setTranscriptRetention` 写入成功后：失效读值缓存并立即清扫一次 |
+| 无头端 | `onModuleInit` 里孤儿清扫之后 | 每 24 小时一次，`unref`；`onModuleDestroy` 清定时器 | 改 `config.yml` 后重启生效 |
+
+桌面与无头端都是常驻进程，所以除了启动清扫再挂一个每日定时器——业界的节流（Claude Code 的每会话一次、Hermes 的最小间隔 24 小时）解决的是「短命进程频繁启动」，天枢没有这个问题，每日一次足够：文件过期最多晚一天被删。
+
+可观测：删除数大于 0 时桌面记一条 info、无头端记一条 log（目录、天数、删除数）；配置不可解析记一条告警。
+
+### §4.4 界面
+
+设置 → 存储，「会话记录文件」开关下方新增一行「记录文件保留期」：
+
+- 开关 + 「保留天数」数字输入框（min 1、max 3650，样式同执行历史保留）；开关关闭或配置未装载时输入框禁用。
+- **天数在失焦或回车时提交**，不逐键即存（见 §2 Anti-goals 第三条）。提交值不在 `[1, 3650]` 内的整数时不发请求，输入框回退为已保存值。
+- 保存走乐观更新，失败回滚并提示（`settings:error.saveFailed`）。
+- 文案点明两件事：被删的只是记录文件、会话不受影响；关闭后文件一直保留。
+
+### §4.5 与 hook、导入导出的交互（RM8）
+
+- hook 载荷的 `transcript_path` 由 `existingFilePath` 提供（不触发同步、不建文件）。长期未活动的会话，其文件过期被删后，**该会话下一个回合的 `SessionStart` / `UserPromptSubmit` 载荷里没有 `transcript_path`**；回合起点的同步会重建文件，其后的 `PreToolUse` / `Stop` 等事件恢复携带。这与「从未建过文件的会话在首个回合」的既有行为完全相同，不改 `existingFilePath`，只在本文写明（RM8）。
+- 导出 / 显示走的 `sync` 会按需重建文件，不受影响；导入会话时 `origin=import` 落文件，同样按 mtime 参与过期。
+
+## §5 MF：个人记忆本地文件
+
+### §5.1 真源关系（RM11）
+
+| 面 | 现状 | 本批之后 |
+|---|---|---|
+| 真源 | option 行 `personalization.<userId>.memoryProfile` | 文件 `memory/<userId>/memory.md` |
+| option 行 | 真源 | 影子行：每次写入同步落库；只在文件缺席时作为回落值与回填来源 |
+| 读取 | `fromAppOptions` 解析 option 行 | 文件在场取文件（归一 + 截限），缺席回落 option 行 |
+| 写入 | `setAppOption` 四处散写 | `writeMemoryProfile(userId, text)` 一处：先写文件、成功后落影子行 |
+
+画像记忆的真源从 option 行迁到文件（RM11）。业界文件派无一把画像 markdown 存进数据库再投影；反过来「库为真源 + 文件镜像 + 读前对账」需要进程内对账状态、按用户串行化和一套启动时的冲突规则（用户关着应用时改了文件 vs 关着应用时恢复了备份——两者在磁盘上长得一模一样）。文件为真源只有一条规则：**文件在场，文件说了算**。
+
+影子行保留两个用途：降级到旧版本后旧版本仍能读到最近一次程序写入的画像（回滚不断忆）；升级首启时作为回填来源（§5.6）。
+
+### §5.2 文件布局（RM12）
+
+```
+<数据根分组>/memory/<userId>/memory.md       生产即 ~/.tianshu/app/memory/<userId>/memory.md
+```
+
+- 目录解析收口在 `commons/paths.ts`：`memoryDir()` 与 `memoryUserDir(userId)`。
+- 目录 0700、文件 0600（画像内容敏感，与会话记录文件同纪律）；写入走临时文件 + rename 的原子整写。
+- `userId` 必须是正整数。未登录态走的旧全局键 `personalization.memoryProfile` 路径不变——仍只读写 option 行，没有文件。
+- 文件内容就是画像 markdown 本体（四段式：工作背景 / 个人背景 / 当前关注 / 近期动态），不加固定头、不加 frontmatter——`memory-markdown.ts` 的 `parseMemoryMarkdown` 靠这些标题切段，文件文本与界面展示逐字一致。
+
+### §5.3 有效值与上限（RM13）
+
+读到的文件文本经两步归一后才是「生效的画像」：
+
+1. **形态归一**：去 BOM、CRLF 与 CR 归一为 LF、去首尾空白。
+2. **截限**：超过 `PERSONALIZATION_LIMITS.memoryProfile`（8000 字符）时只取前 8000 字符。
+
+**截限只作用于生效副本，盘上文件不动**（OpenClaw："keeps the file on disk intact but truncates the copy injected into context"）。设置页的记忆文件行在文件超限时给出提示。程序写入时同样只做形态归一、不截限——整理产出的全文落盘，与现行「库里存全文、读取时截断」的行为一致。
+
+### §5.4 读路径（RM15）
+
+画像有两个读入口，各自叠加文件值；每次读都现读文件、不缓存（与 option 行「每次调用现查、刻意不缓存」同口径）：
+
+| 入口 | 消费方 | 叠加方式 |
+|---|---|---|
+| `loadPersonalization(userId)` | 对话上下文装配、定时整理、指令整理、被控面 | 解析完 option 行后，`memoryProfile` 换成文件的有效值 |
+| `settings:getAll` | 设置页（`MemoryGroup` 经 `SettingsApi.getAll()` 取画像） | 返回前把每个画像键行的值换成对应文件的有效值 |
+
+文件缺席或读取失败（权限、路径被目录占用等）→ 回落 option 行的值并告警。每多一次调用只多一次最多几十 KB 的小文件读。
+
+### §5.5 写路径（RM14）
+
+现有四个写入点全部收敛到 `writeMemoryProfile(userId, text)`：
+
+| 写入点 | 现状 | 本批之后 |
+|---|---|---|
+| 指令整理 / 手动整理（`memory.service.ts` 的 `deps.save`） | `setAppOption` | 生产装配改为 `persistPersonalizationOption`（画像键转文件写入，其余键照旧落 option 表） |
+| 夜间定时整理（`memory-scheduler.ts` 的 `persist`） | `setAppOption` | 同上 |
+| 被控面保存画像（`memory-tap.ts` 的 `saveProfile`，移动端遥控） | `Application` 注入的 `save` | `Application` 注入 `persistPersonalizationOption` |
+| 设置页通用写通道（`settings:set`：重置、导入、逐条删除） | `setAppOption` | 处理器开头识别画像键，转 `writeMemoryProfile` |
+
+语义（RM14）：
+
+- **先写文件，文件写成功后才落影子行**。文件写失败 = 这次保存失败，错误上抛给调用方（界面回滚并提示、定时整理记入失败原因）——真源写不进去却报成功，下一次读会把旧内容当画像。
+- 影子行写入失败只告警：文件已是真源，影子行只影响降级后的可见性。
+- 影子行落的是调用方传入的原文（不归一），与改动前逐字一致——未装配文件面时（单测、以及任何没有注册目录的场景）行为与改动前完全相同。
+- 多入口并发写入是「后写胜出」；原子整写保证任何一次读到的都是完整的某一份。单实例是单写者前提。
+
+### §5.6 升级迁移、删除与回滚（RM16）
+
+- **启动回填**：`Application` 启动时（fire-and-forget）扫 option 表里的画像键行，凡是值非空而文件尚不存在的用户，把行值落成文件。幂等：文件已在即跳过，所以每个用户至多回填一次。
+- **删除文件不等于清空**：文件缺席时读值回落影子行（最近一次程序写入的内容），下次启动还会被回填。想清空，把文件内容清空，或用设置页的重置。
+- **回滚**：降级到旧版本后，旧版本读写影子行。旧版本期间用户对文件做过的手改不在影子行里——这是影子行方案唯一会丢的东西，且只发生在「降级」这个动作之后。
+- **降级后再升级**：文件在场，文件说了算；旧版本在降级期间写入影子行的新画像不会覆盖文件。
+
+### §5.7 模块装配（RM17）
+
+文件面逻辑单份在 `electron/domains/ai/personalization/memory-file.ts`。它**不静态依赖** `commons/paths.ts`（后者 import electron）：`personalization.repo.ts` 被大量主进程单测间接引入，多一条静态依赖就会让这些测试在 import 阶段炸在 `electron` 上。目录解析经显式注册注入：
+
+```ts
+installMemoryFile({ userDir: memoryUserDir });   // Application 启动时调用一次
+```
+
+未注册 = 文件面关闭：读不加叠加、写只落影子行——既有单测零回归，文件面的行为在注册了临时目录的专项单测里验证。另有一条绑定测试钉住 `Application.ts` 里确有注册调用（先例：`hooks-contract-types.test.ts`）。
+
+### §5.8 备份与数据根（RM18）
+
+- `memory` 加入 `BACKUP_ASSET_DIRS`：备份档带上记忆文件目录，恢复时随数据库一起换回——备份与恢复消费同一个常量，契约测试同步更新。
+- 自定义数据根的冷拷贝清单（`tianshu-data.ts`）加入记忆目录：换根时记忆文件跟着库走。
+- 不带 `memory` 的旧备份档恢复时，本地记忆目录原样保留（恢复的既有语义：包中无该项则本地不动）。
+
+### §5.9 界面与 IPC（RM19）
+
+设置 → 记忆与进化，管理记忆卡下方新增「记忆文件」行：
+
+- 文件绝对路径（等宽字体，可选中复制）；
+- 「打开」：用系统默认应用打开 `memory.md`；「显示位置」：在系统文件管理器中显示。两个动作执行前都先确保文件存在（缺席时以影子行补建，同 hook 配置「打开」先建文件的先例）。
+- 超限提示：文件超过 8000 字符时显示一行说明。
+- 未登录态（没有用户目录）整行不显示。
+
+新增三个 invoke 通道（均经 `handleUser` 从 token 解出 userId，登记进 `IPC_INVOKE_ALLOWLIST`）：
+
+| 通道 | 返回 | 说明 |
+|---|---|---|
+| `personalization:memoryFileInfo` | `{ path, overLimit }` 或 null | 确保文件存在后返回路径与是否超限；文件面未装配返回 null |
+| `personalization:openMemoryFile` | 路径 | `shell.openPath`，失败抛 `MEMORY_FILE_OPEN_FAILED` |
+| `personalization:revealMemoryFile` | 无 | `shell.showItemInFolder`，失败抛 `MEMORY_FILE_REVEAL_FAILED` |
+
+### §5.10 两项功能的交界（RM21）
+
+保留期清扫只遍历 `transcripts/` 目录，记忆文件在 `memory/` 下，结构上不可能被清扫波及（Claude Code 同款：记忆目录排除在会话清扫之外）。
+
+## §6 模块落点
+
+| 位置 | 改动 | 归属 |
+|---|---|---|
+| `packages/tianshu-core/src/session-transcript/retention.ts` | 新增：`TranscriptRetention` 类型、缺省值、上下限常量、`parseTranscriptRetention` | RP |
+| `packages/tianshu-core/src/session-transcript/file-store.ts` | `modifiedAt` | RP |
+| `packages/tianshu-core/src/session-transcript/projector.ts` | `sweepExpired` | RP |
+| `packages/tianshu-core/src/session-transcript/index.ts` | 导出 retention | RP |
+| `packages/tianshu-core/src/personalization-config.ts` | `memoryProfileUserIdOf`（画像键反解） | MF |
+| `electron/domains/app-settings/option-store.ts` | `OPTION_NAMES.transcriptsRetention`、并入缓存保留名集 | RP |
+| `electron/domains/ai/chat/session-transcript.ts` | 设置读值缓存扩成两项、`sweepExpired`、`startTranscriptRetentionSweeps` | RP |
+| `electron/domains/app-settings/settings.service.ts` | 两个保留期通道；`settings:getAll` 叠加、`settings:set` 分流 | RP / MF |
+| `electron/Application.ts` | 启动清扫与定时器；注册记忆文件目录；启动回填；被控面 save 换入口 | RP / MF |
+| `electron/commons/paths.ts` | `memoryDir`、`memoryUserDir` | MF |
+| `electron/commons/tianshu-data.ts` | 冷拷贝清单加记忆目录 | MF |
+| `electron/domains/ai/personalization/memory-file.ts` | 新增：文件面全部逻辑 | MF |
+| `electron/domains/ai/personalization/personalization.repo.ts` | 读叠加 | MF |
+| `electron/domains/ai/personalization/memory.service.ts`、`memory-scheduler.ts` | 写入口收敛；三个 IPC 通道 | MF |
+| `electron/domains/backup/snapshot.ts` | `BACKUP_ASSET_DIRS` 加 `memory` | MF |
+| `electron/commons/ipc-channels.ts` | 白名单登记 | RP / MF |
+| `src-react/domains/app-settings/api/settings.api.ts`、`memory.api.ts` | 客户端方法 | RP / MF |
+| `src-react/domains/app-settings/components/StorageGroup.tsx` | 保留期行 | RP |
+| `src-react/domains/app-settings/components/MemoryGroup.tsx` | 记忆文件行 | MF |
+| `src-react/i18n/locales/{zh-CN,en-US}/settings.json` | 文案 | RP / MF |
+| `apps/tianshu-server/src/commons/config/tianshu-config.entity.ts`、`src/config/config.yml` | `transcript.retention` 段 | RP |
+| `apps/tianshu-server/src/core/transcript.module.ts`、`session-transcript.service.ts` | 配置注入；启动 + 每日清扫 | RP |
+
+## §7 测试策略
+
+| 层 | 覆盖 |
+|---|---|
+| core 单测 | `retention.test.ts`：§4.1 归一表逐行（含 `malformed` 标志）。`file-store.test.ts`：`modifiedAt` 的三态。`projector.test.ts`：过期删除 / 新鲜保留 / 尾链内复核（初筛后被写）跳过 / 未收尾回合跳过 / 坏参数返回 0 / 单文件失败不中断 / 记录开关关闭时照常清扫。`personalization-budget.test.ts`：`memoryProfileUserIdOf` |
+| 桌面主进程单测 | 门面：保留期读值缓存、`sweepExpired`（含不可解析即 0 并告警）、缓存失效后重读；定时器触发清扫。`settings.service.test.ts`：两个保留期通道的 patch 合并与校验、写入后失效缓存并清扫；`getAll` 叠加与 `set` 分流。`memory-file.test.ts`：归一、截限、原子写与权限、读回、缺席回落、启动回填幂等、影子行失败不致命、文件写失败上抛。备份契约测试更新；冷拷贝清单；IPC 白名单；`Application` 绑定测试 |
+| 桌面渲染层单测 | `StorageGroup`：保留期行渲染、失焦提交、中间值不发请求、失败回滚。`MemoryGroup`：记忆文件行、两个按钮的错误提示、超限提示。i18n 键 zh-CN / en-US 对齐 |
+| 服务端单测 | 配置缺省；启动清扫（含保留期）；不可解析即不清扫并告警；每日定时器与销毁清理 |
+| 回归 | packages、桌面、服务端全量单测；两端 lint；drift；服务端 build → bundle → export-openapi → test；E2E 冒烟 |
+
+保留期与记忆文件的测试都用临时目录 + 注入时钟 / `utimes` 设置 mtime，不依赖真实等待。
+
+## §8 分批
+
+| 任务 | 内容 | 依赖 |
+|---|---|---|
+| RM-T1 | core：保留期归一、`modifiedAt`、`sweepExpired` | 无 |
+| RM-T2 | 桌面主进程：设置项、读值缓存、门面清扫与定时器、两个设置通道、启动接线 | T1 |
+| RM-T3 | 桌面界面：保留期行与文案 | T2 |
+| RM-T4 | 无头端：配置段、启动 + 每日清扫 | T1 |
+| RM-T5 | 桌面主进程：记忆文件模块、四个写入口与两个读入口收敛、启动回填、备份与冷拷贝 | 无 |
+| RM-T6 | 桌面界面：三个 IPC 通道、记忆文件行与文案 | T5 |
+| RM-T7 | 文档同步（CLAUDE.md、服务端配置说明、术语表） | T2–T6 |
+
+T1–T4（RP）与 T5–T6（MF）互不依赖，除 `settings.service.ts`、`Application.ts`、`ipc-channels.ts`、i18n 文件四个交汇点，按任务顺序串行执行即可。
+
+## §9 可用性代价表
+
+| 代价 | 说明 | 缓解 |
+|---|---|---|
+| 过期会话的留痕丢失 | 记录文件被删后，删尾墓碑、旧的回合与 hook 运行记录不在了；库内消息不受影响，文件可回填 | 缺省 30 天；可关闭；设置页写明 |
+| 长期未活动会话首回合 hook 载荷无路径 | §4.5 | 既有行为，文档写明 |
+| 记忆真源迁到文件 | 只备份 option 行的旧习惯会漏掉手改内容；旧备份档不含记忆目录 | `memory` 进备份范围；旧档恢复时本地目录保留 |
+| 手改超过 8000 字符 | 注入与界面展示只取前 8000 | 文件不动；界面提示 |
+| 每次读画像多一次小文件读 | 对话请求、定时器 tick、设置页 | 最多几十 KB；不缓存换来「改了即生效」 |
+| 删除文件不等于清空 | 回落影子行，下次启动回填 | 文档写明；用重置或清空内容 |
+
+## §10 留给后续的（不入本批）
+
+- 磁盘预算轨（OpenClaw 的 `maxDiskBytes`）与归档中间态；置顶会话豁免。
+- 保留期清扫的可观测事件（Claude Code 有 `retention_sweep` 遥测事件）；目前只落日志。
+- 记忆的话题文件与每日日志（「索引常驻 + 明细按需」的两级加载）；画像预算下调到业界画像一侧的量级。
+- 模型在对话里自主维护记忆文件：工具面与提示词（告知路径、写入纪律、超限处理）。
+- 记忆文件的跨产品导入（Claude Code / OpenClaw / Hermes 的记忆文件）。
+- 无头端的记忆整理与记忆文件面。
+- TR spec §4.4 触发表里「hook 取 `transcript_path` → await 同步后返回路径」与实现（`existingFilePath` 不同步）的出入，待 TR spec 勘误。
+
+## §11 验收
+
+1. 把一个记录文件的 mtime 改到 31 天前，重启应用（或等每日清扫）：文件被删；对应会话仍在列表里，发一条消息后文件由库回填重建。
+2. mtime 在 29 天前的文件不动；有未收尾回合的会话文件不动。
+3. 设置 → 存储里关闭「记录文件保留期」后，过期文件不再被删；把天数从 365 改成 7（先全选再输入）的过程中，只有提交值 7 触发一次清扫。
+4. 把 `transcriptsRetention` 行改成坏 JSON：不清扫、日志有告警；设置页显示为关闭。
+5. 无头端 `config.yml` 配 `tianshu.transcript.retention.enabled: false` 后启动不清扫；缺省配置下过期文件被删，日志有删除数。
+6. 升级后首次启动：`~/.tianshu/app/memory/<userId>/memory.md` 出现，内容与此前设置页里的画像一致。
+7. 用外部编辑器改 `memory.md` 并保存后，不重启应用直接发一条对话：新内容进入对话；设置页刷新后显示新内容。
+8. 设置页「打开」能打开文件；备份档里有 `memory/` 目录，恢复后记忆文件随之回来。
+9. 把 `memory.md` 写到 9000 字符：对话里注入的画像被截到 8000，设置页出现超限提示，文件本身没有被改写。
+10. 全量验证矩阵全零（packages / 桌面 / 服务端单测、两端 lint、drift、服务端 build → bundle → export-openapi → test、E2E 冒烟）。
+
+## §12 裁定总表
+
+### 设计期裁定
+
+| 编号 | 裁定 | 依据 | 错了的代价 |
+|---|---|---|---|
+| RM1 | 保留期缺省开启 30 天、可关闭；配置形 `{ enabled, days }`，不用「0 = 永不过期」 | 业界 30 天最常见；0 与全删只差一次手滑 | 缺省偏激进或偏保守，用户可调 |
+| RM2 | 时钟取记录文件 mtime | 「最后活动」是共识；文件系统时间即文件年龄 | 拷贝让 mtime 变新只会延后删除 |
+| RM3 | 不可解析 = 关闭并告警；days 取整后小于 1 即不可解析，上限夹 3650 | Claude Code fail-safe | 坏行让清扫停摆，但有告警可查 |
+| RM4 | 清扫不受记录开关约束 | 清理非写入，同 `remove` / `sweepOrphans` | 关了开关的用户旧文件仍会过期 |
+| RM5 | 启动 + 每 24 小时 + 设置变更后立即一次 | 常驻进程；过期最多晚一天 | 无 |
+| RM6 | 尾链内复核 + 未收尾回合让位 | Gemini 活动会话豁免；与同一会话的追加不交错 | 无 |
+| RM7 | 不设置顶 / 归档豁免 | 文件可回填；业界豁免主要针对容量驱逐 | 置顶会话的旧留痕会丢 |
+| RM8 | 不改 `existingFilePath`；首回合 hook 载荷缺路径只作文档说明 | 既有行为，非本批引入 | hook 作者感知不到路径缺席的原因 |
+| RM9 | 归一函数单份在 core；服务端走 `config.yml` | 两端同语义；服务端配置口径先例 | 无 |
+| RM10 | 桌面经专用通道读写，并入缓存保留名集 | 同执行历史保留的先例 | 无 |
+| RM11 | 画像记忆以文件为真源，option 行降为影子行 | 文件派无一例外；双向同步无业界先例且恢复备份时会盖数据 | 存储位置迁移带来的备份、降级边界（§5.6） |
+| RM12 | 路径 `memory/<userId>/memory.md`，0700 / 0600，原子写 | 每用户一目录；敏感内容同记录文件纪律 | 无 |
+| RM13 | 截限只作用于生效副本；程序写入不截限 | OpenClaw 语义；与现行「存全文读截断」一致 | 超限文件靠界面提示发现 |
+| RM14 | 四个写入口收敛；文件写失败即保存失败；影子行失败只告警、落原文 | 真源写不进去不能报成功；未装配时零回归 | 无 |
+| RM15 | 两个读入口叠加文件值，不缓存 | 同 option 行「改了即生效」口径 | 每次读多一次小文件读 |
+| RM16 | 启动回填幂等；删除文件不等于清空 | 升级不断忆；删除多为误操作 | 想靠删文件清空的用户清不掉 |
+| RM17 | 目录经显式注册注入，模块不静态依赖 `paths.ts` | `personalization.repo.ts` 的间接依赖面很宽 | 漏注册时文件面静默关闭，由绑定测试兜住 |
+| RM18 | `memory` 进备份范围与冷拷贝清单 | 真源在盘上 | 旧备份档不带记忆目录 |
+| RM19 | 记忆文件行：路径 + 打开 + 显示位置 + 超限提示；动作前确保文件存在 | hook 配置「打开」先例 | 无 |
+| RM20 | 不做：无头端记忆文件面、手动记忆文件、日志与话题文件、frontmatter、模型自主维护、会话内快照 | §2 Non-goals | 无 |
+| RM21 | 保留期清扫只作用于 `transcripts/` | Claude Code 记忆目录豁免 | 无 |
+
+### 执行期裁定
+
+（计划执行期间新增的裁定续编于此，格式同上。）

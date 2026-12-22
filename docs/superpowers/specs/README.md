@@ -40,7 +40,7 @@
 | AR | 红队审查整改批（audit-remediation，AR-T1 假红根除/T2 迁移器/T3 drift 消亡令/T4 team key 可见化/T5 chat 拆分/T6 Windows 冒烟/T7 复杂度台账） | 12-05-audit-remediation(-design) |
 | EN | uitest 工程版战线（EN1-EN16：configJson/vars/loop-branch/matcher/datasets/retry/netMocks/HAR/网络记录/AI 推导/自愈升级/视觉/trace/批并发/flake 率/失败聚类） | 12-07-uitest-engineering(-design) |
 | PA | uitest 感知与动作战线（PA1–PA8：快照修复与定向/iframe 作用域/iframe 感知与编写面/动作补齐/文件上传/对话框与下载断言/会话工具面对齐/录制器对齐） | 12-10-uitest-perception-action(-design)；批 4a 计划 ../plans/12-12-uitest-perception-action-batch4a；批 4b 计划 ../plans/12-14-uitest-perception-action-batch4b；批 4c 计划 ../plans/12-15-uitest-perception-action-batch4c；批 5 计划 ../plans/12-16-uitest-perception-action-batch5；补充修复计划 ../plans/12-16-uitest-recorder-change-select |
-| DR | uitest 桌面端界面重做战线（DR1–DR81；批 1 用例库 / 批 2 运行结果 / 批 3 详情与编辑 / 批 4 概览与收尾）。`DR\d+` 是这份 spec 自己的条款号（如 DR22），不是 R 编号。计划级的裁定代号是另一套：批 2 `R-n`、批 3 `B3-n`（如 B3-7），各自只在那份计划里连续，正文见各计划文件头的「裁定一览」与末尾的「执行期勘误」 | 12-19-uitest-desktop-ui-redesign-design；批 1 计划 ../plans/12-19-uitest-desktop-ui-redesign-batch1；批 2 计划 ../plans/12-20-uitest-desktop-ui-redesign-batch2；批 3 计划 ../plans/12-21-uitest-desktop-ui-redesign-batch3 |
+| DR | uitest 桌面端界面重做战线（DR1–DR81；批 1 用例库 / 批 2 运行结果 / 批 3 详情与编辑 / 批 4 概览与收尾）。`DR\d+` 是这份 spec 自己的条款号（如 DR22），不是 R 编号。计划级的裁定代号是另一套：批 2 `R-n`、批 3 `B3-n`（如 B3-7）、批 4 `B4-n`（如 B4-17），各自只在那份计划里连续，正文见各计划文件头的「裁定一览」与末尾的「执行期勘误」 | 12-19-uitest-desktop-ui-redesign-design；批 1 计划 ../plans/12-19-uitest-desktop-ui-redesign-batch1；批 2 计划 ../plans/12-20-uitest-desktop-ui-redesign-batch2；批 3 计划 ../plans/12-21-uitest-desktop-ui-redesign-batch3；批 4 计划 ../plans/12-22-uitest-desktop-ui-redesign-batch4 |
 | A2/A4/A5/A7/A9/A10 | mobile-desktop-gap 批任务（A2 另见 unify-langchain，二义） | 10-25-mobile-desktop-gap |
 
 ## R 编号分段索引

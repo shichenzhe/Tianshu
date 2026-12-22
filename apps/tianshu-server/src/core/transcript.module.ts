@@ -56,7 +56,9 @@ export function transcriptOptionsOf(
       provide: SESSION_TRANSCRIPT_OPTIONS,
       inject: [ConfigService],
       useFactory: (configService: ConfigService): SessionTranscriptOptions =>
-        transcriptOptionsOf(configService.get.bind(configService)),
+        transcriptOptionsOf(<T>(key: string, defaultValue: T): T =>
+          configService.get<T>(key, defaultValue),
+        ),
     },
     SessionTranscriptService,
   ],

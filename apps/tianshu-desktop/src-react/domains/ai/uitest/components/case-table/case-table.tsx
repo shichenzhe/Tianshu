@@ -3,7 +3,8 @@
  * 用例表格（DR 批1 Task 13，规格 2026-12-19 DR16–DR21）：<table> 语义。
  * 列：复选框、名称（第二行是标签与「团队只读」「不稳定」「已停用」徽标；停用
  * 的行名称变灰）、目录、优先级、步骤数、最近结果、近 10 次、耗时、最近运行、
- * 行操作。没有值的格显示「-」；目录已不存在的行落在「未分组」。
+ * 行操作。没有值的格显示「-」；目录已不存在的行落在「未分组」（目录名经
+ * lib/display 的 folderName，与运行记录表共用——DR 批4 Task 12）。
  * - 可排序的列（名称 / 优先级 / 步骤 / 最近结果 / 最近运行）表头是按钮，点
  *   一下调 onSort（useCaseTable 的 toggleSort）；<th> 上带 aria-sort——当前列
  *   是 ascending / descending，其余可排序列是 none。空值恒在最后由
@@ -27,7 +28,9 @@
  * - 行点击进详情，团队只读行也能点进去（DR18）。行尾悬停（或键盘聚焦进来）
  *   露出「运行」与「⋯」（CaseRowMenu）；两处「运行」共用 useRunCase 的一份。
  * - 表头粘住（sticky）配的是分离边框模型，行分隔线挂在 td / th 上而不是 tr
- *   ——见表格处的说明；jsdom 不应用 CSS，这条只有代码依据、待目视。
+ *   ——见表格处的说明；表头类串引 runs-classes 的 STICKY_HEADER_CLASS（DR 批4
+ *   Task 12 起与运行记录表、凭据表共用一份）。jsdom 不应用 CSS，这条只有代码
+ *   依据、待目视。
  * - 行是 memo 组件（DR 批1 终审修复）：行收的都是稳定引用（行对象、目录名
  *   表、运行统计、布尔值、稳定的 toggle 与 rowActions），输入没变的行在
  *   翻另一行的复选框、某一行自己开跑时不再重渲染——行里有复选框、菜单、
@@ -40,7 +43,6 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react";
-import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import {
@@ -80,10 +82,11 @@ import {
   type CaseSort,
   type CaseSortKey,
 } from "../../lib/case-table";
-import { countSteps } from "../../lib/display";
+import { countSteps, folderName } from "../../lib/display";
 import { RUNS_PATH } from "../../lib/run-list";
 import type { RowSelection } from "../../hooks/use-row-selection";
 import { LastRunsBar } from "../last-runs-bar";
+import { STICKY_HEADER_CLASS } from "../runs-classes";
 import { StatusPill } from "../status-pill";
 import {
   CaseRowMenu,
@@ -184,7 +187,7 @@ function CaseTableHead({
 }) {
   const { t } = useTranslation(["uitest"]);
   return (
-    <TableHeader className="sticky top-0 z-10 bg-background [&_tr]:border-b-0 [&_th]:border-b [&_th]:border-primary/10">
+    <TableHeader className={STICKY_HEADER_CLASS}>
       <TableRow className="border-b-0 hover:bg-transparent">
         <TableHead className="w-10">
           <Checkbox
@@ -333,7 +336,7 @@ const CaseTableRow = memo(function CaseTableRow({
       </TableCell>
       <NameCell row={row} flaky={stat?.flaky === true} />
       <TableCell className="max-w-[160px] truncate text-muted-foreground">
-        {folderName(row, folderNames, t)}
+        {folderName(row.folderId, folderNames, t)}
       </TableCell>
       <TableCell className="text-muted-foreground">
         {priority === null ? EMPTY_CELL : t(`uitest:priority.p${priority}`)}
@@ -364,17 +367,6 @@ const CaseTableRow = memo(function CaseTableRow({
     </TableRow>
   );
 });
-
-/** 这一行的目录名：没目录、或目录已不在列表里（别处删了）都算「未分组」 */
-function folderName(
-  row: UitestCaseRow,
-  folderNames: ReadonlyMap<number, string>,
-  t: TFunction,
-): string {
-  const name =
-    row.folderId === null ? undefined : folderNames.get(row.folderId);
-  return name ?? t("uitest:folder.ungrouped");
-}
 
 /** 名称格：第一行名称（停用的行变灰），第二行标签与徽标 */
 function NameCell({ row, flaky }: { row: UitestCaseRow; flaky: boolean }) {

@@ -15,10 +15,11 @@
  * - 表头粘住：照 CaseTable 用裸 <table> + 表格基件的头 / 行 / 格——基件 <Table> 自带
  *   一层 overflow-auto 包裹，粘住的表头要贴着真正的滚动容器；粘住的表头要配分离边框
  *   模型（基件的边框挂在 tr 上，粘住的 thead 的下边框会随滚动走掉），边框挪到单元格。
+ *   表头类串引 runs-classes 的 STICKY_HEADER_CLASS（DR 批4 Task 12 起两张表与凭据表
+ *   共用一份）；第二行的目录名经 lib/display 的 folderName（与 CaseTable 共用）。
  * - 分页：上一页（第一页禁用）/ 下一页（最后一页禁用）/「第 N / M 页 · 共 T 条」。
  */
 import type { JSX, MouseEvent, ReactNode } from "react";
-import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { ChevronLeft, ChevronRight } from "lucide-react";
@@ -36,9 +37,9 @@ import {
   formatDuration,
 } from "@/domains/ai/automation/lib/run-display";
 import type { UitestRunListRow } from "../api/uitest.api";
-import { triggerTypeKey } from "../lib/display";
+import { folderName, triggerTypeKey } from "../lib/display";
 import { RUNS_PATH } from "../lib/run-list";
-import { HOVER_CLASS } from "./runs-classes";
+import { HOVER_CLASS, STICKY_HEADER_CLASS } from "./runs-classes";
 import { StatusPill } from "./status-pill";
 
 /** 失败原因格的占位（没有原因） */
@@ -90,7 +91,7 @@ export function RunTable({
       {/* 粘住的表头要配分离边框模型（基件 <Table> 的边框挂在 tr 上，粘住的 thead 的
           下边框会随滚动走掉）：边框挪到单元格，照 CaseTable 的做法 */}
       <table className="w-full caption-bottom text-sm border-separate border-spacing-0">
-        <TableHeader className="sticky top-0 z-10 bg-background [&_tr]:border-b-0 [&_th]:border-b [&_th]:border-primary/10">
+        <TableHeader className={STICKY_HEADER_CLASS}>
           <TableRow className="border-b-0 hover:bg-transparent">
             {columnKeys(showCase).map((key) => (
               <TableHead key={key}>{t(`uitest:runs.${key}`)}</TableHead>
@@ -223,18 +224,6 @@ function RunTableRow({
         {formatDateTime(row.startedAt)}
       </TableCell>
     </TableRow>
-  );
-}
-
-/** 这一行的目录名：没目录、或目录已不在列表里（别处删了）都算「未分组」 */
-function folderName(
-  folderId: number | null,
-  folderNames: ReadonlyMap<number, string>,
-  t: TFunction,
-): string {
-  return (
-    (folderId === null ? undefined : folderNames.get(folderId)) ??
-    t("uitest:folder.ungrouped")
   );
 }
 

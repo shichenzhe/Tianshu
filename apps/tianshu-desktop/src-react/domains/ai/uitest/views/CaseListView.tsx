@@ -6,8 +6,11 @@
  * + 右栏：顶部是批量运行进度条（有批量在跑才出），其下统计条、工具条、
  * 批量条、表格。自 DR 批1 起不再写旧的 zustand 用例 store（DR71——那个
  * 文件已随 DR 批3 Task 15 删除）。
- * - 数据与视图状态（目录范围、筛选、统计条、排序、多选）都在 useCaseTable；
- *   这里只做四态切换与对话框编排。加载中 / 出错态占满整块（目录树也不出）：
+ * - 取数、派生与多选在 useCaseTable，视图状态（目录范围、筛选、统计条、排序）在
+ *   地址上（DR 批4 Task 12，useCaseListView——刷新、深链接、从详情页返回都保持，
+ *   写入一律 replace）；页面把两处接起来：`const view = useCaseListView();
+ *   const table = useCaseTable(view)`。这里只做四态切换与对话框编排。加载中 /
+ *   出错态占满整块（目录树也不出）：
  *   首次加载失败的查询进出错态——「用例加载失败：原因」加「重试」，不静默
  *   伪装成空态；已有数据时后台重拉失败（运行结束后的失效重拉等）不进出
  *   错态，表格与进度条留在原处，只 toast 一次原因（同一原因再失败一次再
@@ -40,18 +43,13 @@
  *   不能因此没有「停止」）。
  * - 目录树收起且范围不是「全部用例」时，工具条上给一枚「目录：X ✕」范围
  *   标签（收起后没有别处写着表格显示的是哪个目录）。
+ * - 「清除筛选」只清搜索与四个筛选条件、统计条回「全部」；目录范围与排序不动
+ *   （view.clearFilter）——搜索框随地址上的搜索词清空。
  * - 发布 / 同步的目标连接取自 hooks/use-team-conn-id 的 useTeamConnId
  *   （["server","connections"]，DR 批3 Task 10 起与用例详情页共用），经
  *   rowActions 传给每一行的菜单。
  */
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
@@ -85,7 +83,6 @@ import {
 } from "../api/uitest.api";
 import { useBatchRunStore } from "../store/batch-run.store";
 import {
-  EMPTY_CASE_FILTER,
   isPublished,
   toPriority,
   type CaseFilter,
@@ -93,20 +90,23 @@ import {
   type FolderScope,
   type HealthChip,
 } from "../lib/case-table";
+import { useCaseTable, type UseCaseTableResult } from "../hooks/use-case-table";
 import {
-  useCaseTable,
-  type BackgroundFailure,
-  type UseCaseTableResult,
-} from "../hooks/use-case-table";
+  useCaseListView,
+  type CaseListViewState,
+} from "../hooks/use-case-list-view";
+import { useBackgroundFailureNotice } from "../hooks/use-background-failure-notice";
 import { invalidateAfterCaseWrite } from "../hooks/invalidate-after-case-write";
 import type { ReturnFocusTarget } from "../hooks/use-return-focus";
 import { useTeamConnId } from "../hooks/use-team-conn-id";
 
 export default function CaseListView() {
-  const table = useCaseTable();
+  // 视图状态在地址上；表格的取数、派生与多选读它
+  const view = useCaseListView();
+  const table = useCaseTable(view);
   const [collapsed, setCollapsed] = useFolderTreeCollapsed();
   const teamConnId = useTeamConnId();
-  useBackgroundFailureNotice(table.backgroundError);
+  useBackgroundFailureNotice(table.backgroundError, "uitest:list.loadFailed");
 
   // 加载 / 出错态占满整块（目录树也不出），进度条仍挂在顶部
   if (table.loading) {
@@ -149,6 +149,7 @@ export default function CaseListView() {
       )}
       <CaseListPane
         table={table}
+        view={view}
         teamConnId={teamConnId}
         folderTreeCollapsed={collapsed}
       />
@@ -171,19 +172,6 @@ function FullState({
       {children}
     </div>
   );
-}
-
-/** 已有数据时后台重拉失败：提示一次原因，页面照旧。依赖取「原因 + 该查询
- *  第几次失败」——同一原因连着失败两次也各提示一次 */
-function useBackgroundFailureNotice(failure: BackgroundFailure | null): void {
-  const { t } = useTranslation(["uitest"]);
-  const message = failure?.message ?? null;
-  const attempt = failure?.attempt ?? 0;
-  useEffect(() => {
-    if (message !== null) {
-      toast.error(t("uitest:list.loadFailed", { message }));
-    }
-  }, [message, attempt, t]);
 }
 
 /** 工具条的筛选有没有条件在生效（空白搜索等于没搜） */
@@ -489,7 +477,7 @@ function rowsOf(cases: UitestCaseRow[], ids: number[]): UitestCaseRow[] {
 }
 
 /** 目录树收起时工具条上范围标签的文字：选中目录的名称；「未分组」。「全部
- *  用例」不出；目录已不在列表里（useScopeFallback 随即回「全部用例」）也不出 */
+ *  用例」不出；目录已不在列表里（生效的范围随即回落「全部用例」）也不出 */
 function scopeChipName(
   scope: FolderScope,
   folders: UitestFolderRow[],
@@ -501,13 +489,16 @@ function scopeChipName(
 }
 
 /** 右栏：统计条、工具条、批量条、表格与两个空态；批量运行进度条在右栏顶部、
- *  两种页面形态之外（加载 / 出错态由 CaseListView 的 FullState 挂同一个） */
+ *  两种页面形态之外（加载 / 出错态由 CaseListView 的 FullState 挂同一个）。
+ *  view 是地址上的视图状态：搜索框的文字与输入法回调、清除筛选从这里取 */
 function CaseListPane({
   table,
+  view,
   teamConnId,
   folderTreeCollapsed,
 }: {
   table: UseCaseTableResult;
+  view: CaseListViewState;
   teamConnId: string | null;
   folderTreeCollapsed: boolean;
 }) {
@@ -553,6 +544,10 @@ function CaseListPane({
           <CaseToolbar
             filter={table.filter}
             onFilterChange={table.setFilter}
+            searchText={view.text}
+            onSearchChange={view.onChange}
+            onSearchCompositionStart={view.onCompositionStart}
+            onSearchCompositionEnd={view.onCompositionEnd}
             tagOptions={table.tagOptions}
             count={table.rows.length}
             fetching={table.fetching}
@@ -580,12 +575,7 @@ function CaseListPane({
             {...batch.handlers}
           />
           {table.rows.length === 0 ? (
-            <NoMatchState
-              onClear={() => {
-                table.setFilter(EMPTY_CASE_FILTER);
-                table.setChip("all");
-              }}
-            />
+            <NoMatchState onClear={view.clearFilter} />
           ) : (
             <CaseTable
               rows={table.rows}

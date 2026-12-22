@@ -5,6 +5,8 @@
  * 文案与步骤摘要。upperFirst、parseStepsOrEmpty（兜底解析→空列表）、
  * 「parseSteps 抛错→文案」与「标签输入→数组 / tagsJson」单份在此
  * （团队面板/create-case-dialog/CaseDetailView/RunView 等共用）。
+ * folderName（DR 批4 Task 12）：表格里一行的目录名，用例表与运行记录表共用——自
+ * runs-table.tsx 搬出，case-table.tsx 那份（收整行）删掉改引。
  * runStatusKey 对 status 穷举但消费侧不写依赖 running 死分支的穷举
  * switch（runCase 返回恒为终态）。
  * stepKindLabelKey（DR 批2 Task 6）：结果行上的 stepKind 是 string（不是
@@ -15,6 +17,7 @@
  * 前缀（framePrefix）——「哪些形态消费 frames」的判据单份在
  * lib/frames-usage.ts（framesConsumedByStep），表单与闸共用。
  */
+import type { TFunction } from "i18next";
 import { framePathLabel } from "@tianshu/core/uitest/aria";
 import {
   framesOf,
@@ -125,6 +128,19 @@ export function tagsToArray(text: string): string[] {
 export function tagsToJson(text: string): string | undefined {
   const list = tagsToArray(text);
   return list.length > 0 ? JSON.stringify(list) : undefined;
+}
+
+/** 表格里一行的目录名：没目录、或目录已不在列表里（别处删了）都算「未分组」——
+ *  用例表与运行记录表共用（DR 批4 Task 12） */
+export function folderName(
+  folderId: number | null,
+  folderNames: ReadonlyMap<number, string>,
+  t: TFunction,
+): string {
+  return (
+    (folderId === null ? undefined : folderNames.get(folderId)) ??
+    t("uitest:folder.ungrouped")
+  );
 }
 
 /** parseSteps 结果：成功得步骤序列，失败得可读原因 */

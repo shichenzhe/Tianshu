@@ -3,11 +3,12 @@
  * 运行记录页工具条（DR 批2 Task 8，规格 DR35）：搜索框、触发方式下拉、时间范围
  * 下拉、右侧「清理旧记录…」（没有工作空间时禁用）。这里不持状态——筛选在 URL 上
  * （裁定 R-22），每次变化原样回传给页面。
- * - 搜索框是受控输入：文字与 onChange 都由页面给（输入即时上屏，写回 URL 由页面
- *   防抖）。输入法的 compositionstart / compositionend 也原样转给页面（compositionend
- *   带上元素此刻的值）——合成期间页面不排防抖计时器（拼音中间态不进 URL），上屏的
- *   词由 compositionend 自己补排：原样提交时 React 对值未变的 input 不发 onChange，
- *   不能指望「compositionend 之后那个 input」去排。
+ * - 搜索框是两张列表页共用的 SearchBox（DR 批4 Task 12，台账 P3-92）：受控输入，
+ *   文字与 onChange 都由页面给（输入即时上屏，写回 URL 由页面防抖）。输入法的
+ *   compositionstart / compositionend 也原样转给页面（compositionend 带上元素此刻
+ *   的值）——合成期间页面不排防抖计时器（拼音中间态不进 URL），上屏的词由
+ *   compositionend 自己补排：原样提交时 React 对值未变的 input 不发 onChange，不能
+ *   指望「compositionend 之后那个 input」去排。
  * - 两个下拉都是 Radix Select：value 是字符串、不许空串项——「全部触发方式」用哨兵
  *   值 any，在 onValueChange 里翻回 null；时间范围的四个值就是 RunRange 本身。选项
  *   全集取 lib/run-list 导出的 TRIGGER_TYPES / RUN_RANGES（解析 URL 的白名单是同一份）。
@@ -17,9 +18,8 @@
  */
 import type { JSX } from "react";
 import { useTranslation } from "react-i18next";
-import { Search, Trash2 } from "lucide-react";
+import { Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import {
   Select,
   SelectContent,
@@ -32,6 +32,7 @@ import type { UitestTriggerType } from "../api/uitest.api";
 import { triggerTypeKey } from "../lib/display";
 import { RUN_RANGES, TRIGGER_TYPES, type RunRange } from "../lib/run-list";
 import { HOVER_CLASS, POPOVER_CLASS } from "./runs-classes";
+import { SearchBox } from "./search-box";
 
 export interface RunsToolbarProps {
   /** 搜索框里的文字（受控；写回 URL 由页面防抖） */
@@ -88,6 +89,9 @@ export function RunsToolbar({
       <SearchBox
         value={search}
         onChange={onSearchChange}
+        placeholder={t("uitest:runs.searchPlaceholder")}
+        label={t("uitest:runs.searchLabel")}
+        testId="runs-search"
         onCompositionStart={onSearchCompositionStart}
         onCompositionEnd={onSearchCompositionEnd}
       />
@@ -157,41 +161,6 @@ export function RunsToolbar({
         <Trash2 aria-hidden="true" />
         {t("uitest:runs.prune")}
       </Button>
-    </div>
-  );
-}
-
-function SearchBox({
-  value,
-  onChange,
-  onCompositionStart,
-  onCompositionEnd,
-}: {
-  value: string;
-  onChange: (value: string) => void;
-  onCompositionStart: () => void;
-  onCompositionEnd: (value: string) => void;
-}): JSX.Element {
-  const { t } = useTranslation(["uitest"]);
-  return (
-    <div className="relative min-w-[200px] max-w-sm flex-1">
-      <Search
-        className="absolute left-2 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
-        aria-hidden="true"
-      />
-      <Input
-        type="search"
-        data-testid="runs-search"
-        className="h-7 pl-8"
-        value={value}
-        placeholder={t("uitest:runs.searchPlaceholder")}
-        aria-label={t("uitest:runs.searchLabel")}
-        onChange={(event) => onChange(event.target.value)}
-        onCompositionStart={onCompositionStart}
-        onCompositionEnd={(event) =>
-          onCompositionEnd(event.currentTarget.value)
-        }
-      />
     </div>
   );
 }

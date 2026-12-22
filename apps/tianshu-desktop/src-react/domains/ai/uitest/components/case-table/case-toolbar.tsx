@@ -9,8 +9,13 @@
  * - 「其它」是两个开关项：仅团队只读、仅私有——两个「仅」按定义互斥，勾上
  *   一个自动取消另一个（都勾上必得空结果）。
  * - 有条件生效时按钮高亮并带选中数（如「优先级 2」）。
- * - 筛选条件由 useCaseTable 持有，这里每次整体回传一个新的 CaseFilter；
- *   过滤本身在渲染层做（lib/case-table 的 filterCases），不发请求。
+ * - 筛选条件在地址上（页面经 useCaseListView 持有、useCaseTable 透传到这里），三个
+ *   下拉每次整体回传一个新的 CaseFilter；过滤本身在渲染层做（lib/case-table 的
+ *   filterCases），不发请求。
+ * - 搜索框是共用的 SearchBox（DR 批4 Task 12）：文字与输入法回调由页面单给
+ *   （searchText / onSearch*）——搜索词每击一键就写地址、不防抖，输入法合成期间不写；
+ *   filter.search 不再驱动输入框（它是去了首尾空格的地址上的值，输入框留着用户敲的
+ *   原样）。
  * - 目录树收起时表格可能只显示某个目录的子集，页面上却没有任何地方写着
  *   是哪个目录：收起且范围不是「全部用例」时工具条给一枚「目录：X ✕」标签，
  *   关掉即回「全部用例」（「未分组」同理）。
@@ -23,7 +28,7 @@
  */
 import { useCallback, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronDown, Plus, RefreshCw, Search, X } from "lucide-react";
+import { ChevronDown, Plus, RefreshCw, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -32,14 +37,21 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import type { UitestPriority } from "../../api/uitest.api";
 import { PRIORITY_OPTIONS, type CaseFilter } from "../../lib/case-table";
+import { SearchBox } from "../search-box";
 
 export interface CaseToolbarProps {
   filter: CaseFilter;
   onFilterChange: (next: CaseFilter) => void;
+  /** 搜索框里的文字（受控；写回地址由页面做，每击一键即写、不防抖） */
+  searchText: string;
+  onSearchChange: (value: string) => void;
+  /** 输入法合成开始：页面在合成期间不写回地址 */
+  onSearchCompositionStart: () => void;
+  /** 输入法合成结束（带输入框此刻的值）：页面据此补写 */
+  onSearchCompositionEnd: (value: string) => void;
   /** 标签筛选的选项：全部用例标签的并集（不随目录范围变） */
   tagOptions: string[];
   /** 当前过滤结果的行数 */
@@ -157,6 +169,10 @@ const OTHER_KEYS: OtherFilterKey[] = ["onlyTeam", "onlyPrivate"];
 export function CaseToolbar({
   filter,
   onFilterChange,
+  searchText,
+  onSearchChange,
+  onSearchCompositionStart,
+  onSearchCompositionEnd,
   tagOptions,
   count,
   fetching,
@@ -172,6 +188,7 @@ export function CaseToolbar({
   const { t } = useTranslation(["uitest"]);
   const patch = (next: Partial<CaseFilter>) =>
     onFilterChange({ ...filter, ...next });
+  const searchPlaceholder = t("uitest:table.searchPlaceholder");
   // 两个「仅」互斥：勾上一个就把另一个取消；取消一个不动另一个
   const toggleOther = (key: OtherFilterKey) =>
     key === "onlyTeam"
@@ -202,8 +219,12 @@ export function CaseToolbar({
         <ScopeChip name={scopeName} onClear={onClearScope} />
       )}
       <SearchBox
-        value={filter.search}
-        onChange={(search) => patch({ search })}
+        value={searchText}
+        onChange={onSearchChange}
+        placeholder={searchPlaceholder}
+        label={searchPlaceholder}
+        onCompositionStart={onSearchCompositionStart}
+        onCompositionEnd={onSearchCompositionEnd}
       />
       <FilterMenu<UitestPriority>
         testId="filter-priority"
@@ -275,33 +296,6 @@ export function CaseToolbar({
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
-    </div>
-  );
-}
-
-function SearchBox({
-  value,
-  onChange,
-}: {
-  value: string;
-  onChange: (value: string) => void;
-}) {
-  const { t } = useTranslation(["uitest"]);
-  const placeholder = t("uitest:table.searchPlaceholder");
-  return (
-    <div className="relative min-w-[220px] max-w-sm flex-1">
-      <Search
-        className="absolute left-2 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
-        aria-hidden="true"
-      />
-      <Input
-        type="search"
-        className="h-7 pl-8"
-        value={value}
-        placeholder={placeholder}
-        aria-label={placeholder}
-        onChange={(event) => onChange(event.target.value)}
-      />
     </div>
   );
 }

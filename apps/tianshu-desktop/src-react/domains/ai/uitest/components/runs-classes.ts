@@ -10,9 +10,9 @@
  * - POPOVER_CLASS：规范里的弹出层边框——border-border/50 + rounded-lg + shadow-lg。
  * - STICKY_HEADER_CLASS（DR 批4 Task 10 加）：粘住表格表头的类名串——给裸 <table>
  *   + 表格基件的 <TableHeader> 用（粘住的表头要贴着真正的滚动容器，且配分离边框
- *   模型，边框挪到单元格；做法见 runs-table.tsx 表格处的说明）。值照 runs-table /
- *   case-table 两张既有表的表头逐字；凭据表（Task 10）起从这里引，两张既有表在
- *   Task 12 改引。
+ *   模型，边框挪到单元格；做法见 runs-table.tsx 表格处的说明）。值照原 runs-table /
+ *   case-table 两张表的表头逐字；凭据表（Task 10）起从这里引，用例表与运行记录表
+ *   两张既有表自 DR 批4 Task 12 起也改引——三张表的表头只有这一份。
  * - LIST_FRAME_CLASS（DR 批4 Task 11 加）：团队页四个行列表（中心用例、调度、运行、
  *   团队凭据）的外框——圆角边框盒，行与行之间一条分隔线代替行距（裁定 B4-25，
  *   DR55「表格样式」的落地：行是两行的卡片式信息，不做带列头的 <table>）。行自己

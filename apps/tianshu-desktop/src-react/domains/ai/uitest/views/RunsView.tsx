@@ -23,8 +23,9 @@
  *   白）；一个工作空间都没有时查询不启用、也不算加载中，页面按空页显示——占位的
  *   旧列表不留在页面上（workspaceId 从有到无时列表查询换了键、不再启用），「清理旧
  *   记录…」禁用。目录名用 useFolderList：首次读取失败并入出错判定（否则所有行的第二
- *   行都静默显示「未分组」），有数据之后的重取失败 toast 一次原因——批 1 用例页的
- *   口径。刷新由全局失效负责（lib/query-invalidate-events：runStarted 失效
+ *   行都静默显示「未分组」），有数据之后的重取失败 toast 一次原因——与用例页共用
+ *   一份提示（hooks/use-background-failure-notice）。刷新由全局失效负责
+ *   （lib/query-invalidate-events：runStarted 失效
  *   ["uitest","runs"]、runFinished 失效 ["uitest"]），页面不订阅事件。
  * - 四态：读取中 / 出错且没有数据（重试）/ 空（没有筛选：「还没有运行记录」；有筛选：
  *   「没有符合筛选条件的运行记录」+ 清除筛选）/ 就绪。出错只算首次读取就失败的查询
@@ -56,7 +57,6 @@ import {
   useQueryClient,
   type UseQueryResult,
 } from "@tanstack/react-query";
-import { toast } from "sonner";
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import {
   UitestApi,
@@ -74,6 +74,7 @@ import {
   RunsLoading,
 } from "../components/runs-states";
 import { StatChips } from "../components/stat-chips";
+import { useBackgroundFailureNotice } from "../hooks/use-background-failure-notice";
 import { useFolderList } from "../hooks/use-folder-list";
 import { useWorkspaceList } from "../hooks/use-uitest-workspace";
 import {
@@ -186,23 +187,21 @@ function useRunList(query: RunListQuery): RunListState {
   };
 }
 
-/** 目录列表有数据之后的重取失败：toast 一次原因，页面照旧——批 1 用例页对同一件事
- *  的口径（use-case-table 的 backgroundError + CaseListView 的
- *  useBackgroundFailureNotice；两页统一时收成一份，台账 P3-92）。依赖取「原因 +
- *  该查询第几次失败」——同一原因连着失败两次也各提示一次 */
+/** 目录列表有数据之后的重取失败：toast 一次原因，页面照旧——与用例页同一件事，
+ *  两页共用 hooks/use-background-failure-notice（DR 批4 Task 12 收成一份，台账
+ *  P3-92）；这里只是从目录查询算出 notice（有数据、且出了错才有）再转调 */
 function useFolderFailureNotice(
   folders: UseQueryResult<UitestFolderRow[]>,
 ): void {
-  const { t } = useTranslation(["uitest"]);
-  const message =
+  useBackgroundFailureNotice(
     folders.error !== null && folders.data !== undefined
-      ? mapIpcError(folders.error)
-      : null;
-  useEffect(() => {
-    if (message !== null) {
-      toast.error(t("uitest:runs.folderLoadFailed", { message }));
-    }
-  }, [message, folders.errorUpdateCount, t]);
+      ? {
+          message: mapIpcError(folders.error),
+          attempt: folders.errorUpdateCount,
+        }
+      : null,
+    "uitest:runs.folderLoadFailed",
+  );
 }
 
 // —— 筛选写回 URL ——

@@ -3,31 +3,24 @@
  * 运行记录页的三个非就绪态（DR 批2 Task 8；修复轮 1 从 views/RunsView.tsx 搬出，
  * 纯搬运——行为、testid、文案键不变）：
  * - 读取中 runs-loading；
- * - 出错且没有数据 runs-error（原因 + 「重试」）；
+ * - 出错且没有数据 runs-error（原因 + 「重试」，按钮 runs-retry）；
  * - 两种空态：runs-empty「还没有运行记录」+ 一行提示；runs-empty-filtered「没有符合筛选
  *   条件的运行记录」+「清除筛选」（搜索词、状态格、触发方式、时间范围、页码一起清）。
+ * DR 批4 Task 7 修复轮 1 起读取中 / 出错两个是 components/load-states 基件的薄包装
+ * （概览页的同款状态也从那里来）——导出名、testid、文案键、类名与行为都没变；调用点
+ * （RunsView、用例详情的运行记录标签页、概览「最近运行」卡）与测试照旧认这里。
  */
 import type { JSX } from "react";
 import { useTranslation } from "react-i18next";
-import { CircleAlert, History, Loader2, Search } from "lucide-react";
+import { History, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import { EmptyState } from "./empty-state";
+import { LoadErrorState, LoadingState } from "./load-states";
 import { HOVER_CLASS } from "./runs-classes";
 
 export function RunsLoading(): JSX.Element {
-  const { t } = useTranslation(["uitest"]);
   return (
-    <div
-      data-testid="runs-loading"
-      className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground"
-    >
-      <Loader2
-        className="h-4 w-4 animate-spin text-primary"
-        aria-hidden="true"
-      />
-      {t("uitest:runs.loading")}
-    </div>
+    <LoadingState testId="runs-loading" messageKey="uitest:runs.loading" />
   );
 }
 
@@ -38,29 +31,14 @@ export function RunsLoadError({
   error: Error | null;
   onRetry: () => void;
 }): JSX.Element {
-  const { t } = useTranslation(["uitest", "common"]);
   return (
-    <div
-      data-testid="runs-error"
-      className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center"
-    >
-      <CircleAlert
-        className="h-10 w-10 text-destructive/60"
-        aria-hidden="true"
-      />
-      <p className="text-sm text-destructive">{t("uitest:runs.loadFailed")}</p>
-      {error !== null && (
-        <p className="text-xs text-muted-foreground">{mapIpcError(error)}</p>
-      )}
-      <Button
-        data-testid="runs-retry"
-        variant="outline"
-        className={HOVER_CLASS}
-        onClick={onRetry}
-      >
-        {t("common:retry")}
-      </Button>
-    </div>
+    <LoadErrorState
+      testId="runs-error"
+      retryTestId="runs-retry"
+      titleKey="uitest:runs.loadFailed"
+      error={error}
+      onRetry={onRetry}
+    />
   );
 }
 

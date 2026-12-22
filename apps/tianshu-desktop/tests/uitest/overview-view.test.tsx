@@ -6,6 +6,9 @@
  *   工作空间一个用例都没有——DR3，渲染用例页的引导空态，不出仪表盘）/ 就绪；一个工作
  *   空间都没有时概览查询不启用、也不算加载中；工作空间从有到无时概览查询手里的占位
  *   数据不把页面留在仪表盘上（noWorkspace 不看占位数据）
+ * - 有用例但一次都没跑过（Review Focus 2：整个窗口零运行）→ 照常出仪表盘，不是用例
+ *   空态：通过率「—」、两张图各一句空话、「需要关注」里是从未运行的用例；页面上没有
+ *   NaN / Infinity
  * - 指标卡四张（DR49）：值、与上一周期的比较、运行次数的拆分；时间范围进地址（B4-11）：
  *   切范围 replace 写 ?days=30、切回近 7 天把参数摘掉；切范围不回到读取态（换键期间
  *   上一份数据顶着，取到后卡片原地更新）；带着地址进来直接按它取，不认识的值回落 7 天
@@ -61,6 +64,7 @@ import type {
   UitestRunSummary,
 } from "../../src-react/domains/ai/uitest/api/uitest.api";
 import type {
+  OverviewActivity,
   OverviewAttentionItem,
   UitestOverview,
 } from "../../src-react/domains/ai/uitest/api/uitest-overview.api";
@@ -321,6 +325,76 @@ describe("OverviewView 四态（DR3；Review Focus）", () => {
     fireEvent.click(screen.getByRole("button", { name: "刷新" }));
     await waitFor(() =>
       expect(UitestOverviewApi.overview).toHaveBeenCalledTimes(2),
+    );
+  });
+});
+
+/** 有用例、但整个时间窗口一次运行都没有（Review Focus 2 的边界）：用例总数仍是 10；
+ *  活动面全 0（通过率两期都为 null、每天七格全 0、失败原因空）；健康面三个计数都 0，
+ *  「需要关注」只剩一行从未运行的 */
+function zeroRunOverview(): UitestOverview {
+  const base = makeOverview();
+  const activity: OverviewActivity = {
+    ...base.activity,
+    runs: 0,
+    prevRuns: 0,
+    byTrigger: { replay: 0, ai: 0, heal: 0, schedule: 0 },
+    passed: 0,
+    failed: 0,
+    error: 0,
+    passRate: null,
+    prevPassRate: null,
+    daily: base.activity.daily.map((day) => ({
+      ...day,
+      passed: 0,
+      failed: 0,
+      error: 0,
+    })),
+    reasons: [],
+  };
+  return makeOverview({
+    activity,
+    health: {
+      failing: 0,
+      failingStreak3: 0,
+      flaky: 0,
+      attention: [
+        makeAttention(6, {
+          reason: "neverRun",
+          priority: 0,
+          lastRunId: null,
+          lastRunAt: null,
+          lastStatus: null,
+        }),
+      ],
+    },
+  });
+}
+
+describe("OverviewView 有用例但一次都没跑过（DR3、B4-21；Review Focus：整个窗口零运行）", () => {
+  it("照常出仪表盘而不是用例空态：通过率「—」、两张图各一句空话、「需要关注」里是从未运行的用例；页面上没有 NaN / Infinity", async () => {
+    vi.mocked(UitestOverviewApi.overview).mockResolvedValue(zeroRunOverview());
+    renderOverview();
+    await ready();
+    // 用例总数是 10：不是「还没有用例」的空态
+    expect(screen.queryByText("还没有用例")).toBeNull();
+    const passRate = screen.getByTestId("overview-card-passRate");
+    expect(within(passRate).getByText("—")).toBeTruthy();
+    expect(passRate.textContent).toContain("这段时间还没有已完成的运行");
+    expect(screen.getByTestId("overview-card-failing").textContent).toContain(
+      "当前没有失败的用例",
+    );
+    expect(screen.getByTestId("overview-daily").textContent).toContain(
+      "这段时间还没有运行",
+    );
+    expect(screen.getByTestId("overview-reasons").textContent).toContain(
+      "这段时间没有失败的运行",
+    );
+    expect(screen.getAllByTestId(/^overview-attention-/)).toHaveLength(1);
+    const row = screen.getByTestId("overview-attention-6");
+    expect(within(row).getByText("优先级 P0，从未运行过")).toBeTruthy();
+    expect(screen.getByTestId("overview").textContent).not.toMatch(
+      /NaN|Infinity/,
     );
   });
 });

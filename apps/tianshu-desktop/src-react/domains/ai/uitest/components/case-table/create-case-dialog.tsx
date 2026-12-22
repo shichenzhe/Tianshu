@@ -19,6 +19,10 @@
  *   即「确定」（描述框的回车是换行，不提交）。
  * - 表单状态放在内层组件里，它随对话框内容一起挂载、一起卸载：每次打开都是
  *   空表单加调用方当时给的 defaultFolderId，上一次输入不会带进来。
+ * - 关框后焦点还给打开它的入口（DR 批4 Task 9，裁定 B4-22 / 台账 P3-90）：经
+ *   hooks/use-return-focus 接 onCloseAutoFocus；工具条「新建用例 ▾」的菜单项打开
+ *   时入口马上卸载，页面把下拉触发器经 returnFocusTo 传进来，空态的「新建用例」
+ *   是普通按钮、走缺省。
  */
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -43,6 +47,10 @@ import {
 import { tagsToJson } from "../../lib/display";
 import { useFolderList } from "../../hooks/use-folder-list";
 import {
+  useReturnFocus,
+  type ReturnFocusTarget,
+} from "../../hooks/use-return-focus";
+import {
   enterToSubmit,
   FormField,
   FormFooter,
@@ -53,6 +61,9 @@ import {
 export interface CreateCaseDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** 关框后焦点还给谁；不给就还给 open 变真的那一拍聚焦的元素（经菜单项打开时
+   *  调用方要把触发器传进来——hooks/use-return-focus） */
+  returnFocusTo?: ReturnFocusTarget;
   /** 落库归属空间（用例页解析的当前工作空间） */
   workspaceId: number;
   /** 目录下拉的初值：用例页当前选中的目录；null = 未分组 */
@@ -62,14 +73,21 @@ export interface CreateCaseDialogProps {
 export function CreateCaseDialog({
   open,
   onOpenChange,
+  returnFocusTo,
   workspaceId,
   defaultFolderId,
 }: CreateCaseDialogProps) {
   const { t } = useTranslation(["uitest"]);
   const { data: folders = [] } = useFolderList(workspaceId, { enabled: open });
+  const onCloseAutoFocus = useReturnFocus(open, {
+    returnFocusTo: () => returnFocusTo,
+  });
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-xl max-h-[85vh] overflow-y-auto border border-border/50 rounded-lg shadow-lg">
+      <DialogContent
+        className="max-w-xl max-h-[85vh] overflow-y-auto border border-border/50 rounded-lg shadow-lg"
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
         <DialogHeader>
           <DialogTitle>{t("uitest:create.title")}</DialogTitle>
         </DialogHeader>

@@ -14,9 +14,12 @@
  * - 启停 / 删除 / 发布 / 同步四件事的行为（发布拒发预检分流、携带对话框的开合
  *   状态、在途防重的 ref 守卫与 busy、删除确认框）自 DR 批3 Task 10 起在
  *   hooks/use-case-actions 的 useCaseActions（用例详情页标题行的「⋯」也用它）；
- *   这里的 useRowMenuActions 只留打开 / 在团队区打开两个导航，其余取自它。删除
- *   项把「⋯」触发器经 requestDelete 的 returnFocusTo 传回去——确认框关框后焦点
- *   回到触发器，而不是随菜单项卸载落到 body（裁定 B3-16 / 台账 P3-90）。
+ *   这里的 useRowMenuActions 只留打开 / 在团队区打开两个导航，其余取自它。
+ * - 还焦点（裁定 B3-16 / 台账 P3-90；DR 批4 Task 9 起扩到全部菜单项打开的对话框）：
+ *   菜单项选中那一刻聚焦的是即将卸载的菜单项，缺省记下的那个还不回焦点——所以
+ *   删除项把「⋯」触发器经 requestDelete 的 returnFocusTo 传回去；复制一份、移动
+ *   到…、优先级…、发布到团队四个对话框同样把 triggerRef 传给各自的入口，页面 /
+ *   useCaseActions 随开合状态存着，再交给对话框的 useReturnFocus。
  * - 复制与移动的对话框在页面那层：复制要全量行做源下拉，移动对话框批量条
  *   （Task 14）也要用——这里只回调 onDuplicate / onMove。携带对话框只属于
  *   这一行，开合状态在 useCaseActions 里，对话框由这里挂；优先级对话框是共享件
@@ -64,6 +67,7 @@ import { cn } from "@/lib/utils";
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import { UitestApi, type UitestCaseRow } from "../../api/uitest.api";
 import { useCaseActions, type CaseActions } from "../../hooks/use-case-actions";
+import type { ReturnFocusTarget } from "../../hooks/use-return-focus";
 import { isPublished, toPriority } from "../../lib/case-table";
 import { runStatusKey } from "../../lib/display";
 import { BusyMenuTrigger } from "./busy-menu-trigger";
@@ -113,16 +117,23 @@ export function useRunCase(row: UitestCaseRow): RunCaseAction {
 // —— 行菜单 ——
 
 /** 页面给行菜单的上下文：发布 / 同步的目标连接、本地字段对话框的归属空间，
- *  与两个页面层对话框的入口 */
+ *  与两个页面层对话框的入口。options.returnFocusTo 是对话框关框后焦点还给谁——
+ *  菜单项打开的对话框要显式给「⋯」触发器（裁定 B4-22） */
 export interface CaseRowActions {
   /** 当前工作空间——caseSetPriority 的入参 */
   workspaceId: number;
   /** 发布 / 同步的目标连接（已配置 memberAk 且已连接者取首个）；null=没有 */
   teamConnId: string | null;
   /** 「复制一份」：页面打开复制用例对话框（源用例是这一行） */
-  onDuplicate: (row: UitestCaseRow) => void;
+  onDuplicate: (
+    row: UitestCaseRow,
+    options?: { returnFocusTo?: ReturnFocusTarget },
+  ) => void;
   /** 「移动到…」：页面打开移动对话框（caseIds 是这一行） */
-  onMove: (row: UitestCaseRow) => void;
+  onMove: (
+    row: UitestCaseRow,
+    options?: { returnFocusTo?: ReturnFocusTarget },
+  ) => void;
 }
 
 export interface CaseRowMenuProps extends CaseRowActions {
@@ -224,13 +235,19 @@ export function CaseRowMenu({
   children,
 }: CaseRowMenuProps) {
   const { t } = useTranslation(["uitest"]);
-  const [priorityOpen, setPriorityOpen] = useState(false);
+  // 优先级对话框：null = 关着；开着时带着关框后焦点还给谁（入口传进来的）
+  const [priority, setPriority] = useState<{
+    returnFocusTo?: ReturnFocusTarget;
+  } | null>(null);
   const actions = useRowMenuActions({ row, teamConnId });
   const published = isPublished(row);
-  // 「⋯」触发器的元素：删除确认框关框后焦点还到它（裁定 B3-16）。ref 经
-  // BusyMenuTrigger 放在 DropdownMenuTrigger 上——Radix 把它与自己内部的 triggerRef
-  // 合并，asChild 再转给传入的子按钮，拿到的就是那个按钮
+  // 「⋯」触发器的元素：菜单项打开的对话框关框后焦点还到它（删除确认框是裁定
+  // B3-16，其余四个是 DR 批4 Task 9 的 B4-22）。ref 经 BusyMenuTrigger 放在
+  // DropdownMenuTrigger 上——Radix 把它与自己内部的 triggerRef 合并，asChild 再
+  // 转给传入的子按钮，拿到的就是那个按钮
   const triggerRef = useRef<HTMLButtonElement>(null);
+  // 交给各入口的还焦点目标：复制 / 移动 / 优先级 / 发布携带四个对话框都还到触发器
+  const toTrigger = { returnFocusTo: triggerRef };
 
   return (
     <>
@@ -279,8 +296,8 @@ export function CaseRowMenu({
               />
               <DropdownMenuSeparator />
               <LocalFieldItems
-                onMove={() => onMove(row)}
-                onPriority={() => setPriorityOpen(true)}
+                onMove={() => onMove(row, toTrigger)}
+                onPriority={() => setPriority(toTrigger)}
               />
             </>
           ) : (
@@ -288,11 +305,11 @@ export function CaseRowMenu({
               <MenuLine
                 icon={<Copy aria-hidden="true" />}
                 label={t("uitest:rowMenu.duplicate")}
-                onSelect={() => onDuplicate(row)}
+                onSelect={() => onDuplicate(row, toTrigger)}
               />
               <LocalFieldItems
-                onMove={() => onMove(row)}
-                onPriority={() => setPriorityOpen(true)}
+                onMove={() => onMove(row, toTrigger)}
+                onPriority={() => setPriority(toTrigger)}
               />
               <MenuLine
                 icon={
@@ -311,11 +328,12 @@ export function CaseRowMenu({
                 disabled={actions.busy}
               />
               <DropdownMenuSeparator />
-              {/* 发布到团队：拒发 UI 预检先行分流（登录态/baseUrl/无连接） */}
+              {/* 发布到团队：拒发 UI 预检先行分流（登录态/baseUrl/无连接）；携带
+                  对话框关框后焦点还到「⋯」触发器 */}
               <MenuLine
                 icon={<CloudUpload aria-hidden="true" />}
                 label={t("uitest:list.publishButton")}
-                onSelect={actions.publish}
+                onSelect={() => actions.publish(toTrigger)}
                 disabled={actions.busy}
               />
               <DropdownMenuSeparator />
@@ -342,12 +360,16 @@ export function CaseRowMenu({
           row={row}
           open={actions.carryOpen}
           onOpenChange={actions.setCarryOpen}
+          returnFocusTo={actions.carryReturnFocusTo}
           onPublish={(opts) => void actions.doPublish(opts)}
         />
       )}
       <PriorityDialog
-        open={priorityOpen}
-        onOpenChange={setPriorityOpen}
+        open={priority !== null}
+        onOpenChange={(open) => {
+          if (!open) setPriority(null);
+        }}
+        returnFocusTo={priority?.returnFocusTo}
         workspaceId={workspaceId}
         caseIds={[row.id]}
         initial={toPriority(row.priority)}

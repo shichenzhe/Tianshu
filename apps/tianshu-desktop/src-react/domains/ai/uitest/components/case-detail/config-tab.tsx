@@ -23,6 +23,9 @@
  *   解析：原因」与原文；可编辑时仍有「粘贴 JSON 导入」整体替换（没有「查看
  *   JSON」——此时 configDraftToJson 给的是空草稿的 {}，不是库里的原文）；只读
  *   时只有说明与原文。
+ * - 两个对话框关框后焦点还给各自的按钮（DR 批4 Task 9，裁定 B4-22 / 台账
+ *   P3-90）：经 hooks/use-return-focus 接 onCloseAutoFocus（没有 trigger 的受控
+ *   对话框，Radix 关框时不还焦点）。
  */
 import { useId, useState, type ReactNode } from "react";
 import type { JSX } from "react";
@@ -48,6 +51,7 @@ import {
   type CaseConfigDraft,
   type ConfigIssue,
 } from "../../lib/case-config";
+import { useReturnFocus } from "../../hooks/use-return-focus";
 import {
   BrowserGroup,
   DatasetsGroup,
@@ -359,11 +363,13 @@ function JsonDialog({
   wide?: boolean;
   children: ReactNode;
 }): JSX.Element {
+  const onCloseAutoFocus = useReturnFocus(open);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         aria-describedby={undefined}
         className={cn(POPOVER_CLASS, wide && "sm:max-w-2xl")}
+        onCloseAutoFocus={onCloseAutoFocus}
       >
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>

@@ -26,7 +26,8 @@
  * - 工作空间从有到无：占位的旧列表不留在页面上（落空态），「清理旧记录…」禁用
  * - 查询键里放语义筛选、不放算出来的时间下界（R-24）：停在「今天」上连续渲染不重取
  * - 清理对话框由工具条打开，真删成功后页面失效 ["uitest","runs"] 与预览
- *   ["uitest","prunePreview"]
+ *   ["uitest","prunePreview"]；关框后焦点回到入口按钮（DR 批4 Task 9，裁定 B4-22 /
+ *   台账 P3-90——没有触发器的对话框经 useReturnFocus 还焦点）
  * 路由壳照 run-view.test：createMemoryRouter + RouterProvider，运行结果页的落点是
  * 显示 pathname + search 的探针；useNavigate 部分替身（行点击断言调用参数，Link
  * 走真路由）；UitestApi / WorkspaceApi / sonner 替身；真实 i18n（zh-CN）据成品文案
@@ -1146,5 +1147,29 @@ describe("RunsView 清理旧记录入口（DR37）", () => {
       offset: 0,
       limit: 50,
     });
+  });
+
+  it("「清理旧记录…」对话框点「取消」关框后焦点回到入口按钮（DR 批4 Task 9，裁定 B4-22 / 台账 P3-90：没有触发器的对话框经 useReturnFocus 记打开那一拍聚焦的元素）；没有真删", async () => {
+    vi.mocked(UitestApi.runPrune).mockResolvedValue({ count: 3, bytes: 4096 });
+    renderRuns();
+    await screen.findByTestId("run-row-1");
+    const entry = pruneButton();
+    act(() => {
+      entry.focus();
+    });
+    fireEvent.click(entry);
+    const dialog = await screen.findByRole("dialog");
+    await waitFor(() =>
+      expect(dialog.contains(document.activeElement)).toBe(true),
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    // 关框后回到「清理旧记录…」（Radix 在 setTimeout(0) 里派发关闭事件，等一拍）
+    await waitFor(() => expect(document.activeElement).toBe(entry));
+    expect(
+      vi
+        .mocked(UitestApi.runPrune)
+        .mock.calls.filter(([input]) => input.dryRun === false),
+    ).toEqual([]);
   });
 });

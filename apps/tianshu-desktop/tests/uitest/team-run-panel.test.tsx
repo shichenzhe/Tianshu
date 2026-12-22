@@ -7,7 +7,9 @@
  * - 调度区：列表行（名称/下次运行/启用态/创建者/目标用例数）+ 权限分支
  *   （owner → 立即运行/暂停/删除全操作；member → 操作隐藏 + 「仅创建者
  *   或 owner」徽标）；新建对话框（名称+SchedulePicker+中心用例多选）
- *   → scheduleCreate {name, scheduleJson, centralCaseIds} 调用形状
+ *   → scheduleCreate {name, scheduleJson, centralCaseIds} 调用形状；关框后
+ *   焦点回到「新建调度」按钮（DR 批4 Task 9，裁定 B4-22 / 台账 P3-90——没有
+ *   触发器的对话框经 useReturnFocus 还焦点）
  * - toggle/runNow/delete 调用形状（owner 侧）+ 受理 toast
  * - 运行区：runList 行（用例名/触发来源/状态/步骤统计/触发者）+ 按用例
  *   筛选 + 详情展开（步骤行 + 截图/diff 内嵌图经 runArtifact——src 为
@@ -27,6 +29,7 @@
  * 恰 200 行照常发起（上限与 server flake-summary zod max(200) 同源）。
  */
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -547,6 +550,28 @@ describe("TeamRunPanel 调度区", () => {
         vi.mocked(UitestRunApi.scheduleList).mock.calls.length,
       ).toBeGreaterThanOrEqual(2),
     );
+  });
+
+  it("「新建调度」对话框点「取消」关框后焦点回到「新建调度」按钮（DR 批4 Task 9，裁定 B4-22 / 台账 P3-90：没有触发器的对话框经 useReturnFocus 记打开那一拍聚焦的元素）；没有创建", async () => {
+    renderPanel();
+    const createButton = await screen.findByRole("button", {
+      name: COPY.scheduleCreateButton,
+    });
+    act(() => {
+      createButton.focus();
+    });
+    fireEvent.click(createButton);
+    const dialog = await screen.findByTestId("team-schedule-dialog");
+    await waitFor(() =>
+      expect(dialog.contains(document.activeElement)).toBe(true),
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+    await waitFor(() =>
+      expect(screen.queryByTestId("team-schedule-dialog")).toBeNull(),
+    );
+    // 关框后回到「新建调度」（Radix 在 setTimeout(0) 里派发关闭事件，等一拍）
+    await waitFor(() => expect(document.activeElement).toBe(createButton));
+    expect(UitestRunApi.scheduleCreate).not.toHaveBeenCalled();
   });
 
   it("owner toggle 调用形状：暂停 → scheduleToggle {taskId, enabled:false}", async () => {

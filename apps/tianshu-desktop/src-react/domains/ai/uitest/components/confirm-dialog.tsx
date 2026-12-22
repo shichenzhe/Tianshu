@@ -19,7 +19,9 @@
  * preventDefault() 后聚焦它（returnFocusTo 是 ref 就取关框那一刻的当前值，
  * 取不到——ref 还没挂上、显式传 null——就不聚焦）。经菜单打开的确认框由
  * 调用方把「⋯」触发器显式传回来：菜单项选中那一刻聚焦的是即将卸载的菜单项，
- * 缺省记下的那个还不回焦点。批 1 的其余对话框留批 4。
+ * 缺省记下的那个还不回焦点。域内其余没有 trigger 的对话框自 DR 批4 Task 9 起
+ * 走 hooks/use-return-focus 的 useReturnFocus（ReturnFocusTarget 与
+ * focusTargetOf 也定义在那里）。
  */
 import {
   useCallback,
@@ -28,7 +30,6 @@ import {
   useState,
   type MouseEvent,
   type ReactNode,
-  type RefObject,
 } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -41,10 +42,10 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-
-/** 关框后焦点还到哪里：元素本身，或 ref（取关框那一刻的当前值）；null = 不还 */
-export type ReturnFocusTarget =
-  HTMLElement | RefObject<HTMLElement | null> | null;
+import {
+  focusTargetOf,
+  type ReturnFocusTarget,
+} from "../hooks/use-return-focus";
 
 export interface ConfirmOptions {
   title: string;
@@ -63,12 +64,6 @@ interface PendingConfirm {
   /** 打开那一刻定下的还焦点目标（options.returnFocusTo ?? 当时的 activeElement） */
   returnFocusTo: ReturnFocusTarget;
   resolve: (confirmed: boolean) => void;
-}
-
-/** 还焦点目标里的元素：ref 取当前值，取不到（null）就不聚焦 */
-function focusTargetOf(target: ReturnFocusTarget): HTMLElement | null {
-  if (target === null) return null;
-  return "current" in target ? target.current : target;
 }
 
 export function useConfirm(): {

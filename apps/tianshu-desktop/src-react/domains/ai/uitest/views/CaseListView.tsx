@@ -25,6 +25,12 @@
  *   工具条进来没有当前行；候选必须是未过滤的全量行（传筛选后的行会让源用例
  *   下拉列不全）；「移动到…」的对话框放在页面这一层，行菜单与批量条共用
  *   同一个（批量移动成功后经 onMoved 清空已选）。
+ * - 对话框关框后还焦点（DR 批4 Task 9，裁定 B4-22 / 台账 P3-90）：对话框经
+ *   hooks/use-return-focus 还焦点；经菜单项打开的（工具条「新建用例 ▾」的两个
+ *   菜单项、行菜单的复制 / 移动）由入口把触发器随 options.returnFocusTo 传进来、
+ *   随开合状态存着——工具条下拉的触发器由这里持有（createMenuRef /
+ *   duplicateMenuRef），行菜单的是它自己的 triggerRef；空态「新建用例」与批量条
+ *   的按钮是普通按钮，不传、走缺省。
  * - 批量条（DR22）与进度条（DR23）的行为在 useBatchActions 与
  *   batch-run.store：运行 / 移动到… / 优先级… / 启用 / 停用 / 删除；团队
  *   只读行不参与启用、停用、删除（执行后提示跳过了几个），移动与优先级照常
@@ -42,6 +48,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -92,6 +99,7 @@ import {
   type UseCaseTableResult,
 } from "../hooks/use-case-table";
 import { invalidateAfterCaseWrite } from "../hooks/invalidate-after-case-write";
+import type { ReturnFocusTarget } from "../hooks/use-return-focus";
 import { useTeamConnId } from "../hooks/use-team-conn-id";
 
 export default function CaseListView() {
@@ -209,43 +217,72 @@ function healthChips(summary: CaseSummary, t: TFunction): Chip[] {
   ];
 }
 
-/** 「移动到…」对话框的开合：要移动的用例 id（null = 关着）与移动成功后的
- *  回调（批量条借它清空已选；行菜单没有） */
-interface MoveRequest {
+/** 页面层对话框的开合：对象 = 开着，带着关框后焦点还给谁（裁定 B4-22）。入口
+ *  传了就随开合状态一起存着——经菜单项打开时是「⋯」或工具条下拉的触发器；
+ *  没传是 undefined，对话框的 useReturnFocus 走缺省 */
+interface DialogRequest {
+  returnFocusTo?: ReturnFocusTarget;
+}
+
+/** 「移动到…」对话框的开合：要移动的用例 id 与移动成功后的回调（批量条借它
+ *  清空已选；行菜单没有） */
+interface MoveRequest extends DialogRequest {
   ids: number[];
   onMoved: (() => void) | null;
+}
+
+/** 复制用例对话框的开合：源用例——从行菜单进来是那一行，从工具条进来没有当前行
+ *  （source 为 null，由用户在下拉里选） */
+interface DuplicateRequest extends DialogRequest {
+  source: UitestCaseRow | null;
+}
+
+/** 打开对话框的入口入参：returnFocusTo 是关框后焦点还给谁，不给走缺省 */
+interface DialogOpenOptions {
+  returnFocusTo?: ReturnFocusTarget;
 }
 
 /** 页面的三个对话框与行菜单要的入口。复制与移动的对话框开在这一层：复制要
  *  全量行做源下拉（传筛选后的行会让下拉列不全）；移动对话框批量条也要用，
  *  行菜单与批量条共用同一个（openMove 给 id 与成功回调） */
 function useCaseDialogs(workspaceId: number, teamConnId: string | null) {
-  const [createOpen, setCreateOpen] = useState(false);
-  // 复制对话框开着的源用例；null = 关着。从行菜单进来是那一行，从工具条
-  // 进来没有当前行（source 为 null，由用户在下拉里选）
-  const [duplicate, setDuplicate] = useState<{
-    source: UitestCaseRow | null;
-  } | null>(null);
+  const [create, setCreate] = useState<DialogRequest | null>(null);
+  const [duplicate, setDuplicate] = useState<DuplicateRequest | null>(null);
   const [move, setMove] = useState<MoveRequest | null>(null);
   const openMove = useCallback(
-    (ids: number[], onMoved?: () => void) =>
-      setMove({ ids, onMoved: onMoved ?? null }),
+    (ids: number[], onMoved?: () => void, options?: DialogOpenOptions): void =>
+      setMove({
+        ids,
+        onMoved: onMoved ?? null,
+        returnFocusTo: options?.returnFocusTo,
+      }),
     [],
   );
   const rowActions = useMemo<CaseRowActions>(
     () => ({
       workspaceId,
       teamConnId,
-      onDuplicate: (row) => setDuplicate({ source: row }),
-      onMove: (row) => openMove([row.id]),
+      onDuplicate: (row, options) =>
+        setDuplicate({ source: row, returnFocusTo: options?.returnFocusTo }),
+      onMove: (row, options) => openMove([row.id], undefined, options),
     }),
     [workspaceId, teamConnId, openMove],
   );
   return {
     rowActions,
-    openCreate: () => setCreateOpen(true),
-    openDuplicate: (source: UitestCaseRow | null) => setDuplicate({ source }),
-    create: { open: createOpen, onOpenChange: setCreateOpen },
+    openCreate: (options?: DialogOpenOptions): void =>
+      setCreate({ returnFocusTo: options?.returnFocusTo }),
+    openDuplicate: (
+      source: UitestCaseRow | null,
+      options?: DialogOpenOptions,
+    ): void => setDuplicate({ source, returnFocusTo: options?.returnFocusTo }),
+    create: {
+      open: create !== null,
+      onOpenChange: (open: boolean) => {
+        if (!open) setCreate(null);
+      },
+      returnFocusTo: create?.returnFocusTo,
+    },
     duplicate,
     setDuplicate,
     move,
@@ -477,6 +514,11 @@ function CaseListPane({
   const { t } = useTranslation(["uitest"]);
   // 对话框只在有工作空间时开得了（没有工作空间时「新建用例」禁用）
   const workspaceId = table.workspaceId ?? 0;
+  // 工具条「新建用例 ▾」触发器的元素：经它的两个菜单项打开的对话框关框后焦点
+  // 还到它（裁定 B4-22——菜单项选中那一刻聚焦的是即将卸载的菜单项）。空态的
+  // 「新建用例」是普通按钮、工具条也不在，不走它们
+  const createMenuRef = useRef<HTMLButtonElement>(null);
+  const duplicateMenuRef = useRef<HTMLButtonElement>(null);
   const dialogs = useCaseDialogs(workspaceId, teamConnId);
   const batch = useBatchActions({ table, openMove: dialogs.openMove });
   const filterActive = isFilterActive(table.filter) || table.chip !== "all";
@@ -495,7 +537,9 @@ function CaseListPane({
           canCreate={table.workspaceId !== undefined}
           fetching={table.fetching}
           onRefresh={refresh}
-          onCreate={dialogs.openCreate}
+          // 普通按钮打开：不传触发器，对话框自己记（包一层——onClick 的事件对象
+          // 不能被当成 options 传进去）
+          onCreate={() => dialogs.openCreate()}
         />
       ) : (
         <>
@@ -514,8 +558,16 @@ function CaseListPane({
             fetching={table.fetching}
             onRefresh={refresh}
             canCreate={table.workspaceId !== undefined}
-            onCreateBlank={dialogs.openCreate}
-            onCreateDuplicate={() => dialogs.openDuplicate(null)}
+            onCreateBlank={() =>
+              dialogs.openCreate({ returnFocusTo: createMenuRef })
+            }
+            onCreateDuplicate={() =>
+              dialogs.openDuplicate(null, {
+                returnFocusTo: duplicateMenuRef,
+              })
+            }
+            createMenuRef={createMenuRef}
+            duplicateMenuRef={duplicateMenuRef}
             scopeName={scopeName}
             onClearScope={() => table.setScope("all")}
           />
@@ -576,6 +628,7 @@ function CaseDialogs({
         onOpenChange={(open) => {
           if (!open) dialogs.setDuplicate(null);
         }}
+        returnFocusTo={dialogs.duplicate?.returnFocusTo}
         source={dialogs.duplicate?.source ?? null}
         cases={table.cases}
         workspaceId={workspaceId}
@@ -585,6 +638,7 @@ function CaseDialogs({
         onOpenChange={(open) => {
           if (!open) dialogs.closeMove();
         }}
+        returnFocusTo={dialogs.move?.returnFocusTo}
         caseIds={dialogs.move?.ids ?? []}
         folders={table.folders}
         workspaceId={workspaceId}

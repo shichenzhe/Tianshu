@@ -16,7 +16,12 @@
  *   关掉即回「全部用例」（「未分组」同理）。
  * - 「新建用例 ▾」两个菜单项：空白用例（CreateCaseDialog）、复制用例…
  *   （DuplicateCaseDialog）——对话框由页面打开。没有工作空间时禁用。
+ * - 还焦点（DR 批4 Task 9，裁定 B4-22 / 台账 P3-90）：两个菜单项打开的对话框
+ *   关框后焦点要回到这个下拉的触发器（菜单项选中后马上卸载，记下的它还不回
+ *   焦点）。页面持有两个 ref（createMenuRef / duplicateMenuRef）、拿去交给对话框；
+ *   两项在同一个下拉里，两个 ref 指向同一个触发器按钮。
  */
+import { useCallback, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, Plus, RefreshCw, Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -48,6 +53,11 @@ export interface CaseToolbarProps {
   onCreateBlank: () => void;
   /** 「复制用例…」：没有当前行，源用例在对话框里选 */
   onCreateDuplicate: () => void;
+  /** 「新建用例 ▾」触发器的元素——「空白用例」对话框关框后焦点还到它（页面
+   *  持有，经 openCreate 交给对话框） */
+  createMenuRef: RefObject<HTMLButtonElement | null>;
+  /** 同上，给「复制用例…」对话框 */
+  duplicateMenuRef: RefObject<HTMLButtonElement | null>;
   /** 目录树收起时的当前范围名（目录名或「未分组」）；null = 「全部用例」
    *  或树展开着，不出范围标签 */
   scopeName?: string | null;
@@ -154,6 +164,8 @@ export function CaseToolbar({
   canCreate,
   onCreateBlank,
   onCreateDuplicate,
+  createMenuRef,
+  duplicateMenuRef,
   scopeName = null,
   onClearScope,
 }: CaseToolbarProps) {
@@ -173,6 +185,16 @@ export function CaseToolbar({
             ? { onlyPrivate: false }
             : { onlyPrivate: true, onlyTeam: false },
         );
+  // 「新建用例 ▾」触发器的元素：两个菜单项的对话框共用这一个按钮，两个 ref 都
+  // 指向它（ref 放在 DropdownMenuTrigger 上——Radix 与自己内部的 triggerRef 合并
+  // 后经 asChild 转给子按钮，case-row-menu 同款）
+  const attachMenuRefs = useCallback(
+    (node: HTMLButtonElement | null) => {
+      createMenuRef.current = node;
+      duplicateMenuRef.current = node;
+    },
+    [createMenuRef, duplicateMenuRef],
+  );
 
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -231,7 +253,7 @@ export function CaseToolbar({
           {t("uitest:list.refreshButton")}
         </Button>
         <DropdownMenu>
-          <DropdownMenuTrigger asChild>
+          <DropdownMenuTrigger asChild ref={attachMenuRefs}>
             <Button
               type="button"
               size="sm"

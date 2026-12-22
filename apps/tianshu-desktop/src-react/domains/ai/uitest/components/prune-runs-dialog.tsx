@@ -24,6 +24,9 @@
  * - 表单状态放在内层组件里，随对话框内容一起挂载、一起卸载：每次打开天数都回到
  *   30、预览重新取。失效哪些查询由页面决定（对话框不知道页面有什么），所以只在
  *   真删成功后回调 onPruned。
+ * - 关框后焦点还给工具条的入口按钮（DR 批4 Task 9，裁定 B4-22 / 台账 P3-90）：
+ *   经 hooks/use-return-focus 接 onCloseAutoFocus（没有 trigger 的受控对话框，
+ *   Radix 关框时不还焦点）。
  */
 import { useId, useRef, useState, type JSX } from "react";
 import { useTranslation } from "react-i18next";
@@ -50,6 +53,7 @@ import {
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import { formatBytes } from "@/domains/app-settings/model/storage-display";
 import { UitestApi, type UitestRunPruneResult } from "../api/uitest.api";
+import { useReturnFocus } from "../hooks/use-return-focus";
 import { FormField } from "./case-table/selects";
 import { HOVER_CLASS, POPOVER_CLASS } from "./runs-classes";
 
@@ -75,13 +79,17 @@ export function PruneRunsDialog({
   const { t } = useTranslation(["uitest"]);
   // 真删进行中的锁：锁着时 Esc / 遮罩 / 叉关不掉框
   const deleting = useRef(false);
+  const onCloseAutoFocus = useReturnFocus(open);
   const handleOpenChange = (next: boolean) => {
     if (!next && deleting.current) return;
     onOpenChange(next);
   };
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="border border-border/50 rounded-lg shadow-lg">
+      <DialogContent
+        className="border border-border/50 rounded-lg shadow-lg"
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
         <DialogHeader>
           <DialogTitle>{t("uitest:prune.title")}</DialogTitle>
           {/* 后果写清楚：删了什么、能不能撤销 */}

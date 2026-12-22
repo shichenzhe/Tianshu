@@ -23,6 +23,9 @@
  * - DR 批1 终审修复：表头粘住配分离边框模型的类名契约；DR28 的查询次数
  *   （201 行三个列表查询各 1 次）；「仅团队只读」「仅私有」互斥；目录树收起
  *   时的范围标签
+ * - DR 批4 Task 9（裁定 B4-22 / 台账 P3-90）：对话框关框后还焦点——经行菜单
+ *   打开的回到那一行的「⋯」触发器，经工具条「新建用例 ▾」菜单项打开的回到下拉
+ *   的触发器，从空态按钮打开的回到那个按钮
  * mock：UitestApi / WorkspaceApi / ServerApi.listConnections / sonner；
  * useNavigate 部分替身；真实 i18n（zh-CN）据文案断言；真实 QueryClient 上
  * spyOn invalidateQueries 断言失效的键；仓库未装 jest-dom，断言直读 DOM。
@@ -1571,5 +1574,72 @@ describe("CaseListView 目录树收起时的范围标签", () => {
     expect(
       screen.getByTestId("scope-chip-clear").getAttribute("aria-label"),
     ).toBe("清除目录范围");
+  });
+});
+
+/** DR 批4 Task 9（裁定 B4-22 / 台账 P3-90）：对话框关框后还焦点——域内的对话框
+ *  没有 trigger，经 useReturnFocus 接 onCloseAutoFocus；经菜单项打开的由调用点把
+ *  触发器显式传回去，普通按钮打开的走缺省（hook 记打开那一拍聚焦的元素）。真实
+ *  Radix 菜单与对话框跑，不走替身 */
+describe("CaseListView 对话框关框后还焦点（DR 批4 Task 9）", () => {
+  it("经行菜单打开的对话框关框后焦点回到这一行的「⋯」触发器（以「复制一份」为例——菜单项选中那一刻聚焦的是即将卸载的菜单项，行菜单把 triggerRef 传回去）", async () => {
+    renderList();
+    await screen.findByText("登录冒烟");
+    // 菜单开着时 Radix 给菜单外的一切加 aria-hidden，getByRole 找不到触发器——
+    // 先拿到它再开菜单
+    const trigger = within(screen.getByTestId("case-row-1")).getByRole(
+      "button",
+      { name: "更多操作" },
+    );
+    openRowMenu(1);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "复制一份" }));
+    const dialog = await screen.findByRole("dialog");
+    // 框开着时焦点在框里（菜单关下时想还给触发器，被对话框的焦点陷阱拦回）
+    await waitFor(() =>
+      expect(dialog.contains(document.activeElement)).toBe(true),
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    // 关框后回到「⋯」触发器（Radix 在 setTimeout(0) 里派发关闭事件，等一拍）
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+  });
+
+  it("从空态的「新建用例」按钮打开的对话框关框后焦点回到那个按钮（普通按钮打开的不传触发器，走缺省）", async () => {
+    vi.mocked(UitestApi.caseList).mockResolvedValue([]);
+    renderList();
+    const createButton = await screen.findByRole("button", {
+      name: "新建用例",
+    });
+    act(() => {
+      createButton.focus();
+    });
+    fireEvent.click(createButton);
+    const dialog = await screen.findByRole("dialog");
+    await waitFor(() =>
+      expect(dialog.contains(document.activeElement)).toBe(true),
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(createButton));
+  });
+
+  it("经工具条「新建用例 ▾」菜单项打开的对话框关框后焦点回到下拉的触发器（页面持有的 createMenuRef / duplicateMenuRef 经工具条落在同一个触发器按钮上）", async () => {
+    renderList();
+    await screen.findByText("登录冒烟");
+    // 表格在时工具条上的「新建用例」就是那个下拉的触发器；菜单开着后 getByRole
+    // 找不到它（aria-hidden），先拿到再开菜单
+    const trigger = screen.getByRole("button", { name: "新建用例" });
+    act(() => {
+      trigger.focus();
+    });
+    await openCreateMenu();
+    fireEvent.click(await screen.findByRole("menuitem", { name: "空白用例" }));
+    const dialog = await screen.findByRole("dialog");
+    await waitFor(() =>
+      expect(dialog.contains(document.activeElement)).toBe(true),
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
   });
 });

@@ -15,6 +15,9 @@
  *   切行重置缺省名）+ 团队名输入缺省本地凭据名 + 同名已存在提示「将更新
  *   既有团队凭据（v N→N+1）」（名字即身份追版语义可发现）；确认走
  *   uitest:vaultUploadFromLocal 编排通道——blob 明文只在主进程内存（R77）
+ * - 对话框关框后焦点还给打开它的按钮（DR 批4 Task 9，裁定 B4-22 / 台账 P3-90）：
+ *   上传对话框、行内改名对话框与软删确认经 hooks/use-return-focus 接
+ *   onCloseAutoFocus（没有 trigger 的受控对话框，Radix 关框时不还焦点）
  */
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -64,6 +67,7 @@ import { formatDateTime } from "@/domains/ai/automation/lib/run-display";
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import { UitestApi, type UitestCredentialRow } from "../api/uitest.api";
 import VaultApi, { type VaultSummary } from "../api/vault.api";
+import { useReturnFocus } from "../hooks/use-return-focus";
 
 /** 版本历史（versions 倒序快照链，R82 列表随 summary 下发零额外请求）：
  *  版本/修改人/时间/大小 + 行内回滚（rollback connId 末位——软删行 404
@@ -167,6 +171,7 @@ function UploadDialog({
 }) {
   const { t } = useTranslation(["uitest", "common"]);
   const queryClient = useQueryClient();
+  const onCloseAutoFocus = useReturnFocus(open);
   const [localId, setLocalId] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [saving, setSaving] = useState(false);
@@ -229,7 +234,10 @@ function UploadDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md border border-border/50 rounded-lg shadow-lg">
+      <DialogContent
+        className="max-w-md border border-border/50 rounded-lg shadow-lg"
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
         <DialogHeader>
           <DialogTitle>{t("uitest:team.vaultUploadTitle")}</DialogTitle>
         </DialogHeader>
@@ -311,6 +319,10 @@ function VaultRow({ row, connId }: { row: VaultSummary; connId: string }) {
   const [renameDraft, setRenameDraft] = useState(row.name);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const onRenameCloseAutoFocus = useReturnFocus(renameOpen);
+  // 软删确认后这一行转灰显、删除按钮随之卸载——记下的它还不回焦点（focus() 无效，
+  // 落回 body）；取消时还给它
+  const onDeleteCloseAutoFocus = useReturnFocus(deleteOpen);
   const deleted = row.deletedAt !== null;
 
   /** 通用写动作（restore/rename/delete）：成功 toast+失效列表，失败 toast
@@ -444,7 +456,10 @@ function VaultRow({ row, connId }: { row: VaultSummary; connId: string }) {
 
       {/* 改名弹层（预填当前名；空名禁存——主进程同样校验） */}
       <Dialog open={renameOpen} onOpenChange={setRenameOpen}>
-        <DialogContent className="max-w-sm border border-border/50 rounded-lg shadow-lg">
+        <DialogContent
+          className="max-w-sm border border-border/50 rounded-lg shadow-lg"
+          onCloseAutoFocus={onRenameCloseAutoFocus}
+        >
           <DialogHeader>
             <DialogTitle>{t("uitest:team.vaultRenameTitle")}</DialogTitle>
           </DialogHeader>
@@ -480,7 +495,10 @@ function VaultRow({ row, connId }: { row: VaultSummary; connId: string }) {
 
       {/* 软删确认弹层（幂等软删；恢复入口随失效列表出现） */}
       <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
-        <AlertDialogContent className="border border-border/50 rounded-lg shadow-lg">
+        <AlertDialogContent
+          className="border border-border/50 rounded-lg shadow-lg"
+          onCloseAutoFocus={onDeleteCloseAutoFocus}
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>
               {t("uitest:team.vaultDeleteTitle")}

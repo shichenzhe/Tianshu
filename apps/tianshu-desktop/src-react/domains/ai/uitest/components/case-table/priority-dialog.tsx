@@ -15,6 +15,10 @@
  *   命中）、关对话框，再调 onApplied（批量条借此清空已选；行菜单不用）。
  *   失败在对话框内 toast.error(mapIpcError(e)) 且不关；提交进行中两个按钮都
  *   禁用，防重复提交、防提交到一半关掉。
+ * - 关框后焦点还给打开它的入口（DR 批4 Task 9，裁定 B4-22 / 台账 P3-90）：经
+ *   hooks/use-return-focus 接 onCloseAutoFocus。行菜单的「优先级…」是菜单项，入口
+ *   马上卸载，行菜单把「⋯」触发器经 returnFocusTo 传进来；批量条的「优先级…」是
+ *   普通按钮，走缺省。
  */
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -28,11 +32,18 @@ import {
 } from "@/components/ui/dialog";
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import { UitestApi, type UitestPriority } from "../../api/uitest.api";
+import {
+  useReturnFocus,
+  type ReturnFocusTarget,
+} from "../../hooks/use-return-focus";
 import { FormField, FormFooter, PrioritySelect } from "./selects";
 
 export interface PriorityDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** 关框后焦点还给谁；不给就还给 open 变真的那一拍聚焦的元素（经菜单项打开时
+   *  调用方要把触发器传进来——hooks/use-return-focus） */
+  returnFocusTo?: ReturnFocusTarget;
   /** 当前工作空间——caseSetPriority 的入参 */
   workspaceId: number;
   /** 要改的用例 id（行菜单给一个；批量条给选中的多个） */
@@ -47,15 +58,22 @@ export interface PriorityDialogProps {
 export function PriorityDialog({
   open,
   onOpenChange,
+  returnFocusTo,
   workspaceId,
   caseIds,
   initial,
   onApplied,
 }: PriorityDialogProps) {
   const { t } = useTranslation(["uitest"]);
+  const onCloseAutoFocus = useReturnFocus(open, {
+    returnFocusTo: () => returnFocusTo,
+  });
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="border border-border/50 rounded-lg shadow-lg">
+      <DialogContent
+        className="border border-border/50 rounded-lg shadow-lg"
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
         <DialogHeader>
           <DialogTitle>{t("uitest:priority.label")}</DialogTitle>
         </DialogHeader>

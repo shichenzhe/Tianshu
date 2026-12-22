@@ -24,6 +24,9 @@
  *   true）离开详情页去用例页——不走来路（来路可能是这次运行的结果页，那条运行已随
  *   用例级联删除）。删除在途期间外层停掉详情查询：删除成功后的 ["uitest","cases"]
  *   前缀失效不会把还挂着的本页重拉成「查无此用例」的空态（旧页同一道考虑）。
+ * - 「⋯」菜单项打开的对话框关框后焦点回到「⋯」触发器（DR 批4 Task 9，裁定
+ *   B4-22 / 台账 P3-90）：CaseHeader 把 triggerRef 随 onDuplicate / publish 的入参
+ *   传进来，随对话框的开合状态存着，再交给对话框的 useReturnFocus。
  * - 「返回」（B3-18）：判据是 lib/history-entry 的 hasPreviousEntry——站内历史里有前
  *   一项就后退，没有（直接落在页面上）去用例页。
  * 编辑态（DR43；裁定 B3-6 至 B3-8、B3-12、B3-21、B3-22）：
@@ -117,6 +120,7 @@ import { invalidateAfterCaseWrite } from "../hooks/invalidate-after-case-write";
 import { useCaseActions, type CaseActions } from "../hooks/use-case-actions";
 import { useCaseRecorder, type CaseRecorder } from "../hooks/use-case-recorder";
 import { useRunStartedFollow } from "../hooks/use-run-observe";
+import type { ReturnFocusTarget } from "../hooks/use-return-focus";
 import { useTeamConnId } from "../hooks/use-team-conn-id";
 import {
   configJsonToWire,
@@ -467,6 +471,11 @@ interface EditorSelect {
 
 // —— 就绪态 ——
 
+/** 复制用例对话框的开合：null = 关着；开着时带着关框后焦点还给谁——标题行
+ *  「⋯ → 复制一份」是菜单项，CaseHeader 把触发器随 onDuplicate 的入参传进来
+ *  （裁定 B4-22） */
+type DuplicateRequest = { returnFocusTo?: ReturnFocusTarget };
+
 /** 就绪态的页面：标题行 + 标签栏 + 信息条 / 信息表单 + 当前标签页（+ 编辑态的底部
  *  操作条）。以 row.id 为 key——换用例时标签页选择、叠加开关、编辑草稿等页面内状态
  *  随之复位 */
@@ -492,7 +501,7 @@ function CasePage({
   const published = isPublished(row);
   const teamConnId = useTeamConnId();
   const actions = useCaseActions({ row, teamConnId });
-  const [duplicateOpen, setDuplicateOpen] = useState(false);
+  const [duplicate, setDuplicate] = useState<DuplicateRequest | null>(null);
   const [saving, setSaving] = useState(false);
   // 配置校验没过时交给 ConfigTab 标红出问题的行（B3-12；保存被拦后才有内容）
   const [configIssues, setConfigIssues] = useState<ConfigIssue[]>([]);
@@ -915,7 +924,9 @@ function CasePage({
         onReplayHar={(name) => void run(name)}
         onRecord={() => enterEdit({ record: true })}
         onEdit={() => enterEdit()}
-        onDuplicate={() => setDuplicateOpen(true)}
+        onDuplicate={(options) =>
+          setDuplicate({ returnFocusTo: options?.returnFocusTo })
+        }
         actions={headerActions}
       />
       {persisted && !editing && (
@@ -1047,19 +1058,25 @@ function CasePage({
       {actions.confirmDialog}
       {/* 离开守卫的确认框 */}
       {leaveDialog}
-      {/* 登录态用例发布携带对话框：团队只读行没有发布入口，对话框也不挂 */}
+      {/* 登录态用例发布携带对话框：团队只读行没有发布入口，对话框也不挂；
+          关框后焦点还到标题行「⋯」触发器（publish 传进来的） */}
       {published ? null : (
         <PublishCarryDialog
           row={row}
           open={actions.carryOpen}
           onOpenChange={actions.setCarryOpen}
+          returnFocusTo={actions.carryReturnFocusTo}
           onPublish={(opts) => void actions.doPublish(opts)}
         />
       )}
-      {/* 复制用例对话框：源就是本用例，源下拉不给别的候选（cases=[]） */}
+      {/* 复制用例对话框：源就是本用例，源下拉不给别的候选（cases=[]）；关框后
+          焦点还到标题行「⋯」触发器 */}
       <DuplicateCaseDialog
-        open={duplicateOpen}
-        onOpenChange={setDuplicateOpen}
+        open={duplicate !== null}
+        onOpenChange={(open) => {
+          if (!open) setDuplicate(null);
+        }}
+        returnFocusTo={duplicate?.returnFocusTo}
         source={row}
         cases={[]}
         workspaceId={row.workspaceId}

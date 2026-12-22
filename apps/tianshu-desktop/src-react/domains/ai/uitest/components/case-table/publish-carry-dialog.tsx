@@ -5,6 +5,10 @@
  * 「携带登录态到团队 vault」勾选默认开 + 团队名输入缺省本地凭据名
  * （credentialList 按 credentialId 查名）；不勾确认 → 维持拒发 toast
  * （R62 不携带不发）通道零调用；确认 → onPublish 携调用形状收口。
+ * 关框后焦点还给打开它的入口（DR 批4 Task 9，裁定 B4-22 / 台账 P3-90）：经
+ * hooks/use-return-focus 接 onCloseAutoFocus。两个入口都是菜单项（行菜单与详情页
+ * 标题行的「发布到团队」）——入口马上卸载，调用方把「⋯」触发器经 returnFocusTo
+ * 传进来（useCaseActions 的 publish 入参 → carryReturnFocusTo）。
  */
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -22,11 +26,18 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { UitestApi, type UitestCaseRow } from "../../api/uitest.api";
+import {
+  useReturnFocus,
+  type ReturnFocusTarget,
+} from "../../hooks/use-return-focus";
 
 export interface PublishCarryDialogProps {
   row: UitestCaseRow;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** 关框后焦点还给谁；不给就还给 open 变真的那一拍聚焦的元素（经菜单项打开时
+   *  调用方要把触发器传进来——hooks/use-return-focus） */
+  returnFocusTo?: ReturnFocusTarget;
   onPublish: (opts: {
     carryCredential: boolean;
     teamCredentialName?: string;
@@ -37,9 +48,13 @@ export function PublishCarryDialog({
   row,
   open,
   onOpenChange,
+  returnFocusTo,
   onPublish,
 }: PublishCarryDialogProps) {
   const { t } = useTranslation(["uitest", "common"]);
+  const onCloseAutoFocus = useReturnFocus(open, {
+    returnFocusTo: () => returnFocusTo,
+  });
   const [carry, setCarry] = useState(true);
   const [name, setName] = useState("");
   const [nameTouched, setNameTouched] = useState(false);
@@ -80,7 +95,10 @@ export function PublishCarryDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md border border-border/50 rounded-lg shadow-lg">
+      <DialogContent
+        className="max-w-md border border-border/50 rounded-lg shadow-lg"
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
         <DialogHeader>
           <DialogTitle>{t("uitest:list.publishDialogTitle")}</DialogTitle>
         </DialogHeader>

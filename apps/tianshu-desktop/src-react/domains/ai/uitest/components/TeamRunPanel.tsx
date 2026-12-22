@@ -22,6 +22,9 @@
  * - 关注铃铛（四期五线 T3，spec 2026-11-30 §3）：调度行 schedule 粒度
  *   铃铛（following/onToggleFollow 父面下传——乐观态与用例行铃铛共用）；
  *   运行区订阅 uitestRun.finished 事件失效 runList（10s 轮询双保险）
+ * - 对话框关框后焦点还给打开它的按钮（DR 批4 Task 9，裁定 B4-22 / 台账 P3-90）：
+ *   新建调度对话框与调度行的删除确认经 hooks/use-return-focus 接
+ *   onCloseAutoFocus（没有 trigger 的受控对话框，Radix 关框时不还焦点）
  */
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -82,6 +85,7 @@ import UitestRunApi, {
   type TeamScheduleRow,
 } from "../api/uitest-run.api";
 import { stepStatusKey, upperFirst } from "../lib/display";
+import { useReturnFocus } from "../hooks/use-return-focus";
 import { RunStatusBadge } from "./RunStatusBadge";
 import {
   StepTraceBlock,
@@ -112,6 +116,7 @@ function ScheduleCreateDialog({
 }) {
   const { t } = useTranslation(["uitest", "common"]);
   const queryClient = useQueryClient();
+  const onCloseAutoFocus = useReturnFocus(open);
   const [name, setName] = useState("");
   const [schedule, setSchedule] = useState<ScheduleConfig | null>(
     DEFAULT_SCHEDULE,
@@ -173,6 +178,7 @@ function ScheduleCreateDialog({
       <DialogContent
         data-testid="team-schedule-dialog"
         className="max-w-lg border border-border/50 rounded-lg shadow-lg"
+        onCloseAutoFocus={onCloseAutoFocus}
       >
         <DialogHeader>
           <DialogTitle>{t("uitest:team.scheduleCreateButton")}</DialogTitle>
@@ -266,6 +272,9 @@ function ScheduleRow({
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  // 确认删除后行已卸载、记下的「删除」按钮还不回焦点（focus() 无效，落回 body）；
+  // 取消时还给它
+  const onDeleteCloseAutoFocus = useReturnFocus(deleteOpen);
 
   async function runAction(
     action: () => Promise<unknown>,
@@ -425,7 +434,10 @@ function ScheduleRow({
       </p>
 
       <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
-        <AlertDialogContent className="border border-border/50 rounded-lg shadow-lg">
+        <AlertDialogContent
+          className="border border-border/50 rounded-lg shadow-lg"
+          onCloseAutoFocus={onDeleteCloseAutoFocus}
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>
               {t("uitest:team.scheduleDeleteTitle")}

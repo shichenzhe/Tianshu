@@ -25,7 +25,9 @@
  *   useConfirm 记打开那一刻聚焦的元素——经菜单打开时那是即将卸载的菜单项，关框
  *   后还不到，所以行菜单与详情页标题行的「⋯」都把触发器经 opts.returnFocusTo
  *   显式传回来（传 ref 对象：真删后行已卸载、ref 取不到当前值就不聚焦——既有
- *   语义）。
+ *   语义）。携带对话框同理（DR 批4 Task 9，裁定 B4-22）：publish 的入参带
+ *   returnFocusTo，随对话框的开合一起存着，经 carryReturnFocusTo 交给对话框的
+ *   useReturnFocus。
  * 回归网：tests/uitest/case-list.test.tsx、case-list-central.test.tsx、
  * case-list-batch.test.tsx（经行菜单）。
  */
@@ -35,11 +37,9 @@ import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import { UitestApi, type UitestCaseRow } from "../api/uitest.api";
-import {
-  useConfirm,
-  type ReturnFocusTarget,
-} from "../components/confirm-dialog";
+import { useConfirm } from "../components/confirm-dialog";
 import { invalidateAfterCaseWrite } from "./invalidate-after-case-write";
+import type { ReturnFocusTarget } from "./use-return-focus";
 
 /** 发布拒发 UI 预检（R62/R73 双层的 UI 侧；主进程前置仍兜底）——四期四线
  *  R85 三态：登录态文件行永久拒发（legacy 不可携带，文案引导重录铸凭据）；
@@ -67,11 +67,17 @@ export interface RequestDeleteOptions {
   returnFocusTo?: ReturnFocusTarget;
 }
 
+/** 携带对话框的请求：null = 关着；开着时带着 publish 传进来的还焦点目标
+ *  （不给 = 缺省，对话框的 useReturnFocus 记打开那一拍聚焦的元素） */
+type CarryRequest = { returnFocusTo?: ReturnFocusTarget };
+
 export interface CaseActions {
   toggleEnabled: (next: boolean) => void;
   /** 回 true = 已删除 */
   requestDelete: (opts?: RequestDeleteOptions) => Promise<boolean>;
-  publish: () => void;
+  /** 发布到团队（登录态用例开携带对话框）。options.returnFocusTo：携带对话框关框后
+   *  焦点还给谁——经菜单项打开时调用方把「⋯」触发器传进来（裁定 B4-22） */
+  publish: (options?: { returnFocusTo?: ReturnFocusTarget }) => void;
   doPublish: (opts?: PublishOptions) => Promise<void>;
   sync: () => Promise<void>;
   /** 启停 / 删除 / 发布 / 同步四件事里有在途的 */
@@ -79,6 +85,8 @@ export interface CaseActions {
   /** 登录态用例的携带对话框开没开 */
   carryOpen: boolean;
   setCarryOpen: (open: boolean) => void;
+  /** 携带对话框关框后焦点还给谁（publish 传进来的；持有者把它交给对话框） */
+  carryReturnFocusTo: ReturnFocusTarget | undefined;
   /** 确认框的渲染结果，持有者把它放在 JSX 里 */
   confirmDialog: ReactNode;
 }
@@ -95,7 +103,7 @@ export function useCaseActions({
   const { confirm, dialog } = useConfirm();
   const busyRef = useRef(false);
   const [busy, setBusy] = useState(false);
-  const [carryOpen, setCarryOpen] = useState(false);
+  const [carry, setCarry] = useState<CarryRequest | null>(null);
 
   /** 四件事共用的在途闸：在途中再进来直接返回；跑完（成功或失败）复位 */
   async function exclusive(action: () => Promise<void>): Promise<void> {
@@ -162,8 +170,9 @@ export function useCaseActions({
    *  文件拒发引导重录 / 缺 baseUrl 拒发 / 无连接前置提示（评审 M1——不
    *  开携带对话框）/ 登录态行开携带对话框（勾选面）/ 普通行直发（通道
    *  调用与二线零 diff）；成功 toast 后失效列表——centralId 已由主进程
-   *  回填，行即转只读缓存形态。在途中前置提示照旧给，通道不再发 */
-  function handlePublish() {
+   *  回填，行即转只读缓存形态。在途中前置提示照旧给，通道不再发。
+   *  options.returnFocusTo 随携带对话框的开合一起存着（关框后焦点还给谁） */
+  function handlePublish(options?: { returnFocusTo?: ReturnFocusTarget }) {
     const blocked = publishBlockKey(row);
     if (blocked !== null) {
       toast.error(t(blocked));
@@ -176,7 +185,7 @@ export function useCaseActions({
     }
     if (row.credentialId !== null) {
       // 登录态用例：携带对话框（勾选默认开 + 团队名缺省本地凭据名）
-      if (!busyRef.current) setCarryOpen(true);
+      if (!busyRef.current) setCarry({ returnFocusTo: options?.returnFocusTo });
       return;
     }
     void doPublish(undefined);
@@ -236,8 +245,9 @@ export function useCaseActions({
     doPublish,
     sync: handleSync,
     busy,
-    carryOpen,
-    setCarryOpen,
+    carryOpen: carry !== null,
+    setCarryOpen: (open) => setCarry(open ? {} : null),
+    carryReturnFocusTo: carry?.returnFocusTo,
     confirmDialog: dialog,
   };
 }

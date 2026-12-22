@@ -10,7 +10,8 @@
  *   前缀；只有本页发起的那次才跳到该运行的结果页（压栈，来路带用例 id——定时
  *   回归、会话里的重放是后台运行，不带走页面）；
  * - 「⋯」随行型变（DR70）：复制 / 导出 spec / 发布或同步 / 启停 / 删除（useCaseActions，
- *   删除确认框把「⋯」触发器传回去还焦点——B3-16）；在途时触发器「看着禁用、打不开
+ *   删除确认框把「⋯」触发器传回去还焦点——B3-16；「复制一份」的对话框同样还到
+ *   「⋯」触发器——DR 批4 Task 9，裁定 B4-22）；在途时触发器「看着禁用、打不开
  *   菜单、仍可聚焦」，指针与键盘两条路径都核（守卫在 case-table/busy-menu-trigger，
  *   与行菜单共用一份——评审修复轮 1 I-1）；
  * - 四态：读取中 / 读取失败（重试）/ 查无此用例（页内空态，不再 toast 后跳转——
@@ -1171,6 +1172,22 @@ describe("CaseDetailView 标题行（DR38 / DR46 / DR70 / B3-9 / B3-16）", () =
     fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(UitestApi.caseDelete).not.toHaveBeenCalled();
+    // 关框后回到「⋯」触发器（Radix 在 setTimeout(0) 里派发关闭事件，等一拍）
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+  });
+
+  it("对话框还焦点（DR 批4 Task 9，裁定 B4-22 / 台账 P3-90）：「⋯ → 复制一份」打开复制用例对话框，点取消 → 焦点回到「⋯」触发器（CaseHeader 把 triggerRef 随 onDuplicate 的入参传给页面，页面随对话框的开合存着）", async () => {
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    const trigger = moreTrigger();
+    openMenu(trigger);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "复制一份" }));
+    const dialog = await screen.findByRole("dialog");
+    await waitFor(() =>
+      expect(dialog.contains(document.activeElement)).toBe(true),
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     // 关框后回到「⋯」触发器（Radix 在 setTimeout(0) 里派发关闭事件，等一拍）
     await waitFor(() => expect(document.activeElement).toBe(trigger));
   });

@@ -351,6 +351,10 @@ export default class SettingsService {
   async setTranscriptRetention(
     patch: Partial<TranscriptRetention>,
   ): Promise<void> {
+    // 非对象 patch（null / 字符串等）同样拒绝：不等到取 patch.enabled 才炸 TypeError
+    if (typeof patch !== "object" || patch === null) {
+      throw new Error("TRANSCRIPT_RETENTION_INVALID");
+    }
     const current = await this.getTranscriptRetention();
     const next: TranscriptRetention = {
       enabled: patch.enabled === undefined ? current.enabled : patch.enabled,

@@ -1200,8 +1200,8 @@ describe("保留期（RM 批：门面 sweepExpired 读 option 行，spec 2026-12
     // 只看触发次数：清扫本身打桩（读值有缓存，第二次清扫不会再查 option）
     vi.useFakeTimers();
     const sweep = vi
-      .spyOn(sessionTranscripts(), "sweepExpired")
-      .mockResolvedValue(0);
+      .spyOn(sessionTranscripts(), "sweepExpiredWithInfo")
+      .mockResolvedValue({ removed: 0, days: null });
     try {
       const stop = startTranscriptRetentionSweeps();
       await vi.advanceTimersByTimeAsync(0);

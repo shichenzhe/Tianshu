@@ -405,7 +405,7 @@
       "desc": "Your profile memory lives in a local memory.md file. Edit it directly with any editor; changes take effect from the next conversation",
       "open": "Open",
       "reveal": "Reveal in folder",
-      "overLimit": "The memory file exceeds {{limit}} characters. Only the first {{limit}} characters are injected into conversations; the file itself is left unchanged"
+      "overLimit": "The memory file exceeds {{limit}} characters. Conversations use only the first {{limit}} characters, and the next AI compile rewrites the file from those, so anything beyond {{limit}} characters is lost"
     },
     "entry": {
       "jump": "Open source conversation",

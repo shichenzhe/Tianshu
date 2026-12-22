@@ -790,16 +790,32 @@ export class SessionTranscriptService {
   /** 保留期清扫（RM 批，spec 2026-12-22 §4.2）：删最后写入早于保留期的记录文件——
    *  清理非写入，不受开关约束（同 sweepOrphans）；保留期关闭或不可解析返回 0 */
   async sweepExpired(): Promise<number> {
+    return (await this.sweepExpiredWithInfo()).removed;
+  }
+
+  /** 上一方法的带信息形态（定时器与设置通道经 runRetentionSweep 消费）：一并
+   *  带出生效天数（关闭 / 不可解析为 null）——归一只做一次，不为记日志再读一遍 */
+  async sweepExpiredWithInfo(): Promise<{
+    removed: number;
+    days: number | null;
+  }> {
     if (!hasTranscriptDelegates(prisma)) {
-      return 0;
+      return { removed: 0, days: null };
     }
     try {
       const days = await this.retentionDays();
-      return days === null ? 0 : await this.projectorOf().sweepExpired(days);
+      return days === null
+        ? { removed: 0, days: null }
+        : { removed: await this.projectorOf().sweepExpired(days), days };
     } catch (error) {
       this.safeWarn("[transcript] 保留期清扫失败", error);
-      return 0;
+      return { removed: 0, days: null };
     }
+  }
+
+  /** 记录目录（清扫日志用；与投影器构造同源——deps.dir()） */
+  directory(): string {
+    return this.deps.dir();
   }
 
   /** 生效的保留天数：关闭 / 不可解析返回 null（不可解析只告警一次） */
@@ -1007,11 +1023,15 @@ function logInfo(message: string): void {
   }
 }
 
-/** 跑一次保留期清扫；有删除才记日志（写后立即清扫亦经此——spec §4.3） */
+/** 跑一次保留期清扫；有删除才记日志（写后立即清扫亦经此——spec §4.3）。
+ *  days 为 null（关闭 / 不可解析）时清扫不会删文件，不会走到日志行 */
 export async function runRetentionSweep(): Promise<void> {
-  const count = await sessionTranscripts().sweepExpired();
-  if (count > 0) {
-    logInfo(`transcripts 保留期清扫：${count} 个过期记录文件已删除`);
+  const facade = sessionTranscripts();
+  const { removed, days } = await facade.sweepExpiredWithInfo();
+  if (removed > 0) {
+    logInfo(
+      `transcripts 保留期清扫：目录 ${facade.directory()}，保留 ${days} 天，删除过期文件 ${removed} 个`,
+    );
   }
 }
 

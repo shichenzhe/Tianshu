@@ -83,6 +83,14 @@ describe('会话记录无头端接线', () => {
     utimesSync(file, at, at);
   };
 
+  // RM 终审修复（Minor 10）：保留期两用例原先靠末尾 rmSync 清场——断言失败
+  // 中断会把文件泄漏给共享目录的后续用例，换成 describe 级清场
+  afterEach(() => {
+    for (const id of [999_302, 999_312]) {
+      rmSync(fileOf(id), { force: true });
+    }
+  });
+
   function makeTranscriptRunner(scripts: StepScript[]): {
     runner: ChatRunnerService;
     transcripts: SessionTranscriptService;
@@ -558,8 +566,6 @@ describe('会话记录无头端接线', () => {
       warnSpy.mockRestore();
     }
     expect(existsSync(fileOf(999_302))).toBe(true);
-    // 清场：describe 内共享目录，不把过期文件留给下一条用例
-    rmSync(fileOf(999_302));
   }, 15000);
 
   it('sweepExpired：天数取配置值（7 天——8 天前的删、6 天前的留）', async () => {
@@ -573,8 +579,6 @@ describe('会话记录无头端接线', () => {
     expect(await transcripts.sweepExpired()).toBe(1);
     expect(existsSync(fileOf(999_311))).toBe(false);
     expect(existsSync(fileOf(999_312))).toBe(true);
-    // 清场：describe 内共享目录，不把未过期文件留给下一条用例
-    rmSync(fileOf(999_312));
   }, 15000);
 
   it('onModuleInit：挂每日定时器（24 小时）——触发即按保留期清扫并记 info；onModuleDestroy 清理定时器', async () => {

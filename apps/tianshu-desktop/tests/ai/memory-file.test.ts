@@ -186,6 +186,8 @@ describe("writeMemoryProfile / readMemoryProfile（RM11 / RM14）", () => {
   });
 
   it("影子行写失败只告警、不致命；文件（真源）已写成功", async () => {
+    // 根因：updateMany 拒绝即抛、走不到 create——不要再给 create 排一次性
+    // 拒绝（clearAllMocks 不清一次性队列，残留会泄漏到后续用例）
     optionStub.updateMany.mockRejectedValueOnce(new Error("EACCES"));
     await expect(writeMemoryProfile(7, "画像")).resolves.toBeUndefined();
     expect(readFileSync(fileOf(7), "utf8")).toBe("画像");

@@ -169,7 +169,7 @@ describe("StorageGroup 记录文件保留期行", () => {
     expect((await retentionSwitch()).getAttribute("aria-checked")).toBe("true");
   });
 
-  it("天数：逐位输入的中间值不发请求；回车提交一次最终值", async () => {
+  it("天数：逐位输入的中间值不发请求；回车提交一次最终值（恰 1 条请求 + 1 次 toast）", async () => {
     render(<StorageGroup />);
     await retentionSwitch();
     const input = daysInput();
@@ -177,10 +177,29 @@ describe("StorageGroup 记录文件保留期行", () => {
     fireEvent.change(input, { target: { value: "18" } });
     fireEvent.change(input, { target: { value: "180" } });
     expect(saveCalls()).toHaveLength(0);
+    // 先聚焦再回车：jsdom 对未聚焦元素的 blur() 是空操作——聚焦态下回车若
+    // 再程序化离焦，会以提交前的旧闭包二次发请求（终审 Important 1 回归钉）
+    input.focus();
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => expect(saveCalls()).toHaveLength(1));
     expect(saveCalls()[0][1]).toEqual({ days: 180 });
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledTimes(1));
     expect(input.value).toBe("180");
+  });
+
+  it("天数：回车提交后再失焦也不发第二个请求（state 已更新、等值守卫生成立）", async () => {
+    render(<StorageGroup />);
+    await retentionSwitch();
+    const input = daysInput();
+    fireEvent.change(input, { target: { value: "7" } });
+    input.focus();
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(saveCalls()).toHaveLength(1));
+    // 回车只提交不离焦；此后真实的失焦再进 commitRetentionDays 时已拿到
+    // 新 state（days 与已存值相等），不发第二次请求
+    fireEvent.blur(input);
+    expect(saveCalls()).toHaveLength(1);
+    expect(toastMock.success).toHaveBeenCalledTimes(1);
   });
 
   it("天数：失焦提交", async () => {

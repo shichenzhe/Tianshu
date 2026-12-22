@@ -26,6 +26,7 @@ const cases: Array<[string, unknown, TranscriptRetentionParse]> = [
   ["缺席 = 缺省", undefined, on(30)],
   ["缺省对象", '{"enabled":true,"days":30}', on(30)],
   ["对象入参（无头端 config.yml）", { enabled: true, days: 7 }, on(7)],
+  ["enabled 缺席的对象入参", '{"days":7}', on(7)],
   ["显式关闭", '{"enabled":false,"days":30}', off(30)],
   ["关闭且天数超上限：夹到 3650", '{"enabled":false,"days":9000}', off(3650)],
   ["关闭且天数不可用：回落缺省", '{"enabled":false,"days":"x"}', off(30)],

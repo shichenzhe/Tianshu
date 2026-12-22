@@ -14,6 +14,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -923,6 +924,29 @@ describe("记忆文件行（RM 批，spec 2026-12-22 §5.9）", () => {
     );
     expect(screen.queryByText(FILE_TITLE)).toBeNull();
     expect(MemoryApi.fileInfo).not.toHaveBeenCalled();
+  });
+
+  it("查询键含 userId：用户切换（7 → 8）后新键触发重取（fileInfo 共 2 次）", async () => {
+    vi.mocked(MemoryApi.fileInfo).mockResolvedValue({
+      path: "/data/memory/7/memory.md",
+      overLimit: false,
+    });
+    // 与全局 QueryClient 同档 staleTime（30s）：键不含 userId 时，切换用户命中
+    // 前一用户的缓存不重取（登出不清全局缓存）——本用例的回归前提
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: 30_000 } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryGroup />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText(FILE_TITLE)).toBeTruthy();
+    expect(vi.mocked(MemoryApi.fileInfo)).toHaveBeenCalledTimes(1);
+    act(() => login(8));
+    await waitFor(() =>
+      expect(vi.mocked(MemoryApi.fileInfo)).toHaveBeenCalledTimes(2),
+    );
   });
 
   it("打开失败 / 显示位置失败 → 对应错误 toast", async () => {

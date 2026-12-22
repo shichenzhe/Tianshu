@@ -66,6 +66,28 @@ function off(malformed: boolean): TranscriptRetentionParse {
   };
 }
 
+/** 已关闭分支：days 只做回显归一（不可用回落缺省），不判 malformed */
+function closedRetention(days: number | null): TranscriptRetentionParse {
+  return {
+    retention: {
+      enabled: false,
+      days: clampDays(days ?? DEFAULT_TRANSCRIPT_RETENTION.days),
+    },
+    malformed: false,
+  };
+}
+
+/** 开启分支：天数不可用或取整后小于 1 → 关闭 + malformed（宁可不删）；否则夹到取值域 */
+function openRetention(days: number | null): TranscriptRetentionParse {
+  if (days === null || days < TRANSCRIPT_RETENTION_DAYS_MIN) {
+    return off(true);
+  }
+  return {
+    retention: { enabled: true, days: clampDays(days) },
+    malformed: false,
+  };
+}
+
 /**
  * 归一：缺席 = 缺省；仅字面 false 关闭；days 取整后夹到 [1, 3650]。
  * 行不是 JSON / 不是对象 / enabled 非布尔 / 开启而 days 不可用或小于 1
@@ -85,24 +107,9 @@ export function parseTranscriptRetention(
   if (enabled !== undefined && typeof enabled !== "boolean") {
     return off(true);
   }
-  const days = daysOf(value.days);
-  if (enabled === false) {
-    // 已关闭：days 只做回显归一，不可用回落缺省
-    return {
-      retention: {
-        enabled: false,
-        days: clampDays(days ?? DEFAULT_TRANSCRIPT_RETENTION.days),
-      },
-      malformed: false,
-    };
-  }
-  if (days === null || days < TRANSCRIPT_RETENTION_DAYS_MIN) {
-    return off(true);
-  }
-  return {
-    retention: { enabled: true, days: clampDays(days) },
-    malformed: false,
-  };
+  return enabled === false
+    ? closedRetention(daysOf(value.days))
+    : openRetention(daysOf(value.days));
 }
 
 /** 写入前的严格校验（设置项 patch 合并后用）：两字段齐全、days 为取值域内整数 */

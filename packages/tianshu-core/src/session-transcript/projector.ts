@@ -347,6 +347,14 @@ export class SessionTranscriptProjector implements TranscriptTurnHooks {
       this.warn(0, "会话记录过期清扫失败", error);
       return 0;
     }
+    return this.removeCandidates(candidates, cutoff);
+  }
+
+  /** 逐候选经该会话尾链删除（单个失败只告警不中断）；返回实际删除数 */
+  private async removeCandidates(
+    candidates: number[],
+    cutoff: number,
+  ): Promise<number> {
     let removed = 0;
     for (const sessionId of candidates) {
       try {

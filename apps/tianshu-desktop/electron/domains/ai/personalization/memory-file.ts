@@ -135,16 +135,17 @@ export async function readMemoryProfile(
   }
 }
 
-/** 原子整写：目录懒建（0700）→ 临时文件收紧 0600 → rename；失败清理临时文件 */
+/** 原子整写：目录懒建（0700）→ 临时文件收紧 0600 → rename；任一步失败都
+ *  清理临时文件后再抛（临时文件名对齐 core file-store 先例，备份遍历不残留） */
 async function writeFileAtomically(
   filePath: string,
   text: string,
 ): Promise<void> {
   await fs.mkdir(path.dirname(filePath), { recursive: true, mode: DIR_MODE });
-  const temp = `${filePath}.${process.pid}.tmp`;
-  await fs.writeFile(temp, text, { mode: FILE_MODE });
-  await fs.chmod(temp, FILE_MODE);
+  const temp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
   try {
+    await fs.writeFile(temp, text, { mode: FILE_MODE });
+    await fs.chmod(temp, FILE_MODE);
     await fs.rename(temp, filePath);
   } catch (error) {
     await fs.rm(temp, { force: true }).catch(() => undefined);

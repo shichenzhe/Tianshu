@@ -1147,6 +1147,8 @@ describe("记录文件保留期：getTranscriptRetention / setTranscriptRetentio
       { days: 1.5 },
       { days: "30" },
       { enabled: "false" },
+      null,
+      "x",
     ]) {
       await expect(
         handlerOf("settings:setTranscriptRetention")(undefined, patch),
@@ -1161,7 +1163,7 @@ describe("记录文件保留期：getTranscriptRetention / setTranscriptRetentio
       await sessionTranscripts().sweepExpired();
       await sessionTranscripts().sweepExpired();
       expect(optionStub.findMany).toHaveBeenCalledTimes(1);
-      const sweep = vi.spyOn(sessionTranscripts(), "sweepExpired");
+      const sweep = vi.spyOn(sessionTranscripts(), "sweepExpiredWithInfo");
       await handlerOf("settings:setTranscriptRetention")(undefined, {
         days: 60,
       });
@@ -1209,7 +1211,7 @@ describe("记录文件保留期：getTranscriptRetention / setTranscriptRetentio
         expect(existsSync(file)).toBe(false);
       });
       expect(Log.info).toHaveBeenCalledWith(
-        "transcripts 保留期清扫：1 个过期记录文件已删除",
+        `transcripts 保留期清扫：目录 ${transcriptsDir()}，保留 60 天，删除过期文件 1 个`,
       );
     } finally {
       rmSync(file, { force: true });

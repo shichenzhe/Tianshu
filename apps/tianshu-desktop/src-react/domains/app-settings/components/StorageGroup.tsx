@@ -135,7 +135,8 @@ export default function StorageGroup() {
     useState<TranscriptRetentionSetting | null>(null);
   const [retentionDaysDraft, setRetentionDaysDraft] = useState("30");
 
-  /** 写保留期状态并同步天数草稿（草稿的唯一写入口：装载 / 保存 / 回滚都经此处） */
+  /** 写保留期状态并同步天数草稿（装载 / 保存 / 回滚经此处同步草稿；提交前的
+   *  非法值 / 未变值回退只改草稿，不经此——见 commitRetentionDays） */
   const applyTranscriptRetention = (next: TranscriptRetentionSetting) => {
     setTranscriptRetention(next);
     setRetentionDaysDraft(String(next.days));
@@ -430,8 +431,9 @@ export default function StorageGroup() {
             onBlur={commitRetentionDays}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
+                // 只提交不离焦（spec §4.4）：回车即程序化 blur 会在 setState
+                // 渲染前同步触发 onBlur 的旧闭包，等值守卫失效而二次发请求
                 commitRetentionDays();
-                (e.target as HTMLInputElement).blur();
               }
             }}
             disabled={!transcriptRetention?.enabled}

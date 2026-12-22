@@ -379,8 +379,9 @@ export default function MemoryGroup() {
         onEntryJump={(msgId) => void jumpToSource(msgId)}
         showContent={editing || hasProfile}
       />
-      {/* MF（RM19）：个人记忆文件行——未登录态（无用户目录）不渲染 */}
-      {scopedUserId !== undefined && <MemoryFileRow />}
+      {/* MF（RM19）：个人记忆文件行——未登录态（无用户目录）不渲染；查询键含
+          userId（登出不清全局缓存，防 A 用户的行命中 B 用户的文件信息） */}
+      {scopedUserId !== undefined && <MemoryFileRow userId={scopedUserId} />}
       {/* 批9 导入 JSON：原生文件选择器（accept 收口 .json），选择即导入 */}
       <input
         ref={importJsonInputRef}
@@ -861,17 +862,20 @@ function DisabledNotice() {
   );
 }
 
-/** 记忆文件行（MF，RM19）：路径 + 打开 / 显示位置 + 超限提示；信息取不到时不渲染 */
-function MemoryFileRow() {
+/** 记忆文件行（MF，RM19）：路径 + 打开 / 显示位置 + 超限提示；信息取不到时不渲染。
+ *  查询键并入 userId——登出不清全局 QueryClient 缓存，键不含用户会让下一个
+ *  登录用户最长 30 秒命中前一用户的路径与动作 */
+function MemoryFileRow({ userId }: { userId: number }) {
   const { t } = useTranslation(["settings"]);
   const { data: info } = useQuery({
-    queryKey: ["personalization", "memory-file"],
+    queryKey: ["personalization", "memory-file", userId],
     queryFn: () => MemoryApi.fileInfo(),
   });
   if (!info) {
     return null;
   }
-  /** 两个按钮共用的失败处理：动作抛错即提示对应文案（错误码即 i18n 键段，同本页指令路径） */
+  /** 两个按钮共用的失败处理：动作抛错即提示对应文案（错误码按按钮写死、
+   *  catch 丢弃实际错误——与指令路径映射主进程返回的实际错误码不同） */
   const run = async (action: () => Promise<unknown>, errorKey: string) => {
     try {
       await action();

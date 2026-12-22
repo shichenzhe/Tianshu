@@ -749,7 +749,7 @@ export interface UitestCredentialRow {
 - Modify（控制器，不派给实现者）: `CLAUDE.md` 的 `test:e2e:uitest` 一行
 
 **Interfaces:**
-- Consumes: Task 2–4 的 `uitest:overview` / `credentialList.usedBy`；既有的 `uitest:runMany`（单对象入参 `{ caseIds }`，回 `BatchRunItem[]`）与 `uitest:runManyCancel`（无入参，回 `{ cancelled }`）、事件 `uitest:batchProgress`（载荷 `{ phase, index, total, caseId?, runId?, status?, cancelled? }`）、`uitest:folderRename`（位置参数 `(id, name)`，撞名文案「同一目录下已有同名目录」）；E2E 现成的 `makeRegisteredCaller` / `expectVRejected` / `insertRun` / `daysAgo` / `plus1s` / `waitUntil` / `startPageServer`。
+- Consumes: Task 2–4 的 `uitest:overview` / `credentialList.usedBy`；既有的 `uitest:runMany`（单对象入参 `{ caseIds }`，回 `BatchRunItem[]`）与 `uitest:runManyCancel`（无入参，回 `{ cancelled }`）、事件 `uitest:batchProgress`（载荷 `{ phase, index, total, caseId?, runId?, status?, cancelled? }`）、`uitest:folderRename`（位置参数 `(id, name)`，撞名文案「同一目录下已有同名目录」）；E2E 现成的 `makeRegisteredCaller` / `expectVRejected` / `insertRun` / `daysAgo` / `plus1s` / `waitUntil` / `startPageServer` / `mPageHtml`。
 - Produces（E2E 文件内）：
 
 ```ts
@@ -771,8 +771,8 @@ interface PathWDeps {
 async function pathWOverview(deps: PathWDeps): Promise<void>;
 async function pathWOverviewMonth(deps: PathWDeps): Promise<void>;
 async function pathWCredentials(deps: PathWDeps, credZUseName: string): Promise<void>;
-async function pathWBatchRun(deps: PathWDeps, pageUrl: string): Promise<void>;
-async function runPathW(pageUrl: string, pathDWorkspaceId: number): Promise<void>;   // 自建工作空间；排在路径 V 之后
+async function pathWBatchRun(deps: PathWDeps, wUrl: string): Promise<void>;
+async function runPathW(pathDWorkspaceId: number): Promise<void>;   // 自建工作空间；排在路径 V 之后
 ```
 
 口径：
@@ -809,7 +809,7 @@ async function runPathW(pageUrl: string, pathDWorkspaceId: number): Promise<void
   | 用例 | 属性 | 运行（写法） |
   |---|---|---|
   | A「e2e 批4-时过时不过」 | 已启用、`credentialId: credX.id`（凭据在场景③建——所以凭据先建、名字见下） | `insertRun`：`passed` / `schedule` / 2 天前；`failed` / `replay` / 1 天前 / `failureCategory: "selector"`；`error` / `replay` / 20 天前 / `failureCategory: "timeout"`；另直插一条 `status: "running"`（今天） |
-  | B「e2e 批4-连续失败」 | 已启用、`credentialId: credX.id` | `UitestRepo.createRun` + `finishRun` 两次（今天）：`failed`、`failureCategory: "assertion"`；`failed`、`failureCategory: "timeout"` |
+  | B「e2e 批4-连续失败」 | 已启用、`credentialId: credX.id` | `UitestRepo.createRun({ caseId, triggerType: "replay", stepsSnapshotJson: "[]" })` + `finishRun` 两次（今天）：`failed`、`failureCategory: "assertion"`；`failed`、`failureCategory: "timeout"` |
   | C「e2e 批4-已停用」 | `enabled: false`、`priority: 0` | `insertRun` 三条 `failed` / `replay` / 12 天前 |
   | D「e2e 批4-从未运行-P1」 | 已启用、`priority: 1` | 无 |
   | E「e2e 批4-从未运行」 | 已启用 | 无 |
@@ -818,21 +818,21 @@ async function runPathW(pageUrl: string, pathDWorkspaceId: number): Promise<void
 
   | 场景 | 做法 | 断言（`deepStrictEqual`，失败信息写明是哪一项） | `pass` 标签 |
   |---|---|---|---|
-  | ① 概览通道 | `call<PathWOverview>("uitest:overview", { workspaceId, days: 7 })` | `health` 深等于 `{ caseCount: 5, failing: 2, failingStreak3: 0, flaky: 1, attention: [B 行, A 行, D 行, E 行] }`——B 行 `{ caseId: B, name, reason: "failing", streak: 2, failCount: null, priority: null, lastRunId: <第二次 finishRun 的 runId>, lastRunAt: Date 实例, lastStatus: "failed" }`、A 行 `{ …, reason: "flaky", streak: null, failCount: 1, lastRunId: null, lastRunAt: null, lastStatus: "failed" }`、D 行 `{ …, reason: "neverRun", priority: 1, lastStatus: null }`、E 行 `{ …, reason: "neverRun", priority: null, lastStatus: null }`；`activity.runs` 4、`prevRuns` 3、`passed` 1、`failed` 3、`error` 0、`byTrigger` 等于 `{ replay: 3, ai: 0, heal: 0, schedule: 1 }`、`passRate` 0.25、`prevPassRate` 0、`daily.length` 7、`daily[6]` 深等于 `{ date: <本地今天的 yyyy-MM-dd>, passed: 0, failed: 2, error: 0 }`、`reasons` 深等于 `[{ assertion, 1 }, { timeout, 1 }, { selector, 1 }]`；`days` 是 7、`from` / `to` / `prevFrom` 是 `Date` 实例且 `prevFrom < from < to`。停用的 C 不在任何数字里；那条 `running` 的行不在任何数字里 | `路径W 概览通道（真库）` |
+  | ① 概览通道 | `call<PathWOverview>("uitest:overview", { workspaceId, days: 7 })` | `health` 深等于 `{ caseCount: 5, failing: 2, failingStreak3: 0, flaky: 1, attention: [B 行, A 行, D 行, E 行] }`——B 行 `{ caseId: B, name, reason: "failing", streak: 2, failCount: null, priority: null, lastRunId: <第二次 finishRun 的 runId>, lastRunAt: Date 实例, lastStatus: "failed" }`、A 行 `{ …, reason: "flaky", streak: null, failCount: 1, lastRunId: null, lastRunAt: null, lastStatus: "failed" }`、D 行 `{ …, reason: "neverRun", priority: 1, lastStatus: null }`、E 行 `{ …, reason: "neverRun", priority: null, lastStatus: null }`；`activity.runs` 4、`prevRuns` 3、`passed` 1、`failed` 3、`error` 0、`byTrigger` 等于 `{ replay: 3, ai: 0, heal: 0, schedule: 1 }`、`passRate` 0.25、`prevPassRate` 0、`daily.length` 7、`daily[6]` 深等于 `{ date: <本地今天的 yyyy-MM-dd>, passed: 0, failed: 2, error: 0 }`、`reasons` 深等于 `[{ assertion, 1 }, { timeout, 1 }, { selector, 1 }]`；`days` 是 7、`from` / `to` / `prevFrom` 是 `Date` 实例且 `prevFrom < from < to`。停用的 C 不在健康面的 failing / flaky / attention 里（`caseCount` 含它）；它的三条运行照常进活动面——上一周期的 3 条就是它（活动面的 SQL 不看用例是否启用）。那条 `running` 的行不在任何数字里 | `路径W 概览通道（真库）` |
   | ① 归属与入参 | 「他人」调用器 `makeRegisteredCaller(workspaceId, { id: PATH_V_OTHER_UID, username: PATH_V_OTHER_USERNAME })`；`expectVRejected` | 他人调同一个 `workspaceId`：`health.caseCount` 0、`attention` 空数组、`activity.runs` 0、`passRate` 为 null；`{ workspaceId, days: 14 }` 被拒、文案「days 必须为 7 / 30」；`{ workspaceId: 1.5, days: 7 }` 被拒、文案「workspaceId 必须为整数」 | （并入上一组） |
   | ② 近 30 天 | `days: 30` | `activity.daily.length` 30；`runs` 8、`prevRuns` 0、`passed` 1、`failed` 6、`error` 1、`passRate` 0.125、`prevPassRate` 为 null（上一个 30 天没有已完成的运行）；`health` 与 ① 逐字段相同（健康类不随时间范围变） | `路径W 概览近 30 天（真库）` |
-  | ③ 凭据 `usedBy` | `call<PathWCredentialRow[]>("uitest:credentialList")`；`call("uitest:credentialDelete", …)` | 本用户的清单里恰有 X / Y / Z 三条（他人的那条不在）：X 的 `usedBy` 是 `[{ caseId: A, name: "e2e 批4-时过时不过" }, { caseId: B, name: "e2e 批4-连续失败" }]`（按用例 id 升序）且 `refCount` 是 2；Y 的 `usedBy` 是 `[]`、`refCount` 0；Z 的 `usedBy` 里只有路径 D 空间那个用例；三条的 `byteSize` 大于 0、`encrypted` 是 `true`。删 X：`{ ok: false, caseNames }` 且 `caseNames` 排序后等于 A、B 两个名字；删 Y：`{ ok: true }`，再查清单里没有 Y；删 X 一次后 X 仍在（被引用的不删行） | `路径W 凭据 usedBy 与删除拦截（真库）` |
-  | ④ 手动批量 | 两个新用例 F / G「e2e 批4-批量甲 / 乙」，步骤 goto `<pageUrl>/t1500` + expect 文本 `b:ready`（被测页照路径 M 的 `mPageHtml(delay)` 同款，自起一个夹具 server）；三段都在 `captureUitestBroadcast` 里 | 见下 | `路径W 手动批量运行与停止（真浏览器真库）` |
+  | ③ 凭据 `usedBy` | `call<PathWCredentialRow[]>("uitest:credentialList")`；`call("uitest:credentialDelete", …)` | 本用户的清单里按名字找得到 X / Y / Z 三条（清单里还有前面各路径给 `PATH_D_UID` 建的「e2e vault 凭据」「e2e 批1-复制凭据」——不断言总数；他人的那条不在）：X 的 `usedBy` 是 `[{ caseId: A, name: "e2e 批4-时过时不过" }, { caseId: B, name: "e2e 批4-连续失败" }]`（按用例 id 升序）且 `refCount` 是 2；Y 的 `usedBy` 是 `[]`、`refCount` 0；Z 的 `usedBy` 里只有路径 D 空间那个用例；三条的 `byteSize` 大于 0、`encrypted` 是 `true`。删 X：`{ ok: false, caseNames }` 且 `caseNames` 排序后等于 A、B 两个名字；删 Y：`{ ok: true }`，再查清单里没有 Y；删 X 一次后 X 仍在（被引用的不删行） | `路径W 凭据 usedBy 与删除拦截（真库）` |
+  | ④ 手动批量 | 两个新用例 F / G「e2e 批4-批量甲 / 乙」，步骤 goto `<wUrl>/t1500` + expect 文本 `m:ready`（被测页直接用路径 M 的 `mPageHtml(delay)`，路径 W 自起一个夹具 server——主被测页 `pageUrl` 是静态页、没有 `/t<delay>` 路由，用不上；`wUrl` 是自起 server 的地址）；三段都在 `captureUitestBroadcast` 里 | 见下 | `路径W 手动批量运行与停止（真浏览器真库）` |
 
   ④ 的三段：
 
-  1. **两例、第一例跑着时停止**：`const running = call("uitest:runMany", { caseIds: [F, G] })`（不 await，`void running.catch(() => {})`）；`waitUntil` 到 `events` 里有 `uitest:batchProgress` 且 `phase === "started"`、`index === 1`；`call("uitest:runManyCancel")` 深等于 `{ cancelled: true }`；`await running` 的结果深等于 `[{ caseId: F, status: "passed" }, { caseId: G, status: "skipped" }]`；只看 `uitest:batchProgress` 通道，序列深等于 `[{ phase: "started", index: 1, total: 2, caseId: F }]`、`{ phase: "finished", index: 1, total: 2, caseId: F, runId: <数字>, status: "passed" }`、`{ phase: "done", index: 2, total: 2, cancelled: true }`（`runId` 那一项单独取出来判 `typeof === "number"`）；库里 F、G 各一条 `testRun` 行，状态分别是 `passed` 与没有（G 没开跑、不落行）。
+  1. **两例、第一例跑着时停止**：`const running = call("uitest:runMany", { caseIds: [F, G] })`（不 await，`void running.catch(() => {})`）；`waitUntil` 到 `events` 里有 `uitest:batchProgress` 且 `phase === "started"`、`index === 1`；`call("uitest:runManyCancel")` 深等于 `{ cancelled: true }`；`await running` 的结果深等于 `[{ caseId: F, status: "passed" }, { caseId: G, status: "skipped" }]`；只看 `uitest:batchProgress` 通道，序列深等于 `[{ phase: "started", index: 1, total: 2, caseId: F }]`、`{ phase: "finished", index: 1, total: 2, caseId: F, runId: <数字>, status: "passed" }`、`{ phase: "done", index: 2, total: 2, cancelled: true }`（`runId` 那一项单独取出来判 `typeof === "number"`）；库里 F 恰一条 `testRun` 行、状态 `passed`；G 没开跑、不落行（0 条）。
   2. **在途再发起被拒**：再发起一次（不 await）、等到第一条 `started`；`rejectionOf("uitest:runMany", { caseIds: [F] })` 的文案是「已有批量运行在进行中」；`call("uitest:runManyCancel")` 是 `{ cancelled: true }`；`await` 那一次的结果第二项是 `skipped`。
   3. **不停、两例跑完**：`await call("uitest:runMany", { caseIds: [F, G] })` 深等于 `[{ caseId: F, status: "passed" }, { caseId: G, status: "passed" }]`；`batchProgress` 恰五条——`started 1`、`finished 1`、`started 2`、`finished 2`、`{ phase: "done", index: 2, total: 2, cancelled: false }`；最后 `call("uitest:runManyCancel")` 深等于 `{ cancelled: false }`（没有批量可停）。
 
 - [ ] **Step 4: 挂进 `main()` 与头注释**
 
-  - `main()` 里 `await runPathV(pathD.workspaceId, pageUrl);` 之后加注释段 `// ㉕ 路径 W：…`（写清「为什么单测不够」——单测的 prisma 是桩、浏览器是替身：概览四条原生 SQL 在真库上的分桶与归属、`usedBy` 的 JOIN 结果、删除拦截在真库上的不删行、`runMany` 的在途槽位与 `batchProgress` 的真序列只有这里有证据；「排在路径 V 之后，留下的数据没有后续路径可影响」）与两行 `await runPathW(pageUrl, pathD.workspaceId);`。
+  - `main()` 里 `await runPathV(pathD.workspaceId, pageUrl);` 之后加注释段 `// ㉕ 路径 W：…`（写清「为什么单测不够」——单测的 prisma 是桩、浏览器是替身：概览四条原生 SQL 在真库上的分桶与归属、`usedBy` 的 JOIN 结果、删除拦截在真库上的不删行、`runMany` 的在途槽位与 `batchProgress` 的真序列只有这里有证据；「排在路径 V 之后，留下的数据没有后续路径可影响」）与 `await runPathW(pathD.workspaceId);`。
   - 头注释：首段的批次清单补「DR 批4 Task 5 增路径 W」，「二十二条路径」改「二十三条」（两处：E2E:11 与 `main()` 里 E2E:12650 的启动 log）；路径清单加一条 ` * - 路径W …`（四个场景各一句）。
 
 - [ ] **Step 5: 跑 E2E**

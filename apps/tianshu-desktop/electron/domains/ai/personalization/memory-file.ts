@@ -245,7 +245,7 @@ export async function ensureMemoryFile(
   return { path: filePath, overLimit: isOverLimit(fallback) };
 }
 
-/** 影子行原文（与启动回填同源，未经读侧归一与截限）：记忆文件缺席时补建的底稿。
+/** 影子行原文（与启动回填同款：形态归一、不截限）：记忆文件缺席时补建的底稿。
  *  先找当前用户的画像行，找不到再找旧全局键的行；都没有返回 null */
 export async function readShadowProfile(
   userId: number,

@@ -373,6 +373,13 @@ export default class SettingsService {
     if (!isTranscriptRetentionValid(next)) {
       throw new Error("TRANSCRIPT_RETENTION_INVALID");
     }
+    await this.persistTranscriptRetention(next);
+  }
+
+  /** 落库后：丢弃门面读值缓存并立即清扫一次（缩短保留期即刻生效） */
+  private async persistTranscriptRetention(
+    next: TranscriptRetention,
+  ): Promise<void> {
     await setAppOption(
       this.db,
       OPTION_NAMES.transcriptsRetention,

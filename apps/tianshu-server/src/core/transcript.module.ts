@@ -22,7 +22,7 @@ import {
   type SessionTranscriptOptions,
 } from './session-transcript.service';
 
-/** config 口径的数据根（本模块与 HooksModule 的工厂共用） */
+/** config 口径的数据根（HooksModule 的工厂在用；本模块工厂走 transcriptOptionsOf） */
 export function dataRootOf(configService: ConfigService): string {
   const tianshu = configService.get<TianshuConfig>(
     'tianshu',

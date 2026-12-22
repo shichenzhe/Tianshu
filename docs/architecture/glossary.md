@@ -90,6 +90,7 @@
 | 乐观锁 | graphs 域叫 `VERSION_CONFLICT`，中心用例库叫 409 `VersionConflictError`——同概念两名 |
 | host/主机 | **本地/远程主机的切换单位**（HostSwitcher 切换、`host-routing` 主机路由层、「主机页」词根）；≠ relay 租户，≠被控端本身——host 是控制端视角的「对端」抽象（本地 host=桌面自己） |
 | `hook` | 三义：React Hook（`use*`，渲染层）/ Node 模块加载钩子（`e2e-uitest-smoke.ts` 里的 `hooks.mjs`、`hooksDir`、`hookFileUrl` 遍布，与业务无关）/ **生命周期 Hook**（HK 批：`@tianshu/core/hooks`、`electron/domains/ai/hooks/`、`src-react/domains/ai/hooks/`、无头端 `apps/tianshu-server/src/core/hooks/`、设置 → Hook 页）——`hooks:` 前缀的本地 IPC 通道与 `server:hooks*` 远程直通通道一律指第三义 |
+| `记忆` / `memory` | 四个所指：**手动记忆**（`personalization.memory`，设置页手填的长期记忆，option 行）/ **画像记忆**（`memoryProfile`，夜间整理产出的四段式 markdown；真源是**个人记忆文件** `memory/<userId>/memory.md`（RM 批），option 行 `personalization.<userId>.memoryProfile` 只是影子行）/ **项目记忆**（项目资产空间的 `memory.md`，`project-memory.ts`，项目级交接摘要——与个人记忆文件同名不同处）/ 外部产品的 `MEMORY.md`（Claude Code、WorkBuddy 等的记忆文件名，只在逆向笔记与 spec 对照里出现） |
 
 ## 九、核心概念速查（非易混，新人必识）
 

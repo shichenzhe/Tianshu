@@ -324,7 +324,8 @@ installMemoryFile({ userDir: memoryUserDir });   // Application 启动时调用�
 | `electron/commons/paths.ts` | `memoryDir`、`memoryUserDir` | MF |
 | `electron/domains/ai/personalization/memory-file.ts` | 新增：文件面全部逻辑 | MF |
 | `electron/domains/ai/personalization/personalization.repo.ts` | 读叠加 | MF |
-| `electron/domains/ai/personalization/memory.service.ts`、`memory-scheduler.ts` | 写入口收敛；三个 IPC 通道 | MF |
+| `electron/domains/ai/personalization/memory.service.ts`、`memory-scheduler.ts` | 写入口收敛 | MF |
+| `electron/domains/ai/personalization/memory-file-ipc.ts` | 新增：记忆文件三个 IPC 通道（RM22） | MF |
 | `electron/domains/backup/snapshot.ts` | `BACKUP_ASSET_DIRS` 加 `memory` | MF |
 | `electron/commons/ipc-channels.ts` | 白名单登记 | RP / MF |
 | `src-react/domains/app-settings/api/settings.api.ts`、`memory.api.ts` | 客户端方法 | RP / MF |
@@ -425,3 +426,7 @@ T1–T4（RP）与 T5–T6（MF）互不依赖，除 `settings.service.ts`、`Ap
 ### 执行期裁定
 
 （计划执行期间新增的裁定续编于此，格式同上。）
+
+| 编号 | 裁定 | 依据 | 错了的代价 |
+|---|---|---|---|
+| RM22 | 记忆文件三通道独立成 `memory-file-ipc.ts`，不并入 `memory.service.ts` 的 `registerIpc`（订正 §6 模块表的归属） | `memory.service.ts` 既有单测的 electron 桩不带 `shell`，并入即炸在 import 阶段；文件面逻辑仍单份在 `memory-file.ts` | 多一个文件，无行为差异 |

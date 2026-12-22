@@ -112,6 +112,8 @@ vi.mock("../../src-react/domains/app-settings/api/settings.api", () => ({
       failureKeep: 500,
     })),
     setRunRetention: vi.fn(async () => undefined),
+    getTranscriptRetention: vi.fn(async () => ({ enabled: true, days: 30 })),
+    setTranscriptRetention: vi.fn(async () => undefined),
     getAutoLaunch: vi.fn(async () => false),
     getKeepAwake: vi.fn(async () => false),
     storageInfo: vi.fn(async () => ({

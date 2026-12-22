@@ -85,7 +85,11 @@
     "dataRootNested": "New directory cannot be inside the current data directory",
     "dataRootNotAbsolute": "Data directory must be an absolute path",
     "transcriptsEnabled": "Session transcript files",
-    "transcriptsEnabledDesc": "Save each session as a line-by-line JSONL file for external tools; turning this off stops new writes and keeps existing files"
+    "transcriptsEnabledDesc": "Save each session as a line-by-line JSONL file for external tools; turning this off stops new writes and keeps existing files",
+    "transcriptsRetention": "Transcript retention",
+    "transcriptsRetentionDesc": "Transcript files not updated within the retention window are deleted automatically. Sessions are unaffected and their transcripts can be regenerated at any time. Turn off to keep files indefinitely",
+    "transcriptsRetentionDays": "Retention days",
+    "transcriptsRetentionSaved": "Transcript retention settings saved"
   },
   "executionHistory": {
     "title": "Run History Retention",

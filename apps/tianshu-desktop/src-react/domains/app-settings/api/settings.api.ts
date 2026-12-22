@@ -42,6 +42,15 @@ export interface RunRetentionSetting {
   failureKeep: number;
 }
 
+/**
+ * 记录文件保留期配置（RM 批；契约内联：两字段与 core TranscriptRetention 同名，
+ * renderer 不 import core 子路径——同 RunRetentionSetting 先例）
+ */
+export interface TranscriptRetentionSetting {
+  enabled: boolean;
+  days: number;
+}
+
 export class SettingsApi {
   /** 全量应用设置键值（option 表 type="app"） */
   static async getAll(): Promise<SettingItem[]> {
@@ -68,6 +77,20 @@ export class SettingsApi {
     config: Partial<RunRetentionSetting>,
   ): Promise<void> {
     return invoke<void>("settings:setRunRetention", config);
+  }
+
+  /** 记录文件保留期（缺席 = 缺省开 30 天；不可解析后端回关闭态） */
+  static async getTranscriptRetention(): Promise<TranscriptRetentionSetting> {
+    return invoke<TranscriptRetentionSetting>(
+      "settings:getTranscriptRetention",
+    );
+  }
+
+  /** 改记录文件保留期（patch 合并当前值；坏值后端拒绝 TRANSCRIPT_RETENTION_INVALID） */
+  static async setTranscriptRetention(
+    patch: Partial<TranscriptRetentionSetting>,
+  ): Promise<void> {
+    return invoke<void>("settings:setTranscriptRetention", patch);
   }
 
   /** upsert 单条应用设置 */

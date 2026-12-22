@@ -85,7 +85,11 @@
     "dataRootNested": "新目录不能位于当前数据目录之内",
     "dataRootNotAbsolute": "数据目录必须为绝对路径",
     "transcriptsEnabled": "会话记录文件",
-    "transcriptsEnabledDesc": "将每个会话逐行保存为 JSONL 文件，供外部工具读取；关闭后不再写入，既有文件保留"
+    "transcriptsEnabledDesc": "将每个会话逐行保存为 JSONL 文件，供外部工具读取；关闭后不再写入，既有文件保留",
+    "transcriptsRetention": "记录文件保留期",
+    "transcriptsRetentionDesc": "自动删除超过保留天数未更新的会话记录文件；会话本身不受影响，记录可随时重新生成。关闭后文件一直保留",
+    "transcriptsRetentionDays": "保留天数",
+    "transcriptsRetentionSaved": "记录文件保留期设置已保存"
   },
   "executionHistory": {
     "title": "执行历史保留",

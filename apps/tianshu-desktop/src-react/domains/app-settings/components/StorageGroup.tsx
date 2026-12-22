@@ -1,6 +1,8 @@
 /**
  * 存储组：缓存目录占用（三段进度条 + 打开目录）与默认工作空间路径（更改）
  * 与执行历史保留（开关 + 成功/失败保留天数，patch 即存）
+ * 与记录文件保留期（RM 批：开关即存，天数失焦 / 回车才提交——逐键即存会让逐位
+ * 输入的中间值触发一次按该天数的清扫）
  * - storageInfo 异步载入，Loading 期间仅渲染加载提示
  * - 工作空间路径初始值来自 getAll，更改经 pickDirectory 确认后持久化并即时更新
  * - 执行历史保留 traceDays/successKeep/failureKeep 不暴露 UI（option 直改）
@@ -16,6 +18,7 @@ import {
   type DataRootInfo,
   type RunRetentionSetting,
   type StorageInfo,
+  type TranscriptRetentionSetting,
 } from "../api/settings.api";
 import { parseBoolOption, toOptionMap } from "../model/app-options";
 import { useSaveOrRevert } from "../model/use-save-or-revert";
@@ -48,6 +51,25 @@ const SEGMENT_LABEL_KEYS: Record<StorageSegment["kind"], string> = {
 
 const WORKSPACE_PATH_KEY = "workspacePath";
 const TRANSCRIPTS_ENABLED_KEY = "transcriptsEnabled";
+
+const TRANSCRIPT_RETENTION_DAYS_MIN = 1;
+const TRANSCRIPT_RETENTION_DAYS_MAX = 3650;
+
+/** 保留期回包形状守卫（通道回空 / 旧桩时不把 undefined 当已装载） */
+function isTranscriptRetention(
+  value: unknown,
+): value is TranscriptRetentionSetting {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const { enabled, days } = value as TranscriptRetentionSetting;
+  return typeof enabled === "boolean" && typeof days === "number";
+}
+
+const isValidRetentionDays = (days: number): boolean =>
+  Number.isInteger(days) &&
+  days >= TRANSCRIPT_RETENTION_DAYS_MIN &&
+  days <= TRANSCRIPT_RETENTION_DAYS_MAX;
 
 /** 三段占用条 + 图例 + 已用/总量数值 */
 function StorageBar({ info }: { info: StorageInfo }) {
@@ -107,6 +129,17 @@ export default function StorageGroup() {
   const [transcriptsEnabled, setTranscriptsEnabled] = useState<boolean | null>(
     null,
   );
+  // 记录文件保留期（RM 批）：null = 未装载（控件禁用并按缺省档展示，同执行
+  // 历史保留）；天数输入框另留草稿，失焦 / 回车才提交
+  const [transcriptRetention, setTranscriptRetention] =
+    useState<TranscriptRetentionSetting | null>(null);
+  const [retentionDaysDraft, setRetentionDaysDraft] = useState("30");
+
+  /** 写保留期状态并同步天数草稿（草稿的唯一写入口：装载 / 保存 / 回滚都经此处） */
+  const applyTranscriptRetention = (next: TranscriptRetentionSetting) => {
+    setTranscriptRetention(next);
+    setRetentionDaysDraft(String(next.days));
+  };
   const saveOrRevert = useSaveOrRevert();
   // 已写入待重启的配置：面板显示重启横条（数据库须冷迁移，重启生效）
   const [pendingRestart, setPendingRestart] = useState(false);
@@ -120,8 +153,9 @@ export default function StorageGroup() {
       SettingsApi.getAll(),
       SettingsApi.getDataRoot(),
       SettingsApi.getRunRetention(),
+      SettingsApi.getTranscriptRetention(),
     ])
-      .then(([storage, items, root, retentionConfig]) => {
+      .then(([storage, items, root, retentionConfig, retention]) => {
         if (!active) {
           return;
         }
@@ -129,6 +163,11 @@ export default function StorageGroup() {
         setWorkspacePath(toOptionMap(items)[WORKSPACE_PATH_KEY] ?? "");
         setDataRoot(root);
         setRetention(retentionConfig);
+        if (isTranscriptRetention(retention)) {
+          applyTranscriptRetention(retention);
+        } else {
+          setTranscriptRetention(null);
+        }
         setTranscriptsEnabled(
           parseBoolOption(toOptionMap(items)[TRANSCRIPTS_ENABLED_KEY], true),
         );
@@ -166,6 +205,40 @@ export default function StorageGroup() {
         setRetention(previous);
         toast.error(t("settings:error.saveFailed"));
       });
+  };
+
+  /** 保存记录文件保留期：单字段 patch 乐观更新，失败回滚并提示 */
+  const saveTranscriptRetention = (
+    patch: Partial<TranscriptRetentionSetting>,
+  ) => {
+    if (!transcriptRetention) {
+      return;
+    }
+    const previous = transcriptRetention;
+    applyTranscriptRetention({ ...transcriptRetention, ...patch });
+    SettingsApi.setTranscriptRetention(patch)
+      .then(() =>
+        toast.success(t("settings:storage.transcriptsRetentionSaved")),
+      )
+      .catch(() => {
+        applyTranscriptRetention(previous);
+        toast.error(t("settings:error.saveFailed"));
+      });
+  };
+
+  /** 提交保留天数（失焦 / 回车）：须为 [1, 3650] 内的整数且与已存值不同，
+   *  否则草稿回退为已存值、不发请求 */
+  const commitRetentionDays = () => {
+    const saved = transcriptRetention;
+    if (!saved) {
+      return;
+    }
+    const days = Number(retentionDaysDraft);
+    if (!isValidRetentionDays(days) || days === saved.days) {
+      setRetentionDaysDraft(String(saved.days));
+      return;
+    }
+    saveTranscriptRetention({ days });
   };
 
   /** 后端防护错误码 → 本地化提示（嵌套/相对路径等） */
@@ -324,6 +397,47 @@ export default function StorageGroup() {
           }}
         />
       )}
+
+      {/* 记录文件保留期（RM 批）：未装载时控件禁用并按缺省档展示；开关即存；
+          天数失焦 / 回车才提交；开关关闭时天数输入框禁用 */}
+      <div className="space-y-2">
+        <div className="flex items-center justify-between gap-4">
+          <div className="space-y-0.5">
+            <Label className="text-sm font-normal">
+              {t("settings:storage.transcriptsRetention")}
+            </Label>
+            <p className="text-xs text-muted-foreground">
+              {t("settings:storage.transcriptsRetentionDesc")}
+            </p>
+          </div>
+          <Switch
+            aria-label={t("settings:storage.transcriptsRetention")}
+            checked={transcriptRetention?.enabled ?? true}
+            disabled={!transcriptRetention}
+            onCheckedChange={(enabled) => saveTranscriptRetention({ enabled })}
+          />
+        </div>
+        <div className="flex items-center gap-2 text-sm text-muted-foreground">
+          {t("settings:storage.transcriptsRetentionDays")}
+          <Input
+            className="h-8 w-20 text-right font-normal"
+            type="number"
+            min={TRANSCRIPT_RETENTION_DAYS_MIN}
+            max={TRANSCRIPT_RETENTION_DAYS_MAX}
+            aria-label={t("settings:storage.transcriptsRetentionDays")}
+            value={retentionDaysDraft}
+            onChange={(e) => setRetentionDaysDraft(e.target.value)}
+            onBlur={commitRetentionDays}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                commitRetentionDays();
+                (e.target as HTMLInputElement).blur();
+              }
+            }}
+            disabled={!transcriptRetention?.enabled}
+          />
+        </div>
+      </div>
 
       {/* 执行历史保留：开关 + 成功/失败保留天数（traceDays/successKeep/
           failureKeep 不暴露 UI——option 直改）；改值即存单字段 patch */}

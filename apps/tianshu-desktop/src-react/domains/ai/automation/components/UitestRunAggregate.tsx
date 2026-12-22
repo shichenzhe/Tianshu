@@ -4,17 +4,17 @@
  * automationRun.uitestResultJson（UitestResultItem[]）逐用例状态徽标
  * （五枚举 passed/failed/error/case_missing/skipped）+ 通过率（执行项
  * 口径，R17——skipped/case_missing 不参与，执行项为零省率段）+ 每项
- * 「查看用例」：条目带 runId 进那次运行的结果页 /module/ai/uitest/runs/:runId
- * （运行已被清理时结果页有现成的「这次运行不存在或已被清理」态），没有
- * runId（case_missing / skipped）才跳用例 /module/ai/uitest/case/:id（DR 批4
- * Task 16，裁定 B4-41）。防御性解析（T3 known
+ * 「查看用例」：条目带 runId 进那次运行的结果页 /module/ai/uitest/runs/:runId，
+ * 带 state.caseId——结果页的「这次运行不存在或已被清理」态靠它出「打开用例」
+ * （运行已被清理时不用另兜底）；没有 runId（case_missing / skipped）才跳用例
+ * /module/ai/uitest/case/:id（DR 批4 Task 16，裁定 B4-41）。防御性解析（T3 known
  * boundary：64KB 截断可致非法 JSON）——失败显示降级文案不崩；空数组
  * （executeUitestTask 批前异常路径恒写 "[]"）显错误文案不渲染空盒。
  * 工程版批 6 扩（EN16）：failed 项带 failureHint 时状态徽标旁追加
  * 疑因小标（七枚举 i18n；值域外类不渲染——白名单判定）。
  */
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, type NavigateFunction } from "react-router-dom";
 import { ChevronRight } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -85,6 +85,21 @@ function parseAggregate(
   } catch {
     return null;
   }
+}
+
+/** 「查看用例」的去处（裁定 B4-41）：条目带 runId 进那次运行的结果页，并带来路的
+ *  用例 id——运行已被清理时，结果页的「这次运行不存在或已被清理」态靠它出「打开
+ *  用例」（与 RunsView 行点击的 openRun 同一形状；不带的话那个态里只有「返回运行
+ *  记录」，从「查看用例」进来反而到不了用例）；没有 runId（case_missing / skipped）
+ *  才直接跳用例，不带 state（目标就是用例页） */
+function viewCase(navigate: NavigateFunction, item: UitestResultItem): void {
+  if (item.runId === undefined) {
+    navigate(`/module/ai/uitest/case/${item.caseId}`);
+    return;
+  }
+  navigate(`/module/ai/uitest/runs/${item.runId}`, {
+    state: { caseId: item.caseId },
+  });
 }
 
 export function UitestRunAggregate({ run }: { run: RunRecord }) {
@@ -173,13 +188,7 @@ export function UitestRunAggregate({ run }: { run: RunRecord }) {
             variant="ghost"
             size="sm"
             className="h-6 shrink-0 px-1.5 text-xs text-muted-foreground hover:bg-primary-subtle hover:text-primary"
-            onClick={() =>
-              navigate(
-                item.runId !== undefined
-                  ? `/module/ai/uitest/runs/${item.runId}`
-                  : `/module/ai/uitest/case/${item.caseId}`,
-              )
-            }
+            onClick={() => viewCase(navigate, item)}
           >
             {t("chat:automation.history.uitestViewCase")}
             <ChevronRight className="h-3 w-3" />

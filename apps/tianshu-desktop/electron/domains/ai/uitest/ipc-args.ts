@@ -21,6 +21,11 @@
  * DR 批2 终审修复（F-M5 / F-M8）：optionalIsoDate 只收 ISO 形状的字符串
  * （new Date 解析得动的别的写法也拒）；FAILURE_HINTS 改钉双向（core 的
  * UitestFailureHint 多一个值、少一个值都在编译期报错）。
+ * DR 批4 Task 2（P3-129）：触发方式的值集与类型改成导出——仓储与概览各引
+ * 这一份（RunListTriggerType 取代仓储里两处逐字相同的字面量联合）；
+ * FAILURE_HINT_VALUES 一并导出（概览的失败原因按它定同数时的次序、拿它
+ * 判落库的类别在不在值集里）；另加概览时间范围的取值域 OVERVIEW_DAYS
+ * （校验外壳在通道那一任务加）。
  */
 
 import type { UitestFailureHint } from "@tianshu/core/uitest/failure-classify";
@@ -140,8 +145,11 @@ export const RUN_LIST_STATUSES = [
 ] as const;
 export type RunListStatus = (typeof RUN_LIST_STATUSES)[number];
 
-/** 触发方式值集（testRun.triggerType 列；与仓储 createRun 的入参同值） */
-const TRIGGER_TYPES = ["replay", "ai", "heal", "schedule"] as const;
+/** 触发方式值集（testRun.triggerType 列；与仓储 createRun 的入参同值）——
+ *  仓储（运行列表的筛选、createRun 的入参）与概览（按触发方式的拆分）引
+ *  同一份，类型 RunListTriggerType 取自值集 */
+export const TRIGGER_TYPES = ["replay", "ai", "heal", "schedule"] as const;
+export type RunListTriggerType = (typeof TRIGGER_TYPES)[number];
 
 /** 失败归类值集（testRun.failureCategory 列，DR60）——钉双向：satisfies
  *  Record<UitestFailureHint, true> 让 core 的 UitestFailureHint 多一个值
@@ -156,7 +164,9 @@ const FAILURE_HINTS = {
   credential: true,
   unknown: true,
 } as const satisfies Record<UitestFailureHint, true>;
-const FAILURE_HINT_VALUES = Object.keys(FAILURE_HINTS) as UitestFailureHint[];
+export const FAILURE_HINT_VALUES = Object.keys(
+  FAILURE_HINTS,
+) as UitestFailureHint[];
 
 /** 取值域校验（上面三个值集与清理天数共用）：不在值集里抛「<label> 必须为
  *  a / b / c」——文案按取值数组拼，取值域改了提示跟着变。类型按取值数组
@@ -176,9 +186,7 @@ export function requireRunListStatus(value: unknown): RunListStatus {
   return requireOneOf(value, RUN_LIST_STATUSES, "status");
 }
 
-export function requireTriggerType(
-  value: unknown,
-): "replay" | "ai" | "heal" | "schedule" {
+export function requireTriggerType(value: unknown): RunListTriggerType {
   return requireOneOf(value, TRIGGER_TYPES, "triggerType");
 }
 
@@ -240,3 +248,8 @@ export function requireBoolean(value: unknown, label: string): boolean {
 export function describeCause(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
 }
+
+/** 概览时间范围的取值域（DR48——右上角的两个选项：近 7 天 / 近 30 天，
+ *  不收别的）；时间窗由纯函数 overviewWindow 按它推 */
+export const OVERVIEW_DAYS = [7, 30] as const;
+export type OverviewDays = (typeof OVERVIEW_DAYS)[number];

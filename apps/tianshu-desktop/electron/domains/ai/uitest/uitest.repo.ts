@@ -49,6 +49,11 @@
  * （先验用例归属、按 version 升序的全列行）、getCaseVersion（归属在 where
  * 里）、rollbackCase（把某一版的六个内容字段经 updateCase 写回，来源
  * rollback——只读强制、乐观锁、落新版都在 updateCase 里）。
+ * DR 批4 Task 2（DR48–DR51）：overviewRunsSince / caseHealthRows——概览通道
+ * （uitest:overview）的前两条取数：恒一条原生查询（当前周期与上一周期的
+ * 运行一次取全，只取分桶要的五列，进行中的不取，归属经用例行按 userId +
+ * workspaceId 过滤、起点只绑 Date）与一次 findMany（全部用例的六列、按 id
+ * 升序）；整数结果归一 number，健康类怎么算在纯计算模块 overview.ts。
  * 纯 repo 无 IPC（通道在 T9 注册，automation.repo 先例的分壳位）；
  * prisma 单例直引，测试经 vi.mock commons/prisma-client stub。
  * 截图证据落数据根 uitest/ 子树（R9：不复用 artifact 表）——落盘根经
@@ -73,7 +78,12 @@ import {
 } from "../../../commons/paths";
 import { openSecret } from "../../security/secret-field";
 import { CREDENTIAL_FIELD } from "./uitest-storage-state";
-import { describeCause, type RunListStatus } from "./ipc-args";
+import {
+  describeCause,
+  type RunListStatus,
+  type RunListTriggerType,
+} from "./ipc-args";
+import type { OverviewCaseRow, OverviewRunRow } from "./overview";
 import { nodeRunArtifacts, type RunArtifacts } from "./run-artifacts";
 
 export type TestCaseRow = NonNullable<
@@ -115,7 +125,7 @@ export interface CaseRunStat {
 export interface RunListFilter {
   caseId?: number;
   status?: RunListStatus;
-  triggerType?: "replay" | "ai" | "heal" | "schedule";
+  triggerType?: RunListTriggerType;
   failureCategory?: UitestFailureHint;
   /** 开始时间下界（含） */
   from?: Date;
@@ -303,6 +313,20 @@ function runStatOf(
  *  两个键恒是每条语句的前两个绑定参数 */
 const RUN_LIST_FROM =
   "FROM testRun r JOIN testCase c ON c.id = r.caseId WHERE c.userId = ? AND c.workspaceId = ?";
+
+/** 概览活动面（DR 批4 Task 2，DR48–DR50）：当前周期与上一周期一次取全——
+ *  调用方传上一周期的起点；只取分桶要的五列，进行中的运行不取；归属经
+ *  用例行（RUN_LIST_FROM 同款），起点只绑 Date 对象（见本节头注） */
+const OVERVIEW_RUNS_SQL =
+  "SELECT r.caseId AS caseId, r.status AS status, r.triggerType AS triggerType, " +
+  "r.startedAt AS startedAt, r.failureCategory AS failureCategory " +
+  `${RUN_LIST_FROM} AND r.status <> 'running' AND r.startedAt >= ? ORDER BY r.id`;
+
+/** 概览活动面的原始行：caseId 放宽到 bigint（RunWindowRow 同款——没有声明
+ *  类型的整数结果回 bigint），出参前归一 number；其余四列即出参的形状 */
+interface OverviewRunRawRow extends Omit<OverviewRunRow, "caseId"> {
+  caseId: number | bigint;
+}
 
 /** 用例名的字面包含（R-3）：LIKE 的通配符与转义符一律转义（SQLite 的
  *  ESCAPE '\'）——搜 % 不会把所有运行都列出来 */
@@ -1083,8 +1107,8 @@ export default class UitestRepo {
   static async createRun(input: {
     caseId: number;
     /** schedule 为二期定时回归（automation 挂接）新增触发来源（列本身
-     *  String，无 DB 枚举约束） */
-    triggerType: "replay" | "ai" | "heal" | "schedule";
+     *  String，无 DB 枚举约束）；值集与类型同运行列表的筛选（ipc-args） */
+    triggerType: RunListTriggerType;
     stepsSnapshotJson: string;
     sessionId?: number;
     datasetIndex?: number;
@@ -1302,6 +1326,57 @@ export default class UitestRepo {
       stats: [...byCase].map(([caseId, rows]) => runStatOf(caseId, rows)),
       runningCaseIds: running.map((row) => Number(row.caseId)),
     };
+  }
+
+  /** 概览活动面的原始行（DR 批4 Task 2，DR48–DR50——通道 uitest:overview 的
+   *  第一条语句）：恒一条原生查询（OVERVIEW_RUNS_SQL），当前周期与上一周期
+   *  的运行一次取全——调用方传上一周期的起点 since（只绑 Date 对象，Prisma
+   *  序列化成与列相同的存储格式；绑字符串会在同一天的边界上比错）。归属
+   *  在 SQL 里按 userId + workspaceId 过滤（RUN_LIST_FROM 同款）：别人的
+   *  运行不出现。只取分桶要的五列；进行中的运行不取（B4-3）。整数结果归一
+   *  number（caseId），其余三列由查询的泛型断言回各自的联合（列本身是
+   *  String，不在值集里的失败类别由纯计算归 unknown） */
+  static async overviewRunsSince(
+    userId: number,
+    workspaceId: number,
+    since: Date,
+  ): Promise<OverviewRunRow[]> {
+    const rows = await prisma.$queryRawUnsafe<OverviewRunRawRow[]>(
+      OVERVIEW_RUNS_SQL,
+      userId,
+      workspaceId,
+      since,
+    );
+    return rows.map((row) => ({
+      caseId: Number(row.caseId),
+      status: row.status,
+      triggerType: row.triggerType,
+      startedAt: row.startedAt,
+      failureCategory: row.failureCategory,
+    }));
+  }
+
+  /** 概览健康面的用例属性（DR 批4 Task 2，DR49/DR51——通道 uitest:overview 的
+   *  第二条语句）：本工作空间全部用例的六列、按 id 升序——含已停用、含团队
+   *  只读行（启用与否、稳定与否都是纯计算 overview.ts 的事）。一次
+   *  findMany，查询次数不随用例数增长（归属两键在 where 里，与 caseRunStats
+   *  同一对键） */
+  static async caseHealthRows(
+    userId: number,
+    workspaceId: number,
+  ): Promise<OverviewCaseRow[]> {
+    return prisma.testCase.findMany({
+      where: { userId, workspaceId },
+      select: {
+        id: true,
+        name: true,
+        enabled: true,
+        priority: true,
+        lastRunId: true,
+        lastRunAt: true,
+      },
+      orderBy: { id: "asc" },
+    });
   }
 
   /** 跨用例的运行查询（DR 批2 Task 1，DR35/DR36/DR66——运行记录页的数据

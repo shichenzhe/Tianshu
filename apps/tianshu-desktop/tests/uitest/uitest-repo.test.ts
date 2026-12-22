@@ -40,6 +40,10 @@
  * 的归属在 where 三键里；rollbackCase 把某一版的六个内容字段经 updateCase
  * 写回（spyOn 替身钉转调实参：来源 rollback、expectedUpdatedAt 透传），版本
  * 行不在抛「版本不存在或已被清理」。
+ * DR 批4 Task 2（DR48–DR51）：overviewRunsSince / caseHealthRows——概览通道
+ * （uitest:overview）的前两条取数，钉「恒一条原生查询：JOIN、归属两键、排除
+ * 运行中、起点绑 Date、只取五列、整数归一 number」与「一次 findMany 取六列、
+ * 按 id 升序、不逐用例取数」。
  */
 import {
   existsSync,
@@ -840,6 +844,80 @@ describe("运行查询", () => {
     expect(out.stats[1]!.lastDurationMs).toBeNull();
     expect(out.runningCaseIds).toEqual([3]);
     expect(typeof out.runningCaseIds[0]).toBe("number");
+  });
+
+  // —— 概览的两条取数（DR 批4 Task 2，DR48–DR51；通道 uitest:overview 的前两条语句）
+
+  it("overviewRunsSince：恒一条原生查询——带 JOIN、归属两键、排除运行中、startedAt 下界绑 Date；caseId 归一 number", async () => {
+    const since = new Date("2026-12-09T00:00:00.000Z");
+    // 真 Prisma 的 $queryRawUnsafe 对没有声明类型的整数结果回 bigint
+    // （caseRunStats 的归一用例同款），出参契约是 number
+    prismaStub.$queryRawUnsafe.mockResolvedValueOnce([
+      {
+        caseId: BigInt(1),
+        status: "passed",
+        triggerType: "replay",
+        startedAt: since,
+        failureCategory: null,
+      },
+    ]);
+    const rows = await UitestRepo.overviewRunsSince(UID, 7, since);
+    expect(prismaStub.$queryRawUnsafe).toHaveBeenCalledTimes(1);
+    const [sql, ...params] = prismaStub.$queryRawUnsafe.mock.calls[0]!;
+    // 归属经用例行按 userId + workspaceId 过滤（RUN_LIST_FROM 同款）
+    expect(sql).toContain("JOIN testCase c ON c.id = r.caseId");
+    expect(sql).toContain("WHERE c.userId = ? AND c.workspaceId = ?");
+    // 进行中的运行不取（B4-3）；当前周期与上一周期一次取全，起点走绑定参数
+    expect(sql).toContain("AND r.status <> 'running'");
+    expect(sql).toContain("AND r.startedAt >= ?");
+    // 只取分桶要的五列——整份步骤快照、会话与耗时都不取
+    expect(sql).not.toContain("stepsSnapshotJson");
+    expect(sql).not.toContain("sessionId");
+    expect(sql).not.toContain("durationMs");
+    // 绑定参数：归属两键在前，起点是调用方给的同一个 Date 实例（绑字符串
+    // 会在同一天的边界上比错）
+    expect(params).toEqual([UID, 7, since]);
+    expect(params[2]).toBe(since);
+    expect(rows).toEqual([
+      {
+        caseId: 1,
+        status: "passed",
+        triggerType: "replay",
+        startedAt: since,
+        failureCategory: null,
+      },
+    ]);
+    expect(typeof rows[0]!.caseId).toBe("number");
+  });
+
+  it("caseHealthRows：一次 findMany——按 userId + workspaceId 取六列、按 id 升序", async () => {
+    const row = makeCaseRow({ lastRunId: null, lastRunAt: null });
+    prismaStub.testCase.findMany.mockResolvedValueOnce([row]);
+    const rows = await UitestRepo.caseHealthRows(UID, 7);
+    expect(prismaStub.testCase.findMany).toHaveBeenCalledTimes(1);
+    expect(prismaStub.testCase.findMany).toHaveBeenCalledWith({
+      where: { userId: UID, workspaceId: 7 },
+      select: {
+        id: true,
+        name: true,
+        enabled: true,
+        priority: true,
+        lastRunId: true,
+        lastRunAt: true,
+      },
+      orderBy: { id: "asc" },
+    });
+    expect(rows).toEqual([row]);
+    expect(rows[0]).toBe(row);
+  });
+
+  it("caseHealthRows：逐用例取数的模型查询不发生", async () => {
+    prismaStub.testCase.findMany.mockResolvedValueOnce([
+      makeCaseRow({ lastRunId: null, lastRunAt: null }),
+    ]);
+    await UitestRepo.caseHealthRows(UID, 7);
+    expect(prismaStub.testCase.findFirst).not.toHaveBeenCalled();
+    expect(prismaStub.testRun.findMany).not.toHaveBeenCalled();
   });
 });
 

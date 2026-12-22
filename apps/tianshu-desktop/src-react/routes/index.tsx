@@ -58,6 +58,10 @@ const AutomationView = lazy(
 );
 // UI 测试模块壳（DR 批 1 Task 10：嵌套路由容器——顶栏分段标签，子页经 Outlet）
 const UitestView = lazy(() => import("@/domains/ai/uitest/views/UitestView"));
+// UI 测试概览（DR 批4：模块根，DR3）
+const OverviewView = lazy(
+  () => import("@/domains/ai/uitest/views/OverviewView"),
+);
 // UI 测试用例列表（uitest 模块 cases 子路由）
 const CaseListView = lazy(
   () => import("@/domains/ai/uitest/views/CaseListView"),
@@ -287,7 +291,16 @@ export const router = createHashRouter([
                   </LazyWrapper>
                 ),
                 children: [
-                  { index: true, element: <Navigate to="cases" replace /> },
+                  {
+                    // 概览（DR 批4 Task 8；DR3：模块根直接渲染概览——地址就是模块
+                    // 根，不另开 /overview、不重定向）
+                    index: true,
+                    element: (
+                      <LazyWrapper>
+                        <OverviewView />
+                      </LazyWrapper>
+                    ),
+                  },
                   {
                     path: "cases",
                     element: (

@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 /**
- * UitestView 模块壳（DR 批 1 Task 10；DR 批2 Task 8 加「运行」标签）：嵌套路由
- * 容器——顶栏注册四个分段标签（用例 / 运行 / 凭据 / 团队；Link 形态、绝对路径，
- * 当前路径命中即选中态——分区路径与运行结果页路径表驱动各核一遍，DR 批1 终审
- * 修复），子页经 Outlet 渲染，壳提供撑满高度的 flex 列（子页根节点 flex-1 的
- * 依赖，jsdom 测不了布局就钉 class——classList 逐个核，不靠子串），TeamView 的
- * ?focus= 透传：URL 焦点参数交给团队面板（跨分区「在团队区打开」），消费后清掉
- * 这个参数（replace——后退回上一分区、不重新带回焦点）。
+ * UitestView 模块壳（DR 批 1 Task 10；DR 批2 Task 8 加「运行」标签；DR 批4 Task 8 加
+ * 「概览」标签）：嵌套路由容器——顶栏注册五个分段标签（概览 / 用例 / 运行 / 凭据 /
+ * 团队；Link 形态、绝对路径，当前路径命中即选中态——「概览」在模块根，分区路径、
+ * 运行结果页路径与详情页路径表驱动各核一遍，DR 批1 终审修复），标签与面板相连
+ * （P3-81：aria-controls / aria-labelledby），子页经 Outlet 渲染，壳提供撑满高度的
+ * flex 列（子页根节点 flex-1 的依赖，jsdom 测不了布局就钉 class——classList 逐个核，
+ * 不靠子串），TeamView 的 ?focus= 透传：URL 焦点参数交给团队面板（跨分区「在团队区
+ * 打开」），消费后清掉这个参数（replace——后退回上一分区、不重新带回焦点）。
  * TeamLibraryPanel 用桩替换（team-stub / consume-focus），用位置探针
  * 与后退按钮断言 URL（SearchProbe / go-back）。
  */
@@ -68,12 +69,15 @@ function BackButton() {
   return <button data-testid="go-back" onClick={() => navigate(-1)} />;
 }
 
-/** 在壳下渲染一个带 testid 的子页（桩），返回子页根节点（它的父节点即壳） */
+/** 在壳下渲染一个带 testid 的子页（桩），返回子页根节点（它的父节点即壳）。
+ *  模块根（概览所在）走 index、其余路径走 splat——splat 子路由不匹配父路径自己，
+ *  只登记 splat 时模块根下什么都不渲染 */
 function renderShell(pathname: string, testid = "child-stub") {
   render(
     <MemoryRouter initialEntries={[pathname]}>
       <Routes>
         <Route path="/module/ai/uitest" element={<UitestView />}>
+          <Route index element={<div data-testid={testid} />} />
           <Route path="*" element={<div data-testid={testid} />} />
         </Route>
       </Routes>
@@ -106,26 +110,40 @@ describe("UitestView 模块壳与路由", () => {
   });
 
   it.each([
-    ["/module/ai/uitest/cases", ["true", "false", "false", "false"]],
-    ["/module/ai/uitest/runs", ["false", "true", "false", "false"]],
-    ["/module/ai/uitest/credentials", ["false", "false", "true", "false"]],
-    ["/module/ai/uitest/team", ["false", "false", "false", "true"]],
+    // 「概览」就在模块根（DR3；换时间范围只改查询串——查询串不算，仍选中「概览」）
+    ["/module/ai/uitest", ["true", "false", "false", "false", "false"]],
+    ["/module/ai/uitest?days=30", ["true", "false", "false", "false", "false"]],
+    // 模块根带尾斜杠也算概览（控制器裁定：归一尾斜杠——路由那边照常匹配 index，
+    // 选中跟着对齐；aria-labelledby 为 uitest-tab-overview，由逐行断言核到）
+    ["/module/ai/uitest/", ["true", "false", "false", "false", "false"]],
+    ["/module/ai/uitest/cases", ["false", "true", "false", "false", "false"]],
+    ["/module/ai/uitest/runs", ["false", "false", "true", "false", "false"]],
+    [
+      "/module/ai/uitest/credentials",
+      ["false", "false", "false", "true", "false"],
+    ],
+    ["/module/ai/uitest/team", ["false", "false", "false", "false", "true"]],
     // 运行结果页也在「运行」之下（DR2：/runs/:runId 高亮「运行」）
-    ["/module/ai/uitest/runs/123", ["false", "true", "false", "false"]],
+    [
+      "/module/ai/uitest/runs/123",
+      ["false", "false", "true", "false", "false"],
+    ],
     // 用例详情页在「用例」之下（DR1：/case/:id 高亮「用例」——DR 批3 Task 13-A 起）
-    ["/module/ai/uitest/case/1", ["true", "false", "false", "false"]],
+    ["/module/ai/uitest/case/1", ["false", "true", "false", "false", "false"]],
   ])(
-    "顶栏注册四个分段标签（用例 / 运行 / 凭据 / 团队），都是链接；在 %s 下只有当前分区的标签选中",
+    "顶栏注册五个分段标签（概览 / 用例 / 运行 / 凭据 / 团队），都是链接；在 %s 下只有当前分区的标签选中",
     (pathname, selected) => {
-      renderShell(pathname);
+      const child = renderShell(pathname);
       const tabs = headerTabs();
       expect(tabs.map((a) => a.getAttribute("href"))).toEqual([
+        "/module/ai/uitest",
         "/module/ai/uitest/cases",
         "/module/ai/uitest/runs",
         "/module/ai/uitest/credentials",
         "/module/ai/uitest/team",
       ]);
       expect(tabs.map((a) => a.textContent)).toEqual([
+        "概览",
         "用例",
         "运行",
         "凭据",
@@ -134,8 +152,35 @@ describe("UitestView 模块壳与路由", () => {
       expect(tabs.map((a) => a.getAttribute("aria-selected"))).toEqual(
         selected,
       );
+      // 面板的 aria-labelledby 跟着选中的那个标签走
+      const active = tabs.find(
+        (a) => a.getAttribute("aria-selected") === "true",
+      );
+      expect(child.parentElement?.getAttribute("aria-labelledby")).toBe(
+        active?.id,
+      );
     },
   );
+
+  it("标签与面板相连（P3-81）：每个标签 aria-controls 指向壳根节点，壳根是 tabpanel、aria-labelledby 指向选中的标签", () => {
+    const child = renderShell("/module/ai/uitest/runs");
+    const tabs = headerTabs();
+    expect(tabs.map((tab) => tab.id)).toEqual([
+      "uitest-tab-overview",
+      "uitest-tab-cases",
+      "uitest-tab-runs",
+      "uitest-tab-credentials",
+      "uitest-tab-team",
+    ]);
+    for (const tab of tabs) {
+      expect(tab.getAttribute("aria-controls"), tab.id).toBe("uitest-tabpanel");
+    }
+    // renderShell 回来的是子页桩，壳根是它的父节点
+    const panel = child.parentElement;
+    expect(panel?.id).toBe("uitest-tabpanel");
+    expect(panel?.getAttribute("role")).toBe("tabpanel");
+    expect(panel?.getAttribute("aria-labelledby")).toBe("uitest-tab-runs");
+  });
 
   it("TeamView：URL 带 focus 时把它交给团队面板，消费后清掉这个参数（replace：后退回用例页不带回焦点）", async () => {
     render(

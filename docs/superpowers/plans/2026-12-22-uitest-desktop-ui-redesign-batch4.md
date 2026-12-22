@@ -427,7 +427,7 @@ static async caseHealthRows(userId: number, workspaceId: number): Promise<Overvi
 
   | 用例 | 做法 | 断言 |
   |---|---|---|
-  | 异常算进通过率的分母 | 当前周期一条 passed、两条 error | `passRate` 等于 0.25 |
+  | 异常算进通过率的分母 | 当前周期一条 passed、两条 error | `passRate` 等于 1 / 3 |
   | 失败原因按次数降序 | 当前周期里 timeout ×5（error）、assertion ×3、unknown ×3（`failureCategory: null`）、network ×1 | `reasons` 等于 `[{ timeout, 5 }, { assertion, 3 }, { unknown, 3 }, { network, 1 }]`；没出现的类别不在数组里 |
   | 不在值集里的类别归其他 | 一条 `failureCategory: "weird" as never` 的 failed | `reasons` 等于 `[{ category: "unknown", count: 1 }]` |
 
@@ -449,7 +449,7 @@ static async caseHealthRows(userId: number, workspaceId: number): Promise<Overvi
 
   | 用例 | 断言 |
   |---|---|
-  | 四个计数 | `caseCount` 10（含两个停用的）；`failing` 5（1、2、4、9、10）；`failingStreak3` 2（9、10）；`flaky` 1（5） |
+  | 四个计数 | `caseCount` 10（含两个停用的）；`failing` 6（1、2、4、5、9、10——5 号不稳定但最新一次失败，既进 `failing` 也在 `flaky` 里）；`failingStreak3` 2（9、10）；`flaky` 1（5） |
   | 「需要关注」的成员与次序 | `attention.map((i) => [i.caseId, i.reason])` 等于 `[[10, "failing"], [9, "failing"], [1, "failing"], [4, "failing"], [5, "flaky"], [6, "neverRun"], [7, "neverRun"]]` |
   | 行上的字段 | 1 号那一行等于 `{ caseId: 1, name: "用例1", reason: "failing", streak: 2, failCount: null, priority: null, lastRunId: 101, lastRunAt: null, lastStatus: "failed" }`；4 号那一行 `lastStatus` 是 `"error"`（最新一次是异常，照样进「需要关注」——修不修由渲染层定）；5 号那一行 `failCount` 是 1；6 号那一行等于 `{ caseId: 6, name: "用例6", reason: "neverRun", streak: null, failCount: null, priority: 0, lastRunId: null, lastRunAt: null, lastStatus: null }` |
   | 停用的用例不进健康类 | 3 号（连续失败 3 次）与 8 号（从未运行）都不在 `attention` 里，也不进 `failing` / `flaky` |
@@ -1046,7 +1046,7 @@ export function OverviewRange(props: { days: OverviewDays; onChange: (days: Over
   ): UitestOverview;
   ```
 
-  `makeOverview()` 的缺省与 Task 2 单测的夹具同值：近 7 天；`runs` 5、`prevRuns` 2、`byTrigger { replay: 2, ai: 1, heal: 1, schedule: 1 }`、`passed` 3、`failed` 2、`error` 0、`passRate` 0.6、`prevPassRate` 0；`daily` 七格（12-16 通过 1 失败 1、12-17 通过 1、12-20 失败 1、12-22 通过 1、其余全 0）；`reasons` `[{ selector, 1 }, { unknown, 1 }]`；`caseCount` 10、`failing` 5、`failingStreak3` 2、`flaky` 1、`attention` 三行（10 号连续 3 次失败、5 号不稳定、6 号从未运行且 P0）；`from` / `to` / `prevFrom` 是 `OVERVIEW_NOW` 那一天 12-16 零点、`OVERVIEW_NOW`、12-09 零点的 ISO 字符串。
+  `makeOverview()` 的缺省与 Task 2 单测的夹具同值：近 7 天；`runs` 5、`prevRuns` 2、`byTrigger { replay: 2, ai: 1, heal: 1, schedule: 1 }`、`passed` 3、`failed` 2、`error` 0、`passRate` 0.6、`prevPassRate` 0；`daily` 七格（12-16 通过 1 失败 1、12-17 通过 1、12-20 失败 1、12-22 通过 1、其余全 0）；`reasons` `[{ selector, 1 }, { unknown, 1 }]`；`caseCount` 10、`failing` 6、`failingStreak3` 2、`flaky` 1、`attention` 三行（10 号连续 3 次失败、5 号不稳定、6 号从未运行且 P0）；`from` / `to` / `prevFrom` 是 `OVERVIEW_NOW` 那一天 12-16 零点、`OVERVIEW_NOW`、12-09 零点的 ISO 字符串。
 
   新建 `tests/uitest/overview-view.test.ts`：
 
@@ -1056,7 +1056,7 @@ export function OverviewRange(props: { days: OverviewDays; onChange: (days: Over
   | `toOverviewSearch` | 7 与 30 | 7 的 `size` 是 0；30 的 `get("days")` 是 `"30"` |
   | `overviewKey` | `(7, 30)` | `["uitest","cases","overview",7,30]` |
   | `formatPercent` | `0.6`、`0.666`、`0`、`1`、`null` | `"60%"`、`"67%"`、`"0%"`、`"100%"`、`"—"` |
-  | 四张卡的值与说明（缺省夹具） | `overviewCards(makeOverview())` | `passRate`：值 `"60%"`、`hint` 等于 `{ tone: "good", key: "uitest:overview.passRateHintUp", params: { days: 7, points: 60 } }`；`runs`：值 `"5"`、`hint.key` 是 `uitest:overview.runsHintUp`、`params` `{ days: 7, count: 3 }`、`tone` `"muted"`、`split` 等于 `{ manual: 2, scheduled: 1, ai: 2 }`；`failing`：值 `"5"`、`hint` 等于 `{ tone: "bad", key: "uitest:overview.failingStreak", params: { count: 2 } }`；`flaky`：值 `"1"`、`hint.key` 是 `uitest:overview.flakyHint`、`tone` `"muted"` |
+  | 四张卡的值与说明（缺省夹具） | `overviewCards(makeOverview())` | `passRate`：值 `"60%"`、`hint` 等于 `{ tone: "good", key: "uitest:overview.passRateHintUp", params: { days: 7, points: 60 } }`；`runs`：值 `"5"`、`hint.key` 是 `uitest:overview.runsHintUp`、`params` `{ days: 7, count: 3 }`、`tone` `"muted"`、`split` 等于 `{ manual: 2, scheduled: 1, ai: 2 }`；`failing`：值 `"6"`、`hint` 等于 `{ tone: "bad", key: "uitest:overview.failingStreak", params: { count: 2 } }`；`flaky`：值 `"1"`、`hint.key` 是 `uitest:overview.flakyHint`、`tone` `"muted"` |
   | 通过率的五种边界 | `activity` 分别取：`passRate: null`；`prevPassRate: null`；`{ passRate: 0.2, prevPassRate: 0.5 }`；`{ passRate: 0.6, prevPassRate: 0.604 }`；`{ passRate: 0.6, prevPassRate: 0.6 }` | 依次：`passRateNoRuns` 且值为 `"—"`；`passRateHintNone`；`{ tone: "bad", key: "uitest:overview.passRateHintDown", params: { days: 7, points: 30 } }`；`passRateHintFlat`（两张卡都显示 60%，不说有变化）；`passRateHintFlat` |
   | 运行次数的降与平 | `prevRuns: 8`；`prevRuns: 5` | `runsHintDown` 且 `params.count` 是 3；`runsHintFlat` |
   | 失败的用例的两种说明 | `health: { failing: 0 }`；`health: { failingStreak3: 0 }` | `failingNone` 且 `tone` `"muted"`、无 `params`；`failingStreak` 且 `params: { count: 0 }`、`tone` `"muted"` |
@@ -1227,7 +1227,7 @@ export default function OverviewView(): JSX.Element;
 
   | 用例 | 桩 | 断言 |
   |---|---|---|
-  | 四张卡：值、与上一周期的比较、运行次数的拆分 | 缺省 | `overview-card-passRate` 的文案含 `"60%"` 与「较前 7 天 +60 个百分点」；`overview-card-runs` 含 `"5"`、「较前 7 天多 3 次」、「手动 2 · 定时 1 · AI 2」；`overview-card-failing` 含 `"5"` 与「其中 2 个连续失败 3 次以上」；`overview-card-flaky` 含 `"1"` 与「近 10 次里时过时不过」；`overview` 的文案含「只统计已启用的用例」 |
+  | 四张卡：值、与上一周期的比较、运行次数的拆分 | 缺省 | `overview-card-passRate` 的文案含 `"60%"` 与「较前 7 天 +60 个百分点」；`overview-card-runs` 含 `"5"`、「较前 7 天多 3 次」、「手动 2 · 定时 1 · AI 2」；`overview-card-failing` 含 `"6"` 与「其中 2 个连续失败 3 次以上」；`overview-card-flaky` 含 `"1"` 与「近 10 次里时过时不过」；`overview` 的文案含「只统计已启用的用例」 |
   | 时间范围进地址（B4-11）：切到近 30 天写 `?days=30` 并重取，切回近 7 天把参数摘掉 | 缺省 | `selectOption(getByTestId("overview-range"), "近 30 天")` 后 `router.state.location.search` 是 `"?days=30"`、`overview` 的最后一次调用实参是 `(7, 30)`；再选「近 7 天」后 `search` 是 `""`、最后一次调用是 `(7, 7)` |
   | 切范围是 replace：后退一步离开概览，不在两个范围之间倒 | `createMemoryRouter(ROUTES, { initialEntries: ["/module/ai/uitest/cases", UITEST_PATH], initialIndex: 1 })` | 切到近 30 天后 `act(() => router.navigate(-1))` → `findByTestId("probe-cases")` 在、`queryByTestId("overview")` 为 `null`（若是 push，后退只会落回不带参数的概览） |
   | 带着地址进来：`?days=30` 直接按 30 天取；不认识的值按 7 天 | `renderOverview(`${UITEST_PATH}?days=30`)`；`?days=14` | 前者 `overview` 首次调用是 `(7, 30)`、触发器文案「近 30 天」；后者首次调用是 `(7, 7)`、触发器文案「近 7 天」、地址不变（不替用户改写） |

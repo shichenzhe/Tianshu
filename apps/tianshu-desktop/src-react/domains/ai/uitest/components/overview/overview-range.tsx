@@ -21,7 +21,7 @@ import {
   DEFAULT_OVERVIEW_DAYS,
   OVERVIEW_DAYS_OPTIONS,
 } from "../../lib/overview-view";
-import { HOVER_CLASS, POPOVER_CLASS } from "../runs-classes";
+import { HOVER_CLASS, POPOVER_CLASS } from "../ui-classes";
 
 const RANGE_LABEL_KEY: Record<OverviewDays, string> = {
   7: "uitest:overview.range7",

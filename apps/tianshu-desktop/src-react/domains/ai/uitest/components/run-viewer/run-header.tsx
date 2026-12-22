@@ -47,7 +47,7 @@ import {
 import { useCopyText } from "@/domains/ai/chat/hooks/use-copy-text";
 import type { UitestRunRow } from "../../api/uitest.api";
 import { triggerTypeKey } from "../../lib/display";
-import { HOVER_CLASS, POPOVER_CLASS } from "../runs-classes";
+import { HOVER_CLASS, POPOVER_CLASS } from "../ui-classes";
 import { StatusPill } from "../status-pill";
 
 export interface RunHeaderProps {

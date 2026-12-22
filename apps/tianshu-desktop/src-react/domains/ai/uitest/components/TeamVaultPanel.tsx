@@ -68,7 +68,7 @@ import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import { UitestApi, type UitestCredentialRow } from "../api/uitest.api";
 import VaultApi, { type VaultSummary } from "../api/vault.api";
 import { useReturnFocus } from "../hooks/use-return-focus";
-import { LIST_FRAME_CLASS } from "./runs-classes";
+import { LIST_FRAME_CLASS } from "./ui-classes";
 
 /** 版本历史（versions 倒序快照链，R82 列表随 summary 下发零额外请求）：
  *  版本/修改人/时间/大小 + 行内回滚（rollback connId 末位——软删行 404

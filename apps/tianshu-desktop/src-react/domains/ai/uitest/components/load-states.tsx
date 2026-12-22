@@ -17,7 +17,7 @@ import { useTranslation } from "react-i18next";
 import { CircleAlert, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
-import { HOVER_CLASS } from "./runs-classes";
+import { HOVER_CLASS } from "./ui-classes";
 
 export function LoadingState({
   testId,

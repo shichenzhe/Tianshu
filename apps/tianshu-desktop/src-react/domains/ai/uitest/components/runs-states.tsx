@@ -16,7 +16,7 @@ import { History, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "./empty-state";
 import { LoadErrorState, LoadingState } from "./load-states";
-import { HOVER_CLASS } from "./runs-classes";
+import { HOVER_CLASS } from "./ui-classes";
 
 export function RunsLoading(): JSX.Element {
   return (

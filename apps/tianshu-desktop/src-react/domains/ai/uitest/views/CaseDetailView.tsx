@@ -119,7 +119,7 @@ import {
   useCaseDraft,
   type CaseEditDraft,
 } from "../components/editor/use-case-draft";
-import { HOVER_CLASS } from "../components/runs-classes";
+import { HOVER_CLASS } from "../components/ui-classes";
 import { folderListQueryOptions } from "../hooks/use-folder-list";
 import { invalidateAfterCaseWrite } from "../hooks/invalidate-after-case-write";
 import { useCaseActions, type CaseActions } from "../hooks/use-case-actions";

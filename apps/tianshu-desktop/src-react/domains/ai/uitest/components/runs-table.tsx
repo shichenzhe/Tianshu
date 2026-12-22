@@ -15,7 +15,7 @@
  * - 表头粘住：照 CaseTable 用裸 <table> + 表格基件的头 / 行 / 格——基件 <Table> 自带
  *   一层 overflow-auto 包裹，粘住的表头要贴着真正的滚动容器；粘住的表头要配分离边框
  *   模型（基件的边框挂在 tr 上，粘住的 thead 的下边框会随滚动走掉），边框挪到单元格。
- *   表头类串引 runs-classes 的 STICKY_HEADER_CLASS（DR 批4 Task 12 起两张表与凭据表
+ *   表头类串引 ui-classes 的 STICKY_HEADER_CLASS（DR 批4 Task 12 起两张表与凭据表
  *   共用一份）；第二行的目录名经 lib/display 的 folderName（与 CaseTable 共用）。
  * - 分页：上一页（第一页禁用）/ 下一页（最后一页禁用）/「第 N / M 页 · 共 T 条」。
  */
@@ -39,7 +39,7 @@ import {
 import type { UitestRunListRow } from "../api/uitest.api";
 import { folderName, triggerTypeKey } from "../lib/display";
 import { RUNS_PATH } from "../lib/run-list";
-import { HOVER_CLASS, STICKY_HEADER_CLASS } from "./runs-classes";
+import { HOVER_CLASS, STICKY_HEADER_CLASS } from "./ui-classes";
 import { StatusPill } from "./status-pill";
 
 /** 失败原因格的占位（没有原因） */

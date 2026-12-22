@@ -55,7 +55,7 @@ import { formatBytes } from "@/domains/app-settings/model/storage-display";
 import { UitestApi, type UitestRunPruneResult } from "../api/uitest.api";
 import { useReturnFocus } from "../hooks/use-return-focus";
 import { FormField } from "./case-table/selects";
-import { HOVER_CLASS, POPOVER_CLASS } from "./runs-classes";
+import { HOVER_CLASS, POPOVER_CLASS } from "./ui-classes";
 
 export interface PruneRunsDialogProps {
   open: boolean;

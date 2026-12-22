@@ -1,4 +1,4 @@
-// src-react/domains/ai/uitest/components/runs-classes.ts
+// src-react/domains/ai/uitest/components/ui-classes.ts
 /**
  * 运行记录页与运行结果页几个文件共用的样式常量（DR 批2 Task 8 修复轮 1：此前
  * RunsView / runs-toolbar / prune-runs-dialog 各定义一份；终审修复 D-M7 起运行

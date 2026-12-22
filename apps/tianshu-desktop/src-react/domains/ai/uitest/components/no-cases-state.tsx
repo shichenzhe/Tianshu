@@ -16,7 +16,7 @@ import { FlaskConical, Link2, Plus, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { EmptyState } from "./empty-state";
-import { HOVER_CLASS } from "./runs-classes";
+import { HOVER_CLASS } from "./ui-classes";
 
 export function NoCasesState({
   canCreate,

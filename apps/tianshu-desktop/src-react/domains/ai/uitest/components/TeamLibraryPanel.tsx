@@ -100,7 +100,7 @@ import {
   stepsReadOnlyNote,
   stepsSourceError,
 } from "./editor/step-forms";
-import { LIST_FRAME_CLASS } from "./runs-classes";
+import { LIST_FRAME_CLASS } from "./ui-classes";
 import { StatusPill } from "./status-pill";
 import { StepList } from "./step-list";
 import TeamRunPanel from "./TeamRunPanel";

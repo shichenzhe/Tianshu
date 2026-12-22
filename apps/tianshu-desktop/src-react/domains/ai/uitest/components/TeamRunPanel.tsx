@@ -89,7 +89,7 @@ import UitestRunApi, {
 } from "../api/uitest-run.api";
 import { stepStatusKey, upperFirst } from "../lib/display";
 import { useReturnFocus } from "../hooks/use-return-focus";
-import { LIST_FRAME_CLASS } from "./runs-classes";
+import { LIST_FRAME_CLASS } from "./ui-classes";
 import { StatusPill } from "./status-pill";
 import {
   StepTraceBlock,

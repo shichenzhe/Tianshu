@@ -36,7 +36,7 @@
  *   在途用 aria-disabled + aria-busy 而不是原生 disabled（聚焦它的键盘用户不在
  *   运行开始时失焦，台账 P3-90），连点由 launcher 的入口守卫挡。
  * - 表头粘住（sticky）配的是分离边框模型，行分隔线挂在 td / th 上而不是 tr
- *   ——见表格处的说明；表头类串引 runs-classes 的 STICKY_HEADER_CLASS（DR 批4
+ *   ——见表格处的说明；表头类串引 ui-classes 的 STICKY_HEADER_CLASS（DR 批4
  *   Task 12 起与运行记录表、凭据表共用一份）。jsdom 不应用 CSS，这条只有代码
  *   依据、待目视。
  * - 行是 memo 组件（DR 批1 终审修复）：行收的都是稳定引用（行对象、目录名
@@ -97,7 +97,7 @@ import { RUNS_PATH } from "../../lib/run-list";
 import type { RowSelection } from "../../hooks/use-row-selection";
 import type { RunLauncher } from "../../hooks/use-run-launcher";
 import { LastRunsBar } from "../last-runs-bar";
-import { STICKY_HEADER_CLASS } from "../runs-classes";
+import { STICKY_HEADER_CLASS } from "../ui-classes";
 import { StatusPill } from "../status-pill";
 import {
   CaseRowMenu,

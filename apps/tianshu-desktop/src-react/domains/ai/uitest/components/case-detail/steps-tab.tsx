@@ -46,7 +46,7 @@ import { RUNS_PATH } from "../../lib/run-list";
 import { groupRunSteps, snapshotMatchesSteps } from "../../lib/run-viewer";
 import StepsEditor from "../editor/steps-editor";
 import type { CaseEditDraft } from "../editor/use-case-draft";
-import { HOVER_CLASS } from "../runs-classes";
+import { HOVER_CLASS } from "../ui-classes";
 import { StepList } from "../step-list";
 
 export interface StepsTabProps {

@@ -31,7 +31,7 @@ import { cn } from "@/lib/utils";
 import type { UitestTriggerType } from "../api/uitest.api";
 import { triggerTypeKey } from "../lib/display";
 import { RUN_RANGES, TRIGGER_TYPES, type RunRange } from "../lib/run-list";
-import { HOVER_CLASS, POPOVER_CLASS } from "./runs-classes";
+import { HOVER_CLASS, POPOVER_CLASS } from "./ui-classes";
 import { SearchBox } from "./search-box";
 
 export interface RunsToolbarProps {

@@ -23,7 +23,7 @@ import { Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useCopyText } from "@/domains/ai/chat/hooks/use-copy-text";
 import type { UitestRunRow, UitestStepRow } from "../../api/uitest.api";
-import { HOVER_CLASS } from "../runs-classes";
+import { HOVER_CLASS } from "../ui-classes";
 import type { SentenceT } from "../../lib/step-sentence";
 
 export interface ErrorSummaryCardProps {

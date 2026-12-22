@@ -26,7 +26,7 @@ import type { OverviewAttentionItem } from "../../api/uitest-overview.api";
 import { CASE_PATH } from "../../lib/case-detail-route";
 import { attentionNote, attentionPill } from "../../lib/overview-view";
 import { relativeTimeKey } from "../../lib/relative-time";
-import { HOVER_CLASS } from "../runs-classes";
+import { HOVER_CLASS } from "../ui-classes";
 import { StatusPill } from "../status-pill";
 
 /** 「让 AI 修复」只给最近一次是失败的行（B4-19）；没有 lastRunId（从未运行）无从修 */

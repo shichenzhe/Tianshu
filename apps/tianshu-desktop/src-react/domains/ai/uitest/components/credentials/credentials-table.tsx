@@ -18,7 +18,7 @@
  * - 表头粘住：照运行记录页（runs-table）用裸 <table> + 表格基件的头 / 行 / 格——基件
  *   <Table> 自带一层 overflow-auto 包裹，粘住的表头要贴着真正的滚动容器；粘住的表头
  *   要配分离边框模型（基件的边框挂在 tr 上，粘住的 thead 的下边框会随滚动走掉），边框
- *   挪到单元格。表头类串引 STICKY_HEADER_CLASS（runs-classes）。
+ *   挪到单元格。表头类串引 STICKY_HEADER_CLASS（ui-classes）。
  */
 import { useRef, useState, type JSX, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -48,11 +48,7 @@ import { UitestApi, type UitestCredentialRow } from "../../api/uitest.api";
 import type { ReturnFocusTarget } from "../../hooks/use-return-focus";
 import { CASE_PATH } from "../../lib/case-detail-route";
 import { useConfirm } from "../confirm-dialog";
-import {
-  HOVER_CLASS,
-  POPOVER_CLASS,
-  STICKY_HEADER_CLASS,
-} from "../runs-classes";
+import { HOVER_CLASS, POPOVER_CLASS, STICKY_HEADER_CLASS } from "../ui-classes";
 import { RenameCredentialDialog } from "./rename-credential-dialog";
 
 /** 行菜单打开的对话框请求：null = 关着；开着时带着关框后焦点还给谁 */

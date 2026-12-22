@@ -24,7 +24,7 @@ import { UitestApi, type UitestCredentialRow } from "../api/uitest.api";
 import { CredentialsTable } from "../components/credentials/credentials-table";
 import { EmptyState } from "../components/empty-state";
 import { LoadErrorState, LoadingState } from "../components/load-states";
-import { HOVER_CLASS } from "../components/runs-classes";
+import { HOVER_CLASS } from "../components/ui-classes";
 
 export default function CredentialsView(): JSX.Element {
   const query = useQuery({

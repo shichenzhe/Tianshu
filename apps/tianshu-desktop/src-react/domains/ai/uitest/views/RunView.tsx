@@ -74,7 +74,7 @@ import {
 } from "../api/uitest.api";
 import { EmptyState } from "../components/empty-state";
 import type { TraceLoadState } from "../components/TraceStepSection";
-import { HOVER_CLASS } from "../components/runs-classes";
+import { HOVER_CLASS } from "../components/ui-classes";
 import { ErrorSummaryCard } from "../components/run-viewer/error-summary-card";
 import { LiveFrame } from "../components/run-viewer/live-frame";
 import { RunHeader } from "../components/run-viewer/run-header";

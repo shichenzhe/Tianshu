@@ -61,7 +61,7 @@ import {
   VarsGroup,
   type ConfigGroupProps,
 } from "./config-form";
-import { HOVER_CLASS, POPOVER_CLASS } from "../runs-classes";
+import { HOVER_CLASS, POPOVER_CLASS } from "../ui-classes";
 
 export interface ConfigTabProps {
   value: CaseConfigDraft;

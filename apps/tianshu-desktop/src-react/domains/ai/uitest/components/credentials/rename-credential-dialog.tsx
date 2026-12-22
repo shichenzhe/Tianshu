@@ -36,7 +36,7 @@ import {
   type ReturnFocusTarget,
 } from "../../hooks/use-return-focus";
 import { enterToSubmit } from "../case-table/selects";
-import { HOVER_CLASS, POPOVER_CLASS } from "../runs-classes";
+import { HOVER_CLASS, POPOVER_CLASS } from "../ui-classes";
 
 export interface RenameCredentialDialogProps {
   /** 要重命名的凭据；null = 关着 */

@@ -21,7 +21,7 @@ import { Loader2 } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { UitestApi } from "../../api/uitest.api";
 import { useReturnFocus } from "../../hooks/use-return-focus";
-import { POPOVER_CLASS } from "../runs-classes";
+import { POPOVER_CLASS } from "../ui-classes";
 
 export interface RunImageProps {
   runId: number;

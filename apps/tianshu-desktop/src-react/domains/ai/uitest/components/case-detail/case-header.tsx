@@ -61,7 +61,7 @@ import type { ReturnFocusTarget } from "../../hooks/use-return-focus";
 import { isPublished } from "../../lib/case-table";
 import { buildSpecSource } from "../../lib/spec-export";
 import { BusyMenuTrigger } from "../case-table/busy-menu-trigger";
-import { HOVER_CLASS, POPOVER_CLASS } from "../runs-classes";
+import { HOVER_CLASS, POPOVER_CLASS } from "../ui-classes";
 import { StatusPill } from "../status-pill";
 
 export interface CaseHeaderProps {
@@ -88,7 +88,7 @@ export interface CaseHeaderProps {
   actions: CaseActions;
 }
 
-/** 标题行右侧按钮的外观（规范里的悬停效果，runs-classes） */
+/** 标题行右侧按钮的外观（规范里的悬停效果，ui-classes） */
 const ACTION_CLASS = `h-7 ${HOVER_CLASS}`;
 
 /** 「⋯」触发器：在途时看着是禁用（aria-disabled 带出禁用外观——与用例表格的

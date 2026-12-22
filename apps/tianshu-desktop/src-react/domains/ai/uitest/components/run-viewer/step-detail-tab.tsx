@@ -16,7 +16,7 @@ import {
   formatDuration,
 } from "@/domains/ai/automation/lib/run-display";
 import type { UitestStepRow } from "../../api/uitest.api";
-import { HOVER_CLASS } from "../runs-classes";
+import { HOVER_CLASS } from "../ui-classes";
 
 export interface StepDetailTabProps {
   /** 这次运行的步骤快照里这一步；快照解析失败或越界时 undefined */

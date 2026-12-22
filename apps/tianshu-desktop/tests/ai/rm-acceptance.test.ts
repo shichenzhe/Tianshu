@@ -1,7 +1,8 @@
 /**
  * RM spec §11 的验收条目——真库集成（RM 清偿批，spec §13.4 / RM30）。
  * 临时数据根（tests/setup.ts）上的真库：跑迁移建表，经真实的 option-store、
- * IPC 处理器、会话记录门面与文件系统走通验收链路。不用替身，不改 ~/.tianshu。
+ * IPC 处理器、会话记录门面与文件系统走通验收链路。库、门面、文件系统
+ * 不用替身（electron / Log / undici 为桩），不改 ~/.tianshu。
  * §11.5（无头端配置）由服务端 spec 覆盖；§11.8（备份档）由 tests/ai/backup 覆盖；
  * 设置页上的点击与输入由组件测试覆盖。
  */
@@ -27,8 +28,15 @@ import {
 
 vi.mock("electron", () => ({
   app: {
-    getPath: vi.fn(() => "/tmp/tianshu-acceptance-user-data"),
-    getAppPath: vi.fn(() => "/tmp/tianshu-acceptance-app"),
+    // 桩路径落本次运行的临时数据根下（tests/setup.ts）：ensureTianshuData
+    // 会读 <userData>/data-root.json 并从 userData、appPath 迁旧数据——
+    // 固定的 /tmp 路径在机器上恰好有同名文件时会碰真实数据
+    getPath: vi.fn(
+      () => `${process.env.TIANSHU_DATA_ROOT ?? ""}/electron-user-data`,
+    ),
+    getAppPath: vi.fn(
+      () => `${process.env.TIANSHU_DATA_ROOT ?? ""}/electron-app`,
+    ),
     isPackaged: false,
     getName: vi.fn(() => "tianshu"),
     getVersion: vi.fn(() => "0.0.0-test"),
@@ -79,11 +87,13 @@ import { runMigrations } from "../../electron/infrastructure/migrations/runner";
 import SettingsService from "../../electron/domains/app-settings/settings.service";
 import {
   OPTION_NAMES,
+  getAppOptionMap,
   setAppOption,
 } from "../../electron/domains/app-settings/option-store";
 import { sessionTranscripts } from "../../electron/domains/ai/chat/session-transcript";
 import { MemoryFileService } from "../../electron/domains/ai/personalization/memory-file-ipc";
 import {
+  MEMORY_FILE_NAME,
   backfillMemoryFiles,
   installMemoryFile,
 } from "../../electron/domains/ai/personalization/memory-file";
@@ -144,7 +154,10 @@ const seedSession = async (sessionId: number): Promise<string> => {
 };
 
 const memoryFileOf = (userId: number): string =>
-  path.join(memoryUserDir(userId), "memory.md");
+  path.join(memoryUserDir(userId), MEMORY_FILE_NAME);
+
+/** 真库 + 文件系统上的清扫，全量并行下可能超过 waitFor 缺省的 1 秒 */
+const SWEEP_WAIT_MS = 3000;
 
 beforeAll(async () => {
   const result = await runMigrations(Constants.DATABASE_VERSION);
@@ -158,16 +171,19 @@ afterEach(async () => {
   // fire-and-forget 清扫以它为靶排空（waitFor 等它被删）——否则该清扫
   // 可能拖到下一用例建好过期文件之后才轮到删除，串场误删
   const drain = putFile(919_999, [], 400);
-  vi.mocked(Log.info).mockClear();
-  vi.mocked(Log.warn).mockClear();
-  vi.mocked(Log.error).mockClear();
   await handlerOf("settings:setTranscriptRetention")(undefined, {
     enabled: true,
     days: 30,
   });
-  await vi.waitFor(() => {
-    expect(existsSync(drain)).toBe(false);
-  });
+  await vi.waitFor(
+    () => {
+      expect(existsSync(drain)).toBe(false);
+    },
+    { timeout: SWEEP_WAIT_MS },
+  );
+  vi.mocked(Log.info).mockClear();
+  vi.mocked(Log.warn).mockClear();
+  vi.mocked(Log.error).mockClear();
   rmSync(transcriptsDir(), { recursive: true, force: true });
   rmSync(memoryUserDir(4201), { recursive: true, force: true });
   rmSync(memoryUserDir(4202), { recursive: true, force: true });
@@ -212,20 +228,29 @@ describe("RM spec §11 验收条目（真库集成）", () => {
   });
 
   it("§11.3 关闭后不清扫；改天数后立即清扫一次", async () => {
-    const file = putFile(910_013, [], 10);
+    // 夹具文件必须已过期（40 天 > 缺省 30 天）：否则关闭被无视、照 30 天
+    // 清扫时它也不过期，「关闭后不清扫」的断言就没有牙
+    const file = putFile(910_013, [], 40);
     await handlerOf("settings:setTranscriptRetention")(undefined, {
       enabled: false,
     });
-    expect(await sessionTranscripts().sweepExpired()).toBe(0);
+    // 关闭 → 生效天数为 null（days 落库仍 30），不删任何文件
+    expect(await sessionTranscripts().sweepExpiredWithInfo()).toEqual({
+      removed: 0,
+      days: null,
+    });
     expect(existsSync(file)).toBe(true);
     await handlerOf("settings:setTranscriptRetention")(undefined, {
       enabled: true,
       days: 7,
     });
     // 写设置后门面自己扫了一次：不等手动清扫，轮询到文件被删
-    await vi.waitFor(() => {
-      expect(existsSync(file)).toBe(false);
-    });
+    await vi.waitFor(
+      () => {
+        expect(existsSync(file)).toBe(false);
+      },
+      { timeout: SWEEP_WAIT_MS },
+    );
     expect(
       await handlerOf("settings:getTranscriptRetention")(undefined),
     ).toEqual({ enabled: true, days: 7 });
@@ -274,6 +299,12 @@ describe("RM spec §11 验收条目（真库集成）", () => {
     expect(await backfillMemoryFiles(prisma.option)).toBe(0);
     // 旧全局键的用户：首次带 userId 读取把旧全局行搬入用户命名空间
     await loadPersonalization(4202);
+    // 搬移确实落了库：用户命名空间的行在场（只看文件内容钉不住搬移——
+    // readShadowProfile 自己也会回落旧全局键）
+    const userKey = memoryProfileKeyFor(4202);
+    expect((await getAppOptionMap(prisma.option, [userKey])).get(userKey)).toBe(
+      "legacy profile",
+    );
     const info = await new MemoryFileService().fileInfo(4202);
     expect(info).not.toBeNull();
     expect(readFileSync(info!.path, "utf8")).toBe("legacy profile");

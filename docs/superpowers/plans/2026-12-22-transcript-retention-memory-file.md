@@ -1775,15 +1775,19 @@ Expected: `exit=0`（Task 1 改了 core 源码，服务端经 dist 消费）。
 
 `apps/tianshu-server/test/core/session-transcript.spec.ts` 三处改动：
 
-① `node:fs` 的 import 列表加 `utimesSync`（放在 `rmSync` 之后、`writeFileSync` 之前）。
+① `node:fs` 的 import 列表加 `mkdirSync,`（放在 `existsSync,` 之后）与 `utimesSync,`（放在 `rmSync` 之后、`writeFileSync` 之前）。
 
 ② `kindsOf` 定义之后加：
 
 ```ts
-  /** 把记录文件的 mtime 设到距今 daysAgo 天前（保留期以文件 mtime 为时钟） */
-  const ageFile = (sessionId: number, daysAgo: number): void => {
+  /** 直落一份「daysAgo 天前最后写入」的记录文件（保留期以文件 mtime 为时钟）；
+   *  目录兜底创建——单独过滤跑保留期用例时 transcripts/ 可能尚未建 */
+  const putAgedFile = (sessionId: number, daysAgo: number): void => {
+    const file = fileOf(sessionId);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, '');
     const at = new Date(Date.now() - daysAgo * 24 * 60 * 60 * 1000);
-    utimesSync(fileOf(sessionId), at, at);
+    utimesSync(file, at, at);
   };
 ```
 
@@ -1793,10 +1797,8 @@ Expected: `exit=0`（Task 1 改了 core 源码，服务端经 dist 消费）。
   // RM 批（spec 2026-12-22 §4.1 / §4.3 / §4.5）：保留期——归一单份在 core，这里钉装配语义
   it('sweepExpired：缺省 30 天——31 天前的删、29 天前的留；关闭返回 0；不可解析返回 0 并记 warn', async () => {
     const { transcripts } = makeTranscriptRunner([]);
-    writeFileSync(fileOf(999_301), '');
-    writeFileSync(fileOf(999_302), '');
-    ageFile(999_301, 31);
-    ageFile(999_302, 29);
+    putAgedFile(999_301, 31);
+    putAgedFile(999_302, 29);
     expect(await transcripts.sweepExpired()).toBe(1);
     expect(existsSync(fileOf(999_301))).toBe(false);
     expect(existsSync(fileOf(999_302))).toBe(true);
@@ -1806,7 +1808,7 @@ Expected: `exit=0`（Task 1 改了 core 源码，服务端经 dist 消费）。
       appVersion: 'test',
       retention: { enabled: false, days: 7 },
     });
-    ageFile(999_302, 400);
+    putAgedFile(999_302, 400);
     expect(await off.sweepExpired()).toBe(0);
     expect(existsSync(fileOf(999_302))).toBe(true);
 
@@ -1833,10 +1835,8 @@ Expected: `exit=0`（Task 1 改了 core 源码，服务端经 dist 消费）。
       appVersion: 'test',
       retention: { enabled: true, days: 7 },
     });
-    writeFileSync(fileOf(999_311), '');
-    writeFileSync(fileOf(999_312), '');
-    ageFile(999_311, 8);
-    ageFile(999_312, 6);
+    putAgedFile(999_311, 8);
+    putAgedFile(999_312, 6);
     expect(await transcripts.sweepExpired()).toBe(1);
     expect(existsSync(fileOf(999_311))).toBe(false);
     expect(existsSync(fileOf(999_312))).toBe(true);
@@ -1852,8 +1852,7 @@ Expected: `exit=0`（Task 1 改了 core 源码，服务端经 dist 消费）。
         appVersion: 'test',
         retention: { enabled: true, days: 7 },
       });
-      writeFileSync(fileOf(999_321), '');
-      ageFile(999_321, 8);
+      putAgedFile(999_321, 8);
       transcripts.onModuleInit();
       // 启动清扫先行落定（同样按 7 天删）
       await waitFor(() => {
@@ -1867,8 +1866,7 @@ Expected: `exit=0`（Task 1 改了 core 源码，服务端经 dist 消费）。
         as NodeJS.Timeout;
       const tick = setIntervalSpy.mock.calls[tickIndex][0] as () => void;
       logSpy.mockClear();
-      writeFileSync(fileOf(999_322), '');
-      ageFile(999_322, 8);
+      putAgedFile(999_322, 8);
       tick();
       await waitFor(() => {
         expect(existsSync(fileOf(999_322))).toBe(false);

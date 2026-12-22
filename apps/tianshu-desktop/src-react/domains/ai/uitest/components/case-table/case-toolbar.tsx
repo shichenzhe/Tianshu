@@ -5,7 +5,10 @@
  * - 优先级与标签是多选：下拉里逐项打勾（menuitemcheckbox），勾完不关菜单
  *   ——一次勾几个不用重开。标签的选项是全部用例标签的并集（DR15，
  *   useCaseTable 的 tagOptions），不随目录范围变：勾着的标签换了目录也
- *   还在下拉里、按钮上照旧带选中数。一个标签都没有时「标签」按钮禁用。
+ *   还在下拉里、按钮上照旧带选中数。已勾而现有标签里没有的（地址上留着
+ *   ?tag= 而用例都改掉了这个标签）也接在选项里（DR 批4 Task 14，台账 P3-81）
+ *   ——筛选仍在生效，按钮的选中数与下拉里可取消的那一项才对得上；一个标签
+ *   都没有、也没有勾着的时「标签」按钮禁用。
  * - 「其它」是两个开关项：仅团队只读、仅私有——两个「仅」按定义互斥，勾上
  *   一个自动取消另一个（都勾上必得空结果）。
  * - 有条件生效时按钮高亮并带选中数（如「优先级 2」）。
@@ -87,6 +90,16 @@ function toggled<T>(list: readonly T[], value: T): T[] {
   return list.includes(value)
     ? list.filter((item) => item !== value)
     : [...list, value];
+}
+
+/** 标签筛选的选项（DR 批4 Task 14，台账 P3-81）：全部用例现有的标签，接上已勾
+ *  而其中没有的——地址里留着 ?tag= 而用例都改掉了这个标签时筛选仍在生效，接上
+ *  这一项，按钮的选中数才对得上、下拉里才有可取消的那一项（去重，保持先后的次序） */
+function tagFilterOptions(
+  tagOptions: readonly string[],
+  selected: readonly string[],
+): string[] {
+  return [...new Set([...tagOptions, ...selected])];
 }
 
 interface FilterOption<T> {
@@ -212,6 +225,7 @@ export function CaseToolbar({
     },
     [createMenuRef, duplicateMenuRef],
   );
+  const tagItems = tagFilterOptions(tagOptions, filter.tags);
 
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -241,10 +255,10 @@ export function CaseToolbar({
       <FilterMenu<string>
         testId="filter-tags"
         label={t("uitest:table.filterTags")}
-        options={tagOptions.map((tag) => ({ value: tag, label: tag }))}
+        options={tagItems.map((tag) => ({ value: tag, label: tag }))}
         selected={filter.tags}
         onToggle={(tag) => patch({ tags: toggled(filter.tags, tag) })}
-        disabled={tagOptions.length === 0}
+        disabled={tagItems.length === 0}
       />
       <FilterMenu<OtherFilterKey>
         testId="filter-other"

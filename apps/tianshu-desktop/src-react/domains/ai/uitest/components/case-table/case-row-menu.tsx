@@ -1,10 +1,9 @@
 // src-react/domains/ai/uitest/components/case-table/case-row-menu.tsx
 /**
  * 行菜单与行级操作（DR 批1 Task 13，规格 2026-12-19 DR18–DR20）。
- * - useRunCase：行尾悬停的「运行」与菜单的「运行」共用一份——runCase(id,
- *   { observe: false })（R18 省流：列表页没有观察消费者，缺省 true 会让主进程
- *   对 ephemeral page 全程空转产帧），跑完提示 list.toastRunDone，失效用例
- *   列表（最近结果在行上）与运行统计（近 10 次）。
+ * - 行级「运行」：页面持有一份 launcher（hooks/use-run-launcher），行里适配成
+ *   RunCaseAction，行尾按钮与菜单共用——入口守卫、结局提示（通过 success、失败
+ *   或异常 error）与跑完后的失效都在 launcher 里（DR 批4 Task 14 换过来）。
  * - CaseRowMenu：行尾「⋯」的触发器由调用方经 children 传入（表格把它放在行
  *   操作格里，菜单右对齐）。私有行：打开、运行、复制一份、移动到…、优先级…、
  *   停用或启用、发布到团队、删除用例。团队只读行（centralId 非空串，判定是
@@ -32,17 +31,9 @@
  *   DR 批3 Task 13 起与用例详情页标题行共用一份；菜单根本身保持非受控。行操作格
  *   容器靠触发器上的 aria-busy 在途期间保持露出（case-table.tsx 的 RowActionsCell）。
  */
-import {
-  useCallback,
-  useRef,
-  useState,
-  type ReactElement,
-  type ReactNode,
-} from "react";
+import { useRef, useState, type ReactElement, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
-import { useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
 import {
   Ban,
   CircleCheck,
@@ -64,54 +55,22 @@ import {
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
-import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
-import { UitestApi, type UitestCaseRow } from "../../api/uitest.api";
+import type { UitestCaseRow } from "../../api/uitest.api";
 import { useCaseActions, type CaseActions } from "../../hooks/use-case-actions";
 import type { ReturnFocusTarget } from "../../hooks/use-return-focus";
 import { isPublished, toPriority } from "../../lib/case-table";
-import { runStatusKey } from "../../lib/display";
 import { BusyMenuTrigger } from "./busy-menu-trigger";
 import { PriorityDialog } from "./priority-dialog";
 import { PublishCarryDialog } from "./publish-carry-dialog";
 
 // —— 行级「运行」 ——
 
+/** 行尾「运行」按钮与行菜单「运行」项共用的那份动作（在途状态同源）。页面持有
+ *  launcher（hooks/use-run-launcher），表格在行里适配出它（case-table.tsx） */
 export interface RunCaseAction {
-  /** 这次运行还没跑完（按钮转圈、禁用） */
+  /** 这次运行还没跑完（按钮转圈、带 aria-disabled；菜单项禁用） */
   running: boolean;
   run: () => Promise<void>;
-}
-
-/** 行级「运行」：行尾按钮与行菜单共用一份，在途状态同源 */
-export function useRunCase(row: UitestCaseRow): RunCaseAction {
-  const { t } = useTranslation(["uitest"]);
-  const queryClient = useQueryClient();
-  const [running, setRunning] = useState(false);
-
-  const run = useCallback(async () => {
-    setRunning(true);
-    try {
-      // observe 显式 false（R18 省流）：列表页无观察消费者，缺省 true 会
-      // 让主进程对 ephemeral page 全程空转产帧（review Important 2）
-      const summary = await UitestApi.runCase(row.id, { observe: false });
-      toast.success(
-        t("uitest:list.toastRunDone", {
-          status: t(runStatusKey(summary.status)),
-        }),
-      );
-      // 最近结果在用例行上、近 10 次在运行统计里：两个查询一起失效
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["uitest", "cases"] }),
-        queryClient.invalidateQueries({ queryKey: ["uitest", "runStats"] }),
-      ]);
-    } catch (e) {
-      toast.error(t("uitest:list.actionFailed", { message: mapIpcError(e) }));
-    } finally {
-      setRunning(false);
-    }
-  }, [queryClient, row.id, t]);
-
-  return { running, run };
 }
 
 // —— 行菜单 ——

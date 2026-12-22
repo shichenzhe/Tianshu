@@ -578,6 +578,7 @@
     "columnLastRuns": "近 10 次",
     "columnDuration": "耗时",
     "columnLastRunAt": "最近运行",
+    "columnActions": "操作",
     "rowMenu": "更多操作",
     "stepsCount": "{{count}} 步",
     "disabledBadge": "已停用",

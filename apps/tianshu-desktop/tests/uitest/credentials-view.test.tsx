@@ -256,9 +256,10 @@ describe("CredentialsView 表格（DR53）", () => {
       "被这些用例使用",
       "最后使用",
       "更新时间",
-      "更多操作",
+      "操作",
     ]);
-    // 操作列表头是读屏文字；触发器的可访问名同一句
+    // 操作列表头是读屏文字，说的是这一列是什么（DR 批4 Task 14 / 台账 P3-70）；
+    // 触发器的可访问名仍是它自己的——「更多操作」
     expect(
       screen.getByTestId("credential-menu-11").getAttribute("aria-label"),
     ).toBe("更多操作");

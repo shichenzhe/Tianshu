@@ -48,6 +48,10 @@
  * - 发布 / 同步的目标连接取自 hooks/use-team-conn-id 的 useTeamConnId
  *   （["server","connections"]，DR 批3 Task 10 起与用例详情页共用），经
  *   rowActions 传给每一行的菜单。
+ * - 行内「运行」（DR23，DR 批4 Task 14）：右栏持有一份 launcher
+ *   （useRowRunLauncher——hooks/use-run-launcher，概览「需要关注」行共用同一个
+ *   hook），经 CaseTable 的 runLauncher 下传；入口守卫、结局提示在 launcher 里，
+ *   跑完在这里失效用例列表（最近结果在行上）与运行统计（近 10 次）。
  */
 import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import type { TFunction } from "i18next";
@@ -97,6 +101,7 @@ import {
 } from "../hooks/use-case-list-view";
 import { useBackgroundFailureNotice } from "../hooks/use-background-failure-notice";
 import { invalidateAfterCaseWrite } from "../hooks/invalidate-after-case-write";
+import { useRunLauncher, type RunLauncher } from "../hooks/use-run-launcher";
 import type { ReturnFocusTarget } from "../hooks/use-return-focus";
 import { useTeamConnId } from "../hooks/use-team-conn-id";
 
@@ -277,6 +282,23 @@ function useCaseDialogs(workspaceId: number, teamConnId: string | null) {
     openMove,
     closeMove: () => setMove(null),
   };
+}
+
+// —— 行内「运行」 ——
+
+/** 行内「运行」的共用出口（DR 批4 Task 14）：入口守卫与结局提示在 launcher 里
+ *  （hooks/use-run-launcher），这里只给跑完之后的收尾——失效用例列表（最近结果
+ *  在行上）与运行统计（近 10 次）。右栏持有一份，经 CaseTable 下传给每一行 */
+function useRowRunLauncher(): RunLauncher {
+  const queryClient = useQueryClient();
+  return useRunLauncher({
+    onFinished: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["uitest", "cases"] }),
+        queryClient.invalidateQueries({ queryKey: ["uitest", "runStats"] }),
+      ]);
+    },
+  });
 }
 
 // —— 批量条的行为 ——
@@ -512,6 +534,7 @@ function CaseListPane({
   const duplicateMenuRef = useRef<HTMLButtonElement>(null);
   const dialogs = useCaseDialogs(workspaceId, teamConnId);
   const batch = useBatchActions({ table, openMove: dialogs.openMove });
+  const runLauncher = useRowRunLauncher();
   const filterActive = isFilterActive(table.filter) || table.chip !== "all";
   const refresh = () => void table.refetch();
   const scopeName = folderTreeCollapsed
@@ -586,6 +609,7 @@ function CaseListPane({
               onSort={table.toggleSort}
               selection={table.selection}
               rowActions={dialogs.rowActions}
+              runLauncher={runLauncher}
             />
           )}
         </>

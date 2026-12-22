@@ -31,8 +31,14 @@
  *   键，一律 replace；带着地址进来与点出来是同一个视图；第三次点表头回缺省；清除
  *   筛选只清筛选；已选不进地址；输入法合成期间地址不动；地址里写着已不存在的目录
  *   时不出空态、地址改干净
+ * - DR 批4 Task 14（裁定 B4-36 至 B4-38；台账 P3-81 / P3-90 (b) / P3-86 (1)）：用例名是
+ *   进详情页的链接（键盘可达，点名称只导航一次）；行内「运行」换共用的 launcher
+ *   （hooks/use-run-launcher）——在途不是原生禁用、焦点不丢、连点只发起一次，失败
+ *   结局弹错误级别；勾着的标签不在选项里时按钮带选中数、下拉里有可取消的那一项
  * mock：UitestApi / WorkspaceApi / ServerApi.listConnections / sonner；
- * useNavigate 部分替身（useSearchParams / useLocation / useNavigationType 是真的）；
+ * useNavigate 部分替身（useSearchParams / useLocation / useNavigationType 是真的；
+ * 要真导航的用例另用数据路由器装配 renderListWithRouter——Link 走 router 包自己的
+ * useNavigate，不受替身影响）；
  * 真实 i18n（zh-CN）据文案断言；真实 QueryClient 上 spyOn invalidateQueries 断言
  * 失效的键；仓库未装 jest-dom，断言直读 DOM。
  * Radix 交互桩、selectOption、openRowMenu 等共用件见 case-table-test-utils。
@@ -47,7 +53,13 @@ import {
   within,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter, useLocation, useNavigationType } from "react-router-dom";
+import {
+  createMemoryRouter,
+  MemoryRouter,
+  RouterProvider,
+  useLocation,
+  useNavigationType,
+} from "react-router-dom";
 import {
   afterAll,
   afterEach,
@@ -64,6 +76,7 @@ import type {
   UitestCaseRow,
   UitestCaseRunStats,
   UitestRunStatus,
+  UitestRunSummary,
 } from "../../src-react/domains/ai/uitest/api/uitest.api";
 import type { WorkspaceRecord } from "../../src-react/domains/ai/api/workspace.api";
 import type { ConnectionView } from "../../src-react/domains/ai/server/api/server.api";
@@ -2046,5 +2059,239 @@ describe("用例页筛选写进地址（DR2；P3-92）", () => {
     // 观察器的回调是微任务：断言前先让它跑完
     await act(async () => {});
     expect(addedTexts()).not.toContain("还没有用例");
+  });
+});
+
+/** DR 批4 Task 14（规格 DR16 / DR18 / DR21 / DR23，裁定 B4-36 至 B4-38；台账 P3-81 /
+ *  P3-90 (b) / P3-86 (1) / P3-82）：用例页的可访问性与行内运行——用例名是链接、行内
+ *  「运行」换共用的 launcher（hooks/use-run-launcher）、勾着的标签不在选项里。用例名
+ *  那两条要真导航：本文件的 useNavigate 是替身，用数据路由器另装配（Link 走 router
+ *  包自己的 useNavigate，不受替身影响；整行的 onClick 仍走替身——点名称后它没被调
+ *  过，就是「链接拦了冒泡」的证据） */
+describe("用例页的可访问性与行内运行（DR 批4）", () => {
+  /** 跑完是通过的一次运行（launcher 只看 status） */
+  const PASSED: UitestRunSummary = {
+    id: 900,
+    status: "passed",
+    passedSteps: 1,
+    failedSteps: 0,
+    totalSteps: 1,
+    error: null,
+  };
+
+  /** 真导航的装配：用例页（带位置探针）与详情页地址（探针 probe-case）两条路由；
+   *  外面照旧包 QueryClientProvider。返回 router——后退与地址断言用它 */
+  function renderListWithRouter(initialEntry: string) {
+    const router = createMemoryRouter(
+      [
+        {
+          path: CASES_PATH,
+          element: (
+            <>
+              <CaseListView />
+              <LocationProbe />
+            </>
+          ),
+        },
+        {
+          path: "/module/ai/uitest/case/:id",
+          element: (
+            <>
+              <div data-testid="probe-case" />
+              <LocationProbe />
+            </>
+          ),
+        },
+      ],
+      { initialEntries: [initialEntry] },
+    );
+    const view = render(
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+    return { ...view, router };
+  }
+
+  /** 某一行行尾的「运行」按钮 */
+  function runButton(rowId: number): HTMLButtonElement {
+    return within(screen.getByTestId(`case-row-${rowId}`)).getByRole("button", {
+      name: "运行",
+    }) as HTMLButtonElement;
+  }
+
+  /** 探针里的整条地址（pathname + search） */
+  function probeAddress(): string {
+    return screen.getByTestId("location-probe").textContent ?? "";
+  }
+
+  it("用例名是进详情页的链接：地址指向详情页，点了进去；后退回到用例页；点名称只导航一次（P3-81）", async () => {
+    const { router } = renderListWithRouter(CASES_PATH);
+    const link = await screen.findByTestId("case-name-link-1");
+    expect(link.tagName).toBe("A");
+    expect(link.getAttribute("href")).toBe("/module/ai/uitest/case/1");
+    fireEvent.click(link);
+    expect(await screen.findByTestId("probe-case")).toBeTruthy();
+    expect(probeAddress()).toBe("/module/ai/uitest/case/1");
+    expect(router.state.historyAction).toBe("PUSH");
+    // 链接拦了冒泡：整行的导航没有再发一次（历史里只压入了链接这一条）
+    expect(navigateMock).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await router.navigate(-1);
+    });
+    expect(await screen.findByTestId("case-name-link-1")).toBeTruthy();
+    expect(screen.queryByTestId("probe-case")).toBeNull();
+    expect(probeAddress()).toBe(CASES_PATH);
+  });
+
+  it("勾着的标签已不在选项里：按钮带选中数、下拉里有可取消的那一项（P3-81）", async () => {
+    // 地址上留着的「旧标签」用例里已经没有（缺省夹具只带「冒烟」）：筛选仍在
+    // 生效、没有行命中——页面出的是「没有符合条件的用例」加工具条
+    renderList(`${CASES_PATH}${encodedSearch("tag=旧标签")}`);
+    await screen.findByText("没有符合条件的用例");
+    expect(screen.getByTestId("filter-tags").textContent).toBe("标签1");
+    fireEvent.pointerDown(screen.getByTestId("filter-tags"), {
+      button: 0,
+    });
+    const stale = await screen.findByRole("menuitemcheckbox", {
+      name: "旧标签",
+    });
+    expect(stale.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(stale);
+    await waitFor(() => expect(locationParams().has("tag")).toBe(false));
+    expect(screen.getByTestId("filter-tags").textContent).toBe("标签");
+    // 取消之后筛选不再生效：行回来
+    expect(rowIds()).toEqual([1, 2, 3]);
+  });
+
+  it("操作列表头的读屏名是「操作」：列头说的是这一列是什么，每行「⋯」按钮的名字照旧（P3-70）", async () => {
+    renderList();
+    await screen.findByText("登录冒烟");
+    expect(screen.getByRole("columnheader", { name: "操作" })).toBeTruthy();
+    expect(screen.queryByRole("columnheader", { name: "更多操作" })).toBeNull();
+    expect(screen.getAllByRole("button", { name: "更多操作" })).toHaveLength(3);
+  });
+
+  it("行内「运行」在途：不是原生禁用、焦点不丢、连点只发起一次（P3-90）", async () => {
+    const pending = deferred<UitestRunSummary>();
+    vi.mocked(UitestApi.runCase).mockReturnValue(pending.promise);
+    renderList();
+    await screen.findByText("登录冒烟");
+    const button = runButton(1);
+    act(() => {
+      button.focus();
+    });
+    fireEvent.click(button);
+    expect(button.hasAttribute("disabled")).toBe(false);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    expect(button.getAttribute("aria-busy")).toBe("true");
+    expect(document.activeElement).toBe(button);
+    // 在途再点两次：入口守卫挡下，不重发
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(UitestApi.runCase).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(button);
+
+    await act(async () => {
+      pending.resolve(PASSED);
+    });
+    await waitFor(() =>
+      expect(button.hasAttribute("aria-disabled")).toBe(false),
+    );
+    expect(button.hasAttribute("aria-busy")).toBe(false);
+    expect(UitestApi.runCase).toHaveBeenCalledTimes(1);
+  });
+
+  it("行运行结局是失败：错误级别的提示，照旧失效用例列表与运行统计（P3-86 (1)）", async () => {
+    vi.mocked(UitestApi.runCase).mockResolvedValue({
+      id: 900,
+      status: "failed",
+      passedSteps: 1,
+      failedSteps: 1,
+      totalSteps: 2,
+      error: null,
+    });
+    renderList();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(runButton(1));
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith("重放完成：失败"),
+    );
+    expect(toast.error).toHaveBeenCalledTimes(1);
+    expect(toast.success).not.toHaveBeenCalled();
+    // 最近结果在用例行上、近 10 次在运行统计里：两个查询照旧一起失效
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ["uitest", "cases"],
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ["uitest", "runStats"],
+    });
+    expect(navigateMock).not.toHaveBeenCalled();
+  });
+
+  it("两行各开各的：在途只标自己那一行，跑完各自撤掉", async () => {
+    const pending = deferred<UitestRunSummary>();
+    vi.mocked(UitestApi.runCase)
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce(PASSED);
+    renderList();
+    await screen.findByText("登录冒烟");
+    const first = runButton(1);
+    const second = runButton(2);
+    fireEvent.click(first);
+    fireEvent.click(second);
+    expect(first.getAttribute("aria-disabled")).toBe("true");
+    // 2 号行那次立刻跑完：它的按钮不带在途标记，1 号行的还带着
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith("重放完成：通过"),
+    );
+    expect(second.hasAttribute("aria-disabled")).toBe(false);
+    expect(first.getAttribute("aria-disabled")).toBe("true");
+
+    await act(async () => {
+      pending.resolve(PASSED);
+    });
+    await waitFor(() =>
+      expect(first.hasAttribute("aria-disabled")).toBe(false),
+    );
+  });
+
+  it("点名称进详情、后退回来：地址上的筛选还在、表格行不变（P3-82 的主路径）", async () => {
+    // 专用夹具：既失败又带「登录」的两行留下，另两行各只满足一个条件（两个条件
+    // 都在筛，回来时行序对得上才算筛选真的还在）
+    const rows = [
+      caseRow({ id: 1, name: "登录冒烟", lastRunStatus: "failed" }),
+      caseRow({ id: 2, name: "登录回归", lastRunStatus: "failed" }),
+      caseRow({ id: 3, name: "表单校验", lastRunStatus: "failed" }),
+      caseRow({ id: 4, name: "登出检查", lastRunStatus: "passed" }),
+    ];
+    vi.mocked(UitestApi.caseList).mockResolvedValue(rows);
+    vi.mocked(UitestApi.caseRunStats).mockResolvedValue({
+      stats: rows.map((row) => ({
+        caseId: row.id,
+        statuses: [],
+        lastDurationMs: null,
+        flaky: false,
+      })),
+      runningCaseIds: [],
+    });
+    const address = encodedSearch("status=failed&q=登录");
+    const { router } = renderListWithRouter(`${CASES_PATH}${address}`);
+    await screen.findByText("登录回归");
+    const before = rowIds();
+    expect(before).toEqual([1, 2]);
+
+    fireEvent.click(screen.getByTestId(`case-name-link-${before[0]}`));
+    expect(await screen.findByTestId("probe-case")).toBeTruthy();
+    await act(async () => {
+      await router.navigate(-1);
+    });
+    expect(
+      await screen.findByTestId(`case-name-link-${before[0]}`),
+    ).toBeTruthy();
+    expect(screen.queryByTestId("probe-case")).toBeNull();
+    expect(locationSearch()).toBe(address);
+    expect(rowIds()).toEqual(before);
   });
 });

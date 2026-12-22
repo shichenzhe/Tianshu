@@ -63,7 +63,9 @@ interface RowDialogRequest {
 /** 没有值的格（从未使用、没有引用） */
 const EMPTY_CELL = "—";
 
-/** 表头六列的文案键，按列序；第七列是「⋯」操作列，表头只有读屏文字 */
+/** 表头六列的文案键，按列序；第七列是「⋯」操作列，表头只有读屏文字（table.
+ *  columnActions「操作」——列头说的是这一列是什么，不是每行那个「更多操作」按钮
+ *  的名字，DR 批4 Task 14 / 台账 P3-70） */
 const COLUMN_KEYS = [
   "colName",
   "colStatus",
@@ -96,7 +98,7 @@ export function CredentialsTable({
               <TableHead key={key}>{t(`uitest:credentials.${key}`)}</TableHead>
             ))}
             <TableHead className="w-16">
-              <span className="sr-only">{t("uitest:table.rowMenu")}</span>
+              <span className="sr-only">{t("uitest:table.columnActions")}</span>
             </TableHead>
           </TableRow>
         </TableHeader>

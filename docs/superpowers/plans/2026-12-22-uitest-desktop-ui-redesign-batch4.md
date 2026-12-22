@@ -44,8 +44,8 @@
 **用例页、可访问性与术语**
 
 - **B4-22 对话框还焦点用同一个出口 `useReturnFocus(open, options)`。** `open` 由假变真的那一拍的渲染期记下 `document.activeElement`，回一个交给 `DialogContent` / `AlertDialogContent` 的 `onCloseAutoFocus`；经菜单项打开的对话框由调用点显式传触发器（否则记下的是马上要卸载的菜单项）。域内 14 个没有触发器的对话框都接它，`useConfirm` 的两个定义搬过去。代价：条件挂载的对话框（`open` 恒真）只能记首次渲染那一拍的焦点——够用。
-- **B4-29 用例页的视图状态进地址，七个键。** `folder`（`none` 或目录 id；「全部用例」不写）、`status`（统计条；`all` 不写）、`q`（去首尾空格）、`priority`（逗号分隔的 0–3）、`tag`（可重复）、`team` / `private`（为真写 `1`）、`sort`（`<key>.<dir>`；等于缺省不写）。不认识的值回落缺省；已选不进地址（DR21：范围 / 筛选 / 统计条一变就清空已选，进了地址也没有可恢复的东西）；写入一律 replace（同批 2 的 R-22——筛选是同一页的视图状态，后退应该离开用例页，而不是在各个筛选之间一步步倒）。`useCaseTable(view?)` 接受外部给的状态源，不还给组件状态——无路由器的用法与既有测试不破。批 1 的「从详情页返回时筛选被重置」（P3-82）随之消失。
-- **B4-30 同一列表头点第三次回到缺省排序。** 换一列取它的起始方向；同一列 desc → asc → 回缺省（「最近编辑在前」）；`default` 这一列例外（它就是缺省）：升降来回切。
+- **B4-29 用例页的视图状态进地址，七个键。** `folder`（`none` 或目录 id；「全部用例」不写）、`status`（统计条；`all` 不写）、`q`（去首尾空格）、`priority`（逗号分隔的 0–3）、`tag`（可重复）、`team` / `private`（为真写 `1`）、`sort`（`<key>.<dir>`；等于缺省不写）。不认识的值回落缺省；已选不进地址（DR21：范围 / 筛选 / 统计条一变就清空已选，进了地址也没有可恢复的东西）；写入一律 replace（同批 2 的 R-22——筛选是同一页的视图状态，后退应该离开用例页，而不是在各个筛选之间一步步倒）。`useCaseTable(view)` 的状态源由页面给（地址），不还给组件状态——它只有 `CaseListView` 一个调用方，参数必填、不留组件状态的回退分支（初稿写的是可选参数加内存回退；派单前核对：没有「无路由器的用法」，回退分支是没人走、也没测的死代码）。批 1 的「从详情页返回时筛选被重置」（P3-82）随之消失。
+- **B4-30 同一列表头点第三次回到缺省排序。** 换一列取它的起始方向；同一列三态循环：起始方向 → 另一个方向 → 回缺省（「最近编辑在前」）——名称列起始是升序，所以是 A→Z → Z→A → 缺省；其余列起始是降序，所以是 desc → asc → 缺省。`default` 列不用特例：回缺省正好落在它自己身上，看上去是升降来回切。
 - **B4-31 用例页的搜索不防抖，只做输入法合成门控。** 现在是每击一键就过滤；改成每击一键就写地址——对用户不变，既有测试的时序也不变。合成期间不写、合成结束以输入框当前值补写（拼音还没上屏时表格不再被筛空又恢复，P3-80）。运行记录页那份 300 毫秒防抖的 `useRunSearch` 原样留着（它的「进结果页再返回」主路径需要在地址上晚一点落定），两页只共用 `SearchBox`。
 - **B4-32 选中的目录消失时，生效的范围立即派生回「全部用例」。** 目录列表已到、而 `scope` 指向的 id 不在其中 → `rows` / `summary` / 清已选的键都按「全部」算；原来那个只在 effect 里改写的做法保留一半（负责把地址改干净）。落地前的那一帧不再出空态（P3-86 (6)）。
 - **B4-33 标签栏基件 = 一个 hook 加一个按钮式的组件。** `useRovingTabs`（roving tabindex：← → 首尾环绕、Home / End；给了 `onActivate` 是自动激活，不给是手动激活）与 `TabBar`（胶囊 / 下划线两种样式，类名逐字沿用两处现款）。运行查看器与详情页用 `TabBar`（自动激活）；模块壳的标签是链接，只接 hook（方向键只移焦点，回车由浏览器跟随）——不换成按钮。域外的几处 `role="tablist"` 不动。
@@ -1691,11 +1691,11 @@ export function RenameCredentialDialog(props: {
 - Create: `apps/tianshu-desktop/src-react/domains/ai/uitest/lib/case-list-route.ts`
 - Create: `src-react/domains/ai/uitest/hooks/use-case-list-view.ts`、`hooks/use-search-input.ts`、`hooks/use-background-failure-notice.ts`
 - Create: `src-react/domains/ai/uitest/components/search-box.tsx`
-- Modify: `src-react/domains/ai/uitest/hooks/use-case-table.ts`、`views/CaseListView.tsx`、`views/RunsView.tsx`、`components/case-table/case-toolbar.tsx`、`components/case-table/case-table.tsx`、`components/runs-toolbar.tsx`、`components/runs-table.tsx`、`views/CredentialsView.tsx`、`lib/display.ts`、`lib/case-table.ts`（`nextSort` 搬走）
+- Modify: `src-react/domains/ai/uitest/hooks/use-case-table.ts`、`views/CaseListView.tsx`、`views/RunsView.tsx`、`components/case-table/case-toolbar.tsx`、`components/case-table/case-table.tsx`、`components/runs-toolbar.tsx`、`components/runs-table.tsx`、`lib/display.ts`、`components/runs-classes.ts`（头注释）
 - Test: `tests/uitest/case-list-route.test.ts`、`tests/uitest/use-search-input.test.tsx`（新）；`tests/uitest/case-list.test.tsx`（加一组）；回归网：`tests/uitest/case-list-central.test.tsx`、`case-list-batch.test.tsx`、`runs-view.test.tsx`
 
 **Interfaces:**
-- Consumes: `FolderScope` / `HealthChip` / `CaseFilter` / `CaseSort` / `CaseSortKey` / `DEFAULT_CASE_SORT` / `FIRST_CLICK_DIR`（`lib/case-table.ts`）；运行记录页的 `lib/run-list.ts`（本任务的镜像先例）。
+- Consumes: `FolderScope` / `HealthChip` / `CaseFilter` / `CaseSort` / `CaseSortKey` / `DEFAULT_CASE_SORT`（`lib/case-table.ts`）；`nextSort` 与 `FIRST_CLICK_DIR` 现在在 `hooks/use-case-table.ts`（模块私有）——本任务搬去 `lib/case-list-route.ts` 并导出；运行记录页的 `lib/run-list.ts`（本任务的镜像先例）。
 - Produces:
 
 ```ts
@@ -1754,17 +1754,17 @@ export function folderName(folderId: number | null, folderNames: ReadonlyMap<num
 
   | 状态 | 键 | 写法 | 读 |
   |---|---|---|---|
-  | 目录范围 | `folder` | `none` = 未分组；目录 id 是十进制正整数；「全部用例」不写 | 不是这两样的回落「全部用例」 |
+  | 目录范围 | `folder` | `none` = 未分组；目录 id 是十进制正整数（严格按 `/^[1-9]\d*$/` 认——`Number()` 会把 `1e3`、`0x10` 也吃进去）；「全部用例」不写 | 不是这两样的回落「全部用例」 |
   | 统计条 | `status` | `passed` / `failed` / `running` / `never` / `flaky`；`all` 不写 | 不认识的回落 `all` |
-  | 搜索 | `q` | 去首尾空格；空不写 | 原样 |
+  | 搜索 | `q` | 去首尾空格；空不写 | 同样去首尾空格 |
   | 优先级 | `priority` | 逗号分隔的 0–3，升序去重；空不写 | 丢弃 0–3 之外的，去重升序 |
-  | 标签 | `tag` | 可重复，一个标签一个键 | 同名合并 |
+  | 标签 | `tag` | 可重复，一个标签一个键；空的不写 | 去首尾空格、丢空项、同名合并，保持出现顺序 |
   | 仅团队 / 仅私有 | `team` / `private` | 为真才写 `1` | 只有 `1` 算真 |
   | 排序 | `sort` | `<key>.<dir>`，如 `name.asc`、`priority.desc`；等于缺省排序不写 | 键或方向不合法的回落缺省 |
 
   **已选不进地址**（DR21：目录范围、筛选、统计条一变就清空已选——进了地址也没有可恢复的东西）。写入一律 `replace`（同运行记录页的 R-22）：筛选是同一页的视图状态，后退应该离开用例页，而不是在各个筛选之间一步步倒。深链接、刷新、从详情页返回都保持——批 1 的「从详情页返回时筛选被重置」（P3-82）随之消失。
-- **排序的第三次点击回缺省**（B4-30，P3-79）：`nextSort`——换一列取它的起始方向（不变）；同一列上 `desc` → `asc`；同一列上再点一次 `asc` → 回缺省排序。`default` 这一列例外（它就是缺省）：`desc` ↔ `asc` 来回切。
-- **搜索不防抖、只做合成门控**（B4-31）：用例页现在每击一键就过滤，改成「每击一键就写地址」——行为对用户不变（输入立刻生效），测试的时序也不变；输入法合成期间不写（合成结束那一下以输入框的当前值补写）——拼音还没上屏时表格不再被筛空又恢复（P3-80）。运行记录页那份 300 毫秒防抖的 `useRunSearch` 原样留着（它的「进结果页再返回」主路径需要在地址上晚一点落定），两页只共用 `SearchBox` 这一个件。地址里的搜索词从外面变了（清除筛选、后退）而与输入框去空格后的文字不同时，输入框跟过去。
+- **排序的第三次点击回缺省**（B4-30，P3-79）：`nextSort`——换一列取它的起始方向（不变）；同一列三态循环：起始方向 → 另一个方向 → 回缺省排序（`DEFAULT_CASE_SORT`）。名称列起始是升序，所以是 A→Z → Z→A → 缺省；其余列起始是降序，所以是降序 → 升序 → 缺省。`default` 列不需要特例——「回缺省」正好落在它自己身上，看上去就是 `desc` ↔ `asc` 来回切（表头上没有这一列可点，这条只是纯函数自洽）。
+- **搜索不防抖、只做合成门控**（B4-31）：用例页现在每击一键就过滤，改成「每击一键就写地址」——行为对用户不变（输入立刻生效），测试的时序也不变；输入法合成期间不写（合成结束那一下以输入框的当前值补写）——拼音还没上屏时表格不再被筛空又恢复（P3-80）。运行记录页那份 300 毫秒防抖的 `useRunSearch` 原样留着（它的「进结果页再返回」主路径需要在地址上晚一点落定），两页只共用 `SearchBox` 这一个件。地址里的搜索词从外面变了（清除筛选、后退）而与输入框去空格后的文字不同时，输入框跟过去。合成中途地址上的搜索词从外面变了：不覆盖输入框、不打断合成；合成结束时以输入框的值补写地址——合成出来的词赢。跟随只由「地址上的搜索词变了」触发（依赖里不放输入框的文字）：合成结束那一拍若拿外来的旧值去比，刚上屏的词会被它盖掉（单测里 `write` 是替身、地址不跟着变，这一拍看得见）。
 - **目录回落的派生**（B4-32，P3-86 (6)）：选中的目录经重拉消失时，生效的范围立即派生回「全部用例」（与统计条的「运行中」回落同一做法），原来那个只靠 effect 改写的做法保留一半——effect 负责把地址改干净，派生保证落地前的那一帧不出空态。
 - **共用件**（P3-92 (a)(b)）：`SearchBox`（合成回调可选——运行记录页传、别处不传）；`folderName` 与粘性表头类串各留一份；后台重取失败的提示 hook 收成 `useBackgroundFailureNotice(notice, messageKey)`——用例页传 `backgroundError` 与 `uitest:list.loadFailed`，运行记录页在 `useFolderFailureNotice` 里由目录查询算出 notice 后转调它（文案键 `uitest:runs.folderLoadFailed` 不变，外层那个薄包装留不留由实现者定，调用点不变）。
 
@@ -1776,7 +1776,8 @@ export function folderName(folderId: number | null, folderNames: ReadonlyMap<num
   |---|---|---|
   | 空地址就是缺省 | `parseCaseListQuery(new URLSearchParams())` | 深等于 `DEFAULT_CASE_LIST_QUERY` |
   | 七个键逐个读 | `folder=none`、`folder=12`、`status=flaky`、`q=%20登录%20`、`priority=2,0,2,9,x`、`tag=a&tag=b&tag=a`、`team=1&private=1`、`sort=name.asc` | 依次：`"none"`、`12`、`"flaky"`、`"登录"`、`[0, 2]`、`["a", "b"]`、两个 `true`、`{ key: "name", dir: "asc" }` |
-  | 坏值回落 | `folder=abc`、`folder=-3`、`status=weird`、`team=yes`、`sort=name.up`、`sort=nope.desc`、`sort=name` | `"all"`、`"all"`、`"all"`、`false`、缺省排序、缺省排序、缺省排序 |
+  | 坏值回落 | `folder=abc`、`folder=-3`、`folder=0`、`folder=1e3`、`status=weird`、`team=yes`、`sort=name.up`、`sort=nope.desc`、`sort=name` | `"all"`、`"all"`、`"all"`、`"all"`、`"all"`、`false`、缺省排序、缺省排序、缺省排序 |
+  | 空的与带空格的标签（Review Focus 3 的 `?tag=`） | `tag=&tag=%20a%20&tag=a` | `["a"]`——空串丢掉：留着的话筛选在生效、按钮带着选中数、下拉里却没有可取消的那一项 |
   | 写回：等于缺省的键不写，其余逐键落 | `toCaseListSearchParams(缺省)`；`toCaseListSearchParams({ scope: "none", chip: "failed", search: " 登录 ", priorities: [0, 2], tags: ["a", "b"], onlyTeam: true, onlyPrivate: false, sort: { key: "priority", dir: "desc" } })` | 前者 `size` 是 0；后者 `toString()` 等于 `"folder=none&status=failed&q=%E7%99%BB%E5%BD%95&priority=0%2C2&tag=a&tag=b&team=1&sort=priority.desc"` |
   | 读写的往返 | 上一行的地址再 `parse` | 深等于写之前的那个对象 |
   | `toCaseFilter` | 上面那个对象 | `{ search: "登录", priorities: [0, 2], tags: ["a", "b"], onlyTeam: true, onlyPrivate: false }` |
@@ -1793,14 +1794,14 @@ export function folderName(folderId: number | null, folderNames: ReadonlyMap<num
   | 输入法合成期间不写，结束时补写一次 | `compositionStart` → `change`「n」→ `change`「你」→ 期间 `write` 没被调；`compositionEnd`（值「你好」）后 `write` 以 `"你好"` 被调恰 1 次 |
   | 地址上的搜索词从外面变了，输入框跟过去 | 重渲染夹具、`search` 换成「订单」 | 输入框的值是「订单」 |
   | 地址上是输入框文字去空格后的样子时不打字 | 输入「登 」之后 `search` 是「登」 | 输入框的值仍是「登 」（末尾空格不被吃掉）、`write` 没有多调 |
-  | 合成中途地址变了：不打断合成 | `compositionStart` 后 `search` 换成「订单」 | 输入框的值不变；`compositionEnd` 之后再变过去 |
+  | 合成中途地址变了：不打断合成 | `compositionStart` 后 `search` 换成「订单」 | 输入框的值不变；`compositionEnd`（「你好」）后输入框是「你好」、`write` 以 `"你好"` 被调——合成出来的词赢，盖掉地址上那个外来的值 |
 
   Run（`apps/tianshu-desktop`）: `npx vitest run tests/uitest/case-list-route.test.ts tests/uitest/use-search-input.test.tsx`
   Expected: 导入期失败
 
 - [ ] **Step 2: 写失败的测试（页面）**
 
-  `tests/uitest/case-list.test.tsx` 的渲染树里加一个位置探针（`useLocation`，渲染成 `<div data-testid="location-probe">{pathname + search}</div>`，旁边再渲染 `useNavigationType()` 到 `data-testid="action-probe"`——三个用例页测试都没有 URL 断言可借；`MemoryRouter` 拿不到 `router.state.historyAction`，replace 用它断言）。加一组 `describe("用例页筛选写进地址（DR2；P3-92）")`：
+  `tests/uitest/case-list.test.tsx` 的渲染树里加一个位置探针（`useLocation`，渲染成 `<div data-testid="location-probe">{pathname + search}</div>`，旁边再渲染 `useNavigationType()` 到 `data-testid="action-probe"`——三个用例页测试都没有 URL 断言可借；`MemoryRouter` 拿不到 `router.state.historyAction`，replace 用它断言）。加一组 `describe("用例页筛选写进地址（DR2；P3-92）")`：已装的 react-router 7.18.3 里 `MemoryRouter` 把 `state.action` 交给 `useNavigationType`（控制器 2026-12-23 核过源码），这条探针成立——实现时仍先把第一条用例跑通再往下。探针断言比较解码后的值（`new URLSearchParams(探针文本)` 的 `get` / `getAll`），或者拿它的 `toString()` 比百分号编码的期望串——地址里是编码过的，`tag=冒烟`、`q=你` 在探针文本里是 `tag=%E5%86%92%E7%83%9F`、`q=%E4%BD%A0`。
 
   | 用例 | 做法 | 断言 |
   |---|---|---|
@@ -1810,7 +1811,7 @@ export function folderName(folderId: number | null, folderNames: ReadonlyMap<num
   | 清除筛选只清筛选 | `q=登录&status=failed&folder=<id>&sort=name.asc` 下点「清除筛选」 | 探针变成 `?folder=<id>&sort=name.asc`；搜索框清空 |
   | 已选不进地址 | 勾两行 | 探针不变 |
   | 输入法合成期间地址不动（P3-80） | 就绪后对搜索框 `compositionStart`、`change`「ni」 | 探针里没有 `q=`，表格行数不变；`compositionEnd`（「你」）后探针是 `?q=你` |
-  | 地址里写着已不存在的目录：不出空态、地址改干净（P3-86 (6)） | 初始地址 `?folder=999`，目录列表里没有 999 | 首次渲染出来的就是全部用例的表格（没有「还没有用例」）；随后探针变成不带 `folder` |
+  | 地址里写着已不存在的目录：不出空态、地址改干净（P3-86 (6)） | 初始地址 `?folder=999`，目录列表里没有 999 | 首次渲染出来的就是全部用例的表格（没有「还没有用例」）；随后探针变成不带 `folder`——「没有」要钉住的是中间提交：数据到手的那一拍里两次提交挤在同一个任务中，同步断言看不见；可以对 `document.body` 挂 `MutationObserver`，把每次提交加进来的节点的文字都记下来，断言其中没有「还没有用例」（观察器的回调是微任务，断言前先让它跑完） |
 
   「进详情再后退、筛选还在」（P3-82 的主路径）要真导航——本文件的 `useNavigate` 是替身，这一条放在 Task 14（用例名链接落地后，用数据路由器验）。
 
@@ -1820,13 +1821,14 @@ export function folderName(folderId: number | null, folderNames: ReadonlyMap<num
 - [ ] **Step 3: 实现**
 
   - `lib/case-list-route.ts` 与 `hooks/use-search-input.ts` 按签名写（合成标记放 ref）。
-  - `hooks/use-case-table.ts`：`useCaseTable(view?: CaseViewState)`——函数体开头无条件调一个页面私有的 `useMemoryCaseView()`（原来的四个 `useState` 与 `toggleSort` 原样挪进去），再 `const state = view ?? memory;`，下面一律读 `state`。`nextSort` / `FIRST_CLICK_DIR` 搬去 `lib/case-list-route.ts`。`useScopeFallback` 旁加派生：`effectiveScope(scope, folders)`（目录列表已到、`scope` 是数字且不在列表里 → `"all"`），`rows` / `summary` / 清已选的键都用派生值。文件头注释「目录范围、筛选、统计条、排序、多选都收在这里」补一句「前四者的状态源由调用方给——页面给地址（hooks/use-case-list-view），不还给组件状态」。
-  - `hooks/use-case-list-view.ts`：`useSearchParams` + `parseCaseListQuery` + `update(patch)`（照 `RunsView` 的 `useRunsQuery`，replace）；搜索经 `useSearchInput(query.search, …)`；`clearFilter` 按口径。返回的 `filter` 是 `toCaseFilter(query)`。
-  - `hooks/use-background-failure-notice.ts`：`views/CaseListView.tsx` 里同名的私有 hook（L177-186）函数体原样搬出并加 `messageKey`，原处删掉、唯一的调用点（L108）改引。
+  - `hooks/use-case-table.ts`：`useCaseTable(view: CaseViewState)`——参数必填（它只有 `CaseListView` 一个调用方），原来的四个 `useState` 与 `toggleSort` 删掉、改读 `view`。`nextSort` / `FIRST_CLICK_DIR` 搬去 `lib/case-list-route.ts`。`useScopeFallback` 旁加派生：`effectiveScope(scope, folders)`（目录列表已到、`scope` 是数字且不在列表里 → `"all"`），`rows` / `summary` / 清已选的键都用派生值，返回的 `scope` 也是派生值（目录树那一帧就高亮「全部用例」）；回写的 effect 看地址上的那个原值（看派生值的话永远不触发、地址改不干净）。文件头注释「目录范围、筛选、统计条、排序、多选都收在这里」补一句「前四者的状态源由调用方给——页面给地址（hooks/use-case-list-view），不还给组件状态」。
+  - `hooks/use-case-list-view.ts`：`useSearchParams` + `parseCaseListQuery` + `update(patch)`（照 `RunsView` 的 `useRunsQuery`，replace）；搜索经 `useSearchInput(query.search, …)`；`clearFilter` 按口径。返回的 `filter` 是 `toCaseFilter(query)`。`query` 按 `searchParams` 记忆、`filter` 按 `query` 记忆——`useSearchParams` 给的 `searchParams` 在地址不变时引用稳定；不记的话每次重渲染都是新对象，`rows` 的 `useMemo` 每帧重筛重排。
+  - `hooks/use-background-failure-notice.ts`：`views/CaseListView.tsx` 里同名的私有 hook（L178-187）函数体原样搬出并加 `messageKey`，原处删掉、唯一的调用点（L109）改引。
   - `components/search-box.tsx`：`runs-toolbar.tsx` 里的 `SearchBox` 搬出并加 `placeholder` / `label` / `testId` 三个 prop；`RunsToolbar` 与 `CaseToolbar` 都改引它。`CaseToolbarProps` 加 `searchText` / `onSearchChange` / `onSearchCompositionStart` / `onSearchCompositionEnd` 四个（`filter` 仍传，`filter.search` 不再驱动输入框）。
   - `views/CaseListView.tsx`：写成两个调用 `const view = useCaseListView(); const table = useCaseTable(view);`；工具条接线、「清除筛选」改 `view.clearFilter()`。
   - `views/RunsView.tsx`：`useFolderFailureNotice` 里那段 `useEffect` 换成 `useBackgroundFailureNotice(notice, "uitest:runs.folderLoadFailed")`——`notice` 在 `folders.error !== null && folders.data !== undefined` 时是 `{ message: mapIpcError(folders.error), attempt: folders.errorUpdateCount }`，否则 `null`。
   - `folderName`：搬家，`case-table.tsx` 与 `runs-table.tsx` 两处改引。`STICKY_HEADER_CLASS`：这两张表的表头类串换成常量（Task 10 已定义）。
+  - 随改动更新的注释：`CaseListView.tsx` 头注释「数据与视图状态（…）都在 useCaseTable」（现在是取数、派生与多选在 hook、视图状态在地址）；`case-toolbar.tsx` 头注释「筛选条件由 useCaseTable 持有」；`RunsView.tsx` 里 `useFolderFailureNotice` 的注释「两页统一时收成一份」；`runs-classes.ts` 头注释里「两张既有表在 Task 12 改引」。
 
 - [ ] **Step 4: 跑测试确认通过**
 
@@ -1839,7 +1841,7 @@ export function folderName(folderId: number | null, folderNames: ReadonlyMap<num
 - [ ] **Step 5: 提交**
 
   ```bash
-  git add apps/tianshu-desktop/src-react/domains/ai/uitest/lib/case-list-route.ts apps/tianshu-desktop/src-react/domains/ai/uitest/lib/case-table.ts apps/tianshu-desktop/src-react/domains/ai/uitest/lib/display.ts apps/tianshu-desktop/src-react/domains/ai/uitest/hooks/use-case-list-view.ts apps/tianshu-desktop/src-react/domains/ai/uitest/hooks/use-search-input.ts apps/tianshu-desktop/src-react/domains/ai/uitest/hooks/use-background-failure-notice.ts apps/tianshu-desktop/src-react/domains/ai/uitest/hooks/use-case-table.ts apps/tianshu-desktop/src-react/domains/ai/uitest/components/search-box.tsx apps/tianshu-desktop/src-react/domains/ai/uitest/components/runs-toolbar.tsx apps/tianshu-desktop/src-react/domains/ai/uitest/components/runs-table.tsx apps/tianshu-desktop/src-react/domains/ai/uitest/components/case-table/case-toolbar.tsx apps/tianshu-desktop/src-react/domains/ai/uitest/components/case-table/case-table.tsx apps/tianshu-desktop/src-react/domains/ai/uitest/views/CaseListView.tsx apps/tianshu-desktop/src-react/domains/ai/uitest/views/RunsView.tsx apps/tianshu-desktop/src-react/domains/ai/uitest/views/CredentialsView.tsx apps/tianshu-desktop/tests/uitest/case-list-route.test.ts apps/tianshu-desktop/tests/uitest/use-search-input.test.tsx apps/tianshu-desktop/tests/uitest/case-list.test.tsx
+  git add apps/tianshu-desktop/src-react/domains/ai/uitest/lib/case-list-route.ts apps/tianshu-desktop/src-react/domains/ai/uitest/components/runs-classes.ts apps/tianshu-desktop/src-react/domains/ai/uitest/lib/display.ts apps/tianshu-desktop/src-react/domains/ai/uitest/hooks/use-case-list-view.ts apps/tianshu-desktop/src-react/domains/ai/uitest/hooks/use-search-input.ts apps/tianshu-desktop/src-react/domains/ai/uitest/hooks/use-background-failure-notice.ts apps/tianshu-desktop/src-react/domains/ai/uitest/hooks/use-case-table.ts apps/tianshu-desktop/src-react/domains/ai/uitest/components/search-box.tsx apps/tianshu-desktop/src-react/domains/ai/uitest/components/runs-toolbar.tsx apps/tianshu-desktop/src-react/domains/ai/uitest/components/runs-table.tsx apps/tianshu-desktop/src-react/domains/ai/uitest/components/case-table/case-toolbar.tsx apps/tianshu-desktop/src-react/domains/ai/uitest/components/case-table/case-table.tsx apps/tianshu-desktop/src-react/domains/ai/uitest/views/CaseListView.tsx apps/tianshu-desktop/src-react/domains/ai/uitest/views/RunsView.tsx apps/tianshu-desktop/tests/uitest/case-list-route.test.ts apps/tianshu-desktop/tests/uitest/use-search-input.test.tsx apps/tianshu-desktop/tests/uitest/case-list.test.tsx
   git commit -m "feat(uitest): DR 批4 Task 12——用例页的目录范围、统计条、筛选、排序进地址；两页共用搜索框、目录名、粘性表头与失败提示（P3-92、P3-79、P3-80、P3-82）"
   ```
 

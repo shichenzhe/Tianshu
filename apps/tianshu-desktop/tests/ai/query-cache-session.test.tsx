@@ -89,12 +89,26 @@ describe("registerQueryCacheSession：规则", () => {
     expect(cachedCount(client)).toBe(1);
   });
 
-  it("换号登录各清一次：7 → 登出 → 8", () => {
+  it("换号登录各清一次：7 → 登出 → 8（按 clear 计数）", () => {
+    const client = seededClient();
+    const clearSpy = vi.spyOn(client, "clear");
+    registerQueryCacheSession(client);
+    login(7);
+    expect(clearSpy).toHaveBeenCalledTimes(1);
+    client.setQueryData(["personalization"], {});
+    useUserStore.getState().reset();
+    // 登出（id → 0）不清：计数停在 1
+    expect(clearSpy).toHaveBeenCalledTimes(1);
+    login(8);
+    expect(clearSpy).toHaveBeenCalledTimes(2);
+    expect(cachedCount(client)).toBe(0);
+  });
+
+  it("直接换号（7 → 8，不经 0）也清空", () => {
     const client = seededClient();
     registerQueryCacheSession(client);
     login(7);
     client.setQueryData(["personalization"], {});
-    useUserStore.getState().reset();
     login(8);
     expect(cachedCount(client)).toBe(0);
   });
@@ -103,6 +117,9 @@ describe("registerQueryCacheSession：规则", () => {
     login(7);
     const client = seededClient();
     registerQueryCacheSession(client);
+    // 绑定后同 id 的更新（保存资料 / 续期）同样不清——lastId 初值必须取
+    // 注册时的 id：一旦误取 0，这次更新就会被当成 0 → 非 0 的登录而清空
+    useUserStore.getState().setExpiration(Date.now() + 1000);
     expect(cachedCount(client)).toBe(1);
   });
 });

@@ -34,6 +34,8 @@ export interface TranscriptFileStore {
   readText(sessionId: number): Promise<{ text: string; size: number } | null>;
   /** 字节数；仅文件不存在（ENOENT）返回 -1，其余错误上抛 */
   sizeOf(sessionId: number): Promise<number>;
+  /** 最后写入时间（mtime 毫秒）；仅文件不存在（ENOENT）返回 -1，其余错误上抛 */
+  modifiedAt(sessionId: number): Promise<number>;
   /** 串行追加已编码的行（每行自带行尾换行）；返回追加后字节数 */
   append(sessionId: number, lines: readonly string[]): Promise<number>;
   /** 原子整写（临时文件 + rename）；返回字节数 */
@@ -59,10 +61,10 @@ function isENOENT(error: unknown): boolean {
 /** 文件字节数与权限位；仅文件不存在（ENOENT）返回 null，其余错误上抛 */
 async function statOfFile(
   file: string,
-): Promise<{ size: number; mode: number } | null> {
+): Promise<{ size: number; mode: number; mtimeMs: number } | null> {
   try {
     const stats = await stat(file);
-    return { size: stats.size, mode: stats.mode };
+    return { size: stats.size, mode: stats.mode, mtimeMs: stats.mtimeMs };
   } catch (error) {
     if (isENOENT(error)) {
       return null;
@@ -74,6 +76,11 @@ async function statOfFile(
 /** 字节数；仅文件不存在（ENOENT）返回 -1，其余错误（EACCES 等）上抛 */
 async function sizeOfFile(file: string): Promise<number> {
   return (await statOfFile(file))?.size ?? -1;
+}
+
+/** 最后写入时间（毫秒）；仅文件不存在（ENOENT）返回 -1，其余错误（EACCES 等）上抛 */
+async function modifiedAtOfFile(file: string): Promise<number> {
+  return (await statOfFile(file))?.mtimeMs ?? -1;
 }
 
 /** POSIX：权限位含 0600 之外的位（group / other / 执行位）才需收紧；
@@ -185,6 +192,7 @@ export function createTranscriptFileStore(dir: string): TranscriptFileStore {
     pathOf,
     readText: (sessionId) => readTextOfFile(pathOf(sessionId)),
     sizeOf,
+    modifiedAt: (sessionId) => modifiedAtOfFile(pathOf(sessionId)),
     append: (sessionId, lines) =>
       enqueue(sessionId, () => appendUnlocked(dir, sessionId, lines)),
     writeAll: (sessionId, text) =>

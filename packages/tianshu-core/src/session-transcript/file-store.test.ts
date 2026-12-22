@@ -4,6 +4,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
@@ -40,6 +41,14 @@ describe("session-transcript file-store", () => {
       size: 16,
     });
     expect(store.pathOf(12)).toBe(path.join(dir, "12.jsonl"));
+  });
+
+  it("modifiedAt：文件不存在 -1；写入后与 utimes 设定值一致（毫秒）", async () => {
+    expect(await store.modifiedAt(12)).toBe(-1);
+    await store.append(12, ["{}\n"]);
+    const at = new Date("2026-11-01T00:00:00.000Z");
+    utimesSync(store.pathOf(12), at, at);
+    expect(Math.round(await store.modifiedAt(12))).toBe(at.getTime());
   });
 
   it("POSIX 权限：目录 0700、文件 0600", async () => {

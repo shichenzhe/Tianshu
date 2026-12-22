@@ -130,6 +130,7 @@ export interface TruncateInput {
 const MAX_TRACKED_SESSIONS = 200;
 const WARN_INTERVAL_MS = 60_000;
 const SWEEP_CHUNK = 500;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** 按 id 集取行的单次查询上限：留在 SQLite 绑定变量上限（旧版 999）之下——
  *  超长会话全量重建时 id 集可达数万 */
@@ -329,6 +330,68 @@ export class SessionTranscriptProjector implements TranscriptTurnHooks {
       this.warn(0, "会话记录孤儿清扫失败", error);
       return 0;
     }
+  }
+
+  /** 按龄清理（RM 批，spec 2026-12-22 §4.2）：最后写入早于 retentionDays 天前的
+   *  记录文件经该会话尾链删除；返回删除数。清理非写入，不受开关约束；
+   *  坏参数（非整数 / 小于 1）返回 0——宁可不删 */
+  async sweepExpired(retentionDays: number): Promise<number> {
+    if (!Number.isInteger(retentionDays) || retentionDays < 1) {
+      return 0;
+    }
+    const cutoff = this.clock().getTime() - retentionDays * DAY_MS;
+    let candidates: number[];
+    try {
+      candidates = await this.listExpired(cutoff);
+    } catch (error) {
+      this.warn(0, "会话记录过期清扫失败", error);
+      return 0;
+    }
+    let removed = 0;
+    for (const sessionId of candidates) {
+      try {
+        const gone = await this.queue.enqueue(sessionId, () =>
+          this.removeExpiredUnlocked(sessionId, cutoff),
+        );
+        removed += gone ? 1 : 0;
+      } catch (error) {
+        this.warn(sessionId, "会话记录过期文件删除失败", error);
+      }
+    }
+    return removed;
+  }
+
+  /** 初筛：逐文件取 mtime，早于 cutoff 的为候选（单个 stat 失败只告警跳过） */
+  private async listExpired(cutoff: number): Promise<number[]> {
+    const ids = await this.store.listSessionIds();
+    const expired: number[] = [];
+    for (const sessionId of ids) {
+      try {
+        const modifiedAt = await this.store.modifiedAt(sessionId);
+        if (modifiedAt >= 0 && modifiedAt < cutoff) {
+          expired.push(sessionId);
+        }
+      } catch (error) {
+        this.warn(sessionId, "会话记录文件时间读取失败", error);
+      }
+    }
+    return expired;
+  }
+
+  /** 尾链内复核：未收尾回合让位；初筛后被写过（mtime 已不早于 cutoff）或文件
+   *  已不在即跳过——返回文件是否确已删除 */
+  private async removeExpiredUnlocked(
+    sessionId: number,
+    cutoff: number,
+  ): Promise<boolean> {
+    if (this.openTurns.has(sessionId)) {
+      return false;
+    }
+    const modifiedAt = await this.store.modifiedAt(sessionId);
+    if (modifiedAt < 0 || modifiedAt >= cutoff) {
+      return false;
+    }
+    return this.removeUnlocked(sessionId);
   }
 
   /** 删文件并弃全部内存态；返回文件是否确已删除（失败不计入清扫数） */

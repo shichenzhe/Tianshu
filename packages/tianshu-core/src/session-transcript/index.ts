@@ -7,3 +7,4 @@ export * from "./sync-plan";
 export * from "./file-store";
 export * from "./importer";
 export * from "./projector";
+export * from "./retention";

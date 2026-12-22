@@ -4,6 +4,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
@@ -123,6 +124,7 @@ afterEach(() => {
 function makeProjector(
   db: TranscriptDb,
   enabled: boolean | (() => boolean) = true,
+  clock: () => Date = () => NOW,
 ) {
   return new SessionTranscriptProjector({
     db,
@@ -132,7 +134,7 @@ function makeProjector(
       typeof enabled === "function" ? enabled() : enabled,
     sessionCwd: async () => "/w",
     warn,
-    now: () => NOW,
+    now: clock,
   });
 }
 
@@ -142,6 +144,29 @@ const types = (sessionId: number) =>
   parseTranscriptText(readFileSync(fileOf(sessionId), "utf8")).records.map(
     (record) => record.type,
   );
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** 把记录文件的 mtime 设到距今 daysAgo 天前（保留期以文件 mtime 为时钟，RM2） */
+function ageFile(sessionId: number, daysAgo: number): void {
+  const at = new Date(Date.now() - daysAgo * DAY_MS);
+  utimesSync(fileOf(sessionId), at, at);
+}
+
+/** 保留期用例的投影器：时钟取真实当前时间（与 utimes 设定的 mtime 同一时间轴） */
+function makeRetentionProjector(db: TranscriptDb, enabled = true) {
+  return makeProjector(db, enabled, () => new Date());
+}
+
+type StoreInternals = {
+  modifiedAt: (sessionId: number) => Promise<number>;
+  remove: (sessionId: number) => Promise<boolean>;
+};
+
+/** 读投影器持有的文件层（白盒：包装单个方法以构造竞态与故障） */
+function storeOf(projector: SessionTranscriptProjector): StoreInternals {
+  return (projector as unknown as { store: StoreInternals }).store;
+}
 
 describe("SessionTranscriptProjector", () => {
   it("首次同步建文件：meta + 全量消息；二次同步幂等且路径稳定", async () => {
@@ -798,5 +823,112 @@ describe("SessionTranscriptProjector", () => {
         )
         .map((record) => (record as { messageId?: number }).messageId),
     ).toEqual(ids);
+  });
+});
+
+describe("sweepExpired（RM 批：按龄清理，spec 2026-12-22 §4.2）", () => {
+  it("超过保留期的文件被删、未超的保留；被删后同步由库回填重建", async () => {
+    const { state, db } = makeDb();
+    state.sessions.push(sessionRow(), sessionRow({ id: 13 }));
+    state.messages.push(messageRow(1), { ...messageRow(1), sessionId: 13 });
+    const projector = makeRetentionProjector(db);
+    await projector.sync(12);
+    await projector.sync(13);
+    ageFile(12, 31);
+    ageFile(13, 29);
+    expect(await projector.sweepExpired(30)).toBe(1);
+    expect(existsSync(fileOf(12))).toBe(false);
+    expect(existsSync(fileOf(13))).toBe(true);
+    await projector.sync(12);
+    expect(types(12)).toEqual(["session_meta", "user"]);
+  });
+
+  it("坏参数返回 0 且不删任何东西（0 / 负数 / 非整数 / NaN / Infinity）", async () => {
+    const { state, db } = makeDb();
+    state.sessions.push(sessionRow());
+    state.messages.push(messageRow(1));
+    const projector = makeRetentionProjector(db);
+    await projector.sync(12);
+    ageFile(12, 400);
+    for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(await projector.sweepExpired(bad)).toBe(0);
+    }
+    expect(existsSync(fileOf(12))).toBe(true);
+  });
+
+  it("记录开关关闭时照常清扫（清理非写入，RM4）", async () => {
+    const { db } = makeDb();
+    const projector = makeRetentionProjector(db, false);
+    writeFileSync(fileOf(21), "");
+    ageFile(21, 40);
+    expect(await projector.sweepExpired(30)).toBe(1);
+    expect(existsSync(fileOf(21))).toBe(false);
+  });
+
+  it("未收尾回合的会话跳过；回合结束后下一轮清扫删除（RM6）", async () => {
+    const { state, db } = makeDb();
+    state.sessions.push(sessionRow());
+    state.messages.push(messageRow(1));
+    const projector = makeRetentionProjector(db);
+    await projector.turnStart(12, {
+      turnKey: "t1",
+      kind: "send",
+      resumed: false,
+    });
+    ageFile(12, 31);
+    expect(await projector.sweepExpired(30)).toBe(0);
+    expect(existsSync(fileOf(12))).toBe(true);
+    await projector.turnEnd(12, {
+      turnKey: "t1",
+      status: "completed",
+      durationMs: 1,
+    });
+    ageFile(12, 31);
+    expect(await projector.sweepExpired(30)).toBe(1);
+  });
+
+  it("尾链内复核：初筛后文件被写过（mtime 已不早于 cutoff）则跳过（RM6）", async () => {
+    const { state, db } = makeDb();
+    state.sessions.push(sessionRow());
+    state.messages.push(messageRow(1));
+    const projector = makeRetentionProjector(db);
+    await projector.sync(12);
+    const store = storeOf(projector);
+    const realModifiedAt = store.modifiedAt.bind(store);
+    let probes = 0;
+    store.modifiedAt = async (sessionId) => {
+      probes += 1;
+      // 初筛谎报「1970 年」；尾链内复核读到真实 mtime（现在）
+      return probes === 1 ? 0 : realModifiedAt(sessionId);
+    };
+    expect(await projector.sweepExpired(30)).toBe(0);
+    expect(probes).toBe(2);
+    expect(existsSync(fileOf(12))).toBe(true);
+  });
+
+  it("单个文件删除失败不中断：其余过期文件照删，并告警", async () => {
+    const { db } = makeDb();
+    const projector = makeRetentionProjector(db);
+    writeFileSync(fileOf(31), "");
+    writeFileSync(fileOf(32), "");
+    ageFile(31, 40);
+    ageFile(32, 40);
+    const store = storeOf(projector);
+    const realRemove = store.remove.bind(store);
+    store.remove = (sessionId) =>
+      sessionId === 31
+        ? Promise.reject(new Error("EACCES"))
+        : realRemove(sessionId);
+    expect(await projector.sweepExpired(30)).toBe(1);
+    expect(existsSync(fileOf(31))).toBe(true);
+    expect(existsSync(fileOf(32))).toBe(false);
+    expect(warn).toHaveBeenCalled();
+  });
+
+  it("目录内没有记录文件返回 0", async () => {
+    const { db } = makeDb();
+    const projector = makeRetentionProjector(db);
+    expect(await projector.sweepExpired(30)).toBe(0);
+    expect(warn).not.toHaveBeenCalled();
   });
 });

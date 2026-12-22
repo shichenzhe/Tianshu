@@ -1827,6 +1827,8 @@ Expected: `exit=0`（Task 1 改了 core 源码，服务端经 dist 消费）。
       warnSpy.mockRestore();
     }
     expect(existsSync(fileOf(999_302))).toBe(true);
+    // 清场：describe 内共享目录，不把过期文件留给下一条用例
+    rmSync(fileOf(999_302));
   }, 15000);
 
   it('sweepExpired：天数取配置值（7 天——8 天前的删、6 天前的留）', async () => {
@@ -1840,6 +1842,8 @@ Expected: `exit=0`（Task 1 改了 core 源码，服务端经 dist 消费）。
     expect(await transcripts.sweepExpired()).toBe(1);
     expect(existsSync(fileOf(999_311))).toBe(false);
     expect(existsSync(fileOf(999_312))).toBe(true);
+    // 清场：describe 内共享目录，不把未过期文件留给下一条用例
+    rmSync(fileOf(999_312));
   }, 15000);
 
   it('onModuleInit：挂每日定时器（24 小时）——触发即按保留期清扫并记 info；onModuleDestroy 清理定时器', async () => {
@@ -1862,9 +1866,9 @@ Expected: `exit=0`（Task 1 改了 core 源码，服务端经 dist 消费）。
         (call) => call[1] === 24 * 60 * 60 * 1000,
       );
       expect(tickIndex).toBeGreaterThanOrEqual(0);
-      const timer = setIntervalSpy.mock.results[tickIndex].value
-        as NodeJS.Timeout;
-      const tick = setIntervalSpy.mock.calls[tickIndex][0] as () => void;
+      const timer = setIntervalSpy.mock.results[tickIndex]
+        .value as NodeJS.Timeout;
+      const tick = setIntervalSpy.mock.calls[tickIndex][0];
       logSpy.mockClear();
       putAgedFile(999_322, 8);
       tick();

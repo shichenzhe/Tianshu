@@ -476,6 +476,8 @@ function useBatchActions({ table, openMove }: BatchActionsDeps) {
   return {
     busy,
     running: starting || batchRunning,
+    // 「运行」被禁用的原因只在「已有批量在跑」时给；自己正在发起是另一回事
+    runHint: batchRunning ? t("uitest:batch.runningHint") : null,
     count: selectedIds.length,
     hasTeamRows: selectedRows.some(isPublished),
     handlers: {
@@ -596,6 +598,7 @@ function CaseListPane({
             hasTeamRows={batch.hasTeamRows}
             busy={batch.busy}
             running={batch.running}
+            runHint={batch.runHint}
             {...batch.handlers}
           />
           {table.rows.length === 0 ? (

@@ -9,7 +9,9 @@
  * - busy（有批量操作在途：删除逐个进行中等）时六个操作按钮同样禁用，防连点
  *   再发一批（useConfirm 一确认就关框，在途窗口里按钮就是唯一的闸）。
  * - running（已有批量在跑，或正在发起）：「运行」禁用——主进程同一时间只许
- *   一个手动批量，再点只会换来一句报错。
+ *   一个手动批量，再点只会换来一句报错。禁用要有说明（DR 批4 Task 16，台账
+ *   P3-86 (4)）：runHint 是「已有批量在跑」这个原因的文案（页面给），作为按钮的
+ *   title；自己正在发起是另一回事，页面不给。
  * - 选中的行里有团队只读行时带一枚「团队只读」徽标（与表格行上的同一枚）：
  *   启用、停用、删除会跳过它们（执行后另有提示）；移动与优先级照常生效。
  * - 各按钮只发回调，行为全在页面（CaseListView 的 useBatchActions）。
@@ -42,6 +44,9 @@ export interface BatchBarProps {
   busy: boolean;
   /** 已有批量在跑（或正在发起）：「运行」禁用 */
   running: boolean;
+  /** 「运行」被禁用的原因（已有批量在跑时页面给；自己正在发起不给）：给了就作为
+   *  「运行」按钮的 title */
+  runHint?: string | null;
   onRun: () => void;
   onMove: () => void;
   onPriority: () => void;
@@ -53,7 +58,7 @@ export interface BatchBarProps {
 
 type BatchHandlers = Omit<
   BatchBarProps,
-  "count" | "hasTeamRows" | "busy" | "running"
+  "count" | "hasTeamRows" | "busy" | "running" | "runHint"
 >;
 
 interface ActionSpec {
@@ -65,12 +70,15 @@ interface ActionSpec {
   disabled?: boolean;
   /** 破坏性操作：红字 */
   destructive?: boolean;
+  /** 按钮上的 title（「运行」被禁用的原因） */
+  title?: string;
 }
 
 /** 六个操作按钮的文案、图标与回调（图标与行菜单里的同名项一致） */
 function batchActions(
   handlers: BatchHandlers,
   running: boolean,
+  runHint: string | null | undefined,
   t: TFunction,
 ): ActionSpec[] {
   return [
@@ -80,6 +88,7 @@ function batchActions(
       icon: <Play aria-hidden="true" />,
       onClick: handlers.onRun,
       disabled: running,
+      title: runHint ?? undefined,
     },
     {
       testId: "batch-move",
@@ -133,6 +142,7 @@ function BatchActions({
           size="sm"
           data-testid={action.testId}
           disabled={locked || action.disabled === true}
+          title={action.title}
           onClick={action.onClick}
           className={cn(
             "h-7",
@@ -198,7 +208,7 @@ export function BatchBar(props: BatchBarProps) {
         overLimit={overLimit}
       />
       <BatchActions
-        actions={batchActions(props, running, t)}
+        actions={batchActions(props, running, props.runHint, t)}
         locked={busy || overLimit}
       />
       {/* 取消选择不发请求：超过上限与在途时都留着 */}

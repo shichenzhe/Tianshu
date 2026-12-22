@@ -765,7 +765,10 @@ describe("CaseListView 行菜单（DR18）", () => {
     openRowMenu(1);
     fireEvent.click(await screen.findByRole("menuitem", { name: "移动到…" }));
     const dialog = await screen.findByRole("dialog");
-    expect(dialog.textContent).toContain("移动 1 个用例到");
+    // 标题是「移动 N 个用例」——不带「到」（目标目录是下一行的选择器；DR 批4 Task 16，台账 P3-86 (3)）
+    expect(
+      within(dialog).getByRole("heading", { name: "移动 1 个用例" }),
+    ).toBeTruthy();
     expect(confirmButton().disabled).toBe(true);
     await selectOption(screen.getByLabelText("目录"), "支付");
     expect(confirmButton().disabled).toBe(false);

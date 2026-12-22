@@ -5,6 +5,8 @@
  * - 批量条（DR22）：选中不少于 1 行才出，「已选 N 项」；「取消选择」后消失。
  *   运行 / 移动到… / 优先级… / 启用 / 停用 / 删除各自的调用形状；改动用例
  *   的操作成功后失效 ["uitest","cases"] 并清空已选
+ * - 「运行」被禁用要有说明（DR 批4 Task 16，台账 P3-86 (4)）：已有批量在跑时按钮的
+ *   title 是「已有批量运行在进行中」，没有批量在跑时不带 title
  * - 团队只读行（DR22、Review Focus 4）：启用、停用、删除跳过它们并提示
  *   「已跳过 M 个团队只读用例」；移动与优先级照常生效、不出跳过提示
  * - 500 上限（Review Focus 2）：一次选中超过 500 行时按钮全部禁用并写明
@@ -354,6 +356,29 @@ describe("CaseListView 批量条（DR21 / DR22）", () => {
       within(screen.getByTestId("batch-bar")).getByText("团队只读"),
     ).toBeTruthy();
   });
+
+  it("已有批量在跑时「运行」禁用并带说明原因（title）；没有批量在跑时不带（DR 批4 Task 16，台账 P3-86 (4)）", async () => {
+    renderList();
+    await screen.findByText("登录冒烟");
+    selectRows(1, 2);
+    // 没有批量在跑：可点、不带 title
+    expect(barButton("batch-run").disabled).toBe(false);
+    expect(barButton("batch-run").getAttribute("title")).toBeNull();
+    // 别处已在批量运行中（本页没发起）：照「进度条不依赖批量条」那条的做法进「批量运行中」
+    act(() =>
+      useBatchRunStore.getState().onBatchProgress({
+        phase: "started",
+        index: 3,
+        total: 5,
+        caseId: 999,
+      }),
+    );
+    await waitFor(() => expect(barButton("batch-run").disabled).toBe(true));
+    expect(barButton("batch-run").getAttribute("title")).toBe(
+      "已有批量运行在进行中",
+    );
+    expect(UitestApi.runMany).not.toHaveBeenCalled();
+  });
 });
 
 describe("CaseListView 批量运行（DR23 / DR69）", () => {
@@ -371,6 +396,10 @@ describe("CaseListView 批量运行（DR23 / DR69）", () => {
     // 进度只走事件：没来事件时没有进度条；发起运行不清空选择
     expect(screen.queryByTestId("batch-progress")).toBeNull();
     expect(screen.getByText("已选 2 项")).toBeTruthy();
+    // 正在发起（runMany 没落定、还没来事件）：「运行」禁用，但不带说明——title 只说
+    // 「已有批量在跑」这一种原因（DR 批4 Task 16，台账 P3-86 (4)）
+    expect(barButton("batch-run").disabled).toBe(true);
+    expect(barButton("batch-run").getAttribute("title")).toBeNull();
 
     act(() =>
       useBatchRunStore.getState().onBatchProgress({
@@ -386,6 +415,9 @@ describe("CaseListView 批量运行（DR23 / DR69）", () => {
     expect(screen.getByRole("button", { name: "停止" })).toBeTruthy();
     // 已有批量在跑：「运行」禁用（主进程同一时间也只许一个手动批量）
     await waitFor(() => expect(barButton("batch-run").disabled).toBe(true));
+    expect(barButton("batch-run").getAttribute("title")).toBe(
+      "已有批量运行在进行中",
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "停止" }));
     await waitFor(() =>
@@ -730,7 +762,10 @@ describe("CaseListView 批量操作与团队只读行（DR22、Review Focus 4）
     // 移动到…：页面层那个对话框，三个 id 原样交给 caseSetFolder
     fireEvent.click(screen.getByTestId("batch-move"));
     const dialog = await screen.findByRole("dialog");
-    expect(dialog.textContent).toContain("移动 3 个用例到");
+    // 标题是「移动 N 个用例」——不带「到」（目标目录是下一行的选择器；DR 批4 Task 16，台账 P3-86 (3)）
+    expect(
+      within(dialog).getByRole("heading", { name: "移动 3 个用例" }),
+    ).toBeTruthy();
     await selectOption(screen.getByLabelText("目录"), "支付");
     fireEvent.click(confirmButton());
     await waitFor(() =>

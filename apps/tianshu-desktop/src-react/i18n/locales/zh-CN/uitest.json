@@ -555,7 +555,7 @@
     "toastRenamed": "目录已重命名",
     "toastDeleted": "目录已删除",
     "moveTo": "移动到…",
-    "moveToTitle": "移动 {{count}} 个用例到",
+    "moveToTitle": "移动 {{count}} 个用例",
     "toastMoved": "已移动 {{count}} 个用例",
     "collapse": "收起目录",
     "expand": "展开目录",
@@ -610,6 +610,7 @@
   "batch": {
     "selected": "已选 {{count}} 项",
     "run": "运行",
+    "runningHint": "已有批量运行在进行中",
     "moveTo": "移动到…",
     "priority": "优先级…",
     "priorityMixed": "选择要统一设成的优先级",

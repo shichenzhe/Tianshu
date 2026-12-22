@@ -132,11 +132,7 @@ export class SessionTranscriptService implements OnModuleInit, OnModuleDestroy {
   onModuleInit(): void {
     void this.sweepOnStartup();
     this.retentionTimer = setInterval(() => {
-      void this.sweepExpired()
-        .then((removed) => this.logExpiredSweep(removed))
-        .catch((error) =>
-          this.logger.warn(this.failureOf('保留期清扫失败', error)),
-        );
+      void this.sweepRetentionAndLog();
     }, RETENTION_SWEEP_INTERVAL_MS);
     this.retentionTimer.unref();
   }
@@ -157,11 +153,7 @@ export class SessionTranscriptService implements OnModuleInit, OnModuleDestroy {
     } catch (error) {
       this.logger.warn(this.failureOf('启动清扫失败', error));
     }
-    await this.sweepExpired()
-      .then((removed) => this.logExpiredSweep(removed))
-      .catch((error) =>
-        this.logger.warn(this.failureOf('保留期清扫失败', error)),
-      );
+    await this.sweepRetentionAndLog();
   }
 
   /** 失败日志的统一形态：`会话记录<标签>：目录 <dir>（<原因>）` */
@@ -171,12 +163,37 @@ export class SessionTranscriptService implements OnModuleInit, OnModuleDestroy {
     }）`;
   }
 
-  /** 保留期清扫有删除才记 info（记录面是否生效可观测） */
-  private logExpiredSweep(removed: number): void {
-    if (removed > 0) {
-      this.logger.log(
-        `会话记录保留期清扫：目录 ${this.dir}，删除过期文件 ${removed} 个`,
+  /** 保留期清扫一次（归一只做一次）：结果带出本次天数与删除数——关闭 /
+   *  不可解析删除数为 0；不可解析记告警（宁可不删） */
+  private async runRetentionSweep(): Promise<{
+    days: number;
+    removed: number;
+  }> {
+    const { retention, malformed } = parseTranscriptRetention(this.retention);
+    if (malformed) {
+      this.logger.warn(
+        `会话记录保留期配置不可解析，按关闭处理（不清扫）：目录 ${this.dir}`,
       );
+    }
+    const removed =
+      !malformed && retention.enabled
+        ? await this.projector.sweepExpired(retention.days)
+        : 0;
+    return { days: retention.days, removed };
+  }
+
+  /** 保留期清扫收尾（单份，定时器与启动清扫共用）：跑一次，有删除才记
+   *  info（目录、天数、删除数——spec §4.3），失败只记 warn 不抛 */
+  private async sweepRetentionAndLog(): Promise<void> {
+    try {
+      const { days, removed } = await this.runRetentionSweep();
+      if (removed > 0) {
+        this.logger.log(
+          `会话记录保留期清扫：目录 ${this.dir}，保留 ${days} 天，删除过期文件 ${removed} 个`,
+        );
+      }
+    } catch (error) {
+      this.logger.warn(this.failureOf('保留期清扫失败', error));
     }
   }
 
@@ -222,16 +239,7 @@ export class SessionTranscriptService implements OnModuleInit, OnModuleDestroy {
   /** 保留期清扫（RM 批，spec 2026-12-22 §4.2）：删最后写入早于保留期的记录文件，
    *  返回删除数；保留期关闭返回 0，不可解析按关闭处理并记告警（宁可不删） */
   sweepExpired(): Promise<number> {
-    const { retention, malformed } = parseTranscriptRetention(this.retention);
-    if (malformed) {
-      this.logger.warn(
-        `会话记录保留期配置不可解析，按关闭处理（不清扫）：目录 ${this.dir}`,
-      );
-      return Promise.resolve(0);
-    }
-    return retention.enabled
-      ? this.projector.sweepExpired(retention.days)
-      : Promise.resolve(0);
+    return this.runRetentionSweep().then((outcome) => outcome.removed);
   }
 
   /** hook 运行留痕（HK 批 spec §4.3）：每次运行一行 hook——门面自吞错 */

@@ -606,7 +606,7 @@ describe('会话记录无头端接线', () => {
       await waitFor(() => {
         expect(existsSync(fileOf(999_322))).toBe(false);
         expect(logSpy).toHaveBeenCalledWith(
-          `会话记录保留期清扫：目录 ${path.join(dirs.dataRoot, 'transcripts')}，删除过期文件 1 个`,
+          `会话记录保留期清扫：目录 ${path.join(dirs.dataRoot, 'transcripts')}，保留 7 天，删除过期文件 1 个`,
         );
       });
       transcripts.onModuleDestroy();

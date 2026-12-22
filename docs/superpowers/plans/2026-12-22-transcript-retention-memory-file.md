@@ -50,7 +50,7 @@
 | RM-T2 | — | `option-store.ts`、`chat/session-transcript.ts`、`settings.service.ts`、`ipc-channels.ts`、`Application.ts`；测试 `tests/ai/session-transcript.test.ts`、`tests/ai/settings.service.test.ts`、`tests/app-settings/option-repo-reserved.test.ts`、`tests/commons/ipc-channels.test.ts` |
 | RM-T3 | `tests/app-settings/storage-group-transcript-retention.test.tsx` | `api/settings.api.ts`、`components/StorageGroup.tsx`、两份 `settings.json`；测试 `tests/app-settings/settings-entry.test.tsx`、`tests/app-settings/memory-group.test.tsx` |
 | RM-T4 | — | `tianshu-config.entity.ts`、`transcript.module.ts`、`session-transcript.service.ts`、`src/config/config.yml`；测试 `test/core/session-transcript.spec.ts` |
-| RM-T5 | `electron/domains/ai/personalization/memory-file.ts`、`tests/ai/memory-file.test.ts` | core `personalization-config.ts`、`commons/paths.ts`、`personalization.repo.ts`、`memory.service.ts`、`memory-scheduler.ts`、`settings.service.ts`、`Application.ts`、`backup/snapshot.ts`；测试 `tests/ai/settings.service.test.ts`、`tests/ai/backup/snapshot.test.ts`、`tests/commons/paths.test.ts`、core `personalization-budget.test.ts` |
+| RM-T5 | `electron/domains/ai/personalization/memory-file.ts`、`tests/ai/memory-file.test.ts` | core `personalization-config.ts`、桌面 `personalization.config.ts`、`commons/paths.ts`、`personalization.repo.ts`、`memory.service.ts`、`memory-scheduler.ts`、`settings.service.ts`、`Application.ts`、`backup/snapshot.ts`；测试 `tests/ai/settings.service.test.ts`、`tests/ai/backup/snapshot.test.ts`、`tests/commons/paths.test.ts`、core `personalization-budget.test.ts` |
 | RM-T6 | `electron/domains/ai/personalization/memory-file-ipc.ts`、`tests/ai/memory-file-ipc.test.ts` | `api/memory.api.ts`、`components/MemoryGroup.tsx`、`ipc-channels.ts`、`Application.ts`、两份 `settings.json`；测试 `tests/app-settings/memory-group.test.tsx`、`tests/app-settings/memory-i18n.test.ts`、`tests/commons/ipc-channels.test.ts` |
 | RM-T7 | — | `CLAUDE.md`、`docs/architecture/glossary.md` |
 
@@ -2171,6 +2171,7 @@ Expected: 两个 `exit=0`（lint 带 `--fix`，若有文件被自动改格式，
 - Create: `apps/tianshu-desktop/electron/domains/ai/personalization/memory-file.ts`
 - Create: `apps/tianshu-desktop/tests/ai/memory-file.test.ts`
 - Modify: `packages/tianshu-core/src/personalization-config.ts`、`packages/tianshu-core/src/personalization-budget.test.ts`
+- Modify: `apps/tianshu-desktop/electron/domains/ai/personalization/personalization.config.ts`（再导出列表加 `memoryProfileUserIdOf`）
 - Modify: `apps/tianshu-desktop/electron/commons/paths.ts`
 - Modify: `apps/tianshu-desktop/electron/domains/ai/personalization/personalization.repo.ts`
 - Modify: `apps/tianshu-desktop/electron/domains/ai/personalization/memory.service.ts`、`memory-scheduler.ts`
@@ -2218,6 +2219,12 @@ export function memoryProfileUserIdOf(name: string): number | null {
     ).toBeNull();
     expect(memoryProfileUserIdOf("theme")).toBeNull();
   });
+```
+
+③ `apps/tianshu-desktop/electron/domains/ai/personalization/personalization.config.ts`：再导出列表（`export { … } from "@tianshu/core";`）里 `memoryProfileKeyFor,` 之后加一行——主进程文件面统一从本模块取画像键的拼装与反解（该列表是具名再导出，不是 `export *`）：
+
+```ts
+  memoryProfileUserIdOf,
 ```
 
 Run: `npm run test:packages -- personalization-budget > /tmp/rm-pkg.log 2>&1; echo "exit=$?"` → `exit=0`。
@@ -2824,21 +2831,34 @@ export async function backfillMemoryFiles(db: OptionPrismaLike): Promise<number>
   });
   let created = 0;
   for (const row of rows) {
-    const userId = memoryProfileUserIdOf(row.name);
-    const filePath = userId === null ? null : filePathOf(userId);
-    if (filePath === null || normalizeMemoryText(row.value) === "") {
-      continue;
-    }
-    try {
-      if ((await readMemoryFile(filePath)) === null) {
-        await writeFileAtomically(filePath, normalizeMemoryText(row.value));
-        created += 1;
-      }
-    } catch (error) {
-      warn(`[memory-file] 用户 ${userId} 的记忆文件回填失败`, error);
+    if (await backfillRow(row)) {
+      created += 1;
     }
   }
   return created;
+}
+
+/** 单个画像行的回填：画像键、行值非空、文件缺席才落文件；失败只告警。返回是否补建 */
+async function backfillRow(row: {
+  name: string;
+  value: string;
+}): Promise<boolean> {
+  const userId = memoryProfileUserIdOf(row.name);
+  const filePath = userId === null ? null : filePathOf(userId);
+  const text = normalizeMemoryText(row.value);
+  if (filePath === null || text === "") {
+    return false;
+  }
+  try {
+    if ((await readMemoryFile(filePath)) !== null) {
+      return false;
+    }
+    await writeFileAtomically(filePath, text);
+    return true;
+  } catch (error) {
+    warn(`[memory-file] 用户 ${userId} 的记忆文件回填失败`, error);
+    return false;
+  }
 }
 ```
 
@@ -3028,7 +3048,7 @@ export const BACKUP_ASSET_DIRS = [
 
 - [ ] **Step 9: 写设置通道分流的测试并确认接线后全绿**
 
-`apps/tianshu-desktop/tests/ai/settings.service.test.ts`：`node:fs` 的 import 列表加 `readFileSync`；加两个 import：
+`apps/tianshu-desktop/tests/ai/settings.service.test.ts`：`node:fs` 的 import 列表加 `existsSync`、`readFileSync`、`readdirSync`（按字母序）；加两个 import：
 
 ```ts
 import { memoryProfileKeyFor } from "../../electron/domains/ai/personalization/personalization.config";
@@ -3095,7 +3115,7 @@ describe("记忆文件：settings:getAll 叠加 / settings:set 分流", () => {
 });
 ```
 
-（`readdirSync` 加进 `node:fs` 的 import 列表。）
+（三个 fs 函数都加在文件顶部 `node:fs` 的 import 列表里。）
 
 Run:
 
@@ -3128,7 +3148,7 @@ npm run check:drift > /tmp/rm-drift.log 2>&1; echo "exit=$?"
 Expected: 四个 `exit=0`。
 
 ```bash
-/usr/bin/git add packages/tianshu-core/src/personalization-config.ts packages/tianshu-core/src/personalization-budget.test.ts apps/tianshu-desktop/electron/commons/paths.ts apps/tianshu-desktop/electron/domains/ai/personalization/memory-file.ts apps/tianshu-desktop/electron/domains/ai/personalization/personalization.repo.ts apps/tianshu-desktop/electron/domains/ai/personalization/memory.service.ts apps/tianshu-desktop/electron/domains/ai/personalization/memory-scheduler.ts apps/tianshu-desktop/electron/domains/app-settings/settings.service.ts apps/tianshu-desktop/electron/Application.ts apps/tianshu-desktop/electron/domains/backup/snapshot.ts apps/tianshu-desktop/tests/ai/memory-file.test.ts apps/tianshu-desktop/tests/ai/settings.service.test.ts apps/tianshu-desktop/tests/ai/backup/snapshot.test.ts apps/tianshu-desktop/tests/commons/paths.test.ts
+/usr/bin/git add packages/tianshu-core/src/personalization-config.ts packages/tianshu-core/src/personalization-budget.test.ts apps/tianshu-desktop/electron/commons/paths.ts apps/tianshu-desktop/electron/domains/ai/personalization/personalization.config.ts apps/tianshu-desktop/electron/domains/ai/personalization/memory-file.ts apps/tianshu-desktop/electron/domains/ai/personalization/personalization.repo.ts apps/tianshu-desktop/electron/domains/ai/personalization/memory.service.ts apps/tianshu-desktop/electron/domains/ai/personalization/memory-scheduler.ts apps/tianshu-desktop/electron/domains/app-settings/settings.service.ts apps/tianshu-desktop/electron/Application.ts apps/tianshu-desktop/electron/domains/backup/snapshot.ts apps/tianshu-desktop/tests/ai/memory-file.test.ts apps/tianshu-desktop/tests/ai/settings.service.test.ts apps/tianshu-desktop/tests/ai/backup/snapshot.test.ts apps/tianshu-desktop/tests/commons/paths.test.ts
 /usr/bin/git commit -m "feat(personalization): 个人记忆本地文件——画像真源迁到 memory/<userId>/memory.md、四个写入口收敛、两个读入口叠加、启动回填与备份范围（RM-T5）"
 ```
 
@@ -3482,11 +3502,10 @@ Expected: PASS。
     setTranscriptRetention: vi.fn(async () => undefined),
 ```
 
-③ 加两个 import（放在既有 `import { SettingsApi } …` 旁边）：
+③ 加一个 import（放在既有 `import { SettingsApi } …` 之后）。`useUserStore` 不要再加——该文件中部（批9 段）已经 import 过，重复导入会报重复声明：
 
 ```ts
 import { MemoryApi } from "../../src-react/domains/app-settings/api/memory.api";
-import { useUserStore } from "@/domains/user/store/user.store";
 ```
 
 ④ 文件末尾追加：
@@ -3579,7 +3598,7 @@ describe("记忆文件行（RM 批，spec 2026-12-22 §5.9）", () => {
 ```
 
 Run: `npm run test -w apps/tianshu-desktop -- tests/app-settings/memory-group.test.tsx tests/app-settings/memory-i18n.test.ts > /tmp/rm-dsk.log 2>&1; echo "exit=$?"`
-Expected: FAIL——`MemoryApi.fileInfo` 等不是函数（界面与文案尚未加）；i18n 关键 key 缺失。
+Expected: FAIL——界面尚无「记忆文件」行（`Unable to find "settings:memory.file.title"` 等；`MemoryApi` 桩本步已补，失败不在桩上）；i18n 关键 key 缺失。
 
 - [ ] **Step 7: 渲染层 API、界面与文案**
 
@@ -3644,18 +3663,12 @@ function MemoryFileRow() {
   if (!info) {
     return null;
   }
-  const open = async () => {
+  /** 两个按钮共用的失败处理：动作抛错即提示对应文案（错误码即 i18n 键段，同本页指令路径） */
+  const run = async (action: () => Promise<unknown>, errorKey: string) => {
     try {
-      await MemoryApi.openFile();
+      await action();
     } catch {
-      toast.error(t("settings:memory.error.MEMORY_FILE_OPEN_FAILED"));
-    }
-  };
-  const reveal = async () => {
-    try {
-      await MemoryApi.revealFile();
-    } catch {
-      toast.error(t("settings:memory.error.MEMORY_FILE_REVEAL_FAILED"));
+      toast.error(t(`settings:memory.error.${errorKey}`));
     }
   };
   return (
@@ -3674,7 +3687,12 @@ function MemoryFileRow() {
             variant="outline"
             size="sm"
             className="hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
-            onClick={open}
+            onClick={() =>
+              void run(
+                () => MemoryApi.openFile(),
+                "MEMORY_FILE_OPEN_FAILED",
+              )
+            }
           >
             {t("settings:memory.file.open")}
           </Button>
@@ -3682,7 +3700,12 @@ function MemoryFileRow() {
             variant="outline"
             size="sm"
             className="hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
-            onClick={reveal}
+            onClick={() =>
+              void run(
+                () => MemoryApi.revealFile(),
+                "MEMORY_FILE_REVEAL_FAILED",
+              )
+            }
           >
             {t("settings:memory.file.reveal")}
           </Button>

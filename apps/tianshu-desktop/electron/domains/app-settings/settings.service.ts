@@ -61,6 +61,10 @@ import {
   parseTranscriptRetention,
   type TranscriptRetention,
 } from "@tianshu/core/session-transcript";
+import {
+  overlayMemoryProfiles,
+  persistPersonalizationOption,
+} from "../ai/personalization/memory-file";
 
 /** 执行历史保留配置落 option 表的设置名（Task 1 裁定：automation.runRetention） */
 const RUN_RETENTION_OPTION = "automation.runRetention";
@@ -111,11 +115,15 @@ export default class SettingsService {
   }
 
   private registerHandlers() {
-    ipcMain.handle("settings:getAll", () => listAppOptions(this.db));
+    // MF（RM15）：画像键行的值换成记忆文件（真源）的生效值
+    ipcMain.handle("settings:getAll", async () =>
+      overlayMemoryProfiles(await listAppOptions(this.db)),
+    );
     ipcMain.handle(
       "settings:set",
       async (_, name: string, value: string): Promise<void> => {
-        await setAppOption(this.db, name, value);
+        // MF（RM14）：画像正文以记忆文件为真源——画像键转文件写入，其余键照旧
+        await persistPersonalizationOption(name, value);
         // TR / RM：会话记录开关或保留期写入后丢弃读值缓存（下次使用重读生效）
         if (
           name === OPTION_NAMES.transcriptsEnabled ||

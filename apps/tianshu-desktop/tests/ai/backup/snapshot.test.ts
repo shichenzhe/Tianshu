@@ -48,6 +48,12 @@ describe("snapshot", () => {
     writeFileSync(path.join(group, "database", "local.db"), "FAKE-DB");
     mkdirSync(path.join(group, "skills", "demo"), { recursive: true });
     writeFileSync(path.join(group, "skills", "demo", "SKILL.md"), "s");
+    // MF：个人记忆文件随档
+    mkdirSync(path.join(group, "memory", "7"), { recursive: true });
+    writeFileSync(
+      path.join(group, "memory", "7", "memory.md"),
+      "## 工作背景\nx",
+    );
     writeFileSync(path.join(group, ".jwt-secret"), "jwt");
     // 应排除项：logs / file-history
     mkdirSync(path.join(group, "logs"), { recursive: true });
@@ -73,6 +79,7 @@ describe("snapshot", () => {
       .split("\n");
     expect(listing.some((l) => l === "database/local.db")).toBe(true);
     expect(listing.some((l) => l.startsWith("skills/"))).toBe(true);
+    expect(listing.some((l) => l === "memory/7/memory.md")).toBe(true);
     // 安全批 D2：.jwt-secret 出档（旧签名密钥不随档外流——恢复后自动轮换）
     expect(listing.some((l) => l === ".jwt-secret")).toBe(false);
     expect(listing.some((l) => l.startsWith("logs/"))).toBe(false);
@@ -92,6 +99,7 @@ describe("snapshot", () => {
       "attachments",
       "workflow-assets",
       "projects",
+      "memory",
     ]);
   });
 });

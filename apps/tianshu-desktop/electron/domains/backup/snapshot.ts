@@ -20,6 +20,7 @@ import {
   attachmentsDir,
   databaseDir,
   jwtSecretPath,
+  memoryDir,
   libraryDir,
   projectsDir,
   skillsDir,
@@ -39,6 +40,8 @@ export const BACKUP_ASSET_DIRS = [
   "attachments",
   "workflow-assets",
   "projects",
+  /** 个人记忆文件（MF 批）：画像真源在盘上，必须随备份走（RM18） */
+  "memory",
 ] as const;
 
 /** 不收录目录（再生产物，重装可再生；排除靠 allowlist 构造保证，此表仅声明契约） */
@@ -138,6 +141,7 @@ function collectEntries(dbSnapshot: string): TarEntry[] {
     attachments: attachmentsDir(),
     "workflow-assets": workflowAssetsDir(),
     projects: projectsDir(),
+    memory: memoryDir(),
   };
   for (const dir of BACKUP_ASSET_DIRS) {
     if (existsSyncSafe(assetRoots[dir])) walk(assetRoots[dir], dir, entries);

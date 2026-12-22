@@ -98,6 +98,8 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   utimesSync,
@@ -160,6 +162,11 @@ import {
   type DirSizeFs,
 } from "../../electron/domains/app-settings/storage-info";
 import { isOpenExternalAllowed } from "../../electron/domains/app-settings/external-url";
+import { memoryProfileKeyFor } from "../../electron/domains/ai/personalization/personalization.config";
+import {
+  installMemoryFile,
+  uninstallMemoryFile,
+} from "../../electron/domains/ai/personalization/memory-file";
 
 /** IPC 通道 → 注册的 handler（断言通道名与直调 handler 用） */
 const handlers = new Map<string, (...args: unknown[]) => unknown>();
@@ -1209,5 +1216,58 @@ describe("记录文件保留期：getTranscriptRetention / setTranscriptRetentio
       restore();
       invalidateTranscriptSettings();
     }
+  });
+});
+
+// RM 批（MF）：画像以记忆文件为真源——settings:getAll 叠加文件值、settings:set 把画像键
+// 分流到记忆文件（spec 2026-12-22 §5.4 / §5.5）
+describe("记忆文件：settings:getAll 叠加 / settings:set 分流", () => {
+  const PROFILE_KEY = memoryProfileKeyFor(7);
+  let memoryRoot: string;
+  const memoryFile = () => path.join(memoryRoot, "7", "memory.md");
+
+  beforeEach(() => {
+    memoryRoot = mkdtempSync(path.join(tmpdir(), "settings-memory-"));
+    installMemoryFile({
+      userDir: (userId) => path.join(memoryRoot, String(userId)),
+    });
+    new SettingsService();
+  });
+
+  afterEach(() => {
+    uninstallMemoryFile();
+    rmSync(memoryRoot, { recursive: true, force: true });
+  });
+
+  it("getAll：画像键行的值换成记忆文件的生效值；其余行原样", async () => {
+    optionRows.set("theme", "dark");
+    optionRows.set(PROFILE_KEY, "库里的画像");
+    mkdirSync(path.dirname(memoryFile()), { recursive: true });
+    writeFileSync(memoryFile(), "  文件里的画像  ");
+    await expect(handlerOf("settings:getAll")()).resolves.toEqual([
+      { name: "theme", value: "dark" },
+      { name: PROFILE_KEY, value: "文件里的画像" },
+    ]);
+  });
+
+  it("set：画像键 → 写记忆文件 + 影子行", async () => {
+    await handlerOf("settings:set")(undefined, PROFILE_KEY, "新画像");
+    expect(readFileSync(memoryFile(), "utf8")).toBe("新画像");
+    expect(optionRows.get(PROFILE_KEY)).toBe("新画像");
+  });
+
+  it("set：非画像键照旧只落 option 表", async () => {
+    await handlerOf("settings:set")(undefined, "theme", "dark");
+    expect(optionRows.get("theme")).toBe("dark");
+    expect(existsSync(memoryRoot)).toBe(true);
+    expect(readdirSync(memoryRoot)).toEqual([]);
+  });
+
+  it("set：文件写失败 → 保存失败（不落影子行）", async () => {
+    mkdirSync(memoryFile(), { recursive: true });
+    await expect(
+      handlerOf("settings:set")(undefined, PROFILE_KEY, "新画像"),
+    ).rejects.toThrow();
+    expect(optionRows.has(PROFILE_KEY)).toBe(false);
   });
 });

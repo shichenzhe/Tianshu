@@ -82,6 +82,17 @@ export function transcriptsDir(): string {
   return appDataDir("transcripts");
 }
 
+/** 个人记忆文件根（MF 批）：每用户一目录 memory/<userId>/memory.md——画像记忆的真源，
+ *  随应用数据备份（BACKUP_ASSET_DIRS） */
+export function memoryDir(): string {
+  return appDataDir("memory");
+}
+
+/** 某用户的记忆文件目录（userId 须为正整数——调用方经 memoryProfileUserIdOf 保证） */
+export function memoryUserDir(userId: number): string {
+  return path.join(memoryDir(), String(userId));
+}
+
 /** 用户级设置文件（HK 批：用户级 hook 配置所在；与工作空间 .tianshu/settings.json 同形） */
 export function userSettingsPath(): string {
   return path.join(appDataHome(), "settings.json");

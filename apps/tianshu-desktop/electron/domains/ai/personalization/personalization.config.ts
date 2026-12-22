@@ -29,6 +29,7 @@ export {
   memoryLastCompiledAtKeyFor,
   memoryLastErrorKeyFor,
   memoryProfileKeyFor,
+  memoryProfileUserIdOf,
   personalizationUserKey,
 } from "@tianshu/core";
 export type { PersonalizationConfig, ResponseStyle } from "@tianshu/core";

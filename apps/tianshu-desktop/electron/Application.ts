@@ -54,7 +54,12 @@ import {
 } from "./domains/security/command-gate";
 import { installSandboxRunner } from "./domains/security/sandbox/runner";
 import { installFileGate, makeFileDecider } from "./domains/security/file-gate";
-import { tianshuRoot, fileHistoryDir, appDataHome } from "./commons/paths";
+import {
+  tianshuRoot,
+  fileHistoryDir,
+  appDataHome,
+  memoryUserDir,
+} from "./commons/paths";
 import { sweepStaleTraces } from "./commons/traces-cleanup";
 import { FileHistoryService } from "./domains/security/file-history";
 import FileWriteIpc from "./domains/ai/file-window/file-write-ipc";
@@ -65,7 +70,11 @@ import { fileURLToPath } from "node:url";
 import Log from "./commons/Log";
 import AppInfoService from "./commons/app-info.service";
 import UpdateLogService from "./commons/update-log.service";
-import { setAppOption } from "./domains/app-settings/option-store";
+import {
+  backfillMemoryFiles,
+  installMemoryFile,
+  persistPersonalizationOption,
+} from "./domains/ai/personalization/memory-file";
 import prisma, { pruneExpiredEventStats } from "./commons/prisma-client";
 import { loadCalibrationStateFromDb } from "./domains/ai/calibration-store";
 import { Constants } from "./Constants";
@@ -185,6 +194,16 @@ export default class Application {
     // RM：会话记录保留期清扫——启动一次 + 此后每天一次（最后写入超过保留天数
     // 的记录文件按龄删除；清理非写入，不受记录开关约束，失败只告警）
     startTranscriptRetentionSweeps();
+    // MF（RM 批）：个人记忆文件——画像真源迁到 memory/<userId>/memory.md（目录解析
+    // 显式注册）；启动回填把库内既有画像落成文件（幂等，失败只告警）
+    installMemoryFile({ userDir: memoryUserDir });
+    void backfillMemoryFiles(prisma.option)
+      .then((count) => {
+        if (count > 0) {
+          Log.info(`memory 启动回填：${count} 个用户的画像已落成记忆文件`);
+        }
+      })
+      .catch((e) => Log.error("memory 启动回填失败", e));
     await this.registerServices();
     // 审批挂起重启恢复（A1 批 Task 5）：扫未决行重建内存表——恢复行无活流
     // 等待者，待审卡经 chat:status 透出，决议以新输入续跑（消息级重建）
@@ -677,7 +696,8 @@ export default class Application {
       memory: this.memoryService
         ? createMemoryFace({
             loadConfig: loadPersonalization,
-            save: (name, value) => setAppOption(prisma.option, name, value),
+            // MF（RM14）：画像键落记忆文件（真源）+ 影子行
+            save: persistPersonalizationOption,
             memoryService: this.memoryService,
           })
         : undefined,

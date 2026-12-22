@@ -9,7 +9,6 @@
  * 复用）。
  */
 import prisma from "../../../commons/prisma-client";
-import { setAppOption } from "../../app-settings/option-store";
 import {
   compileMemory,
   fetchRecentConversation,
@@ -18,6 +17,7 @@ import {
   type MemoryModelContext,
 } from "./memory-compiler";
 import { loadPersonalization } from "./personalization.repo";
+import { persistPersonalizationOption } from "./memory-file";
 import {
   memoryLastCompiledAtKeyFor,
   memoryProfileKeyFor,
@@ -266,7 +266,8 @@ export default class MemoryService {
             model,
             signal,
           }),
-        save: (name, value) => setAppOption(prisma.option, name, value),
+        // MF（RM14）：画像键落记忆文件（真源）+ 影子行，其余键照旧落 option 表
+        save: persistPersonalizationOption,
         acquire,
         release,
       });

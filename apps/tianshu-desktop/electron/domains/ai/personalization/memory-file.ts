@@ -1,0 +1,288 @@
+/**
+ * 个人记忆文件（MF，RM 批，spec 2026-12-22 §5）：画像记忆（memoryProfile）的真源——
+ * 每用户一份 <数据根分组>/memory/<userId>/memory.md。
+ * - 文件即真源（RM11）：读入口文件在场取文件、缺席回落 option 影子行；写入口先写
+ *   文件、成功后落影子行（影子行两个用途：降级到旧版本不断忆；升级首启的回填来源）
+ * - 生效值 = 形态归一（去 BOM / 换行归一 / 去首尾空白）后截前 8000 字符；截限只作用
+ *   于生效副本，盘上文件不动（RM13）
+ * - 目录经显式注册注入（RM17）：本模块不静态依赖 commons/paths（它 import electron，
+ *   而 personalization.repo 的间接依赖面很宽）。未注册 = 文件面关闭：读不叠加、写只
+ *   落影子行——与改动前逐字一致
+ * - 失败语义：读失败回落 + 告警；写文件失败上抛（真源写不进去不能报成功，RM14）；
+ *   影子行写失败只告警
+ * 纪律：禁用 enum 与构造参数属性；不新增依赖。
+ */
+import fs from "node:fs/promises";
+import path from "node:path";
+import prisma from "../../../commons/prisma-client";
+import Log from "../../../commons/Log";
+import {
+  listAppOptions,
+  setAppOption,
+  type OptionPrismaLike,
+} from "../../app-settings/option-store";
+import {
+  PERSONALIZATION_LIMITS,
+  memoryProfileKeyFor,
+  memoryProfileUserIdOf,
+  type PersonalizationConfig,
+} from "./personalization.config";
+
+/** 记忆文件名（四段式画像 markdown 本体，无固定头 / frontmatter） */
+export const MEMORY_FILE_NAME = "memory.md";
+/** 画像生效副本的字符上限（单源 PERSONALIZATION_LIMITS.memoryProfile） */
+export const MEMORY_PROFILE_LIMIT = PERSONALIZATION_LIMITS.memoryProfile;
+
+const DIR_MODE = 0o700;
+const FILE_MODE = 0o600;
+
+/** 记忆文件信息（设置页记忆文件行 / 打开 / 显示位置的前置） */
+export interface MemoryFileInfo {
+  /** 记忆文件绝对路径 */
+  path: string;
+  /** 文件超过画像字符上限——生效副本被截断 */
+  overLimit: boolean;
+}
+
+let userDirOf: ((userId: number) => string) | null = null;
+
+/** 装配目录解析（Application 启动时调用一次；测试注册临时目录） */
+export function installMemoryFile(location: {
+  userDir: (userId: number) => string;
+}): void {
+  userDirOf = location.userDir;
+}
+
+/** 卸载目录解析（测试收尾）：文件面回到关闭态 */
+export function uninstallMemoryFile(): void {
+  userDirOf = null;
+}
+
+/** 文件面是否已装配 */
+export function memoryFileInstalled(): boolean {
+  return userDirOf !== null;
+}
+
+/** 某用户的记忆文件路径：未装配或 userId 非正整数返回 null */
+function filePathOf(userId: number): string | null {
+  if (userDirOf === null || !Number.isInteger(userId) || userId < 1) {
+    return null;
+  }
+  return path.join(userDirOf(userId), MEMORY_FILE_NAME);
+}
+
+function isENOENT(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { code?: unknown }).code === "ENOENT"
+  );
+}
+
+/** 告警兜底：宿主 logger 自身抛错不得外溢 */
+function warn(message: string, error?: unknown): void {
+  try {
+    Log.warn(message, error);
+  } catch {
+    // logger 抛错不影响调用方
+  }
+}
+
+/** 形态归一：去 BOM、CRLF 与 CR 归一为 LF、去首尾空白 */
+export function normalizeMemoryText(raw: string): string {
+  return raw
+    .replace(/^\uFEFF/, "")
+    .replace(/\r\n?/g, "\n")
+    .trim();
+}
+
+/** 生效值：形态归一后截前 8000 字符（盘上文件不动） */
+export function effectiveMemoryText(raw: string): string {
+  return normalizeMemoryText(raw).slice(0, MEMORY_PROFILE_LIMIT);
+}
+
+/** 读文件原文；仅文件不存在（ENOENT）返回 null，其余错误上抛 */
+async function readMemoryFile(filePath: string): Promise<string | null> {
+  try {
+    return await fs.readFile(filePath, "utf8");
+  } catch (error) {
+    if (isENOENT(error)) {
+      return null;
+    }
+    throw error;
+  }
+}
+
+/** 读某用户的画像生效值：文件在场取文件；缺席或读取失败回落 fallback（option
+ *  影子行）——不外抛 */
+export async function readMemoryProfile(
+  userId: number,
+  fallback: string,
+): Promise<string> {
+  const filePath = filePathOf(userId);
+  if (filePath === null) {
+    return fallback;
+  }
+  try {
+    const raw = await readMemoryFile(filePath);
+    return raw === null ? fallback : effectiveMemoryText(raw);
+  } catch (error) {
+    warn(
+      `[memory-file] 用户 ${userId} 的记忆文件读取失败，回落库内影子行`,
+      error,
+    );
+    return fallback;
+  }
+}
+
+/** 原子整写：目录懒建（0700）→ 临时文件收紧 0600 → rename；失败清理临时文件 */
+async function writeFileAtomically(
+  filePath: string,
+  text: string,
+): Promise<void> {
+  await fs.mkdir(path.dirname(filePath), { recursive: true, mode: DIR_MODE });
+  const temp = `${filePath}.${process.pid}.tmp`;
+  await fs.writeFile(temp, text, { mode: FILE_MODE });
+  await fs.chmod(temp, FILE_MODE);
+  try {
+    await fs.rename(temp, filePath);
+  } catch (error) {
+    await fs.rm(temp, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+/**
+ * 写某用户的画像（全部写入口的唯一落点）：先写文件（形态归一、不截限），
+ * 成功后落影子行（原文——与改动前逐字一致）。
+ * 文件写失败 → 上抛（保存失败）；影子行写失败 → 只告警。
+ */
+export async function writeMemoryProfile(
+  userId: number,
+  text: string,
+): Promise<void> {
+  const filePath = filePathOf(userId);
+  if (filePath !== null) {
+    await writeFileAtomically(filePath, normalizeMemoryText(text));
+  }
+  try {
+    await setAppOption(prisma.option, memoryProfileKeyFor(userId), text);
+  } catch (error) {
+    warn(`[memory-file] 用户 ${userId} 的画像影子行写入失败`, error);
+  }
+}
+
+/** 个性化设置项的主进程写入口：画像键 → 记忆文件 + 影子行；其余键直落 option 表 */
+export async function persistPersonalizationOption(
+  name: string,
+  value: string,
+): Promise<void> {
+  const userId = memoryProfileUserIdOf(name);
+  return userId === null
+    ? setAppOption(prisma.option, name, value)
+    : writeMemoryProfile(userId, value);
+}
+
+/** loadPersonalization 的读叠加：画像换成记忆文件的生效值；其余字段不动 */
+export async function applyMemoryProfileFile(
+  userId: number,
+  config: PersonalizationConfig,
+): Promise<PersonalizationConfig> {
+  if (!memoryFileInstalled()) {
+    return config;
+  }
+  const profile = await readMemoryProfile(userId, config.memoryProfile);
+  return profile === config.memoryProfile
+    ? config
+    : { ...config, memoryProfile: profile };
+}
+
+/** settings:getAll 的读叠加：每个画像键行的值换成对应用户记忆文件的生效值 */
+export async function overlayMemoryProfiles(
+  rows: Array<{ name: string; value: string }>,
+): Promise<Array<{ name: string; value: string }>> {
+  if (!memoryFileInstalled()) {
+    return rows;
+  }
+  return Promise.all(
+    rows.map(async (row) => {
+      const userId = memoryProfileUserIdOf(row.name);
+      return userId === null
+        ? row
+        : { ...row, value: await readMemoryProfile(userId, row.value) };
+    }),
+  );
+}
+
+/** 归一后是否超过画像字符上限（生效副本会被截断） */
+function isOverLimit(raw: string): boolean {
+  const normalized = normalizeMemoryText(raw);
+  return normalized.length > MEMORY_PROFILE_LIMIT;
+}
+
+/**
+ * 确保记忆文件在场并返回其信息（设置页记忆文件行 / 打开 / 显示位置的前置）：
+ * 文件缺席时以 fallback（影子行）补建——空画像也建空文件，保证「打开」有文件可开。
+ * 未装配或 userId 非法返回 null；建文件失败上抛（调用方映射错误码）
+ */
+export async function ensureMemoryFile(
+  userId: number,
+  fallback: string,
+): Promise<MemoryFileInfo | null> {
+  const filePath = filePathOf(userId);
+  if (filePath === null) {
+    return null;
+  }
+  const raw = await readMemoryFile(filePath);
+  if (raw !== null) {
+    return { path: filePath, overLimit: isOverLimit(raw) };
+  }
+  await writeFileAtomically(filePath, normalizeMemoryText(fallback));
+  return { path: filePath, overLimit: false };
+}
+
+/**
+ * 启动回填（RM16）：库里画像行非空而文件尚不存在的用户，把行值落成文件。
+ * 幂等（文件已在即跳过）；任何单项失败只告警不中断。返回补建数
+ */
+export async function backfillMemoryFiles(
+  db: OptionPrismaLike,
+): Promise<number> {
+  if (!memoryFileInstalled()) {
+    return 0;
+  }
+  const rows = await listAppOptions(db).catch((error: unknown) => {
+    warn("[memory-file] 启动回填读 option 行失败", error);
+    return [] as Array<{ name: string; value: string }>;
+  });
+  let created = 0;
+  for (const row of rows) {
+    if (await backfillRow(row)) {
+      created += 1;
+    }
+  }
+  return created;
+}
+
+/** 单个画像行的回填：画像键、行值非空、文件缺席才落文件；失败只告警。返回是否补建 */
+async function backfillRow(row: {
+  name: string;
+  value: string;
+}): Promise<boolean> {
+  const userId = memoryProfileUserIdOf(row.name);
+  const filePath = userId === null ? null : filePathOf(userId);
+  const text = normalizeMemoryText(row.value);
+  if (filePath === null || text === "") {
+    return false;
+  }
+  try {
+    if ((await readMemoryFile(filePath)) !== null) {
+      return false;
+    }
+    await writeFileAtomically(filePath, text);
+    return true;
+  } catch (error) {
+    warn(`[memory-file] 用户 ${userId} 的记忆文件回填失败`, error);
+    return false;
+  }
+}

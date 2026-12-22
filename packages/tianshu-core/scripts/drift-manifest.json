@@ -418,8 +418,8 @@
       "mirrorPath": "apps/tianshu-desktop/electron/domains/ai/personalization/personalization.repo.ts",
       "serverPath": "src/core/personalization.ts",
       "baselineDiff": true,
-      "baselineLines": 133,
-      "note": "个性化读段（PL-1，一多对拆两条之一·读段）：loadPersonalization 现查不缓存/异常回退全默认语义逐字——mirror getAppOptionMap+Log.warn vs server db.findMany+Nest Logger 适配；server 文件另含解析段（同 serverPath 与 config 对共比整文件，读段本条基线必然大）。批9（2026-11-05）mirror 单侧增 userId 隔离读（per-user key 优先 + 旧全局行首读迁移搬入）——server 无头端单租户无用户面保持全局读，有意分叉过账：基线 106→133",
+      "baselineLines": 136,
+      "note": "个性化读段（PL-1，一多对拆两条之一·读段）：loadPersonalization 现查不缓存/异常回退全默认语义逐字——mirror getAppOptionMap+Log.warn vs server db.findMany+Nest Logger 适配；server 文件另含解析段（同 serverPath 与 config 对共比整文件，读段本条基线必然大）。批9（2026-11-05）mirror 单侧增 userId 隔离读（per-user key 优先 + 旧全局行首读迁移搬入）——server 无头端单租户无用户面保持全局读，有意分叉过账：基线 106→133；RM 批（2026-12-22）mirror 单侧叠加记忆文件读值（画像真源迁到 memory/<userId>/memory.md）——server 不接记忆文件面（RM20），有意分叉过账：基线 133→136",
       "fork": "permanent"
     },
     {

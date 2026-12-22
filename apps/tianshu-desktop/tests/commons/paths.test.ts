@@ -28,6 +28,8 @@ import {
   projectsDir,
   fileHistoryDir,
   jwtSecretPath,
+  memoryDir,
+  memoryUserDir,
   uitestDir,
   uitestRunsDir,
   uitestStorageStatesDir,
@@ -62,6 +64,8 @@ describe("具名数据目录", () => {
     expect(projectsDir()).toBe(path.join(appDataHome(), "projects"));
     expect(fileHistoryDir()).toBe(path.join(appDataHome(), "file-history"));
     expect(jwtSecretPath()).toBe(path.join(appDataHome(), ".jwt-secret"));
+    expect(memoryDir()).toBe(path.join(appDataHome(), "memory"));
+    expect(memoryUserDir(7)).toBe(path.join(appDataHome(), "memory", "7"));
   });
 
   it("uitest 子树（T6）：根/runs/storage-states/browser 逐级落分组下", () => {

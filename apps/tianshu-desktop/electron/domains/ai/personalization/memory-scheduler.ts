@@ -20,6 +20,7 @@ import {
   type ProviderRuntimeSource,
 } from "./memory-compiler";
 import { loadPersonalization } from "./personalization.repo";
+import { persistPersonalizationOption } from "./memory-file";
 import {
   PERSONALIZATION_LIMITS,
   memoryLastErrorKeyFor,
@@ -236,7 +237,8 @@ export default class MemoryScheduler {
   }
 
   private async persist(userId: number, memory: string): Promise<void> {
-    await setAppOption(prisma.option, memoryProfileKeyFor(userId), memory);
+    // MF（RM14）：画像落记忆文件（真源）+ 影子行
+    await persistPersonalizationOption(memoryProfileKeyFor(userId), memory);
     await setAppOption(
       prisma.option,
       memoryLastCompiledAtKeyFor(userId),

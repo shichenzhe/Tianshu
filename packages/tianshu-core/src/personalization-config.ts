@@ -61,6 +61,18 @@ export function memoryProfileKeyFor(userId: number): string {
   return personalizationUserKey(userId, "memoryProfile");
 }
 
+/** 画像正文 per-user key 反解（MF 批）：`personalization.<userId>.memoryProfile` → userId
+ *  （正整数）；其余——含旧全局键 personalization.memoryProfile——返回 null。主进程写
+ *  入口据此把画像键分流到记忆文件 */
+export function memoryProfileUserIdOf(name: string): number | null {
+  const match = /^personalization\.(\d+)\.memoryProfile$/.exec(name);
+  if (match === null) {
+    return null;
+  }
+  const userId = Number(match[1]);
+  return Number.isSafeInteger(userId) && userId > 0 ? userId : null;
+}
+
 /** 上次定时整理时间 per-user key */
 export function memoryLastCompiledAtKeyFor(userId: number): string {
   return personalizationUserKey(userId, "memoryLastCompiledAt");

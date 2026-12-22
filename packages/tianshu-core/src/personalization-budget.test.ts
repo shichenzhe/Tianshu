@@ -17,11 +17,13 @@ import {
   trimProfileToBudget,
 } from "./personalization-budget";
 import {
+  PERSONALIZATION_KEYS,
   PERSONALIZATION_USER_FIELDS,
   defaultPersonalization,
   memoryLastCompiledAtKeyFor,
   memoryLastErrorKeyFor,
   memoryProfileKeyFor,
+  memoryProfileUserIdOf,
   personalizationUserKey,
 } from "./personalization-config";
 import {
@@ -44,6 +46,17 @@ describe("per-user option key 单源（P2.1）", () => {
     expect(memoryLastErrorKeyFor(12)).toBe(
       "personalization.12.memoryLastError",
     );
+  });
+  it("memoryProfileUserIdOf：画像键反解 userId；其余键与 userId 0 返回 null（MF）", () => {
+    expect(memoryProfileUserIdOf(memoryProfileKeyFor(12))).toBe(12);
+    expect(memoryProfileUserIdOf("personalization.0.memoryProfile")).toBeNull();
+    expect(
+      memoryProfileUserIdOf(PERSONALIZATION_KEYS.memoryProfile),
+    ).toBeNull();
+    expect(
+      memoryProfileUserIdOf("personalization.12.memoryLastCompiledAt"),
+    ).toBeNull();
+    expect(memoryProfileUserIdOf("theme")).toBeNull();
   });
   it("PERSONALIZATION_USER_FIELDS 恰为三字段（迁移/读取/前端解析共用面）", () => {
     expect([...PERSONALIZATION_USER_FIELDS]).toEqual([

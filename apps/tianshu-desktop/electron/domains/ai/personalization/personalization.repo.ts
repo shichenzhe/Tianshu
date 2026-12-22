@@ -12,6 +12,8 @@
  * ② 解析时 per-user 行优先，缺席回落旧全局行（与 ① 组合保证迁移前后
  *   读值连续）。
  * 注：fromAppOptions（drift 守护双份段）签名不动——key 翻译收敛在本层。
+ * MF（RM 批，spec 2026-12-22 §5.4）：带 userId 读取时叠加记忆文件——画像的真源是
+ * memory/<userId>/memory.md，option 行降为影子行；文件面未装配（单测）时不叠加。
  */
 import prisma from "../../../commons/prisma-client";
 import Log from "../../../commons/Log";
@@ -24,6 +26,7 @@ import {
   personalizationUserKey,
   type PersonalizationConfig,
 } from "./personalization.config";
+import { applyMemoryProfileFile } from "./memory-file";
 
 /** 旧全局 key → 当前用户命名空间首读搬移（幂等：新 key 已在场不覆盖） */
 async function migrateLegacyMemoryRows(
@@ -80,9 +83,14 @@ export async function loadPersonalization(
       await migrateLegacyMemoryRows(userId, map);
     }
     const rows = [...map.entries()].map(([name, value]) => ({ name, value }));
-    return fromAppOptions(
+    const config = fromAppOptions(
       userId === undefined ? rows : preferUserRows(rows, userId),
     );
+    // MF（RM15）：画像以记忆文件为真源——文件在场即覆盖影子行（缺席回落影子行）；
+    // applyMemoryProfileFile 永不拒绝
+    return userId === undefined
+      ? config
+      : applyMemoryProfileFile(userId, config);
   } catch (error) {
     Log.warn("个性化配置读取失败，回退默认", error);
     return defaultPersonalization();

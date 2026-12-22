@@ -212,3 +212,13 @@ export type credentialRecord = Prisma.credentialRecordModel
  * 
  */
 export type llmCalibration = Prisma.llmCalibrationModel
+/**
+ * Model testFolder
+ * 
+ */
+export type testFolder = Prisma.testFolderModel
+/**
+ * Model testCaseVersion
+ * 
+ */
+export type testCaseVersion = Prisma.testCaseVersionModel

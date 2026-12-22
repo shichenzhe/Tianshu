@@ -8,7 +8,7 @@
 
 **Tech Stack:** Jest + TypeScript（服务端）、Vitest + TypeScript（桌面与 packages）、Node 原生 strip-types（两条冒烟入口）、playwright-core（垫片打补丁的对象）。
 
-**Spec:** `docs/superpowers/specs/2026-12-19-session-transcript-hooks-design.md` §5.13；挂账出处 `docs/architecture/complexity-budget.md` P3-40 (16) i) j) l) 残余、P3-38 (15) 测试侧、P3-39 (20)。
+**Spec:** `docs/superpowers/specs/2026-12-19-session-transcript-hooks-design.md` §5.13；挂账出处 `docs/architecture/complexity-budget.md` P3-172 (16) i) j) l) 残余、P3-170 (15) 测试侧、P3-171 (20)。
 
 ## Global Constraints
 
@@ -48,7 +48,7 @@
 
 ### A1: relay 客户端首连失败带上传输层原因（`fix-t1.cjs`）
 
-`apps/tianshu-server/src/relay/relay-client.ts` 的 `connectOnce` 里，首连在 open 之前就关闭时 `reject(new Error('relay 首连失败'))`，而 `ws.on('error', () => { /* … */ })` 把传输层错误整个吞掉——日志里只剩「relay 首连失败」这个签名，看不到 `ECONNREFUSED` / `Unexpected server response: 404` 之类的真因（批 4 定因 relay 桩撞端口多绕两轮，直接原因就是它；台账 P3-40 (16) i)）。本笔：error handler 把 `error.message` 留在本次连接的局部变量里并打一行告警，close 分支的 reject 文案带上它。
+`apps/tianshu-server/src/relay/relay-client.ts` 的 `connectOnce` 里，首连在 open 之前就关闭时 `reject(new Error('relay 首连失败'))`，而 `ws.on('error', () => { /* … */ })` 把传输层错误整个吞掉——日志里只剩「relay 首连失败」这个签名，看不到 `ECONNREFUSED` / `Unexpected server response: 404` 之类的真因（批 4 定因 relay 桩撞端口多绕两轮，直接原因就是它；台账 P3-172 (16) i)）。本笔：error handler 把 `error.message` 留在本次连接的局部变量里并打一行告警，close 分支的 reject 文案带上它。
 
 同一笔里的定向过账：`relay-client.ts` 是桌面被控面 `electron/domains/face/relay-client.ts` 的同构对偶，在漂移巡检 manifest 里登记为 permanent fork（基线 627 行、容差 2），单侧改动即警（实测 627 → 633）。桌面那份不随改——它用的是全局 WebSocket（undici），error 事件不带原因（实测 `ErrorEvent.error` 是空消息的 `TypeError`、无 `cause`，TCP 拒连与非 101 应答都一样），没有可留存的东西。
 
@@ -186,7 +186,7 @@ index 74eb5344..9d07c977 100644
 
 ### A2: 桩 relay 的关停挪进 `afterEach`（`fix-t2.cjs`）
 
-`apps/tianshu-server/test/relay/relay-client-renew.spec.ts` 的 7 个用例各自在用例体内 `await relay.close()`，`afterEach` 只 `stopHeadlessRelay()` + `fetchMock.mockRestore()`；`FakeRelay.close()` 不幂等（每次都重新 `wss.close`）。用例在 `relay.close()` 之前失败时桩不关，它的 `WebSocketServer` 把事件循环吊住——jest 打出 `Jest did not exit one second after the test run has completed.` 且进程不退出（台账 P3-40 (16) j)）。本笔：`startFakeRelay` 把起过的桩登记到模块级 `activeRelay`，`close` 缓存 Promise 做成幂等，`afterEach` 兜底 `await activeRelay?.close()`。用例体内 7 处 `await relay.close()` 不动（先关一次，`afterEach` 再等同一个 Promise）。
+`apps/tianshu-server/test/relay/relay-client-renew.spec.ts` 的 7 个用例各自在用例体内 `await relay.close()`，`afterEach` 只 `stopHeadlessRelay()` + `fetchMock.mockRestore()`；`FakeRelay.close()` 不幂等（每次都重新 `wss.close`）。用例在 `relay.close()` 之前失败时桩不关，它的 `WebSocketServer` 把事件循环吊住——jest 打出 `Jest did not exit one second after the test run has completed.` 且进程不退出（台账 P3-172 (16) j)）。本笔：`startFakeRelay` 把起过的桩登记到模块级 `activeRelay`，`close` 缓存 Promise 做成幂等，`afterEach` 兜底 `await activeRelay?.close()`。用例体内 7 处 `await relay.close()` 不动（先关一次，`afterEach` 再等同一个 Promise）。
 
 - [ ] **Step 5: 一次性探针——让一个用例在 `relay.close()` 之前抛错，确认先红**
 
@@ -789,7 +789,7 @@ index b5a59cb2..b0f69337 100644
 
 ### B2: 两条浏览器冒烟与系统代理解耦（`fix-t4.cjs`）
 
-两条冒烟里 chromium 的启动参数是产品代码写死的，没有代理相关的口子，浏览器跟随系统代理。系统代理是一条取不回来的 PAC 时，Chromium 处理首个请求（哪怕目标是 127.0.0.1）前先取 PAC，取回超时 30 秒恰等于 uitest 的步骤预算——每个新起的浏览器首步必超时。批 4 起每次验证都靠仓外垫片（`NODE_OPTIONS=--require …/no-pac-shim.cjs`，台账 P3-38 (15) 测试侧）。本笔把垫片收进仓内、只挂在测试侧、零产品代码改动：
+两条冒烟里 chromium 的启动参数是产品代码写死的，没有代理相关的口子，浏览器跟随系统代理。系统代理是一条取不回来的 PAC 时，Chromium 处理首个请求（哪怕目标是 127.0.0.1）前先取 PAC，取回超时 30 秒恰等于 uitest 的步骤预算——每个新起的浏览器首步必超时。批 4 起每次验证都靠仓外垫片（`NODE_OPTIONS=--require …/no-pac-shim.cjs`，台账 P3-170 (15) 测试侧）。本笔把垫片收进仓内、只挂在测试侧、零产品代码改动：
 
 - `tests/lib/browser-direct-proxy.mjs`：给 `chromium.launch` 追加 `--proxy-server=direct://`。按进程 cwd 解析 playwright-core（落在被测代码同一棵 node_modules 树，补丁才打在同一个模块实例上）。
 - uitest 冒烟（`test:e2e:uitest`）：`main()` 里在首次 `import("playwright-core")` 之前动态 import 垫片——4 个浏览器启动位（含产品闭包 `electron/domains/ai/uitest/uitest-ipc.ts` 的那一个）全在同一进程、同一模块实例，打一处全覆盖。
@@ -1020,7 +1020,7 @@ index 00000000..49dbd052
 
 ### C1: 删成员、删死转发、订正注释（`fix-t7.cjs`）
 
-`HookOutcome.denied` 零生产者且从未有过：唯一写入点 `packages/tianshu-core/src/hooks/host.ts` 以六值的 `HookRunOutcome` 赋给这个字段，类型上不可达；`git log -S 'outcome: "denied"'` 全史零命中。TR 批 1 建行协议时预埋，HK 批 2 把「拒绝」语义放进了 `decision` + `outcome: blocked | success`（台账 P3-39 (20)）。没有消费者、死分支、i18n key 或测试随删（词表本就六键）；`@tianshu/protocol`、服务端 SDK / openapi、移动端都不暴露它。顺带两处：桌面 `hooks.api.ts` 的注释写「七值联合」（删成员后过时）；`packages/tianshu-core/src/hooks/config.ts` 对 `HookOutcome` 的转发全仓无人 import。服务端经 dist 消费 core 类型，改完要重建。
+`HookOutcome.denied` 零生产者且从未有过：唯一写入点 `packages/tianshu-core/src/hooks/host.ts` 以六值的 `HookRunOutcome` 赋给这个字段，类型上不可达；`git log -S 'outcome: "denied"'` 全史零命中。TR 批 1 建行协议时预埋，HK 批 2 把「拒绝」语义放进了 `decision` + `outcome: blocked | success`（台账 P3-171 (20)）。没有消费者、死分支、i18n key 或测试随删（词表本就六键）；`@tianshu/protocol`、服务端 SDK / openapi、移动端都不暴露它。顺带两处：桌面 `hooks.api.ts` 的注释写「七值联合」（删成员后过时）；`packages/tianshu-core/src/hooks/config.ts` 对 `HookOutcome` 的转发全仓无人 import。服务端经 dist 消费 core 类型，改完要重建。
 
 - [ ] **Step 1: 现状证据——成员只有定义处、历史上从未被产出**
 
@@ -1149,9 +1149,9 @@ index 0172800f..1dc42d4c 100644
 
 ## 不在本批（裁定，记入台账）
 
-- **导入携带 `modelId`（台账 P3-38 (8)）**：关闭为「已评估、不做」。记录协议本就有 `modelId`，丢在导入解析；但 `model.id` 是库本地自增代理键，跨数据根导入时同 id 很容易落在本人的另一个模型上——仿 `assistantId` 的归属校验挡不住，消息会被标成另一个模型（留痕面上错误信息比缺失信息更糟）。正确做法要在记录里带模型身份并按身份重映射，属协议扩展（新特性）。
-- **产品侧给用例浏览器一个代理口子（台账 P3-38 (15) 产品侧）**：维持归人。
-- **浏览器首用下载慢网络必红（台账 P3-38 (14) 前半）**：再评估后仍不做。服务端冒烟在本机靠脚本驱动（桩模型 + `E2E_MODEL_*` + `UITEST_BROWSER_PATH`），自动探测 Playwright 缓存只能去掉三项前提里的一项。
+- **导入携带 `modelId`（台账 P3-170 (8)）**：关闭为「已评估、不做」。记录协议本就有 `modelId`，丢在导入解析；但 `model.id` 是库本地自增代理键，跨数据根导入时同 id 很容易落在本人的另一个模型上——仿 `assistantId` 的归属校验挡不住，消息会被标成另一个模型（留痕面上错误信息比缺失信息更糟）。正确做法要在记录里带模型身份并按身份重映射，属协议扩展（新特性）。
+- **产品侧给用例浏览器一个代理口子（台账 P3-170 (15) 产品侧）**：维持归人。
+- **浏览器首用下载慢网络必红（台账 P3-170 (14) 前半）**：再评估后仍不做。服务端冒烟在本机靠脚本驱动（桩模型 + `E2E_MODEL_*` + `UITEST_BROWSER_PATH`），自动探测 Playwright 缓存只能去掉三项前提里的一项。
 - **三条 E2E 接入 CI**：维持归人（不改 `.github/`）。
 - **桌面 `electron/domains/face/relay-client.ts` 的空 error handler**：不随 A1 改——undici WebSocket 的 error 事件不带原因。
 - **`relay-main.ts` 的两处空 error handler**：公共中继对不可信入站连接的面，日志面克制是有意的。
@@ -1165,7 +1165,7 @@ index 0172800f..1dc42d4c 100644
 
 ## 执行记录（2026-12-22）
 
-分支 `chore/session-hooks-parkings-5`（worktree `.claude/worktrees/session-jsonl-hooks`），基线 main `20a59278`。执行顺序：范围盘点（复杂度台账 P3-38 / P3-39 / P3-40 的残余观察项逐条再评估，四路只读探查）→ 六笔处方由控制器逐笔预演、每笔留一次 WIP 提交（定稿重放）→ 计划落盘 → 三个任务各派一名全新实现者（sonnet，串行），每个任务后做任务审阅（sonnet）→ 整分支审阅（opus）→ 修复轮与范围化复审 → 终验矩阵与满负载复跑 → 收官文档。
+分支 `chore/session-hooks-parkings-5`（worktree `.claude/worktrees/session-jsonl-hooks`），基线 main `20a59278`。执行顺序：范围盘点（复杂度台账 P3-170 / P3-171 / P3-172 的残余观察项逐条再评估，四路只读探查）→ 六笔处方由控制器逐笔预演、每笔留一次 WIP 提交（定稿重放）→ 计划落盘 → 三个任务各派一名全新实现者（sonnet，串行），每个任务后做任务审阅（sonnet）→ 整分支审阅（opus）→ 修复轮与范围化复审 → 终验矩阵与满负载复跑 → 收官文档。
 
 ### 提交
 
@@ -1183,12 +1183,12 @@ index 0172800f..1dc42d4c 100644
 
 | 项 | 落点 | 证据 |
 |---|---|---|
-| relay 首连失败带传输层原因（台账 P3-40 (16) i)） | `apps/tianshu-server/src/relay/relay-client.ts`：`connectOnce` 的 ws error handler 留存 `error.message`，首连失败的 reject 文案为 `relay 首连失败：<原因>`、另打一行 `[relay-client] 连接错误` 告警；`test/relay/relay-client.spec.ts` 新增一条不需要 relay 在场的用例（连 `ws://127.0.0.1:1/ws`，断言拒连文案带 `ECONNREFUSED` 与告警行） | 先红（`1 failed, 12 passed`——reject 文案没有原因）后绿（`13 passed`）；漂移清单 `relay-client` 对定向过账 627 → 633，巡检 `[OK]` |
-| 桩 relay 兜底关停（台账 P3-40 (16) j)） | `test/relay/relay-client-renew.spec.ts`：`startFakeRelay` 把桩登记到模块级槽位，`afterEach` 统一 `close()`（幂等） | 探针（让某个用例在 close 之前失败）：修前 `jest exit=124`（看门狗 45 秒收掉，日志「Jest did not exit」1 行）→ 修后 `exit=1` 正常退出（0 行）→ 撤探针 `9 passed` |
-| 七处本地轮询助手收敛（台账 P3-40 (16) f′)） | `core/approval.spec` 与 `core/chat-resume-degrade.spec` 的 `waitForSpy`、`core/run-chat-stream.spec` 的 `waitFor`、`relay/crl.spec`、`relay/relay-client-renew.spec`、`team/uitest-executor.service.spec`、`team/uitest-run.controller.spec` 的本地 `waitFor`：删实现、换成一至五行委托（断言式委托 `waitFor`、谓词式委托 `waitForAsync`） | 七个 spec `141 passed`；非空转探针（把委托换成空转）`9 failed, 31 passed`——调用点确在使用助手 |
-| relay 抓帧 E2E 纳入类型门（台账 P3-40 (16) l)） | `apps/tianshu-desktop/tsconfig.e2e.json` 并入 `tests/ai/console/e2e-relay-e2e.ts`；该文件的被控面替身改「部分替身」写法（`FaceDepsStandIn`——对象型的面取 `Partial` 只查已给的成员、函数型的成员查整个签名），另修三处过期（抓帧 `role` 加 `null`、会话替身补 `unreadCount` / `lastMessage`、`respond` 改名 `respondRemember`） | 并入后先红恰 5 行 `error TS` → 0；可红性探针（把 `respondRemember` 改回旧名）恰 1 行 `TS2353`；修复轮探针（两个函数型成员改错形）修前编译得过、修后恰两行 `TS2322`；relay 抓帧 E2E 10 / 10 |
-| 两条浏览器冒烟与系统代理解耦（台账 P3-38 (15) 测试侧） | 新增 `apps/tianshu-desktop/tests/lib/browser-direct-proxy.mjs`（给 `chromium.launch` 追加 `--proxy-server=direct://`，按进程 cwd 解析 playwright-core）；uitest 链 `e2e-uitest-smoke.ts` 的 `main()` 入口动态 import；server 链 `e2e-smoke.ts` 两处无头端子进程 argv 带 `--import <file URL>` | 修前红（基线原样跑：路径 A 首步 `[0,"failed","步骤超时（30000ms）"]`，36 秒异常退出）；修后绿（uitest 61 / 61、服务端 64 / 64，均不带仓外垫片、`NODE_OPTIONS` 未设）；eslint 零输出、E2E 类型门 0、模块图守卫 10 / 10 |
-| 删 `HookOutcome.denied`（台账 P3-39 (20)） | `packages/tianshu-core/src/session-transcript/records.ts`（六值联合 + 注释）、`packages/tianshu-core/src/hooks/config.ts`（删对 `HookOutcome` 的 import 与 re-export）、`apps/tianshu-desktop/src-react/domains/ai/hooks/api/hooks.api.ts`（注释「七值」→「六值」） | 探针基线（`denied` 还在联合里时编译得过）→ 删后同一探针恰一行 `records.ts(35,14): error TS2322` → 撤探针零诊断；packages 60 文件 / 1059 条；core dist 重建、桌面 typecheck、服务端 `nest build` 均 exit 0 |
+| relay 首连失败带传输层原因（台账 P3-172 (16) i)） | `apps/tianshu-server/src/relay/relay-client.ts`：`connectOnce` 的 ws error handler 留存 `error.message`，首连失败的 reject 文案为 `relay 首连失败：<原因>`、另打一行 `[relay-client] 连接错误` 告警；`test/relay/relay-client.spec.ts` 新增一条不需要 relay 在场的用例（连 `ws://127.0.0.1:1/ws`，断言拒连文案带 `ECONNREFUSED` 与告警行） | 先红（`1 failed, 12 passed`——reject 文案没有原因）后绿（`13 passed`）；漂移清单 `relay-client` 对定向过账 627 → 633，巡检 `[OK]` |
+| 桩 relay 兜底关停（台账 P3-172 (16) j)） | `test/relay/relay-client-renew.spec.ts`：`startFakeRelay` 把桩登记到模块级槽位，`afterEach` 统一 `close()`（幂等） | 探针（让某个用例在 close 之前失败）：修前 `jest exit=124`（看门狗 45 秒收掉，日志「Jest did not exit」1 行）→ 修后 `exit=1` 正常退出（0 行）→ 撤探针 `9 passed` |
+| 七处本地轮询助手收敛（台账 P3-172 (16) f′)） | `core/approval.spec` 与 `core/chat-resume-degrade.spec` 的 `waitForSpy`、`core/run-chat-stream.spec` 的 `waitFor`、`relay/crl.spec`、`relay/relay-client-renew.spec`、`team/uitest-executor.service.spec`、`team/uitest-run.controller.spec` 的本地 `waitFor`：删实现、换成一至五行委托（断言式委托 `waitFor`、谓词式委托 `waitForAsync`） | 七个 spec `141 passed`；非空转探针（把委托换成空转）`9 failed, 31 passed`——调用点确在使用助手 |
+| relay 抓帧 E2E 纳入类型门（台账 P3-172 (16) l)） | `apps/tianshu-desktop/tsconfig.e2e.json` 并入 `tests/ai/console/e2e-relay-e2e.ts`；该文件的被控面替身改「部分替身」写法（`FaceDepsStandIn`——对象型的面取 `Partial` 只查已给的成员、函数型的成员查整个签名），另修三处过期（抓帧 `role` 加 `null`、会话替身补 `unreadCount` / `lastMessage`、`respond` 改名 `respondRemember`） | 并入后先红恰 5 行 `error TS` → 0；可红性探针（把 `respondRemember` 改回旧名）恰 1 行 `TS2353`；修复轮探针（两个函数型成员改错形）修前编译得过、修后恰两行 `TS2322`；relay 抓帧 E2E 10 / 10 |
+| 两条浏览器冒烟与系统代理解耦（台账 P3-170 (15) 测试侧） | 新增 `apps/tianshu-desktop/tests/lib/browser-direct-proxy.mjs`（给 `chromium.launch` 追加 `--proxy-server=direct://`，按进程 cwd 解析 playwright-core）；uitest 链 `e2e-uitest-smoke.ts` 的 `main()` 入口动态 import；server 链 `e2e-smoke.ts` 两处无头端子进程 argv 带 `--import <file URL>` | 修前红（基线原样跑：路径 A 首步 `[0,"failed","步骤超时（30000ms）"]`，36 秒异常退出）；修后绿（uitest 61 / 61、服务端 64 / 64，均不带仓外垫片、`NODE_OPTIONS` 未设）；eslint 零输出、E2E 类型门 0、模块图守卫 10 / 10 |
+| 删 `HookOutcome.denied`（台账 P3-171 (20)） | `packages/tianshu-core/src/session-transcript/records.ts`（六值联合 + 注释）、`packages/tianshu-core/src/hooks/config.ts`（删对 `HookOutcome` 的 import 与 re-export）、`apps/tianshu-desktop/src-react/domains/ai/hooks/api/hooks.api.ts`（注释「七值」→「六值」） | 探针基线（`denied` 还在联合里时编译得过）→ 删后同一探针恰一行 `records.ts(35,14): error TS2322` → 撤探针零诊断；packages 60 文件 / 1059 条；core dist 重建、桌面 typecheck、服务端 `nest build` 均 exit 0 |
 | 垫片的两个生效信号（终审 Minor 1，R237） | `tests/lib/browser-direct-proxy.mjs` 打补丁时向 stderr 写一行标记；`e2e-uitest-smoke.ts` 的 `assertBrowserDirectProxy` 在进程内断言补丁标记就在 `chromium.launch` 上；`e2e-smoke.ts` 的 `assertBrowserDirectProxyLoaded` 在两处无头端握手后查 stderr 尾部含该标记 | 探针：uitest 链改加载空模块 → 冒烟 1 秒内退出并指名垫片；server 链两处子进程去掉 `--import` → 两条链都红在握手之后、任何浏览器步骤之前；转绿 uitest 61 / 61、服务端 64 / 64 |
 | 修复轮的其余订正（R238–R241） | 四个谓词式委托的注释补「抛错语义」、两个 team spec 补「节拍 20ms」；`run-chat-stream.spec.ts` 改回一行包装（调用点逐字不动、2s 留作缺省）；A1 用例补 `stringContaining('ECONNREFUSED')`；漂移清单 note 的措辞与基线链补环、抓帧 `role` 字段注释；三处日期落款 12-21 → 12-22 | A1 探针（告警不带原因）：旧断言 13 passed → 补上后 1 failed；`run-chat-stream` 8 passed；四个 spec 95 passed |
 
@@ -1221,7 +1221,7 @@ index 0172800f..1dc42d4c 100644
 ### 计划与实际的订正
 
 - **T3（relay 抓帧 E2E 纳入类型门）的写法改判（R221 → R225）**：探查报告列出五处类型错，计划初版逐处补 no-op；控制器预演时发现 TS 对对象字面量的诊断是逐层揭示的——补齐五处后冒出第 6 处（会话替身缺 9 个成员），其后顶层还缺四个面（`ServerFaceDeps` 共 25 个顶层成员），全量补要上百行且接口每扩一次面就红一次。改为「部分替身」：对象型的面取 `Partial` 只查已给的成员，装配处一处断言。任务审阅又指出 `Partial<函数>` 是空对象——三个函数型的顶层成员初版不进类型门，修复轮改为函数型成员查整个签名。
-- **T6（导入携带 `modelId`）从「做」改判为「不做」（R218 → R219）**：计划范围盘点时据探查报告列为「协议里有、解析时静默丢了」的实现遗漏；复核后前提不成立——`model.id` 是库本地自增代理键，两个库各配过几个模型时 id 碰撞很常见，仿 `assistantId` 的归属校验挡不住「落在本人的另一个模型上」，要做须带模型身份并按身份重映射，属协议扩展。台账 P3-38 (8) 关闭为已评估。
+- **T6（导入携带 `modelId`）从「做」改判为「不做」（R218 → R219）**：计划范围盘点时据探查报告列为「协议里有、解析时静默丢了」的实现遗漏；复核后前提不成立——`model.id` 是库本地自增代理键，两个库各配过几个模型时 id 碰撞很常见，仿 `assistantId` 的归属校验挡不住「落在本人的另一个模型上」，要做须带模型身份并按身份重映射，属协议扩展。台账 P3-170 (8) 关闭为已评估。
 - **T4（浏览器直连）的形态订正三次（R223 → R226；R229）**：初版 `.cjs` + argv `--require`，被桌面 eslint 报 `no-require-imports`（桌面 `package.json` 是 `"type": "module"`）→ 改 ESM `.mjs` + `--import`；`--import` 的参数由裸绝对路径改 `file://` URL（Windows 上裸盘符路径会被当成 `c:` 协议拒掉）。
 - **服务端冒烟的一次假红（R227）**：修后首跑两条链 ⑥ 各在 120 秒处超时、批 run 行集为空——是控制器脚本漏带 `UITEST_BROWSER_PATH`（无头端在临时数据根下首用下载约 192 MiB，下载超时与轮询窗同为 120 秒），不是垫片的问题；补上变量后同一棵树 64 / 64。签名与 PAC 问题不同（PAC 问题是批 run 行在、步骤约 30 秒超时）。垫片只去掉「仓外 PAC 垫片」一项前提。
 - **探查报告的两处疏漏**：T3 的五处类型错不全（见上）；T6 的前提不成立（见上）。两处都是控制器预演 / 复核时抓到的，没有流到实现者手里。
@@ -1249,12 +1249,12 @@ index 0172800f..1dc42d4c 100644
 
 ### 残留
 
-1. **产品侧没有代理口子**（台账 P3-38 (15)）：`apps/tianshu-server/src/modules/team/uitest-executor.service.ts` 的 `defaultLaunch` 与桌面 `uitest-ipc.ts` 的 `chromium.launch` 不带代理相关启动参数——真用户在 PAC 不可达的网络下跑用例，首步同样超时。测试侧已由仓内垫片解耦；产品侧是否让用例浏览器无视系统代理归人。
-2. **CI 未接入四条 E2E**（台账 P3-38 (12)、P3-40 (16) l)）：`test:e2e:uitest`、`test:e2e:server`、`test:e2e:relayE2E`、`test:e2e:ui` 都只在验证矩阵脚本里单列为证；relay 抓帧 E2E 与服务端冒烟依赖服务端 dist 先建好。接入 CI 归人，本批未动 `.github/`。
+1. **产品侧没有代理口子**（台账 P3-170 (15)）：`apps/tianshu-server/src/modules/team/uitest-executor.service.ts` 的 `defaultLaunch` 与桌面 `uitest-ipc.ts` 的 `chromium.launch` 不带代理相关启动参数——真用户在 PAC 不可达的网络下跑用例，首步同样超时。测试侧已由仓内垫片解耦；产品侧是否让用例浏览器无视系统代理归人。
+2. **CI 未接入四条 E2E**（台账 P3-170 (12)、P3-172 (16) l)）：`test:e2e:uitest`、`test:e2e:server`、`test:e2e:relayE2E`、`test:e2e:ui` 都只在验证矩阵脚本里单列为证；relay 抓帧 E2E 与服务端冒烟依赖服务端 dist 先建好。接入 CI 归人，本批未动 `.github/`。
 3. **仓内垫片的两个前提**（R222，现有两个生效信号兜底——R237）：补丁依赖「uitest 链的四个启动位同进程、同一 playwright-core 实例」与「server 链跑的是 `nest build` 的 tsc 产物、`playwright-core` 是外部 require」——产品侧换构建方式（`build:bundle` 会内联）或改导入形态时垫片失效，两条冒烟当场红并指名垫片（不会静默绿、也不会误绿）。两个信号的已知边界：server 链查的是 stderr 尾部 2000 字符窗——无头端启动早期若有超过约 1.9KB 的 stderr 突发，标记会被挤出窗而假红（文案自解释，加宽窗是一行改动）；server 链的标记只证预载跑到了，「同一实例」由 uitest 链的同进程断言覆盖。
-4. **服务端冒烟仍需两项环境前提**（R227）：`UITEST_BROWSER_PATH` 指向已缓存的浏览器、`E2E_MODEL_*` 指向桩模型——有人在本机裸跑 `npm run test:e2e:server` 时 ⑥ 会在约 4 分钟后红（冒烟头注释已写明原因与解法）；团队链在 ⑥ 抛错后其后的聊天冒烟不执行，仍待实例（台账 P3-38 (14)）。
-5. **两处不收敛的本地轮询**（R217）：`relay/relay-client.spec.ts` 的 `pollUntil`（300ms 步长是调用方语义）；`team/member-guard.spec` 的 `waitForAuditCount` 本就是语义封装。另有两笔同债记在台账 P3-40 (16) f″)（R242）：三个 team spec 里逐字相同的内联 `readLogsUntil`（轮询读日志目录等标记），以及四个谓词式本地包装与共享 `waitFor` 的同名异义（改名 `waitUntil` 要动调用点）——都留到再动那些文件时一并处置。
+4. **服务端冒烟仍需两项环境前提**（R227）：`UITEST_BROWSER_PATH` 指向已缓存的浏览器、`E2E_MODEL_*` 指向桩模型——有人在本机裸跑 `npm run test:e2e:server` 时 ⑥ 会在约 4 分钟后红（冒烟头注释已写明原因与解法）；团队链在 ⑥ 抛错后其后的聊天冒烟不执行，仍待实例（台账 P3-170 (14)）。
+5. **两处不收敛的本地轮询**（R217）：`relay/relay-client.spec.ts` 的 `pollUntil`（300ms 步长是调用方语义）；`team/member-guard.spec` 的 `waitForAuditCount` 本就是语义封装。另有两笔同债记在台账 P3-172 (16) f″)（R242）：三个 team spec 里逐字相同的内联 `readLogsUntil`（轮询读日志目录等标记），以及四个谓词式本地包装与共享 `waitFor` 的同名异义（改名 `waitUntil` 要动调用点）——都留到再动那些文件时一并处置。
 6. **桌面 relay 首连失败仍只有签名**（R230）：桌面被控面用全局 WebSocket（undici），error 事件不带原因，没有可留存的东西；与今天一致。
 7. **`relay-main.ts` 的两处空 error handler**：公共中继对不可信入站连接的面，日志面克制是有意的，不动。
 8. **导入不携带 `modelId`**（R219）：已评估不做；日后做「跨机导入」再按「模型身份字段 + 按身份重映射」立新需求。
-9. **仍挂账**（复杂度台账）：零 hook 配置下每回合的毫秒级开销（P3-39 (15)(23)、P3-40 (10)）、`tool-gate.ts` 硬线去重、`chat-runner.service.ts` 外迁、桌面 `session-transcript.ts` 拆分、长寿命进程的门面会话态、twin 收编（P3-40 (9)，2027-06-30 前）；功能缺口与 spec §10 的后续项属新需求。
+9. **仍挂账**（复杂度台账）：零 hook 配置下每回合的毫秒级开销（P3-171 (15)(23)、P3-172 (10)）、`tool-gate.ts` 硬线去重、`chat-runner.service.ts` 外迁、桌面 `session-transcript.ts` 拆分、长寿命进程的门面会话态、twin 收编（P3-172 (9)，2027-06-30 前）；功能缺口与 spec §10 的后续项属新需求。

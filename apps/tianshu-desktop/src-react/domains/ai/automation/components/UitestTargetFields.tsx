@@ -149,7 +149,7 @@ export function UitestTargetFields({
             variant="link"
             size="sm"
             className="h-7 px-2"
-            onClick={() => navigate("/module/ai/uitest")}
+            onClick={() => navigate("/module/ai/uitest/cases")}
           >
             {t("chat:automation.create.uitestGoCreate")}
           </Button>

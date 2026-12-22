@@ -170,7 +170,7 @@ describe("parseTranscriptImport", () => {
     });
   });
 
-  // 导入加固（挂账清偿批 2，P3-38 (4)）：体积上限 + 消息记录结构校验
+  // 导入加固（挂账清偿批 2，P3-170 (4)）：体积上限 + 消息记录结构校验
   it("超体积上限 → TOO_LARGE；只有 blocksRaw / 块无字符串 type 的消息记录 → CORRUPT_LINES 带行号", () => {
     expect(
       parseTranscriptImport("x".repeat(TRANSCRIPT_IMPORT_MAX_BYTES + 1)),

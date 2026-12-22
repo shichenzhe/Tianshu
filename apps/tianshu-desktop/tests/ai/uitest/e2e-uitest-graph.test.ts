@@ -1,6 +1,6 @@
 /**
  * uitest E2E 冒烟的运行时模块图守卫（挂账清偿批 3，2026-12-21；台账
- * P3-38 (12)、P3-39 (9)）。`npm run test:e2e:uitest` 以 node 原生
+ * P3-170 (12)、P3-171 (9)）。`npm run test:e2e:uitest` 以 node 原生
  * type stripping（strip-types）直跑桌面 electron 域源码与 @tianshu/core
  * 源码拷贝件，三条约束此前只靠一次性脚本与真跑把守，这里钉进常规单测集：
  * 1. 闭包不含 WATCH 清单（node-only / LLM / Electron 依赖重的桌面文件——

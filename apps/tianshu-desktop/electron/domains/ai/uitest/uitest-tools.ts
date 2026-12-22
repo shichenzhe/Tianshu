@@ -82,14 +82,19 @@
  *   归属预检（final review P2-1——多账号数据根隔离面），列/读批 2 HAR
  *   录制产物（<harDir>/<caseId>/<ts>.har）供会话 LLM 提炼 netMocks 草案
  *   ——仅请求面摘要回喂（≤20 条截断计数，body 不出），提炼结果经
- *   save_case 的 configJson.netMocks 落库；
+ *   save_case 的 configJson.netMocks 落库；DR 批3 Task 5：清单的列举与
+ *   fileName 的穿越守卫改用 har-files 的 listHarFiles / isHarFileName（规则
+ *   单份——详情页的 HAR 清单通道与 runCase 的 harName 同一条），清单的
+ *   输出文本不变；
  * - save_case：steps 省略汇总轨迹（白名单 goto/act/expect/screenshot
  *   进，snapshot/extract/close 不进——R11 extract 是证据型无重放语义，
  *   Review Focus 3）；保存后 openEphemeral 独立 context 同步验证重放
  *   （runTestSteps + assertUrl 注入），步骤结果落库并回喂通过率/首
  *   失败（R10：更新模式且该用例最近 run failed → triggerType=heal）；
- *   验证 context 必 close（Review Focus 5）；createRun 后落库中断则
- *   run 就地 best-effort 收口 error（防悬挂 running——R12 只兜应用重启）；
+ *   finishRun 带失败归类 failureCategory（DR60——failureCategoryOf，与
+ *   replayCase 共用）；验证 context 必 close（Review Focus 5）；createRun
+ *   后落库中断则 run 就地 best-effort 收口 error（防悬挂 running——R12
+ *   只兜应用重启）；
  * - vault 写侧（三期 R34/R40/R41）：保存前导出活会话登录态
  *   （exportSessionStorageState）——空态跳过不铸；非空 sealSecret 入库，
  *   首存新铸（缺省名「<用例名>-<月日>」credentialName 可覆写）/更新
@@ -119,6 +124,7 @@ import {
   assertOmittedUploadsKept,
   backfillOmittedUploads,
   baselineFileName,
+  classifyUitestFailure,
   dialogMarkOf,
   dismissedDialogsSince,
   FRAME_PATH_MAX_DEPTH,
@@ -151,6 +157,7 @@ import {
   type StepOutcome,
   type UitestCaseConfig,
   type UitestDriver,
+  type UitestFailureHint,
   type UitestStep,
   type UitestUploadFile,
   type VisualContext,
@@ -159,6 +166,9 @@ import { assertUrl } from "../../security/assert-url";
 import { sealSecret } from "../../security/secret-field";
 import type { ToolContext, ToolDefinition } from "../agent/file-tools";
 import { fail } from "../agent/file-tools";
+import { describeCause } from "./ipc-args";
+import { isHarFileName, listHarFiles } from "./har-files";
+import { runDurationMs } from "./run-duration";
 import { CONTEXT_VIEWPORT, type UitestHost } from "./uitest-browser";
 import { annotateSnapshotFrames } from "./uitest-frame";
 import type UitestRepo from "./uitest.repo";
@@ -250,10 +260,6 @@ interface AriaSnapshotFace {
   ariaSnapshot(args: AriaSnapshotArgs): Promise<string>;
 }
 
-function describeCause(cause: unknown): string {
-  return cause instanceof Error ? cause.message : String(cause);
-}
-
 /** 快照回喂截断（PA 批 1）：在上限内最后一个换行处切——aria 表按全文解析，
  *  回喂里被截短的 ref（如 `[ref=e4300]` 只剩 `[ref=e430`）会指向表里另一个
  *  真实元素；上限内没有换行时退回硬切 */
@@ -273,8 +279,9 @@ function buildSnapshotFeed(raw: string, legend: string): string {
   return legend === "" ? feed : `${feed}\n[frame 图例] ${legend}`;
 }
 
-/** IO 异常是否 ENOENT（基线缺失判定的窄口径——其余 IO 异常不静默吞；
- *  与 uitest-ipc 同款单份各持（两文件互不 import 内部助手）） */
+/** IO 异常是否 ENOENT（基线缺失判定与 uitest_har 探目录的窄口径——其余
+ *  IO 异常不静默吞；与 uitest-ipc / har-files 同款单份各持（文件间互不
+ *  import 内部助手）） */
 function isEnoent(cause: unknown): boolean {
   return (cause as NodeJS.ErrnoException | null)?.code === "ENOENT";
 }
@@ -608,9 +615,23 @@ function makeCaptureVisual(
 
 /**
  * 验证重放产物落库（save_case 与 uitest:runCase 重放共用，T9 抽取单份）：
- * 失败步强制截图（spec §6）+ screenshot 步产物归档 runs 域 + 逐步
- * recordStepResult；截图失败仅缺 screenshotPath 不拦当步记录，
- * recordStepResult 失败向上抛由外层统一收口（error finishRun）。
+ * 逐步 recordStepResult，截图按两条规则落 runs 域（DR 批3 Task 3，DR76
+ * ——替换此前按分支的三条）：
+ * 1. 结果带 screenshot 就写它——视觉 expect 步的比对用视口图（三期 T2
+ *    语义：成败均归档，「设为新基线」的数据源 R29①——基线须视口图，
+ *    fullPage 与 R28 尺寸检查自锁，所以带图的恒走这条、不被整页兜底
+ *    覆盖）、screenshot 步的产物、每步截图补的图（DR74：开关打开时
+ *    通过 / 失败 / 异常的步各带一张视口图）；不限定 kind；
+ * 2. 没带图而状态是 failed：整轮跑完后的整页图兜底（spec §6 失败步强制
+ *    存证）——error 不兜（防基线污染的既有意图），跳过的步不截。
+ * 对开关没开的现有输入逐条等价：视觉断言步和截图步本来就带图，走第一条；
+ * 其余失败步不带图，走第二条。开关打开时失败步带的是失败当时的视口图
+ * ——比整轮跑完后的整页图更接近出错现场，兜底不再触达（DR76 原意）。
+ * 落盘面只此一处变动：uitest_save_case 的验证重放不传开关（行为不变）；
+ * 无头端有自己的一份落盘实现（apps/tianshu-server 的 uitest-executor
+ * service），不传开关、不动（DR75 / DR76）。
+ * 截图失败仅缺 screenshotPath 不拦当步记录，recordStepResult 失败向上抛由
+ * 外层统一收口（error finishRun）。
  * 三期 R27 扩参（步行持久化面透传）：diffImageRelPathByStep 由
  * replayCase 视觉 ctx（T6 接线）在 saveDiff 落盘后按步收集，缺省
  * undefined 行为逐字不变（无 diff 图步 diffImageRelPath 落 null）。
@@ -639,10 +660,8 @@ export async function persistUitestOutcomes(
     const occurrence = indexOccurrence.get(outcome.index) ?? 0;
     indexOccurrence.set(outcome.index, occurrence + 1);
     let screenshotPath: string | undefined;
-    if (outcome.kind === "expect" && outcome.screenshot) {
-      // 视觉 expect 步（三期 T2 语义）：outcome.screenshot=比对用视口图，
-      // 成败均归档（「设为新基线」数据源 R29①）——优先于失败步强制
-      // fullPage 存证（基线须视口图，fullPage 与 R28 尺寸检查自锁）
+    if (outcome.screenshot) {
+      // 结果带图就写它（视觉步的比对图、截图步的产物、每步截图补的图）
       screenshotPath = await repo.saveStepScreenshot(
         runId,
         outcome.index,
@@ -651,6 +670,7 @@ export async function persistUitestOutcomes(
         occurrence,
       );
     } else if (outcome.status === "failed") {
+      // 没带图而状态是 failed：整轮跑完后的整页图兜底（error 不兜——防基线污染的既有意图）
       const data = await driver.screenshot().catch(() => null);
       if (data) {
         screenshotPath = await repo.saveStepScreenshot(
@@ -661,14 +681,6 @@ export async function persistUitestOutcomes(
           occurrence,
         );
       }
-    } else if (outcome.kind === "screenshot" && outcome.screenshot) {
-      screenshotPath = await repo.saveStepScreenshot(
-        runId,
-        outcome.index,
-        outcome.screenshot,
-        shotsRootDir,
-        occurrence,
-      );
     }
     const diffImageRelPath = opts?.diffImageRelPathByStep?.get(outcome.index);
     await repo.recordStepResult(runId, {
@@ -682,6 +694,24 @@ export async function persistUitestOutcomes(
       ...(diffImageRelPath !== undefined ? { diffImageRelPath } : {}),
     });
   }
+}
+
+/**
+ * 失败归类（DR60）：replayCase（uitest-ipc）与 save_case 两处 finishRun
+ * 调用方共用——取运行级错误文本，没有就取第一个失败或异常步的结果文本，
+ * 交给 core classifyUitestFailure（七类词表）。通过的运行返回 undefined
+ * （repo 不落键）；两处都没有文本归 unknown（词表空串兜底）
+ */
+export function failureCategoryOf(
+  status: "passed" | "failed" | "error",
+  error: string | undefined,
+  outcomes: readonly StepOutcome[],
+): UitestFailureHint | undefined {
+  if (status === "passed") return undefined;
+  const firstBad = outcomes.find(
+    (o) => o.status === "failed" || o.status === "error",
+  );
+  return classifyUitestFailure(error ?? firstBad?.detail ?? "");
 }
 
 // —— zod 参数面 ————————————————————————————————————————————————
@@ -1531,39 +1561,49 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
       }
       const caseDir = path.join(deps.harDir(), String(args.caseId));
       if (args.fileName === undefined) {
-        let names: string[];
-        try {
-          names = (await fs.readdir(caseDir))
-            .filter((n) => n.endsWith(".har"))
-            .sort();
-        } catch {
+        // 目录不存在与「目录在但没有录制」是两句不同的引导——listHarFiles
+        // 对前者也回空数组，先探目录：只有 ENOENT 按目录不在，别的读错误
+        //（权限等）原样上抛（终审修复波 F-10——此前任何失败都按目录不在，
+        // 权限错会被读成没有录制；与 listHarFiles 同口径）
+        const dirExists = await fs.stat(caseDir).then(
+          () => true,
+          (cause: unknown) => {
+            if (isEnoent(cause)) return false;
+            throw cause;
+          },
+        );
+        if (!dirExists) {
           return fail(`该用例无 HAR 录制目录: ${caseDir}`);
         }
-        if (names.length === 0) {
+        // 清单按文件名升序（录制文件名是时间戳，即从旧到新）——listHarFiles
+        // 的次序（修改时间从新到旧）是给详情页的，这里排回会话侧一直以来的
+        // 次序；列举本身共用那一处（DR 批3 Task 5）
+        const files = (await listHarFiles(caseDir)).sort((a, b) =>
+          a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+        );
+        if (files.length === 0) {
           return fail(
             "该用例无 HAR 录制文件（replayCase 开 harReplay 后重放即录制）",
           );
         }
-        const lines = await Promise.all(
-          names.map(async (n) => {
-            const st = await fs.stat(path.join(caseDir, n)).catch(() => null);
-            return `- ${n}${st ? `（${Math.max(1, Math.round(st.size / 1024))}KB）` : ""}`;
-          }),
+        const lines = files.map(
+          (f) => `- ${f.name}（${Math.max(1, Math.round(f.size / 1024))}KB）`,
         );
         return [`HAR 录制清单（用例 ${args.caseId}）：`, ...lines].join("\n");
       }
       // P2-1 路径穿越守卫（批 3 传导收口）：fileName 经 path.join 拼
       // caseDir——`../`/`..\\` 形态可逃出 <harDir>/<caseId>/ 读数据根外
-      // 任意文件；照 storageState 先例（:421-427）双分隔符判定：basename
-      // 按平台 sep 解析，`..\\sec.har` 在 Linux 是合法文件名恒等原串而
-      // 放行、流转 Windows 消费侧即真穿越——`/`/`\` 任一出现即拒，两平台
-      // 口径一致（basename 复检保留为冗余防线）
-      if (
-        args.fileName.includes("/") ||
-        args.fileName.includes("\\") ||
-        args.fileName !== path.basename(args.fileName)
-      ) {
-        return fail("fileName 仅允许文件名（不含路径分隔符）");
+      // 任意文件。规则单份在 har-files 的 isHarFileName（DR 批3 Task 5）：
+      // 两个分隔符任一出现即拒——basename 按平台 sep 解析，`..\\sec.har` 在
+      // Linux 是合法文件名恒等原串而放行、流转 Windows 消费侧即真穿越，所以
+      // 分隔符判定要在两个平台一致；另拒含 NUL 的，并做 basename 复检（只多
+      // 拒 Windows 上带盘符的 `C:x.har`——按平台语义）；顺带要求以 .har 结尾
+      // （清单里只有 .har，读别的后缀本就没有出处）。文案点明「.har 文件名」
+      //（终审修复波 F-09）：给会话 LLM 读的提示要说清改后缀而不是改路径
+      if (!isHarFileName(args.fileName)) {
+        return fail(
+          "fileName 仅允许该用例 HAR 目录下的 .har 文件名（不含路径分隔符）",
+        );
       }
       const filePath = path.join(caseDir, args.fileName);
       let raw: string;
@@ -1785,32 +1825,39 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
               mintedCredentialId = created.id;
             }
           }
-          await repo.updateCase(args.caseId, ctx.userId, {
-            name: args.name,
-            description: args.description,
-            baseUrl: args.baseUrl,
-            stepsJson,
-            ...(configJsonPatch !== undefined
-              ? { configJson: configJsonPatch }
-              : {}),
-            ...(mintedCredentialId !== undefined
-              ? {
-                  credentialId: mintedCredentialId,
-                  // 终审 I1：新铸落位即清 legacy relPath 残留——vault 引用
-                  // 就位后 relPath 无读用途（读侧 credentialId 优先，R33
-                  // 回落仅在 credentialId 空时生效），清空=迁移完成，发布
-                  // 前置不再被残留 relPath 永久拒发（R85 引导可达）
-                  storageStateRelPath: null,
-                }
-              : exportedState !== null
+          // 版本来源（DR 批1 Task 6，DR61）：与 run 的 triggerType 同一个判定
+          // ——自愈保存记 heal，其余记 ai
+          await repo.updateCase(
+            args.caseId,
+            ctx.userId,
+            {
+              name: args.name,
+              description: args.description,
+              baseUrl: args.baseUrl,
+              stepsJson,
+              ...(configJsonPatch !== undefined
+                ? { configJson: configJsonPatch }
+                : {}),
+              ...(mintedCredentialId !== undefined
                 ? {
-                    // 就地刷新分支同款清残留（杂项收尾批核销 5df5bf99 边界
-                    // 说明预留的一行改动）：已铸凭据重录落位=迁移完成态，
-                    // 与新铸落点同口径；credentialId 不回写（引用不变）
+                    credentialId: mintedCredentialId,
+                    // 终审 I1：新铸落位即清 legacy relPath 残留——vault 引用
+                    // 就位后 relPath 无读用途（读侧 credentialId 优先，R33
+                    // 回落仅在 credentialId 空时生效），清空=迁移完成，发布
+                    // 前置不再被残留 relPath 永久拒发（R85 引导可达）
                     storageStateRelPath: null,
                   }
-                : {}),
-          });
+                : exportedState !== null
+                  ? {
+                      // 就地刷新分支同款清残留（杂项收尾批核销 5df5bf99 边界
+                      // 说明预留的一行改动）：已铸凭据重录落位=迁移完成态，
+                      // 与新铸落点同口径；credentialId 不回写（引用不变）
+                      storageStateRelPath: null,
+                    }
+                  : {}),
+            },
+            { versionSource: triggerType },
+          );
           caseId = args.caseId;
         } else {
           // 新建模式：有登录态先铸凭据再落用例引用（R33 写侧单轨 vault，
@@ -1828,28 +1875,32 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
             );
             credentialId = created.id;
           }
-          const row = await repo.createCase({
-            userId: ctx.userId,
-            workspaceId: ctx.workspaceId,
-            name: args.name,
-            description: args.description,
-            baseUrl: args.baseUrl,
-            stepsJson,
-            // fix r1 P0（裁定 a 最小修）：create 模式显式 null ≡ 缺席——新建
-            // 无「既有配置」可清，repo createCase :90 本就 ?? null 归一；
-            // 只展开字符串（repo 形参 configJson?: string，null 透传 TS2345）
-            ...(typeof configJsonPatch === "string"
-              ? { configJson: configJsonPatch }
-              : {}),
-            ...(credentialId !== undefined
-              ? {
-                  credentialId,
-                  // 终审 I1：新铸落位即显式 relPath null（行级恒 null，
-                  // 清空语义=迁移完成——与更新模式清残留同口径）
-                  storageStateRelPath: null,
-                }
-              : {}),
-          });
+          // 版本来源（DR 批1 Task 6，DR61）：AI 新建的用例第 1 版记 ai
+          const row = await repo.createCase(
+            {
+              userId: ctx.userId,
+              workspaceId: ctx.workspaceId,
+              name: args.name,
+              description: args.description,
+              baseUrl: args.baseUrl,
+              stepsJson,
+              // fix r1 P0（裁定 a 最小修）：create 模式显式 null ≡ 缺席——新建
+              // 无「既有配置」可清，repo createCase :90 本就 ?? null 归一；
+              // 只展开字符串（repo 形参 configJson?: string，null 透传 TS2345）
+              ...(typeof configJsonPatch === "string"
+                ? { configJson: configJsonPatch }
+                : {}),
+              ...(credentialId !== undefined
+                ? {
+                    credentialId,
+                    // 终审 I1：新铸落位即显式 relPath null（行级恒 null，
+                    // 清空语义=迁移完成——与更新模式清残留同口径）
+                    storageStateRelPath: null,
+                  }
+                : {}),
+            },
+            { versionSource: "ai" },
+          );
           caseId = row.id;
         }
       } catch (cause) {
@@ -1978,11 +2029,16 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
           passedSteps,
           failedSteps,
           totalSteps: steps.length,
-          durationMs: results.outcomes.reduce(
-            (sum, o) => sum + o.durationMs,
-            0,
-          ),
+          // 运行耗时不含块汇总行（终审修复 F-M1，见 run-duration；
+          // replayCase 同一处口径）
+          durationMs: runDurationMs(results.outcomes),
           ...(results.error !== undefined ? { error: results.error } : {}),
+          // DR60：失败归类由调用方算好传入（通过的运行 undefined——不落键）
+          failureCategory: failureCategoryOf(
+            results.status,
+            results.error,
+            results.outcomes,
+          ),
         });
         // 完成事件广播（P2 终审修 4）：照 replayCase 先例（uitest-ipc）
         // finishRun 落库后、返回前广播 {runId, caseId, status}——status
@@ -2058,6 +2114,11 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
               totalSteps: steps.length,
               durationMs: 0,
               error: `落库中断: ${describeCause(cause)}`,
+              failureCategory: failureCategoryOf(
+                "error",
+                describeCause(cause),
+                [],
+              ),
             })
             .catch(() => {});
           // 中断面同推（P2 终审修 4，先例同款：通知面不分成败路径；

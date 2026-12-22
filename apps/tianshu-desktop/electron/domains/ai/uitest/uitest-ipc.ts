@@ -10,29 +10,46 @@
  *   （browsers.json 经 require.resolve("playwright-core/package.json") 的
  *   dirname 拼取——exports map 不含 browsers.json 子路径）；降级系统 Edge
  *   （source==="channel"）记 Winston warn；
- * - IPC 二十五通道（handleUser userId）：CRUD 直通 repo；runList 先 getCase 验
- *   归属（testRun 无 userId 列——null 拒绝不查 runs）；runGet 走
- *   getRunWithSteps（归属内含）；traceRead（工程版批 5 EN13）同归属
+ * - IPC 通道数照实况数（目录与本地字段七个、复制用例一个与用例运行统计
+ *   一个在 uitest-ipc-organize.ts，批量运行两个在 uitest-ipc-batch.ts，跨
+ *   用例的运行查询（uitest:runListAll）与清理旧记录（uitest:runPrune）两个
+ *   在 uitest-ipc-runs.ts，详情页四个（uitest:caseVersions / caseVersionGet
+ *   / caseRollback / harList，DR 批3 Task 5）在 uitest-ipc-case-detail.ts，都
+ *   由本文件末尾转调注册；
+ *   handleUser userId）：
+ *   CRUD 直通
+ *   repo（caseCreate 多收目录与优先级两个可选键，DR 批1 Task 5 / DR67——目录
+ *   给了先过归属 DR66；caseUpdate 多收 configJson，DR 批3 Task 5 / DR45——
+ *   字符串先过 core 的 parseCaseConfig、不合法原样报错，null=清配置）；
+ *   runGet 走 getRunWithSteps（归属内含）；traceRead（工程版批 5 EN13）同归属
  *   形态读 runs/<runId>/trace.json（replayCase run 终态经 core
  *   buildUitestTrace 组装落盘——落盘失败吞错记日志不掩 run 结论；旧
- *   run 无档/损坏宽容 {trace:null}）；flakeSummary（工程版批 6 EN15）
- *   用例列表抖动率聚合——zod 入参 + 逐 id getCase 归属过滤（无权/
- *   不存在剔除不泄露存在性）+ repo 近窗终态聚合，查询失败泛捕回 []
- *   （徽标隐藏不炸列表）；screenshotRead 先 runGet 验归属 + 截图
- *   路径限定数据根 uitest/runs/<runId>/ 内（绑当次 runId，拼绝对路径后
- *   前缀校验，防 ../ 穿越与跨 run 越权读取；三期 R27 扩基线域
- *   uitest/baselines/<run.caseId>/——C1 同款绑定）；runCase 重放（无会话
- *   场景）：getCase → createRun(replay) → openEphemeral → runTestSteps →
- *   逐步落库 → finishRun → run 摘要（三期 R40：openEphemeral 前按用例行
- *   credentialId ?? relPath 解析登录态，vault 解封经临时文件，finally 删；
+ *   run 无档/损坏宽容 {trace:null}）；screenshotRead 先 runGet 验归属 + 截图
+ *   路径限定数据根下两个域内——uitest/runs/<runId>/（绑当次 runId，拼绝对
+ *   路径后前缀校验，防 ../ 穿越与跨 run 越权读取；diff 图同在本域）与
+ *   uitest/baselines/<run.caseId>/（三期 R27 扩基线域，绑当 run 所属用例
+ *   ——C1 同款绑定）；runCase 重放（无会话场景）：getCase → createRun(replay)
+ *   → openEphemeral → runTestSteps → 步骤结果整批落库（runTestSteps 返回后
+ *   persistUitestOutcomes 一次写入）→ finishRun → run 摘要（三期 R40：
+ *   openEphemeral 前按用例行 credentialId ?? relPath 解析登录态，vault 解封
+ *   经临时文件，finally 删；
  *   三期 Task 6：runTestSteps 注入真实文件 IO 的视觉 ctx——基线/ diff 落盘
  *   + saveDiff 相对路径经 persist 面入 testStepResult.diffImageRelPath）；
+ *   DR 批3 Task 3：位置参数从四个变五个——第五个 harName（DR46 / DR67，HAR
+ *   回放只传文件名，路径由主进程拼、归属先于文件系统，见
+ *   resolveRunCaseHarInput）；用例配置开了 stepScreenshots 时 runTestSteps
+ *   透传每步截图（DR75）；DR 批3 Task 4（DR30/DR33）：runTestSteps 的
+ *   onStep 把每条步骤结果推进主进程内存表（live-steps）并广播
+ *   uitest:stepFinished，运行结束（成败或重放中断）清表；runGet 在 run
+ *   仍 running 且内存表里有行时用内存行顶替库里的步骤行（截图与 diff
+ *   跑完落库才有——落库口径不动，裁定 B3-1）；
  *   uitest:setBaseline（三期 R29①）：视觉步「设为新基线」——校验 run→用例
  *   归属 + 视觉步判定（快照对位 expect matcher:screenshot，双层 gating 的
  *   IPC 侧）后复制该步视口 actual 覆盖基线；createRun 后落库中断
  *   best-effort error 收口
- *   （T8 修法：runId 已落行 → finishRun error）；observe 缺省 true（R21）：
- *   runStarted 事件 + runId 维度 CDP screencast 帧流随 run 启停（二期 T4）。
+ *   （T8 修法：runId 已落行 → finishRun error）；runStarted 事件恒发
+ *   （DR 批1 DR68）；observe 缺省 true（R21）时另开 runId 维度 CDP
+ *   screencast 帧流随 run 启停（二期 T4——帧流仍只在 observe 开）。
  * - 选取本机文件通道（PA 批 4b Task 7）：uitest:pickUploadFiles 不收入参——
  *   主进程开文件对话框并读文件（upload-pick 纯逻辑：超限/读不了进
  *   rejected），渲染层只拿到读好的内容、传不了路径（不给 AI 开放读取
@@ -79,7 +96,6 @@ import {
   type VisualContext,
 } from "@tianshu/core";
 import { ENDPOINTS } from "@tianshu/protocol";
-import { z } from "zod";
 import { handleUser } from "../../../commons/ipc-user";
 import Log from "../../../commons/Log";
 import prisma from "../../../commons/prisma-client";
@@ -97,11 +113,30 @@ import {
 } from "../../console/connections";
 import { registerTools } from "../agent/tool-registry";
 import { assertUrl } from "../../security/assert-url";
+import {
+  describeCause,
+  optionalIntId,
+  optionalString,
+  requireIntId,
+  requireNonEmptyString,
+  requirePriority,
+} from "./ipc-args";
 import UitestRepo from "./uitest.repo";
 import { CONTEXT_VIEWPORT, UitestHost } from "./uitest-browser";
 import { sanitizeSpecSaveName } from "./spec-save";
 import { readUploadFiles } from "./upload-pick";
-import { makeUitestTools, persistUitestOutcomes } from "./uitest-tools";
+import { runDurationMs } from "./run-duration";
+import { harCaseDir, resolveHarReplayInput } from "./har-files";
+import {
+  failureCategoryOf,
+  makeUitestTools,
+  persistUitestOutcomes,
+} from "./uitest-tools";
+import { registerUitestOrganizeIpc } from "./uitest-ipc-organize";
+import { registerUitestBatchIpc } from "./uitest-ipc-batch";
+import { registerUitestRunsIpc } from "./uitest-ipc-runs";
+import { registerUitestCaseDetailIpc } from "./uitest-ipc-case-detail";
+import type { BatchProgressEvent } from "./case-batch-run";
 import {
   resolveStorageState,
   CREDENTIAL_FIELD,
@@ -124,6 +159,7 @@ import {
   type RecorderStatus,
 } from "./recorder/recorder-host";
 import { readUitestLocale } from "./uitest-locale";
+import { clearLiveSteps, pushLiveStep, readLiveSteps } from "./live-steps";
 
 const nodeRequire = createRequire(import.meta.url);
 
@@ -215,22 +251,29 @@ export function uitestHost(): UitestHost {
  *  recordStatus/pickResult）复用本函数面——裁定沿用不改名，channel 联合
  *  与 payload 联合同步扩（渲染层契约载荷逐字：{step}/{status, error?}/
  *  {result}）；第三批 spec §3-5 起 recordStep/recordStatus 增可选 caseId
- *  （「有则带」——渲染层按本例过滤防多详情页串写） */
+ *  （「有则带」——渲染层按本例过滤防多详情页串写）；DR 批1 Task 8 起批量
+ *  运行进度 uitest:batchProgress（载荷 BatchProgressEvent：started /
+ *  finished / done 三相）同样复用本函数面；DR 批3 Task 4 起逐步结果
+ *  uitest:stepFinished（载荷 {runId, caseId}，每条步骤结果推进内存表后
+ *  广播一次）同复用——通道联合与 payload 联合同步扩 */
 function sendScreencastFrame(
   channel:
     | "uitest:screencastFrame"
     | "uitest:runStarted"
     | "uitest:runFinished"
+    | "uitest:stepFinished"
     | "uitest:recordStep"
     | "uitest:recordStatus"
-    | "uitest:pickResult",
+    | "uitest:pickResult"
+    | "uitest:batchProgress",
   payload:
     | { sessionId?: number; runId?: number; jpegBase64: string }
     | { runId: number; caseId: number }
     | { runId: number; caseId: number; status: "passed" | "failed" | "error" }
     | { step: UitestStep; caseId?: number }
     | { status: RecorderStatus; error?: string; caseId?: number }
-    | { result: PickResult },
+    | { result: PickResult }
+    | BatchProgressEvent,
 ): void {
   try {
     for (const win of BrowserWindow.getAllWindows()) {
@@ -356,23 +399,6 @@ export function installUitestTools(): void {
   );
 }
 
-function describeCause(cause: unknown): string {
-  return cause instanceof Error ? cause.message : String(cause);
-}
-
-function requireIntId(value: unknown, label: string): number {
-  if (typeof value !== "number" || !Number.isInteger(value)) {
-    throw new Error(`${label} 必须为整数`);
-  }
-  return value;
-}
-
-/** flakeSummary 入参（工程版批 6 EN15）：caseIds 为当前列表可见行 id
- *  （量级几十，200 上限防渲染层异常巨包撑爆通道——exportSpec 同款防御） */
-const flakeSummaryInputSchema = z.object({
-  caseIds: z.array(z.number().int()).min(1).max(200),
-});
-
 /** IO 异常是否 ENOENT（基线缺失判定的窄口径——其余 IO 异常不静默吞） */
 function isEnoent(cause: unknown): boolean {
   return (cause as NodeJS.ErrnoException | null)?.code === "ENOENT";
@@ -468,22 +494,6 @@ function makeReplayVisual(
     },
     diffByStep,
   };
-}
-
-/** 可选字符串字段校验（undefined 直通；非字符串抛错） */
-function optionalString(value: unknown, label: string): string | undefined {
-  if (value !== undefined && typeof value !== "string") {
-    throw new Error(`${label} 必须为字符串`);
-  }
-  return value as string | undefined;
-}
-
-/** 中心库通道非空字符串校验（connId/centralCaseId） */
-function requireNonEmptyString(value: unknown, label: string): string {
-  if (typeof value !== "string" || value.length === 0) {
-    throw new Error(`${label} 必须为非空字符串`);
-  }
-  return value;
 }
 
 /** 中心 get 端点 query 路径（casePull 的 server 面=get 端点，不另设通道
@@ -622,15 +632,55 @@ interface ReplayRunSummary {
   error: string | null;
 }
 
+/**
+ * uitest:runCase 的 HAR 回放入参解析（DR 批3 Task 3，DR46 / DR67）：两个入参
+ * （harReplayPath 路径形态——桌面 E2E 在用；harName 文件名形态——渲染层
+ * 「运行 ▾」菜单用）合成一个回放路径，规则在 har-files.ts。给了 harName
+ * 时先验用例归属、再碰文件系统：反过来的话，报错文案的差别（「HAR 文件
+ * 不存在」对「用例不存在或无权访问」）会成为别人 HAR 文件的存在性探针；
+ * 归属一律按 userId（仓库约定）。不给 harName 时不查行——既有
+ * harReplayPath 面的调用次序逐字不变（归属由 replayCase 开头那次查行把关）
+ */
+async function resolveRunCaseHarInput(
+  userId: number,
+  caseId: number,
+  harReplayPath: unknown,
+  harName: unknown,
+): Promise<string | undefined> {
+  if (
+    harName !== undefined &&
+    (await UitestRepo.getCase(caseId, userId)) === null
+  ) {
+    throw new Error("用例不存在或无权访问");
+  }
+  return resolveHarReplayInput(caseId, harReplayPath, harName);
+}
+
+/** uitest:caseUpdate 的 configJson 入参（DR 批3 Task 5，DR45）：字符串或
+ *  null（null=清配置回全缺省）；字符串先过 core 的 parseCaseConfig——不合法
+ *  原样上抛（坏配置落库后要到重放时才炸，保存时就该报）；类型不对抛
+ *  「configJson 必须为字符串或 null」。只校验不改写——落库的是渲染层给的
+ *  原串 */
+function requireCaseConfigJson(value: unknown): string | null {
+  if (value !== null && typeof value !== "string") {
+    throw new Error("configJson 必须为字符串或 null");
+  }
+  if (typeof value === "string") parseCaseConfig(value);
+  return value;
+}
+
 /** runCase 重放主体（无会话场景，spec §6）：createRun(triggerType 缺省
- *  replay) → 独立临时 context 跑 runTestSteps → 逐步落库（失败步截图）→
+ *  replay) → 独立临时 context 跑 runTestSteps → 步骤结果整批落库
+ *  （runTestSteps 返回后 persistUitestOutcomes 一次写入，含失败步截图）→
  *  finishRun → 摘要；createRun 后任一环中断 best-effort 把 run 收口 error
  *  （防悬挂 running——R12 启动清扫只兜应用重启）。二期参数化（automation
  *  定时回归 T3 复用）：opts.triggerType 透传 createRun（schedule），IPC 面
- *  不传 opts 行为逐字不变；opts.observe=true 接实时观察流（R21，spec §4）：
- *  createRun 后先推 uitest:runStarted {runId, caseId}（runId 先行，渲染层
- *  先挂观察区再收帧）→ 对 ephemeral page 开 CDP screencast 推 runId 帧
- *  （automation observe 与手动重放共用），执行完 finally stop；启动失败
+ *  不传 opts 除 runStarted 恒发（DR 批1 DR68——事件与 observe 解耦，「开始
+ *  运行」不取决于是否观察）外行为不变；createRun 后先推 uitest:runStarted
+ *  {runId, caseId}（runId 先行，渲染层先挂观察区再收帧），observe=true 时
+ *  再对 ephemeral page 开 CDP screencast 推 runId 帧（实时观察流，R21，
+ *  spec §4；帧流只在 observe 时开——automation observe 与手动重放共用），
+ *  执行完 finally stop；启动失败
  *  吞错不拖垮重放（照 T8 launchScreencast 口径，兜底 detach 已开会话）。
  *  三期 Task 1 完成事件：finishRun 后返回前广播 uitest:runFinished
  *  {runId, caseId, status}（status 与 finishRun 落库同源；重放中断 catch
@@ -648,7 +698,9 @@ interface ReplayRunSummary {
  *  - vars（EN2）：runTestSteps 收 mergeVars(cfg.vars, datasetRow,
  *    opts.varsOverride)（后层胜；varsOverride 为 IPC/调度触发面入参）；
  *  - datasets（EN5）：非空数组每行展开一条独立 run（聚合不合并——各 run
- *    独立 createRun/finishRun，摘要取首个失败 run，无失败取首个）；
+ *    独立 createRun/finishRun；返回摘要取 failed 的那组，多组都失败取
+ *    最后一组、首组是 error 时保持首组，没有 failed 取首组——选法全文见
+ *    replayCase 末尾的组装注释，规格 §15 DR66 订正）；
  *  - retryCount（EN5）：单 run 执行函数外围重试循环——仅 failed 重试、
  *    error 不重试（基建故障重试无益）、上限 2（schema 面 zod 钳制），
  *    重试轮次经返回摘要 error 前缀「[retry 第N次]」留痕；每 attempt 全新
@@ -662,9 +714,24 @@ interface ReplayRunSummary {
  *  cfg.harReplay 开 → openEphemeral 注入 recordHarPath
  *  （uitest/har/<caseId>/<ts>.har，context close 落盘、写前 mkdirp），
  *  录制未落盘 Log.warn 留痕（close 链吞错的可观测面，不改 run 结论）。
+ *  DR 批3 Task 3（DR75）：cfg.stepScreenshots === true 时给 runTestSteps
+ *  落 stepScreenshots 键（每步截图——core 补的视口图挂在 outcome
+ *  screenshot 上，落盘规则见 persistUitestOutcomes）；没开不落键。只有本
+ *  函数会传（uitest_save_case 的验证重放与无头端都不传，DR76）。
+ *  DR 批3 Task 4（DR30/DR33，裁定 B3-1）：runTestSteps 的 onStep 每条步骤
+ *  结果产生时推进主进程内存表（live-steps）并广播 uitest:stepFinished
+ *  {runId, caseId}——运行中的结果页经 uitest:runGet 读内存行；内层 finally
+ *  末尾清表（成败与重放中断都触达；runTestSteps 之前的环节抛错时没有行，
+ *  无需清）。落库、trace 配对、失败步整页兜底图与 finishRun 的计数不动。
+ *  DR 批1 Task 2（DR60）：每条 run 行随 createRun 落数据集序号
+ *  datasetIndex（datasets 展开时第几组、从 1 起；无数据集不落键）与尝试
+ *  序号 attempt（从 1 起，重试每轮加一）；finishRun 带失败归类
+ *  failureCategory——成功路径经 failureCategoryOf 按运行级错误文本（没有
+ *  则第一个失败/异常步的 detail）归类，中断收口按中断原因归类。
  *  无 configJson（null）+ 无 varsOverride 时逐行为零变化（单 run、无
- *  重试、无注入键）。observe 面只对首个 run startScreencast——后续 run
- *  照发 runStarted/runFinished 帧不开 CDP 流（帧流绑 run 生命周期）。 */
+ *  重试、无注入键）。帧流面只对首个 run startScreencast 且只在 observe 时
+ *  开——后续 run 事件照发（runStarted 恒发）不开 CDP 流（帧流绑 run
+ *  生命周期）。 */
 export async function replayCase(
   userId: number,
   caseId: number,
@@ -711,26 +778,33 @@ export async function replayCase(
     harMocks = converted.mocks;
   }
   const observe = opts.observe === true;
-  // screencast 只挂首个 run：首 run 的 executeOnce 消费置 false，后续 run
-  // 只发 runStarted/runFinished 帧不开 CDP 流
+  // screencast 只挂首个 run 且只在 observe 时开（DR68 runStarted 事件恒发
+  // 不受此限）：首 run 的 executeOnce 消费置 false，后续 run 只发事件帧
+  // 不开 CDP 流
   let screencastPending = observe;
   /** 单 run 执行单元（createRun → 登录态/浏览器 → runTestSteps → 落库 →
    *  finishRun → 完成帧 → 摘要）：datasets 每行与 retry 每 attempt 各调
    *  一次（全新 run 行 + 全新 RUN_BUDGET_MS 预算）；基建面异常（登录态
    *  解析/openEphemeral/落库中断）best-effort 把当次 run 收口 error 后
-   *  原样上抛——由 replayCase 整体传播（与既有单 run 语义一致） */
+   *  原样上抛——由 replayCase 整体传播（与既有单 run 语义一致）。
+   *  datasetIndex / attempt（DR60）随 createRun 落列：数据集第几组（无
+   *  数据集 undefined 不落键）与第几次尝试（从 1 起） */
   const executeOnce = async (
-    datasetRow?: Record<string, string>,
+    datasetRow: Record<string, string> | undefined,
+    datasetIndex: number | undefined,
+    attempt: number,
   ): Promise<ReplayRunSummary> => {
     const run = await UitestRepo.createRun({
       caseId,
       triggerType: opts.triggerType ?? "replay",
       stepsSnapshotJson: row.stepsJson,
+      ...(datasetIndex !== undefined ? { datasetIndex } : {}),
+      attempt,
     });
     const runId = run.id;
-    if (observe) {
-      sendScreencastFrame("uitest:runStarted", { runId, caseId });
-    }
+    // DR68：runStarted 恒发（「开始运行」不取决于是否观察）；CDP 帧流
+    // 仍只在 observe 时开（下方 screencastPending）
+    sendScreencastFrame("uitest:runStarted", { runId, caseId });
     // 登录态解析提升到 try 外层：storage 在内层 finally（成功窗口）与
     // catch（openEphemeral 失败窗口）都触达 cleanup——rm force 幂等，
     // 两处重叠无害
@@ -744,10 +818,12 @@ export async function replayCase(
         dataRoot: appDataHome(),
         repo: UitestRepo,
       });
-      // EN8 HAR 录制：cfg.harReplay 开 → uitestHarDir()/<caseId>/<ts>.har
-      //（Playwright 语义 context close 落盘；写盘目录须存在，写前 mkdirp）
+      // EN8 HAR 录制：cfg.harReplay 开 → harCaseDir(caseId)/<ts>.har
+      //（<uitestHarDir>/<caseId>/——与 harList / runCase 取回放共用 har-files
+      // 的拼法；Playwright 语义 context close 落盘，写盘目录须存在，写前
+      // mkdirp）
       harPath = cfg?.harReplay
-        ? path.join(uitestHarDir(), String(row.id), `${Date.now()}.har`)
+        ? path.join(harCaseDir(row.id), `${Date.now()}.har`)
         : undefined;
       if (harPath !== undefined) {
         await mkdir(path.dirname(harPath), { recursive: true });
@@ -814,6 +890,16 @@ export async function replayCase(
           harMocks.length > 0
             ? { netMocks: [...(cfg?.netMocks ?? []), ...harMocks] }
             : {}),
+          // DR 批3 Task 3（DR75）：每步截图只有桌面的 replayCase 会传——
+          // 用例配置开了（=== true）才落键，没开不落（选项对象逐键不变）
+          ...(cfg?.stepScreenshots === true ? { stepScreenshots: true } : {}),
+          // DR 批3 Task 4（DR30/DR33）：每条步骤结果产生即推进内存表并广播
+          // uitest:stepFinished——同步回调，只做内存操作与 best-effort 广播
+          //（不抛：core 把 onStep 抛错按运行级 error 处理）
+          onStep: (outcome) => {
+            pushLiveStep(runId, outcome);
+            sendScreencastFrame("uitest:stepFinished", { runId, caseId });
+          },
         });
         // EN13 trace 轻量版（批 5 裁定 6）：run 终态组装落盘——aria 经
         // 返回 outcomes 按引用可见（裁定 1，不经 onStep）；network 缓冲
@@ -862,11 +948,17 @@ export async function replayCase(
           passedSteps,
           failedSteps,
           totalSteps: steps.length,
-          durationMs: results.outcomes.reduce(
-            (sum, o) => sum + o.durationMs,
-            0,
-          ),
+          // 运行耗时不含块汇总行（终审修复 F-M1，见 run-duration）：通过的
+          // loop / branch 各有一条已覆盖子行耗时的汇总行，全加会把块时长
+          // 多算一遍——步骤计数三个字段的口径不动
+          durationMs: runDurationMs(results.outcomes),
           ...(results.error !== undefined ? { error: results.error } : {}),
+          // DR60：失败归类由调用方算好传入（通过的运行 undefined——不落键）
+          failureCategory: failureCategoryOf(
+            results.status,
+            results.error,
+            results.outcomes,
+          ),
         });
         // 完成事件（三期 Task 1）：finishRun 落库后、返回前广播——status 与
         // 落库/返回值同源；与 observe 解耦（observe=false 也推）
@@ -912,6 +1004,9 @@ export async function replayCase(
         // vault 临时文件随重放收口删除（凭据内容不驻盘长存；匿名重放
         // storage 为 null 跳过）
         await storage?.cleanup();
+        // DR 批3 Task 4：运行结束清掉内存表里的逐步结果——此后 runGet 回
+        // 库里的行（成败都走这里；重放中断同触达）
+        clearLiveSteps(runId);
       }
     } catch (cause) {
       // openEphemeral 失败窗口的临时文件回收（rm force 幂等，与 finally
@@ -924,6 +1019,7 @@ export async function replayCase(
         totalSteps: steps.length,
         durationMs: 0,
         error: `重放中断: ${describeCause(cause)}`,
+        failureCategory: failureCategoryOf("error", describeCause(cause), []),
       }).catch(() => {});
       // 完成事件 error 面（三期 Task 1）：中断收口后同样广播（收口本身
       // best-effort 已吞错），通知面不区分成败路径
@@ -936,19 +1032,24 @@ export async function replayCase(
     }
   };
   // EN5 外围组装：datasets 每行一 run（空/缺席 = 单 run 无 dataset 行）；
-  // retry 仅 failed 触发（error/基建上抛不重试）；返回摘要取首个失败 run，
-  // 无失败取首个（spec EN5 定案）。best! 安全：rows 至少一项、attempt 至少
-  // 执行一次，datasetResult 必非 null
-  const rows =
-    cfg?.datasets !== undefined && cfg.datasets.length > 0
-      ? cfg.datasets
-      : [undefined];
+  // retry 仅 failed 触发（error/基建上抛不重试）。返回摘要的选法（规格 §15
+  // DR66 订正——不是「首个失败 run」）：组间取 failed 的那组，多组都失败取
+  // 最后一组，首组是 error 时保持首组，没有 failed 取首组；组内末次尝试不是
+  // failed 就取末次，否则取首次。best! 安全：rows 至少一项、attempt 至少
+  // 执行一次，datasetResult 必非 null。DR60：datasetIndex 只在 datasets
+  // 展开时有值（第几组，从 1 起），attempt 恒落（内层循环变量加一）
+  const datasetRows = cfg?.datasets;
+  const hasDatasets = datasetRows !== undefined && datasetRows.length > 0;
+  const rows: Array<Record<string, string> | undefined> = hasDatasets
+    ? datasetRows
+    : [undefined];
   const retry = cfg?.retryCount ?? 0;
   let best: ReplayRunSummary | null = null;
-  for (const datasetRow of rows) {
+  for (const [i, datasetRow] of rows.entries()) {
+    const datasetIndex = hasDatasets ? i + 1 : undefined;
     let datasetResult: ReplayRunSummary | null = null;
     for (let attempt = 0; attempt <= retry; attempt++) {
-      const r = await executeOnce(datasetRow);
+      const r = await executeOnce(datasetRow, datasetIndex, attempt + 1);
       // EN16 批 6（D-i 补值后）：failed 重试轮 error 已非空（摘要组装点
       // 回退失败步 detail），retry 前缀链对 failed 轮同样生效——留痕增强
       // 非回归（现款仅 error 轮带前缀）
@@ -968,17 +1069,27 @@ export async function replayCase(
       datasetResult.status === "failed" &&
       best.status !== "error"
     ) {
-      best = datasetResult; // 返回摘要取首个失败 run，无失败取首个（spec EN5 定案）
+      best = datasetResult; // failed 组覆盖前面的 passed 组：多组都失败取最后一组；best 是 error（首组）时上面已拦，保持首组
     }
   }
   return best!;
 }
 
-/** 二十五通道注册（Application 装配调一次，browser-actions-ipc 先例；
+/** 通道注册（Application 装配调一次，browser-actions-ipc 先例；
  *  registry 可注入——中心库编排三通道消费连接注册表 request 面，测试
  *  注独立替身，registerServerIpc(registry) 同款口径；含第二批 Task 4
- *  录制四通道 recordStart/recordStop/pickStart/pickCancel；工程版批 6
- *  +flakeSummary；PA 批 4b +pickUploadFiles——通道计数照实况数，裁定 9） */
+ *  录制四通道 recordStart/recordStop/pickStart/pickCancel；PA 批 4b
+ *  +pickUploadFiles；DR 批1 Task 4 起末尾转调
+ *  registerUitestOrganizeIpc——目录与本地字段七通道（Task 4）、复制用例通道
+ *  （Task 5）与用例运行统计通道 caseRunStats（Task 7，取代批 6 的
+ *  flakeSummary）在 uitest-ipc-organize；DR 批1 Task 8 起末尾另调
+ *  registerUitestBatchIpc——批量运行两通道在 uitest-ipc-batch（replayCase
+ *  由这里注入）；DR 批2 Task 1 起末尾另调 registerUitestRunsIpc——跨用例
+ *  的运行查询通道 runListAll（Task 1）与清理旧记录通道 runPrune（Task 2）
+ *  在 uitest-ipc-runs；DR 批3 Task 5 起末尾另调
+ *  registerUitestCaseDetailIpc——详情页四通道 caseVersions / caseVersionGet
+ *  / caseRollback / harList 在 uitest-ipc-case-detail；通道计数照实况数，
+ *  见裁定 9） */
 export function registerUitestIpc(
   registry: ConnectionRegistry = serverConnections,
 ): void {
@@ -1004,6 +1115,8 @@ export function registerUitestIpc(
         baseUrl?: unknown;
         stepsJson?: unknown;
         tagsJson?: unknown;
+        folderId?: unknown;
+        priority?: unknown;
       },
     ) => {
       if (typeof input?.name !== "string" || input.name.length === 0) {
@@ -1018,14 +1131,32 @@ export function registerUitestIpc(
       // R10 空壳用例：stepsJson 可选，缺省 "[]"（建后进编辑器补步骤）
       const stepsJson =
         typeof input?.stepsJson === "string" ? input.stepsJson : "[]";
+      const workspaceId = requireIntId(input.workspaceId, "workspaceId");
+      // 目录与优先级（DR 批1 Task 5，DR67）都是可选键：没给就不落键（列默认
+      // null=未分组/未设置）；priority=0 是 P0，所以判的是给没给
+      const folderId = optionalIntId(input?.folderId, "folderId");
+      const priority =
+        input?.priority === undefined
+          ? undefined
+          : requirePriority(input.priority);
+      // 目录给了才查归属（DR66）：本人的、同一工作空间的目录才放行
+      if (folderId !== undefined) {
+        await UitestRepo.requireFolderInWorkspace(
+          folderId,
+          userId,
+          workspaceId,
+        );
+      }
       return UitestRepo.createCase({
         userId,
-        workspaceId: requireIntId(input.workspaceId, "workspaceId"),
+        workspaceId,
         name: input.name,
         description: optionalString(input.description, "description"),
         baseUrl: optionalString(input.baseUrl, "baseUrl"),
         stepsJson,
         tagsJson: optionalString(input.tagsJson, "tagsJson"),
+        folderId,
+        priority,
       });
     },
   );
@@ -1042,6 +1173,7 @@ export function registerUitestIpc(
         baseUrl?: unknown;
         stepsJson?: unknown;
         tagsJson?: unknown;
+        configJson?: unknown;
         enabled?: unknown;
         credentialId?: unknown;
         expectedUpdatedAt?: unknown;
@@ -1054,6 +1186,7 @@ export function registerUitestIpc(
         baseUrl?: string;
         stepsJson?: string;
         tagsJson?: string;
+        configJson?: string | null;
         enabled?: boolean;
         credentialId?: number | null;
       } = {};
@@ -1086,6 +1219,11 @@ export function registerUitestIpc(
           throw new Error("credentialId 必须为整数或 null");
         }
         clean.credentialId = patch.credentialId as number | null;
+      }
+      // DR 批3 Task 5（DR45）：用例级配置——字符串先过 core 的 parseCaseConfig
+      // （不合法原样报错：坏配置落库后要到重放时才炸），null=清配置回全缺省
+      if (patch?.configJson !== undefined) {
+        clean.configJson = requireCaseConfigJson(patch.configJson);
       }
       // 编辑器一批 R8：本地乐观锁——仅人工编辑写径携带（AI save_case
       // 直调 repo 不经此，最后写入胜）
@@ -1122,6 +1260,7 @@ export function registerUitestIpc(
       observe: unknown,
       varsOverride: unknown,
       harReplayPath: unknown,
+      harName: unknown,
     ) => {
       // observe 可选（R21：手动重放用户在场，缺省 true 开实时观察流）；
       // automation 定时批不经此通道（executeUitestTask 直调 replayCase，
@@ -1155,35 +1294,36 @@ export function registerUitestIpc(
       if (harReplayPath !== undefined && typeof harReplayPath !== "string") {
         throw new Error("harReplayPath 必须为字符串");
       }
-      return replayCase(userId, requireIntId(caseId, "caseId"), {
+      // 两个 HAR 入参合成一个回放路径（DR 批3 Task 3：harName 只传文件名，
+      // 路径由主进程拼；归属先于文件系统——见 resolveRunCaseHarInput）
+      const id = requireIntId(caseId, "caseId");
+      const harPath = await resolveRunCaseHarInput(
+        userId,
+        id,
+        harReplayPath,
+        harName,
+      );
+      return replayCase(userId, id, {
         observe: observe !== false,
         ...(vars !== undefined ? { varsOverride: vars } : {}),
-        ...(harReplayPath !== undefined
-          ? { harReplayPath: harReplayPath as string }
-          : {}),
+        ...(harPath !== undefined ? { harReplayPath: harPath } : {}),
       });
-    },
-  );
-
-  handleUser(
-    "uitest:runList",
-    async (_event, userId, caseId: unknown, limit: unknown, slim: unknown) => {
-      const id = requireIntId(caseId, "caseId");
-      // testRun 无 userId 列：先验用例归属（null 拒绝——不泄露运行史）
-      const owned = await UitestRepo.getCase(id, userId);
-      if (!owned) throw new Error("用例不存在或无权访问");
-      const take =
-        typeof limit === "number" && Number.isInteger(limit) && limit > 0
-          ? limit
-          : undefined;
-      // slim（徽标查询）严格 boolean true 才剔除快照大列，其余缺省全量
-      return UitestRepo.listRuns(id, take, slim === true);
     },
   );
 
   handleUser("uitest:runGet", async (_event, userId, runId: unknown) => {
     // 归属内含（run → case → userId；非本人与不存在同报 null 不泄露存在性）
-    return UitestRepo.getRunWithSteps(requireIntId(runId, "runId"), userId);
+    const detail = await UitestRepo.getRunWithSteps(
+      requireIntId(runId, "runId"),
+      userId,
+    );
+    // DR 批3 Task 4（DR30/DR33）：run 还在跑且主进程内存表里有它的步骤
+    // 结果时，用内存行顶替库里的行（步骤结果跑完成批落库，运行中的结果页
+    // 靠内存行逐步显示；内存行没有截图与 diff）——归属验证在顶替之前；
+    // 不是 running 或还没有任何步完成（表里没这个 run）照旧回库里的行
+    if (detail === null || detail.run.status !== "running") return detail;
+    const live = readLiveSteps(detail.run.id);
+    return live === null ? detail : { ...detail, steps: live };
   });
 
   // EN13 trace 轻量版（批 5）：run 终态 trace.json 归属读——照 runGet
@@ -1205,34 +1345,6 @@ export function registerUitestIpc(
     } catch {
       // 旧 run 无 trace 或档损坏——宽容 null（前端段隐藏）
       return { trace: null };
-    }
-  });
-
-  // EN15 批 6：用例列表抖动率聚合（flaky 徽标数据源）——照 traceRead
-  // 邻位形态：zod 入参（坏入参即抛，requireIntId 族同口径）+ 逐 id
-  // getCase 归属过滤（无权/不存在直接从结果集剔除——不泄露存在性）+
-  // repo flakeSummaries 近窗终态聚合；try 泛捕——聚合查询失败回 []
-  // （warn 留痕，徽标隐藏不炸列表——照 traceRead {trace:null} 宽容口径）
-  handleUser("uitest:flakeSummary", async (_event, userId, input: unknown) => {
-    const { caseIds } = flakeSummaryInputSchema.parse(input);
-    try {
-      const owned = (
-        await Promise.all(
-          caseIds.map(async (caseId) => {
-            const row = await UitestRepo.getCase(caseId, userId);
-            return row ? caseId : null;
-          }),
-        )
-      ).filter((id): id is number => id !== null);
-      if (owned.length === 0) return [];
-      const map = await UitestRepo.flakeSummaries(owned, userId);
-      return owned.flatMap((caseId) => {
-        const summary = map.get(caseId);
-        return summary ? [{ caseId, ...summary }] : [];
-      });
-    } catch (cause) {
-      Log.warn("uitest flake 聚合查询失败（回空集，徽标隐藏）", cause);
-      return [];
     }
   });
 
@@ -1268,9 +1380,10 @@ export function registerUitestIpc(
       ) {
         throw new Error("截图路径越界");
       }
-      // EN12 批 4（Task 3 review P1-2 + Task 5 P2 顺序反转）：前端
-      // RunDetail 基线图仍拼旧名 relPath（step-<n>.png），而批 4 写侧一律
-      // 落新名——baselines 域旧名形状请求「新名候选优先」：同目录
+      // EN12 批 4（Task 3 review P1-2 + Task 5 P2 顺序反转）：运行结果页的
+      // 截图标签（run-viewer/screenshot-tab.tsx 的 baselineRelPath）仍拼旧名
+      // relPath（step-<n>.png），而批 4 写侧一律落新名——baselines 域旧名形状
+      // 请求「新名候选优先」：同目录
       // step-<n>@*.png 取 mtime 最新（多 viewport 并存取最新=预览近似
       // 语义），命中即返回；「旧名文件存在 + bless 落新名」混合并存窗口
       // 里旧名直读会滞留 bless 前旧图（执行面 loadBaseline 新名优先，
@@ -1835,4 +1948,29 @@ export function registerUitestIpc(
   handleUser("uitest:pickCancel", async () => {
     recorderHost().cancelPick();
   });
+
+  // 目录与本地字段七通道（DR 批1 Task 4）与复制用例通道（DR 批1 Task 5）在
+  // 独立文件注册——Application 装配与 E2E 冒烟都只调本函数，通道集合对外
+  // 仍是这一个入口
+  registerUitestOrganizeIpc();
+
+  // 批量运行两通道（DR 批1 Task 8，DR23/DR69）：顺序执行与停止在
+  // case-batch-run.ts（纯逻辑），这里注入无会话重放——用例页的批量运行不
+  // 带实时画面（observe=false，DR23）；进度经 sendScreencastFrame 推
+  // batchProgress
+  registerUitestBatchIpc({
+    replay: (userId, caseId) => replayCase(userId, caseId, { observe: false }),
+    emit: (event) => sendScreencastFrame("uitest:batchProgress", event),
+  });
+
+  // 跨用例的运行查询通道（DR 批2 Task 1，DR35/DR36/DR66）：运行记录页的
+  // 数据源——行 / 总数 / 分状态计数恒三条原生查询，归属过滤在 repo 的
+  // SQL 里；入参校验在 uitest-ipc-runs（ipc-args 助手）。DR 批2 Task 2 起
+  // 同一次调用另注册清理旧记录通道 uitest:runPrune（DR37）
+  registerUitestRunsIpc();
+
+  // 详情页四通道（DR 批3 Task 5，DR45/DR61–DR64/DR66）：版本历史 / 单版
+  // 读取 / 回滚，与已录 HAR 文件清单——归属校验与入参校验在
+  // uitest-ipc-case-detail，版本差异摘要在那里现算（core 的 version-diff）
+  registerUitestCaseDetailIpc();
 }

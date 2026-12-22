@@ -15,7 +15,9 @@
  * - 拉取到本地（R68 UI 入口，终审 I1）：列表行按钮调
  *   UitestApi.casePullFromTeam {centralCaseId, connId, workspaceId}
  *   （workspaceId=workspaces 首个，CaseListView 同款）；created 分流两
- *   成功文案（幂等=刷新不承诺新建），失败走 team.actionFailed
+ *   成功文案（幂等=刷新不承诺新建），失败走 team.actionFailed；拉取成功后
+ *   经 invalidateAfterCaseWrite 失效用例列表 / 运行记录列表 / 版本历史
+ *   （DR 批3 Task 15，台账 P3-139——预置缓存后直读 isInvalidated 断言）
  * - 编辑器换装 StepsEditor（第三批 Task 2，spec §2）：内核=StepsEditor
  *   表单⇄JSON 双模式（语义对齐 CaseDetailView——合法文本即时上抛/非法
  *   文本不上抛切回阻断）；保存前置完整度门（firstIncompleteStep 单源）
@@ -770,6 +772,46 @@ describe("TeamLibraryPanel 拉取到本地（R68 UI 入口，终审 I1）", () =
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith(COPY.pullFail),
     );
+  });
+
+  // 台账 P3-139：拉取经 upsertCentralCache 把团队侧的用例名写回本地缓存行，而
+  // 运行记录页的行 JOIN 的是用例行的当前值——此前只失效 ["uitest","cases"]，
+  // 旧用例名在运行记录页要留到缓存过期（全仓 staleTime 30 秒）
+  it("拉取成功后失效用例列表、运行记录列表与版本历史（三处列表都随拉取变）", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    // 预置三个前缀下各一条缓存（键形照取数方）与一条不在任何前缀下的对照。
+    // 直读缓存状态的 isInvalidated：它只被 invalidateQueries 置位——staleTime
+    // 缺省 0 时数据一落地就是 stale，isStale 钉不住「被失效」
+    const runsKey = ["uitest", "runs", "list", 7, "all", null, "all", "", 1];
+    const untouchedKey = ["uitest", "untouched"];
+    client.setQueryData(["uitest", "cases", 7], []);
+    client.setQueryData(runsKey, { rows: [], total: 0, counts: {} });
+    client.setQueryData(["uitest", "versions", 9], []);
+    client.setQueryData(untouchedKey, []);
+    render(
+      <QueryClientProvider client={client}>
+        <TeamLibraryPanel />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: COPY.pullButton }),
+    );
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(COPY.pullOk),
+    );
+    for (const [label, key] of [
+      ["用例列表", ["uitest", "cases", 7]],
+      ["运行记录列表", runsKey],
+      ["版本历史", ["uitest", "versions", 9]],
+    ] as const) {
+      await waitFor(() =>
+        expect(client.getQueryState(key)?.isInvalidated, label).toBe(true),
+      );
+    }
+    // 对照：失效按前缀点名，不是把整个 uitest 域一并标脏
+    expect(client.getQueryState(untouchedKey)?.isInvalidated).toBe(false);
   });
 });
 

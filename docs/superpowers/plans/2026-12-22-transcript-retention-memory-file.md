@@ -3902,7 +3902,7 @@ Expected: 八个 `exit=0`。桌面全量的通过数应为「基线 7434 条 + �
 
 ## 执行记录
 
-**执行方式**：SDD（子代理驱动）——每个任务派一个新的实现者（sonnet），任务审阅与范围化复审用 sonnet，整分支终审与终审修复波的复审用 opus（模型全部显式指定）；控制器不自己改代码。执行日期 2026-12-22，分支 `feat/transcript-retention-memory-file`，自 main 起 20 个提交，另加收官文档提交（本记录所在的提交）。裁定全文见 spec §12「执行期裁定」（RM22–RM27）与复杂度台账 P2-18 / P3-41。
+**执行方式**：SDD（子代理驱动）——每个任务派一个新的实现者（sonnet），任务审阅与范围化复审用 sonnet，整分支终审与终审修复波的复审用 opus（模型全部显式指定）；控制器不自己改代码。执行日期 2026-12-22，分支 `feat/transcript-retention-memory-file`，自 main 起 20 个提交，另加收官文档提交（本记录所在的提交）。裁定全文见 spec §12「执行期裁定」（RM22–RM27）与复杂度台账 P2-18 / P3-173。
 
 ### 提交链
 
@@ -3942,13 +3942,13 @@ Expected: 八个 `exit=0`。桌面全量的通过数应为「基线 7434 条 + �
 
 ### 终审
 
-整分支终审（opus，审阅覆盖 19 个提交）结论「With fixes」：Critical 0 / Important 3 / Minor 11；执行期裁定逐条独立评估，无一被否。3 条 Important 是：回车提交保留天数会发两次请求（任务审阅曾把它判为幂等——jsdom 对未聚焦元素的 `blur()` 是空操作，当时的用例没有 `focus()`，这条路径根本没执行）、桌面清扫日志缺目录与天数、记忆文件行查询键缺 userId。修复波 `8f50a146` 一次派发，范围化复审（opus）判八组发现全部 ADDRESSED、修复 diff 内新增 Critical 0 / Important 0 / Minor 1（`setTranscriptRetention` 因新增的四行非对象闸到 23 行，超「函数不超过 20 行」规则，登记 P3-41）。
+整分支终审（opus，审阅覆盖 19 个提交）结论「With fixes」：Critical 0 / Important 3 / Minor 11；执行期裁定逐条独立评估，无一被否。3 条 Important 是：回车提交保留天数会发两次请求（任务审阅曾把它判为幂等——jsdom 对未聚焦元素的 `blur()` 是空操作，当时的用例没有 `focus()`，这条路径根本没执行）、桌面清扫日志缺目录与天数、记忆文件行查询键缺 userId。修复波 `8f50a146` 一次派发，范围化复审（opus）判八组发现全部 ADDRESSED、修复 diff 内新增 Critical 0 / Important 0 / Minor 1（`setTranscriptRetention` 因新增的四行非对象闸到 23 行，超「函数不超过 20 行」规则，登记 P3-173）。
 
 ### 延期 Minor 的去向
 
 - 修复波收掉：T1-1（两个超长函数拆分）、T1-3（归一表补「enabled 缺席」一行）、T3-2（回车双提交）、T3-3（注释）、T5-1（根因注释）、T5-2（临时文件名）、T6-4（查询键）、T7-1（CLAUDE.md 措辞）、T6-2 的注释部分；终审新列的 Minor 里收掉 8 条（非对象 patch 错误码、原子写清理范围、超限文案、CLAUDE.md 措辞、`run` 注释、spec §11.6 限定、§9 代价表两行、服务端用例清场）。
 - 判不成立：T6-1（lint 规则 `preserve-caught-error` 查无实据）、T7-2（报告计数措辞）。
-- 留到后续（登记复杂度台账）：P2-18——画像读面的两处按用户隔离缺口（两个 `["personalization"]` 查询键不含 userId；通用 `settings:set` 可写任意 `personalization.<userId>.memoryProfile` 键），均为本批之前的既有行为；P3-41——本批的观察项与已知近似（时钟向前跳变、超限文件被整理截短、`fileInfo` 补建来源、无头端 malformed 重复告警、记忆文件行错误码映射与 i18n、启动回填竞窗、生产装配无直接测试、保留期面的零碎、复审新增的 23 行函数与 `daysOf` 重复调用、服务端 spec 清场范围）。
+- 留到后续（登记复杂度台账）：P2-18——画像读面的两处按用户隔离缺口（两个 `["personalization"]` 查询键不含 userId；通用 `settings:set` 可写任意 `personalization.<userId>.memoryProfile` 键），均为本批之前的既有行为；P3-173——本批的观察项与已知近似（时钟向前跳变、超限文件被整理截短、`fileInfo` 补建来源、无头端 malformed 重复告警、记忆文件行错误码映射与 i18n、启动回填竞窗、生产装配无直接测试、保留期面的零碎、复审新增的 23 行函数与 `daysOf` 重复调用、服务端 spec 清场范围）。
 
 ### 验证
 

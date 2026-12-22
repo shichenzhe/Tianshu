@@ -631,7 +631,8 @@ describe("TeamRunPanel 运行区", () => {
 
   // PA 批 4c 终审修复波（2026-12-16）：server 把每一步的 outcome.detail 都映射
   // 进 errorText——通过步挂着「出现对话框并已取消」的提示时它也非空。步骤行的
-  // 取色照 RunDetail 按状态：failed / error 红字，其余（通过步的提示）弱化色
+  // 取色照本地运行结果页的步骤清单按状态：failed / error 红字，其余（通过步的
+  // 提示）弱化色
   it("步骤行 errorText 的取色按状态：通过步的提示是弱化色，failed / error 才是红字", async () => {
     const DIALOG_NOTE =
       "出现对话框并已取消（未指定 dialog）：confirm「确定删除？」";

@@ -138,7 +138,7 @@ describe('会话记录无头端接线', () => {
     };
     expect(end.status).toBe('completed');
     expect(end.durationMs).toBeGreaterThanOrEqual(0);
-    // 挂账清偿批 2（P3-38 (3)）：turn_end 带 assistantMessageId——对齐桌面，
+    // 挂账清偿批 2（P3-170 (3)）：turn_end 带 assistantMessageId——对齐桌面，
     // 等于该回合落库 assistant 行的 id
     const rows = await db.prisma.messageRecord.findMany({
       where: { sessionId: session.id },

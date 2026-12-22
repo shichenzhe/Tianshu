@@ -435,7 +435,9 @@ export const ModelName = {
   testRun: 'testRun',
   testStepResult: 'testStepResult',
   credentialRecord: 'credentialRecord',
-  llmCalibration: 'llmCalibration'
+  llmCalibration: 'llmCalibration',
+  testFolder: 'testFolder',
+  testCaseVersion: 'testCaseVersion'
 } as const
 
 export type ModelName = (typeof ModelName)[keyof typeof ModelName]
@@ -451,7 +453,7 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
     omit: GlobalOmitOptions
   }
   meta: {
-    modelProps: "user" | "db_version" | "option" | "provider" | "model" | "assistant" | "workspace" | "session" | "message" | "mcpServer" | "toolPermission" | "skillRecord" | "skillStat" | "automationTask" | "automationRun" | "graphRunNode" | "automationStat" | "artifact" | "project" | "projectMember" | "projectBinding" | "planItem" | "planView" | "planItemAttachment" | "securityAuditLog" | "libraryItem" | "artifactFavorite" | "graphDefinition" | "vectorChunk" | "llmCallEvent" | "toolCallEvent" | "approvalPending" | "dataSourceConfig" | "appDefinition" | "testCase" | "testRun" | "testStepResult" | "credentialRecord" | "llmCalibration"
+    modelProps: "user" | "db_version" | "option" | "provider" | "model" | "assistant" | "workspace" | "session" | "message" | "mcpServer" | "toolPermission" | "skillRecord" | "skillStat" | "automationTask" | "automationRun" | "graphRunNode" | "automationStat" | "artifact" | "project" | "projectMember" | "projectBinding" | "planItem" | "planView" | "planItemAttachment" | "securityAuditLog" | "libraryItem" | "artifactFavorite" | "graphDefinition" | "vectorChunk" | "llmCallEvent" | "toolCallEvent" | "approvalPending" | "dataSourceConfig" | "appDefinition" | "testCase" | "testRun" | "testStepResult" | "credentialRecord" | "llmCalibration" | "testFolder" | "testCaseVersion"
     txIsolationLevel: TransactionIsolationLevel
   }
   model: {
@@ -3341,6 +3343,154 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
         }
       }
     }
+    testFolder: {
+      payload: Prisma.$testFolderPayload<ExtArgs>
+      fields: Prisma.testFolderFieldRefs
+      operations: {
+        findUnique: {
+          args: Prisma.testFolderFindUniqueArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testFolderPayload> | null
+        }
+        findUniqueOrThrow: {
+          args: Prisma.testFolderFindUniqueOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testFolderPayload>
+        }
+        findFirst: {
+          args: Prisma.testFolderFindFirstArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testFolderPayload> | null
+        }
+        findFirstOrThrow: {
+          args: Prisma.testFolderFindFirstOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testFolderPayload>
+        }
+        findMany: {
+          args: Prisma.testFolderFindManyArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testFolderPayload>[]
+        }
+        create: {
+          args: Prisma.testFolderCreateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testFolderPayload>
+        }
+        createMany: {
+          args: Prisma.testFolderCreateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        createManyAndReturn: {
+          args: Prisma.testFolderCreateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testFolderPayload>[]
+        }
+        delete: {
+          args: Prisma.testFolderDeleteArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testFolderPayload>
+        }
+        update: {
+          args: Prisma.testFolderUpdateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testFolderPayload>
+        }
+        deleteMany: {
+          args: Prisma.testFolderDeleteManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateMany: {
+          args: Prisma.testFolderUpdateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateManyAndReturn: {
+          args: Prisma.testFolderUpdateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testFolderPayload>[]
+        }
+        upsert: {
+          args: Prisma.testFolderUpsertArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testFolderPayload>
+        }
+        aggregate: {
+          args: Prisma.TestFolderAggregateArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.AggregateTestFolder>
+        }
+        groupBy: {
+          args: Prisma.testFolderGroupByArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.TestFolderGroupByOutputType>[]
+        }
+        count: {
+          args: Prisma.testFolderCountArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.TestFolderCountAggregateOutputType> | number
+        }
+      }
+    }
+    testCaseVersion: {
+      payload: Prisma.$testCaseVersionPayload<ExtArgs>
+      fields: Prisma.testCaseVersionFieldRefs
+      operations: {
+        findUnique: {
+          args: Prisma.testCaseVersionFindUniqueArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testCaseVersionPayload> | null
+        }
+        findUniqueOrThrow: {
+          args: Prisma.testCaseVersionFindUniqueOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testCaseVersionPayload>
+        }
+        findFirst: {
+          args: Prisma.testCaseVersionFindFirstArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testCaseVersionPayload> | null
+        }
+        findFirstOrThrow: {
+          args: Prisma.testCaseVersionFindFirstOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testCaseVersionPayload>
+        }
+        findMany: {
+          args: Prisma.testCaseVersionFindManyArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testCaseVersionPayload>[]
+        }
+        create: {
+          args: Prisma.testCaseVersionCreateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testCaseVersionPayload>
+        }
+        createMany: {
+          args: Prisma.testCaseVersionCreateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        createManyAndReturn: {
+          args: Prisma.testCaseVersionCreateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testCaseVersionPayload>[]
+        }
+        delete: {
+          args: Prisma.testCaseVersionDeleteArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testCaseVersionPayload>
+        }
+        update: {
+          args: Prisma.testCaseVersionUpdateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testCaseVersionPayload>
+        }
+        deleteMany: {
+          args: Prisma.testCaseVersionDeleteManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateMany: {
+          args: Prisma.testCaseVersionUpdateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateManyAndReturn: {
+          args: Prisma.testCaseVersionUpdateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testCaseVersionPayload>[]
+        }
+        upsert: {
+          args: Prisma.testCaseVersionUpsertArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testCaseVersionPayload>
+        }
+        aggregate: {
+          args: Prisma.TestCaseVersionAggregateArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.AggregateTestCaseVersion>
+        }
+        groupBy: {
+          args: Prisma.testCaseVersionGroupByArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.TestCaseVersionGroupByOutputType>[]
+        }
+        count: {
+          args: Prisma.testCaseVersionCountArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.TestCaseVersionCountAggregateOutputType> | number
+        }
+      }
+    }
   }
 } & {
   other: {
@@ -3957,7 +4107,12 @@ export const TestCaseScalarFieldEnum = {
   createdBySessionId: 'createdBySessionId',
   createdAt: 'createdAt',
   updatedAt: 'updatedAt',
-  lastRunAt: 'lastRunAt'
+  lastRunAt: 'lastRunAt',
+  folderId: 'folderId',
+  priority: 'priority',
+  lastRunId: 'lastRunId',
+  lastRunStatus: 'lastRunStatus',
+  version: 'version'
 } as const
 
 export type TestCaseScalarFieldEnum = (typeof TestCaseScalarFieldEnum)[keyof typeof TestCaseScalarFieldEnum]
@@ -3976,7 +4131,10 @@ export const TestRunScalarFieldEnum = {
   stepsSnapshotJson: 'stepsSnapshotJson',
   error: 'error',
   startedAt: 'startedAt',
-  finishedAt: 'finishedAt'
+  finishedAt: 'finishedAt',
+  failureCategory: 'failureCategory',
+  datasetIndex: 'datasetIndex',
+  attempt: 'attempt'
 } as const
 
 export type TestRunScalarFieldEnum = (typeof TestRunScalarFieldEnum)[keyof typeof TestRunScalarFieldEnum]
@@ -4025,6 +4183,37 @@ export const LlmCalibrationScalarFieldEnum = {
 } as const
 
 export type LlmCalibrationScalarFieldEnum = (typeof LlmCalibrationScalarFieldEnum)[keyof typeof LlmCalibrationScalarFieldEnum]
+
+
+export const TestFolderScalarFieldEnum = {
+  id: 'id',
+  userId: 'userId',
+  workspaceId: 'workspaceId',
+  parentId: 'parentId',
+  name: 'name',
+  createdAt: 'createdAt',
+  updatedAt: 'updatedAt'
+} as const
+
+export type TestFolderScalarFieldEnum = (typeof TestFolderScalarFieldEnum)[keyof typeof TestFolderScalarFieldEnum]
+
+
+export const TestCaseVersionScalarFieldEnum = {
+  id: 'id',
+  userId: 'userId',
+  caseId: 'caseId',
+  version: 'version',
+  source: 'source',
+  name: 'name',
+  baseUrl: 'baseUrl',
+  description: 'description',
+  tagsJson: 'tagsJson',
+  stepsJson: 'stepsJson',
+  configJson: 'configJson',
+  createdAt: 'createdAt'
+} as const
+
+export type TestCaseVersionScalarFieldEnum = (typeof TestCaseVersionScalarFieldEnum)[keyof typeof TestCaseVersionScalarFieldEnum]
 
 
 export const SortOrder = {
@@ -4273,6 +4462,8 @@ export type GlobalOmitConfig = {
   testStepResult?: Prisma.testStepResultOmit
   credentialRecord?: Prisma.credentialRecordOmit
   llmCalibration?: Prisma.llmCalibrationOmit
+  testFolder?: Prisma.testFolderOmit
+  testCaseVersion?: Prisma.testCaseVersionOmit
 }
 
 /* Types for Logging */

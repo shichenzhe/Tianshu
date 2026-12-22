@@ -1,11 +1,12 @@
 /**
- * uitest-ipc 单测（T9 装配）：九通道注册与安全义务——runList 越权先验
- * 归属（getCase null → 不查 runs）、screenshotRead 验归属 + 路径限数据根
- * uitest/runs/ 内（防 ../ 穿越）、runCase 重放 happy path（全 mock：repo/
- * host 不真启浏览器——openEphemeral 喂 fake page 经真实 makePlaywrightDriver
- * 适配）与落库中断 best-effort error 收口（runId 已落行 → finishRun error）。
+ * uitest-ipc 单测（T9 装配）：九通道注册与安全义务——screenshotRead 验
+ * 归属 + 路径限数据根 uitest/runs/ 内（防 ../ 穿越）、runCase 重放 happy
+ * path（全 mock：repo/host 不真启浏览器——openEphemeral 喂 fake page 经真实
+ * makePlaywrightDriver 适配）与落库中断 best-effort error 收口（runId 已落
+ * 行 → finishRun error）。
  * 二期 T4：runCase observe 观察流（缺省 true——runStarted 事件推送 + CDP
- * screencast 启停；false 零 CDP 零事件；replayCase 直调面 automation 透传）。
+ * screencast 启停；false 零 CDP；runStarted 自 DR 批1 起恒发；replayCase
+ * 直调面 automation 透传）。
  * 三期 Task 6（视觉）：replayCase 视觉 ctx 全链（捕获→基线落盘 / diff 超阈
  * →failed+diff 落盘+diffImageRelPath 入库）、screenshotRead baselines 域
  * 扩展（绑当 run 所属用例）、setBaseline（复制覆盖/非视觉步拒绝/跨用户拒绝）。
@@ -17,6 +18,46 @@
  * 串行链（stop 撞在途 start 排队执行）。
  * handleUser 经捕获 mock 直调 handler（file-write 先例）；prisma/electron/
  * UitestHost 全 stub（uitest-repo.test 先例）。
+ * DR 批1 Task 4（DR66/DR70）：目录与本地字段七通道（注册在
+ * uitest-ipc-organize.ts，registerUitestIpc 末尾转调）——入参校验、
+ * {updated, skipped} 出参、归属被拒不写；仓储语义在 uitest-repo.test。
+ * DR 批1 Task 5（DR24–DR26/DR67）：uitest:caseCreate 多收 folderId / priority
+ * 两个可选键；uitest:caseDuplicate（注册在 uitest-ipc-organize.ts）——入参
+ * 校验、归属被拒不写；仓储语义在 uitest-repo.test 同名 describe。
+ * DR 批1 Task 6（DR61）：prismaStub 补 testCaseVersion 桩——caseCreate /
+ * caseUpdate / caseDelete 自此走到版本记录，缺桩时写入失败被吞成 warn 而
+ * 测试照样绿；版本语义的断言在 uitest-repo.test「版本记录」。
+ * DR 批1 Task 7（DR28/DR72）：uitest:caseRunStats 取代批 6 的
+ * uitest:flakeSummary（通道总数不变——一删一加仍三十三）；通道只校入参与
+ * 透传，SQL 与归一在 uitest-repo.test。
+ * DR 批1 Task 8（DR23/DR69）：批量运行两通道 uitest:runMany /
+ * uitest:runManyCancel（注册在 uitest-ipc-batch.ts，registerUitestIpc 末尾
+ * 转调并注入 replayCase）——通道总数三十五；顺序执行、停止与事件时序的
+ * 状态机在 case-batch-run.test，这里钉通道面：observe=false（零 CDP）、
+ * batchProgress 载荷、入参校验（空/非整数/超过 500）、归属（别人的用例
+ * id 收进结果行、不建运行行）、进行中再发起被拒与停止通道接线。
+ * DR 批2 Task 1（DR35/DR36/DR66）：uitest:runListAll（注册在
+ * uitest-ipc-runs.ts）——通道总数三十六；入参校验与透传在
+ * uitest-ipc-runs.test，SQL 与归一在 uitest-repo.test，这里只钉注册。
+ * DR 批2 Task 2（DR37）：uitest:runPrune（同在 uitest-ipc-runs.ts）——通道
+ * 总数三十七；入参校验与透传在 uitest-ipc-runs.test，候选 SQL / 删行 /
+ * 重算 / 删目录在 uitest-repo.test 的 pruneRuns describe，这里只钉注册。
+ * DR 批3 Task 3（DR46 / DR74–DR76）：replayCase 的每步截图接线
+ * （cfg.stepScreenshots 透传 runTestSteps——runnerOverride.lastOptions 锚）
+ * 与 uitest:runCase 的第五个位置参数 harName（路径由主进程拼；归属先于
+ * 文件系统——fs 替身锚 existsSync / readFile 记调用）。
+ * DR 批3 Task 4（DR30/DR33，P3-99）：运行中的逐步结果——replayCase 给
+ * runTestSteps 的 onStep 推进内存表（live-steps）并广播 uitest:stepFinished
+ * （经 runnerOverride.lastOptions.onStep 手动驱动）；运行结束与重放中断都
+ * 清表；uitest:runGet 在 running 且内存里有行时顶替库里的步骤行。
+ * DR 批3 Task 5（DR45 / DR61–DR64）：uitest:caseUpdate 多收 configJson（字符串
+ * 先过 parseCaseConfig、不合法原样报错；null=清配置）；详情页四通道
+ * caseVersions / caseVersionGet / caseRollback / harList（注册在
+ * uitest-ipc-case-detail.ts）——通道总数四十一，这里只钉注册，入参校验与
+ * 透传在 uitest-ipc-case-detail.test；runGet 对别人的 runId 回 null（归属先于
+ * 内存表顶替）。
+ * DR 批3 Task 15（DR72）：删 uitest:runList——详情页重建后失去调用方（运行
+ * 记录标签页用带 caseId 的 uitest:runListAll）；通道总数四十。
  */
 import {
   existsSync,
@@ -29,6 +70,7 @@ import {
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { PNG } from "pngjs";
+import type { StepOutcome } from "@tianshu/core";
 import {
   beforeEach,
   afterEach,
@@ -73,8 +115,24 @@ const prismaStub = vi.hoisted(() => ({
     // appLocale）；per-test mockResolvedValue 配置具体值
     findMany: vi.fn(async (): Array<{ name: string; value: string }> => []),
   },
+  // 目录表（testFolder，DR 批1 v20）：目录与本地字段七通道消费
+  testFolder: {
+    findFirst: vi.fn(),
+    findMany: vi.fn(),
+    create: vi.fn(),
+    update: vi.fn(),
+    updateMany: vi.fn(),
+    deleteMany: vi.fn(),
+  },
+  // 版本历史表（testCaseVersion，DR 批1 v20——Task 6 起版本记录在仓储层）：
+  // 缺桩时版本写入失败会被吞成一条 warn，测试照样绿却没走到版本记录
+  testCaseVersion: {
+    create: vi.fn(),
+    deleteMany: vi.fn(),
+  },
   $transaction: vi.fn(),
   $executeRawUnsafe: vi.fn(),
+  $queryRawUnsafe: vi.fn(),
 }));
 
 const handleUserMock = vi.hoisted(() => vi.fn());
@@ -168,6 +226,47 @@ vi.mock("../../electron/domains/ai/uitest/binary-resolver", () => ({
   resolveChromiumBinary: resolveChromiumBinaryMock,
 }));
 
+/** @tianshu/core runTestSteps 替身钩（DR 批2 终审修复 F-M1）：缺省原样透传
+ *  （runner 全真，既有用例零影响）；个别用例经 next 塞一次返回值——要钉
+ *  「finishRun 的 durationMs 不含块汇总行」得让 outcomes 带一条汇总行，
+ *  真跑 runner 对 fake page 的各步行耗时都是 0、没有判别力（uitest-tools.test
+ *  的 runnerCalls.options 同款包装）。用例之间在 beforeEach 清掉没消费的。
+ *  DR 批3 Task 3：另记最近一次调用的选项实参（lastOptions，第 3 参）——
+ *  cfg.stepScreenshots 落键与否的透传锚（next 替换与否都记，beforeEach 清） */
+const runnerOverride = vi.hoisted(() => ({
+  next: null as null | (() => Promise<unknown>),
+  lastOptions: null as unknown,
+}));
+vi.mock("@tianshu/core", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@tianshu/core")>();
+  return {
+    ...actual,
+    runTestSteps: (...args: Parameters<typeof actual.runTestSteps>) => {
+      runnerOverride.lastOptions = args[2];
+      const once = runnerOverride.next;
+      if (once === null) return actual.runTestSteps(...args);
+      runnerOverride.next = null;
+      return once() as ReturnType<typeof actual.runTestSteps>;
+    },
+  };
+});
+
+/** fs 替身锚（DR 批3 Task 3）：包装转发 + 记调用——harName 的归属用例要钉
+ *  「先验用例归属、再碰文件系统」（existsSync / readFile 零调用），harName
+ *  命中用例要钉读盘路径就是拼出来的那个。实现透传真 fs，行为逐字不变
+ *  （skill-loader-peek.test 的 readFileSync 包装同款） */
+const fsSpy = vi.hoisted(() => ({ existsSync: vi.fn(), readFile: vi.fn() }));
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  fsSpy.existsSync.mockImplementation(actual.existsSync);
+  return { ...actual, existsSync: fsSpy.existsSync };
+});
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  fsSpy.readFile.mockImplementation(actual.readFile);
+  return { ...actual, readFile: fsSpy.readFile };
+});
+
 /** 录制宿主装配 deps 形状（RecorderHostDeps 的测试侧投影——参数宽化，
  *  直调驱动回调→广播接线断言） */
 interface RecorderDepsShape {
@@ -234,7 +333,15 @@ import {
   CREDENTIAL_FIELD,
   sweepStaleTempStorageStates,
 } from "../../electron/domains/ai/uitest/uitest-storage-state";
-import { appDataHome } from "../../electron/commons/paths";
+import { registerUitestBatchIpc } from "../../electron/domains/ai/uitest/uitest-ipc-batch";
+import type { BatchReplayResult } from "../../electron/domains/ai/uitest/case-batch-run";
+import {
+  clearLiveSteps,
+  pushLiveStep,
+  readLiveSteps,
+  type LiveStepRow,
+} from "../../electron/domains/ai/uitest/live-steps";
+import { appDataHome, uitestHarDir } from "../../electron/commons/paths";
 
 /** 测试用户 id（handleUser 剥 token 后注入） */
 const UID = 3;
@@ -316,6 +423,11 @@ function makeCaseRow(overrides: Record<string, unknown> = {}) {
     enabled: true,
     credentialId: null,
     storageStateRelPath: null,
+    folderId: null,
+    priority: null,
+    lastRunId: null,
+    lastRunStatus: null,
+    version: 1,
     ...overrides,
   };
 }
@@ -323,11 +435,13 @@ function makeCaseRow(overrides: Record<string, unknown> = {}) {
 beforeEach(() => {
   vi.clearAllMocks();
   browserWindowMock.getAllWindows.mockReturnValue([]);
+  runnerOverride.next = null;
+  runnerOverride.lastOptions = null;
   registerUitestIpc();
 });
 
 describe("registerUitestIpc 通道注册", () => {
-  it("二十五通道全注册（handleUser 捕获；三期 Task 5 起含凭据三通道 + Task 6 setBaseline + Task 8 exportSpec；四期 T4 +中心库编排三通道；四期四线 T3 +团队凭据上传编排；第二批 Task 4 +录制四通道；工程版批 5 +traceRead；批 6 +flakeSummary；PA 批 4b +pickUploadFiles）", () => {
+  it("四十通道全注册（handleUser 捕获；三期 Task 5 起含凭据三通道 + Task 6 setBaseline + Task 8 exportSpec；四期 T4 +中心库编排三通道；四期四线 T3 +团队凭据上传编排；第二批 Task 4 +录制四通道；工程版批 5 +traceRead；DR 批1 Task 7 +caseRunStats 取代批 6 flakeSummary；PA 批 4b +pickUploadFiles；DR 批1 Task 4 +目录与本地字段七通道；DR 批1 Task 5 +caseDuplicate；DR 批1 Task 8 +runMany/runManyCancel；DR 批2 Task 1 +runListAll；DR 批2 Task 2 +runPrune；DR 批3 Task 5 +详情页四通道 caseVersions/caseVersionGet/caseRollback/harList）", () => {
     const channels = vi
       .mocked(handleUserMock)
       .mock.calls.map(([ch]) => ch as string);
@@ -339,11 +453,10 @@ describe("registerUitestIpc 通道注册", () => {
         "uitest:caseDelete",
         "uitest:caseGet",
         "uitest:runCase",
-        "uitest:runList",
         "uitest:runGet",
         "uitest:screenshotRead",
         "uitest:traceRead",
-        "uitest:flakeSummary",
+        "uitest:caseRunStats",
         "uitest:setBaseline",
         "uitest:credentialList",
         "uitest:credentialRename",
@@ -358,9 +471,25 @@ describe("registerUitestIpc 通道注册", () => {
         "uitest:pickStart",
         "uitest:pickCancel",
         "uitest:pickUploadFiles",
+        "uitest:folderList",
+        "uitest:folderCreate",
+        "uitest:folderRename",
+        "uitest:folderDelete",
+        "uitest:caseSetFolder",
+        "uitest:caseSetPriority",
+        "uitest:caseSetEnabled",
+        "uitest:caseDuplicate",
+        "uitest:runMany",
+        "uitest:runManyCancel",
+        "uitest:runListAll",
+        "uitest:runPrune",
+        "uitest:caseVersions",
+        "uitest:caseVersionGet",
+        "uitest:caseRollback",
+        "uitest:harList",
       ]),
     );
-    expect(channels).toHaveLength(25);
+    expect(channels).toHaveLength(40);
   });
 
   it("caseGet 透传 getCase（userId 归属）", async () => {
@@ -486,45 +615,6 @@ describe("uitest:credential 三通道（三期 Task 5，R35/R36）", () => {
     expect(result).toEqual({ ok: true });
     expect(prismaStub.credentialRecord.deleteMany).toHaveBeenCalledWith({
       where: { id: 66, userId: UID },
-    });
-  });
-});
-
-describe("uitest:runList 越权防护（testRun 无 userId 列）", () => {
-  it("getCase null → 拒绝且不查 runs（不泄露运行史）", async () => {
-    prismaStub.testCase.findFirst.mockResolvedValue(null);
-    await expect(handler("uitest:runList")(undefined, UID, 5)).rejects.toThrow(
-      "用例不存在或无权访问",
-    );
-    expect(prismaStub.testRun.findMany).not.toHaveBeenCalled();
-  });
-
-  it("归属通过 → 透传 listRuns（limit 可选）", async () => {
-    prismaStub.testCase.findFirst.mockResolvedValue(makeCaseRow());
-    prismaStub.testRun.findMany.mockResolvedValue([]);
-    await handler("uitest:runList")(undefined, UID, 5, 20);
-    expect(prismaStub.testRun.findMany).toHaveBeenCalledWith({
-      where: { caseId: 5 },
-      orderBy: { id: "desc" },
-      take: 20,
-    });
-  });
-
-  it("归属通过 → 透传 slim 入参（true 注入 omit 剔除快照大列；未传不带 omit 键）", async () => {
-    prismaStub.testCase.findFirst.mockResolvedValue(makeCaseRow());
-    prismaStub.testRun.findMany.mockResolvedValue([]);
-    await handler("uitest:runList")(undefined, UID, 5, 1, true);
-    expect(prismaStub.testRun.findMany).toHaveBeenCalledWith({
-      where: { caseId: 5 },
-      orderBy: { id: "desc" },
-      take: 1,
-      omit: { stepsSnapshotJson: true },
-    });
-    // slim 未传（详情展开全量）：findMany 参数无 omit 键，行为不变
-    await handler("uitest:runList")(undefined, UID, 5);
-    expect(prismaStub.testRun.findMany).toHaveBeenLastCalledWith({
-      where: { caseId: 5 },
-      orderBy: { id: "desc" },
     });
   });
 });
@@ -780,7 +870,6 @@ function stubHappyPath() {
   prismaStub.testCase.findFirst.mockResolvedValue(makeCaseRow());
   prismaStub.testRun.create.mockResolvedValue({ id: 9 });
   prismaStub.testRun.update.mockResolvedValue({ caseId: 5 });
-  prismaStub.testCase.update.mockResolvedValue(makeCaseRow());
   // 落库中断用例的 mockRejectedValue 会跨用例残留（clearAllMocks 只清
   // calls 不清实现）——桩内统一还原健康实现，返回值 persist 不消费
   prismaStub.testStepResult.create.mockResolvedValue(undefined);
@@ -791,7 +880,7 @@ function stubHappyPath() {
 }
 
 describe("uitest:runCase 重放（openEphemeral 无会话场景）", () => {
-  it("happy path：createRun(replay)→openEphemeral→runTestSteps→逐步落库→finishRun", async () => {
+  it("happy path：createRun(replay)→openEphemeral→runTestSteps→步骤结果整批落库→finishRun", async () => {
     const { close } = stubHappyPath();
     const summary = (await handler("uitest:runCase")(undefined, UID, 5)) as {
       id: number;
@@ -816,6 +905,8 @@ describe("uitest:runCase 重放（openEphemeral 无会话场景）", () => {
         caseId: 5,
         triggerType: "replay",
         stepsSnapshotJson: '[{"kind":"goto","url":"/"}]',
+        // DR60：无数据集不落 datasetIndex，attempt 恒为 1
+        attempt: 1,
         status: "running",
       },
       select: { id: true },
@@ -838,13 +929,49 @@ describe("uitest:runCase 重放（openEphemeral 无会话场景）", () => {
       }),
       select: { caseId: true },
     });
-    // finishRun 同步 lastRunAt
-    expect(prismaStub.testCase.update).toHaveBeenCalledWith({
-      where: { id: 5 },
-      data: { lastRunAt: expect.any(Date) },
-    });
+    // finishRun 同步用例三个「最近」字段——原生 SQL 写（不再 update 用例
+    // 行，不刷新 updatedAt，DR59）
+    expect(prismaStub.testCase.update).not.toHaveBeenCalled();
+    expect(prismaStub.$executeRawUnsafe).toHaveBeenCalledWith(
+      expect.stringContaining(
+        "UPDATE testCase SET lastRunAt = ?, lastRunId = ?, lastRunStatus = ?",
+      ),
+      expect.any(Date),
+      9,
+      "passed",
+      9,
+      9,
+    );
     // 验证 context 必收口
     expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("finishRun 的 durationMs 不含块汇总行（终审修复 F-M1）：子行 10 + 20、汇总 30 → 30（不是 60）", async () => {
+    stubHappyPath();
+    // 带块的 outcomes（runner 平铺口径：子行与汇总行的 index 都是父步的）：
+    // 两轮 goto 各一行 + 一条「共 2 轮」的 loop 汇总行（durationMs 已覆盖子行）
+    runnerOverride.next = async () => ({
+      status: "passed",
+      outcomes: [
+        { index: 0, kind: "goto", status: "passed", durationMs: 10 },
+        { index: 0, kind: "goto", status: "passed", durationMs: 20 },
+        {
+          index: 0,
+          kind: "loop",
+          status: "passed",
+          durationMs: 30,
+          detail: "共 2 轮",
+        },
+      ],
+    });
+    await handler("uitest:runCase")(undefined, UID, 5);
+    // 步骤结果行三行照落（步骤计数的口径不动）；耗时只数子行
+    expect(prismaStub.testStepResult.create).toHaveBeenCalledTimes(3);
+    expect(prismaStub.testRun.update).toHaveBeenCalledWith({
+      where: { id: 9 },
+      data: expect.objectContaining({ status: "passed", durationMs: 30 }),
+      select: { caseId: true },
+    });
   });
 
   it("用例不存在/非本人 → 拒绝且不建 run", async () => {
@@ -939,6 +1066,15 @@ describe("replayCase 参数化 triggerType（automation 复用）", () => {
   });
 });
 
+/** 是否发出过凭据 lastUsedAt 的裸更新（「不 touch」断言的依据）：DR59 起
+ *  finishRun 也走 $executeRawUnsafe 写用例最近结果三字段，不能再断言整个
+ *  通道零调用——只看有没有 credentialRecord 的语句 */
+function touchedCredential(): boolean {
+  return prismaStub.$executeRawUnsafe.mock.calls.some((c) =>
+    String(c[0]).includes("credentialRecord"),
+  );
+}
+
 /** 重放读侧登录态（三期 T4，R40 一期欠账补建）：用例行 credentialId ??
  *  storageStateRelPath 两源回落——vault 解封→数据根临时文件→finally 删
  *  →touch；解封失败/凭据缺失 → run 收口 error 拒绝匿名照跑（四期对齐
@@ -986,7 +1122,6 @@ describe("replayCase 重放读侧登录态（R40 一期欠账补建）", () => {
     const cap = stubEphemeralCapture();
     prismaStub.testRun.create.mockResolvedValue({ id: 9 });
     prismaStub.testRun.update.mockResolvedValue({ caseId: 5 });
-    prismaStub.testCase.update.mockResolvedValue(makeCaseRow());
 
     await replayCase(UID, 5);
 
@@ -1047,9 +1182,15 @@ describe("replayCase 重放读侧登录态（R40 一期欠账补建）", () => {
       (finishCall?.[0] as { data?: { error?: string | null } } | undefined)
         ?.data?.error,
     ).toContain("凭据不可用");
+    // DR60：中断收口按中断原因归类——「uitest 凭据不可用（密钥不匹配…）」
+    // 不命中前四类、命中词表 credential 类（core failure-classify）
+    const finishData = (finishCall?.[0] as { data?: Record<string, unknown> })
+      .data;
+    expect(finishData.failureCategory).toBe("credential");
     // 解析失败先于浏览器启动——匿名照跑面彻底关闭
     expect(hostMock.openEphemeral).not.toHaveBeenCalled();
-    expect(prismaStub.$executeRawUnsafe).not.toHaveBeenCalled();
+    // 不 touch：中断收口的 finishRun 照写用例最近结果（DR59），凭据表零写入
+    expect(touchedCredential()).toBe(false);
   });
 
   it("credentialId 指向他人/缺失凭据（repo null）→ 同款 error 收口拒绝匿名照跑", async () => {
@@ -1064,7 +1205,7 @@ describe("replayCase 重放读侧登录态（R40 一期欠账补建）", () => {
     await expect(replayCase(UID, 5)).rejects.toThrow("凭据不可用");
 
     expect(hostMock.openEphemeral).not.toHaveBeenCalled();
-    expect(prismaStub.$executeRawUnsafe).not.toHaveBeenCalled();
+    expect(touchedCredential()).toBe(false);
   });
 
   it("无 credentialId 走 relPath 直读（数据根 join），不解封不 touch 不落临时文件", async () => {
@@ -1088,7 +1229,7 @@ describe("replayCase 重放读侧登录态（R40 一期欠账补建）", () => {
       ),
     });
     expect(secretFieldMock.openSecret).not.toHaveBeenCalled();
-    expect(prismaStub.$executeRawUnsafe).not.toHaveBeenCalled();
+    expect(touchedCredential()).toBe(false);
     expect(close).toHaveBeenCalledTimes(1);
   });
 
@@ -1114,7 +1255,6 @@ describe("replayCase 重放读侧登录态（R40 一期欠账补建）", () => {
     const cap = stubEphemeralCapture();
     prismaStub.testRun.create.mockResolvedValue({ id: 9 });
     prismaStub.testRun.update.mockResolvedValue({ caseId: 5 });
-    prismaStub.testCase.update.mockResolvedValue(makeCaseRow());
 
     await replayCase(UID, 5, { triggerType: "schedule", observe: false });
 
@@ -1223,9 +1363,12 @@ describe("uitest:runCase observe 观察流（二期 T4）", () => {
     };
 
     expect(summary.id).toBe(9);
-    // runStarted + runFinished（三期完成事件）两条；payload 逐字
+    // runStarted + stepFinished（DR 批3 Task 4，每条步骤结果一条——本例
+    // 一步）+ runFinished（三期完成事件）；payload 逐字
     expect(sends).toEqual([
       { channel: "uitest:runStarted", payload: { runId: 9, caseId: 5 } },
+      // DR 批3 Task 4：每条步骤结果一条 stepFinished（本例一步）
+      { channel: "uitest:stepFinished", payload: { runId: 9, caseId: 5 } },
       {
         channel: "uitest:runFinished",
         payload: { runId: 9, caseId: 5, status: "passed" },
@@ -1246,7 +1389,7 @@ describe("uitest:runCase observe 观察流（二期 T4）", () => {
     expect(close).toHaveBeenCalledTimes(1);
   });
 
-  it("observe=false：不推 runStarted、不开 screencast 会话（runFinished 与 observe 解耦仍推）", async () => {
+  it("observe=false：仍推 runStarted（DR68），但零 CDP——帧流只在 observe 时开", async () => {
     const sends = captureBroadcast();
     const { close, page } = stubHappyPath();
 
@@ -1259,6 +1402,9 @@ describe("uitest:runCase observe 观察流（二期 T4）", () => {
 
     expect(summary.id).toBe(9);
     expect(sends).toEqual([
+      { channel: "uitest:runStarted", payload: { runId: 9, caseId: 5 } },
+      // DR 批3 Task 4：每条步骤结果一条 stepFinished（本例一步）
+      { channel: "uitest:stepFinished", payload: { runId: 9, caseId: 5 } },
       {
         channel: "uitest:runFinished",
         payload: { runId: 9, caseId: 5, status: "passed" },
@@ -1277,6 +1423,8 @@ describe("uitest:runCase observe 观察流（二期 T4）", () => {
 
     expect(sends).toEqual([
       { channel: "uitest:runStarted", payload: { runId: 9, caseId: 5 } },
+      // DR 批3 Task 4：每条步骤结果一条 stepFinished（本例一步）
+      { channel: "uitest:stepFinished", payload: { runId: 9, caseId: 5 } },
       {
         channel: "uitest:runFinished",
         payload: { runId: 9, caseId: 5, status: "passed" },
@@ -1286,13 +1434,16 @@ describe("uitest:runCase observe 观察流（二期 T4）", () => {
     expect(page.__cdp.detach).toHaveBeenCalledTimes(1);
   });
 
-  it("replayCase 直调不传 observe（automation 缺省面）：无 runStarted 无 CDP，runFinished 仍推", async () => {
+  it("replayCase 直调不传 observe（automation 缺省面）：runStarted 与 runFinished 都推，零 CDP", async () => {
     const sends = captureBroadcast();
     const { page } = stubHappyPath();
 
     await replayCase(UID, 5);
 
     expect(sends).toEqual([
+      { channel: "uitest:runStarted", payload: { runId: 9, caseId: 5 } },
+      // DR 批3 Task 4：每条步骤结果一条 stepFinished（本例一步）
+      { channel: "uitest:stepFinished", payload: { runId: 9, caseId: 5 } },
       {
         channel: "uitest:runFinished",
         payload: { runId: 9, caseId: 5, status: "passed" },
@@ -1309,6 +1460,8 @@ describe("uitest:runCase observe 观察流（二期 T4）", () => {
 
     expect(sends).toEqual([
       { channel: "uitest:runStarted", payload: { runId: 9, caseId: 5 } },
+      // DR 批3 Task 4：每条步骤结果一条 stepFinished（本例一步）
+      { channel: "uitest:stepFinished", payload: { runId: 9, caseId: 5 } },
       {
         channel: "uitest:runFinished",
         payload: { runId: 9, caseId: 5, status: "passed" },
@@ -1348,6 +1501,8 @@ describe("uitest:runFinished 完成事件（三期 Task 1，与 observe 解耦�
     expect(summary.status).toBe("passed");
     expect(sends).toEqual([
       { channel: "uitest:runStarted", payload: { runId: 9, caseId: 5 } },
+      // DR 批3 Task 4：每条步骤结果一条 stepFinished（本例一步）
+      { channel: "uitest:stepFinished", payload: { runId: 9, caseId: 5 } },
       {
         channel: "uitest:runFinished",
         payload: { runId: 9, caseId: 5, status: "passed" },
@@ -1365,8 +1520,10 @@ describe("uitest:runFinished 完成事件（三期 Task 1，与 observe 解耦�
     };
 
     expect(summary.status).toBe("failed");
+    // 失败步也是一条步骤结果——stepFinished 照发（DR 批3 Task 4）
     expect(sends).toEqual([
       { channel: "uitest:runStarted", payload: { runId: 9, caseId: 5 } },
+      { channel: "uitest:stepFinished", payload: { runId: 9, caseId: 5 } },
       {
         channel: "uitest:runFinished",
         payload: { runId: 9, caseId: 5, status: "failed" },
@@ -1415,7 +1572,6 @@ describe("replayCase 视觉 ctx 全链（三期 Task 6，R25/R27）", () => {
     prismaStub.testCase.findFirst.mockResolvedValue(makeCaseRow({ stepsJson }));
     prismaStub.testRun.create.mockResolvedValue({ id: 9 });
     prismaStub.testRun.update.mockResolvedValue({ caseId: 5 });
-    prismaStub.testCase.update.mockResolvedValue(makeCaseRow());
     prismaStub.testStepResult.create.mockResolvedValue(undefined);
   }
 
@@ -1937,6 +2093,88 @@ describe("caseUpdate 扩展（编辑器第一批 spec R8/R9）", () => {
     expect(prismaStub.testCase.findFirst).not.toHaveBeenCalled();
   });
 
+  // DR 批3 Task 5（DR45）：configJson 进 patch——字符串或 null（null=清配置
+  // 回全缺省）；字符串先过 core 的 parseCaseConfig，不合法原样报错（坏配置
+  // 落库后要到重放时才炸）；类型不对在触仓储之前拒。patch 里没给 configJson
+  // 的既有用例（上面几条）钉的是「不落键」
+  it("configJson 合法 → 透传 repo（data 含那个字符串）", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue({
+      id: 5,
+      stepsJson: "[]",
+      centralId: null,
+    });
+    prismaStub.testCase.update.mockResolvedValue(makeCaseRow());
+    const configJson = JSON.stringify({
+      vars: { u: "alice" },
+      stepScreenshots: true,
+    });
+
+    await handler("uitest:caseUpdate")(undefined, UID, 5, { configJson });
+
+    expect(prismaStub.testCase.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 5 },
+        data: expect.objectContaining({ configJson }),
+      }),
+    );
+  });
+
+  it('configJson 是 {"retryCount":9}（取值超上限）→ 抛「configJson 校验失败：…」，不触仓储', async () => {
+    await expect(
+      handler("uitest:caseUpdate")(undefined, UID, 5, {
+        configJson: '{"retryCount":9}',
+      }),
+    ).rejects.toThrow("configJson 校验失败：");
+    expect(prismaStub.testCase.findFirst).not.toHaveBeenCalled();
+    expect(prismaStub.testCase.update).not.toHaveBeenCalled();
+  });
+
+  it("configJson 不是合法 JSON → 抛「configJson 解析失败：…」，不触仓储", async () => {
+    await expect(
+      handler("uitest:caseUpdate")(undefined, UID, 5, {
+        configJson: '{"vars":',
+      }),
+    ).rejects.toThrow("configJson 解析失败：");
+    expect(prismaStub.testCase.findFirst).not.toHaveBeenCalled();
+    expect(prismaStub.testCase.update).not.toHaveBeenCalled();
+  });
+
+  it("configJson: null → data 里 configJson: null（清配置回全缺省）", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue({
+      id: 5,
+      stepsJson: "[]",
+      centralId: null,
+    });
+    prismaStub.testCase.update.mockResolvedValue(makeCaseRow());
+
+    await handler("uitest:caseUpdate")(undefined, UID, 5, { configJson: null });
+
+    expect(prismaStub.testCase.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 5 },
+        data: expect.objectContaining({ configJson: null }),
+      }),
+    );
+  });
+
+  // 标题的 %s 取第一列的标签而不是值本身：%j 碰上数组实参会按 printf
+  // 参数表展开，%s 碰上对象只给 [object Object]
+  it.each([
+    ["数字", 5],
+    ["对象", {}],
+    ["布尔", true],
+    ["数组", []],
+  ])(
+    "configJson 是%s → 抛「configJson 必须为字符串或 null」，不触仓储",
+    async (_label, configJson) => {
+      await expect(
+        handler("uitest:caseUpdate")(undefined, UID, 5, { configJson }),
+      ).rejects.toThrow("configJson 必须为字符串或 null");
+      expect(prismaStub.testCase.findFirst).not.toHaveBeenCalled();
+      expect(prismaStub.testCase.update).not.toHaveBeenCalled();
+    },
+  );
+
   it('caseCreate stepsJson 缺省 → 落库 "[]"（空壳用例 R10）', async () => {
     prismaStub.testCase.create.mockResolvedValue(makeCaseRow());
     await handler("uitest:caseCreate")(undefined, UID, {
@@ -2356,7 +2594,6 @@ function stubRuns(
   prismaStub.testCase.findFirst.mockResolvedValue(makeCaseRow(caseRow));
   prismaStub.testRun.create.mockReset().mockResolvedValue({ id: 99 });
   prismaStub.testRun.update.mockResolvedValue({ caseId: 5 });
-  prismaStub.testCase.update.mockResolvedValue(makeCaseRow());
   prismaStub.testStepResult.create.mockResolvedValue(undefined);
   hostMock.openEphemeral.mockReset().mockImplementation(async () => ({
     page: makeFakePage(),
@@ -2522,6 +2759,47 @@ describe("replayCase 工程版参数化（Task 11：EN2 vars/EN5 datasets·retry
     expect(prismaStub.testRun.update).toHaveBeenCalledTimes(3);
   });
 
+  // DR 批1 Task 2（DR60）：失败归类与数据集/重试序号随 run 行落列——
+  // failureCategory 由 replayCase 算好传给 finishRun；datasetIndex /
+  // attempt 在 createRun 时写入
+  it("失败归类落库：失败步 detail 含超时文案 → finishRun 收到 failureCategory: timeout", async () => {
+    const { pages } = stubRuns({ stepsJson: '[{"kind":"goto","url":"/"}]' }, [
+      { id: 9, gotoRejects: true },
+    ]);
+    pages[0]!.goto.mockRejectedValue(new Error("Timeout 30000ms exceeded"));
+    await replayCase(UID, 5);
+    expect(
+      prismaStub.testRun.update.mock.calls[0]![0].data.failureCategory,
+    ).toBe("timeout");
+  });
+
+  it("datasetIndex / attempt 落列：两组数据集、第二组首跑失败重试通过 → 三条运行依次 1/1、2/1、2/2", async () => {
+    stubRuns(
+      {
+        stepsJson: '[{"kind":"goto","url":"/${u}"}]',
+        configJson: JSON.stringify({
+          datasets: [{ u: "alice" }, { u: "bob" }],
+          retryCount: 1,
+        }),
+      },
+      [{ id: 9 }, { id: 10, gotoRejects: true }, { id: 11 }],
+    );
+    await replayCase(UID, 5);
+    expect(prismaStub.testRun.create.mock.calls.map((c) => c[0].data)).toEqual([
+      expect.objectContaining({ datasetIndex: 1, attempt: 1 }),
+      expect.objectContaining({ datasetIndex: 2, attempt: 1 }),
+      expect.objectContaining({ datasetIndex: 2, attempt: 2 }),
+    ]);
+  });
+
+  it("没有数据集：datasetIndex 不落键，attempt 恒为 1", async () => {
+    stubRuns({ stepsJson: '[{"kind":"goto","url":"/"}]' }, [{ id: 9 }]);
+    await replayCase(UID, 5);
+    const data = prismaStub.testRun.create.mock.calls[0]![0].data;
+    expect(data).toMatchObject({ attempt: 1 });
+    expect(data).not.toHaveProperty("datasetIndex");
+  });
+
   it("error 状态不重试（视觉设施故障=error：单次尝试即收口）", async () => {
     stubRuns(
       {
@@ -2683,13 +2961,16 @@ describe("replayCase 工程版参数化（Task 11：EN2 vars/EN5 datasets·retry
 
     expect(pages[0].newCDPSession).toHaveBeenCalledTimes(1);
     expect(pages[1].newCDPSession).not.toHaveBeenCalled();
+    // 每个 run：runStarted → stepFinished（一步一条，DR 批3 Task 4）→ runFinished
     expect(sends).toEqual([
       { channel: "uitest:runStarted", payload: { runId: 9, caseId: 5 } },
+      { channel: "uitest:stepFinished", payload: { runId: 9, caseId: 5 } },
       {
         channel: "uitest:runFinished",
         payload: { runId: 9, caseId: 5, status: "passed" },
       },
       { channel: "uitest:runStarted", payload: { runId: 10, caseId: 5 } },
+      { channel: "uitest:stepFinished", payload: { runId: 10, caseId: 5 } },
       {
         channel: "uitest:runFinished",
         payload: { runId: 10, caseId: 5, status: "passed" },
@@ -2698,9 +2979,10 @@ describe("replayCase 工程版参数化（Task 11：EN2 vars/EN5 datasets·retry
   });
 });
 
-/** EN8 测试件：最小 HAR 写盘（withOversized=true 时含 body 超 1MB 条目——
- *  harToNetMocks 跳过锚）；落 appDataHome 测试根下随运行隔离 */
-function writeHarFixture(withOversized: boolean): string {
+/** EN8 测试件：最小 HAR 内容（withOversized=true 时含 body 超 1MB 条目——
+ *  harToNetMocks 跳过锚）。DR 批3 Task 3 起 harName 用例现建的录制文件也
+ *  写这一份（回放内容的断言面同款） */
+function harFixtureJson(withOversized: boolean): string {
   const entries = [
     {
       request: { method: "GET", url: "https://cdn.example.com/lib.js" },
@@ -2719,9 +3001,15 @@ function writeHarFixture(withOversized: boolean): string {
         ]
       : []),
   ];
+  return JSON.stringify({ log: { entries } });
+}
+
+/** EN8 测试件：最小 HAR 写盘（内容见 harFixtureJson）；落 appDataHome 测试
+ *  根下随运行隔离，回文件路径——harReplayPath 入参用 */
+function writeHarFixture(withOversized: boolean): string {
   const fixturePath = path.join(appDataHome(), "uitest", "har-fixture.har");
   mkdirSync(path.dirname(fixturePath), { recursive: true });
-  writeFileSync(fixturePath, JSON.stringify({ log: { entries } }));
+  writeFileSync(fixturePath, harFixtureJson(withOversized));
   return fixturePath;
 }
 
@@ -2830,16 +3118,25 @@ describe("replayCase 网络执行面（工程版批 2 Task 5：EN7 netMocks/EN8 
     const harPattern = route.mock.calls[1][0] as RegExp;
     expect(cfgPattern.test("https://api.example.com/v1/users")).toBe(true);
     expect(harPattern.test("https://cdn.example.com/lib.js")).toBe(true);
-    // 临时注入不落库（configJson 不写回——finishRun 对用例行的既有更新
-    // 仅 lastRunAt 一项）
-    const caseUpdate = prismaStub.testCase.update.mock.calls[0][0] as {
-      data: Record<string, unknown>;
-    };
-    expect(caseUpdate.data.configJson).toBeUndefined();
-    expect(Object.keys(caseUpdate.data)).toEqual(["lastRunAt"]);
+    // 临时注入不落库（configJson 不写回——finishRun 不再 update 用例行，
+    // 最近结果三字段经原生 SQL 写入，DR59；语句只写这三列）
+    expect(prismaStub.testCase.update).not.toHaveBeenCalled();
+    expect(prismaStub.$executeRawUnsafe).toHaveBeenCalledWith(
+      expect.stringContaining(
+        "UPDATE testCase SET lastRunAt = ?, lastRunId = ?, lastRunStatus = ?",
+      ),
+      expect.any(Date),
+      9,
+      "passed",
+      9,
+      9,
+    );
+    const lastRunSql = String(prismaStub.$executeRawUnsafe.mock.calls[0]![0]);
+    expect(lastRunSql).not.toContain("configJson");
+    expect(lastRunSql).not.toContain("updatedAt");
   });
 
-  it("无 config/无 harReplayPath → 逐行为零变化（openEphemeral 无 recordHar 键、opts 无 netMocks 键）", async () => {
+  it("无 config/无 harReplayPath → 逐行为零变化（openEphemeral 无 recordHar 键、opts 无 netMocks / stepScreenshots 键）", async () => {
     const { pages } = stubRuns({}, [{ id: 9 }]);
 
     const summary = await replayCase(UID, 5);
@@ -2849,6 +3146,12 @@ describe("replayCase 网络执行面（工程版批 2 Task 5：EN7 netMocks/EN8 
     expect(hostMock.openEphemeral).toHaveBeenCalledWith({ locale: "en-US" });
     // netMocks 缺席 → runner 不调 applyNetMocks（route 面在也不触）
     expect(pages[0].route as Mock).not.toHaveBeenCalled();
+    // DR 批3 Task 3（DR75）：没开每步截图 → runTestSteps 的选项不落
+    // stepScreenshots 键（只有 === true 才透传）；先钉选项对象在——runTestSteps
+    // 没被调时 lastOptions 还是 beforeEach 留的 null，单报「选项对象不在」
+    // 比下一句在 null 上抛 TypeError 好读
+    expect(runnerOverride.lastOptions).not.toBeNull();
+    expect(runnerOverride.lastOptions).not.toHaveProperty("stepScreenshots");
   });
 
   it("HAR 录制未落盘 → warn 留痕且不改 run 结论（close 链吞错可观测）", async () => {
@@ -2903,6 +3206,141 @@ describe("replayCase 网络执行面（工程版批 2 Task 5：EN7 netMocks/EN8 
     ).rejects.toThrow("harReplayPath 必须为字符串");
     expect(prismaStub.testRun.create.mock.calls.length).toBe(created);
   });
+});
+
+/** DR 批3 Task 3（DR46 / DR74–DR76，裁定 B3-2 / B3-3 / B3-10）：replayCase 的
+ *  每步截图接线与 uitest:runCase 的第五个位置参数 harName——
+ *  - cfg.stepScreenshots === true 才给 runTestSteps 落 stepScreenshots 键
+ *   （DR75：只有桌面 replayCase 会传；没开不落键，选项对象逐键不变）；
+ *  - harName 只传文件名，路径由主进程按 uitest/har/<caseId>/ 拼（DR46）：
+ *   命中 → 回放路径就是拼出来的那个、内容并入 netMocks 并建 run；文件不
+ *   存在 / 带路径 / 与 harReplayPath 同给 → 在建立 run 行之前报错；用例不是
+ *   本人的 → 先验归属再碰文件系统（existsSync / readFile 零调用——否则报错
+ *   文案的差别会成为别人 HAR 文件的存在性探针）。
+ *  HAR 文件在用例里现建于 uitest/har/5/，afterEach 删掉（上一个 describe
+ *  同款）。 */
+describe("replayCase 每步截图与 harName（DR 批3 Task 3：DR46 / DR74–DR76）", () => {
+  beforeEach(() => {
+    // 还原缺省空行（locale 用例覆写残留——clearAllMocks 不清实现）
+    prismaStub.option.findMany.mockResolvedValue([]);
+  });
+
+  afterEach(() => {
+    rmSync(path.join(appDataHome(), "uitest", "har"), {
+      recursive: true,
+      force: true,
+    });
+  });
+
+  /** 用例 5 的 HAR 目录里现建一份录制（内容同 harReplayPath 用例的夹具），
+   *  回绝对路径 */
+  function recordHar(fileName: string): string {
+    const file = path.join(uitestHarDir(), "5", fileName);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, harFixtureJson(false));
+    return file;
+  }
+
+  /** 经通道带 harName 运行（observe=false 不开观察流；varsOverride 缺省） */
+  const runWithHarName = (harName: unknown, harReplayPath?: unknown) =>
+    handler("uitest:runCase")(
+      undefined,
+      UID,
+      5,
+      false,
+      undefined,
+      harReplayPath,
+      harName,
+    );
+
+  it("configJson 开了 stepScreenshots → runTestSteps 收到 stepScreenshots: true（DR75）", async () => {
+    stubRuns({ configJson: JSON.stringify({ stepScreenshots: true }) }, [
+      { id: 9 },
+    ]);
+
+    await replayCase(UID, 5);
+
+    expect(runnerOverride.lastOptions).toMatchObject({ stepScreenshots: true });
+  });
+
+  it("configJson 的 stepScreenshots: false → 不落键（只有 === true 才透传）", async () => {
+    stubRuns({ configJson: JSON.stringify({ stepScreenshots: false }) }, [
+      { id: 9 },
+    ]);
+
+    await replayCase(UID, 5);
+
+    expect(runnerOverride.lastOptions).not.toBeNull();
+    expect(runnerOverride.lastOptions).not.toHaveProperty("stepScreenshots");
+  });
+
+  it("harName 指向存在的文件 → 回放路径是 <uitestHarDir>/<caseId>/<文件名>：读的就是它，内容并入 netMocks，建 run", async () => {
+    const file = recordHar("a.har");
+    const { pages } = stubRuns({}, [{ id: 9 }]);
+
+    const summary = await runWithHarName("a.har");
+
+    expect(summary).toMatchObject({ id: 9, status: "passed" });
+    // 读盘路径就是拼出来的那个（渲染层只给了文件名）
+    expect(fsSpy.readFile).toHaveBeenCalledWith(file, "utf8");
+    // 文件内容经 harToNetMocks 并入 netMocks（断言面同 harReplayPath 用例）
+    const route = pages[0].route as Mock;
+    expect(route).toHaveBeenCalledTimes(1);
+    expect(
+      (route.mock.calls[0][0] as RegExp).test("https://cdn.example.com/lib.js"),
+    ).toBe(true);
+    expect(prismaStub.testRun.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("harName 的文件不存在 → 抛「HAR 文件不存在：<文件名>」，不建 run", async () => {
+    stubRuns({}, [{ id: 9 }]);
+
+    await expect(runWithHarName("x.har")).rejects.toThrow(
+      "HAR 文件不存在：x.har",
+    );
+    expect(prismaStub.testRun.create).not.toHaveBeenCalled();
+  });
+
+  it("harName 带路径 → 抛「harName 必须是 .har 文件名（不含路径）」，不建 run", async () => {
+    stubRuns({}, [{ id: 9 }]);
+
+    await expect(runWithHarName("../x.har")).rejects.toThrow(
+      "harName 必须是 .har 文件名（不含路径）",
+    );
+    expect(prismaStub.testRun.create).not.toHaveBeenCalled();
+  });
+
+  it("harName 与 harReplayPath 同给 → 抛「harReplayPath 与 harName 只能给一个」，不建 run", async () => {
+    stubRuns({}, [{ id: 9 }]);
+
+    await expect(runWithHarName("a.har", "/elsewhere/x.har")).rejects.toThrow(
+      "harReplayPath 与 harName 只能给一个",
+    );
+    expect(prismaStub.testRun.create).not.toHaveBeenCalled();
+  });
+
+  // 归属先于文件系统（控制器裁定）：文件在时文案与「先查存在性再验归属」
+  // 的实现相同，只能靠 fs 调用断言区分；文件不在时文案本身就是次序探针
+  it.each([
+    { label: "文件在", fileExists: true },
+    { label: "文件不在", fileExists: false },
+  ])(
+    "harName 给了但用例不是本人的（$label）→ 抛「用例不存在或无权访问」，不碰文件系统、不建 run",
+    async ({ fileExists }) => {
+      stubRuns({}, [{ id: 9 }]);
+      prismaStub.testCase.findFirst.mockResolvedValue(null);
+      if (fileExists) recordHar("a.har");
+
+      await expect(runWithHarName("a.har")).rejects.toThrow(
+        "用例不存在或无权访问",
+      );
+
+      // 文件在不在都不该被看到：存在性检查与读盘零调用
+      expect(fsSpy.existsSync).not.toHaveBeenCalled();
+      expect(fsSpy.readFile).not.toHaveBeenCalled();
+      expect(prismaStub.testRun.create).not.toHaveBeenCalled();
+    },
+  );
 });
 
 /** 工程版批 5（EN13 trace 轻量版 Task 2）：replayCase run 终态
@@ -2991,7 +3429,6 @@ describe("replayCase trace 落盘 + uitest:traceRead（工程版批 5 EN13）", 
     );
     prismaStub.testRun.create.mockResolvedValue({ id: 9 });
     prismaStub.testRun.update.mockResolvedValue({ caseId: 5 });
-    prismaStub.testCase.update.mockResolvedValue(makeCaseRow());
     prismaStub.testStepResult.create.mockResolvedValue(undefined);
     hostMock.openEphemeral.mockResolvedValue({
       page,
@@ -3114,111 +3551,33 @@ describe("replayCase trace 落盘 + uitest:traceRead（工程版批 5 EN13）", 
   });
 });
 
-/** 工程版批 6（EN15 Task 4）：uitest:flakeSummary 聚合通道——zod 入参
- *  （caseIds 数组 1..200 整数）+ 逐 id getCase 归属过滤（无权/不存在
- *  直接从结果集剔除——不泄露存在性，照 traceRead 语义）+ repo
- *  flakeSummaries 近窗终态聚合（flakeSummaryOf 语义穷举在 core）；
- *  try 泛捕回 []（聚合查询失败徽标隐藏不炸列表——照 traceRead
- *  {trace:null} 宽容口径，warn 留痕） */
-describe("uitest:flakeSummary 聚合通道（工程版批 6 EN15）", () => {
-  it("归属内 ids → 逐 id getCase 过滤 + per-case 聚合，出参 caseId 键控全字段", async () => {
-    prismaStub.testCase.findFirst.mockResolvedValue(makeCaseRow());
-    prismaStub.testRun.findMany
-      .mockResolvedValueOnce([{ status: "passed" }, { status: "failed" }])
-      .mockResolvedValueOnce([{ status: "failed" }, { status: "failed" }]);
-    const out = (await handler("uitest:flakeSummary")(undefined, UID, {
-      caseIds: [5, 6],
-    })) as Array<Record<string, unknown>>;
-    expect(prismaStub.testCase.findFirst).toHaveBeenCalledTimes(2);
-    expect(prismaStub.testCase.findFirst).toHaveBeenCalledWith({
-      where: { id: 5, userId: UID },
-    });
-    expect(prismaStub.testRun.findMany).toHaveBeenCalledWith({
-      where: { caseId: 5, status: { not: "running" } },
-      orderBy: { startedAt: "desc" },
-      take: 10,
-      select: { status: true },
-    });
-    expect(out).toEqual([
-      {
-        caseId: 5,
-        flaky: true,
-        failedCount: 1,
-        passedCount: 1,
-        total: 2,
-        flakeRate: 0.5,
-      },
-      {
-        caseId: 6,
-        flaky: false,
-        failedCount: 2,
-        passedCount: 0,
-        total: 2,
-        flakeRate: 1,
-      },
+/** DR 批1 Task 7（DR28/DR72）：uitest:caseRunStats 用例运行统计——取代
+ *  工程版批 6 的 uitest:flakeSummary（按用例数逐个取数的抖动率聚合）。
+ *  通道只校入参与透传：workspaceId 走 requireIntId（坏入参即抛，
+ *  requireIntId 族同口径），(userId, workspaceId) 原样交给 repo；归属过滤
+ *  与「恒两次查询」在 repo（uitest-repo.test 同名用例钉 SQL 与绑定参数），
+ *  注册在 uitest-ipc-organize.ts（registerUitestIpc 末尾转调） */
+describe("uitest:caseRunStats 用例运行统计（DR 批1 Task 7）", () => {
+  it("caseRunStats：透传 (userId, workspaceId)；workspaceId 非整数被拒", async () => {
+    prismaStub.$queryRawUnsafe.mockResolvedValue([]);
+    await expect(
+      handler("uitest:caseRunStats")(undefined, UID, 7),
+    ).resolves.toEqual({ stats: [], runningCaseIds: [] });
+    // 两条语句（近窗 + 运行中）的绑定参数都恰是 [userId, workspaceId]
+    expect(prismaStub.$queryRawUnsafe).toHaveBeenCalledTimes(2);
+    expect(prismaStub.$queryRawUnsafe.mock.calls[0]!.slice(1)).toEqual([
+      UID,
+      7,
     ]);
-  });
-
-  it("归属剔除：无权/不存在 id 从结果集剔除（不进聚合查询、不报错——不泄露存在性）", async () => {
-    prismaStub.testCase.findFirst
-      .mockResolvedValueOnce(makeCaseRow())
-      .mockResolvedValueOnce(null);
-    prismaStub.testRun.findMany.mockResolvedValue([{ status: "passed" }]);
-    const out = (await handler("uitest:flakeSummary")(undefined, UID, {
-      caseIds: [5, 404],
-    })) as Array<Record<string, unknown>>;
-    expect(out).toEqual([
-      {
-        caseId: 5,
-        flaky: false,
-        failedCount: 0,
-        passedCount: 1,
-        total: 1,
-        flakeRate: 0,
-      },
+    expect(prismaStub.$queryRawUnsafe.mock.calls[1]!.slice(1)).toEqual([
+      UID,
+      7,
     ]);
-    // 被剔除 id 不触发聚合查询（先归属过滤后聚合）
-    expect(prismaStub.testRun.findMany).toHaveBeenCalledTimes(1);
-    expect(prismaStub.testRun.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({ caseId: 5 }),
-      }),
-    );
-  });
-
-  it("全量无权 → []（零聚合查询）", async () => {
-    prismaStub.testCase.findFirst.mockResolvedValue(null);
-    const out = await handler("uitest:flakeSummary")(undefined, UID, {
-      caseIds: [5, 6],
-    });
-    expect(out).toEqual([]);
-    expect(prismaStub.testRun.findMany).not.toHaveBeenCalled();
-  });
-
-  it("入参 zod：空数组 / 超 200 / 非整数 / 缺席拒绝（requireIntId 族同口径：坏入参即抛）", async () => {
     await expect(
-      handler("uitest:flakeSummary")(undefined, UID, { caseIds: [] }),
-    ).rejects.toThrow();
-    await expect(
-      handler("uitest:flakeSummary")(undefined, UID, {
-        caseIds: Array.from({ length: 201 }, (_, i) => i + 1),
-      }),
-    ).rejects.toThrow();
-    await expect(
-      handler("uitest:flakeSummary")(undefined, UID, { caseIds: [1.5] }),
-    ).rejects.toThrow();
-    await expect(
-      handler("uitest:flakeSummary")(undefined, UID, undefined),
-    ).rejects.toThrow();
-  });
-
-  it("聚合查询失败 → try 泛捕回 []（warn 留痕，徽标隐藏不炸列表）", async () => {
-    prismaStub.testCase.findFirst.mockResolvedValue(makeCaseRow());
-    prismaStub.testRun.findMany.mockRejectedValue(new Error("db down"));
-    await expect(
-      handler("uitest:flakeSummary")(undefined, UID, { caseIds: [5] }),
-    ).resolves.toEqual([]);
-    expect(logMock.warn).toHaveBeenCalled();
+      handler("uitest:caseRunStats")(undefined, UID, "7"),
+    ).rejects.toThrow("workspaceId 必须为整数");
+    // 坏入参在查库之前就被拒
+    expect(prismaStub.$queryRawUnsafe).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -3259,6 +3618,1295 @@ describe("uitest:pickUploadFiles（PA 批 4b）", () => {
     });
     expect(dialogMock.showOpenDialog).toHaveBeenCalledWith({
       properties: ["openFile", "multiSelections"],
+    });
+  });
+});
+
+/** 目录与本地字段七通道（DR 批1 Task 4，spec 2026-12-19 DR66/DR70）：入参
+ *  手写校验（ipc-args——requireCaseIds 去重保序、上限 500）+ 归属在 repo
+ *  按 userId（和 workspaceId）过滤；批量三通道出参 {updated, skipped}
+ *  （skipped = 去重后个数 − 实际更新数）。仓储语义的穷举在
+ *  uitest-repo.test「目录与本地字段」——此处只钉通道面：入参→仓储的透传
+ *  形状、校验拒绝、归属被拒时不写（DR81：每个新通道都有别人的 id 被拒）。 */
+describe("目录与本地字段七通道（DR 批1 Task 4，DR66/DR70）", () => {
+  beforeEach(() => {
+    // clearAllMocks 只清 calls 不清实现/Once——本组逐测还原缺省，防上一测
+    // 的返回值/Once 队列窜位
+    for (const fn of [
+      prismaStub.testFolder.findFirst,
+      prismaStub.testFolder.findMany,
+      prismaStub.testFolder.create,
+      prismaStub.testFolder.update,
+      prismaStub.testFolder.updateMany,
+      prismaStub.testFolder.deleteMany,
+      prismaStub.$executeRawUnsafe,
+      prismaStub.$transaction,
+      prismaStub.testCase.findFirst,
+      prismaStub.testCase.update,
+    ]) {
+      fn.mockReset();
+    }
+    // $transaction 回调形态（uitest-repo.test 同款）：tx 即 stub 本体
+    prismaStub.$transaction.mockImplementation(
+      async (fn: (tx: typeof prismaStub) => Promise<unknown>) => fn(prismaStub),
+    );
+  });
+
+  // —— 目录四通道 ————————————————————————————————————————
+
+  it("folderList：透传 listFolders（userId + workspaceId 归属过滤，parentId、name 升序）；workspaceId 非整数拒绝", async () => {
+    prismaStub.testFolder.findMany.mockResolvedValue([{ id: 3 }]);
+    expect(await handler("uitest:folderList")(undefined, UID, 7)).toEqual([
+      { id: 3 },
+    ]);
+    expect(prismaStub.testFolder.findMany).toHaveBeenCalledWith({
+      where: { userId: UID, workspaceId: 7 },
+      orderBy: [{ parentId: "asc" }, { name: "asc" }],
+    });
+    await expect(
+      handler("uitest:folderList")(undefined, UID, "7"),
+    ).rejects.toThrow("workspaceId 必须为整数");
+  });
+
+  it("folderCreate：名称去首尾空格后非空、不超过 50 字；parentId 缺省 0", async () => {
+    prismaStub.testFolder.create.mockResolvedValue({ id: 3 });
+    await handler("uitest:folderCreate")(undefined, UID, {
+      workspaceId: 7,
+      name: "  登录流程  ",
+    });
+    expect(prismaStub.testFolder.create.mock.calls[0]![0].data).toMatchObject({
+      parentId: 0,
+      name: "登录流程",
+    });
+    await expect(
+      handler("uitest:folderCreate")(undefined, UID, {
+        workspaceId: 7,
+        name: "   ",
+      }),
+    ).rejects.toThrow("目录名称不能为空");
+    await expect(
+      handler("uitest:folderCreate")(undefined, UID, {
+        workspaceId: 7,
+        name: "长".repeat(51),
+      }),
+    ).rejects.toThrow("目录名称不能超过 50 个字符");
+    expect(prismaStub.testFolder.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("folderCreate：恰好 50 字放行；parentId 给了须为整数（null 不当根），userId 由 token 注入", async () => {
+    prismaStub.testFolder.create.mockResolvedValue({ id: 10 });
+    // 上级目录（id 3，根下第 1 层）归属校验桩
+    prismaStub.testFolder.findFirst.mockResolvedValue({
+      id: 3,
+      workspaceId: 7,
+      parentId: 0,
+    });
+    await handler("uitest:folderCreate")(undefined, UID, {
+      workspaceId: 7,
+      parentId: 3,
+      name: "长".repeat(50),
+    });
+    expect(prismaStub.testFolder.create).toHaveBeenCalledWith({
+      data: { userId: UID, workspaceId: 7, parentId: 3, name: "长".repeat(50) },
+    });
+    await expect(
+      handler("uitest:folderCreate")(undefined, UID, {
+        workspaceId: 7,
+        parentId: null,
+        name: "子",
+      }),
+    ).rejects.toThrow("parentId 必须为整数");
+    await expect(
+      handler("uitest:folderCreate")(undefined, UID, { name: "子" }),
+    ).rejects.toThrow("workspaceId 必须为整数");
+    expect(prismaStub.testFolder.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("归属：folderCreate 的上级目录是别人的/不存在 → 报「上级目录不存在」不建行；本人他空间的上级 → 「上级目录不属于当前工作空间」", async () => {
+    prismaStub.testFolder.findFirst.mockResolvedValueOnce(null);
+    await expect(
+      handler("uitest:folderCreate")(undefined, UID, {
+        workspaceId: 7,
+        parentId: 9,
+        name: "子",
+      }),
+    ).rejects.toThrow("上级目录不存在");
+    // 归属查询按 {id, userId}——他人的目录与不存在同报，不泄露存在性
+    expect(prismaStub.testFolder.findFirst).toHaveBeenCalledWith({
+      where: { id: 9, userId: UID },
+    });
+    prismaStub.testFolder.findFirst.mockResolvedValueOnce({
+      id: 9,
+      workspaceId: 8,
+    });
+    await expect(
+      handler("uitest:folderCreate")(undefined, UID, {
+        workspaceId: 7,
+        parentId: 9,
+        name: "子",
+      }),
+    ).rejects.toThrow("上级目录不属于当前工作空间");
+    expect(prismaStub.testFolder.create).not.toHaveBeenCalled();
+  });
+
+  it("归属：拿别人的目录 id 改名 → 报「目录不存在或无权访问」，不写", async () => {
+    prismaStub.testFolder.findFirst.mockResolvedValue(null);
+    await expect(
+      handler("uitest:folderRename")(undefined, UID, 9, "新名"),
+    ).rejects.toThrow("目录不存在或无权访问");
+    expect(prismaStub.testFolder.update).not.toHaveBeenCalled();
+  });
+
+  it("folderRename：名称同样去首尾空格、空名拒绝；改名透传 renameFolder", async () => {
+    await expect(
+      handler("uitest:folderRename")(undefined, UID, 9, "  "),
+    ).rejects.toThrow("目录名称不能为空");
+    await expect(
+      handler("uitest:folderRename")(undefined, UID, "9", "新名"),
+    ).rejects.toThrow("folderId 必须为整数");
+    expect(prismaStub.testFolder.findFirst).not.toHaveBeenCalled();
+    prismaStub.testFolder.findFirst
+      .mockResolvedValueOnce({ id: 9, name: "旧名" })
+      .mockResolvedValueOnce(null);
+    prismaStub.testFolder.update.mockResolvedValue({ id: 9, name: "新名" });
+    expect(
+      await handler("uitest:folderRename")(undefined, UID, 9, "  新名 "),
+    ).toMatchObject({ name: "新名" });
+    expect(prismaStub.testFolder.update).toHaveBeenCalledWith({
+      where: { id: 9 },
+      data: { name: "新名" },
+    });
+  });
+
+  it("folderDelete：透传 deleteFolder（出参两个计数）；别人的/不存在的目录 → 两个 0，不进事务", async () => {
+    prismaStub.testFolder.findFirst.mockResolvedValueOnce({
+      id: 9,
+      parentId: 0,
+    });
+    // 上移撞名预检：无子目录
+    prismaStub.testFolder.findMany.mockResolvedValue([]);
+    prismaStub.$executeRawUnsafe.mockResolvedValue(2);
+    prismaStub.testFolder.updateMany.mockResolvedValue({ count: 1 });
+    expect(await handler("uitest:folderDelete")(undefined, UID, 9)).toEqual({
+      movedCases: 2,
+      movedFolders: 1,
+    });
+    expect(prismaStub.testFolder.deleteMany).toHaveBeenCalledWith({
+      where: { id: 9 },
+    });
+    prismaStub.testFolder.findFirst.mockResolvedValueOnce(null);
+    expect(await handler("uitest:folderDelete")(undefined, UID, 10)).toEqual({
+      movedCases: 0,
+      movedFolders: 0,
+    });
+    expect(prismaStub.$transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it("folderDelete：子目录上移后与上级目录下的目录重名 → 可读错误原样带出（渲染层 toast 这句，不是 Prisma 的 Unique constraint failed）、不进事务", async () => {
+    prismaStub.testFolder.findFirst.mockResolvedValueOnce({
+      id: 9,
+      parentId: 4,
+    });
+    prismaStub.testFolder.findMany
+      .mockResolvedValueOnce([{ name: "登录" }])
+      .mockResolvedValueOnce([{ name: "登录" }]);
+    await expect(
+      handler("uitest:folderDelete")(undefined, UID, 9),
+    ).rejects.toThrow("子目录「登录」上移后与上级目录下的目录重名，请先重命名");
+    expect(prismaStub.$transaction).not.toHaveBeenCalled();
+  });
+
+  // —— 批量三通道 ————————————————————————————————————————
+
+  it("caseSetFolder：caseIds 去重保序，skipped = 去重后个数 − updated；空数组、非整数、超过 500 个都拒绝", async () => {
+    prismaStub.$executeRawUnsafe.mockResolvedValue(1);
+    expect(
+      await handler("uitest:caseSetFolder")(undefined, UID, {
+        workspaceId: 7,
+        caseIds: [4, 4, 5],
+        folderId: null,
+      }),
+    ).toEqual({ updated: 1, skipped: 1 });
+    await expect(
+      handler("uitest:caseSetFolder")(undefined, UID, {
+        workspaceId: 7,
+        caseIds: [],
+        folderId: null,
+      }),
+    ).rejects.toThrow();
+    await expect(
+      handler("uitest:caseSetFolder")(undefined, UID, {
+        workspaceId: 7,
+        caseIds: [1.5],
+        folderId: null,
+      }),
+    ).rejects.toThrow();
+    await expect(
+      handler("uitest:caseSetFolder")(undefined, UID, {
+        workspaceId: 7,
+        caseIds: Array.from({ length: 501 }, (_, i) => i + 1),
+        folderId: null,
+      }),
+    ).rejects.toThrow("一次最多操作 500 个用例");
+    // 去重保序：重复的 4 只传一次，首次出现的先后不变
+    expect(prismaStub.$executeRawUnsafe.mock.calls[0]!.slice(1)).toEqual([
+      null,
+      UID,
+      7,
+      4,
+      5,
+    ]);
+    expect(prismaStub.$executeRawUnsafe).toHaveBeenCalledTimes(1);
+  });
+
+  it("caseSetFolder：恰好 500 个放行（报错线是「超过 500」），id 全走绑定参数", async () => {
+    prismaStub.$executeRawUnsafe.mockResolvedValue(500);
+    const caseIds = Array.from({ length: 500 }, (_, i) => i + 1);
+    expect(
+      await handler("uitest:caseSetFolder")(undefined, UID, {
+        workspaceId: 7,
+        caseIds,
+        folderId: null,
+      }),
+    ).toEqual({ updated: 500, skipped: 0 });
+    const [sql, ...params] = prismaStub.$executeRawUnsafe.mock.calls[0]!;
+    expect(sql).toBe(
+      "UPDATE testCase SET folderId = ? WHERE userId = ? AND workspaceId = ? AND id IN (" +
+        caseIds.map(() => "?").join(", ") +
+        ")",
+    );
+    expect(params).toEqual([null, UID, 7, ...caseIds]);
+  });
+
+  it("归属：caseSetFolder 的目标目录不属于本人同一工作空间 → 报「目录不存在或无权访问」不写；更新语句按 userId + workspaceId 过滤，他人/他空间/不存在的 id 计入 skipped", async () => {
+    prismaStub.testFolder.findFirst.mockResolvedValueOnce(null);
+    await expect(
+      handler("uitest:caseSetFolder")(undefined, UID, {
+        workspaceId: 7,
+        caseIds: [1],
+        folderId: 99,
+      }),
+    ).rejects.toThrow("目录不存在或无权访问");
+    expect(prismaStub.$executeRawUnsafe).not.toHaveBeenCalled();
+    // 归属按 id+userId+workspaceId 三键查目标目录——同用户的他空间目录
+    // 也算无权
+    expect(prismaStub.testFolder.findFirst).toHaveBeenCalledWith({
+      where: { id: 99, userId: UID, workspaceId: 7 },
+      select: { id: true },
+    });
+    prismaStub.testFolder.findFirst.mockResolvedValueOnce({ id: 9 });
+    prismaStub.$executeRawUnsafe.mockResolvedValue(1);
+    expect(
+      await handler("uitest:caseSetFolder")(undefined, UID, {
+        workspaceId: 7,
+        caseIds: [4, 5],
+        folderId: 9,
+      }),
+    ).toEqual({ updated: 1, skipped: 1 });
+    expect(prismaStub.$executeRawUnsafe).toHaveBeenLastCalledWith(
+      "UPDATE testCase SET folderId = ? WHERE userId = ? AND workspaceId = ? AND id IN (?, ?)",
+      9,
+      UID,
+      7,
+      4,
+      5,
+    );
+  });
+
+  it("caseSetFolder：folderId 只收整数或 null（移到未分组）；缺省/非整数拒绝不写", async () => {
+    await expect(
+      handler("uitest:caseSetFolder")(undefined, UID, {
+        workspaceId: 7,
+        caseIds: [1],
+      }),
+    ).rejects.toThrow("folderId 必须为整数");
+    await expect(
+      handler("uitest:caseSetFolder")(undefined, UID, {
+        workspaceId: 7,
+        caseIds: [1],
+        folderId: "9",
+      }),
+    ).rejects.toThrow("folderId 必须为整数");
+    expect(prismaStub.$executeRawUnsafe).not.toHaveBeenCalled();
+  });
+
+  it("caseSetEnabled：团队只读行预检计入 skipped，其余照改", async () => {
+    const owned = (id: number, centralId: string | null) => ({
+      id,
+      stepsJson: "[]",
+      centralId,
+      name: "a",
+      baseUrl: null,
+      description: null,
+      tagsJson: null,
+      configJson: null,
+    });
+    // 逐个先预检（只取 id 与 centralId）、可写的才进 updateCase（其内部再做
+    // 一次归属查询）：id 1 可写 → 预检 + updateCase 两次查询；id 2 只读 →
+    // 预检即计入 skipped，不进 updateCase
+    prismaStub.testCase.findFirst
+      .mockResolvedValueOnce(owned(1, null))
+      .mockResolvedValueOnce(owned(1, null))
+      .mockResolvedValueOnce(owned(2, "c-1"));
+    prismaStub.testCase.update.mockResolvedValue(makeCaseRow({ id: 1 }));
+    expect(
+      await handler("uitest:caseSetEnabled")(undefined, UID, {
+        caseIds: [1, 2],
+        enabled: false,
+      }),
+    ).toEqual({ updated: 1, skipped: 1 });
+    expect(prismaStub.testCase.update).toHaveBeenCalledTimes(1);
+    expect(prismaStub.testCase.update).toHaveBeenCalledWith({
+      where: { id: 1 },
+      data: { enabled: false },
+    });
+    expect(prismaStub.testCase.findFirst).toHaveBeenNthCalledWith(1, {
+      where: { id: 1, userId: UID },
+      select: { id: true, centralId: true },
+    });
+    expect(prismaStub.testCase.findFirst).toHaveBeenNthCalledWith(3, {
+      where: { id: 2, userId: UID },
+      select: { id: true, centralId: true },
+    });
+  });
+
+  it("caseSetEnabled：可写行上 updateCase 被拒（库锁等意外错误）→ 通道原样带出该错误，不返回 {updated, skipped}；前面已改的行不回滚", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue({
+      id: 5,
+      stepsJson: "[]",
+      centralId: null,
+    });
+    prismaStub.testCase.update
+      .mockResolvedValueOnce(makeCaseRow({ id: 5 }))
+      .mockRejectedValueOnce(new Error("database is locked"));
+    await expect(
+      handler("uitest:caseSetEnabled")(undefined, UID, {
+        caseIds: [5, 6],
+        enabled: true,
+      }),
+    ).rejects.toThrow("database is locked");
+    // id 5 已落库、id 6 的写入被拒——逐个写不回滚（也不是吞成 skipped 的 1/1）
+    expect(prismaStub.testCase.update).toHaveBeenCalledTimes(2);
+    expect(prismaStub.testCase.update).toHaveBeenNthCalledWith(1, {
+      where: { id: 5 },
+      data: { enabled: true },
+    });
+    expect(prismaStub.testCase.update).toHaveBeenNthCalledWith(2, {
+      where: { id: 6 },
+      data: { enabled: true },
+    });
+  });
+
+  it("归属：caseSetEnabled 里别人的/不存在的用例 id → 计入 skipped、不落 update；enabled 非布尔拒绝", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue(null);
+    expect(
+      await handler("uitest:caseSetEnabled")(undefined, UID, {
+        caseIds: [5, 6],
+        enabled: true,
+      }),
+    ).toEqual({ updated: 0, skipped: 2 });
+    expect(prismaStub.testCase.findFirst).toHaveBeenLastCalledWith({
+      where: { id: 6, userId: UID },
+      select: { id: true, centralId: true },
+    });
+    expect(prismaStub.testCase.update).not.toHaveBeenCalled();
+    await expect(
+      handler("uitest:caseSetEnabled")(undefined, UID, {
+        caseIds: [5],
+        enabled: "yes",
+      }),
+    ).rejects.toThrow("enabled 必须为布尔值");
+  });
+
+  it("caseSetEnabled：caseIds 同样去重（重复 id 只改一次）", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue({
+      id: 5,
+      stepsJson: "[]",
+      centralId: null,
+    });
+    prismaStub.testCase.update.mockResolvedValue(makeCaseRow({ id: 5 }));
+    expect(
+      await handler("uitest:caseSetEnabled")(undefined, UID, {
+        caseIds: [5, 5],
+        enabled: false,
+      }),
+    ).toEqual({ updated: 1, skipped: 0 });
+    expect(prismaStub.testCase.update).toHaveBeenCalledTimes(1);
+  });
+
+  it("caseSetPriority：priority 只收 null 或 0–3 的整数；workspaceId 必传且为整数", async () => {
+    await expect(
+      handler("uitest:caseSetPriority")(undefined, UID, {
+        workspaceId: 7,
+        caseIds: [1],
+        priority: 4,
+      }),
+    ).rejects.toThrow("priority 必须为 0–3 或 null");
+    for (const priority of [-1, 1.5, "1", undefined]) {
+      await expect(
+        handler("uitest:caseSetPriority")(undefined, UID, {
+          workspaceId: 7,
+          caseIds: [1],
+          priority,
+        }),
+      ).rejects.toThrow("priority 必须为 0–3 或 null");
+    }
+    // workspaceId 现在参与归属过滤（进 SQL），不再是可缺省的摆设键
+    for (const workspaceId of [undefined, "7"]) {
+      await expect(
+        handler("uitest:caseSetPriority")(undefined, UID, {
+          workspaceId,
+          caseIds: [1],
+          priority: 1,
+        }),
+      ).rejects.toThrow("workspaceId 必须为整数");
+    }
+    expect(prismaStub.$executeRawUnsafe).not.toHaveBeenCalled();
+  });
+
+  it("归属：caseSetPriority 的更新语句按 userId + workspaceId 过滤，他人/他空间/不存在的 id 计入 skipped；null=清除优先级", async () => {
+    prismaStub.$executeRawUnsafe.mockResolvedValue(0);
+    expect(
+      await handler("uitest:caseSetPriority")(undefined, UID, {
+        workspaceId: 7,
+        caseIds: [5],
+        priority: 2,
+      }),
+    ).toEqual({ updated: 0, skipped: 1 });
+    expect(prismaStub.$executeRawUnsafe).toHaveBeenLastCalledWith(
+      "UPDATE testCase SET priority = ? WHERE userId = ? AND workspaceId = ? AND id IN (?)",
+      2,
+      UID,
+      7,
+      5,
+    );
+    await handler("uitest:caseSetPriority")(undefined, UID, {
+      workspaceId: 8,
+      caseIds: [5],
+      priority: null,
+    });
+    expect(prismaStub.$executeRawUnsafe.mock.calls.at(-1)!.slice(1)).toEqual([
+      null,
+      UID,
+      8,
+      5,
+    ]);
+  });
+
+  it("批量三通道：caseIds 不是数组或含非整数 → 三个通道都拒绝且不写", async () => {
+    for (const caseIds of [undefined, "1,2", null, ["1"]]) {
+      await expect(
+        handler("uitest:caseSetFolder")(undefined, UID, {
+          workspaceId: 7,
+          caseIds,
+          folderId: null,
+        }),
+      ).rejects.toThrow("caseIds 必须为非空整数数组");
+      await expect(
+        handler("uitest:caseSetPriority")(undefined, UID, {
+          workspaceId: 7,
+          caseIds,
+          priority: 1,
+        }),
+      ).rejects.toThrow("caseIds 必须为非空整数数组");
+      await expect(
+        handler("uitest:caseSetEnabled")(undefined, UID, {
+          caseIds,
+          enabled: true,
+        }),
+      ).rejects.toThrow("caseIds 必须为非空整数数组");
+    }
+    expect(prismaStub.$executeRawUnsafe).not.toHaveBeenCalled();
+    expect(prismaStub.testCase.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("批量三通道：超过 500 个 → 三个通道都明确报错（Review Focus 2），不触仓储", async () => {
+    const tooMany = Array.from({ length: 501 }, (_, i) => i + 1);
+    await expect(
+      handler("uitest:caseSetFolder")(undefined, UID, {
+        workspaceId: 7,
+        caseIds: tooMany,
+        folderId: null,
+      }),
+    ).rejects.toThrow("一次最多操作 500 个用例");
+    await expect(
+      handler("uitest:caseSetPriority")(undefined, UID, {
+        workspaceId: 7,
+        caseIds: tooMany,
+        priority: 1,
+      }),
+    ).rejects.toThrow("一次最多操作 500 个用例");
+    await expect(
+      handler("uitest:caseSetEnabled")(undefined, UID, {
+        caseIds: tooMany,
+        enabled: true,
+      }),
+    ).rejects.toThrow("一次最多操作 500 个用例");
+    expect(prismaStub.$executeRawUnsafe).not.toHaveBeenCalled();
+    expect(prismaStub.testCase.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("caseSetFolder：上限按去重后的个数算——600 个重复 id 只操作 1 个用例，不报超限", async () => {
+    // 上限守的是进 SQL 的占位符个数（= 去重后的 id 数），不是入参数组长度
+    prismaStub.$executeRawUnsafe.mockResolvedValue(1);
+    expect(
+      await handler("uitest:caseSetFolder")(undefined, UID, {
+        workspaceId: 7,
+        caseIds: Array.from({ length: 600 }, () => 4),
+        folderId: null,
+      }),
+    ).toEqual({ updated: 1, skipped: 0 });
+    expect(prismaStub.$executeRawUnsafe).toHaveBeenCalledWith(
+      "UPDATE testCase SET folderId = ? WHERE userId = ? AND workspaceId = ? AND id IN (?)",
+      null,
+      UID,
+      7,
+      4,
+    );
+  });
+});
+
+/** 新建带目录与优先级、复制用例（DR 批1 Task 5，spec 2026-12-19 DR24–DR26/
+ *  DR66/DR67）：uitest:caseCreate 多收 folderId / priority 两个可选键（目录
+ *  给了才查归属、优先级只收 0–3）；uitest:caseDuplicate 注册在
+ *  uitest-ipc-organize.ts。仓储语义的穷举在 uitest-repo.test 同名 describe——
+ *  此处只钉通道面：入参校验、入参→仓储的透传形状、归属被拒不写（DR81：每个
+ *  新通道都有别人的 id 被拒）。 */
+describe("新建带目录与优先级、复制用例（DR 批1 Task 5，DR24–DR26/DR67）", () => {
+  beforeEach(() => {
+    // clearAllMocks 只清 calls 不清实现/Once——本组逐测还原缺省，防上一测
+    // 的返回值/Once 队列窜位
+    for (const fn of [
+      prismaStub.testFolder.findFirst,
+      prismaStub.testCase.findFirst,
+      prismaStub.testCase.create,
+    ]) {
+      fn.mockReset();
+    }
+  });
+
+  // —— uitest:caseCreate 的两个可选键 ————————————————————————————
+
+  it("caseCreate：folderId 给了就校验归属；priority 只收 0–3；没给的键不透传", async () => {
+    prismaStub.testFolder.findFirst.mockResolvedValue(null);
+    await expect(
+      handler("uitest:caseCreate")(undefined, UID, {
+        workspaceId: 7,
+        name: "a",
+        folderId: 4,
+      }),
+    ).rejects.toThrow("目录不存在或无权访问");
+    prismaStub.testFolder.findFirst.mockResolvedValue({
+      id: 4,
+      userId: UID,
+      workspaceId: 8,
+      parentId: 0,
+      name: "别的空间",
+    });
+    await expect(
+      handler("uitest:caseCreate")(undefined, UID, {
+        workspaceId: 7,
+        name: "a",
+        folderId: 4,
+      }),
+    ).rejects.toThrow("目录不存在或无权访问");
+    await expect(
+      handler("uitest:caseCreate")(undefined, UID, {
+        workspaceId: 7,
+        name: "a",
+        priority: 7,
+      }),
+    ).rejects.toThrow("priority 必须为 0–3");
+    // 上面被拒的三次都不落库
+    expect(prismaStub.testCase.create).not.toHaveBeenCalled();
+    prismaStub.testCase.create.mockResolvedValue(makeCaseRow());
+    await handler("uitest:caseCreate")(undefined, UID, {
+      workspaceId: 7,
+      name: "a",
+    });
+    const data = prismaStub.testCase.create.mock.calls[0]![0].data;
+    expect(data).not.toHaveProperty("folderId");
+    expect(data).not.toHaveProperty("priority");
+    // 没给目录就不查目录
+    expect(prismaStub.testFolder.findFirst).toHaveBeenCalledTimes(2);
+  });
+
+  it("caseCreate：目录与优先级都给 → 落键；priority=0（P0）放行；目录归属按 {id, userId} 查，userId 取自 token 而不是入参", async () => {
+    prismaStub.testFolder.findFirst.mockResolvedValue({
+      id: 4,
+      userId: UID,
+      workspaceId: 7,
+    });
+    prismaStub.testCase.create.mockResolvedValue(
+      makeCaseRow({ folderId: 4, priority: 0 }),
+    );
+    const row = await handler("uitest:caseCreate")(undefined, UID, {
+      workspaceId: 7,
+      name: "a",
+      folderId: 4,
+      priority: 0,
+      // 渲染层塞进来的 userId 不参与归属：查目录用的是 token 解出的 UID
+      userId: 999,
+    });
+    expect(prismaStub.testFolder.findFirst).toHaveBeenCalledWith({
+      where: { id: 4, userId: UID },
+    });
+    expect(prismaStub.testCase.create.mock.calls[0]![0].data).toMatchObject({
+      userId: UID,
+      workspaceId: 7,
+      folderId: 4,
+      priority: 0,
+    });
+    expect(row).toMatchObject({ id: 5 });
+  });
+
+  it("caseCreate：folderId 只收整数（null、字符串、小数拒绝），priority 越界/非整数/null 拒绝——入参层拦下，不查目录、不落库", async () => {
+    for (const folderId of ["4", null, 1.5]) {
+      await expect(
+        handler("uitest:caseCreate")(undefined, UID, {
+          workspaceId: 7,
+          name: "a",
+          folderId,
+        }),
+      ).rejects.toThrow("folderId 必须为整数");
+    }
+    // 目录是合法整数：优先级不合法照样在查目录之前被拦下（桩没配目录——
+    // 先查了目录会报成「目录不存在或无权访问」）
+    for (const priority of [-1, 4, 1.5, "1", null]) {
+      await expect(
+        handler("uitest:caseCreate")(undefined, UID, {
+          workspaceId: 7,
+          name: "a",
+          folderId: 4,
+          priority,
+        }),
+      ).rejects.toThrow("priority 必须为 0–3");
+    }
+    expect(prismaStub.testFolder.findFirst).not.toHaveBeenCalled();
+    expect(prismaStub.testCase.create).not.toHaveBeenCalled();
+  });
+
+  // —— uitest:caseDuplicate ————————————————————————————————————
+
+  it("caseDuplicate：name 去首尾空格后必须非空；透传 (id, userId, { name, folderId? })", async () => {
+    await expect(
+      handler("uitest:caseDuplicate")(undefined, UID, 1, { name: "  " }),
+    ).rejects.toThrow("name 必须为非空字符串");
+    // 指定的目标目录要过归属校验（DR66）：本人的、与源用例同一工作空间的目录
+    prismaStub.testFolder.findFirst.mockResolvedValue({
+      id: 4,
+      userId: UID,
+      workspaceId: 7,
+    });
+    prismaStub.testCase.findFirst.mockResolvedValue(makeCaseRow({ id: 1 }));
+    prismaStub.testCase.create.mockResolvedValue(makeCaseRow({ id: 2 }));
+    await handler("uitest:caseDuplicate")(undefined, UID, 1, {
+      name: " 副本 ",
+      folderId: 4,
+    });
+    expect(prismaStub.testCase.create.mock.calls[0]![0].data).toMatchObject({
+      name: "副本",
+      folderId: 4,
+    });
+    // 空名那次没走到仓储：查源用例、建行各一次
+    expect(prismaStub.testCase.findFirst).toHaveBeenCalledTimes(1);
+    expect(prismaStub.testCase.create).toHaveBeenCalledTimes(1);
+    await expect(
+      handler("uitest:caseDuplicate")(undefined, UID, 1, {
+        name: "x",
+        folderId: "4",
+      }),
+    ).rejects.toThrow("folderId 必须为整数");
+  });
+
+  it("caseDuplicate：folderId 传 null → 副本放到未分组（通道放行、不查目录、不落 folderId）", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue(
+      makeCaseRow({ id: 1, folderId: 4 }),
+    );
+    prismaStub.testCase.create.mockResolvedValue(makeCaseRow({ id: 2 }));
+    await handler("uitest:caseDuplicate")(undefined, UID, 1, {
+      name: "副本",
+      folderId: null,
+    });
+    expect(
+      prismaStub.testCase.create.mock.calls[0]![0].data,
+    ).not.toHaveProperty("folderId");
+    expect(prismaStub.testCase.create.mock.calls[0]![0].data).toMatchObject({
+      name: "副本",
+    });
+    expect(prismaStub.testFolder.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("caseDuplicate：id 非整数、name 不是字符串或只有空格 → 入参层拒绝，不触仓储", async () => {
+    await expect(
+      handler("uitest:caseDuplicate")(undefined, UID, "1", { name: "x" }),
+    ).rejects.toThrow("caseId 必须为整数");
+    await expect(
+      handler("uitest:caseDuplicate")(undefined, UID, 1, { name: 7 }),
+    ).rejects.toThrow("name 必须为非空字符串");
+    await expect(
+      handler("uitest:caseDuplicate")(undefined, UID, 1),
+    ).rejects.toThrow("name 必须为非空字符串");
+    expect(prismaStub.testCase.findFirst).not.toHaveBeenCalled();
+    expect(prismaStub.testFolder.findFirst).not.toHaveBeenCalled();
+    expect(prismaStub.testCase.create).not.toHaveBeenCalled();
+  });
+
+  it("caseDuplicate：没给 folderId 就照抄源用例的目录——通道不查目录，出参是新建的用例行", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue(
+      makeCaseRow({ id: 1, name: "登录冒烟", folderId: 4 }),
+    );
+    prismaStub.testCase.create.mockResolvedValue(
+      makeCaseRow({ id: 2, name: "登录冒烟 (副本)" }),
+    );
+    const row = await handler("uitest:caseDuplicate")(undefined, UID, 1, {
+      name: "登录冒烟 (副本)",
+    });
+    expect(prismaStub.testCase.findFirst).toHaveBeenCalledWith({
+      where: { id: 1, userId: UID },
+    });
+    expect(prismaStub.testCase.create.mock.calls[0]![0].data).toMatchObject({
+      name: "登录冒烟 (副本)",
+      folderId: 4,
+    });
+    expect(prismaStub.testFolder.findFirst).not.toHaveBeenCalled();
+    expect(row).toMatchObject({ id: 2, name: "登录冒烟 (副本)" });
+  });
+
+  it("归属：caseDuplicate 的源用例是别人的/不存在 → 报 not found，不查目录、不建行", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue(null);
+    await expect(
+      handler("uitest:caseDuplicate")(undefined, UID, 9, { name: "x" }),
+    ).rejects.toThrow("uitest case 9 not found");
+    // 归属在 where 里：他人的用例与不存在同报（不泄露存在性）
+    expect(prismaStub.testCase.findFirst).toHaveBeenCalledWith({
+      where: { id: 9, userId: UID },
+    });
+    expect(prismaStub.testFolder.findFirst).not.toHaveBeenCalled();
+    expect(prismaStub.testCase.create).not.toHaveBeenCalled();
+  });
+
+  it("归属：caseDuplicate 指定的目标目录是别人的/不存在，或是本人另一工作空间的 → 报「目录不存在或无权访问」，不建行", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue(makeCaseRow({ id: 1 }));
+    prismaStub.testFolder.findFirst.mockResolvedValue(null);
+    await expect(
+      handler("uitest:caseDuplicate")(undefined, UID, 1, {
+        name: "x",
+        folderId: 9,
+      }),
+    ).rejects.toThrow("目录不存在或无权访问");
+    prismaStub.testFolder.findFirst.mockResolvedValue({
+      id: 9,
+      userId: UID,
+      workspaceId: 8,
+    });
+    await expect(
+      handler("uitest:caseDuplicate")(undefined, UID, 1, {
+        name: "x",
+        folderId: 9,
+      }),
+    ).rejects.toThrow("目录不存在或无权访问");
+    expect(prismaStub.testFolder.findFirst).toHaveBeenCalledWith({
+      where: { id: 9, userId: UID },
+    });
+    expect(prismaStub.testCase.create).not.toHaveBeenCalled();
+  });
+});
+
+/** DR 批1 Task 8（DR23/DR69）：批量运行两通道——注册在 uitest-ipc-batch.ts，
+ *  registerUitestIpc 末尾转调并注入 replayCase(observe=false)。顺序执行、
+ *  停止与事件时序的状态机在 case-batch-run.test；这里钉通道面：observe=false
+ *  （零 CDP）、batchProgress 载荷逐字、入参校验（空/非整数/超过 500）、归属
+ *  （别人的用例 id 被 replayCase 拒绝后收进结果行，不建运行行，DR81）、
+ *  进行中再发起被拒与停止通道的接线。批量运行时每个用例照常发
+ *  uitest:runStarted / runFinished（DR68），所以广播断言先按通道过滤。 */
+describe("批量运行两通道（DR 批1 Task 8，DR23/DR69）", () => {
+  beforeEach(() => {
+    // clearAllMocks 只清 calls 不清实现/Once——本组逐测还原重放链上的桩，
+    // 防上一测的返回值/Once 队列/拒绝实现窜位
+    for (const fn of [
+      prismaStub.testCase.findFirst,
+      prismaStub.testRun.create,
+      prismaStub.testRun.update,
+      prismaStub.testStepResult.create,
+      prismaStub.$executeRawUnsafe,
+      hostMock.openEphemeral,
+    ]) {
+      fn.mockReset();
+    }
+  });
+
+  const batchProgress = (sends: Array<{ channel: string; payload: unknown }>) =>
+    sends
+      .filter((s) => s.channel === "uitest:batchProgress")
+      .map((s) => s.payload);
+
+  it("runMany：两个用例顺序跑、observe=false（零 CDP）；batchProgress 五条；入参非法被拒", async () => {
+    const sends = captureBroadcast();
+    const { pages } = stubRuns({ stepsJson: '[{"kind":"goto","url":"/"}]' }, [
+      { id: 9 },
+      { id: 10 },
+    ]);
+    const items = await handler("uitest:runMany")(undefined, UID, {
+      caseIds: [5, 6],
+    });
+    expect(items).toEqual([
+      { caseId: 5, status: "passed" },
+      { caseId: 6, status: "passed" },
+    ]);
+    expect(batchProgress(sends)).toEqual([
+      { phase: "started", index: 1, total: 2, caseId: 5 },
+      {
+        phase: "finished",
+        index: 1,
+        total: 2,
+        caseId: 5,
+        runId: 9,
+        status: "passed",
+      },
+      { phase: "started", index: 2, total: 2, caseId: 6 },
+      {
+        phase: "finished",
+        index: 2,
+        total: 2,
+        caseId: 6,
+        runId: 10,
+        status: "passed",
+      },
+      { phase: "done", index: 2, total: 2, cancelled: false },
+    ]);
+    expect(pages.every((p) => p.newCDPSession.mock.calls.length === 0)).toBe(
+      true,
+    );
+    await expect(
+      handler("uitest:runMany")(undefined, UID, { caseIds: [] }),
+    ).rejects.toThrow();
+    await expect(
+      handler("uitest:runMany")(undefined, UID, { caseIds: ["5"] }),
+    ).rejects.toThrow();
+    expect(await handler("uitest:runManyCancel")(undefined, UID)).toEqual({
+      cancelled: false,
+    });
+  });
+
+  it("runMany：上一个用例收口（finishRun）之后才开下一个的浏览器上下文——顺序执行，不并发", async () => {
+    stubRuns({ stepsJson: '[{"kind":"goto","url":"/"}]' }, [
+      { id: 9 },
+      { id: 10 },
+    ]);
+
+    await handler("uitest:runMany")(undefined, UID, { caseIds: [5, 6] });
+
+    expect(
+      prismaStub.testRun.create.mock.calls.map((c) => c[0]!.data.caseId),
+    ).toEqual([5, 6]);
+    // 第一次 finishRun（第一个用例收口）早于第二次 openEphemeral（第二个
+    // 用例开跑）——并发的话第二个上下文会抢在第一个收口之前打开
+    expect(prismaStub.testRun.update.mock.invocationCallOrder[0]).toBeLessThan(
+      hostMock.openEphemeral.mock.invocationCallOrder[1],
+    );
+  });
+
+  it("归属：runMany 里别人的/不存在的用例 id → 那一项记 error、不建运行行，后面的用例照跑（DR81）", async () => {
+    const sends = captureBroadcast();
+    stubRuns({ stepsJson: '[{"kind":"goto","url":"/"}]' }, [{ id: 9 }]);
+    // 归属在 getCase 的 where 里（userId 取自 token，不取入参）：只有 6 查得到
+    prismaStub.testCase.findFirst.mockImplementation(
+      async (args: { where: { id: number; userId: number } }) =>
+        args.where.id === 6 ? makeCaseRow({ id: 6 }) : null,
+    );
+
+    const items = await handler("uitest:runMany")(undefined, UID, {
+      caseIds: [5, 6],
+      // 渲染层塞进来的 userId 不参与归属：查用例用的是 token 解出的 UID
+      userId: 999,
+    });
+
+    // 整批不 reject：拒绝被收进结果行，后面的 6 照跑
+    expect(items).toEqual([
+      { caseId: 5, status: "error", error: "用例不存在或无权访问" },
+      { caseId: 6, status: "passed" },
+    ]);
+    expect(prismaStub.testCase.findFirst).toHaveBeenCalledWith({
+      where: { id: 5, userId: UID },
+    });
+    expect(prismaStub.testCase.findFirst).toHaveBeenCalledWith({
+      where: { id: 6, userId: UID },
+    });
+    // 没为 5 建运行行、没为它开浏览器：唯一一条运行行属于 6
+    expect(
+      prismaStub.testRun.create.mock.calls.map((c) => c[0]!.data.caseId),
+    ).toEqual([6]);
+    expect(hostMock.openEphemeral).toHaveBeenCalledTimes(1);
+    // 5 没有运行行可指：它的 finished 事件不带 runId
+    expect(batchProgress(sends)).toEqual([
+      { phase: "started", index: 1, total: 2, caseId: 5 },
+      { phase: "finished", index: 1, total: 2, caseId: 5, status: "error" },
+      { phase: "started", index: 2, total: 2, caseId: 6 },
+      {
+        phase: "finished",
+        index: 2,
+        total: 2,
+        caseId: 6,
+        runId: 9,
+        status: "passed",
+      },
+      { phase: "done", index: 2, total: 2, cancelled: false },
+    ]);
+  });
+
+  it("runMany：caseIds 超过 500 个 → 明确报错，replay 一次都没调、槽位没被占；恰好 500 个放行", async () => {
+    // 这一条直接测通道装配（uitest-ipc-batch.ts），replay 换成立即返回的
+    // 替身：500 个用例走真重放要 500 次开浏览器/落库。userId 由 token 解出
+    // 后原样交给 replay（归属在它里面按 userId 查用例）
+    const replay = vi.fn(
+      async (_userId: number, caseId: number): Promise<BatchReplayResult> => ({
+        id: caseId + 100,
+        status: "passed",
+        error: null,
+      }),
+    );
+    vi.mocked(handleUserMock).mockReset();
+    registerUitestBatchIpc({ replay, emit: () => {} });
+
+    const over = Array.from({ length: 501 }, (_, i) => i + 1);
+    await expect(
+      handler("uitest:runMany")(undefined, UID, { caseIds: over }),
+    ).rejects.toThrow("一次最多操作 500 个用例");
+    expect(replay).not.toHaveBeenCalled();
+    // 被拒的请求不留下一个「进行中」的批量
+    expect(await handler("uitest:runManyCancel")(undefined, UID)).toEqual({
+      cancelled: false,
+    });
+
+    const caseIds = Array.from({ length: 500 }, (_, i) => i + 1);
+    const items = await handler("uitest:runMany")(undefined, UID, { caseIds });
+    expect(items).toHaveLength(500);
+    expect(replay).toHaveBeenCalledTimes(500);
+    expect(replay.mock.calls.every(([userId]) => userId === UID)).toBe(true);
+    // userId 在这一层只用于日志：开始一条、结束一条（带结果分布）
+    expect(logMock.info.mock.calls.map((c) => c[0])).toEqual([
+      "uitest 批量运行开始（userId 3，500 个用例）",
+      "uitest 批量运行结束（userId 3，通过 500、失败 0、异常 0、跳过 0）",
+    ]);
+  });
+
+  it("进行中：再次发起被拒（已有批量运行在进行中）；runManyCancel 回 {cancelled:true}，手里这个跑完、余下记 skipped", async () => {
+    const sends = captureBroadcast();
+    prismaStub.testCase.findFirst.mockResolvedValue(makeCaseRow());
+    prismaStub.testRun.create.mockResolvedValue({ id: 9 });
+    prismaStub.testRun.update.mockResolvedValue({ caseId: 5 });
+    prismaStub.testStepResult.create.mockResolvedValue(undefined);
+    // 第一个用例停在开浏览器这一步，直到测试放行；之后的调用立即返回——
+    // 停止没生效时第二个用例也会走到这里，让它跑完，测试才不会挂到超时
+    let release: () => void = () => {};
+    let opened = 0;
+    hostMock.openEphemeral.mockImplementation(() => {
+      opened += 1;
+      const context = {
+        page: makeFakePage(),
+        close: vi.fn(async () => {}),
+      };
+      return opened === 1
+        ? new Promise((resolve) => {
+            release = () => resolve(context);
+          })
+        : Promise.resolve(context);
+    });
+
+    const pending = handler("uitest:runMany")(undefined, UID, {
+      caseIds: [5, 6],
+    });
+    let items: unknown;
+    try {
+      await vi.waitFor(() =>
+        expect(hostMock.openEphemeral).toHaveBeenCalledTimes(1),
+      );
+      await expect(
+        handler("uitest:runMany")(undefined, UID, { caseIds: [7] }),
+      ).rejects.toThrow("已有批量运行在进行中");
+      expect(await handler("uitest:runManyCancel")(undefined, UID)).toEqual({
+        cancelled: true,
+      });
+    } finally {
+      // 断言失败也放行并等整批收口：不留一个「进行中」的批量给后面的用例
+      release();
+      items = await pending;
+    }
+
+    expect(items).toEqual([
+      { caseId: 5, status: "passed" },
+      { caseId: 6, status: "skipped" },
+    ]);
+    // 被拒的那次发起没碰到重放；手里这个照跑完；余下的没开浏览器
+    expect(
+      prismaStub.testRun.create.mock.calls.map((c) => c[0]!.data.caseId),
+    ).toEqual([5]);
+    expect(hostMock.openEphemeral).toHaveBeenCalledTimes(1);
+    expect(batchProgress(sends).at(-1)).toEqual({
+      phase: "done",
+      index: 2,
+      total: 2,
+      cancelled: true,
+    });
+    // 整批已结束：停止通道回到 false
+    expect(await handler("uitest:runManyCancel")(undefined, UID)).toEqual({
+      cancelled: false,
+    });
+  });
+});
+
+/** DR 批3 Task 4（DR30/DR33 批 2 终审订正，P3-99）：运行中的逐步结果。
+ *  replayCase 给 runTestSteps 的 onStep 把每条步骤结果推进主进程内存表
+ *  （live-steps）并广播 uitest:stepFinished {runId, caseId}；运行结束（成败
+ *  或重放中断）内层 finally 清表；uitest:runGet 在 run 仍 running 且内存表
+ *  里有这个 run 时用内存行顶替库里的步骤行（screenshotPath 恒 null——截图
+ *  跑完落库才有），否则回库里的行。落库 / trace / finishRun 计数不动
+ *  （裁定 B3-1）。onStep 的驱动经 runnerOverride：替身 runner 在执行中读
+ *  选项实参（lastOptions）直调 onStep——接线由 IPC 层给，这里不走真实步骤
+ *  （真实 runner 的 onStep 调用面在 core runner.test）。 */
+describe("运行中的逐步结果（DR 批3 Task 4：内存表 + uitest:stepFinished + runGet 顶替）", () => {
+  const LIVE_RUN = 9;
+
+  afterEach(() => {
+    clearLiveSteps(LIVE_RUN);
+  });
+
+  /** 替身 runner：执行中经选项实参推进给定的步骤结果，返回同一组
+   *  outcomes 让落库 / finishRun 照走；observe 在推进之后、返回之前调
+   *  （运行进行中的观察点） */
+  function emitDuringRun(outcomes: StepOutcome[], observe?: () => void) {
+    runnerOverride.next = async () => {
+      const opts = runnerOverride.lastOptions as {
+        onStep?: (o: StepOutcome) => void;
+      };
+      for (const o of outcomes) opts.onStep?.(o);
+      observe?.();
+      return {
+        status: (outcomes.some((o) => o.status === "failed")
+          ? "failed"
+          : "passed") as "passed" | "failed",
+        outcomes,
+      };
+    };
+  }
+
+  it("replayCase：onStep 每调一次推进一行、广播一条 uitest:stepFinished {runId, caseId}", async () => {
+    const sends = captureBroadcast();
+    stubHappyPath();
+    let during: LiveStepRow[] | null = null;
+    emitDuringRun(
+      [
+        { index: 0, kind: "goto", status: "passed", durationMs: 5 },
+        {
+          index: 1,
+          kind: "act",
+          action: "click",
+          status: "failed",
+          detail: "元素不可见",
+          durationMs: 9,
+        },
+      ],
+      () => {
+        during = readLiveSteps(LIVE_RUN);
+      },
+    );
+
+    await replayCase(UID, 5);
+
+    // 运行进行中：两行，字段取自 outcome；内存行永远没有截图与 diff
+    expect(during).not.toBeNull();
+    expect(
+      during!.map((r) => [
+        r.id,
+        r.runId,
+        r.stepIndex,
+        r.stepKind,
+        r.action,
+        r.status,
+        r.detail,
+        r.durationMs,
+        r.screenshotPath,
+        r.diffImageRelPath,
+      ]),
+    ).toEqual([
+      [1, 9, 0, "goto", null, "passed", null, 5, null, null],
+      [2, 9, 1, "act", "click", "failed", "元素不可见", 9, null, null],
+    ]);
+    // 事件时序：runStarted → 每条步骤结果一条 stepFinished → runFinished
+    expect(sends).toEqual([
+      { channel: "uitest:runStarted", payload: { runId: 9, caseId: 5 } },
+      { channel: "uitest:stepFinished", payload: { runId: 9, caseId: 5 } },
+      { channel: "uitest:stepFinished", payload: { runId: 9, caseId: 5 } },
+      {
+        channel: "uitest:runFinished",
+        payload: { runId: 9, caseId: 5, status: "failed" },
+      },
+    ]);
+  });
+
+  it("运行结束清掉：替身 runner 返回、run 收口后 readLiveSteps(runId) 是 null", async () => {
+    stubHappyPath();
+    let during: LiveStepRow[] | null = null;
+    emitDuringRun(
+      [{ index: 0, kind: "goto", status: "passed", durationMs: 1 }],
+      () => {
+        during = readLiveSteps(LIVE_RUN);
+      },
+    );
+
+    await replayCase(UID, 5);
+
+    // 运行中确实推进过（否则下面的 null 没有判别力）
+    expect(during).toHaveLength(1);
+    expect(readLiveSteps(LIVE_RUN)).toBeNull();
+  });
+
+  it("中断也清掉：openEphemeral 之后的环节抛错（重放中断收口）→ 同样是 null", async () => {
+    stubHappyPath();
+    let during: LiveStepRow[] | null = null;
+    emitDuringRun(
+      [{ index: 0, kind: "goto", status: "passed", durationMs: 1 }],
+      () => {
+        during = readLiveSteps(LIVE_RUN);
+      },
+    );
+    // 落库中断（既有「createRun 后落库中断」用例同款）→ catch 收口后上抛
+    prismaStub.testStepResult.create.mockRejectedValue(new Error("db locked"));
+
+    await expect(replayCase(UID, 5)).rejects.toThrow("db locked");
+
+    expect(during).toHaveLength(1);
+    expect(readLiveSteps(LIVE_RUN)).toBeNull();
+    // 走的是「重放中断」收口（不是正常 finishRun）
+    expect(prismaStub.testRun.update).toHaveBeenCalledWith({
+      where: { id: LIVE_RUN },
+      data: expect.objectContaining({
+        status: "error",
+        error: expect.stringContaining("重放中断"),
+      }),
+      select: { caseId: true },
+    });
+  });
+
+  /** 库里的一行 testStepResult（跑完落库的形态：库行 id、带截图相对路径） */
+  const DB_STEP_ROW = {
+    id: 41,
+    runId: 9,
+    stepIndex: 0,
+    stepKind: "goto",
+    action: null,
+    status: "passed",
+    detail: null,
+    durationMs: 3,
+    screenshotPath: "uitest/runs/9/step-0.png",
+    diffImageRelPath: null,
+    startedAt: new Date("2026-12-21T10:00:00.000Z"),
+  };
+
+  /** getRunWithSteps 三段桩：run 9（归 UID 的用例 5）的 run 状态与库里的
+   *  步骤行 */
+  function stubRunDetail(status: string, steps: unknown[]) {
+    prismaStub.testRun.findUnique.mockResolvedValue({
+      id: 9,
+      caseId: 5,
+      status,
+    });
+    prismaStub.testCase.findFirst.mockResolvedValue({ id: 5 });
+    prismaStub.testStepResult.findMany.mockResolvedValue(steps);
+  }
+
+  it("uitest:runGet：running 且内存里有行 → steps 是内存行（screenshotPath 恒 null），库里的行被顶替", async () => {
+    stubRunDetail("running", [DB_STEP_ROW]);
+    // 手工推进一条带截图 Buffer 的 outcome——内存行不留它
+    pushLiveStep(LIVE_RUN, {
+      index: 0,
+      kind: "goto",
+      status: "passed",
+      durationMs: 3,
+      screenshot: Buffer.from("png-bytes"),
+    });
+
+    const result = (await handler("uitest:runGet")(
+      undefined,
+      UID,
+      LIVE_RUN,
+    )) as { run: unknown; steps: LiveStepRow[] };
+
+    expect(result.run).toEqual({ id: 9, caseId: 5, status: "running" });
+    // 归属链照走（顶替在归属验证之后，不是绕开 getRunWithSteps）
+    expect(prismaStub.testCase.findFirst).toHaveBeenCalledWith({
+      where: { id: 5, userId: UID },
+      select: { id: true },
+    });
+    expect(result.steps).toHaveLength(1);
+    expect(result.steps[0]).toMatchObject({
+      id: 1,
+      runId: 9,
+      stepIndex: 0,
+      stepKind: "goto",
+      status: "passed",
+      screenshotPath: null,
+      diffImageRelPath: null,
+    });
+    expect("screenshot" in result.steps[0]!).toBe(false);
+    // 不是库里那一行（库行 id 41、带截图路径）
+    expect(result.steps[0]!.id).not.toBe(DB_STEP_ROW.id);
+  });
+
+  it("uitest:runGet：不是 running → 即使内存里有行（手工 pushLiveStep）也回库里的行", async () => {
+    stubRunDetail("passed", [DB_STEP_ROW]);
+    pushLiveStep(LIVE_RUN, {
+      index: 0,
+      kind: "goto",
+      status: "passed",
+      durationMs: 3,
+    });
+
+    const result = (await handler("uitest:runGet")(
+      undefined,
+      UID,
+      LIVE_RUN,
+    )) as { steps: unknown[] };
+
+    expect(result.steps).toEqual([DB_STEP_ROW]);
+  });
+
+  it("uitest:runGet：running 但还没有任何步完成 → 回库里的行（空数组）", async () => {
+    stubRunDetail("running", []);
+
+    const result = (await handler("uitest:runGet")(
+      undefined,
+      UID,
+      LIVE_RUN,
+    )) as { steps: unknown[] };
+
+    expect(result.steps).toEqual([]);
+  });
+
+  it("uitest:runGet：别人的 runId → 即使主进程内存表里有这个 runId 的行也回 null（归属先于顶替）", async () => {
+    // run 9 归别人的用例：归属查询不命中 → getRunWithSteps 回 null
+    stubRunDetail("running", [DB_STEP_ROW]);
+    prismaStub.testCase.findFirst.mockResolvedValue(null);
+    // 内存表按 runId 分桶、不带归属——别人的 run 若正在跑，表里就有它的行
+    pushLiveStep(LIVE_RUN, {
+      index: 0,
+      kind: "goto",
+      status: "passed",
+      durationMs: 3,
+    });
+
+    await expect(
+      handler("uitest:runGet")(undefined, UID, LIVE_RUN),
+    ).resolves.toBeNull();
+
+    // 归属链照走（顶替在 getRunWithSteps 回 null 的早退之后，不是绕开它）
+    expect(prismaStub.testRun.findUnique).toHaveBeenCalledWith({
+      where: { id: LIVE_RUN },
+    });
+    expect(prismaStub.testCase.findFirst).toHaveBeenCalledWith({
+      where: { id: 5, userId: UID },
+      select: { id: true },
     });
   });
 });

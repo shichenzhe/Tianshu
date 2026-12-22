@@ -12,12 +12,9 @@
  */
 import { invoke } from "@/lib/ipc";
 import type { UitestTrace } from "@tianshu/core/uitest/runner";
-import type { FlakeSummary } from "@tianshu/core/uitest/flake-summary";
 import type { UitestUploadPickResult } from "@tianshu/core/uitest/upload";
-
-// 抖动聚合形状单源透出（@tianshu/core flake-summary.ts；工程版批 6 EN15
-// ——FlakeBadge 组件 props 消费，type-only 不引运行时）
-export type { FlakeSummary } from "@tianshu/core/uitest/flake-summary";
+import type { UitestFailureHint } from "@tianshu/core/uitest/failure-classify";
+import type { CaseVersionSummary } from "@tianshu/core/uitest/version-diff";
 
 // screencast 帧载荷单份透出（单源 electron uitest-screencast.ts；照
 // automation.api UitestTarget re-export 先例——electron 相对路径直引源码，
@@ -49,6 +46,14 @@ export type UitestTriggerType = "replay" | "ai" | "heal" | "schedule";
  */
 export type UitestStepStatus = "passed" | "failed" | "skipped" | "error";
 
+/** 用例优先级（testCase.priority 列）：0–3 对应 P0–P3；未设置在行上是 null */
+export type UitestPriority = 0 | 1 | 2 | 3;
+
+/** 批量通道出参（caseSetFolder / caseSetPriority / caseSetEnabled）：skipped =
+ *  去重后 id 个数 − 实际更新数——无权 / 不存在的用例与团队只读行都在这里，
+ *  主进程不逐个回报（不泄露存在性） */
+export type UitestUpdateCount = { updated: number; skipped: number };
+
 /** 用例行（testCase 表全列；stepsJson 为 @tianshu/core 步骤序列） */
 export interface UitestCaseRow {
   id: number;
@@ -61,8 +66,7 @@ export interface UitestCaseRow {
   stepsJson: string;
   /** 用例级配置 JSON（EN1 工程版批 1：@tianshu/core parseCaseConfig 域
    *  vars/datasets/netMocks/viewport/locale/timezone/stopOnFailure/
-   *  retryCount/harReplay；null=全缺省）。列表抖动徽章 tooltip 联动读
-   *  retryCount（工程版批 6 EN15） */
+   *  retryCount/harReplay/stepScreenshots（DR73）；null=全缺省） */
   configJson: string | null;
   tagsJson: string | null;
   enabled: boolean;
@@ -80,10 +84,24 @@ export interface UitestCaseRow {
   updatedAt: string;
   /** 最近一次完成运行时间（finishRun 同步，null=从未跑过） */
   lastRunAt: string | null;
+  /** 所在目录（testFolder 行 id；DR 批1 Task 4，DR10）：null=未分组。本地
+   *  字段，不随团队同步（DR58） */
+  folderId: number | null;
+  /** 0–3 对应 P0–P3（DR67）；null=未设置。本地字段，不随团队同步 */
+  priority: number | null;
+  /** 最近一次跑完的运行 id（DR59 冗余列，主进程裸 SQL 写、不刷新
+   *  updatedAt；null=从未跑完过） */
+  lastRunId: number | null;
+  /** 最近一次跑完的运行状态（DR59 冗余列；null=从未跑完过） */
+  lastRunStatus: UitestRunStatus | null;
+  /** 当前版本号（DR61：testCaseVersion 里最大的 version；建行即第 1 版） */
+  version: number;
 }
 
 /** 用例创建参数（主进程 caseCreate 校验：name 非空；stepsJson 可选缺省
- *  "[]"——空壳用例合法，编辑器一批 R10 建后进编辑器补步骤） */
+ *  "[]"——空壳用例合法，编辑器一批 R10 建后进编辑器补步骤）。folderId /
+ *  priority（DR67）是可选键：不传就不落（列默认 null=未分组/未设置；
+ *  priority=0 是 P0，所以判的是给没给）；传 null 会被主进程拒绝 */
 export interface UitestCaseCreateParams {
   workspaceId: number;
   name: string;
@@ -91,6 +109,8 @@ export interface UitestCaseCreateParams {
   baseUrl?: string;
   stepsJson?: string;
   tagsJson?: string;
+  folderId?: number;
+  priority?: number;
 }
 
 /** 用例 patch（未给出的键主进程不更新）；credentialId（编辑器一批 R9
@@ -103,6 +123,11 @@ export interface UitestCasePatch {
   baseUrl?: string;
   stepsJson?: string;
   tagsJson?: string;
+  /** 用例配置 JSON 文本（DR67）：字符串由主进程过 core 的 parseCaseConfig
+   *  校验、不合法原样报错；null = 清掉配置（回全缺省）——清配置传 null、别传
+   *  ""：空串此前会被判成内容变了、多出一版；终审修复波 F-08 起仓储比较时把
+   *  "" 与 null 归一（不多出版本），但库里会落下空串而不是 null——仍传 null */
+  configJson?: string | null;
   enabled?: boolean;
   credentialId?: number | null;
   expectedUpdatedAt?: string;
@@ -134,6 +159,67 @@ export interface UitestRunRow {
   error: string | null;
   startedAt: string;
   finishedAt: string | null;
+  /** 失败分类（DR60，主进程 failureCategoryOf 算好落库）：assertion /
+   *  timeout / network / navigation / selector / credential / unknown；
+   *  通过的运行恒为 null（既有的失败与异常运行已由迁移 v20 回填） */
+  failureCategory: UitestFailureHint | null;
+  /** 数据集第几组（DR60；从 1 起）：没配数据集的运行为 null */
+  datasetIndex: number | null;
+  /** 第几次尝试（DR60；从 1 起，失败重试每轮加一）：这一列之前的旧运行
+   *  为 null */
+  attempt: number | null;
+}
+
+/** 目录行（testFolder 表全列，DR 批1 Task 4，DR10）：parentId=0 为根。只存在
+ *  于桌面端，不随团队同步（DR58） */
+export interface UitestFolderRow {
+  id: number;
+  userId: number;
+  workspaceId: number;
+  parentId: number;
+  name: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** 某用例的近窗运行统计（uitest:caseRunStats，DR 批1 Task 7，DR28——
+ *  「最近 10 次」小格子、不稳定徽标的数据源）。statuses 新到旧、只含跑完的
+ *  运行、最多 10 个；flaky 取 core 的 flakeSummaryOf（近窗里通过和失败并存） */
+export interface UitestCaseRunStat {
+  caseId: number;
+  statuses: UitestRunStatus[];
+  /** 最近一次跑完的运行耗时；没有跑完过的运行为 null */
+  lastDurationMs: number | null;
+  flaky: boolean;
+}
+
+/** 用例运行统计（uitest:caseRunStats 出参）：stats 按工作空间内每个用例一行
+ *  （零 run 用例也在，statuses 为空）；runningCaseIds 是此刻有运行在跑的
+ *  用例 id（去重） */
+export interface UitestCaseRunStats {
+  stats: UitestCaseRunStat[];
+  runningCaseIds: number[];
+}
+
+/** 一个用例在批量运行里的结局（uitest:runMany 出参的行）。skipped 只来自
+ *  停止：轮到它之前整批已被停 */
+export interface UitestBatchRunItem {
+  caseId: number;
+  status: "passed" | "failed" | "error" | "skipped";
+  /** failed / error 的原因；通过的不带这个键 */
+  error?: string;
+}
+
+/** 事件 uitest:batchProgress 的载荷（DR69）。started / finished 的 index 是
+ *  这个用例在全量里的序号（从 1 起）；done 的 index 等于 total */
+export interface UitestBatchProgress {
+  phase: "started" | "finished" | "done";
+  index: number;
+  total: number;
+  caseId?: number;
+  runId?: number;
+  status?: UitestBatchRunItem["status"];
+  cancelled?: boolean;
 }
 
 /** 步骤结果行（testStepResult 表全列，按 stepIndex 回放序） */
@@ -141,7 +227,8 @@ export interface UitestStepRow {
   id: number;
   runId: number;
   stepIndex: number;
-  /** goto | act | extract | expect | wait | screenshot */
+  /** goto | act | extract | expect | wait | screenshot | loop | branch（块类型
+   *  的行是循环 / 分支的汇总行——判据单份在 lib/run-viewer 的 isBlockStepKind） */
   stepKind: string;
   /** act 动作（枚举单份 `ACT_ACTIONS`） */
   action: string | null;
@@ -200,10 +287,101 @@ export interface UitestRunSummary {
 export type UitestSetBaselineResult =
   { ok: true } | { ok: false; error: string };
 
-/** 抖动聚合行（uitest:flakeSummary 出参，工程版批 6 EN15）：FlakeSummary
- *  聚合形状（@tianshu/core 单源）+ caseId 键控（消费面按行合并进徽章） */
-export interface UitestFlakeSummaryRow extends FlakeSummary {
-  caseId: number;
+/** 跨用例运行查询入参（uitest:runListAll，DR 批2 Task 4 / DR36）：workspaceId
+ *  与分页两键必给；其余筛选键可选——等于缺省的不落键（主进程的约定是
+ *  「没给就不落键」，对象里不写值为 undefined 的键）。offset 从 0 起、limit
+ *  取 1–200；from 是开始时间下界（含）、to 是上界（不含），都是 ISO 字符串
+ *  （主进程只收 YYYY-MM-DDTHH:mm:ss 起头的 ISO 形状，非法即拒——这里发的是
+ *  toISOString()）；search 是用例名的字面包含 */
+export interface UitestRunListInput {
+  workspaceId: number;
+  caseId?: number;
+  status?: UitestRunStatus;
+  triggerType?: UitestTriggerType;
+  failureCategory?: UitestFailureHint;
+  /** 开始时间下界（含），ISO */
+  from?: string;
+  /** 开始时间上界（不含），ISO */
+  to?: string;
+  search?: string;
+  offset: number;
+  limit: number;
+}
+
+/** 运行列表的一行（DR 批2，R-2）：运行行去掉 sessionId 与 stepsSnapshotJson
+ *  （一页 50 条、每条整份步骤快照没有消费方，详情走 runGet），带用例名与
+ *  所在目录 */
+export type UitestRunListRow = Omit<
+  UitestRunRow,
+  "sessionId" | "stepsSnapshotJson"
+> & {
+  caseName: string;
+  folderId: number | null;
+};
+
+/** 当前筛选下各状态的运行条数（R-1：按「除状态之外的同一组筛选」算——
+ *  切换状态格时各格计数不变） */
+export interface UitestRunListCounts {
+  passed: number;
+  failed: number;
+  error: number;
+  running: number;
+}
+
+/** 运行列表的一页（uitest:runListAll 出参） */
+export interface UitestRunListPage {
+  rows: UitestRunListRow[];
+  total: number;
+  counts: UitestRunListCounts;
+}
+
+/** 清理旧记录的结果（uitest:runPrune 出参，DR 批2 / DR37）：count 是删掉
+ *  （预览时：将删掉）的运行记录条数，bytes 是对应目录的字节数 */
+export interface UitestRunPruneResult {
+  count: number;
+  bytes: number;
+}
+
+/** 版本的来源（testCaseVersion.source 列）：human 人工保存 / ai 会话 save_case
+ *  / heal 自愈 / team 拉取与同步 / rollback 回滚（DR 批3 Task 7，DR61） */
+export type UitestCaseVersionSource =
+  "human" | "ai" | "heal" | "team" | "rollback";
+
+/** 版本历史的一行（uitest:caseVersions 出参，DR64 的瘦身行）：最新在前、不带
+ *  stepsJson——单版的整行走 caseVersionGet */
+export interface UitestCaseVersionRow {
+  version: number;
+  source: UitestCaseVersionSource;
+  /** 主进程回 Date 实例，这里归一成 ISO */
+  createdAt: string;
+  /** 相对上一版的变化摘要（core 的 version-diff 现算，字段单份在 core）；
+   *  null = 第 1 版，或上一版已被裁剪（无从对照） */
+  summary: CaseVersionSummary | null;
+}
+
+/** 某一版的整行（uitest:caseVersionGet 出参，DR64 完整快照）：版本对照与
+ *  「看这一版」的数据源 */
+export interface UitestCaseVersionDetail {
+  version: number;
+  source: UitestCaseVersionSource;
+  createdAt: string;
+  name: string;
+  baseUrl: string | null;
+  description: string | null;
+  /** 标签 JSON 文本；库里是可空列，null 归一成 "[]"（空标签集） */
+  tagsJson: string;
+  stepsJson: string;
+  configJson: string | null;
+}
+
+/** 该用例已录的一个 HAR 文件（uitest:harList 出参，DR46）：「运行 ▾」菜单挑
+ *  一份录制回放的数据源 */
+export interface UitestHarFile {
+  name: string;
+  /** 字节数 */
+  size: number;
+  /** 文件修改时间——录制落盘的时刻；主进程回 Date 实例，这里归一成 ISO */
+  recordedAt: string;
 }
 
 /** wire 行日期字段：结构化克隆到达为 Date，JSON 中转则为 string */
@@ -223,6 +401,23 @@ interface RunWireRow extends Omit<UitestRunRow, "startedAt" | "finishedAt"> {
   finishedAt: WireDate | null;
 }
 
+/** 运行列表行的线上形状（uitest:runListAll）：日期列与运行行同形，只差
+ *  sessionId / stepsSnapshotJson 两个非日期列 */
+interface RunListWireRow extends Omit<
+  UitestRunListRow,
+  "startedAt" | "finishedAt"
+> {
+  startedAt: WireDate;
+  finishedAt: WireDate | null;
+}
+
+/** 运行列表一页的线上形状（rows 的两个日期待归一） */
+interface RunListWirePage {
+  rows: RunListWireRow[];
+  total: number;
+  counts: UitestRunListCounts;
+}
+
 interface StepWireRow extends Omit<UitestStepRow, "startedAt"> {
   startedAt: WireDate;
 }
@@ -233,6 +428,37 @@ interface CredentialWireRow extends Omit<
 > {
   updatedAt: WireDate;
   lastUsedAt: WireDate | null;
+}
+
+interface FolderWireRow extends Omit<
+  UitestFolderRow,
+  "createdAt" | "updatedAt"
+> {
+  createdAt: WireDate;
+  updatedAt: WireDate;
+}
+
+interface CaseVersionWireRow extends Omit<UitestCaseVersionRow, "createdAt"> {
+  createdAt: WireDate;
+}
+
+/** 某一版整行的线上形状：testCaseVersion 表全列——比 UitestCaseVersionDetail
+ *  多出 id / userId / caseId 三个库列（渲染层没有消费方，归一时不带出）；
+ *  tagsJson 是可空列，建用例的写径会落 null */
+interface CaseVersionWireDetail {
+  version: number;
+  source: UitestCaseVersionSource;
+  createdAt: WireDate;
+  name: string;
+  baseUrl: string | null;
+  description: string | null;
+  tagsJson: string | null;
+  stepsJson: string;
+  configJson: string | null;
+}
+
+interface HarWireFile extends Omit<UitestHarFile, "recordedAt"> {
+  recordedAt: WireDate;
 }
 
 /** 日期归一 ISO（两种 wire 形状统一出口） */
@@ -251,12 +477,37 @@ function toCaseRow(row: CaseWireRow): UitestCaseRow {
   };
 }
 
-function toRunRow(row: RunWireRow): UitestRunRow {
+function toFolderRow(row: FolderWireRow): UitestFolderRow {
+  return {
+    ...row,
+    createdAt: iso(row.createdAt),
+    updatedAt: iso(row.updatedAt),
+  };
+}
+
+/** 运行行的两个日期归一：startedAt 必有、finishedAt 运行中为 null（运行行与
+ *  运行列表行共用——两者只差 sessionId / stepsSnapshotJson 两个非日期列） */
+function toRunDates<
+  T extends { startedAt: WireDate; finishedAt: WireDate | null },
+>(
+  row: T,
+): Omit<T, "startedAt" | "finishedAt"> & {
+  startedAt: string;
+  finishedAt: string | null;
+} {
   return {
     ...row,
     startedAt: iso(row.startedAt),
     finishedAt: row.finishedAt === null ? null : iso(row.finishedAt),
   };
+}
+
+function toRunRow(row: RunWireRow): UitestRunRow {
+  return toRunDates(row);
+}
+
+function toRunListRow(row: RunListWireRow): UitestRunListRow {
+  return toRunDates(row);
 }
 
 function toStepRow(row: StepWireRow): UitestStepRow {
@@ -269,6 +520,52 @@ function toCredentialRow(row: CredentialWireRow): UitestCredentialRow {
     updatedAt: iso(row.updatedAt),
     lastUsedAt: row.lastUsedAt === null ? null : iso(row.lastUsedAt),
   };
+}
+
+function toCaseVersionRow(row: CaseVersionWireRow): UitestCaseVersionRow {
+  return { ...row, createdAt: iso(row.createdAt) };
+}
+
+/** 逐字段写出（不展开整行）：出参恰是声明的九个键——三个库列不带出，
+ *  tagsJson 的 null 兜成 "[]"（core 的 CaseVersionContent 要 string） */
+function toCaseVersionDetail(
+  row: CaseVersionWireDetail,
+): UitestCaseVersionDetail {
+  return {
+    version: row.version,
+    source: row.source,
+    createdAt: iso(row.createdAt),
+    name: row.name,
+    baseUrl: row.baseUrl,
+    description: row.description,
+    tagsJson: row.tagsJson ?? "[]",
+    stepsJson: row.stepsJson,
+    configJson: row.configJson,
+  };
+}
+
+function toHarFile(file: HarWireFile): UitestHarFile {
+  return { ...file, recordedAt: iso(file.recordedAt) };
+}
+
+/** 乐观锁冲突在主进程错误文案里的标记（uitest.repo 的 updateCase：`UITEST_CASE_STALE: <文案>`） */
+const STALE_MARK = "UITEST_CASE_STALE: ";
+
+/** 用例人工编辑写径（caseUpdate / caseRollback——回滚经主进程的 updateCase
+ *  走同一把乐观锁，DR61）的冲突识别（R8）：错误消息里带 `UITEST_CASE_STALE: `
+ *  时取其后半段转抛 CaseStaleConflictError，其余错误原样上抛。按子串定位、不按
+ *  前缀（DR 批 3 终审修复波 R-01）：真实运行时 Electron 的 ipcRenderer.invoke 对
+ *  处理器抛出的错误一律重新包装成 `Error invoking remote method '<通道>': Error:
+ *  <原文>`——主进程的前缀落在 message 中间，startsWith 永远命中不了（应用里
+ *  CaseStaleConflictError 抛不出来，保存 / 回滚冲突的两条 UX 走不到） */
+function rethrowStaleConflict(e: unknown): never {
+  if (e instanceof Error) {
+    const at = e.message.indexOf(STALE_MARK);
+    if (at !== -1) {
+      throw new CaseStaleConflictError(e.message.slice(at + STALE_MARK.length));
+    }
+  }
+  throw e;
 }
 
 export class UitestApi {
@@ -293,14 +590,7 @@ export class UitestApi {
         await invoke<CaseWireRow>("uitest:caseUpdate", id, patch),
       );
     } catch (e) {
-      // R8 乐观锁冲突识别：仅 UITEST_CASE_STALE 前缀命中时剥前缀转抛，
-      // 其余错误原样上抛
-      if (e instanceof Error && e.message.startsWith("UITEST_CASE_STALE")) {
-        throw new CaseStaleConflictError(
-          e.message.slice("UITEST_CASE_STALE: ".length),
-        );
-      }
-      throw e;
+      rethrowStaleConflict(e);
     }
   }
 
@@ -316,30 +606,28 @@ export class UitestApi {
   }
 
   /** 重放一次（无会话场景，主进程同步跑完收口）并返回 run 摘要；
-   *  opts.observe（R21，缺省 true）：runId 维度实时观察流（runStarted
-   *  事件 + screencast 帧推 RunDetail 观察区）——用户在场按按钮即观察；
-   *  显式 false 关流省带宽 */
+   *  opts.observe（R21，缺省 true）：runId 维度 screencast 帧推运行结果页
+   *  的实时画面区（RunView 经 useRunFrames 订阅；runStarted 事件自 DR 批1
+   *  起恒发，不受 observe 门控）——用户在场按按钮即观察；显式 false 关帧流
+   *  省带宽。opts.harName（DR 批3 Task 3，DR46 / DR67）：挑一份该用例已录的
+   *  HAR 回放（harList 给的文件名）——通道的后三个位置参数是 varsOverride /
+   *  harReplayPath / harName，这里只用首尾两个，中间两个补 undefined；不给
+   *  harName 时入参形状不变（只有 caseId 与 observe） */
   static async runCase(
     caseId: number,
-    opts?: { observe?: boolean },
+    opts?: { observe?: boolean; harName?: string },
   ): Promise<UitestRunSummary> {
-    return invoke<UitestRunSummary>("uitest:runCase", caseId, opts?.observe);
-  }
-
-  /** 某用例运行历史（最新在前；opts.limit 缺省全量）；opts.slim=true 主
-   *  进程 omit 剔除 stepsSnapshotJson 大列——徽标查询只读摘要列（slim 行
-   *  不含该字段，消费方勿读），详情展开不传取全量 */
-  static async runList(
-    caseId: number,
-    opts?: { limit?: number; slim?: boolean },
-  ): Promise<UitestRunRow[]> {
-    const rows = await invoke<RunWireRow[]>(
-      "uitest:runList",
+    if (opts?.harName === undefined) {
+      return invoke<UitestRunSummary>("uitest:runCase", caseId, opts?.observe);
+    }
+    return invoke<UitestRunSummary>(
+      "uitest:runCase",
       caseId,
-      opts?.limit,
-      opts?.slim === true,
+      opts?.observe,
+      undefined,
+      undefined,
+      opts.harName,
     );
-    return rows.map(toRunRow);
   }
 
   /** 运行详情（run + 步骤结果）；null = 不存在或非本人 */
@@ -355,6 +643,32 @@ export class UitestApi {
     };
   }
 
+  /** 跨用例的运行查询（DR 批2，DR35 / DR36）：运行记录页的数据源——行 / 总数 /
+   *  分状态计数一条通道取回；行上的两个日期过 iso() 归一（结构化克隆到达为
+   *  Date 实例，运行中的 finishedAt 为 null）。入参校验、归属与错误文案都在
+   *  主进程（offset / limit 必给，可选键缺省不落），这里薄封装、失败原样上抛 */
+  static async runListAll(
+    input: UitestRunListInput,
+  ): Promise<UitestRunListPage> {
+    const page = await invoke<RunListWirePage>("uitest:runListAll", input);
+    return {
+      total: page.total,
+      counts: page.counts,
+      rows: page.rows.map(toRunListRow),
+    };
+  }
+
+  /** 清理旧记录（DR 批2，DR37）：beforeDays 取 30 / 90 / 180（主进程校验），
+   *  dryRun=true 只预算将删的条数与字节数、零写入；返回删掉（预览时：将删
+   *  掉）的条数与字节数 */
+  static async runPrune(input: {
+    workspaceId: number;
+    beforeDays: number;
+    dryRun: boolean;
+  }): Promise<UitestRunPruneResult> {
+    return invoke<UitestRunPruneResult>("uitest:runPrune", input);
+  }
+
   /** 失败步截图预览（主进程限定数据根 uitest/runs/ 子树防穿越）；
    *  返回 png base64（page.screenshot 默认 PNG），可直接拼 data URL 进 <img> */
   static async readScreenshot(runId: number, relPath: string): Promise<string> {
@@ -368,15 +682,6 @@ export class UitestApi {
     runId: number,
   ): Promise<{ trace: UitestTrace | null }> {
     return invoke<{ trace: UitestTrace | null }>("uitest:traceRead", runId);
-  }
-
-  /** 用例抖动率聚合（工程版批 6 EN15）：caseIds 为当前列表可见行 id（主
-   *  进程 zod 钳 1..200 防巨包）；聚合查询失败主进程泛捕回 []（徽标隐藏
-   *  不炸列表——traceRead {trace:null} 宽容同口径），调用方无需自理降级 */
-  static async flakeSummary(
-    caseIds: number[],
-  ): Promise<UitestFlakeSummaryRow[]> {
-    return invoke<UitestFlakeSummaryRow[]>("uitest:flakeSummary", { caseIds });
   }
 
   /** 设为新基线（三期 R29①）：复制该步实际视口截图覆盖基线；业务拒绝
@@ -530,5 +835,165 @@ export class UitestApi {
   /** 取消拾取模式 */
   static async pickCancel(): Promise<void> {
     return invoke<void>("uitest:pickCancel");
+  }
+
+  // —— 目录与本地字段、复制用例、运行统计（DR 批1 Task 4/5/7，spec
+  //    2026-12-19 DR10–DR12 / DR26 / DR28）与批量运行（Task 8，DR23/DR69）：
+  //    入参校验、归属与错误文案全在主进程，这里只做薄封装，失败原样上抛
+  //    （文案是中文，调用方直接 toast）——
+
+  /** 目录列表（目录树数据源，DR10）：父目录 id 在前、同级按名称升序；
+   *  树由渲染层组装（lib/case-table 的 buildFolderTree） */
+  static async folderList(workspaceId: number): Promise<UitestFolderRow[]> {
+    const rows = await invoke<FolderWireRow[]>(
+      "uitest:folderList",
+      workspaceId,
+    );
+    return rows.map(toFolderRow);
+  }
+
+  /** 建目录（DR11）：parentId 不传 = 建在根下（传 null 会被主进程拒绝）。
+   *  同层重名、超过深度、上级不存在由主进程报错 */
+  static async folderCreate(input: {
+    workspaceId: number;
+    name: string;
+    parentId?: number;
+  }): Promise<UitestFolderRow> {
+    return toFolderRow(
+      await invoke<FolderWireRow>("uitest:folderCreate", input),
+    );
+  }
+
+  /** 目录改名（DR11：同层不重名，重名报错不自动改名） */
+  static async folderRename(
+    id: number,
+    name: string,
+  ): Promise<UitestFolderRow> {
+    return toFolderRow(
+      await invoke<FolderWireRow>("uitest:folderRename", id, name),
+    );
+  }
+
+  /** 删目录（DR12）：目录下的用例移到未分组、子目录上移一级；返回两个计数
+   *  供确认框与结果提示。非本人 / 不存在的目录返回两个 0 */
+  static async folderDelete(
+    id: number,
+  ): Promise<{ movedCases: number; movedFolders: number }> {
+    return invoke("uitest:folderDelete", id);
+  }
+
+  /** 批量移到目录（DR70 本地字段：团队只读行同样可改）：folderId 传 null =
+   *  移到未分组。一次最多 500 个（去重后），超过主进程报错 */
+  static async caseSetFolder(input: {
+    workspaceId: number;
+    caseIds: number[];
+    folderId: number | null;
+  }): Promise<UitestUpdateCount> {
+    return invoke("uitest:caseSetFolder", input);
+  }
+
+  /** 批量改优先级（DR70）：priority 传 null = 清除（未设置） */
+  static async caseSetPriority(input: {
+    workspaceId: number;
+    caseIds: number[];
+    priority: UitestPriority | null;
+  }): Promise<UitestUpdateCount> {
+    return invoke("uitest:caseSetPriority", input);
+  }
+
+  /** 批量启停：团队只读行计入 skipped（R69），不逐个回报 */
+  static async caseSetEnabled(input: {
+    caseIds: number[];
+    enabled: boolean;
+  }): Promise<UitestUpdateCount> {
+    return invoke("uitest:caseSetEnabled", input);
+  }
+
+  /** 复制用例（DR26）：产物是私有行，返回新行。folderId 三态——不传照抄
+   *  源目录、null 放到未分组、数字指定目录 */
+  static async caseDuplicate(
+    id: number,
+    input: { name: string; folderId?: number | null },
+  ): Promise<UitestCaseRow> {
+    return toCaseRow(
+      await invoke<CaseWireRow>("uitest:caseDuplicate", id, input),
+    );
+  }
+
+  /** 用例运行统计（DR28/DR72，取代工程版批 6 的 flakeSummary）：恒两条查询、
+   *  次数不随用例数增长；零 run 用例也占一行（statuses 为空）。查询失败
+   *  原样上抛、不吞成空集——空集会被读成「没有运行」，降级由调用方决定 */
+  static async caseRunStats(workspaceId: number): Promise<UitestCaseRunStats> {
+    return invoke<UitestCaseRunStats>("uitest:caseRunStats", workspaceId);
+  }
+
+  /** 批量运行（DR23/DR69）：主进程里按入参顺序逐个重放，进度经事件
+   *  uitest:batchProgress 推送；本方法在整批结束后返回每个用例的结局（与
+   *  去重后的入参同序）。同一时间只允许一个手动批量——已有在跑时主进程报错 */
+  static async runMany(caseIds: number[]): Promise<UitestBatchRunItem[]> {
+    return invoke<UitestBatchRunItem[]>("uitest:runMany", { caseIds });
+  }
+
+  /** 停止当前批量（跑完手里这个再停）：没有批量在跑时返回 cancelled:false */
+  static async runManyCancel(): Promise<{ cancelled: boolean }> {
+    return invoke<{ cancelled: boolean }>("uitest:runManyCancel");
+  }
+
+  // —— 用例详情页的四个通道（DR 批3 Task 7；主进程契约在 DR 批3 Task 3 /
+  //    Task 5，规格 DR46、DR61–DR67）：通道是位置参数；入参校验、归属与错误
+  //    文案全在主进程，这里只做薄封装——日期归一 ISO，失败原样上抛（回滚
+  //    的乐观锁冲突例外，见 caseRollback）——
+
+  /** 版本历史（最新在前；瘦身行不带 stepsJson，单版走 caseVersionGet）。
+   *  别人的用例主进程抛「用例不存在或无权访问」 */
+  static async caseVersions(caseId: number): Promise<UitestCaseVersionRow[]> {
+    const rows = await invoke<CaseVersionWireRow[]>(
+      "uitest:caseVersions",
+      caseId,
+    );
+    return rows.map(toCaseVersionRow);
+  }
+
+  /** 某一版的整行（含 stepsJson / configJson）；null = 版本不存在或不是本人 */
+  static async caseVersionGet(
+    caseId: number,
+    version: number,
+  ): Promise<UitestCaseVersionDetail | null> {
+    const row = await invoke<CaseVersionWireDetail | null>(
+      "uitest:caseVersionGet",
+      caseId,
+      version,
+    );
+    return row === null ? null : toCaseVersionDetail(row);
+  }
+
+  /** 回滚到某一版（DR61）：主进程把那一版的六个内容字段经 updateCase 写回，
+   *  产生来源为 rollback 的新版本，返回更新后的用例行。expectedUpdatedAt
+   *  必给（ISO——回滚覆盖当前内容，先确认看到的就是库里的）：过期时与
+   *  caseUpdate 同一映射，转抛 CaseStaleConflictError；版本不在、团队只读行
+   *  等其余拒绝原样上抛（文案是中文，调用方直接 toast） */
+  static async caseRollback(
+    caseId: number,
+    version: number,
+    expectedUpdatedAt: string,
+  ): Promise<UitestCaseRow> {
+    try {
+      return toCaseRow(
+        await invoke<CaseWireRow>(
+          "uitest:caseRollback",
+          caseId,
+          version,
+          expectedUpdatedAt,
+        ),
+      );
+    } catch (e) {
+      rethrowStaleConflict(e);
+    }
+  }
+
+  /** 该用例已录的 HAR 文件（按录制时间从新到旧；没录过是空数组） */
+  static async harList(caseId: number): Promise<UitestHarFile[]> {
+    const files = await invoke<HarWireFile[]>("uitest:harList", caseId);
+    return files.map(toHarFile);
   }
 }

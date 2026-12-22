@@ -26,6 +26,8 @@
 // PA 批 4c Task 2 追加：对话框与下载的契约——act 的可选 dialog（枚举单份
 // ACT_DIALOGS，登记序 files 之后、value 之前）、expect 的 dialog / download
 // 两个 matcher 往返、matcher 枚举全集的拒收文案。
+// DR 批 3 Task 1 追加（2026-12-21）：用例级配置的 stepScreenshots（每步截图
+// 开关，DR73）——全字段往返带上、true 原样回且缺省不带键。
 import { describe, expect, it } from "vitest";
 
 import {
@@ -34,6 +36,7 @@ import {
   FRAME_PATH_MAX_DEPTH,
   MAX_STEPS,
   RUN_BUDGET_MS,
+  STEP_SCREENSHOT_TIMEOUT_MS,
   STEP_TIMEOUT_MS,
   framesOf,
   parseCaseConfig,
@@ -56,6 +59,7 @@ import {
 describe("常量", () => {
   it("值锚定（后续 runner/driver 消费面）", () => {
     expect(STEP_TIMEOUT_MS).toBe(30_000);
+    expect(STEP_SCREENSHOT_TIMEOUT_MS).toBe(5_000);
     expect(MAX_STEPS).toBe(200);
     expect(RUN_BUDGET_MS).toBe(15 * 60_000);
     expect(FRAME_PATH_MAX_DEPTH).toBe(3);
@@ -289,8 +293,15 @@ describe("parseCaseConfig", () => {
       stopOnFailure: false,
       retryCount: 2,
       harReplay: true,
+      stepScreenshots: true,
     };
     expect(parseCaseConfig(serializeCaseConfig(cfg))).toEqual(cfg);
+  });
+  it("认 stepScreenshots 键（DR73）：true 原样回，缺省不带键", () => {
+    expect(parseCaseConfig('{"stepScreenshots":true}')).toEqual({
+      stepScreenshots: true,
+    });
+    expect(parseCaseConfig("{}")).toEqual({});
   });
   it("respond 与 abort 同时存在拒收", () => {
     const bad = JSON.stringify({

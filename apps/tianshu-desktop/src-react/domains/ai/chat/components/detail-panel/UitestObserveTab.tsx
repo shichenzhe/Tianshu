@@ -7,7 +7,7 @@
  * 事件模式：window.ipcRenderer?.on 返回 off，cleanup 调用）。
  * 二期 T4 守卫（Review Focus 5 二义隔离）：帧目标二选一后，runId 帧
  * （重放观察，payload.sessionId 为 undefined）在此被天然拒绝——重放
- * 实时画面只进 uitest 页 RunDetail 观察区，会话 tab 永不渲染。
+ * 实时画面只进 uitest 运行结果页的实时画面区（RunView），会话 tab 永不渲染。
  */
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";

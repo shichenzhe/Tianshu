@@ -12,7 +12,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PNG } from "pngjs";
 
-import { RUN_BUDGET_MS, STEP_TIMEOUT_MS } from "./schema";
+import {
+  RUN_BUDGET_MS,
+  STEP_SCREENSHOT_TIMEOUT_MS,
+  STEP_TIMEOUT_MS,
+} from "./schema";
 import type { UitestNetMock, UitestStep } from "./schema";
 import {
   DEFAULT_MAX_DIFF_RATIO,
@@ -2275,5 +2279,354 @@ describe("对话框提示（PA 批 4c）", () => {
       "上一步之后出现对话框并已取消（未指定 dialog）：confirm「迟到的确认」",
     );
     expect(dismissedDialogsSince(driver, 5)).toBeUndefined();
+  });
+});
+
+// DR 批 3 Task 1（2026-12-21）：每步截图（stepScreenshots，DR74 / 裁定 B3-2）
+// ——opts.stepScreenshots 打开时，runStep 产出的结果（顶层步与块内子步）是
+// 通过 / 失败 / 异常且没带截图的，在步结果产出之后、下一步开始之前经
+// driver.viewportScreenshot() 补一张视口图挂到 outcome.screenshot；跳过的步
+// （skipped 补标）、视觉断言步（expect matcher screenshot——自己管截图）、
+// 自带截图的步（screenshot 步）不补；补图抛错或超 STEP_SCREENSHOT_TIMEOUT_MS
+// 只少一张图、不改这一步的结论；回空图不挂；补图等掉的时间（成功 / 回空
+// 图 / 超时 / 抛错四路共用 withElapsed，对称）计入该步 durationMs。缺省不
+// 开零调用。fake timers 口径同首 describe：act 步微任务即结算可直接
+// await；截图慢 / 不结算的用例先拿 running 再 advanceTimersByTimeAsync 走表。
+// 终审修复波 F-03：落在补图窗内、被缺省取消的对话框挂到通过步的 detail。
+describe("每步截图（stepScreenshots，DR74）", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** 假驱动 viewportScreenshot 回的图（驱动每次调用新建 Buffer——按内容比） */
+  const fakeViewport = Buffer.from("fake-viewport-png");
+  /** 对照：同一步序不传选项跑一遍，取各步 durationMs（补图不发生——即步
+   *  本身的耗时；act 步微任务即结算，fake 时钟下为 0） */
+  async function durationsWithoutOption(
+    steps: UitestStep[],
+  ): Promise<number[]> {
+    const off = await runTestSteps(makeFakeDriver(), steps, {
+      assertUrl: () => null,
+    });
+    return off.outcomes.map((o) => o.durationMs);
+  }
+  /** 三个互不相干的 act 步（步序观测面） */
+  const actA: UitestStep = {
+    kind: "act",
+    action: "click",
+    locators: [{ by: "testId", id: "a" }],
+  };
+  const actB: UitestStep = {
+    kind: "act",
+    action: "fill",
+    locators: [{ by: "testId", id: "b" }],
+    value: "x",
+  };
+  const actC: UitestStep = {
+    kind: "act",
+    action: "hover",
+    locators: [{ by: "testId", id: "c" }],
+  };
+  /** 截图 300ms 后才回图的假驱动（补图耗时观测面） */
+  function slowShotDriver() {
+    const driver = makeFakeDriver();
+    driver.viewportScreenshot.mockImplementation(
+      () =>
+        new Promise<Buffer>((resolve) => {
+          setTimeout(() => resolve(Buffer.from("fake-viewport-png")), 300);
+        }),
+    );
+    return driver;
+  }
+
+  it("缺省不开：通过的步不补图", async () => {
+    const driver = makeFakeDriver();
+    const result = await runTestSteps(driver, [actA, actB], {
+      assertUrl: () => null,
+    });
+    expect(result.status).toBe("passed");
+    expect(driver.viewportScreenshot).toHaveBeenCalledTimes(0);
+    expect(result.outcomes.map((o) => Object.hasOwn(o, "screenshot"))).toEqual([
+      false,
+      false,
+    ]);
+  });
+
+  it("开：顶层通过步各补一张视口图", async () => {
+    const driver = makeFakeDriver();
+    const result = await runTestSteps(driver, [actA, actB], {
+      assertUrl: () => null,
+      stepScreenshots: true,
+    });
+    expect(result.status).toBe("passed");
+    expect(result.outcomes).toHaveLength(2);
+    expect(driver.viewportScreenshot).toHaveBeenCalledTimes(2);
+    for (const outcome of result.outcomes) {
+      expect(outcome.status).toBe("passed");
+      expect(outcome.screenshot).toEqual(fakeViewport);
+    }
+    // 补的是视口图（viewportScreenshot），不是 screenshot 步的 fullPage 存证图
+    expect(driver.screenshot).not.toHaveBeenCalled();
+  });
+
+  it("开：跳过的步不补——第 1 步失败即停，只有失败那步补图，后两步补标 skipped 不补", async () => {
+    const driver = makeFakeDriver();
+    driver.act.mockRejectedValueOnce(new Error("元素不可点击"));
+    const result = await runTestSteps(driver, [actA, actB, actC], {
+      assertUrl: () => null,
+      stepScreenshots: true,
+    });
+    expect(result.status).toBe("failed");
+    expect(result.outcomes.map((o) => o.status)).toEqual([
+      "failed",
+      "skipped",
+      "skipped",
+    ]);
+    expect(driver.viewportScreenshot).toHaveBeenCalledTimes(1);
+    expect(result.outcomes[0].screenshot).toEqual(fakeViewport);
+    // 失败步的结论不动：detail 仍是失败原因
+    expect(result.outcomes[0].detail).toBe("元素不可点击");
+    expect(
+      result.outcomes.slice(1).map((o) => Object.hasOwn(o, "screenshot")),
+    ).toEqual([false, false]);
+  });
+
+  it("开：块内子步各补一张，汇总行不补", async () => {
+    const driver = makeFakeDriver();
+    const steps: UitestStep[] = [{ kind: "loop", count: 2, steps: [actA] }];
+    const result = await runTestSteps(driver, steps, {
+      assertUrl: () => null,
+      stepScreenshots: true,
+    });
+    expect(result.status).toBe("passed");
+    // 两子步平铺 + 一条块汇总（三条的 index 都是父步的 0）
+    expect(result.outcomes.map((o) => o.kind)).toEqual(["act", "act", "loop"]);
+    expect(result.outcomes[2].detail).toBe("共 2 轮");
+    expect(driver.viewportScreenshot).toHaveBeenCalledTimes(2);
+    expect(result.outcomes[0].screenshot).toEqual(fakeViewport);
+    expect(result.outcomes[1].screenshot).toEqual(fakeViewport);
+    expect(Object.hasOwn(result.outcomes[2], "screenshot")).toBe(false);
+  });
+
+  it("开：截图失败只少一张图——该步仍 passed、没有 screenshot，后续步照常执行；抛错前等掉的时间计入该步 durationMs", async () => {
+    const driver = makeFakeDriver();
+    // 抛错之前先挂 300ms（补图等待的观测面）
+    driver.viewportScreenshot.mockImplementationOnce(
+      () =>
+        new Promise<Buffer>((_, reject) => {
+          setTimeout(() => reject(new Error("CDP 瞬断")), 300);
+        }),
+    );
+    // 对照：不传选项时两步都是 0
+    const off = await durationsWithoutOption([actA, actB]);
+    expect(off).toEqual([0, 0]);
+    const running = runTestSteps(driver, [actA, actB], {
+      assertUrl: () => null,
+      stepScreenshots: true,
+    });
+    await vi.advanceTimersByTimeAsync(300);
+    const result = await running;
+    expect(result.status).toBe("passed");
+    expect(result.error).toBeUndefined();
+    expect(result.outcomes.map((o) => o.status)).toEqual(["passed", "passed"]);
+    expect(Object.hasOwn(result.outcomes[0], "screenshot")).toBe(false);
+    // 截图失败的原因不外泄到步 detail
+    expect(result.outcomes[0].detail).toBeUndefined();
+    expect(driver.act).toHaveBeenCalledTimes(2);
+    expect(result.outcomes[1].screenshot).toEqual(fakeViewport);
+    // 少一张图不少计时：等掉的 300ms 照样计入该步（与成功补图对称）；第 2 步没多等
+    expect(result.outcomes[0].durationMs - off[0]).toBe(300);
+    expect(result.outcomes[1].durationMs - off[1]).toBe(0);
+  });
+
+  it("开：截图超时只少一张图——不结算的 viewportScreenshot 到 STEP_SCREENSHOT_TIMEOUT_MS 放行；等掉的限时计入该步 durationMs", async () => {
+    const driver = makeFakeDriver();
+    driver.viewportScreenshot.mockImplementationOnce(
+      () => new Promise<Buffer>(() => {}),
+    );
+    // 对照：不传选项时两步都是 0
+    const off = await durationsWithoutOption([actA, actB]);
+    expect(off).toEqual([0, 0]);
+    const running = runTestSteps(driver, [actA, actB], {
+      assertUrl: () => null,
+      stepScreenshots: true,
+    });
+    // 限时未到：补图挂着，下一步不启动（步结果产出之后、下一步开始之前）
+    await vi.advanceTimersByTimeAsync(STEP_SCREENSHOT_TIMEOUT_MS - 1);
+    expect(driver.act).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    const result = await running;
+    expect(result.status).toBe("passed");
+    expect(result.error).toBeUndefined();
+    expect(result.outcomes.map((o) => o.status)).toEqual(["passed", "passed"]);
+    expect(Object.hasOwn(result.outcomes[0], "screenshot")).toBe(false);
+    expect(result.outcomes[0].detail).toBeUndefined();
+    // 第二步照常执行、照常补图
+    expect(driver.act).toHaveBeenCalledTimes(2);
+    expect(result.outcomes[1].screenshot).toEqual(fakeViewport);
+    expect(driver.viewportScreenshot).toHaveBeenCalledTimes(2);
+    // 少一张图不少计时：等掉的限时照样计入该步（与成功补图对称）；第 2 步没多等
+    expect(result.outcomes[0].durationMs - off[0]).toBe(
+      STEP_SCREENSHOT_TIMEOUT_MS,
+    );
+    expect(result.outcomes[1].durationMs - off[1]).toBe(0);
+  });
+
+  it("开：截图回空图不挂——该步仍 passed、没有 screenshot，后续步照常；等掉的时间计入该步 durationMs", async () => {
+    const driver = makeFakeDriver();
+    const empty: Buffer = Buffer.alloc(0);
+    // 回空图之前先挂 300ms（补图等待的观测面）
+    driver.viewportScreenshot.mockImplementationOnce(
+      () =>
+        new Promise<Buffer>((resolve) => {
+          setTimeout(() => resolve(empty), 300);
+        }),
+    );
+    // 对照：不传选项时两步都是 0
+    const off = await durationsWithoutOption([actA, actB]);
+    expect(off).toEqual([0, 0]);
+    const running = runTestSteps(driver, [actA, actB], {
+      assertUrl: () => null,
+      stepScreenshots: true,
+    });
+    await vi.advanceTimersByTimeAsync(300);
+    const result = await running;
+    expect(result.status).toBe("passed");
+    expect(result.error).toBeUndefined();
+    expect(result.outcomes.map((o) => o.status)).toEqual(["passed", "passed"]);
+    expect(Object.hasOwn(result.outcomes[0], "screenshot")).toBe(false);
+    expect(result.outcomes[0].detail).toBeUndefined();
+    // 两步都试了补图：第 1 步回空图不挂，第 2 步照常补上
+    expect(driver.act).toHaveBeenCalledTimes(2);
+    expect(driver.viewportScreenshot).toHaveBeenCalledTimes(2);
+    expect(result.outcomes[1].screenshot).toEqual(fakeViewport);
+    // 不挂图不少计时：等掉的 300ms 照样计入该步；第 2 步没多等
+    expect(result.outcomes[0].durationMs - off[0]).toBe(300);
+    expect(result.outcomes[1].durationMs - off[1]).toBe(0);
+  });
+
+  it("开：视觉断言步不补——取图失败分支不落图，viewportScreenshot 调用次数与不传选项时相同", async () => {
+    const visualStep: UitestStep = {
+      kind: "expect",
+      matcher: "screenshot",
+      args: {},
+    };
+    const run = async (stepScreenshots: boolean) => {
+      const driver = makeFakeDriver();
+      driver.viewportScreenshot.mockRejectedValueOnce(new Error("CDP 瞬断"));
+      const result = await runTestSteps(driver, [visualStep], {
+        assertUrl: () => null,
+        visual: makeFakeVisual(),
+        ...(stepScreenshots ? { stepScreenshots } : {}),
+      });
+      return { driver, result };
+    };
+    const off = await run(false);
+    const on = await run(true);
+    // 对照与开着都是：视觉分支自己取图失败 → 步 error、无图（不补视口图
+    // ——防「设为新基线」拿到一张不是比对用的图）
+    for (const { driver, result } of [off, on]) {
+      expect(result.status).toBe("error");
+      expect(result.outcomes[0].status).toBe("error");
+      expect(result.outcomes[0].detail).toBe("视觉步截图失败：CDP 瞬断");
+      expect(Object.hasOwn(result.outcomes[0], "screenshot")).toBe(false);
+      expect(driver.viewportScreenshot).toHaveBeenCalledTimes(1);
+    }
+    expect(on.driver.viewportScreenshot).toHaveBeenCalledTimes(
+      off.driver.viewportScreenshot.mock.calls.length,
+    );
+  });
+
+  it("开：自带截图的步不再补——screenshot 步的图是步自己的", async () => {
+    const driver = makeFakeDriver();
+    const result = await runTestSteps(
+      driver,
+      [{ kind: "screenshot", note: "首页" }],
+      {
+        assertUrl: () => null,
+        stepScreenshots: true,
+      },
+    );
+    expect(result.status).toBe("passed");
+    expect(driver.viewportScreenshot).toHaveBeenCalledTimes(0);
+    expect(result.outcomes[0].screenshot).toEqual(Buffer.from("fake-png"));
+  });
+
+  it("开：补图耗时计入该步 durationMs（比不传选项时多 300）", async () => {
+    // 对照：不传选项，补图不发生——act 步微任务即结算，durationMs 为 0
+    const off = await durationsWithoutOption([actA]);
+    const onRunning = runTestSteps(slowShotDriver(), [actA], {
+      assertUrl: () => null,
+      stepScreenshots: true,
+    });
+    await vi.advanceTimersByTimeAsync(300);
+    const on = await onRunning;
+    expect(on.status).toBe("passed");
+    expect(on.outcomes[0].screenshot).toEqual(fakeViewport);
+    // 前提锚：对照组确为 0（fake 时钟下差值断言才可信）
+    expect(off).toEqual([0]);
+    expect(on.outcomes[0].durationMs - off[0]).toBe(300);
+  });
+
+  // DR 批 3 终审修复波 F-03：通过步的「出现对话框并已取消」提示原本在步动作
+  // 结束那一刻算（finish 闭包），补图在其后、下一步的标记在它自己开始时
+  // 取——落在补图窗内的框两步都不提示。补图前取标记、补图后补挂（与
+  // finish 同一套算法）；下一步的标记已盖住这些条目，不重复报
+  const dismissedConfirm: UitestDialogEntry = {
+    ts: 1,
+    seq: 1,
+    type: "confirm",
+    message: "确定删除？",
+    action: "dismiss",
+    decidedBy: "default",
+  };
+  /** 补图期间弹了框并被缺省取消的假驱动（对话框面读 entries） */
+  function driverWithDialogInShotWindow(shot: () => Promise<Buffer>) {
+    const driver = makeFakeDriver();
+    const entries: UitestDialogEntry[] = [];
+    driver.viewportScreenshot.mockImplementationOnce(async () => {
+      entries.push(dismissedConfirm);
+      return shot();
+    });
+    const withDialogs: UitestDriver = {
+      ...driver,
+      dialogs: () => [...entries],
+    };
+    return { driver, withDialogs };
+  }
+
+  it("开：框落在补图窗内 → 通过步的 detail 带提示，下一步不重复报", async () => {
+    const { withDialogs } = driverWithDialogInShotWindow(
+      async () => fakeViewport,
+    );
+    const result = await runTestSteps(withDialogs, [actA, actB], {
+      assertUrl: () => null,
+      stepScreenshots: true,
+    });
+    expect(result.status).toBe("passed");
+    expect(result.outcomes[0]).toMatchObject({
+      status: "passed",
+      screenshot: fakeViewport,
+      detail: "出现对话框并已取消（未指定 dialog）：confirm「确定删除？」",
+    });
+    expect(result.outcomes[1].detail).toBeUndefined();
+  });
+
+  it("开：补图回空图的出口同样补挂补图窗内的对话框提示", async () => {
+    const { withDialogs } = driverWithDialogInShotWindow(async () =>
+      Buffer.alloc(0),
+    );
+    const result = await runTestSteps(withDialogs, [actA], {
+      assertUrl: () => null,
+      stepScreenshots: true,
+    });
+    expect(Object.hasOwn(result.outcomes[0], "screenshot")).toBe(false);
+    expect(result.outcomes[0].detail).toBe(
+      "出现对话框并已取消（未指定 dialog）：confirm「确定删除？」",
+    );
   });
 });

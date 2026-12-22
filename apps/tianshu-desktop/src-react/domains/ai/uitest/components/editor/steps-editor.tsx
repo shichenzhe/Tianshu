@@ -16,8 +16,9 @@
  *   忽略）；子列表 onChange 回写整步对象经顶层 commit 单源入栈；
  * - 工具条（顶层独占）：+添加步骤（DropdownMenu 八 kind：KIND_ICON 图标
  *   + kind 文案；插入位 = 最近展开卡之后 / 末尾）/录制启停（第二批
- *   Task 5：编辑器不自持录制态——recording/onToggleRecord 由
- *   CaseDetailView 编排注入，CircleDot/Square 图标 + 文案切换）/「添加
+ *   Task 5：编辑器不自持录制态——recording/onToggleRecord 由详情页的
+ *   hooks/use-case-recorder 编排、经 components/case-detail/steps-tab 注入，
+ *   CircleDot/Square 图标 + 文案切换）/「添加
  *   断言」下拉三项（onPickAssert 分派，spec R17）——录制/断言两控件在
  *   对应 props 未传时整体不渲染（终审修复波：团队版 CentralCaseEditor
  *   无编排态，照 locator-chain-editor onPick 先例隐藏优于置灰，不留可
@@ -37,9 +38,9 @@
  *   diff 产生无谓版本行）；
  * - 卡片：折叠摘要（序号 + kind 图标/文案 + stepSummaryText + 不完整
  *   原因尾缀）/点击卡片头展开折叠（selected = 最近展开/插入的卡，兼作
- *   插入锚点；变化经 onSelectedChange 上报——父层 CaseDetailView 持
- *   selectedRef 供录制步骤插入位 R20，挂载即报 null 清父层重进编辑的
- *   陈旧值）/展开态内嵌 StepForm 分派表单（onPick 经其透传定位链行
+ *   插入锚点；变化经 onSelectedChange 上报——详情页的录制编排
+ *   hooks/use-case-recorder 持 selectedRef 供录制步骤插入位 R20，挂载即报
+ *   null 清父层重进编辑的陈旧值）/展开态内嵌 StepForm 分派表单（onPick 经其透传定位链行
  *   「选取元素」；depth 透传供块表单子列表定位层级）/上移/下移/复制/
  *   删除；
  * - 原生 DnD：手柄 draggable，dragStart 记 index 到 ref（读取侧不依赖
@@ -79,7 +80,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { KIND_ICON } from "../StepTimeline";
+import { KIND_ICON } from "../step-kind";
 import {
   kindLabelKey,
   parseStepsError,
@@ -401,8 +402,8 @@ export function StepListEditor({
 export interface StepsEditorProps {
   steps: UitestStep[];
   onChange: (next: UitestStep[]) => void;
-  /** 录制中态（第二批 Task 5）：编辑器不自持——CaseDetailView 由
-   *  uitest:recordStatus 事件驱动后注入（false 缺省） */
+  /** 录制中态（第二批 Task 5）：编辑器不自持——编排方（详情页的
+   *  hooks/use-case-recorder）由 uitest:recordStatus 事件驱动后注入（false 缺省） */
   recording?: boolean;
   /** 录制启停按钮回调（录制 → recordStart；停止录制 → recordStop） */
   onToggleRecord?: () => void;

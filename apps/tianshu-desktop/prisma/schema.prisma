@@ -626,6 +626,11 @@ model testCase {
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt
   lastRunAt           DateTime?
+  folderId            Int? // 目录（testFolder 行 id，DR 批1 v20）；null=未分组。本地字段，不随团队同步
+  priority            Int? // 0–3 对应 P0–P3；null=未设置。本地字段
+  lastRunId           Int? // 最近一次跑完的运行 id（冗余列，finishRun 原生 SQL 写）
+  lastRunStatus       String? // passed | failed | error（冗余列）
+  version             Int       @default(1) // 当前版本号（testCaseVersion 里最大的 version）
 
   @@index([userId, workspaceId])
   @@unique([userId, workspaceId, centralId]) // P2-2 并发防重（v18 唯一索引）：同键并发拉取双 create 竞态防线——SQLite 唯一索引 NULL 多行合法，私有行 centralId=null 不受影响；含 workspaceId（评审 I2：同 userId 跨 workspace 各持副本合法）
@@ -645,6 +650,9 @@ model testRun {
   error             String?
   startedAt         DateTime  @default(now())
   finishedAt        DateTime?
+  failureCategory   String? // assertion | timeout | network | navigation | selector | credential | unknown（DR60）
+  datasetIndex      Int? // 数据集第几组（从 1 起）
+  attempt           Int? // 第几次尝试（从 1 起，失败重试每轮加一）
 
   @@index([caseId])
   @@index([startedAt])
@@ -705,4 +713,39 @@ model llmCalibration {
   samples      Int // EMA 样本数（≥3 比率生效门槛在 core 读侧）
   ratio        Float // EMA 比率（clamp 域 [0.3,3]）
   updatedAt    DateTime @updatedAt // 即写 upsert 刷新（每采样一次，低频）
+}
+
+// 用例目录（DR 批1 v20，spec 2026-12-19 §6）：可嵌套，parentId=0 为根；
+// 同一父目录下不重名。只存在于桌面端，不随团队同步
+model testFolder {
+  id          Int      @id @default(autoincrement())
+  userId      Int
+  workspaceId Int
+  parentId    Int      @default(0)
+  name        String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([userId, workspaceId, parentId, name])
+  @@index([userId, workspaceId])
+}
+
+// 用例版本历史（DR 批1 v20）：每次内容字段（名称/入口地址/描述/标签/步骤/配置）
+// 变化存一份完整快照；每个用例最多留 100 版
+model testCaseVersion {
+  id          Int      @id @default(autoincrement())
+  userId      Int
+  caseId      Int
+  version     Int
+  source      String // human | ai | heal | team | rollback
+  name        String
+  baseUrl     String?
+  description String?
+  tagsJson    String?
+  stepsJson   String
+  configJson  String?
+  createdAt   DateTime @default(now())
+
+  @@unique([caseId, version])
+  @@index([userId, caseId])
 }

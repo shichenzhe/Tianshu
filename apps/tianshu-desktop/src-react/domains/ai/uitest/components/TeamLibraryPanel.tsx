@@ -89,6 +89,7 @@ import CaseLibraryApi, {
   type CentralCaseSummary,
   CaseVersionConflictError,
 } from "../api/case-library.api";
+import { invalidateAfterCaseWrite } from "../hooks/invalidate-after-case-write";
 import { countSteps, parseStepsOrEmpty } from "../lib/display";
 import { FlakeBadge } from "./FlakeBadge";
 import StepTimeline from "./StepTimeline";
@@ -109,7 +110,7 @@ export interface TeamLibraryPanelProps {
   /** 「在团队区打开」跳转焦点（CaseListView 发布行携带）：列表到手后命中
    *  即自动开详情并回调消费，避免往返残留重复触发 */
   focusCaseId?: string | null;
-  /** 焦点消费回调（UitestView 清空 focus 态） */
+  /** 焦点消费回调（TeamView 删掉 URL 的 focus 参数） */
   onFocusConsumed?: () => void;
 }
 
@@ -249,8 +250,11 @@ function CentralCaseRow({
     }
   }
 
-  /** 拉取（幂等）：成功失效本地用例列表（CaseListView ["uitest","cases"]
-   *  键前缀同源，缓存行新增/刷新即得）；失败 toast 携 mapIpcError 原文 */
+  /** 拉取（幂等）：成功后经 invalidateAfterCaseWrite 失效用例列表、运行记录
+   *  列表与版本历史——拉取经 upsertCentralCache 把团队侧的用例名写回本地
+   *  缓存行（运行记录页的行 JOIN 的是用例行的当前值，只失效用例列表的话旧
+   *  用例名在那一页要留到缓存过期，台账 P3-139），内容变了还会多一版；失败
+   *  toast 携 mapIpcError 原文 */
   async function handlePull() {
     if (workspaceId === undefined) return;
     setPulling(true);
@@ -270,7 +274,7 @@ function CentralCaseRow({
             : t("uitest:team.pullRefreshed"),
         );
       }
-      await queryClient.invalidateQueries({ queryKey: ["uitest", "cases"] });
+      await invalidateAfterCaseWrite(queryClient);
     } catch (e) {
       toast.error(t("uitest:team.actionFailed", { message: mapIpcError(e) }));
     } finally {
@@ -969,8 +973,8 @@ export default function TeamLibraryPanel({
   });
   const workspaceId = workspacesQuery.data?.[0]?.id;
 
-  // 「在团队区打开」焦点消费：列表到手且命中即开详情（回调由 UitestView
-  // 清空 focus 态，往返不残留）
+  // 「在团队区打开」焦点消费：列表到手且命中即开详情（回调由 TeamView
+  // 删掉 URL 的 focus 参数，往返不残留）
   useEffect(() => {
     if (
       typeof focusCaseId === "string" &&

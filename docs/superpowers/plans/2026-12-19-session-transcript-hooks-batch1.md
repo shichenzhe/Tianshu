@@ -6231,8 +6231,8 @@ npm run test:e2e:server
 | # | 项 | 处置 |
 |---|---|---|
 | 1 | `mapIpcError` 不剥 Electron invoke 的包装前缀——本地 IPC 拒绝的精确业务码在真机映射不到本地化文案（既有、全应用面；本批九个 `TRANSCRIPT_*` 码同受影响，对批 2/3 的 hook IPC 承重） | **批 2 首个任务「批 1 残留清偿」**：`mapIpcError` 入口先剥 `^Error invoking remote method '[^']*': (?:Error: )?` + 单测；复杂度台账 P2-16 |
-| 2 | 门面 `flushPendingRewritten` 丢更新竞态（冲刷在途 + 其间开关被关 + 同会话再改写） | 同上任务：先摘下集合再 await、失败并回；P3-38 (9) |
-| 3 | `safeExportName` 注释失实 | 同上任务：按真实差异四点订正；P3-38 (10) |
+| 2 | 门面 `flushPendingRewritten` 丢更新竞态（冲刷在途 + 其间开关被关 + 同会话再改写） | 同上任务：先摘下集合再 await、失败并回；P3-170 (9) |
+| 3 | `safeExportName` 注释失实 | 同上任务：按真实差异四点订正；P3-170 (10) |
 | 4 | 服务端 `regenerate` / `editAndResend` 删到压缩点不清摘要（既有缺口） | P2-17，照桌面同构补齐 |
-| 5 | 其余观察项（超大会话 IN 列表上限、残行、导入无大小上限、门面体量、`option:update` 不失效缓存、`session-resume.spec` ④ flaky 等） | P3-38 |
-| 6 | 交互首回合首建的记录文件 `origin` 记 `backfill`——触发回合的用户消息先于回合起点落库，规则 1 把它算作历史，`new` 几乎不可达（真实启动证据带出；信息性字段，文件内容零差异） | 同任务 1：规则 1 改为「库内消息数 > 1 → backfill，否则 new」；P3-38 (13) |
+| 5 | 其余观察项（超大会话 IN 列表上限、残行、导入无大小上限、门面体量、`option:update` 不失效缓存、`session-resume.spec` ④ flaky 等） | P3-170 |
+| 6 | 交互首回合首建的记录文件 `origin` 记 `backfill`——触发回合的用户消息先于回合起点落库，规则 1 把它算作历史，`new` 几乎不可达（真实启动证据带出；信息性字段，文件内容零差异） | 同任务 1：规则 1 改为「库内消息数 > 1 → backfill，否则 new」；P3-170 (13) |

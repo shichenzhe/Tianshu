@@ -1,737 +1,713 @@
 // src-react/domains/ai/uitest/views/CaseListView.tsx
 /**
- * 用例列表（T11，automation TaskListView/TaskRow 先例风格）：工具栏
- * （新建/刷新）+ 行列表 + 空态（T12 去表头——行布局非表格式，列宽不
- * 受控）。行 = 名称（标签徽标）/入口地址
- * （副行含最近运行时间）/最近结果徽标（per 行
- * runList(id,{limit:1,slim:true}) 取最近一次 run——slim 剔除步骤快照
- * 大列：passed 绿 failed|error 红 未运行 灰）/启停开关（caseUpdate
- * enabled）/行内重放（runCase）/删除（确认弹层）；行点击进详情页。
- * 列表态回填 uitest.store（T10 契约）；查询失败显式错误态 + 重试，
- * 不静默伪装空态。当前工作空间取 workspaces 首个（列表域无会话选中
- * 上下文，deriveCurrentWorkspaceId 的无选中分支同口径）。
- * 四期扩（中心用例库，spec §6，T5）：本地行发布/同步三面——未发布行
- * 「发布到团队」（R62/R73 拒发 UI 预检双层：登录态/缺 baseUrl/toast
- * 分流，主进程前置兜底）；已发布行（centralId 非空）只读缓存徽标 +
- * 启停/删除入口移除（R69 repo 拦截的 UI 双层）+ 离线重放保留 +
- * 「在团队区打开」（onOpenInTeam 回调切团队 tab）+「从团队同步」
- * （R68；detached=true=中心已删，toast 恢复私有可编辑）。
- * 四期四线扩（spec 2026-11-29 §4，R85 三态）：登录态行（credentialId）
- * 发布改走携带对话框——「携带登录态到团队 vault」勾选默认开 + 团队名
- * 缺省本地凭据名，不勾维持拒发 toast（R62）；legacy 登录态文件行
- * （storageStateRelPath）拒发文案引导重录铸凭据（无勾选面）；同步
- * credentialSkipped →「团队凭据已删除，本地保留副本」toast。
- * 工程版批 6 扩（EN15）：行挂 FlakeBadge 抖动徽章——面板级批量拉
- * uitest:flakeSummary（本页 caseIds 排序串 key），retryCount 经行
- * configJson 解析（tooltip 联动提示数据源）。
+ * 用例页（DR 批1 Task 13 重建，规格 2026-12-19 DR14–DR21、DR24、DR27、DR28、
+ * DR71；Task 14 接上批量条与批量运行进度，DR22、DR23、DR69）：左栏目录树
+ * （宽约 220px，可收起，状态经 useFolderTreeCollapsed 记在 localStorage）
+ * + 右栏：顶部是批量运行进度条（有批量在跑才出），其下统计条、工具条、
+ * 批量条、表格。自 DR 批1 起不再写旧的 zustand 用例 store（DR71——那个
+ * 文件已随 DR 批3 Task 15 删除）。
+ * - 数据与视图状态（目录范围、筛选、统计条、排序、多选）都在 useCaseTable；
+ *   这里只做四态切换与对话框编排。加载中 / 出错态占满整块（目录树也不出）：
+ *   首次加载失败的查询进出错态——「用例加载失败：原因」加「重试」，不静默
+ *   伪装成空态；已有数据时后台重拉失败（运行结束后的失效重拉等）不进出
+ *   错态，表格与进度条留在原处，只 toast 一次原因（同一原因再失败一次再
+ *   提示一次——点「刷新」失败不能像没反应）。
+ * - 空态两种（DR27）：目录范围里一个用例都没有（也没有筛选在生效）——图标、
+ *   「还没有用例」、「新建用例」、一行提示、「去新建任务」链接，外加「刷新」
+ *   （工具条随表格缺席，否则远程 / 他处新建的用例在本页没有手动重拉的手段）；
+ *   筛选或统计条把行筛光了——「没有符合条件的用例」加「清除筛选」。
+ * - 统计条：全部 / 通过 / 失败 / 运行中（为 0 时不显示）/ 未运行 / 不稳定，
+ *   计数按目录范围内的全部行算（不受搜索和筛选影响）；点亮的一格再点一次
+ *   回到全部。
+ * - 对话框：「新建用例 ▾」与空态的「新建用例」开新建对话框（目录取目录树
+ *   当前选中的目录）；「复制用例…」开复制对话框——源用例默认是当前行，从
+ *   工具条进来没有当前行；候选必须是未过滤的全量行（传筛选后的行会让源用例
+ *   下拉列不全）；「移动到…」的对话框放在页面这一层，行菜单与批量条共用
+ *   同一个（批量移动成功后经 onMoved 清空已选）。
+ * - 批量条（DR22）与进度条（DR23）的行为在 useBatchActions 与
+ *   batch-run.store：运行 / 移动到… / 优先级… / 启用 / 停用 / 删除；团队
+ *   只读行不参与启用、停用、删除（执行后提示跳过了几个），移动与优先级照常
+ *   生效；一个在途标志管全部操作，在途时批量条按钮禁用。进度条挂在右栏
+ *   顶部、不随空态分支卸载——切到一个没有用例的目录时正在跑的批量照样看得见；
+ *   加载 / 出错态同样在（出错态下只能先点「重试」等列表恢复，正在跑的批量
+ *   不能因此没有「停止」）。
+ * - 目录树收起且范围不是「全部用例」时，工具条上给一枚「目录：X ✕」范围
+ *   标签（收起后没有别处写着表格显示的是哪个目录）。
+ * - 发布 / 同步的目标连接取自 hooks/use-team-conn-id 的 useTeamConnId
+ *   （["server","connections"]，DR 批3 Task 10 起与用例详情页共用），经
+ *   rowActions 传给每一行的菜单。
  */
-import { useEffect, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router-dom";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { parseCaseConfig } from "@tianshu/core/uitest/schema";
 import {
   CircleAlert,
-  CloudUpload,
-  ExternalLink,
   FlaskConical,
+  Link2,
   Loader2,
-  Play,
+  Plus,
   RefreshCw,
-  Trash2,
+  Search,
 } from "lucide-react";
-import IconTooltip from "@/components/common/icon-tooltip";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
-import { WorkspaceApi } from "@/domains/ai/api/workspace.api";
-import ServerApi from "@/domains/ai/server/api/server.api";
-import { formatDateTime } from "@/domains/ai/automation/lib/run-display";
+import { cn } from "@/lib/utils";
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
+import { CreateCaseDialog } from "../components/case-table/create-case-dialog";
+import { DuplicateCaseDialog } from "../components/case-table/duplicate-case-dialog";
+import {
+  FolderTree,
+  useFolderTreeCollapsed,
+} from "../components/case-table/folder-tree";
+import { MoveToDialog } from "../components/case-table/move-to-dialog";
+import { PriorityDialog } from "../components/case-table/priority-dialog";
+import { BatchBar } from "../components/case-table/batch-bar";
+import { BatchProgressBar } from "../components/case-table/batch-progress-bar";
+import type { CaseRowActions } from "../components/case-table/case-row-menu";
+import { CaseTable } from "../components/case-table/case-table";
+import { CaseToolbar } from "../components/case-table/case-toolbar";
+import { useConfirm } from "../components/confirm-dialog";
+import { EmptyState } from "../components/empty-state";
+import { StatChips, type Chip } from "../components/stat-chips";
 import {
   UitestApi,
   type UitestCaseRow,
-  type UitestFlakeSummaryRow,
-  type UitestRunStatus,
+  type UitestFolderRow,
+  type UitestPriority,
 } from "../api/uitest.api";
-import { useUitestStore } from "../store/uitest.store";
-import { parseCaseTags, runStatusKey } from "../lib/display";
-import { CreateCaseDialog } from "../components/CreateCaseDialog";
-import { FlakeBadge } from "../components/FlakeBadge";
-import { RunStatusBadge } from "../components/RunStatusBadge";
+import { useBatchRunStore } from "../store/batch-run.store";
+import {
+  EMPTY_CASE_FILTER,
+  isPublished,
+  toPriority,
+  type CaseFilter,
+  type CaseSummary,
+  type FolderScope,
+  type HealthChip,
+} from "../lib/case-table";
+import {
+  useCaseTable,
+  type BackgroundFailure,
+  type UseCaseTableResult,
+} from "../hooks/use-case-table";
+import { invalidateAfterCaseWrite } from "../hooks/invalidate-after-case-write";
+import { useTeamConnId } from "../hooks/use-team-conn-id";
 
-/** 最近结果徽标：无运行为灰「未运行」，有 run 复用 RunStatusBadge */
-function LastRunBadge({ status }: { status: UitestRunStatus | null }) {
-  const { t } = useTranslation(["uitest"]);
-  if (status !== null) return <RunStatusBadge status={status} />;
-  return <Badge variant="secondary">{t("uitest:list.noRun")}</Badge>;
-}
+export default function CaseListView() {
+  const table = useCaseTable();
+  const [collapsed, setCollapsed] = useFolderTreeCollapsed();
+  const teamConnId = useTeamConnId();
+  useBackgroundFailureNotice(table.backgroundError);
 
-/** configJson → retryCount（工程版批 6 EN15 tooltip 联动数据源）：宽容 0
- *  ——缺席/坏档回 0（徽章提示不为单行配置缺陷炸列表，server 侧
- *  retryCountOf 同口径） */
-function retryCountOf(configJson: string | null): number {
-  try {
-    return parseCaseConfig(configJson)?.retryCount ?? 0;
-  } catch {
-    return 0;
+  // 加载 / 出错态占满整块（目录树也不出），进度条仍挂在顶部
+  if (table.loading) {
+    return (
+      <FullState cases={table.cases}>
+        <LoadingState />
+      </FullState>
+    );
   }
-}
-
-/** 发布拒发 UI 预检（R62/R73 双层的 UI 侧；主进程前置仍兜底）——四期四线
- *  R85 三态：登录态文件行永久拒发（legacy 不可携带，文案引导重录铸凭据）；
- *  缺 baseUrl 拒发；credentialId 行不再裸拒发——开携带对话框（勾选面） */
-function publishBlockKey(row: UitestCaseRow): string | null {
-  if (row.storageStateRelPath !== null) {
-    return "uitest:list.publishBlockedLegacy";
+  if (table.error !== null) {
+    return (
+      <FullState cases={table.cases}>
+        <ErrorState
+          message={table.error}
+          onRetry={() => void table.refetch()}
+        />
+      </FullState>
+    );
   }
-  if (!row.baseUrl) {
-    return "uitest:list.publishBlockedBaseUrl";
-  }
-  return null;
-}
-
-/** 登录态用例发布携带对话框（四期四线 T4，spec 2026-11-29 §4）：
- *  「携带登录态到团队 vault」勾选默认开 + 团队名输入缺省本地凭据名
- *  （credentialList 按 credentialId 查名）；不勾确认 → 维持拒发 toast
- *  （R62 不携带不发）通道零调用；确认 → onPublish 携调用形状收口 */
-function PublishCarryDialog({
-  row,
-  open,
-  onOpenChange,
-  onPublish,
-}: {
-  row: UitestCaseRow;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  onPublish: (opts: {
-    carryCredential: boolean;
-    teamCredentialName?: string;
-  }) => void;
-}) {
-  const { t } = useTranslation(["uitest", "common"]);
-  const [carry, setCarry] = useState(true);
-  const [name, setName] = useState("");
-  const [nameTouched, setNameTouched] = useState(false);
-  // 本地凭据名解析（团队名缺省源）：凭据列表面板面通道，对话框打开才查
-  const credsQuery = useQuery({
-    queryKey: ["uitest", "credentials"],
-    queryFn: () => UitestApi.credentialList(),
-    enabled: open,
-  });
-
-  // 打开重置（勾选每次默认开）；缺省名在凭据列表到手且用户未改过时回填
-  useEffect(() => {
-    if (open) {
-      setCarry(true);
-      setName("");
-      setNameTouched(false);
-    }
-  }, [open]);
-  useEffect(() => {
-    if (open && !nameTouched && credsQuery.data) {
-      const cred = credsQuery.data.find((c) => c.id === row.credentialId);
-      setName(cred?.name ?? "");
-    }
-  }, [open, nameTouched, credsQuery.data, row.credentialId]);
-
-  function handleConfirm() {
-    if (!carry) {
-      // R62 维持：不携带登录态的登录态用例不发（通道零调用）
-      toast.error(t("uitest:list.publishBlockedCredential"));
-      return;
-    }
-    onPublish({
-      carryCredential: true,
-      ...(name.trim().length > 0 ? { teamCredentialName: name.trim() } : {}),
-    });
-    onOpenChange(false);
-  }
-
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md border border-border/50 rounded-lg shadow-lg">
-        <DialogHeader>
-          <DialogTitle>{t("uitest:list.publishDialogTitle")}</DialogTitle>
-        </DialogHeader>
-        <div className="space-y-3">
-          <label className="flex items-center gap-2 text-sm text-foreground">
-            <Checkbox
-              checked={carry}
-              data-testid="publish-carry-checkbox"
-              onCheckedChange={(v) => setCarry(v === true)}
-            />
-            {t("uitest:list.publishCarryLabel")}
-          </label>
-          {carry && (
-            <div className="space-y-1.5">
-              <Label>{t("uitest:list.publishNameLabel")}</Label>
-              <Input
-                value={name}
-                data-testid="publish-team-name-input"
-                aria-label={t("uitest:list.publishNameLabel")}
-                onChange={(e) => {
-                  setName(e.target.value);
-                  setNameTouched(true);
-                }}
-              />
-            </div>
+    <div className="flex min-h-0 flex-1">
+      {/* 一个工作空间都没有时目录树无事可做，不出 */}
+      {table.workspaceId !== undefined && (
+        <aside
+          className={cn(
+            "shrink-0 overflow-y-auto border-r border-border/50 p-2",
+            !collapsed && "w-[220px]",
           )}
-        </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
-            {t("common:cancel")}
-          </Button>
-          <Button onClick={handleConfirm}>
-            {t("uitest:list.publishConfirmButton")}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function CaseRow({
-  row,
-  flake,
-  teamConnId,
-  onOpenInTeam,
-}: {
-  row: UitestCaseRow;
-  /** 抖动聚合行（面板级批量查询按 id 命中；undefined=无数据不渲染徽章） */
-  flake: UitestFlakeSummaryRow | undefined;
-  teamConnId: string | null;
-  onOpenInTeam: (centralId: string) => void;
-}) {
-  const { t } = useTranslation(["uitest", "common"]);
-  const navigate = useNavigate();
-  const queryClient = useQueryClient();
-  const [replaying, setReplaying] = useState(false);
-  const [deleting, setDeleting] = useState(false);
-  const [publishing, setPublishing] = useState(false);
-  const [syncing, setSyncing] = useState(false);
-  const [confirmOpen, setConfirmOpen] = useState(false);
-  const [publishOpen, setPublishOpen] = useState(false);
-  /** 已发布/已拉取行（centralId 非空）：只读缓存——R69 repo 拦编辑/删除，
-   *  UI 双层移除入口，编辑走团队区 */
-  const published = typeof row.centralId === "string" && row.centralId !== "";
-  const { data: lastRuns = [] } = useQuery({
-    queryKey: ["uitest", "lastRun", row.id],
-    // slim：徽标只读 status，主进程剔除步骤快照大列（快照详情展开另走 runGet）
-    queryFn: () => UitestApi.runList(row.id, { limit: 1, slim: true }),
-  });
-  const tags = parseCaseTags(row.tagsJson);
-
-  async function handleToggle(next: boolean) {
-    try {
-      await UitestApi.caseUpdate(row.id, { enabled: next });
-      await queryClient.invalidateQueries({
-        queryKey: ["uitest", "cases"],
-      });
-    } catch (e) {
-      toast.error(t("uitest:list.actionFailed", { message: mapIpcError(e) }));
-    }
-  }
-
-  async function handleReplay() {
-    setReplaying(true);
-    try {
-      // observe 显式 false（R18 省流）：列表页无观察消费者，缺省 true 会
-      // 让主进程对 ephemeral page 全程空转产帧（review Important 2）
-      const summary = await UitestApi.runCase(row.id, { observe: false });
-      toast.success(
-        t("uitest:list.toastRunDone", {
-          status: t(runStatusKey(summary.status)),
-        }),
-      );
-      await queryClient.invalidateQueries({
-        queryKey: ["uitest", "lastRun", row.id],
-      });
-      // 行内 lastRunAt 副行同刷（重放完最近运行时间变化）
-      await queryClient.invalidateQueries({
-        queryKey: ["uitest", "cases"],
-      });
-      // 抖动聚合随 run 变化同刷（EN15——近窗统计含本次终态）
-      await queryClient.invalidateQueries({
-        queryKey: ["uitest", "flakeSummary"],
-      });
-    } catch (e) {
-      toast.error(t("uitest:list.actionFailed", { message: mapIpcError(e) }));
-    } finally {
-      setReplaying(false);
-    }
-  }
-
-  async function handleDelete() {
-    setDeleting(true);
-    try {
-      await UitestApi.caseDelete(row.id);
-      toast.success(t("uitest:list.toastDeleted"));
-      await queryClient.invalidateQueries({
-        queryKey: ["uitest", "cases"],
-      });
-    } catch (e) {
-      toast.error(t("uitest:list.actionFailed", { message: mapIpcError(e) }));
-    } finally {
-      setDeleting(false);
-      setConfirmOpen(false);
-    }
-  }
-
-  /** 发布到团队（R61 + 四期四线 R85 三态）：UI 预检分流——legacy 登录态
-   *  文件拒发引导重录 / 缺 baseUrl 拒发 / 无连接前置提示（评审 M1——不
-   *  开携带对话框）/ 登录态行开携带对话框（勾选面）/ 普通行直发（通道
-   *  调用与二线零 diff）；成功 toast 后失效列表——centralId 已由主进程
-   *  回填，行即转只读缓存形态 */
-  function handlePublish() {
-    const blocked = publishBlockKey(row);
-    if (blocked !== null) {
-      toast.error(t(blocked));
-      return;
-    }
-    if (teamConnId === null) {
-      // 评审 M1：连接前置——无连接不进携带对话框（确认前即提示）
-      toast.error(t("uitest:list.publishNoConnection"));
-      return;
-    }
-    if (row.credentialId !== null) {
-      // 登录态用例：携带对话框（勾选默认开 + 团队名缺省本地凭据名）
-      setPublishOpen(true);
-      return;
-    }
-    void doPublish(undefined);
-  }
-
-  /** 通道调用收口（普通行直发 opts=undefined——载荷恰 {caseId, connId}
-   *  二线零 diff；携带路径带 carryCredential/teamCredentialName） */
-  async function doPublish(opts?: {
-    carryCredential: boolean;
-    teamCredentialName?: string;
-  }) {
-    if (teamConnId === null) {
-      toast.error(t("uitest:list.publishNoConnection"));
-      return;
-    }
-    setPublishing(true);
-    try {
-      await (opts === undefined
-        ? UitestApi.casePublishToTeam(row.id, teamConnId)
-        : UitestApi.casePublishToTeam(row.id, teamConnId, opts));
-      toast.success(t("uitest:list.publishOk"));
-      await queryClient.invalidateQueries({
-        queryKey: ["uitest", "cases"],
-      });
-    } catch (e) {
-      toast.error(t("uitest:list.actionFailed", { message: mapIpcError(e) }));
-    } finally {
-      setPublishing(false);
-    }
-  }
-
-  /** 从团队同步（R67/R68）：detached=true=中心已删（主进程已恢复私有
-   *  可编辑），toast 后失效列表即得；成功为五字段权威刷新 */
-  async function handleSync() {
-    if (teamConnId === null) {
-      toast.error(t("uitest:list.publishNoConnection"));
-      return;
-    }
-    setSyncing(true);
-    try {
-      const result = await UitestApi.caseSyncFromTeam(row.id, teamConnId);
-      if (result.detached) {
-        toast.info(t("uitest:list.toastDetached"));
-      } else if (result.credentialSkipped === true) {
-        // R83：中心凭据软删跳过对齐——本地保留副本，用例照常可用
-        toast.warning(t("uitest:team.credentialSkippedToast"));
-      } else {
-        toast.success(t("uitest:list.toastSynced"));
-      }
-      await queryClient.invalidateQueries({
-        queryKey: ["uitest", "cases"],
-      });
-    } catch (e) {
-      toast.error(t("uitest:list.actionFailed", { message: mapIpcError(e) }));
-    } finally {
-      setSyncing(false);
-    }
-  }
-
-  return (
-    <div
-      className={`flex items-center gap-3 rounded-lg px-3 py-2.5 ${published ? "" : "cursor-pointer hover:bg-primary-subtle"}`}
-      onClick={
-        published
-          ? undefined
-          : () => navigate(`/module/ai/uitest/case/${row.id}`)
-      }
-    >
-      <div className="min-w-0 flex-1">
-        <p className="flex flex-wrap items-center gap-1.5 truncate text-sm font-medium text-foreground">
-          {row.name}
-          {published && (
-            <Badge
-              data-testid="team-readonly-badge"
-              variant="outline"
-              className="border-primary/30 px-1.5 py-0 font-medium text-primary"
-            >
-              {t("uitest:list.teamReadonlyBadge")}
-            </Badge>
-          )}
-          {tags.map((tag) => (
-            <Badge
-              key={tag}
-              variant="outline"
-              className="border-primary/30 px-1.5 py-0 font-medium text-primary"
-            >
-              {tag}
-            </Badge>
-          ))}
-        </p>
-        <p className="truncate text-xs text-muted-foreground">
-          {row.baseUrl ?? "-"}
-          {row.lastRunAt !== null && (
-            <>
-              {" · "}
-              {t("uitest:list.columnLastRunAt")} {formatDateTime(row.lastRunAt)}
-            </>
-          )}
-        </p>
-      </div>
-      <LastRunBadge status={lastRuns[0]?.status ?? null} />
-      {/* 抖动徽章（EN15）：状态徽标旁——retryCount 经行 configJson 解析 */}
-      {flake !== undefined && (
-        <FlakeBadge summary={flake} retryCount={retryCountOf(row.configJson)} />
-      )}
-      {published ? (
-        <>
-          {/* 在团队区打开：切团队 tab 并聚焦该中心用例（UitestView 接线） */}
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-7 shrink-0 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
-            onClick={(e) => {
-              e.stopPropagation();
-              onOpenInTeam(row.centralId as string);
-            }}
-          >
-            <ExternalLink className="mr-1 h-3.5 w-3.5" />
-            {t("uitest:list.openInTeamButton")}
-          </Button>
-          {/* 从团队同步（R68）：detached=中心已删恢复私有 */}
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-7 shrink-0 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
-            disabled={syncing}
-            onClick={(e) => {
-              e.stopPropagation();
-              void handleSync();
-            }}
-          >
-            {syncing ? (
-              <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <RefreshCw className="mr-1 h-3.5 w-3.5" />
-            )}
-            {t("uitest:list.syncButton")}
-          </Button>
-        </>
-      ) : (
-        <>
-          {/* 发布到团队：拒发 UI 预检先行分流（登录态/baseUrl/无连接） */}
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-7 shrink-0 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
-            disabled={publishing}
-            onClick={(e) => {
-              e.stopPropagation();
-              void handlePublish();
-            }}
-          >
-            {publishing ? (
-              <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <CloudUpload className="mr-1 h-3.5 w-3.5" />
-            )}
-            {t("uitest:list.publishButton")}
-          </Button>
-          <Switch
-            checked={row.enabled}
-            onCheckedChange={(next) => void handleToggle(next)}
-            onClick={(e) => e.stopPropagation()}
-            aria-label={t("uitest:detail.enabled")}
-          />
-          <IconTooltip label={t("uitest:list.deleteTitle")}>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-7 w-7 text-muted-foreground hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
-              aria-label={t("uitest:list.deleteTitle")}
-              onClick={(e) => {
-                e.stopPropagation();
-                setConfirmOpen(true);
-              }}
-            >
-              <Trash2 className="h-4 w-4" />
-            </Button>
-          </IconTooltip>
-        </>
-      )}
-      <IconTooltip label={t("uitest:list.runButton")}>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-7 w-7 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
-          aria-label={t("uitest:list.runButton")}
-          disabled={replaying}
-          onClick={(e) => {
-            e.stopPropagation();
-            void handleReplay();
-          }}
         >
-          {replaying ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
-          ) : (
-            <Play className="h-4 w-4" />
-          )}
-        </Button>
-      </IconTooltip>
-
-      <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
-        <AlertDialogContent className="border border-border/50 rounded-lg shadow-lg">
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t("uitest:list.deleteTitle")}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t("uitest:list.deleteBody", { name: row.name })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t("common:cancel")}</AlertDialogCancel>
-            <AlertDialogAction
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-              disabled={deleting}
-              onClick={() => void handleDelete()}
-            >
-              {t("common:confirm")}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      {/* 登录态用例发布携带对话框（四期四线 T4——勾选默认开+缺省名） */}
-      <PublishCarryDialog
-        row={row}
-        open={publishOpen}
-        onOpenChange={setPublishOpen}
-        onPublish={(opts) => void doPublish(opts)}
+          <FolderTree
+            workspaceId={table.workspaceId}
+            folders={table.folders}
+            cases={table.cases}
+            selected={table.scope}
+            onSelect={table.setScope}
+            collapsed={collapsed}
+            onCollapsedChange={setCollapsed}
+          />
+        </aside>
+      )}
+      <CaseListPane
+        table={table}
+        teamConnId={teamConnId}
+        folderTreeCollapsed={collapsed}
       />
     </div>
   );
 }
 
-export interface CaseListViewProps {
-  /** 「在团队区打开」回调（UitestView 切团队 tab 并携 centralId 焦点） */
-  onOpenInTeam?: (centralCaseId: string) => void;
+/** 加载 / 出错态的壳：占满整块，顶部仍是批量运行进度条（DR23——进度条不随
+ *  页面形态卸载；这两个状态下 cases 是空的，进度条只丢名称不丢功能） */
+function FullState({
+  cases,
+  children,
+}: {
+  cases: UitestCaseRow[];
+  children: ReactNode;
+}) {
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-3 p-3">
+      <BatchProgressBar cases={cases} />
+      {children}
+    </div>
+  );
 }
 
-export default function CaseListView({ onOpenInTeam }: CaseListViewProps) {
+/** 已有数据时后台重拉失败：提示一次原因，页面照旧。依赖取「原因 + 该查询
+ *  第几次失败」——同一原因连着失败两次也各提示一次 */
+function useBackgroundFailureNotice(failure: BackgroundFailure | null): void {
   const { t } = useTranslation(["uitest"]);
-  const setCases = useUitestStore((s) => s.setCases);
-  const setCasesLoading = useUitestStore((s) => s.setCasesLoading);
-  const setCasesError = useUitestStore((s) => s.setCasesError);
-  const [createOpen, setCreateOpen] = useState(false);
-  const workspacesQuery = useQuery({
-    queryKey: ["workspaces"],
-    queryFn: () => WorkspaceApi.list(),
-  });
-  const workspaceId = workspacesQuery.data?.[0]?.id;
-  // 发布/同步的目标连接（R72 同源口径）：已配置 memberAk 且已连接者取首个；
-  // 无则发布面 toast 连接提示（团队 tab 面板独立判定，本地面互不影响）
-  const connsQuery = useQuery({
-    queryKey: ["server", "connections"],
-    queryFn: () => ServerApi.listConnections(),
-  });
-  const teamConnId = useMemo(() => {
-    const usable = (connsQuery.data?.connections ?? []).filter(
-      (c) =>
-        typeof c.memberAk === "string" &&
-        c.memberAk.length > 0 &&
-        c.state === "connected",
-    );
-    return usable.length > 0 ? usable[0].id : null;
-  }, [connsQuery.data]);
-  const casesQuery = useQuery({
-    queryKey: ["uitest", "cases", workspaceId],
-    queryFn: () => UitestApi.caseList(workspaceId!),
-    enabled: workspaceId !== undefined,
-  });
-  const cases = casesQuery.data ?? [];
-
-  // 抖动聚合（EN15）：本页 caseIds 批量拉取——key 带 ids 排序串（列表序
-  // 随最近编辑变化，排序串使 key 与行序无关防陈旧；ids 集不变零重拉）；
-  // 聚合失败主进程回 []（徽标隐藏不炸列表），窗口聚焦等拉取习惯照面板
-  // 现款 query 缺省。>200 行整体跳过（批 7 散点收尾裁定：跳过查询比静
-  // 默 catch 更诚实——大列表徽章整体缺席优于部分徽章误导；200 与本地
-  // uitest:flakeSummary / server flake-summary 两端 zod max(200) 同源，
-  // FLAKE_WINDOW=10 双源标注见 FlakeBadge）
-  const flakeIds = useMemo(
-    () => cases.map((row) => row.id).sort((a, b) => a - b),
-    [cases],
-  );
-  const flakeQuery = useQuery({
-    queryKey: ["uitest", "flakeSummary", flakeIds.join(",")],
-    queryFn: () => UitestApi.flakeSummary(flakeIds),
-    enabled: flakeIds.length > 0 && flakeIds.length <= 200,
-  });
-  const flakeByCase = useMemo(
-    () => new Map((flakeQuery.data ?? []).map((row) => [row.caseId, row])),
-    [flakeQuery.data],
-  );
-
-  // 列表态回填 store（T10 契约：视图层取数、store 承载跨组件态）
+  const message = failure?.message ?? null;
+  const attempt = failure?.attempt ?? 0;
   useEffect(() => {
-    setCases(cases);
-    setCasesLoading(casesQuery.isLoading);
-    setCasesError(
-      casesQuery.error !== null ? mapIpcError(casesQuery.error) : null,
-    );
-  }, [
-    cases,
-    casesQuery.isLoading,
-    casesQuery.error,
-    setCases,
-    setCasesLoading,
-    setCasesError,
-  ]);
+    if (message !== null) {
+      toast.error(t("uitest:list.loadFailed", { message }));
+    }
+  }, [message, attempt, t]);
+}
 
-  if (casesQuery.isError) {
-    return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
-        <CircleAlert className="h-10 w-10 text-destructive/60" />
-        <p className="text-sm text-destructive">
-          {t("uitest:list.loadFailed", {
-            message: mapIpcError(casesQuery.error),
-          })}
-        </p>
+/** 工具条的筛选有没有条件在生效（空白搜索等于没搜） */
+function isFilterActive(filter: CaseFilter): boolean {
+  return (
+    filter.search.trim() !== "" ||
+    filter.priorities.length > 0 ||
+    filter.tags.length > 0 ||
+    filter.onlyTeam ||
+    filter.onlyPrivate
+  );
+}
+
+/** 统计条的各格（DR14）：运行中为 0 时不显示这一格 */
+function healthChips(summary: CaseSummary, t: TFunction): Chip[] {
+  return [
+    { key: "all", label: t("uitest:chips.all"), count: summary.total },
+    { key: "passed", label: t("uitest:chips.passed"), count: summary.passed },
+    { key: "failed", label: t("uitest:chips.failed"), count: summary.failed },
+    ...(summary.running > 0
+      ? [
+          {
+            key: "running",
+            label: t("uitest:chips.running"),
+            count: summary.running,
+          },
+        ]
+      : []),
+    { key: "never", label: t("uitest:chips.never"), count: summary.never },
+    { key: "flaky", label: t("uitest:chips.flaky"), count: summary.flaky },
+  ];
+}
+
+/** 「移动到…」对话框的开合：要移动的用例 id（null = 关着）与移动成功后的
+ *  回调（批量条借它清空已选；行菜单没有） */
+interface MoveRequest {
+  ids: number[];
+  onMoved: (() => void) | null;
+}
+
+/** 页面的三个对话框与行菜单要的入口。复制与移动的对话框开在这一层：复制要
+ *  全量行做源下拉（传筛选后的行会让下拉列不全）；移动对话框批量条也要用，
+ *  行菜单与批量条共用同一个（openMove 给 id 与成功回调） */
+function useCaseDialogs(workspaceId: number, teamConnId: string | null) {
+  const [createOpen, setCreateOpen] = useState(false);
+  // 复制对话框开着的源用例；null = 关着。从行菜单进来是那一行，从工具条
+  // 进来没有当前行（source 为 null，由用户在下拉里选）
+  const [duplicate, setDuplicate] = useState<{
+    source: UitestCaseRow | null;
+  } | null>(null);
+  const [move, setMove] = useState<MoveRequest | null>(null);
+  const openMove = useCallback(
+    (ids: number[], onMoved?: () => void) =>
+      setMove({ ids, onMoved: onMoved ?? null }),
+    [],
+  );
+  const rowActions = useMemo<CaseRowActions>(
+    () => ({
+      workspaceId,
+      teamConnId,
+      onDuplicate: (row) => setDuplicate({ source: row }),
+      onMove: (row) => openMove([row.id]),
+    }),
+    [workspaceId, teamConnId, openMove],
+  );
+  return {
+    rowActions,
+    openCreate: () => setCreateOpen(true),
+    openDuplicate: (source: UitestCaseRow | null) => setDuplicate({ source }),
+    create: { open: createOpen, onOpenChange: setCreateOpen },
+    duplicate,
+    setDuplicate,
+    move,
+    openMove,
+    closeMove: () => setMove(null),
+  };
+}
+
+// —— 批量条的行为 ——
+
+/** 选中行里要删的私有用例（团队只读行不删，R69）与被跳过的团队只读行数 */
+function splitByOwnership(rows: UitestCaseRow[]): {
+  privateRows: UitestCaseRow[];
+  teamCount: number;
+} {
+  const privateRows = rows.filter((row) => !isPublished(row));
+  return { privateRows, teamCount: rows.length - privateRows.length };
+}
+
+/** 选中各行共有的优先级（批量改优先级的初值）：各行一致（含都是「未设置」）
+ *  就是那一个；不一致返回 undefined——对话框不预选、「确定」禁用到用户选了
+ *  一个值（预选「未设置」的话，手滑一点确定会把它们全清成未设置） */
+function sharedPriority(
+  rows: UitestCaseRow[],
+): UitestPriority | null | undefined {
+  const first = rows.length > 0 ? toPriority(rows[0]!.priority) : null;
+  return rows.every((row) => toPriority(row.priority) === first)
+    ? first
+    : undefined;
+}
+
+/** 逐个删除的结果：删掉的个数；第一个失败就停（后面的不再发） */
+interface DeleteOutcome {
+  deleted: number;
+  failure: { cause: unknown } | null;
+}
+
+async function deleteEach(rows: UitestCaseRow[]): Promise<DeleteOutcome> {
+  let deleted = 0;
+  for (const row of rows) {
+    try {
+      if ((await UitestApi.caseDelete(row.id)) === 1) deleted += 1;
+    } catch (cause) {
+      return { deleted, failure: { cause } };
+    }
+  }
+  return { deleted, failure: null };
+}
+
+interface BatchActionsDeps {
+  table: UseCaseTableResult;
+  /** 打开页面层的「移动到…」对话框（成功后回调） */
+  openMove: (ids: number[], onMoved?: () => void) => void;
+}
+
+/** 批量条各按钮的行为（DR22）。改动用例的操作（移动、优先级、启停、删除）
+ *  成功后失效用例列表并清空已选（删除还连带运行列表——删用例级联删运行行，
+ *  invalidateAfterCaseWrite）；运行只是发起，选择保留。
+ *  - 一个在途标志（busy）管全部操作：useConfirm 一确认就关框，删除逐个进行
+ *    期间批量条按钮就是唯一的闸——在途时禁用，防连点再发一批。
+ *  - 运行：runMany 的 invoke 挂到整批结束才返回，界面上的进度与结果提示
+ *    一律走 uitest:batchProgress 事件（batch-run.store）；这里的 reject 只
+ *    处理「没能发起」（如已有批量运行在进行中）。
+ *  - 团队只读行：启用、停用的 id 原样交给主进程，由它计入 skipped；删除只
+ *    对私有用例逐个发；移动与优先级对全部已选行生效、没有跳过。 */
+function useBatchActions({ table, openMove }: BatchActionsDeps) {
+  const { t } = useTranslation(["uitest"]);
+  const queryClient = useQueryClient();
+  const { confirm, dialog } = useConfirm();
+  const [busy, setBusy] = useState(false);
+  // 「运行」正在发起：从点下到 invoke 落定（挂到整批结束）
+  const [starting, setStarting] = useState(false);
+  const [priorityOpen, setPriorityOpen] = useState(false);
+  // 只订一个布尔值：每个 started / finished 事件都换新的 progress 对象，订
+  // 整个对象会让面板层连同表格逐事件重渲染；进度条自己去读它要的
+  const batchRunning = useBatchRunStore((state) => state.progress !== null);
+  const { selected: selectedIds, clear } = table.selection;
+  const selectedRows = useMemo(
+    () => rowsOf(table.cases, selectedIds),
+    [table.cases, selectedIds],
+  );
+
+  /** 启停成功后的收尾：失效用例列表、清空已选 */
+  async function settle(): Promise<void> {
+    await queryClient.invalidateQueries({ queryKey: ["uitest", "cases"] });
+    clear();
+  }
+
+  function reportFailure(cause: unknown): void {
+    toast.error(t("uitest:list.actionFailed", { message: mapIpcError(cause) }));
+  }
+
+  function notifySkipped(count: number): void {
+    if (count > 0) toast.info(t("uitest:batch.skippedTeam", { count }));
+  }
+
+  async function run(): Promise<void> {
+    setStarting(true);
+    try {
+      await UitestApi.runMany(selectedIds);
+    } catch (cause) {
+      toast.error(mapIpcError(cause));
+    } finally {
+      setStarting(false);
+    }
+  }
+
+  /** 批量启停：主进程逐个写、不回滚，中途失败时已改的行库里已变——catch 里
+   *  也失效列表，界面才不会停在旧值 */
+  async function setEnabled(enabled: boolean): Promise<void> {
+    setBusy(true);
+    try {
+      const { skipped } = await UitestApi.caseSetEnabled({
+        caseIds: selectedIds,
+        enabled,
+      });
+      notifySkipped(skipped);
+      await settle();
+    } catch (cause) {
+      reportFailure(cause);
+      await queryClient.invalidateQueries({ queryKey: ["uitest", "cases"] });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** 删除前确认（红色确定）：标题与后果都按要删的私有用例数写 */
+  async function confirmDelete(count: number): Promise<boolean> {
+    return confirm({
+      title: t("uitest:batch.deleteTitle", { count }),
+      description: t("uitest:batch.deleteBody", { count }),
+      destructive: true,
+    });
+  }
+
+  /** 删除之后的收尾：失效用例列表与运行列表（删用例级联删运行行——不走 settle，
+   *  启停用不着动运行列表）、清空已选、跳过提示；全部删掉报删了几个，中途失败报
+   *  原因（已删掉的那几个不能再留在表格里） */
+  async function reportDeleted(
+    outcome: DeleteOutcome,
+    teamCount: number,
+  ): Promise<void> {
+    await invalidateAfterCaseWrite(queryClient);
+    clear();
+    notifySkipped(teamCount);
+    if (outcome.failure === null) {
+      toast.success(t("uitest:batch.toastDeleted", { count: outcome.deleted }));
+    } else {
+      reportFailure(outcome.failure.cause);
+    }
+  }
+
+  async function remove(): Promise<void> {
+    const { privateRows, teamCount } = splitByOwnership(selectedRows);
+    // 没有可删的行：不出「删除 0 个用例」的确认框，只提示跳过了几个
+    if (privateRows.length === 0) {
+      notifySkipped(teamCount);
+      return;
+    }
+    if (!(await confirmDelete(privateRows.length))) return;
+    setBusy(true);
+    try {
+      await reportDeleted(await deleteEach(privateRows), teamCount);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const priorityDialog = (
+    <PriorityDialog
+      open={priorityOpen}
+      onOpenChange={setPriorityOpen}
+      workspaceId={table.workspaceId ?? 0}
+      caseIds={selectedIds}
+      initial={sharedPriority(selectedRows)}
+      onApplied={clear}
+    />
+  );
+
+  return {
+    busy,
+    running: starting || batchRunning,
+    count: selectedIds.length,
+    hasTeamRows: selectedRows.some(isPublished),
+    handlers: {
+      onRun: () => void run(),
+      onMove: () => openMove(selectedIds, clear),
+      onPriority: () => setPriorityOpen(true),
+      onEnable: () => void setEnabled(true),
+      onDisable: () => void setEnabled(false),
+      onDelete: () => void remove(),
+      onClear: clear,
+    },
+    priorityDialog,
+    confirmDialog: dialog,
+  };
+}
+
+/** 用例列表里被选中的行（按 id 查；选中的 id 已不在列表里的不算——useCaseTable
+ *  的 selection.retain 已经把这类 id 剪掉，这里的过滤只是按 id 取行） */
+function rowsOf(cases: UitestCaseRow[], ids: number[]): UitestCaseRow[] {
+  const wanted = new Set(ids);
+  return cases.filter((row) => wanted.has(row.id));
+}
+
+/** 目录树收起时工具条上范围标签的文字：选中目录的名称；「未分组」。「全部
+ *  用例」不出；目录已不在列表里（useScopeFallback 随即回「全部用例」）也不出 */
+function scopeChipName(
+  scope: FolderScope,
+  folders: UitestFolderRow[],
+  t: TFunction,
+): string | null {
+  if (scope === "none") return t("uitest:folder.ungrouped");
+  if (typeof scope !== "number") return null;
+  return folders.find((folder) => folder.id === scope)?.name ?? null;
+}
+
+/** 右栏：统计条、工具条、批量条、表格与两个空态；批量运行进度条在右栏顶部、
+ *  两种页面形态之外（加载 / 出错态由 CaseListView 的 FullState 挂同一个） */
+function CaseListPane({
+  table,
+  teamConnId,
+  folderTreeCollapsed,
+}: {
+  table: UseCaseTableResult;
+  teamConnId: string | null;
+  folderTreeCollapsed: boolean;
+}) {
+  const { t } = useTranslation(["uitest"]);
+  // 对话框只在有工作空间时开得了（没有工作空间时「新建用例」禁用）
+  const workspaceId = table.workspaceId ?? 0;
+  const dialogs = useCaseDialogs(workspaceId, teamConnId);
+  const batch = useBatchActions({ table, openMove: dialogs.openMove });
+  const filterActive = isFilterActive(table.filter) || table.chip !== "all";
+  const refresh = () => void table.refetch();
+  const scopeName = folderTreeCollapsed
+    ? scopeChipName(table.scope, table.folders, t)
+    : null;
+
+  return (
+    <div className="flex min-w-0 flex-1 flex-col gap-3 overflow-hidden p-3">
+      {/* 进度条放在两种页面形态之外：切到一个没有用例的目录（落到空态）时
+          正在跑的批量不能跟着消失（DR23——回到页面时进度条还在） */}
+      <BatchProgressBar cases={table.cases} />
+      {table.rows.length === 0 && !filterActive ? (
+        <NoCasesState
+          canCreate={table.workspaceId !== undefined}
+          fetching={table.fetching}
+          onRefresh={refresh}
+          onCreate={dialogs.openCreate}
+        />
+      ) : (
+        <>
+          <StatChips
+            chips={healthChips(table.summary, t)}
+            active={table.chip}
+            onChange={(key) =>
+              table.setChip(key === null ? "all" : (key as HealthChip))
+            }
+          />
+          <CaseToolbar
+            filter={table.filter}
+            onFilterChange={table.setFilter}
+            tagOptions={table.tagOptions}
+            count={table.rows.length}
+            fetching={table.fetching}
+            onRefresh={refresh}
+            canCreate={table.workspaceId !== undefined}
+            onCreateBlank={dialogs.openCreate}
+            onCreateDuplicate={() => dialogs.openDuplicate(null)}
+            scopeName={scopeName}
+            onClearScope={() => table.setScope("all")}
+          />
+          {/* 表格之上：批量条（有选中行才出） */}
+          <BatchBar
+            count={batch.count}
+            hasTeamRows={batch.hasTeamRows}
+            busy={batch.busy}
+            running={batch.running}
+            {...batch.handlers}
+          />
+          {table.rows.length === 0 ? (
+            <NoMatchState
+              onClear={() => {
+                table.setFilter(EMPTY_CASE_FILTER);
+                table.setChip("all");
+              }}
+            />
+          ) : (
+            <CaseTable
+              rows={table.rows}
+              folders={table.folders}
+              statsById={table.statsById}
+              runningCaseIds={table.runningCaseIds}
+              sort={table.sort}
+              onSort={table.toggleSort}
+              selection={table.selection}
+              rowActions={dialogs.rowActions}
+            />
+          )}
+        </>
+      )}
+      <CaseDialogs dialogs={dialogs} table={table} workspaceId={workspaceId} />
+      {batch.priorityDialog}
+      {batch.confirmDialog}
+    </div>
+  );
+}
+
+function CaseDialogs({
+  dialogs,
+  table,
+  workspaceId,
+}: {
+  dialogs: ReturnType<typeof useCaseDialogs>;
+  table: UseCaseTableResult;
+  workspaceId: number;
+}) {
+  return (
+    <>
+      <CreateCaseDialog
+        {...dialogs.create}
+        workspaceId={workspaceId}
+        defaultFolderId={typeof table.scope === "number" ? table.scope : null}
+      />
+      <DuplicateCaseDialog
+        open={dialogs.duplicate !== null}
+        onOpenChange={(open) => {
+          if (!open) dialogs.setDuplicate(null);
+        }}
+        source={dialogs.duplicate?.source ?? null}
+        cases={table.cases}
+        workspaceId={workspaceId}
+      />
+      <MoveToDialog
+        open={dialogs.move !== null}
+        onOpenChange={(open) => {
+          if (!open) dialogs.closeMove();
+        }}
+        caseIds={dialogs.move?.ids ?? []}
+        folders={table.folders}
+        workspaceId={workspaceId}
+        onMoved={dialogs.move?.onMoved ?? undefined}
+      />
+    </>
+  );
+}
+
+// —— 四态里的三态 ——
+
+function LoadingState() {
+  const { t } = useTranslation(["uitest"]);
+  return (
+    <div className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground">
+      <Loader2
+        className="h-4 w-4 animate-spin text-primary"
+        aria-hidden="true"
+      />
+      {t("uitest:table.loading")}
+    </div>
+  );
+}
+
+function ErrorState({
+  message,
+  onRetry,
+}: {
+  message: string;
+  onRetry: () => void;
+}) {
+  const { t } = useTranslation(["uitest"]);
+  return (
+    <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
+      <CircleAlert
+        className="h-10 w-10 text-destructive/60"
+        aria-hidden="true"
+      />
+      <p className="text-sm text-destructive">
+        {t("uitest:list.loadFailed", { message })}
+      </p>
+      <Button
+        variant="outline"
+        className="hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+        onClick={onRetry}
+      >
+        {t("uitest:list.retry")}
+      </Button>
+    </div>
+  );
+}
+
+/** 一个用例都没有（DR27）：新建用例、去对话里让 AI 录制、刷新 */
+function NoCasesState({
+  canCreate,
+  fetching,
+  onRefresh,
+  onCreate,
+}: {
+  canCreate: boolean;
+  fetching: boolean;
+  onRefresh: () => void;
+  onCreate: () => void;
+}) {
+  const { t } = useTranslation(["uitest"]);
+  return (
+    <EmptyState
+      icon={<FlaskConical className="h-12 w-12" aria-hidden="true" />}
+      title={t("uitest:list.emptyTitle")}
+      description={t("uitest:list.emptyHint")}
+      actions={
+        <>
+          <Button onClick={onCreate} disabled={!canCreate}>
+            <Plus aria-hidden="true" />
+            {t("uitest:list.createButton")}
+          </Button>
+          <Button
+            variant="outline"
+            className="hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+            onClick={onRefresh}
+          >
+            {/* 在途转圈：远程 / 他处新建的用例靠它手动拉回来 */}
+            <RefreshCw
+              className={cn(fetching && "animate-spin")}
+              aria-hidden="true"
+            />
+            {t("uitest:list.refreshButton")}
+          </Button>
+          <Button asChild variant="link">
+            <Link to="/module/ai/new">
+              <Link2 aria-hidden="true" />
+              {t("uitest:list.goNewTask")}
+            </Link>
+          </Button>
+        </>
+      }
+    />
+  );
+}
+
+/** 筛选或统计条把行筛光了：清除筛选（搜索与全部筛选、统计条一起清） */
+function NoMatchState({ onClear }: { onClear: () => void }) {
+  const { t } = useTranslation(["uitest"]);
+  return (
+    <EmptyState
+      icon={<Search className="h-12 w-12" aria-hidden="true" />}
+      title={t("uitest:list.noMatch")}
+      actions={
         <Button
           variant="outline"
           className="hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
-          onClick={() => void casesQuery.refetch()}
+          onClick={onClear}
         >
-          {t("uitest:list.retry")}
+          {t("uitest:table.clearFilters")}
         </Button>
-      </div>
-    );
-  }
-
-  if (
-    workspacesQuery.isLoading ||
-    (workspaceId !== undefined && casesQuery.isLoading)
-  ) {
-    return (
-      <div className="flex flex-1 items-center justify-center">
-        <Loader2 className="h-5 w-5 animate-spin text-primary" />
-      </div>
-    );
-  }
-
-  if (cases.length === 0) {
-    return (
-      <>
-        <div className="flex flex-1 flex-col items-center justify-center gap-3 text-center">
-          <FlaskConical className="h-12 w-12 text-muted-foreground/50" />
-          <p className="text-sm text-muted-foreground">
-            {t("uitest:list.empty")}
-          </p>
-          {/* 空态也留刷新入口（P2-7）：工具栏随列表缺席，否则远程/他处
-              新建的用例在本页无手动重拉手段（30s staleTime 内不会自刷）；
-              在途 spin 反馈照团队面板刷新按钮先例（P2 终审修 2） */}
-          <div className="flex gap-2">
-            <Button
-              variant="outline"
-              className="hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
-              onClick={() => void casesQuery.refetch()}
-            >
-              <RefreshCw
-                className={`mr-1 h-4 w-4 ${casesQuery.isFetching ? "animate-spin" : ""}`}
-              />
-              {t("uitest:list.refreshButton")}
-            </Button>
-            <Button
-              onClick={() => setCreateOpen(true)}
-              disabled={workspaceId === undefined}
-            >
-              {t("uitest:list.createButton")}
-            </Button>
-          </div>
-        </div>
-        <CreateCaseDialog
-          open={createOpen}
-          onOpenChange={setCreateOpen}
-          workspaceId={workspaceId ?? 0}
-        />
-      </>
-    );
-  }
-
-  return (
-    <div className="flex flex-1 flex-col gap-2 overflow-y-auto p-3">
-      {/* 工具栏（新建/刷新；行布局非表格式，表头已去除——列宽不受控） */}
-      <div className="flex items-center justify-end gap-1">
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-7 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
-          onClick={() => void casesQuery.refetch()}
-        >
-          <RefreshCw className="mr-1 h-4 w-4" />
-          {t("uitest:list.refreshButton")}
-        </Button>
-        <Button
-          size="sm"
-          className="h-7"
-          onClick={() => setCreateOpen(true)}
-          disabled={workspaceId === undefined}
-        >
-          {t("uitest:list.createButton")}
-        </Button>
-      </div>
-      {cases.map((row) => (
-        <CaseRow
-          key={row.id}
-          row={row}
-          flake={flakeByCase.get(row.id)}
-          teamConnId={teamConnId}
-          onOpenInTeam={(centralId) => onOpenInTeam?.(centralId)}
-        />
-      ))}
-      <CreateCaseDialog
-        open={createOpen}
-        onOpenChange={setCreateOpen}
-        workspaceId={workspaceId ?? 0}
-      />
-    </div>
+      }
+    />
   );
 }

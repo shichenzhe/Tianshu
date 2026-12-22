@@ -1,0 +1,310 @@
+// src-react/domains/ai/uitest/components/case-table/case-toolbar.tsx
+/**
+ * 用例表工具条（DR 批1 Task 13，规格 2026-12-19 DR15、DR24）：搜索框（输入即
+ * 过滤）、三个筛选下拉、「共 N 条」、刷新，右侧「新建用例 ▾」。
+ * - 优先级与标签是多选：下拉里逐项打勾（menuitemcheckbox），勾完不关菜单
+ *   ——一次勾几个不用重开。标签的选项是全部用例标签的并集（DR15，
+ *   useCaseTable 的 tagOptions），不随目录范围变：勾着的标签换了目录也
+ *   还在下拉里、按钮上照旧带选中数。一个标签都没有时「标签」按钮禁用。
+ * - 「其它」是两个开关项：仅团队只读、仅私有——两个「仅」按定义互斥，勾上
+ *   一个自动取消另一个（都勾上必得空结果）。
+ * - 有条件生效时按钮高亮并带选中数（如「优先级 2」）。
+ * - 筛选条件由 useCaseTable 持有，这里每次整体回传一个新的 CaseFilter；
+ *   过滤本身在渲染层做（lib/case-table 的 filterCases），不发请求。
+ * - 目录树收起时表格可能只显示某个目录的子集，页面上却没有任何地方写着
+ *   是哪个目录：收起且范围不是「全部用例」时工具条给一枚「目录：X ✕」标签，
+ *   关掉即回「全部用例」（「未分组」同理）。
+ * - 「新建用例 ▾」两个菜单项：空白用例（CreateCaseDialog）、复制用例…
+ *   （DuplicateCaseDialog）——对话框由页面打开。没有工作空间时禁用。
+ */
+import { useTranslation } from "react-i18next";
+import { ChevronDown, Plus, RefreshCw, Search, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
+import type { UitestPriority } from "../../api/uitest.api";
+import { PRIORITY_OPTIONS, type CaseFilter } from "../../lib/case-table";
+
+export interface CaseToolbarProps {
+  filter: CaseFilter;
+  onFilterChange: (next: CaseFilter) => void;
+  /** 标签筛选的选项：全部用例标签的并集（不随目录范围变） */
+  tagOptions: string[];
+  /** 当前过滤结果的行数 */
+  count: number;
+  /** 有查询在途：刷新按钮转圈 */
+  fetching: boolean;
+  onRefresh: () => void;
+  /** 有工作空间才能建用例 */
+  canCreate: boolean;
+  /** 「空白用例」 */
+  onCreateBlank: () => void;
+  /** 「复制用例…」：没有当前行，源用例在对话框里选 */
+  onCreateDuplicate: () => void;
+  /** 目录树收起时的当前范围名（目录名或「未分组」）；null = 「全部用例」
+   *  或树展开着，不出范围标签 */
+  scopeName?: string | null;
+  /** 范围标签上的关闭：回「全部用例」 */
+  onClearScope?: () => void;
+}
+
+/** 规范里的悬停效果：悬停底色 / 文字 / 边框跟随主题 */
+const HOVER_CLASS =
+  "hover:bg-primary-subtle hover:text-primary hover:border-primary/30";
+const POPOVER_CLASS = "border border-border/50 rounded-lg shadow-lg";
+
+/** 多选里取反一项：在就去掉，不在就加上（返回新数组） */
+function toggled<T>(list: readonly T[], value: T): T[] {
+  return list.includes(value)
+    ? list.filter((item) => item !== value)
+    : [...list, value];
+}
+
+interface FilterOption<T> {
+  value: T;
+  label: string;
+}
+
+interface FilterMenuProps<T> {
+  testId: string;
+  /** 触发器与筛选的名字（优先级 / 标签 / 其它） */
+  label: string;
+  options: Array<FilterOption<T>>;
+  selected: readonly T[];
+  onToggle: (value: T) => void;
+  disabled?: boolean;
+}
+
+/** 一个多选筛选：触发器 + 逐项打勾的下拉。有条件生效时按钮高亮并带选中数 */
+function FilterMenu<T>({
+  testId,
+  label,
+  options,
+  selected,
+  onToggle,
+  disabled,
+}: FilterMenuProps<T>) {
+  const activeCount = options.filter((option) =>
+    selected.includes(option.value),
+  ).length;
+  const active = activeCount > 0;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          data-testid={testId}
+          disabled={disabled}
+          className={cn(
+            "h-7 gap-1 border-border/50",
+            HOVER_CLASS,
+            active && "border-primary/40 bg-primary-subtle text-primary",
+          )}
+        >
+          {label}
+          {active && (
+            <span className="rounded-full bg-primary px-1.5 text-[10px] leading-4 text-primary-foreground tabular-nums">
+              {activeCount}
+            </span>
+          )}
+          <ChevronDown className="opacity-60" aria-hidden="true" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="start"
+        className={cn("min-w-40", POPOVER_CLASS)}
+      >
+        {options.map((option) => (
+          <DropdownMenuCheckboxItem
+            key={String(option.value)}
+            checked={selected.includes(option.value)}
+            // 多选：勾完不关菜单
+            onSelect={(event) => event.preventDefault()}
+            onCheckedChange={() => onToggle(option.value)}
+          >
+            {option.label}
+          </DropdownMenuCheckboxItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** 「其它」筛选的两个开关项的键 */
+type OtherFilterKey = "onlyTeam" | "onlyPrivate";
+
+const OTHER_KEYS: OtherFilterKey[] = ["onlyTeam", "onlyPrivate"];
+
+export function CaseToolbar({
+  filter,
+  onFilterChange,
+  tagOptions,
+  count,
+  fetching,
+  onRefresh,
+  canCreate,
+  onCreateBlank,
+  onCreateDuplicate,
+  scopeName = null,
+  onClearScope,
+}: CaseToolbarProps) {
+  const { t } = useTranslation(["uitest"]);
+  const patch = (next: Partial<CaseFilter>) =>
+    onFilterChange({ ...filter, ...next });
+  // 两个「仅」互斥：勾上一个就把另一个取消；取消一个不动另一个
+  const toggleOther = (key: OtherFilterKey) =>
+    key === "onlyTeam"
+      ? patch(
+          filter.onlyTeam
+            ? { onlyTeam: false }
+            : { onlyTeam: true, onlyPrivate: false },
+        )
+      : patch(
+          filter.onlyPrivate
+            ? { onlyPrivate: false }
+            : { onlyPrivate: true, onlyTeam: false },
+        );
+
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {scopeName !== null && onClearScope !== undefined && (
+        <ScopeChip name={scopeName} onClear={onClearScope} />
+      )}
+      <SearchBox
+        value={filter.search}
+        onChange={(search) => patch({ search })}
+      />
+      <FilterMenu<UitestPriority>
+        testId="filter-priority"
+        label={t("uitest:table.filterPriority")}
+        options={PRIORITY_OPTIONS.map((priority) => ({
+          value: priority,
+          label: t(`uitest:priority.p${priority}`),
+        }))}
+        selected={filter.priorities}
+        onToggle={(priority) =>
+          patch({ priorities: toggled(filter.priorities, priority) })
+        }
+      />
+      <FilterMenu<string>
+        testId="filter-tags"
+        label={t("uitest:table.filterTags")}
+        options={tagOptions.map((tag) => ({ value: tag, label: tag }))}
+        selected={filter.tags}
+        onToggle={(tag) => patch({ tags: toggled(filter.tags, tag) })}
+        disabled={tagOptions.length === 0}
+      />
+      <FilterMenu<OtherFilterKey>
+        testId="filter-other"
+        label={t("uitest:table.filterOther")}
+        options={OTHER_KEYS.map((key) => ({
+          value: key,
+          label: t(`uitest:table.${key}`),
+        }))}
+        selected={OTHER_KEYS.filter((key) => filter[key])}
+        onToggle={toggleOther}
+      />
+      <span className="text-xs text-muted-foreground tabular-nums">
+        {t("uitest:table.count", { count })}
+      </span>
+      <div className="ml-auto flex items-center gap-1">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className={cn("h-7", HOVER_CLASS)}
+          onClick={onRefresh}
+        >
+          <RefreshCw
+            className={cn(fetching && "animate-spin")}
+            aria-hidden="true"
+          />
+          {t("uitest:list.refreshButton")}
+        </Button>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              type="button"
+              size="sm"
+              className="h-7"
+              disabled={!canCreate}
+            >
+              <Plus aria-hidden="true" />
+              {t("uitest:table.newMenu")}
+              <ChevronDown className="opacity-60" aria-hidden="true" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className={POPOVER_CLASS}>
+            <DropdownMenuItem onSelect={onCreateBlank}>
+              {t("uitest:table.blankCase")}
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={onCreateDuplicate}>
+              {t("uitest:table.duplicateCase")}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    </div>
+  );
+}
+
+function SearchBox({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const { t } = useTranslation(["uitest"]);
+  const placeholder = t("uitest:table.searchPlaceholder");
+  return (
+    <div className="relative min-w-[220px] max-w-sm flex-1">
+      <Search
+        className="absolute left-2 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+        aria-hidden="true"
+      />
+      <Input
+        type="search"
+        className="h-7 pl-8"
+        value={value}
+        placeholder={placeholder}
+        aria-label={placeholder}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    </div>
+  );
+}
+
+/** 目录树收起时的范围标签：「目录：登录 ✕」——关掉回「全部用例」。树展开时
+ *  目录树自己高亮着选中项，不需要它 */
+function ScopeChip({ name, onClear }: { name: string; onClear: () => void }) {
+  const { t } = useTranslation(["uitest"]);
+  const clearLabel = t("uitest:table.scopeChipClear");
+  return (
+    <span
+      data-testid="scope-chip"
+      className="inline-flex h-7 items-center gap-1 rounded-md border border-primary/30 bg-primary-subtle pl-2 pr-1 text-xs text-primary"
+    >
+      {t("uitest:table.scopeChip", { name })}
+      <button
+        type="button"
+        data-testid="scope-chip-clear"
+        aria-label={clearLabel}
+        title={clearLabel}
+        onClick={onClear}
+        className="rounded p-0.5 hover:bg-primary/10"
+      >
+        <X className="size-3" aria-hidden="true" />
+      </button>
+    </span>
+  );
+}

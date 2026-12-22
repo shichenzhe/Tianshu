@@ -167,3 +167,10 @@ export * from "./uitest/upload-omit";
 // 装配层（attachPageEvents）与 runner 的通过步提示（describeDismissedDialogs）
 // 消费面
 export * from "./uitest/page-events";
+// uitest DR 批 3 Task 2（2026-12-21，DR63）：版本差异纯函数（diffCaseVersions
+// 顶层步骤按序列化文本求 LCS 配对、没对上的段落按位置配成改/增/删 + 元信息
+// 与配置键比对，summarizeVersionDiff 按 op 计数——读取时现算不落库；零
+// 依赖，schema 只取类型）——桌面主进程与渲染层都按子路径 uitest/version-diff
+// 值导入（uitest:caseVersions 出变化摘要、版本历史页现算对照）；这一行
+// barrel 导出目前没有消费者
+export * from "./uitest/version-diff";

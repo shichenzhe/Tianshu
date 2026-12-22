@@ -3,7 +3,7 @@
  * 入口只有 hooks:approve / hooks:reject（自带审计与归属校验）——
  * option:create / update / delete 对保留类型一律 RESERVED_OPTION_TYPE 拒绝
  * 且不触达 prisma；非保留类型照常透传。
- * 挂账清偿批 2（P3-38 (7)）：读值带缓存的应用设置项（transcriptsEnabled /
+ * 挂账清偿批 2（P3-170 (7)）：读值带缓存的应用设置项（transcriptsEnabled /
  * hooksEnabled）同样拒写（RESERVED_OPTION_NAME）——写入只经 settings:set
  * （写后失效门面缓存），通用通道直写会让门面继续用旧值。
  */

@@ -8,6 +8,13 @@
 import prisma from "../../commons/prisma-client";
 import { backfillRunSessionOwners } from "../../domains/ai/automation/run-session-owner";
 import { TESTCASE_CENTRAL_UNIQUE_INDEX } from "./constants";
+import {
+  chunkRunIds,
+  groupRunsByFailureCategory,
+  warnSkippedRunIds,
+  type RunFailureGroups,
+  type RunFailureRow,
+} from "./run-failure-category";
 
 /**
  * 产物表建表（H7a）：启动幂等补建（与事件表索引同理，不走 v1 快照避免
@@ -496,7 +503,8 @@ export async function ensureTestCaseCentralUniqueIndex(): Promise<void> {
 /**
  * testCase 表加列（uitest 工程版批 1，EN1 2026-12-07）：用例级配置
  * configJson（vars/datasets/netMocks/viewport/locale/timezone/
- * stopOnFailure/retryCount/harReplay）。启动幂等补建
+ * stopOnFailure/retryCount/harReplay/stepScreenshots——第十键，DR 批3 DR73
+ * 加）。启动幂等补建
  * （ensureProviderColumns 先例——SQLite ALTER ADD COLUMN 无 IF NOT
  * EXISTS 形态，先查 pragma_table_info 判列存在再补；不走 v1 快照避免
  * 指纹变化触发旧库 drop 重建）。
@@ -509,4 +517,188 @@ export async function ensureTestCaseConfigColumn(): Promise<void> {
   await prisma.$executeRawUnsafe(
     "ALTER TABLE testCase ADD COLUMN configJson TEXT",
   );
+}
+
+/** v20 补列清单的一行：[列名, ALTER 语句] */
+type UitestDesktopUiColumn = readonly [column: string, ddl: string];
+
+/**
+ * v20 八个补列项（DR56）：每项 [所属表的 pragma 守卫查询, 该表的补列
+ * 清单]——SQLite ALTER ADD COLUMN 无 IF NOT EXISTS 形态，先查
+ * pragma_table_info 判列存在再补（v19 ensureTestCaseConfigColumn 同法）。
+ * DDL 原文与 schema 字段（类型/可空/默认值）的对照由
+ * tests/uitest/db-sql-consistency.test.ts 互钉。
+ */
+const UITEST_DESKTOP_UI_COLUMNS: ReadonlyArray<
+  readonly [guardSql: string, columns: ReadonlyArray<UitestDesktopUiColumn>]
+> = [
+  [
+    "SELECT name FROM pragma_table_info('testCase')",
+    [
+      ["folderId", "ALTER TABLE testCase ADD COLUMN folderId INTEGER"],
+      ["priority", "ALTER TABLE testCase ADD COLUMN priority INTEGER"],
+      ["lastRunId", "ALTER TABLE testCase ADD COLUMN lastRunId INTEGER"],
+      ["lastRunStatus", "ALTER TABLE testCase ADD COLUMN lastRunStatus TEXT"],
+      [
+        "version",
+        "ALTER TABLE testCase ADD COLUMN version INTEGER NOT NULL DEFAULT 1",
+      ],
+    ],
+  ],
+  [
+    "SELECT name FROM pragma_table_info('testRun')",
+    [
+      [
+        "failureCategory",
+        "ALTER TABLE testRun ADD COLUMN failureCategory TEXT",
+      ],
+      ["datasetIndex", "ALTER TABLE testRun ADD COLUMN datasetIndex INTEGER"],
+      ["attempt", "ALTER TABLE testRun ADD COLUMN attempt INTEGER"],
+    ],
+  ],
+];
+
+/**
+ * v20 建表段（DR56）：testFolder 用例目录（可嵌套，parentId=0 为根；同一
+ * 父目录下不重名——@@unique 四列）与 testCaseVersion 用例版本历史（每
+ * 用例每版一行完整快照——@@unique (caseId, version)）。索引名沿 prisma
+ * 默认约定（<表>_<列串>_key / _index），与 schema @@unique / @@index
+ * 逐名对齐（db-sql-consistency 互钉）。两表只存在于桌面端，不随团队同步。
+ */
+async function ensureUitestDesktopUiTables(): Promise<void> {
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS testFolder (
+      id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+      userId INTEGER NOT NULL,
+      workspaceId INTEGER NOT NULL,
+      parentId INTEGER NOT NULL DEFAULT 0,
+      name TEXT NOT NULL,
+      createdAt DATETIME NOT NULL,
+      updatedAt DATETIME NOT NULL
+    )
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS testCaseVersion (
+      id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+      userId INTEGER NOT NULL,
+      caseId INTEGER NOT NULL,
+      version INTEGER NOT NULL,
+      source TEXT NOT NULL,
+      name TEXT NOT NULL,
+      baseUrl TEXT,
+      description TEXT,
+      tagsJson TEXT,
+      stepsJson TEXT NOT NULL,
+      configJson TEXT,
+      createdAt DATETIME NOT NULL
+    )
+  `);
+  await prisma.$executeRawUnsafe(
+    "CREATE UNIQUE INDEX IF NOT EXISTS testFolder_userId_workspaceId_parentId_name_key ON testFolder (userId, workspaceId, parentId, name)",
+  );
+  await prisma.$executeRawUnsafe(
+    "CREATE INDEX IF NOT EXISTS testFolder_userId_workspaceId_index ON testFolder (userId, workspaceId)",
+  );
+  await prisma.$executeRawUnsafe(
+    "CREATE UNIQUE INDEX IF NOT EXISTS testCaseVersion_caseId_version_key ON testCaseVersion (caseId, version)",
+  );
+  await prisma.$executeRawUnsafe(
+    "CREATE INDEX IF NOT EXISTS testCaseVersion_userId_caseId_index ON testCaseVersion (userId, caseId)",
+  );
+}
+
+/**
+ * v20 补列段（DR56）：按 UITEST_DESKTOP_UI_COLUMNS 清单补列——每张表的
+ * pragma 守卫只查一次，缺哪列才执行哪条 ALTER（列在场即短路，幂等重放
+ * 不炸）。
+ */
+async function ensureUitestDesktopUiColumns(): Promise<void> {
+  for (const [guardSql, columns] of UITEST_DESKTOP_UI_COLUMNS) {
+    const present = (
+      await prisma.$queryRawUnsafe<Array<{ name: string }>>(guardSql)
+    ).map((col) => col.name);
+    for (const [column, ddl] of columns) {
+      if (!present.includes(column)) {
+        await prisma.$executeRawUnsafe(ddl);
+      }
+    }
+  }
+}
+
+/**
+ * v20 回填三——已有失败/异常运行的失败归类（DR57）：只取 status 为
+ * failed/error 且 failureCategory 还为空的运行；归类文本取运行级 error，
+ * 没有则取它第一条失败/异常步的 detail（相关子查询按 s.id 升序取一条
+ * ——一个运行多条失败步不出重复行），交 classifyUitestFailure（七类词表
+ * 单源，与 DR60 运行时写入同源）。id 归一、按类别分组、分批与被跳过 id
+ * 的告警在不依赖数据库的 run-failure-category.ts（纯函数单测）；本层只
+ * 取数与写回。写回不用绑定参数（真库重放测试的 Prisma 替身只收 SQL
+ * 字符串）：类别是七个固定字符串、id 过安全整数校验，拼进 SQL 无注入面。
+ */
+async function backfillRunFailureCategory(): Promise<void> {
+  const runs = await prisma.$queryRawUnsafe<RunFailureRow[]>(`
+    SELECT r.id, r.error, (
+      SELECT s.detail FROM testStepResult s
+      WHERE s.runId = r.id AND s.status IN ('failed', 'error')
+      ORDER BY s.id ASC LIMIT 1
+    ) AS detail
+    FROM testRun r
+    WHERE r.status IN ('failed', 'error') AND r.failureCategory IS NULL
+  `);
+  const { idsByCategory, skippedIds } = groupRunsByFailureCategory(runs);
+  warnSkippedRunIds(skippedIds);
+  await writeFailureCategories(idsByCategory);
+}
+
+/** 分批写回：每个类别每批一条 UPDATE … IN (…) */
+async function writeFailureCategories(
+  idsByCategory: RunFailureGroups["idsByCategory"],
+): Promise<void> {
+  for (const [category, ids] of idsByCategory) {
+    for (const batch of chunkRunIds(ids)) {
+      await prisma.$executeRawUnsafe(
+        `UPDATE testRun SET failureCategory = '${category}' WHERE id IN (${batch.join(", ")})`,
+      );
+    }
+  }
+}
+
+/**
+ * v20（uitest 桌面端界面重做 DR 批1，2026-12-19；spec 2026-12-19 §6
+ * DR56/DR57）：用例库的存储地基，四批共用、一次做全（后三批不再动表）。
+ * 全程幂等——建表 IF NOT EXISTS、补列 pragma 判缺、回填只处理还没填的
+ * 行；不走 v1 快照（指纹变化触发旧库 drop 重建，ensureProviderColumns
+ * 先例）；只用不带绑定参数的裸 SQL、不调模型面（真库重放测试
+ * migration-runner.test.ts 的 Prisma 替身只有 raw 面）。段序：
+ * ① 两张新表 + 索引（ensureUitestDesktopUiTables）；
+ * ② 八个补列（ensureUitestDesktopUiColumns——testCase 五列 + testRun
+ *   三列）；
+ * ③ 回填一：最近结果两列——每个用例取运行 id 最大的一条已收口运行
+ *   （`status <> 'running'`，与 recomputeLastRun「只看已收口的运行」同口径；
+ *   DR 批1 终审修复：遗留的 running 运行不占位，否则升级那次启动在清扫
+ *   跑完之前，所在用例的「最近结果」是 running；只有 running 运行的用例
+ *   两列保持 NULL，交给启动清扫后的 recomputeLastRun。与 lastRunOfCase
+ *   同序；既有 lastRunAt 不动）；
+ * ④ 回填二：每个现有用例生成第 1 版——source=human，内容取当前状态，
+ *   时间取 updatedAt；已有版本行的用例不重复生成；
+ * ⑤ 回填三：已有失败/异常运行的失败归类（backfillRunFailureCategory）。
+ */
+export async function ensureUitestDesktopUi(): Promise<void> {
+  await ensureUitestDesktopUiTables();
+  await ensureUitestDesktopUiColumns();
+  // 'running' 是 SQL 里的固定字面量（状态值集不入参——本步骤只用不带绑定
+  // 参数的裸 SQL，见 ensureUitestDesktopUi 头注）
+  await prisma.$executeRawUnsafe(`
+    UPDATE testCase SET
+      lastRunId = (SELECT r.id FROM testRun r WHERE r.caseId = testCase.id AND r.status <> 'running' ORDER BY r.id DESC LIMIT 1),
+      lastRunStatus = (SELECT r.status FROM testRun r WHERE r.caseId = testCase.id AND r.status <> 'running' ORDER BY r.id DESC LIMIT 1)
+    WHERE lastRunId IS NULL
+  `);
+  await prisma.$executeRawUnsafe(`
+    INSERT INTO testCaseVersion (userId, caseId, version, source, name, baseUrl, description, tagsJson, stepsJson, configJson, createdAt)
+    SELECT t.userId, t.id, 1, 'human', t.name, t.baseUrl, t.description, t.tagsJson, t.stepsJson, t.configJson, t.updatedAt
+    FROM testCase t
+    WHERE NOT EXISTS (SELECT 1 FROM testCaseVersion v WHERE v.caseId = t.id)
+  `);
+  await backfillRunFailureCategory();
 }

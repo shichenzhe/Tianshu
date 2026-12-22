@@ -819,7 +819,7 @@ Expected: 三个 `exit=0`；两份 lint 日志里没有 `warning` / `problem` �
 
 - [x] **Step 2: 复杂度台账过账**
 
-P3-41 划掉本批收掉的条目（超限文件被整理截短、两处装配钉非执行级、服务端 spec 的重复块、红跑迁移输出），余下的重列；不新增条目，除非执行期审阅登记了新的观察项。
+P3-173 划掉本批收掉的条目（超限文件被整理截短、两处装配钉非执行级、服务端 spec 的重复块、红跑迁移输出），余下的重列；不新增条目，除非执行期审阅登记了新的观察项。
 
 - [x] **Step 3: CLAUDE.md 与索引**
 
@@ -831,7 +831,7 @@ P3-41 划掉本批收掉的条目（超限文件被整理截短、两处装配�
 
 ```bash
 /usr/bin/git add docs/superpowers/specs/2026-12-22-transcript-retention-memory-file-design.md docs/superpowers/specs/README.md docs/architecture/complexity-budget.md CLAUDE.md docs/superpowers/plans/2026-12-22-transcript-retention-memory-file-parkings-2.md
-/usr/bin/git commit -m "docs(rm): 清偿批 2 收官——spec §14 与裁定 RM34–RM38 的代价补记、复杂度台账 P3-41 过账、CLAUDE.md 个性化域补整理输入口径、计划执行记录"
+/usr/bin/git commit -m "docs(rm): 清偿批 2 收官——spec §14 与裁定 RM34–RM38 的代价补记、复杂度台账 P3-173 过账、CLAUDE.md 个性化域补整理输入口径、计划执行记录"
 ```
 
 ## 执行记录
@@ -869,15 +869,15 @@ P3-41 划掉本批收掉的条目（超限文件被整理截短、两处装配�
 - **任务 1**：实现逐字按计划，审阅（sonnet）Approved，两条 Minor（读失败告警文案是画像口径；「先归一再截」与「先截再归一」在现有用例下不可区分）留到终审分诊。
 - **任务 2**：三处自报偏差全部接受（都是计划自身缺陷的必要修正，断言未削弱）。审阅（opus）Approved，三条 Minor（超限说明后的空行未断言；fallback 取生效副本的决定两处各写一遍；五文件全量证据是拼接的）留到终审分诊——第三条由控制器在 `7eccba1f` 上单次整跑补上（97/97）。
 - **任务 3**：计划的「先红」步骤是时序缺陷，接受用临时变异取红性证据（提交里不含变异）。审阅（opus）Approved，八条 Minor 留到终审分诊。
-- **终审**：结论「可以合并」，Critical 0 / Important 0 / Minor 6；14 项点名风险逐项核查无恙，8 条执行期裁定逐条评估全部同意。13 条 LEDGER 分诊为 FIX-NOW 3 条、OPTIONAL 6 条、LEDGER 3 条、已闭合 1 条。修复波取「FIX-NOW 三条 + 控制器并入三项」：静音收窄到 info 一路（消掉 RM38 记下的代价）、§11.10 补影子行断言、两处 8000 上限加相等钉。范围化复审（sonnet）判七条全部已解决、修复 diff 内无新增问题。不在本批改的四条记复杂度台账 P3-41：整理路径读两次与读失败告警两次；模型不压缩时丢头部且不可观测；定时器测试的轮询按轮数设上限（负载下最坏变红不假绿）；`memory-service.test.ts` 里 repo 夹具字面量重复。
+- **终审**：结论「可以合并」，Critical 0 / Important 0 / Minor 6；14 项点名风险逐项核查无恙，8 条执行期裁定逐条评估全部同意。13 条 LEDGER 分诊为 FIX-NOW 3 条、OPTIONAL 6 条、LEDGER 3 条、已闭合 1 条。修复波取「FIX-NOW 三条 + 控制器并入三项」：静音收窄到 info 一路（消掉 RM38 记下的代价）、§11.10 补影子行断言、两处 8000 上限加相等钉。范围化复审（sonnet）判七条全部已解决、修复 diff 内无新增问题。不在本批改的四条记复杂度台账 P3-173：整理路径读两次与读失败告警两次；模型不压缩时丢头部且不可观测；定时器测试的轮询按轮数设上限（负载下最坏变红不假绿）；`memory-service.test.ts` 里 repo 夹具字面量重复。
 - **文档**：spec 的两处措辞随终审订正——§9 缓解列不再声称界面提示写明了安全帽、§5.3 末句补上手动整理；§5.4 表补半句说明整理输入的主来源。
 
 ### 延期 Minor 的去向
 
 - 修复波收掉：超限说明后的空行分隔补断言（`memory-compiler.test.ts`）；§11.10 用例钉 `compileMemory` 调用次数、补影子行断言、承重准备加注释；`captureConsole` 收窄到 info 一路；两处 8000 上限的相等钉（`memory-file.test.ts`）。
-- 收官提交里补：spec §9 行、§5.3 末句、§5.4 行、RM38 代价列、§14.5 措辞、新增 §14.7 执行期补记；复杂度台账 P3-41 重列（四项已清偿、四项新增）；CLAUDE.md 个性化域补整理输入口径；spec 索引行补 RM34–RM38 与本计划指针。
+- 收官提交里补：spec §9 行、§5.3 末句、§5.4 行、RM38 代价列、§14.5 措辞、新增 §14.7 执行期补记；复杂度台账 P3-173 重列（四项已清偿、四项新增）；CLAUDE.md 个性化域补整理输入口径；spec 索引行补 RM34–RM38 与本计划指针。
 - 判不做：读失败告警文案改中性措辞（没有测试断言它，收益很小）；「超帽文件带 BOM」用例（两种顺序最多差 1 个字符）；影子行清理挪进 `afterEach`（计划强制，今天无害）；迁移日志回放改用 `util.inspect`（对象参数今天不存在）；界面提示里写安全帽（极端场景，写了反而添噪）；定时器测试换等待机制（没复现抖动前不改）。
-- 留到后续（复杂度台账 P3-41 余项）：整理路径的双读与双告警（出现第三个调用点时在 `personalization.repo.ts` 收合并读法）；模型不压缩时截断处记告警；`seedSession` 行数；服务端测试里环境变量「设值 → 跑 → 还原」的跨文件助手；定时器测试的轮询；`memory-service.test.ts` 的 repo 夹具重复；既有的测试日志噪音（`localStorage` ExperimentalWarning、同批 `session-transcript.spec.ts` 的预期告警）。
+- 留到后续（复杂度台账 P3-173 余项）：整理路径的双读与双告警（出现第三个调用点时在 `personalization.repo.ts` 收合并读法）；模型不压缩时截断处记告警；`seedSession` 行数；服务端测试里环境变量「设值 → 跑 → 还原」的跨文件助手；定时器测试的轮询；`memory-service.test.ts` 的 repo 夹具重复；既有的测试日志噪音（`localStorage` ExperimentalWarning、同批 `session-transcript.spec.ts` 的预期告警）。
 
 ### 验证
 

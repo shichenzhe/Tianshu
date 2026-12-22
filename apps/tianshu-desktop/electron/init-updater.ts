@@ -66,7 +66,7 @@ export const install = () => {
   // `app_quit` 触发点；R71 管的是绕过它的 `app.exit` 路径）：
   // Windows / Linux 上 electron-updater 是「先起安装器 → app.quit()」；macOS
   // 走 Squirrel，终止经 terminate: → Browser::Quit()，同样先发 before-quit。
-  // 勿改成 app.exit（绕过 before-quit）。静态核实见复杂度台账 P3-39 (1)
+  // 勿改成 app.exit（绕过 before-quit）。静态核实见复杂度台账 P3-171 (1)
   autoUpdater.quitAndInstall();
 };
 

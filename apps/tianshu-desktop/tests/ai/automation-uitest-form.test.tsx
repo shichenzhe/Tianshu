@@ -30,7 +30,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 
 beforeAll(() => {
   vi.stubGlobal(
@@ -154,6 +154,11 @@ function caseRowFixture(id: number, name: string) {
     createdAt: "2026-11-26T00:00:00.000Z",
     updatedAt: "2026-11-26T00:00:00.000Z",
     lastRunAt: null,
+    folderId: null,
+    priority: null,
+    lastRunId: null,
+    lastRunStatus: null,
+    version: 1,
   };
 }
 
@@ -550,6 +555,42 @@ describe("工作空间切换清空用例草稿（Review Important 1）", () => {
     expect(
       screen.queryByText("chat:automation.create.uitestCaseEmpty"),
     ).toBeNull();
+  });
+
+  it("空态「去创建用例」跳用例库的新地址 /module/ai/uitest/cases（DR 批1 路由改造后）", async () => {
+    vi.mocked(WorkspaceApi.list).mockResolvedValue(TWO_WORKSPACES);
+    function LocationProbe() {
+      const { pathname } = useLocation();
+      return <span data-testid="location-pathname">{pathname}</span>;
+    }
+    // 探针与对话框同挂在一个 MemoryRouter 下（对话框在门户里，仍是同一棵
+    // React 树、同一个路由上下文）
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <MemoryRouter initialEntries={["/module/ai/automation"]}>
+          <LocationProbe />
+          <CreateTaskDialog open onOpenChange={() => {}} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("dialog");
+    // 空间 40 的用例列表为空 → 空态
+    await selectOption(getWorkspaceTrigger(), "另一空间");
+    fireEvent.click(targetButton("uitest"));
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "chat:automation.create.uitestGoCreate",
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("location-pathname").textContent).toBe(
+        "/module/ai/uitest/cases",
+      ),
+    );
   });
 });
 

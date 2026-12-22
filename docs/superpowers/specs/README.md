@@ -15,7 +15,7 @@
 |---|---|---|
 | `R\d+`（如 R62） | 需求/裁定编号 | 见下方「R 编号分段索引」；**注意早期 spec 各自从 R1 编号**，需结合注释上下文主题消歧 |
 | `T\d+`（如 T15） | **spec 局部 Task 号**，无全局意义 | 先定位所属 spec（看注释上下文/文件主题），再在该 spec 的执行文档中查 Task 清单 |
-| 两字母前缀（HD/GA/TB/RC/FA/UD/WH/PL/AL/CU/LT/AR/EN/PA…） | 批次/专题缩写，可带 `-T\d+` 任务号 | 见「批次前缀 → 主 spec」表 |
+| 两字母前缀（HD/GA/TB/RC/FA/UD/WH/PL/AL/CU/LT/AR/EN/PA/DR…） | 批次/专题缩写，可带 `-T\d+` 任务号 | 见「批次前缀 → 主 spec」表 |
 | `A\d+ 批`（如 A2 批） | 批次任务号 | 主要属 mobile-desktop-gap（10-25）与 unify-langchain（10-15），二义警示见文末 |
 | `spec §N` | 某份 spec 的第 N 节 | 通常注释邻近处已给出 spec 主题/日期；按主题在目录中检索文件名 |
 | `Ruling N` / `裁定 N` | 设计过程中的决策记录 | 在对应 spec 的 design 文档中搜 `Ruling` 或 `裁定` |
@@ -40,6 +40,7 @@
 | AR | 红队审查整改批（audit-remediation，AR-T1 假红根除/T2 迁移器/T3 drift 消亡令/T4 team key 可见化/T5 chat 拆分/T6 Windows 冒烟/T7 复杂度台账） | 12-05-audit-remediation(-design) |
 | EN | uitest 工程版战线（EN1-EN16：configJson/vars/loop-branch/matcher/datasets/retry/netMocks/HAR/网络记录/AI 推导/自愈升级/视觉/trace/批并发/flake 率/失败聚类） | 12-07-uitest-engineering(-design) |
 | PA | uitest 感知与动作战线（PA1–PA8：快照修复与定向/iframe 作用域/iframe 感知与编写面/动作补齐/文件上传/对话框与下载断言/会话工具面对齐/录制器对齐） | 12-10-uitest-perception-action(-design)；批 4a 计划 ../plans/12-12-uitest-perception-action-batch4a；批 4b 计划 ../plans/12-14-uitest-perception-action-batch4b；批 4c 计划 ../plans/12-15-uitest-perception-action-batch4c；批 5 计划 ../plans/12-16-uitest-perception-action-batch5；补充修复计划 ../plans/12-16-uitest-recorder-change-select |
+| DR | uitest 桌面端界面重做战线（DR1–DR81；批 1 用例库 / 批 2 运行结果 / 批 3 详情与编辑 / 批 4 概览与收尾）。`DR\d+` 是这份 spec 自己的条款号（如 DR22），不是 R 编号。计划级的裁定代号是另一套：批 2 `R-n`、批 3 `B3-n`（如 B3-7），各自只在那份计划里连续，正文见各计划文件头的「裁定一览」与末尾的「执行期勘误」 | 12-19-uitest-desktop-ui-redesign-design；批 1 计划 ../plans/12-19-uitest-desktop-ui-redesign-batch1；批 2 计划 ../plans/12-20-uitest-desktop-ui-redesign-batch2；批 3 计划 ../plans/12-21-uitest-desktop-ui-redesign-batch3 |
 | TR / HK | 会话记录 JSONL 化与生命周期 Hook 战线（TR-T1..T10 记录面：core 记录模块/桌面接线/导入导出/服务端同构；HK 批 2 桌面 hook / 批 3 服务端 hook） | 12-19-session-transcript-hooks(-design)；批 1 计划 ../plans/12-19-session-transcript-hooks-batch1；批 2 计划 ../plans/12-20-session-hooks-batch2；批 3 计划 ../plans/12-20-session-hooks-batch3；挂账清偿批计划 ../plans/12-21-session-hooks-parkings；挂账清偿批 2 计划 ../plans/12-21-session-hooks-parkings-batch2；挂账清偿批 3 计划 ../plans/12-21-session-hooks-parkings-batch3 |
 | RM | 会话记录保留期 + 个人记忆本地文件（RM-T1..T7：core 归一与按龄清扫 / 桌面门面与设置 / 无头端配置 / 记忆文件真源迁移 / 界面）；裁定编号 RM1–RM38（字母前缀，不与任何 R 号撞号；RM22–RM27 为执行期续编，RM28–RM33 为清偿批，其中 RM33 为清偿批终审修复波续编；RM34–RM38 为清偿批 2，spec §14） | 12-22-transcript-retention-memory-file(-design)；计划 ../plans/12-22-transcript-retention-memory-file、清偿批 ../plans/12-22-transcript-retention-memory-file-parkings 与清偿批 2 ../plans/12-22-transcript-retention-memory-file-parkings-2 |
 | A2/A4/A5/A7/A9/A10 | mobile-desktop-gap 批任务（A2 另见 unify-langchain，二义） | 10-25-mobile-desktop-gap |

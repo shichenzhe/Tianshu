@@ -66,7 +66,7 @@
 - **R80 远程拦截桥**：桌面 `use-chat-send` 在远程主机下把流内 `HOOK_PROMPT_BLOCKED` 错误 chunk 弹成与本地 reject 链**同款文案**（`hookPromptBlockedMessage`——前缀码经 `mapIpcError` 映射、理由内插）；本地主机同一条 chunk 仍不弹（reject 链已弹，防双弹）；其它错误码两主机都走通用 toast — 流错误 toast 的抑制不分主机，而远程 `session/send` 202 即受理、不会因拦截拒绝，拦截只经 SSE 合成的 error chunk 到达——不改就是把拦截吞成静默（批 2 残留的头号陷阱）。不改 `ChatApi.send` 的受理语义去「等首个 chunk 转 reject」：那条路要在 POST 之前另起流订阅、区分新旧回合的 chunk，并在服务端中途掉线时永久悬挂订阅；而在既有消费端补一条同款 toast 就等价（流分支已做 `finishStream` + 失效重取，与 reject 链的收尾逐项相同） — 代价：远程拦截的提示文案与本地逐字相同，但 toast 的构造位置不同（流订阅回调而非 `send()` 的 catch）。
 - **R81 服务端 hook 提示经新 SSE 事件 `hooks.notice`**：`ServerEvent` 增 `{ type: "hooks.notice"; payload: { kind: "pending" | "systemMessage"; count?; message?; sessionId? } }`；服务端 `HookService.broadcast` 把 `hooks:pending` / `hooks:systemMessage` 映射为 kind 发到事件总线；桌面主进程转发白名单加该事件，渲染层 `hook-events.ts` 只处理当前激活主机的帧 — 服务端到桌面的既有通知通道只有 SSE 总线事件；桌面现有的「`hooks:pending` 固定 id toast」可直接复用 — 代价：协议面多一个事件类型（中继自动转发全部总线事件）。
 - **R82 服务端 SessionEnd**：停机结算作为 `shutdownAndExit` 新增的「关闭前异步步骤」（第三参，先于 `app.close()`）显式进行——`main.ts` 信号收口里 `await HookService.endAllOnQuit()`（预算 5 秒）；`HookService` **不挂 Nest 销毁钩子**；两处删除面（`SessionRepository.delete`、`WorkspaceService.delete`）事务后先 `await hooks?.sessionDeleted(…)` 再删记录文件 — `PrismaService` 在 `onModuleDestroy` 断库，而 SessionEnd 评估要读审阅表与消息；Nest 按模块注册逆序调用销毁钩子，`HookService.onModuleDestroy` 是否早于断库取决于 app.module 的导入序（`Test.createTestingModule` 的图里 `HooksModule` 先于 `PrismaModule` 注册，逆序即先断库）— 代价：无头端停机多等最多 5 秒；非信号路径的 `app.close()`（如测试装配）不结算。
-- **R83 服务端执行面差异**：子进程环境 = `{ ...process.env, TIANSHU_PROJECT_DIR: cwd }`；http hook 直连（服务端无代理与网络安全门，与 web 工具同口径） — 服务端进程环境即部署者给定，无交互式代理设置 — 代价：http hook 不受网络策略约束（文档明示；台账 P3-39 (21) 关账）。
+- **R83 服务端执行面差异**：子进程环境 = `{ ...process.env, TIANSHU_PROJECT_DIR: cwd }`；http hook 直连（服务端无代理与网络安全门，与 web 工具同口径） — 服务端进程环境即部署者给定，无交互式代理设置 — 代价：http hook 不受网络策略约束（文档明示；台账 P3-171 (21) 关账）。
 - **R84 drift 过账**：`agent-tool-gate` 同构后 `--rebase` 回落并更新 note；新增 `agent-tool-hooks`、`agent-abort-race` 两对入册（桌面 `electron/domains/ai/agent/` ↔ 服务端 `src/core/tools/`） — 双份判定链接线层是 spec §7「twin」测试策略的载体，按既有 drift 机制守护 — 代价：drift 基线多两对。
 - **R85 服务端中止注册改身份守卫释放**：`run` / `compact` / `resumeTurn` 的 finally 改为 `releaseAbort(sessionId, controller)`（R60 的服务端同构），入口处无条件 `aborts.delete` 一并替换 — Stop 续跑等「同一会话新流接管」的路径下，旧流 finally 会误删新流的注册 — 代价：无。
 - **R86 远程态 Hook 页**：总开关与「打开配置」在远程主机下不提供（无头端恒开、配置文件在远端——列表给出路径，缺席文案指向该主机）；连接缺 `hooks` 能力提示主机版本不支持（`capsOfCapabilities` 增 `hooks`）；成员得到 403 → 整页提示仅 owner 可审阅（`isHooksForbidden`：信封 code `4030`）；`list / approve / reject / recentRuns` 经 `routeInvoke` 走 `server:hooks*`，信封拆解复用 `ServerApi.requestRemote`（仓内已有三份同形的私有拆封助手——`requestVault` / `case-library` / `uitest-run`，本批不再添第四份） — 设置页只有本地通道先例；远程不能改本机文件 — 代价：远程主机的配置编辑要登录主机改文件；`HooksApi` 因此依赖 `server/api/server.api`（hooks 域 → server 域的单向依赖）。
@@ -163,7 +163,7 @@ cd "$W" && rtk proxy npm run check:drift > /tmp/tr-batch3/logs/<名字>.log 2>&1
 ---
 ### Task 1: 批 2 残留清偿——错误码词表 witness 穷举绑定 + hook 留痕组合用例
 
-批 2 终审留下两项文档级残留（复杂度台账 P3-39 (24) 与计划执行记录 M7-H），本任务先清偿，后续任务的重构才不至于把它们带进新代码：
+批 2 终审留下两项文档级残留（复杂度台账 P3-171 (24) 与计划执行记录 M7-H），本任务先清偿，后续任务的重构才不至于把它们带进新代码：
 
 1. `tests/app-settings/hooks-i18n.test.ts` 的 `ERROR_CODES` 是手抄的 17 个码，core 的 `HookConfigErrorCode` 增码时词表测试不会变红。把它钉进 witness（`expectTypeOf`），编译期穷举绑定。
 2. `recordHookEvent`（会话记录门面）此前只有「门面委托被调用」的替身用例，缺一条经真实投影器落盘的组合用例。
@@ -187,7 +187,7 @@ import type { ERROR_CODES } from "../app-settings/hooks-i18n.test";
 ```
 
 ```ts
-  it("配置解析错误码词表与 core HookConfigErrorCode 穷举绑定（复杂度台账 P3-39 (24)）", () => {
+  it("配置解析错误码词表与 core HookConfigErrorCode 穷举绑定（复杂度台账 P3-171 (24)）", () => {
     // 词表测试（hooks-i18n.test.ts）逐码查 locale；这里钉「清单 = 类型全集」——
     // core 增码而清单没跟上，witness 段变红，而不是界面静默显示裸码
     expectTypeOf<HookConfigErrorCode>().toEqualTypeOf<
@@ -284,7 +284,7 @@ Expected: `exit=0`
 - [ ] **Step 7: 提交**
 
 ```bash
-cd "$W" && /usr/bin/git add apps/tianshu-desktop/tests/app-settings/hooks-i18n.test.ts apps/tianshu-desktop/tests/ai/hooks-contract-types.test.ts apps/tianshu-desktop/tests/ai/session-transcript.test.ts && /usr/bin/git commit -m "test(hooks): 批 2 残留清偿——错误码词表 witness 穷举绑定、hook 留痕组合用例（HK 批 3 Task 1）" -m "hooks-i18n 的 17 码清单此前是手抄数组，core HookConfigErrorCode 增码不会变红；改为 as const 并在 witness 段 expectTypeOf 穷举绑定（复杂度台账 P3-39 (24)）。recordHookEvent 补一条经真实投影器落盘的用例（批 2 计划执行记录 M7-H）。"
+cd "$W" && /usr/bin/git add apps/tianshu-desktop/tests/app-settings/hooks-i18n.test.ts apps/tianshu-desktop/tests/ai/hooks-contract-types.test.ts apps/tianshu-desktop/tests/ai/session-transcript.test.ts && /usr/bin/git commit -m "test(hooks): 批 2 残留清偿——错误码词表 witness 穷举绑定、hook 留痕组合用例（HK 批 3 Task 1）" -m "hooks-i18n 的 17 码清单此前是手抄数组，core HookConfigErrorCode 增码不会变红；改为 as const 并在 witness 段 expectTypeOf 穷举绑定（复杂度台账 P3-171 (24)）。recordHookEvent 补一条经真实投影器落盘的用例（批 2 计划执行记录 M7-H）。"
 ```
 
 ---
@@ -6656,7 +6656,7 @@ cd "$W" && /usr/bin/git add apps/tianshu-desktop/electron/commons/ipc-channels.t
 - Modify: `docs/superpowers/specs/2026-12-19-session-transcript-hooks-design.md:435`（§5.10 远程态）、`:437-439`（§5.11）、`:568` 之后（新增 §5.13）、`:571-603`（§6 模块落点）、`:618`（§7 服务端行）、`:631`（§8 批 3 行）、`:657-668`（§11 验收）
 - Modify: `CLAUDE.md`（hooks 域段落与 core 子路径清单两处子串）
 - Modify: `docs/architecture/glossary.md:73,92,103,108,110`（五处子串 + 三行新词条）
-- Modify: `docs/architecture/complexity-budget.md:101`（P3-39 三处子串 + 处置列）、其后新增 P3-40 行
+- Modify: `docs/architecture/complexity-budget.md:101`（P3-171 三处子串 + 处置列）、其后新增 P3-172 行
 - Modify: `docs/superpowers/specs/README.md:43`
 - Modify: `README.md:47`、`README.zh-CN.md:47`
 - Modify: `apps/tianshu-server/README.md`（新增「生命周期 Hook」节 + 移植来源表一行）
@@ -6854,7 +6854,7 @@ Expected: `exit=0`
 - 用户消息在无头端被拦截时，移动端与其它 SSE 消费方收到的是通用 `session.error`（code `HOOK_PROMPT_BLOCKED`、message = 理由）——没有专属样式。
 - `TeamModule` 导入 `HooksModule`：裸装配 `TeamModule` 的测试图须有全局 `ConfigModule`（`TranscriptModule` 的工厂注入 `ConfigService`）；`createTeamTestApp` 已带。
 - SIGKILL 不结算 `SessionEnd`；`app.close()` 的非信号路径（测试装配）同样不结算。
-- 详见复杂度台账 P3-39（批 3 关账项）与 P3-40。
+- 详见复杂度台账 P3-171（批 3 关账项）与 P3-172。
 ````
 
 §6 模块落点——代码块里按下面替换三段（其余行原样）：
@@ -6938,7 +6938,7 @@ apps/tianshu-server/src/modules/team/
 
 - [ ] **Step 7: 复杂度台账**
 
-`docs/architecture/complexity-budget.md` 第 101 行（P3-39）三处子串替换：
+`docs/architecture/complexity-budget.md` 第 101 行（P3-171）三处子串替换：
 
 - `(8) 远程主机态 Hook 页只提示本地可用——批 3 接主机路由` → `(8) ~~远程主机态 Hook 页只提示本地可用——批 3 接主机路由~~ **已清偿（批 3，2026-12-20）**：Hook 页经 \`server:hooks*\` 四直通走远程主机`
 - `（服务端是否有等价的网络门，批 3 定）` → `（批 3 裁定 R83：无头端无等价网络门，http hook 直连——长期已知，部署者须知）`
@@ -6947,7 +6947,7 @@ apps/tianshu-server/src/modules/team/
 同行处置列把 `(8) 批 3；` 改为 `(8) 已清偿；(21) 长期已知；`。该行之后新增一行：
 
 ```markdown
-| P3-40 | HK 批 3（生命周期 Hook 无头服务端）观察项与已知近似：(1) 审阅决议对配置文件读两次——控制器按所选口径定位定义以写审计，门面写入时再定位一次（两次同为现值，指纹不是秘密）；(2) 无头端没有创建 / 编辑配置文件的界面入口——配置文件须登录主机手工创建，远程 Hook 页对缺席文件只给路径与提示；(3) 用户消息在无头端被拦截时，移动端与其它 SSE 消费方收到通用 `session.error`（code `HOOK_PROMPT_BLOCKED`、message = 理由），没有专属样式；桌面远程态由 `use-chat-send` 弹与本地同款提示（一次性 toast，聊天区不留痕）；(4) `TeamModule` 导入 `HooksModule`——团队面测试装配多实例化一个模块（毫秒级），裸装配 `TeamModule` 的测试图须有全局 `ConfigModule`；(5) SIGKILL 不结算 `SessionEnd`，`app.close()` 的非信号路径（测试装配）同样不结算；停机结算预算 5 秒、批量会话的 SessionEnd 并发起子进程无并发上限（同桌面 (11)）；(6) 运行期留痕（`hookDenied` / `hookPermissionApproved`）不在团队活动流露出，只能查库；(7) 成员账号在远程 Hook 页只见「仅 owner 可审阅」提示，没有转达 owner 的引导；(8) 远程主机的 `hooks.notice` 帧只在桌面停留在该主机期间到达——停留在别的主机时该主机的待审阅提示不可见（回到该主机后由设置页列表体现）；(9) 判定链 twin（`tool-hooks.ts` / `abort-race.ts`）与 `tool-gate.ts` 是双份文件，靠 drift 巡检守护而非单源——收编进 core 需把 `ToolHooksPort` 之外的 `ToolDefinition` / 审批协调器接口一并下沉（默认消亡期限 2027-06-30）；(10) 无头端 hook 恒开：没有配置文件时每回合仍有毫秒级评估开销（同桌面 (15)/(23)） | HK 批 3 计划级已知近似（2026-12-20 入册） | (1) 再动审阅面时让门面返回所定位的定义；(3) 需要时给移动端加专属样式；(7) 需要时加引导；(9) 到期前裁定收编或升格 permanent；其余观察 |
+| P3-172 | HK 批 3（生命周期 Hook 无头服务端）观察项与已知近似：(1) 审阅决议对配置文件读两次——控制器按所选口径定位定义以写审计，门面写入时再定位一次（两次同为现值，指纹不是秘密）；(2) 无头端没有创建 / 编辑配置文件的界面入口——配置文件须登录主机手工创建，远程 Hook 页对缺席文件只给路径与提示；(3) 用户消息在无头端被拦截时，移动端与其它 SSE 消费方收到通用 `session.error`（code `HOOK_PROMPT_BLOCKED`、message = 理由），没有专属样式；桌面远程态由 `use-chat-send` 弹与本地同款提示（一次性 toast，聊天区不留痕）；(4) `TeamModule` 导入 `HooksModule`——团队面测试装配多实例化一个模块（毫秒级），裸装配 `TeamModule` 的测试图须有全局 `ConfigModule`；(5) SIGKILL 不结算 `SessionEnd`，`app.close()` 的非信号路径（测试装配）同样不结算；停机结算预算 5 秒、批量会话的 SessionEnd 并发起子进程无并发上限（同桌面 (11)）；(6) 运行期留痕（`hookDenied` / `hookPermissionApproved`）不在团队活动流露出，只能查库；(7) 成员账号在远程 Hook 页只见「仅 owner 可审阅」提示，没有转达 owner 的引导；(8) 远程主机的 `hooks.notice` 帧只在桌面停留在该主机期间到达——停留在别的主机时该主机的待审阅提示不可见（回到该主机后由设置页列表体现）；(9) 判定链 twin（`tool-hooks.ts` / `abort-race.ts`）与 `tool-gate.ts` 是双份文件，靠 drift 巡检守护而非单源——收编进 core 需把 `ToolHooksPort` 之外的 `ToolDefinition` / 审批协调器接口一并下沉（默认消亡期限 2027-06-30）；(10) 无头端 hook 恒开：没有配置文件时每回合仍有毫秒级评估开销（同桌面 (15)/(23)） | HK 批 3 计划级已知近似（2026-12-20 入册） | (1) 再动审阅面时让门面返回所定位的定义；(3) 需要时给移动端加专属样式；(7) 需要时加引导；(9) 到期前裁定收编或升格 permanent；其余观察 |
 ```
 
 - [ ] **Step 8: spec 索引、README 与服务端文档**
@@ -7033,7 +7033,7 @@ Expected: `exit=1`（零命中）——旧表述（camelCase 端点名、「远�
 - [ ] **Step 10: 提交**
 
 ```bash
-cd "$W" && /usr/bin/git add packages/tianshu-core/scripts/drift-manifest.json docs/superpowers/specs/2026-12-19-session-transcript-hooks-design.md docs/superpowers/specs/README.md CLAUDE.md docs/architecture/glossary.md docs/architecture/complexity-budget.md README.md README.zh-CN.md apps/tianshu-server/README.md apps/tianshu-server/CLAUDE.md && /usr/bin/git commit -m "docs(hooks): 批 3 收官文档——drift 过账、spec §5.13 裁定总表与两端差异、CLAUDE.md / glossary / 复杂度台账 / README 同步（HK 批 3 Task 8）" -m "agent-tool-gate 在服务端同构判定核后基线回落，agent-tool-hooks / agent-abort-race 两对 twin 入册。spec §5.10 / §5.11 按落地形态订正（端点 kebab-case、无总开关、MemberActionLog 留痕、hooks.notice、停机结算），新增 §5.13 批 3 裁定 R73–R86、两端差异速览与已知行为；§6 / §7 / §8 / §11 同步。复杂度台账 P3-39 (8)(21)(24) 关账、P3-40 入册。裁定 R84。"
+cd "$W" && /usr/bin/git add packages/tianshu-core/scripts/drift-manifest.json docs/superpowers/specs/2026-12-19-session-transcript-hooks-design.md docs/superpowers/specs/README.md CLAUDE.md docs/architecture/glossary.md docs/architecture/complexity-budget.md README.md README.zh-CN.md apps/tianshu-server/README.md apps/tianshu-server/CLAUDE.md && /usr/bin/git commit -m "docs(hooks): 批 3 收官文档——drift 过账、spec §5.13 裁定总表与两端差异、CLAUDE.md / glossary / 复杂度台账 / README 同步（HK 批 3 Task 8）" -m "agent-tool-gate 在服务端同构判定核后基线回落，agent-tool-hooks / agent-abort-race 两对 twin 入册。spec §5.10 / §5.11 按落地形态订正（端点 kebab-case、无总开关、MemberActionLog 留痕、hooks.notice、停机结算），新增 §5.13 批 3 裁定 R73–R86、两端差异速览与已知行为；§6 / §7 / §8 / §11 同步。复杂度台账 P3-171 (8)(21)(24) 关账、P3-172 入册。裁定 R84。"
 ```
 
 - [ ] **Step 10a: 统一收口给 `app.close()` 加兜底时限（裁定 R115）**
@@ -7539,7 +7539,7 @@ cd "$W" && /usr/bin/git add apps/tianshu-desktop/tests/ai/console/e2e-smoke.ts &
 - 桌面：636 文件 / 7407 条全过，但 vitest 捕获 1 个未处理错误——`tests/ai/model-picker-type-filter.test.tsx` 里弹层卸载后 `@radix-ui/react-focus-scope` 的自动聚焦定时器派发 `CustomEvent` 时抛 `parameter 1 is not of type 'Event'`（定时器落在测试环境拆除之后）。
 - 服务端：157 套件 156 过 1 失败、1722 条 1721 过 1 失败——`test/modules/session-resume.spec.ts` ④ 在 `waitFor` 见到 `finish` 块后同步断言收尾 `session.updated`，而两者之间隔一次 Prisma 读（`getSessionSummary`），全量并行负载下轮询先到即失败。
 
-两处文件本批均未改；本批加在恢复轮上的步骤（Stop 评估、回合留痕）都排在 `finish` 之前，`dispatchResumeTurn` 到 `publishSessionUpdated` 之间没有新增 await，没有拉长这段间隙；批 2 / 批 3 此前的全量日志里两条均零出现，服务端那条在批 1 终审里已作为既有 flaky 登记在复杂度台账 P3-38 (11)，此前只是没有被实跑命中。同一棵树复核（HEAD 不变；`dist` 在首跑后被 E2E 冒烟脚本按同一份源码重建过）：服务端该 spec 隔离重跑 3 次均 exit 0（每次 5 条全过），服务端全量重跑 exit 0（157 / 1722），桌面全量重跑 exit 0（636 / 7407，无未处理错误）。按「终审后不开第二个修复波」不在本批修，两条记复杂度台账 P3-40 (15)。
+两处文件本批均未改；本批加在恢复轮上的步骤（Stop 评估、回合留痕）都排在 `finish` 之前，`dispatchResumeTurn` 到 `publishSessionUpdated` 之间没有新增 await，没有拉长这段间隙；批 2 / 批 3 此前的全量日志里两条均零出现，服务端那条在批 1 终审里已作为既有 flaky 登记在复杂度台账 P3-170 (11)，此前只是没有被实跑命中。同一棵树复核（HEAD 不变；`dist` 在首跑后被 E2E 冒烟脚本按同一份源码重建过）：服务端该 spec 隔离重跑 3 次均 exit 0（每次 5 条全过），服务端全量重跑 exit 0（157 / 1722），桌面全量重跑 exit 0（636 / 7407，无未处理错误）。按「终审后不开第二个修复波」不在本批修，两条记复杂度台账 P3-172 (15)。
 
 ### 端到端
 
@@ -7576,14 +7576,14 @@ cd "$W" && /usr/bin/git add apps/tianshu-desktop/tests/ai/console/e2e-smoke.ts &
 - **终审**（opus；三册 `final-vol1-prod.diff` / `final-vol2-test.diff` / `final-vol3-docs.diff`，89 文件）：**With fixes——0 Critical / 4 Important / 12 Minor**。十一项跨任务风险（审阅制安全 / 停机链 / 中止与续跑竞态 / 拦截与提示端到端 / 删除面 / twin 与 drift / 装配 / 协议兼容 / 红线 / 文档一致性 / 生产就绪）全部通过。
 - **修复波**（R117；处方 `final-fix-brief.md`，F1–F11）：F1 审阅审计只记指纹与事件（终审 Important 4，= A15 提级）；F2 `recentRuns` 同步化；F3 `decide` 的门面写入翻译 `HOOK_NOT_FOUND`；F4 第二实例 `LoggerFactory` 收尾；F5 四条廉价用例；F6 三条核心不变量用例（R79 经真实 `SessionService.send()` → `dispatchRound`、无人值守装配零介入、压缩轮不评估 Stop——各做一次变异验证）+ 文件级 eslint-disable 收窄到行级（终审 Important 3）；F7 工作空间批删的 SessionEnd 链逐会话并行；F8 统一收口兜底回调自吞错、`nestedShutdownSignals` 非空依赖的注释与断言、补「close 抛错仍 exit(0)」用例；F9 四处重复定义收口（`HookTranscriptInput` / 桌面 `HookConfigLoaderDeps` / `resolveDataRoot` / `hookPermissionMode`）；F10 cwd 空白口径；F11 drift note 订正。
 - **范围化复审**（opus）：12 条全部 ADDRESSED，无新增 Critical / Important 破坏；新增一条 Minor（用例注释把不会触发的 `onModuleInit` 写成事实）顺手订正（`a5f679e6`）；范围外观察只入账（R121）。
-- **文档项**（`dde6a7f5`）：终审 Important 1——服务端事件集是 10/12（无成员派发，`SubagentStart` / `SubagentStop` 不触发；无自动压缩，`PreCompact` 仅显式压缩），spec §5.11 / 两端差异速览 / server README / 根与服务端 CLAUDE.md 同步改口（R119）；终审 Important 2——审阅制不覆盖「已批准命令引用的工作空间文件内容」这一向量，spec §5.3 / §5.11 与 server README 加多成员部署须知（R118）；R115 停机兜底时限回写；R110；R86 行措辞经 R112 中性化；台账 P3-39 (3) 改指 core `host.ts`、P3-40 追加 (11)–(14)；spec §5.13 新增「执行期裁定（R87–R122）」表（R121 / R122 两行为收官提交追加）；specs README 的 R 编号索引登记 HK 战线自成编号并警示与 uitest 撞号。
+- **文档项**（`dde6a7f5`）：终审 Important 1——服务端事件集是 10/12（无成员派发，`SubagentStart` / `SubagentStop` 不触发；无自动压缩，`PreCompact` 仅显式压缩），spec §5.11 / 两端差异速览 / server README / 根与服务端 CLAUDE.md 同步改口（R119）；终审 Important 2——审阅制不覆盖「已批准命令引用的工作空间文件内容」这一向量，spec §5.3 / §5.11 与 server README 加多成员部署须知（R118）；R115 停机兜底时限回写；R110；R86 行措辞经 R112 中性化；台账 P3-171 (3) 改指 core `host.ts`、P3-172 追加 (11)–(14)；spec §5.13 新增「执行期裁定（R87–R122）」表（R121 / R122 两行为收官提交追加）；specs README 的 R 编号索引登记 HK 战线自成编号并警示与 uitest 撞号。
 
 ### 残留（SDD「终审修复波后无第二次修复波」，全部入账）
 
-1. **推迟处置项**（复杂度台账 P3-40 (13)(14)）：服务端 twin spec 缺桌面的 6 条同适用用例（A4）；`tool-gate.ts` 三道硬线条件在预判与判定核各一份、`rm` 类工具的目录遍历走两遍（A5——抽 `resolveHardLine` 须两端同改并 rebase drift）；`chat-runner.service.ts` 本批 +230 行、包装循环 / `evaluateStop` / `runTurn` 超 20 行目标（A8）；`hooks.controller.ts` 的 `decide` 约 30 行（try/catch 为修复波所加）；`relay-admin/main.ts` 仍是 `enableShutdownHooks()` 全量 + `process.once` 并存的旧形态（A12，R120）；`HooksGroup.tsx` 的状态不随主机重置（模态弹窗下不可达）与缺能力早退后多一次 `WorkspaceApi.list`（A19 / A20）；长寿命进程的门面会话态缓慢增长（终审 Minor 12）；E2E 真信号用例里「send → 等 finish」循环是 `runSmokeFlow` 同形逻辑的第二份（Task 8 Minor 7）；`src/core/library/library-disk.repository.ts` 的第三份 `expandHome` / 无参 `resolveDataRoot()`；`src/core/session-transcript.service.ts` 的 `workspaceDirectoryOf` 不 trim 不规范化（既有 TR 代码——transcript 面 `sessionCwd` 与 hook 面 / 组装面在纯空白 `directoryPath` 时口径不同形）；审阅制第三向量的引擎级缓解候选（相对路径脚本内容哈希入指纹 / 工作空间 HEAD 变更即复审，R118）。
+1. **推迟处置项**（复杂度台账 P3-172 (13)(14)）：服务端 twin spec 缺桌面的 6 条同适用用例（A4）；`tool-gate.ts` 三道硬线条件在预判与判定核各一份、`rm` 类工具的目录遍历走两遍（A5——抽 `resolveHardLine` 须两端同改并 rebase drift）；`chat-runner.service.ts` 本批 +230 行、包装循环 / `evaluateStop` / `runTurn` 超 20 行目标（A8）；`hooks.controller.ts` 的 `decide` 约 30 行（try/catch 为修复波所加）；`relay-admin/main.ts` 仍是 `enableShutdownHooks()` 全量 + `process.once` 并存的旧形态（A12，R120）；`HooksGroup.tsx` 的状态不随主机重置（模态弹窗下不可达）与缺能力早退后多一次 `WorkspaceApi.list`（A19 / A20）；长寿命进程的门面会话态缓慢增长（终审 Minor 12）；E2E 真信号用例里「send → 等 finish」循环是 `runSmokeFlow` 同形逻辑的第二份（Task 8 Minor 7）；`src/core/library/library-disk.repository.ts` 的第三份 `expandHome` / 无参 `resolveDataRoot()`；`src/core/session-transcript.service.ts` 的 `workspaceDirectoryOf` 不 trim 不规范化（既有 TR 代码——transcript 面 `sessionCwd` 与 hook 面 / 组装面在纯空白 `directoryPath` 时口径不同形）；审阅制第三向量的引擎级缓解候选（相对路径脚本内容哈希入指纹 / 工作空间 HEAD 变更即复审，R118）。
 2. **已知行为**（spec §5.13「已知行为与挂账」）：SIGHUP 等不接管的信号不做 SessionEnd 结算、二次 SIGTERM 立即终止；删除面清理链不阻塞请求；Stop 评估窗口内被停止记 `completed`；审批续跑被拦截走 `APPROVAL_RESUME_FAILED`；twin 两处固有差异；远程拦截不回填草稿；有客户端在线时停机最长 8 秒。
 3. **处方与示例的订正**（不回改计划）：修复波处方 F6.2 把 `polishChatText` 举为「非流式公开入口」示例不准——它不经 `assembleContext`，真正经 `auxDeps()` 的是 `usageBreakdown`；用例两条都跑了。Task 8 Step 11a 的 RED 实际形态是 ts-jest 类型诊断让新 spec 整文件编译失败（要看到行为层面的红须先垫上只含类型与常量的临时实现）。Task 2 简报逐字代码里的排版瑕疵按 lint 门修正、不逐一回写（R90）。
-4. **既有噪音**（不处置）：桌面 `tests/project/project-repo.test.ts` 的 `vi.hoisted()` 非顶层调用告警与全量套件的 Node `localStorage` ExperimentalWarning；服务端 `test/core/chat-approval-resume.spec.ts` 的 Nest WARN / Prisma 栈噪音、`relay-client-renew` 本地端口 ECONNREFUSED（隔离重跑绿）、`test/relay/relay-client.spec.ts` 的「close 异常也退出」用例以真 `console.error` 打一行、`test/team/uitest-run.controller.spec.ts` 的格式债（lint 脚本带 `--fix`，每次重排需 `git restore`）；两条既有 flaky 用例（终验首跑各命中一次，裁定 R122，台账 P3-40 (15)）——桌面 `tests/ai/model-picker-type-filter.test.tsx` 的 Radix FocusScope 卸载聚焦定时器、服务端 `test/modules/session-resume.spec.ts` ④ 的 `session.updated` 即席断言。
+4. **既有噪音**（不处置）：桌面 `tests/project/project-repo.test.ts` 的 `vi.hoisted()` 非顶层调用告警与全量套件的 Node `localStorage` ExperimentalWarning；服务端 `test/core/chat-approval-resume.spec.ts` 的 Nest WARN / Prisma 栈噪音、`relay-client-renew` 本地端口 ECONNREFUSED（隔离重跑绿）、`test/relay/relay-client.spec.ts` 的「close 异常也退出」用例以真 `console.error` 打一行、`test/team/uitest-run.controller.spec.ts` 的格式债（lint 脚本带 `--fix`，每次重排需 `git restore`）；两条既有 flaky 用例（终验首跑各命中一次，裁定 R122，台账 P3-172 (15)）——桌面 `tests/ai/model-picker-type-filter.test.tsx` 的 Radix FocusScope 卸载聚焦定时器、服务端 `test/modules/session-resume.spec.ts` ④ 的 `session.updated` 即席断言。
 5. **环境事实**（复跑须知）：桌面 E2E `npm run test:e2e:uitest` 本机跑不绿（node 26 移除 `--experimental-transform-types`），以 `e2e-reach.cjs` 的模块图静态核查代偿；`test:e2e:server` 须 `UITEST_BROWSER_PATH` + `E2E_MODEL_*`（worktree 另需 gitignored 软链 `apps/tianshu-desktop/node_modules/@tianshu/protocol → ../../../../packages/tianshu-protocol`，否则 plain node 解析到主树旧 dist）；服务端 jest 的 pretest 新鲜度闸按 mtime 比较 `openapi.json` 与 `dist/src`——桌面 `test:e2e:server`（`e2e-smoke.ts`）开头会重建服务端 `dist`（`TIANSHU_E2E_SKIP_BUILD=1` 可跳过），E2E 之后要再跑服务端 jest 须先重跑 `node scripts/export-openapi.mjs`（内容不变，只刷新 mtime），否则被闸挡在测试之前。
 
 #### 终审挂账池与终审发现逐条裁定
@@ -7627,5 +7627,5 @@ cd "$W" && /usr/bin/git add apps/tianshu-desktop/tests/ai/console/e2e-smoke.ts &
 | 终审 M11 | `chat-runner.service.ts` 体量 | = A8 |
 | 终审 M12 | 长寿命进程的会话态 | 记台账，随保留策略批处置 |
 | 复审新增 Minor | F6.1 用例注释把不会触发的 `onModuleInit` 写成事实 | 原实现者顺手订正 `a5f679e6`（R121） |
-| 复审范围外观察 | 第三份 `expandHome` / `resolveDataRoot()`、`workspaceDirectoryOf` 口径、`decide` 约 30 行、`relay-client.spec.ts` 真 `console.error` | 只入账、不改码（R121；台账 P3-40 (14)） |
-| 终验首跑两条非零退出码 | 桌面 Radix FocusScope 未处理错误 / 服务端 `session-resume` ④ 即席断言 | 同树重跑全零即放行，不在本批修（R122；台账 P3-40 (15)） |
+| 复审范围外观察 | 第三份 `expandHome` / `resolveDataRoot()`、`workspaceDirectoryOf` 口径、`decide` 约 30 行、`relay-client.spec.ts` 真 `console.error` | 只入账、不改码（R121；台账 P3-172 (14)） |
+| 终验首跑两条非零退出码 | 桌面 Radix FocusScope 未处理错误 / 服务端 `session-resume` ④ 即席断言 | 同树重跑全零即放行，不在本批修（R122；台账 P3-172 (15)） |

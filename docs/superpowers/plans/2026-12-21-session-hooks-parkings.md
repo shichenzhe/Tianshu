@@ -8,7 +8,7 @@
 
 **Tech Stack:** Vitest（桌面）、Jest（服务端）、drift 巡检（`packages/tianshu-core/scripts/drift-manifest.json`）。
 
-**Spec:** `docs/superpowers/specs/2026-12-19-session-transcript-hooks-design.md`（§5.12 / §5.13）；挂账出处 `docs/architecture/complexity-budget.md` 的 P3-38 / P3-39 / P3-40。
+**Spec:** `docs/superpowers/specs/2026-12-19-session-transcript-hooks-design.md`（§5.12 / §5.13）；挂账出处 `docs/architecture/complexity-budget.md` 的 P3-170 / P3-171 / P3-172。
 
 ## Global Constraints
 
@@ -278,7 +278,7 @@ export const install = () => {
   // 经 before-quit（退出守卫在此结算 SessionEnd 后放行，HK 批 2 R67）：
   // Windows / Linux 上 electron-updater 是「先起安装器 → app.quit()」；macOS
   // 走 Squirrel，终止经 terminate: → Browser::Quit()，同样先发 before-quit。
-  // 勿改成 app.exit（绕过 before-quit）。静态核实见复杂度台账 P3-39 (1)
+  // 勿改成 app.exit（绕过 before-quit）。静态核实见复杂度台账 P3-171 (1)
   autoUpdater.quitAndInstall();
 };
 ```
@@ -349,12 +349,12 @@ export const install = () => {
 ### 审阅
 
 - **整分支审阅**（opus，`d9c91aa5..1da8087d`，16 文件）：Spec 合规，**Approved——0 Critical / 0 Important / 7 Minor**。
-- **修复轮 1**（F1–F5 → `74230aa5` / `b10a3a34`）：F1 `install()` 注释的裁定引用；F1b `hook-service.ts` 同源误引；F2 桌面 hook 面涟漪入注；F3 两端 twin 用例调用序断言补 `expect(t.onChunk).toHaveBeenCalled()`；F4 drift 清单 `note` 过账记录；F5 服务端 lint 格式债入库。Minor 2（台账 P3-39 (1)）与 Minor 6（措辞）由收官文档处理。
+- **修复轮 1**（F1–F5 → `74230aa5` / `b10a3a34`）：F1 `install()` 注释的裁定引用；F1b `hook-service.ts` 同源误引；F2 桌面 hook 面涟漪入注；F3 两端 twin 用例调用序断言补 `expect(t.onChunk).toHaveBeenCalled()`；F4 drift 清单 `note` 过账记录；F5 服务端 lint 格式债入库。Minor 2（台账 P3-171 (1)）与 Minor 6（措辞）由收官文档处理。
 - **范围化复审**（opus）：F1–F5 全部 addressed，无新问题。
 
 ### 残留
 
-1. **未实跑验证**：`quitAndInstall` 的静态核实结论没有在打包态跑过；Windows 上安装器的等待窗口与 SessionEnd 的 5 秒结算预算是否冲突未实测（台账 P3-39 (1) 已注明）。
-2. **环境事实**：`npm run test:e2e:uitest` 只能在 Node 22–25 跑（R126）；`test:e2e:server` 的首用浏览器下载在慢网络下必红、团队链在 ⑥ 抛错后聊天冒烟不执行（台账 P3-38 (14) 余下两点）。
-3. **仍挂账**（复杂度台账）：`tool-gate.ts` 硬线去重、`chat-runner.service.ts` 外迁、长寿命进程的门面会话态、E2E 真信号用例循环的第二份（P3-40 (14) 余项）；审阅制第三向量的引擎级缓解（P3-40 (13)）；twin 收编（P3-40 (9)）。
+1. **未实跑验证**：`quitAndInstall` 的静态核实结论没有在打包态跑过；Windows 上安装器的等待窗口与 SessionEnd 的 5 秒结算预算是否冲突未实测（台账 P3-171 (1) 已注明）。
+2. **环境事实**：`npm run test:e2e:uitest` 只能在 Node 22–25 跑（R126）；`test:e2e:server` 的首用浏览器下载在慢网络下必红、团队链在 ⑥ 抛错后聊天冒烟不执行（台账 P3-170 (14) 余下两点）。
+3. **仍挂账**（复杂度台账）：`tool-gate.ts` 硬线去重、`chat-runner.service.ts` 外迁、长寿命进程的门面会话态、E2E 真信号用例循环的第二份（P3-172 (14) 余项）；审阅制第三向量的引擎级缓解（P3-172 (13)）；twin 收编（P3-172 (9)）。
 4. **twin 死分支**：两端 twin 用例里 `invocationCallOrder.at(-1) ?? 0` 的 `?? 0` 在补了 `toHaveBeenCalled()` 之后不再可达，保留以维持两端同形。

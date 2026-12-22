@@ -20,12 +20,47 @@
  *   download 的 name=k=v，两者不加 frame 前缀——文末「stepSummaryText 的
  *   对话框与下载」一组。
  * 纯函数测试，无 i18n / jsdom 依赖。
+ * - tagsToArray（终审修复波 R-17 / R-23）：逗号分隔的标签输入 → 数组——分隔、
+ *   首尾空白、空项、重复项各钉现有行为；全角逗号也当分隔符（中文输入法打出来
+ *   的「，」此前会留在标签里）。
  */
 import { describe, expect, it } from "vitest";
+import type { UitestStep } from "@tianshu/core/uitest/schema";
 import {
+  kindLabelKey,
   parseStepsError,
+  stepKindLabelKey,
   stepSummaryText,
+  tagsToArray,
+  tagsToJson,
 } from "../../src-react/domains/ai/uitest/lib/display";
+
+describe("tagsToArray（标签输入 → 数组；终审修复波 R-17 / R-23）", () => {
+  it("半角逗号分隔", () => {
+    expect(tagsToArray("冒烟,回归")).toEqual(["冒烟", "回归"]);
+  });
+
+  it("去首尾空白（空串也是）", () => {
+    expect(tagsToArray("  冒烟 , 回归  ")).toEqual(["冒烟", "回归"]);
+  });
+
+  it("去空项（连续逗号、首尾逗号、空输入）", () => {
+    expect(tagsToArray("冒烟,,回归,")).toEqual(["冒烟", "回归"]);
+    expect(tagsToArray(",")).toEqual([]);
+    expect(tagsToArray("")).toEqual([]);
+  });
+
+  it("不去重——同一个标签写两遍就是两个", () => {
+    expect(tagsToArray("冒烟,冒烟")).toEqual(["冒烟", "冒烟"]);
+  });
+
+  it("全角逗号也切（R-23）：中文输入法的「，」当分隔符；与半角混用照切", () => {
+    expect(tagsToArray("冒烟，回归")).toEqual(["冒烟", "回归"]);
+    expect(tagsToArray("冒烟，回归, 签到")).toEqual(["冒烟", "回归", "签到"]);
+    // 消费方 tagsToJson 同步受益（新建对话框的标签字段）
+    expect(tagsToJson("冒烟，回归")).toBe('["冒烟","回归"]');
+  });
+});
 
 describe("expect 摘要含断言参数（spec R7）", () => {
   it("text matcher 显示期望文本（超 40 字符截断加省略号）", () => {
@@ -392,5 +427,36 @@ describe("stepSummaryText 的对话框与下载（PA 批 4c）", () => {
         frames,
       }),
     ).toMatch(/^download/);
+  });
+});
+
+describe("stepKindLabelKey（DR 批2 Task 6：结果行上的 stepKind → 文案 key）", () => {
+  it("已知八种 kind 回 kindLabelKey 同一把钥匙；未知值回 null", () => {
+    const known: UitestStep["kind"][] = [
+      "goto",
+      "act",
+      "extract",
+      "expect",
+      "wait",
+      "screenshot",
+      "loop",
+      "branch",
+    ];
+    const keys = known.map(stepKindLabelKey);
+    expect(keys).toEqual(known.map(kindLabelKey));
+    expect(keys).toEqual([
+      "uitest:step.kindGoto",
+      "uitest:step.kindAct",
+      "uitest:step.kindExtract",
+      "uitest:step.kindExpect",
+      "uitest:step.kindWait",
+      "uitest:step.kindScreenshot",
+      "uitest:step.kindLoop",
+      "uitest:step.kindBranch",
+    ]);
+    // 结果行带了 schema 里没有的值、空串、原型上的键名：都不是已知 kind
+    expect(stepKindLabelKey("legacy")).toBeNull();
+    expect(stepKindLabelKey("")).toBeNull();
+    expect(stepKindLabelKey("constructor")).toBeNull();
   });
 });

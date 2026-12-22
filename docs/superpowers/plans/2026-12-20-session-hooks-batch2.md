@@ -124,7 +124,7 @@ docs/                                                 CLAUDE.md / README 双份 
 - Modify: `packages/tianshu-core/src/session-transcript/sync-plan.ts`（`originOf`）
 - Modify: `packages/tianshu-core/src/session-transcript/sync-plan.test.ts`（追加一例）；`packages/tianshu-core/src/session-transcript/projector.test.ts`（如有单消息断言 origin 的用例按新口径对齐）
 - Modify: `eslint.config.js`（根）
-- Modify: `docs/architecture/complexity-budget.md`（P2-16、P3-38 的 (9)(10)(13) 标记清偿）
+- Modify: `docs/architecture/complexity-budget.md`（P2-16、P3-170 的 (9)(10)(13) 标记清偿）
 
 **Interfaces:**
 - Consumes: 无（既有代码的定点修复）。
@@ -237,7 +237,7 @@ Run：同 Step 2。Expected: 0，4 例全过。
 在 `tests/ai/session-transcript.test.ts` 的「关态待办」用例（`describe` 内，紧随「关态待办：无改写的删尾不登记…」一例）追加：
 
 ```ts
-  it("冲刷在途的新登记不丢：先摘下集合再 await，期间登记的改写落入新集合（批 1 残留 P3-38 (9)）", async () => {
+  it("冲刷在途的新登记不丢：先摘下集合再 await，期间登记的改写落入新集合（批 1 残留 P3-170 (9)）", async () => {
     const db = makeDb();
     let enabled = true;
     const service = makeService({ db, isEnabled: async () => enabled });
@@ -338,7 +338,7 @@ Expected: 0（含既有「冲刷失败不外抛、待办保留」一例——失
 
 ```bash
 /usr/bin/git add apps/tianshu-desktop/electron/domains/ai/chat/session-transcript.ts apps/tianshu-desktop/tests/ai/session-transcript.test.ts
-/usr/bin/git commit -m "fix(transcript): 待办冲刷先摘集合再 await——冲刷在途的改写登记不丢；safeExportName 注释订正（批 1 残留 P3-38 (9)(10)）"
+/usr/bin/git commit -m "fix(transcript): 待办冲刷先摘集合再 await——冲刷在途的改写登记不丢；safeExportName 注释订正（批 1 残留 P3-170 (9)(10)）"
 ```
 
 - [ ] **Step 12: 写 `origin` 口径的失败测试**
@@ -399,7 +399,7 @@ Expected：新例通过。若 `projector.test.ts` / 桌面 `tests/ai/*transcript
 
 ```bash
 /usr/bin/git add packages/tianshu-core/src/session-transcript/sync-plan.ts packages/tianshu-core/src/session-transcript/sync-plan.test.ts packages/tianshu-core/src/session-transcript/projector.test.ts
-/usr/bin/git commit -m "fix(transcript): 同步规则 1 的 origin 改按消息条数——交互首回合首建记 new（批 1 残留 P3-38 (13)）"
+/usr/bin/git commit -m "fix(transcript): 同步规则 1 的 origin 改按消息条数——交互首回合首建记 new（批 1 残留 P3-170 (13)）"
 ```
 
 （`projector.test.ts` 若无改动则从 `git add` 里去掉。）
@@ -429,7 +429,7 @@ Expected: 0。（本 worktree 自身不含嵌套 worktree，此例验证 lint �
 
 - [ ] **Step 19: 台账标记清偿并提交**
 
-`docs/architecture/complexity-budget.md`：P2-16 行的处置列末尾追加「——✅ 2026-12-20 批 2 Task 1 清偿」；P3-38 行的处置列把「(9) 后半、(10) 与 (13) 随批 2…落盘」改为「(9) 后半、(10) 与 (13) 已随批 2 Task 1 清偿（2026-12-20）」。
+`docs/architecture/complexity-budget.md`：P2-16 行的处置列末尾追加「——✅ 2026-12-20 批 2 Task 1 清偿」；P3-170 行的处置列把「(9) 后半、(10) 与 (13) 随批 2…落盘」改为「(9) 后半、(10) 与 (13) 已随批 2 Task 1 清偿（2026-12-20）」。
 
 ```bash
 /usr/bin/git add eslint.config.js docs/architecture/complexity-budget.md
@@ -8050,10 +8050,10 @@ Expected: 0（`tests/app-settings/memory-i18n.test.ts` 等既有守护一并绿�
 12-19-session-transcript-hooks(-design)；批 1 计划 ../plans/12-19-session-transcript-hooks-batch1；批 2 计划 ../plans/12-20-session-hooks-batch2
 ```
 
-(1e) `docs/architecture/complexity-budget.md`「P3」表在 `P3-38` 行之后新增（终审若有新发现，控制器在收官时追加到本行）：
+(1e) `docs/architecture/complexity-budget.md`「P3」表在 `P3-170` 行之后新增（终审若有新发现，控制器在收官时追加到本行）：
 
 ```markdown
-| P3-39 | HK 批 2（生命周期 Hook 桌面）观察项与已知近似：(1) `app.exit` 路径（重启应用 / 改数据根后重启）不触发 `SessionEnd`——只走 `before-quit`（预算 5 秒）；(2) 审阅制指纹含 `cwd`——同一条命令在每个工作空间口径下各需批准一次，设置页一次只按所选工作空间口径展示；(3) `hook-service.ts` 单文件偏大（emit 编排 / 会话态簿记 / 设置页数据 / 退出四块同址），再长即拆；(4) 门面的会话态（SessionStart 已触发集 / 压缩标记 / 最近 assistant id）纯内存——进程重启即失，`SessionStart` 按「本进程内」语义重发属预期；(5) Stop 续跑轮间照发 `finish`（R11），渲染层在该窗口把续跑轮当新的流式气泡——窗口内界面短暂非流态而主进程仍视为在途，此时发送 / 重新生成得到并发请求提示；Stop 评估本身在本轮 `finish` 之前进行（R59：评估期间界面仍是流式态、停止按钮可用），评估期间界面没有「正在运行 Stop hook」的提示；(6) `Notification` 与 `PermissionRequest` 同时触发，前者仅记录；(7) `SubagentStop` / `PreCompact` 仅记录、不支持阻断；(8) 远程主机态 Hook 页只提示本地可用——批 3 接主机路由；(9) `npm run test:e2e:uitest` 的模块图不含 hook 接线（本批 Step 2 的静态核查），日后引到时须登记 `coreSubpaths`；(10) http hook 的 header 值只展开花括号形 `${VAR}`（不含 `$VAR`），取自 hook 子进程环境（裁定 R29），未设置的变量以 error 结算、不发送；(11) 批量删除会话时各会话的 SessionEnd hook 并发起子进程、没有并发上限（受众限于本进程内触发过 SessionStart 的会话）；(12) 删除项目时工作空间目录先被清理，工作空间级 SessionEnd 的配置文件已不存在（用户级照常触发；工作空间级 hook 进程因 cwd 不存在以 error 结算，fail-open）；(13) 门面记住会话最后一次绑定的运行目录、只供 SessionEnd 回落（R62′）——解绑目录后该会话被删除时 SessionEnd 仍按原绑定目录评估一次工作空间级 hook（仅记录事件、无拦截力）；(14) `permissionMode` 在回合装配时快照、中断恢复路径的 Stop 续跑计数重新起算、第 9 次 Stop hook 先执行再判上限（与 Claude Code 同形）；(15) 零 hook 配置下每个主理人回合多一次最近 assistant 消息查询与 Stop 评估的毫秒级开销（生产路径恒装配、开关缺省开）；(16) UserPromptSubmit 评估期间被「停止」时用户消息照常落库而没有回复（可「重新生成」续上，R61）；(17) 新建任务页（落地页）发出的首条消息被 hook 拦截时提示带理由、但输入不回填——该页在发送前已创建会话并发完即跳转，主聊天视图的输入框没有会话级草稿注入面（补它是独立的小特性）；(18) 「提示被 Hook 拦截」是一次性 toast，聊天区不留痕（被拦截的提示不落库是设计）；(19) `hooks:pending` 与 `hooks:systemMessage` 只发主窗（R65）——文件窗会话的 hook 提示出现在主窗 | HK 批 2 计划级已知近似（2026-12-20 入册） | (2) 动审阅制时评估按「配置文件 + 位置」批准；(3) 再动门面时拆；(8) 批 3；(5) 需要时在渲染层加「评估中」提示；其余观察 |
+| P3-171 | HK 批 2（生命周期 Hook 桌面）观察项与已知近似：(1) `app.exit` 路径（重启应用 / 改数据根后重启）不触发 `SessionEnd`——只走 `before-quit`（预算 5 秒）；(2) 审阅制指纹含 `cwd`——同一条命令在每个工作空间口径下各需批准一次，设置页一次只按所选工作空间口径展示；(3) `hook-service.ts` 单文件偏大（emit 编排 / 会话态簿记 / 设置页数据 / 退出四块同址），再长即拆；(4) 门面的会话态（SessionStart 已触发集 / 压缩标记 / 最近 assistant id）纯内存——进程重启即失，`SessionStart` 按「本进程内」语义重发属预期；(5) Stop 续跑轮间照发 `finish`（R11），渲染层在该窗口把续跑轮当新的流式气泡——窗口内界面短暂非流态而主进程仍视为在途，此时发送 / 重新生成得到并发请求提示；Stop 评估本身在本轮 `finish` 之前进行（R59：评估期间界面仍是流式态、停止按钮可用），评估期间界面没有「正在运行 Stop hook」的提示；(6) `Notification` 与 `PermissionRequest` 同时触发，前者仅记录；(7) `SubagentStop` / `PreCompact` 仅记录、不支持阻断；(8) 远程主机态 Hook 页只提示本地可用——批 3 接主机路由；(9) `npm run test:e2e:uitest` 的模块图不含 hook 接线（本批 Step 2 的静态核查），日后引到时须登记 `coreSubpaths`；(10) http hook 的 header 值只展开花括号形 `${VAR}`（不含 `$VAR`），取自 hook 子进程环境（裁定 R29），未设置的变量以 error 结算、不发送；(11) 批量删除会话时各会话的 SessionEnd hook 并发起子进程、没有并发上限（受众限于本进程内触发过 SessionStart 的会话）；(12) 删除项目时工作空间目录先被清理，工作空间级 SessionEnd 的配置文件已不存在（用户级照常触发；工作空间级 hook 进程因 cwd 不存在以 error 结算，fail-open）；(13) 门面记住会话最后一次绑定的运行目录、只供 SessionEnd 回落（R62′）——解绑目录后该会话被删除时 SessionEnd 仍按原绑定目录评估一次工作空间级 hook（仅记录事件、无拦截力）；(14) `permissionMode` 在回合装配时快照、中断恢复路径的 Stop 续跑计数重新起算、第 9 次 Stop hook 先执行再判上限（与 Claude Code 同形）；(15) 零 hook 配置下每个主理人回合多一次最近 assistant 消息查询与 Stop 评估的毫秒级开销（生产路径恒装配、开关缺省开）；(16) UserPromptSubmit 评估期间被「停止」时用户消息照常落库而没有回复（可「重新生成」续上，R61）；(17) 新建任务页（落地页）发出的首条消息被 hook 拦截时提示带理由、但输入不回填——该页在发送前已创建会话并发完即跳转，主聊天视图的输入框没有会话级草稿注入面（补它是独立的小特性）；(18) 「提示被 Hook 拦截」是一次性 toast，聊天区不留痕（被拦截的提示不落库是设计）；(19) `hooks:pending` 与 `hooks:systemMessage` 只发主窗（R65）——文件窗会话的 hook 提示出现在主窗 | HK 批 2 计划级已知近似（2026-12-20 入册） | (2) 动审阅制时评估按「配置文件 + 位置」批准；(3) 再动门面时拆；(8) 批 3；(5) 需要时在渲染层加「评估中」提示；其余观察 |
 ```
 
 (1f) spec 裁定回写（`docs/superpowers/specs/2026-12-19-session-transcript-hooks-design.md`；逐处改，保持原表结构）：
@@ -8244,7 +8244,7 @@ cd "$W/apps/tianshu-server" && rtk proxy npm test > /tmp/tr-batch2/t10-server.lo
 
 1. **端到端冒烟**：`npm run test:e2e:server` 带环境复跑（本机配方见批 1 计划「执行记录 → 端到端」：`UITEST_BROWSER_PATH` 指向已缓存的 Chrome for Testing + `E2E_MODEL_*` 指向本地桩模型），期望 63/63——服务端本批不接 hook，冒烟模块图（`tests/ai/console/e2e-smoke.ts`）只 import `@tianshu/protocol`，验证的是共享包改动零回归。`npm run test:e2e:uitest` 本机环境跑不绿（node 26 已移除 `--experimental-transform-types`），以 Task 10 Step 2 的静态核查代偿，裁定同批 1。
 2. **对照 spec §11 的 HK 条目逐条核验收**，把证据（用例名 / 文件）写进计划「执行记录」。
-3. **裁定总表回写**：执行期新增或修订的裁定汇总为 spec §5.12「批 2 实现裁定（2026-12-20）」（计划头「裁定一览」R1–R23 + 台账里执行期的 `Ruling:`），并把台账残留项追加进复杂度台账 P3-39。
+3. **裁定总表回写**：执行期新增或修订的裁定汇总为 spec §5.12「批 2 实现裁定（2026-12-20）」（计划头「裁定一览」R1–R23 + 台账里执行期的 `Ruling:`），并把台账残留项追加进复杂度台账 P3-171。
 4. **计划「执行记录」**：提交清单、终验矩阵实测、计划代码与实际落地的订正、整分支终审与修复波、残留入账（照批 1 计划同名节的格式）。
 5. 按 `superpowers:finishing-a-development-branch`：本地 main `--ff-only` 合回（不推送）→ 主树验证（重建 protocol / core dist；根 lint 用 `--ignore-pattern '.claude/worktrees/**'`；桌面 vitest + typecheck；packages；server jest）→ 清理 worktree 与分支。
 
@@ -8347,9 +8347,9 @@ cd "$W/apps/tianshu-server" && rtk proxy npm test > /tmp/tr-batch2/t10-server.lo
 | 1 | 终审挂账池其余 43 条（逐条裁定与理由见本节末「终审挂账池逐条裁定」）：Task 1 三条整洁项；Task 2 九条配置校验边角（command 条目带 headers 静默丢弃、事件级空数组无提示、头值校验只在变量展开之前等——方向都是 fail-open）；Task 3 / 4 / 5 的函数长度与测试形态；Task 6 的 hook `allow` 略宽于工具记忆、改写输入不经 zod（均已裁定）；Task 7 / 8 / 9 的观察项（`hook-service.ts` 偏大、`existsSync` 同步、macOS 主窗关闭时 hook 事件落文件窗等） | 留痕；择要候选：宽限窗用例改 fake timers（M4-C）、Hook 页首载失败渲染错误条（T9-②）、`recordHookEvent → 真实投影器` 组合用例批 3 前补（M7-H） |
 | 2 | `evaluateStop` 的接管判定现为「槽位里是别的流才放弃」（槽位为空照常评估）。处方的「不是本流即放弃」更保守，但既有用例「resume 轮续跑不沿用恢复参数」直接调 `streamAndPersist` 而不注册 | 该用例补注册后把判定收紧为 `!== abort` |
 | 2b | `tests/ai/chat-hooks.test.ts` 有与集成测试同款的跨用例持久实现残留（「上限」用例之后同 describe 的用例实际每次跑满 9 轮，只因不断言次数才全绿） | 后续独立小改：顶层 `beforeEach` 显式复位 |
-| 3 | 零 hook 配置下每回合的实际开销是两次最近 assistant 消息查询 + 两次目录回查 + 三次 stat（毫秒级） | 优化方案（`stop()` 先判已批准的 Stop 定义为空即返回，需拆 emit 管线）记复杂度台账 P3-39 (23) |
-| 4 | 词表错误码清单（`hooks-i18n.test.ts`）是手抄列表，与 core 的 `HookConfigErrorCode` 无编译期穷举绑定 | P3-39 (24)，批 3 前补进 witness |
-| 5 | SessionEnd / PreCompact / SubagentStart / SubagentStop 的 `permission_mode` 恒 `default`（调用方不传）；http hook 走主进程全局 `fetch`——随应用代理设置并经网络安全门判定，被策略拒绝以 `error` 结算（服务端是否有等价的网络门，批 3 定）；`HookOutcome.denied` 已不再产出；自动更新的 `quitAndInstall` 是否触发 `before-quit` 未验证 | spec 与 P3-39 (20)–(22) 已明示 |
+| 3 | 零 hook 配置下每回合的实际开销是两次最近 assistant 消息查询 + 两次目录回查 + 三次 stat（毫秒级） | 优化方案（`stop()` 先判已批准的 Stop 定义为空即返回，需拆 emit 管线）记复杂度台账 P3-171 (23) |
+| 4 | 词表错误码清单（`hooks-i18n.test.ts`）是手抄列表，与 core 的 `HookConfigErrorCode` 无编译期穷举绑定 | P3-171 (24)，批 3 前补进 witness |
+| 5 | SessionEnd / PreCompact / SubagentStart / SubagentStop 的 `permission_mode` 恒 `default`（调用方不传）；http hook 走主进程全局 `fetch`——随应用代理设置并经网络安全门判定，被策略拒绝以 `error` 结算（服务端是否有等价的网络门，批 3 定）；`HookOutcome.denied` 已不再产出；自动更新的 `quitAndInstall` 是否触发 `before-quit` 未验证 | spec 与 P3-171 (20)–(22) 已明示 |
 | 6 | `electron/commons/app-relaunch.ts` 动态引入 `domains/`（仓内首例 commons → domains 的引用，目前没有该类分层守护） | 备案；日后引入分层规则时给它豁免或挪位 |
 | 7 | 既有面：通用 `option:create` / `option:update` 仍可写 `type="app"` 行绕过 `settings:set` 的副作用 | 超出本批范围，收尾向用户明示 |
 | 8 | **批 3 陷阱**：流错误 toast 的抑制（`isStreamErrorToastSuppressed`）不分主机——远程主机的早期失败由主机路由层合成 `error` chunk 送进同一消费端；服务端若以 `HOOK_PROMPT_BLOCKED` 码经 `session.error` 送拦截会静默失败。远程主机态的 Hook 页只提示本地可用 | 批 3 计划须让拦截走会拒绝的路径（或把抑制限定在本机 reject 链），并收口远程主机态 |
@@ -8369,7 +8369,7 @@ cd "$W/apps/tianshu-server" && rtk proxy npm test > /tmp/tr-batch2/t10-server.lo
 - SessionEnd / PreCompact / SubagentStart / SubagentStop 载荷的 `permission_mode` 恒为 `default`（调用方不传）。
 - http hook 走主进程的全局 `fetch`：随应用代理设置并经网络安全门（`PolicyDispatcher`）判定，被策略拒绝以 `error` 结算（fail-open）。终审 Minor 12 的前提「全局 fetch 不读代理设置」不成立——桌面主进程启动即装 undici 全局 dispatcher；服务端（批 3）是否有等价的网络门另定。
 - `HookOutcome.denied` 自批 2 起不再产出（批 1 预埋值；deny 走 `decision` + `outcome: blocked | success`，服务端同构时勿产）。
-- 零 hook 配置下每回合的实际开销是两次最近 assistant 消息查询 + 两次目录回查 + 三次 stat（毫秒级；优化方案见复杂度台账 P3-39 (23)）。
+- 零 hook 配置下每回合的实际开销是两次最近 assistant 消息查询 + 两次目录回查 + 三次 stat（毫秒级；优化方案见复杂度台账 P3-171 (23)）。
 - 自动更新的 `quitAndInstall` 是否触发 `before-quit` 未经验证（用户主动重启的两处入口已显式结算 SessionEnd，R71）。
 - 词表错误码清单（`hooks-i18n.test.ts`）是手抄列表，与 core 的 `HookConfigErrorCode` 之间没有编译期穷举绑定（批 3 前补进 witness）。
 

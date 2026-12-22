@@ -32,6 +32,10 @@ export type TestCaseAvgAggregateOutputType = {
   workspaceId: number | null
   credentialId: number | null
   createdBySessionId: number | null
+  folderId: number | null
+  priority: number | null
+  lastRunId: number | null
+  version: number | null
 }
 
 export type TestCaseSumAggregateOutputType = {
@@ -40,6 +44,10 @@ export type TestCaseSumAggregateOutputType = {
   workspaceId: number | null
   credentialId: number | null
   createdBySessionId: number | null
+  folderId: number | null
+  priority: number | null
+  lastRunId: number | null
+  version: number | null
 }
 
 export type TestCaseMinAggregateOutputType = {
@@ -60,6 +68,11 @@ export type TestCaseMinAggregateOutputType = {
   createdAt: Date | null
   updatedAt: Date | null
   lastRunAt: Date | null
+  folderId: number | null
+  priority: number | null
+  lastRunId: number | null
+  lastRunStatus: string | null
+  version: number | null
 }
 
 export type TestCaseMaxAggregateOutputType = {
@@ -80,6 +93,11 @@ export type TestCaseMaxAggregateOutputType = {
   createdAt: Date | null
   updatedAt: Date | null
   lastRunAt: Date | null
+  folderId: number | null
+  priority: number | null
+  lastRunId: number | null
+  lastRunStatus: string | null
+  version: number | null
 }
 
 export type TestCaseCountAggregateOutputType = {
@@ -100,6 +118,11 @@ export type TestCaseCountAggregateOutputType = {
   createdAt: number
   updatedAt: number
   lastRunAt: number
+  folderId: number
+  priority: number
+  lastRunId: number
+  lastRunStatus: number
+  version: number
   _all: number
 }
 
@@ -110,6 +133,10 @@ export type TestCaseAvgAggregateInputType = {
   workspaceId?: true
   credentialId?: true
   createdBySessionId?: true
+  folderId?: true
+  priority?: true
+  lastRunId?: true
+  version?: true
 }
 
 export type TestCaseSumAggregateInputType = {
@@ -118,6 +145,10 @@ export type TestCaseSumAggregateInputType = {
   workspaceId?: true
   credentialId?: true
   createdBySessionId?: true
+  folderId?: true
+  priority?: true
+  lastRunId?: true
+  version?: true
 }
 
 export type TestCaseMinAggregateInputType = {
@@ -138,6 +169,11 @@ export type TestCaseMinAggregateInputType = {
   createdAt?: true
   updatedAt?: true
   lastRunAt?: true
+  folderId?: true
+  priority?: true
+  lastRunId?: true
+  lastRunStatus?: true
+  version?: true
 }
 
 export type TestCaseMaxAggregateInputType = {
@@ -158,6 +194,11 @@ export type TestCaseMaxAggregateInputType = {
   createdAt?: true
   updatedAt?: true
   lastRunAt?: true
+  folderId?: true
+  priority?: true
+  lastRunId?: true
+  lastRunStatus?: true
+  version?: true
 }
 
 export type TestCaseCountAggregateInputType = {
@@ -178,6 +219,11 @@ export type TestCaseCountAggregateInputType = {
   createdAt?: true
   updatedAt?: true
   lastRunAt?: true
+  folderId?: true
+  priority?: true
+  lastRunId?: true
+  lastRunStatus?: true
+  version?: true
   _all?: true
 }
 
@@ -285,6 +331,11 @@ export type TestCaseGroupByOutputType = {
   createdAt: Date
   updatedAt: Date
   lastRunAt: Date | null
+  folderId: number | null
+  priority: number | null
+  lastRunId: number | null
+  lastRunStatus: string | null
+  version: number
   _count: TestCaseCountAggregateOutputType | null
   _avg: TestCaseAvgAggregateOutputType | null
   _sum: TestCaseSumAggregateOutputType | null
@@ -328,6 +379,11 @@ export type testCaseWhereInput = {
   createdAt?: Prisma.DateTimeFilter<"testCase"> | Date | string
   updatedAt?: Prisma.DateTimeFilter<"testCase"> | Date | string
   lastRunAt?: Prisma.DateTimeNullableFilter<"testCase"> | Date | string | null
+  folderId?: Prisma.IntNullableFilter<"testCase"> | number | null
+  priority?: Prisma.IntNullableFilter<"testCase"> | number | null
+  lastRunId?: Prisma.IntNullableFilter<"testCase"> | number | null
+  lastRunStatus?: Prisma.StringNullableFilter<"testCase"> | string | null
+  version?: Prisma.IntFilter<"testCase"> | number
 }
 
 export type testCaseOrderByWithRelationInput = {
@@ -348,6 +404,11 @@ export type testCaseOrderByWithRelationInput = {
   createdAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
   lastRunAt?: Prisma.SortOrderInput | Prisma.SortOrder
+  folderId?: Prisma.SortOrderInput | Prisma.SortOrder
+  priority?: Prisma.SortOrderInput | Prisma.SortOrder
+  lastRunId?: Prisma.SortOrderInput | Prisma.SortOrder
+  lastRunStatus?: Prisma.SortOrderInput | Prisma.SortOrder
+  version?: Prisma.SortOrder
 }
 
 export type testCaseWhereUniqueInput = Prisma.AtLeast<{
@@ -372,6 +433,11 @@ export type testCaseWhereUniqueInput = Prisma.AtLeast<{
   createdAt?: Prisma.DateTimeFilter<"testCase"> | Date | string
   updatedAt?: Prisma.DateTimeFilter<"testCase"> | Date | string
   lastRunAt?: Prisma.DateTimeNullableFilter<"testCase"> | Date | string | null
+  folderId?: Prisma.IntNullableFilter<"testCase"> | number | null
+  priority?: Prisma.IntNullableFilter<"testCase"> | number | null
+  lastRunId?: Prisma.IntNullableFilter<"testCase"> | number | null
+  lastRunStatus?: Prisma.StringNullableFilter<"testCase"> | string | null
+  version?: Prisma.IntFilter<"testCase"> | number
 }, "id" | "userId_workspaceId_centralId">
 
 export type testCaseOrderByWithAggregationInput = {
@@ -392,6 +458,11 @@ export type testCaseOrderByWithAggregationInput = {
   createdAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
   lastRunAt?: Prisma.SortOrderInput | Prisma.SortOrder
+  folderId?: Prisma.SortOrderInput | Prisma.SortOrder
+  priority?: Prisma.SortOrderInput | Prisma.SortOrder
+  lastRunId?: Prisma.SortOrderInput | Prisma.SortOrder
+  lastRunStatus?: Prisma.SortOrderInput | Prisma.SortOrder
+  version?: Prisma.SortOrder
   _count?: Prisma.testCaseCountOrderByAggregateInput
   _avg?: Prisma.testCaseAvgOrderByAggregateInput
   _max?: Prisma.testCaseMaxOrderByAggregateInput
@@ -420,6 +491,11 @@ export type testCaseScalarWhereWithAggregatesInput = {
   createdAt?: Prisma.DateTimeWithAggregatesFilter<"testCase"> | Date | string
   updatedAt?: Prisma.DateTimeWithAggregatesFilter<"testCase"> | Date | string
   lastRunAt?: Prisma.DateTimeNullableWithAggregatesFilter<"testCase"> | Date | string | null
+  folderId?: Prisma.IntNullableWithAggregatesFilter<"testCase"> | number | null
+  priority?: Prisma.IntNullableWithAggregatesFilter<"testCase"> | number | null
+  lastRunId?: Prisma.IntNullableWithAggregatesFilter<"testCase"> | number | null
+  lastRunStatus?: Prisma.StringNullableWithAggregatesFilter<"testCase"> | string | null
+  version?: Prisma.IntWithAggregatesFilter<"testCase"> | number
 }
 
 export type testCaseCreateInput = {
@@ -439,6 +515,11 @@ export type testCaseCreateInput = {
   createdAt?: Date | string
   updatedAt?: Date | string
   lastRunAt?: Date | string | null
+  folderId?: number | null
+  priority?: number | null
+  lastRunId?: number | null
+  lastRunStatus?: string | null
+  version?: number
 }
 
 export type testCaseUncheckedCreateInput = {
@@ -459,6 +540,11 @@ export type testCaseUncheckedCreateInput = {
   createdAt?: Date | string
   updatedAt?: Date | string
   lastRunAt?: Date | string | null
+  folderId?: number | null
+  priority?: number | null
+  lastRunId?: number | null
+  lastRunStatus?: string | null
+  version?: number
 }
 
 export type testCaseUpdateInput = {
@@ -478,6 +564,11 @@ export type testCaseUpdateInput = {
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   lastRunAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  folderId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  priority?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  lastRunId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  lastRunStatus?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  version?: Prisma.IntFieldUpdateOperationsInput | number
 }
 
 export type testCaseUncheckedUpdateInput = {
@@ -498,6 +589,11 @@ export type testCaseUncheckedUpdateInput = {
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   lastRunAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  folderId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  priority?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  lastRunId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  lastRunStatus?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  version?: Prisma.IntFieldUpdateOperationsInput | number
 }
 
 export type testCaseCreateManyInput = {
@@ -518,6 +614,11 @@ export type testCaseCreateManyInput = {
   createdAt?: Date | string
   updatedAt?: Date | string
   lastRunAt?: Date | string | null
+  folderId?: number | null
+  priority?: number | null
+  lastRunId?: number | null
+  lastRunStatus?: string | null
+  version?: number
 }
 
 export type testCaseUpdateManyMutationInput = {
@@ -537,6 +638,11 @@ export type testCaseUpdateManyMutationInput = {
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   lastRunAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  folderId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  priority?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  lastRunId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  lastRunStatus?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  version?: Prisma.IntFieldUpdateOperationsInput | number
 }
 
 export type testCaseUncheckedUpdateManyInput = {
@@ -557,6 +663,11 @@ export type testCaseUncheckedUpdateManyInput = {
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   lastRunAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  folderId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  priority?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  lastRunId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  lastRunStatus?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  version?: Prisma.IntFieldUpdateOperationsInput | number
 }
 
 export type testCaseUserIdWorkspaceIdCentralIdCompoundUniqueInput = {
@@ -583,6 +694,11 @@ export type testCaseCountOrderByAggregateInput = {
   createdAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
   lastRunAt?: Prisma.SortOrder
+  folderId?: Prisma.SortOrder
+  priority?: Prisma.SortOrder
+  lastRunId?: Prisma.SortOrder
+  lastRunStatus?: Prisma.SortOrder
+  version?: Prisma.SortOrder
 }
 
 export type testCaseAvgOrderByAggregateInput = {
@@ -591,6 +707,10 @@ export type testCaseAvgOrderByAggregateInput = {
   workspaceId?: Prisma.SortOrder
   credentialId?: Prisma.SortOrder
   createdBySessionId?: Prisma.SortOrder
+  folderId?: Prisma.SortOrder
+  priority?: Prisma.SortOrder
+  lastRunId?: Prisma.SortOrder
+  version?: Prisma.SortOrder
 }
 
 export type testCaseMaxOrderByAggregateInput = {
@@ -611,6 +731,11 @@ export type testCaseMaxOrderByAggregateInput = {
   createdAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
   lastRunAt?: Prisma.SortOrder
+  folderId?: Prisma.SortOrder
+  priority?: Prisma.SortOrder
+  lastRunId?: Prisma.SortOrder
+  lastRunStatus?: Prisma.SortOrder
+  version?: Prisma.SortOrder
 }
 
 export type testCaseMinOrderByAggregateInput = {
@@ -631,6 +756,11 @@ export type testCaseMinOrderByAggregateInput = {
   createdAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
   lastRunAt?: Prisma.SortOrder
+  folderId?: Prisma.SortOrder
+  priority?: Prisma.SortOrder
+  lastRunId?: Prisma.SortOrder
+  lastRunStatus?: Prisma.SortOrder
+  version?: Prisma.SortOrder
 }
 
 export type testCaseSumOrderByAggregateInput = {
@@ -639,6 +769,10 @@ export type testCaseSumOrderByAggregateInput = {
   workspaceId?: Prisma.SortOrder
   credentialId?: Prisma.SortOrder
   createdBySessionId?: Prisma.SortOrder
+  folderId?: Prisma.SortOrder
+  priority?: Prisma.SortOrder
+  lastRunId?: Prisma.SortOrder
+  version?: Prisma.SortOrder
 }
 
 
@@ -661,6 +795,11 @@ export type testCaseSelect<ExtArgs extends runtime.Types.Extensions.InternalArgs
   createdAt?: boolean
   updatedAt?: boolean
   lastRunAt?: boolean
+  folderId?: boolean
+  priority?: boolean
+  lastRunId?: boolean
+  lastRunStatus?: boolean
+  version?: boolean
 }, ExtArgs["result"]["testCase"]>
 
 export type testCaseSelectCreateManyAndReturn<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetSelect<{
@@ -681,6 +820,11 @@ export type testCaseSelectCreateManyAndReturn<ExtArgs extends runtime.Types.Exte
   createdAt?: boolean
   updatedAt?: boolean
   lastRunAt?: boolean
+  folderId?: boolean
+  priority?: boolean
+  lastRunId?: boolean
+  lastRunStatus?: boolean
+  version?: boolean
 }, ExtArgs["result"]["testCase"]>
 
 export type testCaseSelectUpdateManyAndReturn<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetSelect<{
@@ -701,6 +845,11 @@ export type testCaseSelectUpdateManyAndReturn<ExtArgs extends runtime.Types.Exte
   createdAt?: boolean
   updatedAt?: boolean
   lastRunAt?: boolean
+  folderId?: boolean
+  priority?: boolean
+  lastRunId?: boolean
+  lastRunStatus?: boolean
+  version?: boolean
 }, ExtArgs["result"]["testCase"]>
 
 export type testCaseSelectScalar = {
@@ -721,9 +870,14 @@ export type testCaseSelectScalar = {
   createdAt?: boolean
   updatedAt?: boolean
   lastRunAt?: boolean
+  folderId?: boolean
+  priority?: boolean
+  lastRunId?: boolean
+  lastRunStatus?: boolean
+  version?: boolean
 }
 
-export type testCaseOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "userId" | "workspaceId" | "name" | "description" | "baseUrl" | "stepsJson" | "configJson" | "tagsJson" | "enabled" | "storageStateRelPath" | "credentialId" | "centralId" | "createdBySessionId" | "createdAt" | "updatedAt" | "lastRunAt", ExtArgs["result"]["testCase"]>
+export type testCaseOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "userId" | "workspaceId" | "name" | "description" | "baseUrl" | "stepsJson" | "configJson" | "tagsJson" | "enabled" | "storageStateRelPath" | "credentialId" | "centralId" | "createdBySessionId" | "createdAt" | "updatedAt" | "lastRunAt" | "folderId" | "priority" | "lastRunId" | "lastRunStatus" | "version", ExtArgs["result"]["testCase"]>
 
 export type $testCasePayload<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
   name: "testCase"
@@ -746,6 +900,11 @@ export type $testCasePayload<ExtArgs extends runtime.Types.Extensions.InternalAr
     createdAt: Date
     updatedAt: Date
     lastRunAt: Date | null
+    folderId: number | null
+    priority: number | null
+    lastRunId: number | null
+    lastRunStatus: string | null
+    version: number
   }, ExtArgs["result"]["testCase"]>
   composites: {}
 }
@@ -1186,6 +1345,11 @@ export interface testCaseFieldRefs {
   readonly createdAt: Prisma.FieldRef<"testCase", 'DateTime'>
   readonly updatedAt: Prisma.FieldRef<"testCase", 'DateTime'>
   readonly lastRunAt: Prisma.FieldRef<"testCase", 'DateTime'>
+  readonly folderId: Prisma.FieldRef<"testCase", 'Int'>
+  readonly priority: Prisma.FieldRef<"testCase", 'Int'>
+  readonly lastRunId: Prisma.FieldRef<"testCase", 'Int'>
+  readonly lastRunStatus: Prisma.FieldRef<"testCase", 'String'>
+  readonly version: Prisma.FieldRef<"testCase", 'Int'>
 }
     
 

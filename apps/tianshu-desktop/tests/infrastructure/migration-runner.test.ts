@@ -286,6 +286,263 @@ describe.skipIf(!Database)("AR-T2 迁移 runner（真库重放）", () => {
     expect(currentVersion()).toBe(FINAL);
   });
 
+  it("v20（DR 批1）：v19 库升级恰一步——两张新表、八个新列、三类回填，重跑幂等", async () => {
+    await openFreshDb("app-v20");
+    await runMigrations(19, RUNNABLE);
+    const db = realDb.current;
+    // 种子用例内容：可空内容列全给非空且随 name 取值——回填二的逐列断言
+    // 才能发现可空列之间的错位（种子全 NULL 时错位查不出来）
+    const caseContent = (name: string) => ({
+      name,
+      baseUrl: `http://${name.toLowerCase()}.example.com`,
+      description: `描述 ${name}`,
+      tagsJson: `["tag-${name}"]`,
+      stepsJson: `[{"kind":"goto","url":"/${name}"}]`,
+      configJson: `{"vars":{"who":"${name}"}}`,
+    });
+    const insertCase = db.prepare(
+      "INSERT INTO testCase (userId, workspaceId, name, baseUrl, description, tagsJson, stepsJson, configJson, updatedAt) VALUES (@userId, 7, @name, @baseUrl, @description, @tagsJson, @stepsJson, @configJson, @updatedAt)",
+    );
+    const seedCase = (
+      userId: number,
+      name: string,
+      updatedAt: string,
+    ): number =>
+      Number(
+        insertCase.run({ userId, ...caseContent(name), updatedAt })
+          .lastInsertRowid,
+      );
+    const caseA = seedCase(3, "A", "2026-12-01 00:00:00");
+    const caseB = seedCase(4, "B", "2026-12-02 00:00:00");
+    const caseC = seedCase(5, "C", "2026-12-03 00:00:00");
+    const insertRun = db.prepare(
+      "INSERT INTO testRun (caseId, triggerType, status, stepsSnapshotJson, finishedAt, error) VALUES (?, 'replay', ?, '[]', ?, ?)",
+    );
+    const runA1 = Number(
+      insertRun.run(caseA, "failed", "2026-12-04 00:00:00", null)
+        .lastInsertRowid,
+    );
+    const runA2 = Number(
+      insertRun.run(caseA, "passed", "2026-12-05 00:00:00", null)
+        .lastInsertRowid,
+    );
+    // 回填三的另两条路径挂在用例 C 上（A 的回填一断言不受扰动）：
+    // 运行级 error 优先于步 detail（C1）/ 两者皆空归 unknown（C2）
+    const runC1 = Number(
+      insertRun.run(
+        caseC,
+        "error",
+        "2026-12-04 00:00:00",
+        "net::ERR_CONNECTION_REFUSED at http://localhost",
+      ).lastInsertRowid,
+    );
+    const runC2 = Number(
+      insertRun.run(caseC, "failed", "2026-12-05 00:00:00", null)
+        .lastInsertRowid,
+    );
+    const insertStep = db.prepare(
+      "INSERT INTO testStepResult (runId, stepIndex, stepKind, status, detail) VALUES (?, 1, 'expect', ?, ?)",
+    );
+    insertStep.run(
+      runA1,
+      "failed",
+      "Timeout 30000ms exceeded waiting for locator",
+    );
+    // C1 的步 detail 是选择器文本——运行级 error（网络）必须优先
+    insertStep.run(
+      runC1,
+      "failed",
+      'waiting for locator "#submit" to be visible',
+    );
+    // C2 只有通过步——运行级 error 与失败步 detail 皆空
+    insertStep.run(runC2, "passed", "ok");
+    // 升级前这些列还不存在（证明下面断言到的是 v20 回填的产物）
+    expect(
+      db
+        .prepare("SELECT name FROM pragma_table_info('testCase')")
+        .all()
+        .map((r) => (r as { name: string }).name),
+    ).not.toContain("lastRunId");
+
+    const upgraded = await runMigrations(FINAL, RUNNABLE);
+
+    expect(upgraded.from).toBe(19);
+    expect(upgraded.applied).toEqual(MIGRATIONS.slice(19).map((m) => m.id));
+    expect(upgraded.applied).toEqual(["uitest-desktop-ui"]);
+    const col = (table: string, name: string) =>
+      (
+        db.prepare(`PRAGMA table_info(${table})`).all() as Array<{
+          name: string;
+          notnull: number;
+          dflt_value: unknown;
+        }>
+      ).find((c) => c.name === name);
+    for (const name of ["folderId", "priority", "lastRunId", "lastRunStatus"]) {
+      expect(col("testCase", name), `testCase 缺 ${name}`).toMatchObject({
+        notnull: 0,
+        dflt_value: null,
+      });
+    }
+    expect(col("testCase", "version")).toMatchObject({
+      notnull: 1,
+      dflt_value: "1",
+    });
+    for (const name of ["failureCategory", "datasetIndex", "attempt"]) {
+      expect(col("testRun", name), `testRun 缺 ${name}`).toMatchObject({
+        notnull: 0,
+        dflt_value: null,
+      });
+    }
+    expect(tableExists("testFolder")).toBe(true);
+    expect(tableExists("testCaseVersion")).toBe(true);
+    const indexNames = (table: string) =>
+      (
+        db.prepare(`PRAGMA index_list(${table})`).all() as Array<{
+          name: string;
+        }>
+      ).map((i) => i.name);
+    expect(indexNames("testFolder")).toEqual(
+      expect.arrayContaining([
+        "testFolder_userId_workspaceId_parentId_name_key",
+        "testFolder_userId_workspaceId_index",
+      ]),
+    );
+    expect(indexNames("testCaseVersion")).toEqual(
+      expect.arrayContaining([
+        "testCaseVersion_caseId_version_key",
+        "testCaseVersion_userId_caseId_index",
+      ]),
+    );
+    // 回填一：最近结果两列（取运行 id 最大的那条已收口运行——running 不占位，
+    // 过滤的专测在下一条用例）
+    expect(
+      db
+        .prepare(
+          "SELECT lastRunId, lastRunStatus, version FROM testCase WHERE id = ?",
+        )
+        .get(caseA),
+    ).toEqual({ lastRunId: runA2, lastRunStatus: "passed", version: 1 });
+    expect(
+      db
+        .prepare("SELECT lastRunId, lastRunStatus FROM testCase WHERE id = ?")
+        .get(caseB),
+    ).toEqual({ lastRunId: null, lastRunStatus: null });
+    // 回填二：每个现有用例一个第 1 版——除自增 id 外 11 列逐列对照：内容
+    // 六列与 userId 取自用例当前状态，createdAt 取该用例的 updatedAt（DR57）
+    const expectedVersionRow = (
+      caseId: number,
+      userId: number,
+      name: string,
+      updatedAt: string,
+    ) => ({
+      userId,
+      caseId,
+      version: 1,
+      source: "human",
+      ...caseContent(name),
+      createdAt: updatedAt,
+    });
+    expect(
+      db
+        .prepare(
+          "SELECT userId, caseId, version, source, name, baseUrl, description, tagsJson, stepsJson, configJson, createdAt FROM testCaseVersion ORDER BY caseId",
+        )
+        .all(),
+    ).toEqual([
+      expectedVersionRow(caseA, 3, "A", "2026-12-01 00:00:00"),
+      expectedVersionRow(caseB, 4, "B", "2026-12-02 00:00:00"),
+      expectedVersionRow(caseC, 5, "C", "2026-12-03 00:00:00"),
+    ]);
+    // 回填三：已有失败/异常运行的归类——error 为空取第一条失败步 detail
+    //（A1 → timeout）、通过运行为空（A2）、status=error 在取数面且运行级
+    // error 优先于步 detail（C1 → network，不因步 detail 归 selector）、
+    // 两者皆空归 unknown（C2）
+    expect(
+      db.prepare("SELECT id, failureCategory FROM testRun ORDER BY id").all(),
+    ).toEqual([
+      { id: runA1, failureCategory: "timeout" },
+      { id: runA2, failureCategory: null },
+      { id: runC1, failureCategory: "network" },
+      { id: runC2, failureCategory: "unknown" },
+    ]);
+    // 幂等：直跑第二遍不抛、不多写
+    await expect(MIGRATIONS[19]!.up()).resolves.toBeUndefined();
+    expect(
+      db.prepare("SELECT COUNT(*) AS n FROM testCaseVersion").get(),
+    ).toEqual({ n: 3 });
+    expect(currentVersion()).toBe(FINAL);
+  });
+
+  it("v20 回填一只看已收口的运行（DR 批1 终审修复）：最新一条运行在跑的用例回填到它之前最近的一条已收口运行；只有 running 运行的用例两列保持 NULL；重跑幂等", async () => {
+    await openFreshDb("app-v20-running");
+    await runMigrations(19, RUNNABLE);
+    const db = realDb.current;
+    const insertCase = db.prepare(
+      "INSERT INTO testCase (userId, workspaceId, name, stepsJson, updatedAt) VALUES (3, 7, ?, '[]', ?)",
+    );
+    const mixedCase = Number(
+      insertCase.run("先跑完后在跑", "2026-12-01 00:00:00").lastInsertRowid,
+    );
+    const runningOnlyCase = Number(
+      insertCase.run("只在跑", "2026-12-01 00:00:00").lastInsertRowid,
+    );
+    const insertRun = db.prepare(
+      "INSERT INTO testRun (caseId, triggerType, status, stepsSnapshotJson, finishedAt) VALUES (?, 'replay', ?, '[]', ?)",
+    );
+    // 应用中断遗留的 running 行（启动清扫之前跑迁移——升级那次启动的实况）：
+    // 一条已收口 + 一条更大的 running；另一用例只有 running
+    const closedRun = Number(
+      insertRun.run(mixedCase, "failed", "2026-12-04 00:00:00").lastInsertRowid,
+    );
+    const runningRun = Number(
+      insertRun.run(mixedCase, "running", null).lastInsertRowid,
+    );
+    const onlyRunningRun = Number(
+      insertRun.run(runningOnlyCase, "running", null).lastInsertRowid,
+    );
+    // 取证前置：遗留 running 行的 id 确实更大——否则「没占位」的断言空真
+    expect(runningRun).toBeGreaterThan(closedRun);
+
+    await runMigrations(FINAL, RUNNABLE);
+
+    const lastRun = (caseId: number) =>
+      db
+        .prepare("SELECT lastRunId, lastRunStatus FROM testCase WHERE id = ?")
+        .get(caseId);
+    // 与 recomputeLastRun「只看已收口的运行」同口径：遗留的 running 运行不
+    // 占位——升级那次启动在清扫跑完之前，所在用例的「最近结果」不会是
+    // running；回填到它之前最近的一条已收口运行
+    expect(lastRun(mixedCase)).toEqual({
+      lastRunId: closedRun,
+      lastRunStatus: "failed",
+    });
+    // 只有 running 运行的用例：两个子查询都是 NULL，两列保持 NULL（清扫把
+    // 遗留运行改成 error 之后由 recomputeLastRun 写入）
+    expect(lastRun(runningOnlyCase)).toEqual({
+      lastRunId: null,
+      lastRunStatus: null,
+    });
+    // 重跑幂等：两列不被更大的 running 行改写
+    await expect(MIGRATIONS[19]!.up()).resolves.toBeUndefined();
+    expect(lastRun(mixedCase)).toEqual({
+      lastRunId: closedRun,
+      lastRunStatus: "failed",
+    });
+    expect(lastRun(runningOnlyCase)).toEqual({
+      lastRunId: null,
+      lastRunStatus: null,
+    });
+    expect(currentVersion()).toBe(FINAL);
+    // 遗留的 running 行自己没被迁移动过（清扫是运行期的事）
+    const untouched = db
+      .prepare("SELECT id, status FROM testRun WHERE id IN (?, ?)")
+      .all(runningRun, onlyRunningRun);
+    expect(untouched).toEqual([
+      { id: runningRun, status: "running" },
+      { id: onlyRunningRun, status: "running" },
+    ]);
+  });
+
   it("失败中止与断点续跑：坏步 throw 且版本停在失败前一步；干净 registry 续跑到终版", async () => {
     await openFreshDb("app-2");
     const bad: readonly Migration[] = [

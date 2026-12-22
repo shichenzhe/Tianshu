@@ -1,912 +1,803 @@
 // src-react/domains/ai/uitest/views/CaseDetailView.tsx
 /**
- * 用例详情页（T11，automation TaskDetailView 先例风格；T12 运行详情
- * 完整版接入；编辑器一批 Task 7 编辑面集成）：
- * - 顶栏（page-header）：返回 + 用例名 + 删除（confirm → caseDelete →
- *   回列表）/ 导出 spec / 重放（runCase → 刷新运行历史并展开新 run
- *   详情态）；
- * - 左栏：信息行（名称/入口地址/启停开关 caseUpdate enabled）+ 步骤区
- *   （只读 StepTimeline）；「编辑信息」/「编辑步骤」进入统一编辑态
- *   （编辑器一批 Task 7，spec R6/R8/R9）——信息卡变元数据表单（名称/
- *   入口地址/描述/标签/登录态凭据下拉，credentialList 数据源）+ 步骤区
- *   变 StepsEditor + 底部保存/取消条；一次保存一次乐观锁（caseUpdate
- *   patch 含 expectedUpdatedAt——baseUrl/description 恒发空串可清空、
- *   stepsJson 仅 steps 深不等才发防误清基线，冲突 toast 且保持编辑态由用户决
- *   定）；编辑草稿 useCaseDraft（dirty 防抖落 localStorage，恢复提示条
- *   以 persisted && draft===null 门控）；useBlocker 脏守卫（data router
- *   前提）；centralId 非空（团队只读行，R69）零编辑/删除入口；PA 批 4b
- *   终审修复波（终审 I-1）：步骤解析不了（本端 schema 不认识的步骤）即
- *   转只读——「编辑信息」/「编辑步骤」两个入口都不出（统一编辑态会挂载
- *   StepsEditor，而 JSON 模式显示的是解析后的草稿、会显示成 []，不是修复
- *   的出口，一并挡住），步骤标题下给出带原因的说明；保存入口另有一道
- *   保险（草稿基准解析不了直接拒绝，不发更新请求）；PA 批 4b 合并后补充
- *   修复（台账 P3-12）：保存闸在完整度闸之后再过一遍 parseSteps
- *   （stepsDraftError）——完整度闸不镜像的 schema 规则（上传文件名含 /
- *   或反斜杠、内容长度上限等）不再经表单模式落库，toast 带原因、保持
- *   编辑态；
- * - 右栏：运行历史列表（triggerType 徽标/status/durationMs/startedAt），
- *   行点击展开运行详情（components/RunDetail：通过率头/三态步骤行/
- *   失败截图预览/「让 AI 修复」入口）；
- * - 完成事件订阅（三期 Task 1）：uitest:runFinished（caseId 匹配）失效
- *   run 详情单数键 + 运行历史复数键（followup T1 minor①）refetch——
- *   automation observe 完成面统一收口（幂等补充，与既有 handleReplay
- *   失效并存）；
- * - 录制编排（第二批 Task 5）：recordStart/recordStop/pickStart IPC +
- *   三事件消费（recordStep 经 insertStep 插入——selected 非 null 插
- *   selected+1 否则尾（R20），插入后锚点随插推进（fix #1）且补丁走
- *   函数式更新防背靠背丢步（fix #2）；recordStatus 三态驱动按钮态，
- *   failed 附 toast；pickResult locator 替换选中步骤指定 hint 行 /
- *   assert 三分支渲染层组装 expect 草案 append，载荷带 frames 才落步骤
- *   （PA 批 3 Task 8：[] 即删键，不带不动；目标步骤的表单不出「所在框架」
- *   区块时不落——生产侧属批 5）；PA 批 4a Task 8：drag 目标行的拾取回填
- *   step.to（载荷的 frames 不落）；三消费前置会话所有权守卫——他视图发起
- *   的会话事件不消费
- *   （fix #4），重开覆盖的中间
- *   态 stopped 在 recordStart 在途时不释放所有权（fix round 2 死锁）；
- *   退出编辑（取消/保存成功）录制中自动停录（fix #3）；无会话的拾取
- *   先开空白会话（R19）；启动参数 startUrl 仅绝对 http(s)、credentialId
- *   非 null 才传键；
- * - 查询失败显式错误态（回填 store currentCaseError），不静默空态。
+ * 用例详情页（DR 批3 Task 13-A / 13-B 重建；路由 /module/ai/uitest/case/:id，在
+ * 模块壳下——顶栏分段标签由壳注册，本页不调 usePageHeader，DR1 的「/case/:id 高亮
+ * 用例」靠壳的回落生效；规格 DR5、DR23、DR38–DR47、DR80；裁定 B3-5 至 B3-9、
+ * B3-12、B3-15、B3-16、B3-18、B3-21、B3-22、B3-24）。
+ * 两层结构（照批 2 的 RunView / RunPage）：
+ * - CaseDetailView（外层，对 caseId 始终挂载）：路由参数、用例查询（键
+ *   lib/case-detail-route 的 caseDetailKey——挂在用例列表前缀之下，列表侧写操作后的
+ *   ["uitest","cases"] 前缀失效顺带盖到这里，与运行结果页共用一份缓存）、发起运行
+ *   与跟随（useRunCase）、三态（读取中 / 读取失败带重试 / 查无此用例——页内空态，
+ *   标题行只剩「返回」，不再 toast 后跳转，B3-24）。
+ * - CasePage（key=row.id）：其余全部——版本列表（标签栏计数与信息条的「x 由 … 修改」，
+ *   与版本历史标签页同一个键）、运行统计（键与 hooks/use-case-table 同一字面量
+ *   ["uitest","runStats",workspaceId]，共用缓存：running / flaky）、HAR 文件（用例开了
+ *   HAR 录制才取）、运行记录（caseRunsKey(caseId, 页码)，挂在 ["uitest","runs"] 之下
+ *   ——runStarted / runFinished 的全局失效盖得到，B3-15）、目录名与凭据名（信息条 /
+ *   信息表单）、URL 参数（?tab= / ?page= 写回地址，replace 不堆历史；查看态不消费
+ *   ?step=、也不清掉它，B3-22）、标题行、标签栏、信息条、四个标签页。
+ * - 运行入口（DR23 / DR46）：「运行 ▾ → 运行」或「回放 <HAR 文件名>」都经 useRunCase
+ *   ——只跟本页发起的那一次（旧页 replayWantedRef 的语义）；配置标签页里的「回放并
+ *   运行」同一个函数，查看态对团队只读行也出（DR46 回放是运行——评审修复轮 1 M1）。
+ * - 「⋯」的启停 / 发布 / 同步 / 删除取自 useCaseActions；删除成功（requestDelete 回
+ *   true）离开详情页去用例页——不走来路（来路可能是这次运行的结果页，那条运行已随
+ *   用例级联删除）。删除在途期间外层停掉详情查询：删除成功后的 ["uitest","cases"]
+ *   前缀失效不会把还挂着的本页重拉成「查无此用例」的空态（旧页同一道考虑）。
+ * - 「返回」（B3-18）：判据是 lib/history-entry 的 hasPreviousEntry——站内历史里有前
+ *   一项就后退，没有（直接落在页面上）去用例页。
+ * 编辑态（DR43；裁定 B3-6 至 B3-8、B3-12、B3-21、B3-22）：
+ * - 进入编辑态的五个入口——标题行「编辑」「录制」、信息条「编辑信息」、?edit=1、
+ *   「恢复草稿」——都经 enterEdit：先记乐观锁基准（B3-7：进入那一刻的 updatedAt，
+ *   保存时用它而不是保存那一拍的行值——编辑期间 AI 存过一次、刷新会把行值换新，
+ *   旧草稿会静默覆盖那一次修改；保存冲突后 toast 说明后果、基准换成拉回来的新行
+ *   值，再存即覆盖），再落草稿。草稿是 CaseEditDraft
+ *   （components/editor/use-case-draft），基准每次渲染从用例行重算（draftOfRow）；
+ *   目录、优先级与配置都在草稿里（B3-6：离开守卫盖得到）。
+ *   「录制」是「进编辑态并立刻开录」：置标记，等草稿非 null 的那一拍在 effect 里
+ *   调一次 useCaseRecorder.toggleRecord。
+ * - 布局：标题行的操作区不出（B3-8：编辑态没有运行入口），信息条换成信息表单
+ *   （InfoForm），步骤标签页是步骤编辑器、配置标签页可改、运行记录与版本历史只读
+ *   （回滚不出），底部固定「取消」「保存」。
+ * - ?edit=1（DR5 / DR25：新建用例后的落点）：用例加载完、没有内存草稿也没有盘上
+ *   草稿、且这行可编辑才进编辑态；无论进没进都只删 edit 一个参数。?step=N 只在
+ *   编辑态消费（B3-22）：选中第 N 步，越界落到最后一步，每次变化消费一次——
+ *   「录制」入口除外（终审修复波 R-04：进编辑态是为开录不是为选步；预先标成
+ *   已消费，录进步照 R20 落在尾部）。
+ * - 保存（DR43：一个动作、至多三次调用）见 handleSaveEdit。
+ * - 盘上有草稿而没在编辑态时出提示条（「恢复草稿」「丢弃」）。
+ * - 离开守卫照旧（草稿脏时 useBlocker 拦截路由离开，确认框决定留下 / 放行——离开
+ *   保留草稿可恢复）；文案只剩一句（B3-6：目录、优先级与配置都在草稿里，不再按
+ *   「草稿 / 目录优先级 / 两者」分三句）。
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type JSX,
+} from "react";
 import { useTranslation } from "react-i18next";
-import { useBlocker, useNavigate, useParams } from "react-router-dom";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useBlocker,
+  useLocation,
+  useNavigate,
+  useParams,
+  useSearchParams,
+  type BlockerFunction,
+  type Location,
+} from "react-router-dom";
+import {
+  useQuery,
+  useQueryClient,
+  type UseQueryResult,
+} from "@tanstack/react-query";
 import { toast } from "sonner";
-import {
-  ArrowLeft,
-  CircleAlert,
-  Download,
-  History,
-  Loader2,
-  Play,
-  Trash2,
-} from "lucide-react";
-import {
-  serializeSteps,
-  type FramePath,
-  type LocatorChain,
-  type UitestStep,
-} from "@tianshu/core/uitest/schema";
-import IconTooltip from "@/components/common/icon-tooltip";
-import { Badge } from "@/components/ui/badge";
+import { serializeSteps } from "@tianshu/core/uitest/schema";
+import { CircleAlert, FileX, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { Switch } from "@/components/ui/switch";
-import { Textarea } from "@/components/ui/textarea";
-import { usePageHeader } from "@/components/layout/page-header.store";
-import {
-  formatDateTime,
-  formatDuration,
-} from "@/domains/ai/automation/lib/run-display";
+import { cn } from "@/lib/utils";
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
+import { useConfirm } from "../components/confirm-dialog";
 import {
   UitestApi,
   CaseStaleConflictError,
-  type AssertPickKind,
-  type PickResult,
   type UitestCaseRow,
-  type UitestRunRow,
+  type UitestCaseVersionSource,
+  type UitestHarFile,
+  type UitestRunListPage,
 } from "../api/uitest.api";
-import { useUitestStore } from "../store/uitest.store";
 import {
-  countSteps,
-  parseCaseTags,
-  parseStepsOrEmpty,
-  runStatusKey,
-  triggerTypeKey,
-} from "../lib/display";
-import { buildSpecSource } from "../lib/spec-export";
-import { formShowsFrameBlock, isFrameScopedStep } from "../lib/frames-usage";
-import { RunStatusBadge } from "../components/RunStatusBadge";
-import RunDetail from "../components/RunDetail";
-import StepTimeline from "../components/StepTimeline";
-import StepsEditor from "../components/editor/steps-editor";
+  CaseBackButton,
+  CaseHeader,
+} from "../components/case-detail/case-header";
+import { ConfigTab } from "../components/case-detail/config-tab";
+import { InfoBar, InfoForm } from "../components/case-detail/info-bar";
+import { RunsTab } from "../components/case-detail/runs-tab";
+import { StepsTab } from "../components/case-detail/steps-tab";
+import { VersionsTab } from "../components/case-detail/versions-tab";
+import { DuplicateCaseDialog } from "../components/case-table/duplicate-case-dialog";
+import { PublishCarryDialog } from "../components/case-table/publish-carry-dialog";
+import { EmptyState } from "../components/empty-state";
 import {
   firstIncompleteStep,
   stepsDraftError,
   stepsReadOnlyNote,
   stepsSourceError,
-  type PickChain,
 } from "../components/editor/step-forms";
 import {
+  draftOfRow,
   useCaseDraft,
   type CaseEditDraft,
 } from "../components/editor/use-case-draft";
+import { HOVER_CLASS } from "../components/runs-classes";
+import { folderListQueryOptions } from "../hooks/use-folder-list";
+import { invalidateAfterCaseWrite } from "../hooks/invalidate-after-case-write";
+import { useCaseActions, type CaseActions } from "../hooks/use-case-actions";
+import { useCaseRecorder, type CaseRecorder } from "../hooks/use-case-recorder";
+import { useRunStartedFollow } from "../hooks/use-run-observe";
+import { useTeamConnId } from "../hooks/use-team-conn-id";
+import {
+  configJsonToWire,
+  validateConfigDraft,
+  type ConfigIssue,
+} from "../lib/case-config";
+import {
+  CASE_DETAIL_TABS,
+  CASES_PATH,
+  caseDetailKey,
+  caseHarKey,
+  caseRunsKey,
+  caseVersionsKey,
+  parseCaseDetailQuery,
+  toCasePath,
+  type CaseDetailParams,
+  type CaseDetailTab,
+} from "../lib/case-detail-route";
+import { isPublished } from "../lib/case-table";
+import { countSteps, tagsToArray } from "../lib/display";
+import { hasPreviousEntry } from "../lib/history-entry";
+import { RUNS_PATH, RUNS_PAGE_SIZE } from "../lib/run-list";
 
-/** 逗号分隔标签输入 → 去空数组（保存时转 tagsJson；不去重） */
-function tagsToArray(tags: string): string[] {
-  return tags
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-}
+// —— 保存链的本地字段 ——
 
-/** 拾取回填的 frames 三态（PA 批 3 Task 8，计划层裁定 14——只做消费
- *  侧，生产侧由批 5 填 PickResult.frames）：载荷不带 frames → 原样返回，
- *  不动步骤既有的 frames；[] → 删掉 frames 键（不留空数组——stepsJson
- *  与 JSON 视图不落键）；非空 → 写入。locator 回填与断言步组装两处共用
- *  （组装的是新步骤，[] 与缺席都不落键） */
-function withPickedFrames<T extends { frames?: FramePath }>(
-  step: T,
-  frames: FramePath | undefined,
-): T {
-  if (frames === undefined) return step;
-  const next = { ...step };
-  if (frames.length === 0) {
-    delete next.frames;
-  } else {
-    next.frames = frames;
+/** 专用通道单发：失败只 toast 原因、不抛（见 applyMetaEdit） */
+async function reportFailure(run: () => Promise<unknown>): Promise<void> {
+  try {
+    await run();
+  } catch (e) {
+    toast.error(mapIpcError(e));
   }
-  return next;
 }
 
-/** PA 批 4a：定位链的替换式回填——第 hintIndex 行换成拾取链（splice 展开，
- *  保留其余行）；步骤的源定位链 locators 与 drag 的目标定位链 to 共用 */
-function spliceHint(
-  chain: LocatorChain,
-  hintIndex: number,
-  picked: LocatorChain,
-): LocatorChain {
-  return [
-    ...chain.slice(0, hintIndex),
-    ...picked,
-    ...chain.slice(hintIndex + 1),
-  ];
+/** 保存成功后的目录与优先级（DR58 本地字段，不参与乐观锁）：与用例行当前值不同才
+ *  各调一次专用通道（caseIds 只有本例；不带 expectedUpdatedAt——本地字段直接写列）。
+ *  专用通道失败只提示原因、不回滚已成功的 caseUpdate，调用方照旧失效缓存 */
+async function applyMetaEdit(
+  draft: CaseEditDraft,
+  row: UitestCaseRow,
+): Promise<void> {
+  if (draft.folderId !== row.folderId) {
+    await reportFailure(() =>
+      UitestApi.caseSetFolder({
+        workspaceId: row.workspaceId,
+        caseIds: [row.id],
+        folderId: draft.folderId,
+      }),
+    );
+  }
+  if (draft.priority !== row.priority) {
+    await reportFailure(() =>
+      UitestApi.caseSetPriority({
+        workspaceId: row.workspaceId,
+        caseIds: [row.id],
+        priority: draft.priority,
+      }),
+    );
+  }
 }
 
-/** PA 批 4a：拾取回填目标——定位行拾取点击时记下的目标行与回填到哪条
- *  定位链（assert 拾取不用）：locators = 步骤的源定位链；to = drag 的目标
- *  定位链 step.to */
-interface PickTarget {
-  hintIndex: number;
-  chain: PickChain;
-}
+// —— 取数 ——
 
-/** PA 批 4a：拾取链回填 drag 目标定位链 step.to 的第 hintIndex 行（替换
- *  式，spliceHint）；只有结构守卫——step.to 缺席或行号越界 → null，调用方
- *  据此不动 steps（拾取进行中该步被切离 drag、目标行被删时的防御）。
- *  to 只属于 drag：切离 drag 时 switchActAction 已删 to 键，非 drag 步没有
- *  to，同落 null——不另设动作判定（判了也是第二道，没有用例能钉它） */
-function withPickedDragTarget(
-  step: UitestStep,
-  hintIndex: number,
-  picked: LocatorChain,
-): UitestStep | null {
-  if (step.kind !== "act") return null;
-  const to = step.to ?? [];
-  if (hintIndex < 0 || hintIndex >= to.length) return null;
-  return { ...step, to: spliceHint(to, hintIndex, picked) };
-}
-
-/** PA 批 3：拾取链回填步骤的源定位链 locators——第 hintIndex 行换成拾取链
- *  （替换式，spliceHint），frames 随载荷三态落键（PA 批 3 Task 8——不带
- *  不动既有 frames）；目标步骤不带数组形态的 locators 或行号越界 → null
- *  ——拾取期间步骤被改写/换类（goto 等无定位链 kind）、行被删时的防御，
- *  调用方据此不动 steps。与 withPickedDragTarget 同构（守卫 → null） */
-function withPickedLocators(
-  step: UitestStep,
-  hintIndex: number,
-  chain: LocatorChain,
-  frames: FramePath | undefined,
-): UitestStep | null {
-  if (!("locators" in step) || !Array.isArray(step.locators)) return null;
-  if (hintIndex < 0 || hintIndex >= step.locators.length) return null;
-  const nextLocators = spliceHint(step.locators, hintIndex, chain);
-  return withPickedFrames(
-    { ...step, locators: nextLocators },
-    pickedFramesFor(step, frames),
-  );
-}
-
-/** 表单不出区块守卫（PA 批 3）：目标步骤的表单不出「所在框架」区块时
- *  （expect 的 url / title / screenshot / dialog / download、wait 的非
- *  selector 态——判据单份
- *  formShowsFrameBlock；act 各动作自 PA 批 4a 起恒出），载荷的 frames 按缺席
- *  处理，不写也不删，步骤既有的 frames 不动——落上去的 frames 在表单里看
- *  不见也删不掉；也关掉了「拾取进行中把 expect 切到 url / title、结果才
- *  到」的窄窗口 */
-function pickedFramesFor(
-  step: UitestStep,
-  frames: FramePath | undefined,
-): FramePath | undefined {
-  return isFrameScopedStep(step) && formShowsFrameBlock(step)
-    ? frames
-    : undefined;
-}
-
-/** PA 批 4a：把草稿 steps 的第 stepIndex 步换成 replaced 的草稿补丁（拾取
- *  回填源定位链与 drag 目标定位链两条链共用） */
-function replacedStepPatch(
-  steps: UitestStep[],
-  stepIndex: number,
-  replaced: UitestStep,
-): Pick<CaseEditDraft, "steps"> {
-  return { steps: steps.map((s, i) => (i === stepIndex ? replaced : s)) };
-}
-
-/** PA 批 4a：拾取回填产出的草稿补丁（函数式 updater 的入参形状——基于
- *  最新 steps 定位）。按回填目标分派：drag 目标行 → step.to；其余 → 步骤
- *  的源定位链。载荷的 frames 只随源定位链那次回填落——drag 的源与目标须在
- *  同一个 frame 作用域，落目标行的 frames 会盖掉源的路径。无回填目标、
- *  步骤越界（拾取期间该步被删）或守卫不过 → 空补丁（不动 steps） */
-function pickedLocatorPatch(
-  steps: UitestStep[],
-  stepIndex: number,
-  target: PickTarget | null,
-  chain: LocatorChain,
-  frames: FramePath | undefined,
-): Partial<Pick<CaseEditDraft, "steps">> {
-  const step = steps[stepIndex];
-  if (target === null || step === undefined) return {};
-  const replaced =
-    target.chain === "to"
-      ? withPickedDragTarget(step, target.hintIndex, chain)
-      : withPickedLocators(step, target.hintIndex, chain, frames);
-  return replaced === null ? {} : replacedStepPatch(steps, stepIndex, replaced);
-}
-
-type ExpectStep = Extract<UitestStep, { kind: "expect" }>;
-
-/** 拾取产物的断言步草案组装（第二批 Task 5 裁定 1：渲染层组装——host
- *  传原始要素不组装 step）：三分支对应 expect 三 matcher；text/value 缺
- *  省空串（schema 必键不缺省，完整度闸对空串可拦截）；frames 在出口经
- *  withPickedFrames 三态落键一次（PA 批 3 Task 8——三分支同一口径，从结构
- *  上漏包不了；组装的是新步骤，[] 与缺席都不落键）。default 收拢
- *  assertVisible（locator 分支调用方已分拣——PickResult 非判别联合，
- *  属性窄化不覆盖穷举） */
-function assertStepOf(result: PickResult): UitestStep {
-  const draft: ExpectStep =
-    result.kind === "assertText"
-      ? {
-          kind: "expect",
-          matcher: "text",
-          locators: result.chain,
-          args: { text: result.text ?? "" },
-        }
-      : result.kind === "assertValue"
-        ? {
-            kind: "expect",
-            matcher: "value",
-            locators: result.chain,
-            args: { value: result.value ?? "" },
-          }
-        : {
-            kind: "expect",
-            matcher: "visible",
-            locators: result.chain,
-            args: {},
-          };
-  return withPickedFrames(draft, result.frames);
-}
-
-/** 展开的运行详情（runGet 取数 + store 回填，渲染 components/RunDetail） */
-function RunDetailSection({
-  runId,
-  caseRow,
-}: {
-  runId: number;
-  caseRow: UitestCaseRow;
-}) {
-  const { t } = useTranslation(["uitest"]);
-  const setCurrentRun = useUitestStore((s) => s.setCurrentRun);
-  const detailQuery = useQuery({
-    queryKey: ["uitest", "run", runId],
-    queryFn: () => UitestApi.runGet(runId),
+/** 本用例的运行记录（运行记录标签页与标签栏计数共用一个查询）：键
+ *  caseRunsKey(caseId, page)——挂在 ["uitest","runs"] 之下，runStarted /
+ *  runFinished 的全局失效盖得到（B3-15）；翻页期间拿上一页的数据顶着，不闪白 */
+function useCaseRuns(
+  row: UitestCaseRow,
+  page: number,
+): UseQueryResult<UitestRunListPage> {
+  return useQuery({
+    queryKey: caseRunsKey(row.id, page),
+    queryFn: () =>
+      UitestApi.runListAll({
+        workspaceId: row.workspaceId,
+        caseId: row.id,
+        offset: (page - 1) * RUNS_PAGE_SIZE,
+        limit: RUNS_PAGE_SIZE,
+      }),
+    placeholderData: (previous) => previous,
   });
-  useEffect(() => {
-    setCurrentRun(detailQuery.data ?? null);
-  }, [detailQuery.data, setCurrentRun]);
-  // 收起/换 run 时清空，防上一 run 详情残留串页
-  useEffect(() => () => setCurrentRun(null), [setCurrentRun]);
-
-  if (detailQuery.isLoading) {
-    return (
-      <div className="flex justify-center p-3">
-        <Loader2 className="h-4 w-4 animate-spin text-primary" />
-      </div>
-    );
-  }
-  const detail = detailQuery.data;
-  if (detail === null || detail === undefined || detailQuery.isError) {
-    return (
-      <p className="p-3 text-sm text-destructive">
-        {t("uitest:detail.runLoadFailed", {
-          message: detailQuery.isError
-            ? mapIpcError(detailQuery.error)
-            : t("uitest:detail.notFound"),
-        })}
-      </p>
-    );
-  }
-  return <RunDetail detail={detail} caseRow={caseRow} />;
 }
 
-/** 单条运行行：triggerType 徽标 + 状态徽标 + 通过步数/耗时 + 时间；
- *  行点击展开运行详情态（再点收起） */
-function RunRow({
-  run,
-  caseRow,
-  expanded,
-  onToggle,
-}: {
-  run: UitestRunRow;
-  caseRow: UitestCaseRow;
-  expanded: boolean;
-  onToggle: () => void;
-}) {
+// —— 页面内的状态 ——
+
+/** 发起一次运行（普通或回放某个 HAR）；只跟本页发起的那一次——同旧页的 replayWantedRef 语义 */
+function useRunCase(
+  caseId: number,
+  onStarted: (runId: number) => void,
+): { starting: boolean; run: (harName?: string) => Promise<void> } {
+  const { t } = useTranslation(["uitest"]);
+  const queryClient = useQueryClient();
+  // 本页点过运行、这次运行还没开跑：run 调 runCase 前置位，runStarted 回调里读一次
+  // 即清；runCase 落定时在 finally 复位——发起在落库前就被拒的话不会有 runStarted，
+  // 别处之后发起的运行不能被当成本页发起的
+  const wantedRef = useRef(false);
+  // 在途守卫（13-A 复审）：配置页的「回放并运行」在发起期间不禁用，连点会发第二次
+  // runCase（标题行「运行 ▾」是 disabled 的，只有这一个入口漏）。用 ref 判定、不读
+  // starting——同一拍连点两次时 state 还没更新
+  const inFlightRef = useRef(false);
+  const [starting, setStarting] = useState(false);
+
+  /** 本用例的运行记录键前缀（caseRunsKey(caseId, 页码) 的前缀） */
+  const invalidateRuns = () =>
+    queryClient.invalidateQueries({
+      queryKey: ["uitest", "runs", "case", caseId],
+    });
+
+  // runStarted（caseId 匹配当前用例）先失效运行记录键——此刻 run 行已落库 running，
+  // 缓存里还是旧数据，不失效的话回到本页时「运行记录」里没有这次运行；定时回归、
+  // 会话里的重放是后台运行，只做这一步。随后读并清标记：只有本页发起的那一次才跳到
+  // 这次运行的结果页（压栈，来路带用例 id——运行已被清理时结果页靠它给「打开用例」）。
+  // runFinished 不在这里订阅——终态刷新由全局失效负责（lib/query-invalidate-events）
+  useRunStartedFollow(caseId, (runId) => {
+    void invalidateRuns();
+    if (!wantedRef.current) return;
+    wantedRef.current = false;
+    onStarted(runId);
+  });
+
+  async function run(harName?: string): Promise<void> {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+    wantedRef.current = true;
+    setStarting(true);
+    try {
+      // 详情页上的运行带实时画面（DR23：不传 observe:false）
+      await UitestApi.runCase(caseId, harName === undefined ? {} : { harName });
+      // 跑完：最近结果在用例行上，运行记录与列表侧的近 10 次一并刷新，回到本页是新的
+      // （用例行经 invalidateAfterCaseWrite 的 ["uitest","cases"] 前缀失效盖到——
+      // 详情键挂在它之下；不再单独失效详情键：终审修复波 R-07，同一次收尾里两次
+      // 失效同一拍各触发一次重取、第二次 cancelRefetch 掉第一次，caseGet 多打一次）
+      await Promise.all([
+        invalidateRuns(),
+        invalidateAfterCaseWrite(queryClient),
+      ]);
+    } catch (e) {
+      // 失败路径后端也已收口 error run 落库：运行记录一并刷新
+      await invalidateRuns();
+      toast.error(t("uitest:list.actionFailed", { message: mapIpcError(e) }));
+    } finally {
+      wantedRef.current = false;
+      inFlightRef.current = false;
+      setStarting(false);
+    }
+  }
+
+  return { starting, run };
+}
+
+/** 「返回」的去处（R-17 / B3-18；判据单份在 lib/history-entry——运行结果页共用）：
+ *  站内有前一项就后退；直接落在详情页（首项、没有可退的）就去用例页 */
+function useBack(): () => void {
+  const navigate = useNavigate();
+  const { key } = useLocation();
+  return () => {
+    if (hasPreviousEntry(key)) navigate(-1);
+    else navigate(CASES_PATH);
+  };
+}
+
+/** 空操作占位：查看态下 ConfigTab 的 onChange（控件禁用，不会被调） */
+const notWired = (): void => {};
+
+// —— 三态里的两态 ——
+
+function CaseLoading(): JSX.Element {
   const { t } = useTranslation(["uitest"]);
   return (
-    <div className="border-b border-border/30">
-      <div
-        className="flex cursor-pointer items-center gap-2 px-4 py-2.5 hover:bg-primary-subtle"
-        onClick={onToggle}
-      >
-        <Badge
-          variant="outline"
-          className="border-primary/30 px-1.5 py-0 font-medium text-primary"
-        >
-          {t(triggerTypeKey(run.triggerType))}
-        </Badge>
-        <RunStatusBadge status={run.status} />
-        <span className="ml-auto shrink-0 text-xs text-muted-foreground">
-          {t("uitest:run.stepsSummary", {
-            passed: run.passedSteps,
-            total: run.totalSteps,
-          })}
-        </span>
-      </div>
-      <p className="px-4 pb-1 text-xs text-muted-foreground">
-        {formatDateTime(run.startedAt)} ·{" "}
-        {formatDuration(run.durationMs ?? undefined)}
-      </p>
-      {expanded && <RunDetailSection runId={run.id} caseRow={caseRow} />}
+    <div
+      data-testid="case-detail-loading"
+      className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground"
+    >
+      <Loader2
+        className="h-4 w-4 animate-spin text-primary"
+        aria-hidden="true"
+      />
+      {t("uitest:detail.loading")}
     </div>
   );
 }
 
-export default function CaseDetailView() {
-  const { id } = useParams<{ id: string }>();
-  const caseId = Number(id);
+function CaseLoadError({
+  error,
+  onRetry,
+}: {
+  error: Error | null;
+  onRetry: () => void;
+}): JSX.Element {
+  const { t } = useTranslation(["uitest", "common"]);
+  return (
+    <div
+      data-testid="case-detail-error"
+      className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center"
+    >
+      <CircleAlert
+        className="h-10 w-10 text-destructive/60"
+        aria-hidden="true"
+      />
+      <p className="text-sm text-destructive">
+        {t("uitest:detail.loadFailed", { message: mapIpcError(error) })}
+      </p>
+      <Button
+        type="button"
+        data-testid="case-detail-retry"
+        variant="outline"
+        className={HOVER_CLASS}
+        onClick={onRetry}
+      >
+        {t("common:retry")}
+      </Button>
+    </div>
+  );
+}
+
+/** 查无此用例（B3-24）：页内空态——标题行只剩「返回」，正文是说明与「返回用例」；
+ *  不 toast、不跳转（地址不变，用户看到的是为什么停在原地） */
+function CaseMissing({ onBack }: { onBack: () => void }): JSX.Element {
+  const { t } = useTranslation(["uitest"]);
+  const navigate = useNavigate();
+  return (
+    <div
+      data-testid="case-detail-missing"
+      className="flex min-h-0 flex-1 flex-col"
+    >
+      <div className="flex shrink-0 items-center gap-2 border-b border-border/50 px-3 py-2">
+        <CaseBackButton onClick={onBack} />
+      </div>
+      <EmptyState
+        icon={<FileX className="h-12 w-12" aria-hidden="true" />}
+        title={t("uitest:detail.notFound")}
+        actions={
+          <Button
+            type="button"
+            data-testid="case-back-to-cases"
+            variant="outline"
+            className={HOVER_CLASS}
+            onClick={() => navigate(CASES_PATH)}
+          >
+            {t("uitest:detail.backToCases")}
+          </Button>
+        }
+      />
+    </div>
+  );
+}
+
+// —— 标签栏 ——
+
+/** 四个标签页各自的计数；null = 还取不到（不显示数字） */
+type TabCounts = Record<CaseDetailTab, number | null>;
+
+/** 标签栏（DR39）：四个标签页带计数，点哪个把 tab 写回地址；当前项高亮 */
+function TabBar({
+  tab,
+  counts,
+  onSelect,
+}: {
+  tab: CaseDetailTab;
+  counts: TabCounts;
+  onSelect: (tab: CaseDetailTab) => void;
+}): JSX.Element {
+  const { t } = useTranslation(["uitest"]);
+  return (
+    <div
+      role="tablist"
+      aria-label={t("uitest:detail.tabs.label")}
+      className="flex shrink-0 items-center gap-1 border-b border-border/50 px-3"
+    >
+      {CASE_DETAIL_TABS.map((key) => {
+        const count = counts[key];
+        const active = tab === key;
+        const label = t(`uitest:detail.tabs.${key}`);
+        // 标签与计数写在同一个文本节点里：可访问名才是「运行记录 12」（可访问名的
+        // 计算会丢掉只含空白的文本节点、并裁掉每个文本节点两端的空白——拆成两个
+        // 节点就成了「运行记录12」）
+        const text = count === null ? label : `${label} ${count}`;
+        return (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            data-testid={`case-tab-${key}`}
+            aria-selected={active}
+            className={cn(
+              "flex items-center border-b-2 px-3 py-2 text-sm tabular-nums transition-colors",
+              active
+                ? "border-primary text-primary"
+                : "border-transparent text-muted-foreground hover:text-primary",
+            )}
+            onClick={() => onSelect(key)}
+          >
+            {text}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** 草稿提示条（R6 消费方契约）：persisted 且未在编辑才显示——restorePersisted 后
+ *  persisted 仍 true，仅凭 persisted 门控会横幅滞留 */
+function DraftBanner({
+  onRestore,
+  onDiscard,
+}: {
+  onRestore: () => void;
+  onDiscard: () => void;
+}): JSX.Element {
+  const { t } = useTranslation(["uitest"]);
+  return (
+    <div
+      data-testid="draft-banner"
+      className="flex shrink-0 items-center justify-between gap-3 border-b border-border/50 bg-primary-subtle px-3 py-2"
+    >
+      <span className="text-sm text-foreground">
+        {t("uitest:detail.draftFound")}
+      </span>
+      <div className="flex shrink-0 gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className={`h-7 ${HOVER_CLASS}`}
+          onClick={onRestore}
+        >
+          {t("uitest:detail.restoreDraft")}
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className={`h-7 ${HOVER_CLASS}`}
+          onClick={onDiscard}
+        >
+          {t("uitest:detail.discardDraft")}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** 编辑器的外部选中推进（StepsEditor 的 externalSelect，按对象身份触发） */
+interface EditorSelect {
+  index: number;
+  nonce: number;
+}
+
+// —— 就绪态 ——
+
+/** 就绪态的页面：标题行 + 标签栏 + 信息条 / 信息表单 + 当前标签页（+ 编辑态的底部
+ *  操作条）。以 row.id 为 key——换用例时标签页选择、叠加开关、编辑草稿等页面内状态
+ *  随之复位 */
+function CasePage({
+  row,
+  starting,
+  run,
+  onBack,
+  onDetailHeldChange,
+}: {
+  row: UitestCaseRow;
+  starting: boolean;
+  run: (harName?: string) => Promise<void>;
+  onBack: () => void;
+  /** 删除进行中让外层停掉详情查询（见 setDetailHeld） */
+  onDetailHeldChange: (held: boolean) => void;
+}): JSX.Element {
   const { t } = useTranslation(["uitest", "common"]);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const setCurrentCase = useUitestStore((s) => s.setCurrentCase);
-  const setCurrentCaseError = useUitestStore((s) => s.setCurrentCaseError);
-  const setCurrentCaseRuns = useUitestStore((s) => s.setCurrentCaseRuns);
-  const [running, setRunning] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const query = parseCaseDetailQuery(searchParams);
+  const published = isPublished(row);
+  const teamConnId = useTeamConnId();
+  const actions = useCaseActions({ row, teamConnId });
+  const [duplicateOpen, setDuplicateOpen] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [expandedRunId, setExpandedRunId] = useState<number | null>(null);
-  const notFoundRef = useRef(false);
-  // 最近一次 runStarted 的 runId（中断路径失效单数详情键用——handleReplay
-  // 的 catch 里拿不到 runCase 的返回，state 又可能因点击后未重渲而陈旧）
-  const liveRunIdRef = useRef<number | null>(null);
+  // 配置校验没过时交给 ConfigTab 标红出问题的行（B3-12；保存被拦后才有内容）
+  const [configIssues, setConfigIssues] = useState<ConfigIssue[]>([]);
 
-  // 重放实时观察主路径（R21，review Important 1）：runStarted（caseId
-  // 匹配当前用例）→ 立即展开该 run 详情——RunDetail 观察区随之挂载收
-  // 帧，不再等 runCase 完成后才展开（「打开用例页 → 点重放」全程可看）；
-  // 同时刷新运行历史列表（此刻 run 行已落库 running，列表还是旧数据，
-  // 不刷则无 id 命中行、展开落空）
-  useEffect(() => {
-    const onStarted = (_event: unknown, ...args: unknown[]) => {
-      const payload = args[0] as
-        { runId?: number; caseId?: number } | undefined;
-      if (payload?.caseId !== caseId || typeof payload.runId !== "number") {
-        return;
-      }
-      liveRunIdRef.current = payload.runId;
-      setExpandedRunId(payload.runId);
-      void queryClient.invalidateQueries({
-        queryKey: ["uitest", "runs", caseId],
-      });
-    };
-    // listener 签名 (event, ...args)（载荷取 args[0]，FilePreview 同口径）
-    const off = window.ipcRenderer?.on("uitest:runStarted", onStarted);
-    return () => off?.();
-  }, [caseId, queryClient]);
-
-  // 完成事件失效（三期 Task 1，幂等补充）：replayCase 返回前推
-  // uitest:runFinished（与 observe 解耦，手动与 automation observe 双路径
-  // 共用）——payload.caseId 匹配当前用例 → 失效该 run 详情单数键，展开区
-  // refetch 到终态；同时失效运行历史复数键（followup T1 minor①：
-  // automation observe 场景无 handleReplay 在场，run 行 status 已落终态而
-  // 列表不刷，行徽标滞留 running）。既有 handleReplay 完成失效与
-  // liveRunIdRef catch 路径保留不动（幂等防御）；此订阅统一收口
-  // automation observe 完成面（该场景无 handleReplay 在场，完成通知仅此
-  // 一路）。不匹配忽略；卸载 off。
-  useEffect(() => {
-    const onFinished = (_event: unknown, ...args: unknown[]) => {
-      const payload = args[0] as
-        { runId?: number; caseId?: number; status?: string } | undefined;
-      if (payload?.caseId !== caseId || typeof payload.runId !== "number") {
-        return;
-      }
-      void queryClient.invalidateQueries({
-        queryKey: ["uitest", "run", payload.runId],
-      });
-      void queryClient.invalidateQueries({
-        queryKey: ["uitest", "runs", caseId],
-      });
-    };
-    // listener 签名 (event, ...args)（同 onStarted 口径）
-    const off = window.ipcRenderer?.on("uitest:runFinished", onFinished);
-    return () => off?.();
-  }, [caseId, queryClient]);
-
-  const caseQuery = useQuery({
-    queryKey: ["uitest", "case", caseId],
-    queryFn: () => UitestApi.caseGet(caseId),
+  // 版本列表：标签栏计数与信息条的「x 由 … 修改」取它（最新在前）；版本历史标签页
+  // 里是同一个键，共用一次取数
+  const versions = useQuery({
+    queryKey: caseVersionsKey(row.id),
+    queryFn: () => UitestApi.caseVersions(row.id),
   });
-  const caseRow = caseQuery.data ?? null;
-  const runsQuery = useQuery({
-    queryKey: ["uitest", "runs", caseId],
-    queryFn: () => UitestApi.runList(caseId),
-    enabled: caseRow !== null,
+  // 运行统计：键与 hooks/use-case-table 同一字面量，与用例页共用缓存
+  const stats = useQuery({
+    queryKey: ["uitest", "runStats", row.workspaceId],
+    queryFn: () => UitestApi.caseRunStats(row.workspaceId),
   });
-  const runs = useMemo(() => runsQuery.data ?? [], [runsQuery.data]);
-  const stepCount = caseRow !== null ? countSteps(caseRow.stepsJson) : 0;
+  // 信息条的两个名字（目录名没取到或读取失败时 null——信息条显示「—」）；编辑态
+  // 的信息表单直接用同两个查询的结果（目录下拉、凭据下拉）
+  const folders = useQuery(folderListQueryOptions(row.workspaceId));
+  const credentials = useQuery({
+    queryKey: ["uitest", "credentials"],
+    queryFn: () => UitestApi.credentialList(),
+  });
+  const runs = useCaseRuns(row, query.page);
 
-  // 编辑草稿基准（编辑器一批 Task 7）：caseRow → CaseEditDraft（tags 逗号
-  // 分隔原始输入、steps 结构化）；caseRow 未就绪时 null——beginEdit 落
-  // null 由调用方保证 caseRow 就绪后才可进编辑（编辑入口均渲染于
-  // caseRow 非空分支）
-  const savedDraft: CaseEditDraft | null =
-    caseRow === null
-      ? null
-      : {
-          name: caseRow.name,
-          baseUrl: caseRow.baseUrl ?? "",
-          description: caseRow.description ?? "",
-          tags: parseCaseTags(caseRow.tagsJson).join(", "),
-          credentialId: caseRow.credentialId,
-          steps: parseStepsOrEmpty(caseRow.stepsJson),
-        };
-  const draftState = useCaseDraft(caseId, savedDraft);
-  const draft = draftState.draft;
-  const updateDraft = draftState.update;
+  // 编辑草稿（DR43）：基准每次渲染从用例行重算（draftOfRow 两次调用深等——行 id 确定，
+  // 「草稿对基准深不等」就是脏）；draft 非 null 即编辑态
+  const saved = draftOfRow(row);
+  const draftState = useCaseDraft(row.id, saved);
+  const { draft, dirty, persisted } = draftState;
+  const editing = draft !== null;
+  // 当前生效的配置：编辑态是草稿里的（HAR 组跟着草稿的开关取文件），查看态是库内值
+  const config = editing && draft !== null ? draft.config : saved.config;
+  const har = useQuery({
+    queryKey: caseHarKey(row.id),
+    queryFn: () => UitestApi.harList(row.id),
+    enabled: config.harReplay,
+  });
+  const harFiles: UitestHarFile[] | null = config.harReplay
+    ? (har.data ?? [])
+    : null;
+  // HAR 文件列表的取数状态（终审修复波 C-04，DR81 四态）：开录制时才有——取数在途
+  // （含出错态点「重试」后的重取，复审补修 S-7）/ 失败交 ConfigTab 出状态文案，不折成
+  // 「还没有录制的文件」；手里有数据时后台重取（失败或在途）都停在 ready——列表
+  // 不闪成「正在读取」、不进出错态（与版本历史右栏同口径）。标题行「运行 ▾」拿的
+  // harFiles 不动
+  const harStatus: "loading" | "error" | "ready" | undefined = !config.harReplay
+    ? undefined
+    : har.data !== undefined
+      ? "ready"
+      : har.isFetching || !har.isError
+        ? "loading"
+        : "error";
 
-  // 草稿来源解析不了（终审修复波，终审 I-1；按 stepsJson 记忆化；本地行
-  // 一般不会解析失败——团队区同款守卫的纵深防御）：详情面转只读，保存闸
-  // 据此直接拒绝。不是字符串（异常的行）同按解析失败处理
-  const savedStepsJson = caseRow?.stepsJson;
+  // 私有行且步骤解析得了才可编辑（录制 / 编辑 / 编辑信息）；步骤解析不了的判定
+  // 单份在 components/editor/step-forms 的 stepsSourceError（stepsJson 不是字符串的
+  // 异常行同按解析失败处理）。回滚不绑在这上面（评审修复轮 1 M7）：查看态私有行都
+  // 给——步骤解析不了的行不能编辑、导出 spec 也失败，回到能解析的旧版只剩这条路；
+  // 编辑态不出（B3-8：版本历史在编辑态只读）
   const stepsError = useMemo(
-    () => stepsSourceError(savedStepsJson),
-    [savedStepsJson],
+    () => stepsSourceError(row.stepsJson),
+    [row.stepsJson],
   );
+  const canEdit = !published && stepsError === null;
+  const canRollback = !published && !editing;
 
-  // —— 录制编排（第二批 Task 5，spec R15/R17/R19/R20/R21/R22）——————————
-  // 编辑器不自持录制态：本视图持 recording（recordStatus 三态驱动）与
-  // 拾取/插入两个定位 ref，经 props 注入 StepsEditor
-  const [recording, setRecording] = useState(false);
-  // 拾取进行中（第三批 spec §3-3）：pickStart 成功置位（带 kind 供提示
-  // 文案），pickResult 到达/取消拾取/会话终结复位——cancelPick 主进程
-  // 吞错无事件回流，取消走本地复位
-  const [pickingKind, setPickingKind] = useState<
-    AssertPickKind | "locator" | null
-  >(null);
-  // StepsEditor 选中卡（onSelectedChange 上报）：录制步骤插入位（R20——
-  // 非 null 插 selected+1 否则尾）与拾取回填的目标步骤定位
-  const selectedStepRef = useRef<number | null>(null);
-  // 拾取回填目标（locator 拾取点击时记下——形状见 PickTarget；assert 拾取
-  // 不用）。PA 批 4a：drag 目标行记 "to"，其余记 "locators"（步骤的源定位链）
-  const pickTargetRef = useRef<PickTarget | null>(null);
-  // 会话所有权（fix #4）：录制三事件无 caseId 载荷可滤，本视图
-  // recordStart 发起后置 true（乐观先于 await——host started 广播可能
-  // 先于 invoke 应答到达，事后置位会丢 started）；stopped/failed 事件
-  // 或本视图停录时清 false。他视图（其他用例编辑器）发起的会话事件
-  // 一律不消费（按钮不翻转、步骤不串流）
-  const recordingOwnedRef = useRef(false);
-  // recordStart 在途（fix round 2 重开覆盖死锁）：会话存活时再启动，
-  // 主进程 recordStart 先 recorderHost().stop() 善后旧会话——该 stopped
-  // 是全窗口广播（有意不抑制）但语义属「旧会话善后」而非「用户停录」，
-  // stopped 处理器见在途即不释放所有权/不翻转态，紧随的 started 由
-  // 本视图正常消费；真实停录路径（stopOwnedRecording）无 start 在途
-  const startInFlightRef = useRef(false);
-  // recordStop 在途（final #1 停录冲刷）：所有权延迟到 stopped 分支释放
-  // ——host.stop() 冲刷缓发合并段 fill（末值）经 recordStep 广播回来时
-  // 所有权仍在，不被守卫丢弃（「输完最后字段→点停止录制」收尾流）；
-  // IPC 失败由 .catch 兜底释放；卸载路径不走此面（冲刷无处落地=放弃）
-  const stopInFlightRef = useRef(false);
-  // 外部锚点推进下发（fix #1：录制插入后 selectedRef 推进——视觉选中
-  // 经 StepsEditor externalSelect 同步跟随，nonce 区分同 index 复用）
-  const [externalSelect, setExternalSelect] = useState<{
-    index: number;
-    nonce: number;
-  } | null>(null);
-  // 事件回调闭包免重订阅的最新 draft（录制事件随时到达，订阅不随 draft
-  // 变化重建；ref 经 effect 同步——RunDetail targetRef 先例）。注意其
-  // steps 只作编辑态守卫——写补丁一律走函数式（fix #2）
-  const draftRef = useRef(draft);
+  // 录制编排（DR80 / B3-21）：录制与拾取的状态、所有权、三个录制事件的订阅都在
+  // hooks/use-case-recorder；页面只把草稿、用例的入口地址与 updateDraft 交给它
+  const recorder = useCaseRecorder({
+    caseId: row.id,
+    baseUrl: row.baseUrl,
+    draft,
+    updateDraft: draftState.update,
+  });
+  // 编辑器的外部选中推进：两个来源——录制插入后 hook 把选中推到新插入的那一行
+  // （recorder.externalSelect）、地址上的 ?step=N 指到第 N 步。谁后到谁生效，在页面
+  // 合成一条流交给 StepsTab（StepsEditor 只认一个 externalSelect）
+  const [editorSelect, setEditorSelect] = useState<EditorSelect | null>(null);
   useEffect(() => {
-    draftRef.current = draft;
-  }, [draft]);
+    if (recorder.externalSelect !== null) {
+      setEditorSelect(recorder.externalSelect);
+    }
+  }, [recorder.externalSelect]);
+  const pushEditorSelect = (index: number) =>
+    setEditorSelect((prev) => ({ index, nonce: (prev?.nonce ?? 0) + 1 }));
+  const editorRecorder: CaseRecorder = {
+    ...recorder,
+    externalSelect: editorSelect,
+  };
 
-  // 录制三事件消费（照 runStarted/runFinished 先例：载荷取 args[0]、
-  // 卸载 off）：recordStep → insertStep；recordStatus 三态 → recording
-  // 复位（failed 附带中止 toast）；pickResult → locator 替换选中步骤
-  // 指定 hint / assert 三分支组装 expect 草案 append（载荷带 frames 才
-  // 落步骤——PA 批 3 Task 8）。三消费前置所有权守卫（fix #4）
-  useEffect(() => {
-    const insertStep = (step: UitestStep) => {
-      if (draftRef.current === null) return; // 非编辑态忽略（会话照常，步骤丢弃）
-      const anchor = selectedStepRef.current;
-      // 插入组在函数式 updater 内基于最新 draft 计算（fix #2：背靠背
-      // 事件在 draftRef 同步 effect flush 前先后到达，预读整组会以后
-      // 发覆盖先发丢步）
-      updateDraft((prev) => {
-        const at =
-          anchor !== null
-            ? Math.min(anchor + 1, prev.steps.length)
-            : prev.steps.length;
-        return {
-          steps: [...prev.steps.slice(0, at), step, ...prev.steps.slice(at)],
-        };
-      });
-      // 锚点随插入推进（fix #1，照编辑器 addStep 的 applySelected 模式：
-      // 连续录制步骤依次落 selected+1 链，不推进则逆序 [A,S2,S1,B]）；
-      // null 保持 null——尾插等价位，无需推进。视觉选中经 externalSelect
-      // 同步（保持拾取目标与展开卡一致）
-      if (anchor !== null) {
-        selectedStepRef.current = anchor + 1;
-        setExternalSelect((prev) => ({
-          index: anchor + 1,
-          nonce: (prev?.nonce ?? 0) + 1,
-        }));
-      }
-    };
-    const applyPickedLocator = (chain: LocatorChain, frames?: FramePath) => {
-      const stepIndex = selectedStepRef.current;
-      // 拾取进行中折叠了卡（selected → null）：无可回填目标，提示后丢弃
-      if (stepIndex === null) {
-        toast.error(t("uitest:recorder.pickNoStep"));
-        return;
-      }
-      // 替换在函数式 updater 内基于最新 steps 定位（fix #2 同因：与录制
-      // 追加交错时不整组覆盖）；回填目标与 stepIndex 同在事件到达时取值
-      const target = pickTargetRef.current;
-      updateDraft((prev) =>
-        pickedLocatorPatch(prev.steps, stepIndex, target, chain, frames),
-      );
-    };
-    const onRecordStep = (_event: unknown, ...args: unknown[]) => {
-      if (recordingOwnedRef.current !== true) return;
-      const payload = args[0] as
-        { step?: UitestStep; caseId?: number } | undefined;
-      if (payload?.step === undefined) return;
-      // 串写守卫（第三批 spec §3-5）：载荷 caseId 非空且≠本例 → 他例
-      // 编辑面的会话事件，忽略；缺席（空白拾取会话/旧主进程）= 现状行为
-      if (payload.caseId !== undefined && payload.caseId !== caseId) return;
-      insertStep(payload.step);
-    };
-    const onRecordStatus = (_event: unknown, ...args: unknown[]) => {
-      if (recordingOwnedRef.current !== true) return;
-      const payload = args[0] as
-        | {
-            status?: "started" | "stopped" | "failed";
-            error?: string;
-            caseId?: number;
-          }
-        | undefined;
-      if (payload?.status === undefined) return;
-      // 同款串写守卫：异例会话的 status 不驱动本视图按钮态
-      if (payload.caseId !== undefined && payload.caseId !== caseId) return;
-      if (payload.status === "started") {
-        setRecording(true);
-      } else {
-        if (payload.status === "stopped" && startInFlightRef.current) {
-          // 重开覆盖的中间态 stopped（fix round 2）：recordStart 在途时
-          // host 先 stop() 善后旧会话再 start()——不释放所有权、不翻转
-          // recording，紧随的 started 由本视图消费；started/failed 分支
-          // 不变（failed 仍释放——真失败，recordStart 亦将 reject）
-          return;
-        }
-        // 会话终结（stopped/failed）：所有权释放（final #1：停录冲刷窗
-        // 后移到此处——stopOwnedRecording 不再同步释放，stopped 到达前
-        // 的 flush recordStep 仍被消费）；拾取随会话终结一并复位
-        recordingOwnedRef.current = false;
-        stopInFlightRef.current = false;
-        setRecording(false);
-        setPickingKind(null);
-        if (payload.status === "failed") {
-          toast.error(
-            t("uitest:recorder.recordStoppedUnexpected", {
-              message: payload.error ?? "",
-            }),
-          );
-        }
-      }
-    };
-    const onPickResult = (_event: unknown, ...args: unknown[]) => {
-      if (recordingOwnedRef.current !== true) return;
-      const payload = args[0] as { result?: PickResult } | undefined;
-      if (payload?.result === undefined) return;
-      // 拾取闭环：提示条收起（随后回填/组装）；载荷带 frames 一并落步骤
-      // （PA 批 3 Task 8——源定位链回填与断言组装两处共用 withPickedFrames
-      // 三态；drag 目标行的回填不落 frames，见 pickedLocatorPatch）
-      setPickingKind(null);
-      if (payload.result.kind === "locator") {
-        applyPickedLocator(payload.result.chain, payload.result.frames);
-      } else {
-        insertStep(assertStepOf(payload.result));
-      }
-    };
-    // listener 签名 (event, ...args)（同 runStarted 口径）
-    const offs = [
-      window.ipcRenderer?.on("uitest:recordStep", onRecordStep),
-      window.ipcRenderer?.on("uitest:recordStatus", onRecordStatus),
-      window.ipcRenderer?.on("uitest:pickResult", onPickResult),
-    ];
-    return () => offs.forEach((off) => off?.());
-  }, [t, updateDraft, caseId]);
+  const folderName =
+    row.folderId === null
+      ? null
+      : (folders.data?.find((folder) => folder.id === row.folderId)?.name ??
+        null);
+  const credentialName =
+    row.credentialId === null
+      ? null
+      : (credentials.data?.find((item) => item.id === row.credentialId)?.name ??
+        null);
+  const running = stats.data?.runningCaseIds.includes(row.id) ?? false;
+  const flaky =
+    stats.data?.stats.find((stat) => stat.caseId === row.id)?.flaky === true;
+  const source: UitestCaseVersionSource | null =
+    versions.data?.[0]?.source ?? null;
 
-  // 录制启动参数（裁定 3）：baseUrl 仅绝对 http(s) 才传（相对地址主进程
-  // assertUrl 拒——渲染层判过后 about:blank 起步）；credentialId 非 null
-  // 才传键（主进程对 null 硬拒，无凭据=不传键）；caseId 恒传本例 id
-  // （第三批 spec §3-5——编辑面录制绑定本例，广播回来按其过滤防串写；
-  // 拾取空白会话的 recordStart({}) 不走本函数，保持不带 caseId）
-  function recordStartInputOf(): {
-    startUrl?: string;
-    credentialId?: number;
-    caseId?: number;
-  } {
-    const url = caseRow?.baseUrl ?? null;
-    return {
-      ...(url !== null && /^https?:\/\//i.test(url) ? { startUrl: url } : {}),
-      ...(draft?.credentialId != null
-        ? { credentialId: draft.credentialId }
-        : {}),
-      caseId,
-    };
+  /** 切标签页 / 翻页写回地址（replace，不堆历史）：以解析后的四个参数为底（tab /
+   *  edit / step / page，lib/case-detail-route 的 parseCaseDetailQuery 产物——不是
+   *  「当前地址上有什么就留什么」，别的参数不在这里续）——查看态不消费 step、
+   *  也不清掉它（B3-22）；编辑态地址上没有 edit（进编辑不写地址） */
+  function writeQuery(patch: Partial<CaseDetailParams>): void {
+    navigate(
+      toCasePath(row.id, {
+        tab: query.tab,
+        edit: query.edit || undefined,
+        step: query.step ?? undefined,
+        page: query.page,
+        ...patch,
+      }),
+      { replace: true },
+    );
   }
 
-  /** 本视图发起停录（按钮/退出编辑，fix #3；final #1 修订）：只置按钮
-   *  态与 stopInFlight——所有权延迟到 onRecordStatus 的 stopped 分支
-   *  释放：host.stop() 冲刷的末段 fill 步（recordStep 广播）在 stopped
-   *  前到达时所有权仍在、不被守卫丢弃；IPC 失败（无 stopped 可期）
-   *  .catch 兜底释放 */
-  function stopOwnedRecording() {
-    if (!recordingOwnedRef.current) return;
-    stopInFlightRef.current = true;
-    setRecording(false);
-    void UitestApi.recordStop().catch((e) => {
-      recordingOwnedRef.current = false;
-      stopInFlightRef.current = false;
-      toast.error(t("uitest:list.actionFailed", { message: mapIpcError(e) }));
-    });
+  /** 进某次运行的结果页：压栈，来路 state 带用例 id（运行页的返回判据读它） */
+  const openRun = (runId: number) =>
+    navigate(`${RUNS_PATH}/${runId}`, { state: { caseId: row.id } });
+
+  // 乐观锁基准（B3-7）：进入编辑态那一刻用例行的 updatedAt——保存时用它，不用保存
+  // 那一拍的行值。五个入口都经 enterEdit 记它；盘上恢复的草稿不存基准，取恢复那一刻
+  // 的行值；保存冲突后换成详情重取拉回来的行值（再存即覆盖，见 handleSaveEdit）
+  const lockBaseRef = useRef(row.updatedAt);
+  // 同一次 ?edit=1 只处理一次（见下面的 effect）
+  const handledEditRef = useRef(false);
+  // 编辑态下 ?step=N 每次变化消费一次（B3-22）：记下已消费的 N；退出编辑态后重新武装
+  const consumedStepRef = useRef<number | null>(null);
+  // 「录制」= 进编辑态并立刻开录（DR43）：置标记，等草稿非 null 的那一拍在 effect 里
+  // 开录——同一拍草稿还是 null（setState 还没回流），直接调 toggleRecord 读不到凭据
+  const wantRecordRef = useRef(false);
+
+  /** 进入编辑态（「编辑」「编辑信息」「录制」、?edit=1、恢复草稿五个入口都经这里）：
+   *  先记乐观锁基准，再按来源落草稿——盘上恢复的草稿由 restorePersisted 用当前基准
+   *  补缺的键（批 3 之前落的草稿没有目录 / 优先级 / 配置）。record 为真是「录制」
+   *  入口：进编辑态并开录（只对新建草稿有意义） */
+  function enterEdit({
+    restore = false,
+    record = false,
+  }: { restore?: boolean; record?: boolean } = {}) {
+    lockBaseRef.current = row.updatedAt;
+    setConfigIssues([]);
+    if (restore) draftState.restorePersisted();
+    else draftState.beginEdit();
+    if (record) {
+      wantRecordRef.current = true;
+      // 「录制」入口不消费地址上的 ?step=N（终审修复波 R-04）：步骤 effect 每次
+      // 进编辑态都会重新消费它——对「编辑」入口是对的（地址指到哪步就选哪步，
+      // DR2「地址即状态」），对录制却有副作用：选中步被推到第 N 步，录进步落进
+      // 第 N 步之后而不是尾部（R20）。预先标成已消费，录进步照旧落在尾部
+      consumedStepRef.current = query.step;
+    }
   }
 
-  // 卸载停录（final #2）：录制中路由离开（draft 干净 useBlocker 不拦）
-  // 不留孤儿 headed 会话（浏览器滞留、广播无消费者、tmp 登录态不回
-  // 收）。不走 stopOwnedRecording——冲刷无处落地=放弃（语义正确），
-  // 错误静默（卸载面无 toast 落点）
-  useEffect(
-    () => () => {
-      if (recordingOwnedRef.current) {
-        void UitestApi.recordStop().catch(() => {});
-      }
-    },
-    [],
-  );
+  // 「录制」入口的落地：草稿出来了（凭据读得到）才开录，随即清标记（只开一次）
+  useEffect(() => {
+    if (!wantRecordRef.current || draft === null) return;
+    wantRecordRef.current = false;
+    void recorder.toggleRecord();
+  });
 
-  async function handleToggleRecord() {
-    if (recording) {
-      stopOwnedRecording();
+  // 接住 ?edit=1（DR5 / DR25：新建用例对话框创建成功后的落点）：用例加载完
+  // （CasePage 只在就绪态挂载）、内存里没有草稿、盘上也没有 persisted 草稿、且这行
+  // 可编辑才进编辑态——走的是「编辑」同一条路（没有编辑入口的行——已发布行、步骤
+  // 解析不了的行——同样进不去）。无论进没进都只删 edit 一个参数（replace，不留一条
+  // 带参历史——不清的话，之后每次回到非编辑态（取消）都会被再拉回编辑态；tab /
+  // step / page 留着，13-A 的 writeQuery 同一口径）。同一次 ?edit=1 只处理一次：
+  // RouterProvider 把路由状态同步给 React 要滞后一拍（实测：router.state 已清参、
+  // useSearchParams 还读到带参的旧地址）——这期间别的更新（取消编辑、丢弃草稿）让
+  // effect 重跑，不能再进一次编辑态、也不能再发一次清参导航。参数从地址上消失后
+  // 重新武装，之后再来的 ?edit=1 照常接
+  useEffect(() => {
+    if (!query.edit) {
+      handledEditRef.current = false;
       return;
     }
-    // 所有权先行（乐观）：host started 广播可能先于 invoke 应答到达，
-    // 成功后置位会丢 started（按钮不翻转）；启动失败即释放。在途标记
-    // finally 清——重开覆盖的中间态 stopped 在途窗口内不释放所有权
-    // （fix round 2）
-    recordingOwnedRef.current = true;
-    startInFlightRef.current = true;
-    try {
-      await UitestApi.recordStart(recordStartInputOf());
-    } catch (e) {
-      recordingOwnedRef.current = false;
-      // 凭据解封失败等拒录（此路径主进程未起 host、无 failed 广播）
-      toast.error(
-        t("uitest:recorder.recordStartFailed", { message: mapIpcError(e) }),
-      );
-    } finally {
-      startInFlightRef.current = false;
+    if (handledEditRef.current) return;
+    handledEditRef.current = true;
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete("edit");
+        return next;
+      },
+      { replace: true },
+    );
+    if (draft !== null || persisted || !canEdit) return;
+    enterEdit();
+    // enterEdit 读的是这一拍的 row / draftState：effect 只在这几个值变化时重跑，
+    // 重跑时 handledEditRef 已拦住后续
+  }, [query.edit, draft, persisted, canEdit, setSearchParams]);
+
+  // 编辑态消费 ?step=N（DR5 / B3-22：从运行结果页「在编辑器里看这一步」跳来）：
+  // 选中第 N 步（从 0 起的顶层序号）——recorder 的选中步 ref 与编辑器的展开卡都推到
+  // 那一步；越界的 N 落到最后一步。每次 N 变化消费一次；查看态忽略它、不主动清掉
+  useEffect(() => {
+    if (!editing) {
+      consumedStepRef.current = null;
+      return;
     }
-  }
-
-  /** 拾取入口共用（定位行选取/断言下拉）：无录制会话先开空白会话承载
-   *  拾取（R19——拾取完不自动停，用户继续用或手动停）；所有权先行
-   *  同 handleToggleRecord（fix #4） */
-  async function runPick(kind: AssertPickKind | "locator"): Promise<void> {
-    if (!recording) {
-      recordingOwnedRef.current = true;
-      startInFlightRef.current = true;
-      try {
-        await UitestApi.recordStart({});
-      } catch (e) {
-        recordingOwnedRef.current = false;
-        toast.error(
-          t("uitest:recorder.recordStartFailed", { message: mapIpcError(e) }),
-        );
-        return;
-      } finally {
-        startInFlightRef.current = false;
-      }
+    if (
+      draft === null ||
+      query.step === null ||
+      consumedStepRef.current === query.step
+    ) {
+      return;
     }
-    try {
-      await UitestApi.pickStart(kind);
-      // 拾取模式已进入：提示条出现（失败不置位——模式未开不该挂提示）
-      setPickingKind(kind);
-    } catch (e) {
-      toast.error(t("uitest:list.actionFailed", { message: mapIpcError(e) }));
-    }
-  }
+    consumedStepRef.current = query.step;
+    const last = draft.steps.length - 1;
+    if (last < 0) return;
+    const index = Math.min(query.step, last);
+    recorder.onSelectedChange(index);
+    pushEditorSelect(index);
+  });
 
-  /** 取消拾取（第三批 spec §3-3）：本地先复位提示条 + 调 pickCancel——
-   *  主进程 cancelPick 同步吞错（无活页静默、无事件回流），失败也不
-   *  留悬挂提示（用户可再发起拾取覆盖） */
-  function handleCancelPick() {
-    setPickingKind(null);
-    void UitestApi.pickCancel().catch(() => {});
-  }
-
-  /** 定位链行「选取元素」（PA 批 4a：第二参 chain 标识回填到哪条定位链——
-   *  缺省步骤的源定位链，"to" 为 drag 目标定位链 step.to） */
-  function handlePickLocator(hintIndex: number, chain: PickChain = "locators") {
-    pickTargetRef.current = { hintIndex, chain };
-    void runPick("locator");
-  }
-
-  function handlePickAssert(kind: AssertPickKind) {
-    void runPick(kind);
-  }
-
-  /** 取消编辑（fix #3 裁定）：录制中先停录——退出编辑即放弃本条落点，
-   *  录制产物无处落地的会话不该悬空 */
+  /** 取消编辑：录制中先停录（fix #3 裁定：退出编辑即放弃本条落点，录制产物无处
+   *  落地的会话不该悬空），拾取进行中收拾取（终审修复波 R-05 同族——否则提示条随
+   *  草稿消失、拾取会话却还在主进程里挂着），丢掉草稿（盘上已落的草稿留着，可
+   *  恢复）、清掉配置的标红 */
   function handleCancelEdit() {
-    if (recording) stopOwnedRecording();
+    if (recorder.recording) recorder.stopOwnedRecording();
+    if (recorder.pickingKind !== null) recorder.cancelPick();
+    setConfigIssues([]);
     draftState.cancelEdit();
   }
 
-  // 凭据下拉数据源（R9）：仅编辑态拉取（CredentialPanel 同查询键）
-  const credentialsQuery = useQuery({
-    queryKey: ["uitest", "credentials"],
-    queryFn: () => UitestApi.credentialList(),
-    enabled: draft !== null,
-  });
-  const credentials = useMemo(
-    () => credentialsQuery.data ?? [],
-    [credentialsQuery.data],
-  );
-
-  // 路由脏守卫（data router 前提——useBlocker 要求 DataRouterContext）：
-  // dirty 时拦截离开，confirm 决定 proceed/reset（离开保留草稿可恢复）
-  const blocker = useBlocker(draftState.dirty);
+  // 路由脏守卫（data router 前提——useBlocker 要求 DataRouterContext）：草稿脏
+  // （目录 / 优先级 / 配置都在草稿里，B3-6）时拦截离开，确认框（useConfirm）决定
+  // proceed / reset——离开保留草稿可恢复。只拦「离开本页」：目标地址的 pathname 变了
+  // 才拦——切标签页 / 翻页 / 清 ?edit=1 都是同一 pathname 下的 replace 导航，草稿还在
+  // 内存里，不是离开（按 dirty 一个布尔拦的话，脏着的时候连标签页都切不了）。
+  // 判定函数的身份要稳定（useBlocker 的 effect 以它为依赖，每次渲染换新会把 blocked
+  // 态删掉重建——确认框开着时切换语言那条就坏了）：脏态经 ref 读。
+  // 确认框是异步的：同一次拦截只问一次——记下已问过的那次拦截的目标 location
+  // （blocker 停在 blocked 期间它是同一个对象，reset / proceed 之后再拦是新对象）。
+  // effect 的依赖在拦截期间可能变（t 随切换语言换新），重跑时不能再问：再问会把前一
+  // 个按「取消」结掉——等于替用户选了留下，框里剩下的那个点「离开」也不再放行。
+  // returnFocusTo 不传（B3-16 的缺省：还给守卫触发前聚焦的元素）
+  const { confirm: confirmLeave, dialog: leaveDialog } = useConfirm();
+  const dirtyRef = useRef(dirty);
   useEffect(() => {
-    if (blocker.state === "blocked") {
-      const leave = window.confirm(t("uitest:detail.leaveDirtyBody"));
+    dirtyRef.current = dirty;
+  }, [dirty]);
+  const blockLeave = useCallback<BlockerFunction>(
+    ({ currentLocation, nextLocation }) =>
+      dirtyRef.current && nextLocation.pathname !== currentLocation.pathname,
+    [],
+  );
+  const blocker = useBlocker(blockLeave);
+  const askedLocationRef = useRef<Location | null | undefined>(undefined);
+  useEffect(() => {
+    if (blocker.state !== "blocked") return;
+    const target = blocker.location;
+    if (askedLocationRef.current === target) return;
+    askedLocationRef.current = target;
+    void confirmLeave({
+      title: t("uitest:detail.leaveDirtyTitle"),
+      description: t("uitest:detail.leaveDirtyBody"),
+      confirmLabel: t("uitest:detail.leaveConfirm"),
+      destructive: true,
+    }).then((leave) => {
       if (leave) blocker.proceed();
       else blocker.reset();
-    }
-  }, [blocker, t]);
-
-  // 详情态回填 store（T10 契约）；选中回填按 id 门控——同 id 的数据刷新
-  // （启停/编辑保存/窗口聚焦 refetch）不重放 setCurrentCase 的整体复位，
-  // 防展开中的运行详情被 store 清掉；离开详情复位选中用例（连带运行态）
-  const selectedIdRef = useRef<number | null>(null);
-  useEffect(() => {
-    const nextId = caseRow?.id ?? null;
-    if (nextId === selectedIdRef.current) return;
-    selectedIdRef.current = nextId;
-    setCurrentCase(caseRow);
-  }, [caseRow, setCurrentCase]);
-  useEffect(() => () => setCurrentCase(null), [setCurrentCase]);
-  useEffect(() => {
-    setCurrentCaseError(
-      caseQuery.error !== null ? mapIpcError(caseQuery.error) : null,
-    );
-  }, [caseQuery.error, setCurrentCaseError]);
-  useEffect(() => {
-    setCurrentCaseRuns(runs);
-  }, [runs, setCurrentCaseRuns]);
-
-  // 查无此用例（非加载态）：toast 后回列表（effect 内导航，防渲染期跳转）
-  useEffect(() => {
-    if (
-      !caseQuery.isLoading &&
-      caseQuery.data === null &&
-      !notFoundRef.current
-    ) {
-      notFoundRef.current = true;
-      toast.error(t("uitest:detail.notFound"));
-      navigate("/module/ai/uitest", { replace: true });
-    }
-  }, [caseQuery.isLoading, caseQuery.data, navigate, t]);
-
-  async function invalidateCase() {
-    await queryClient.invalidateQueries({
-      queryKey: ["uitest", "case", caseId],
     });
-    await queryClient.invalidateQueries({ queryKey: ["uitest", "cases"] });
-  }
+  }, [blocker, confirmLeave, t]);
 
-  async function handleToggle(next: boolean) {
-    try {
-      await UitestApi.caseUpdate(caseId, { enabled: next });
-      await invalidateCase();
-    } catch (e) {
-      toast.error(t("uitest:list.actionFailed", { message: mapIpcError(e) }));
-    }
-  }
-
-  async function handleReplay() {
-    setRunning(true);
-    try {
-      const summary = await UitestApi.runCase(caseId);
-      await queryClient.invalidateQueries({
-        queryKey: ["uitest", "runs", caseId],
-      });
-      // 自动展开的详情键一并失效（fix round 2）：runStarted 自动展开挂载
-      // 的 ["uitest","run",runId] 查询无人失效会永远渲染 running 徽标 +
-      // 空步骤（refetchOnWindowFocus:false + staleTime 下永不 refetch），
-      // 「让 AI 修复」/失败截图不出现
-      await queryClient.invalidateQueries({
-        queryKey: ["uitest", "run", summary.id],
-      });
-      await invalidateCase();
-      setExpandedRunId(summary.id);
-      toast.success(
-        t("uitest:list.toastRunDone", {
-          status: t(runStatusKey(summary.status)),
-        }),
-      );
-    } catch (e) {
-      // 失败路径后端也已收口 error run 落库，运行历史一并刷新；自动展开
-      // 的详情同样失效（runId 取 runStarted 记录——catch 无 summary）
-      await queryClient.invalidateQueries({
-        queryKey: ["uitest", "runs", caseId],
-      });
-      if (liveRunIdRef.current !== null) {
-        await queryClient.invalidateQueries({
-          queryKey: ["uitest", "run", liveRunIdRef.current],
-        });
-      }
-      toast.error(t("uitest:list.actionFailed", { message: mapIpcError(e) }));
-    } finally {
-      setRunning(false);
-    }
-  }
-
-  // 统一编辑态保存（元数据/凭据/步骤一次保存一次乐观锁，spec R8/R9）：
-  // 前置完整度闸（firstIncompleteStep 单源——团队区 CentralCaseEditor 共用，
-  // 首个不完整步 toast 拦截）→ 前置 schema 校验（stepsDraftError，PA 批 4b
-  // 合并后补充修复——完整度闸不镜像的规则，如上传文件名含 / 或反斜杠、
-  // 内容长度上限；toast 带原因，JSON 模式既有同款错误面）→ caseUpdate patch
-  // 含 expectedUpdatedAt →
-  // clearPersisted+cancelEdit → invalidateCase；冲突（CaseStaleConflictError）
-  // 不 cancelEdit——保持编辑态由用户决定，toast + invalidateCase 拉新行
-  // （重试即用新 updatedAt，无需重进编辑）。字段语义（终审 #1/#2）：
-  // baseUrl/description 恒发（空串=清空——条件展开「不传键不更新」≠「清空」；
-  // IPC caseUpdate 收 string、DB 列空串可存）；stepsJson 仅 steps 深不等
-  // 才发——repo 以文本不等判清视觉基线，库内可能是带排版原文
-  // （CreateCaseDialog 原样透传），恒发 compact 序列化会误清基线（含
-  // 「改了又改回」假阳性）；tagsJson 维持恒发（"[]" 即清标签）
+  /** 保存（DR43：一个动作、至多三次调用）。闸的次序照旧页 handleSaveEdit——
+   *  1. 草稿基准解析不了（只有经「恢复草稿」进来的编辑面会碰到）→ toast 带原因，不发请求
+   *     （终审修复波：解析失败会被吞成空草稿，完整度门对空数组放行）；
+   *  2. 完整度闸（firstIncompleteStep 单源——团队区 CentralCaseEditor 共用）；
+   *  3. schema 校验（stepsDraftError，台账 P3-12——完整度闸不镜像的规则：上传文件名
+   *     含 / 或反斜杠、内容长度上限等；落库后详情面即转只读，编辑器里没有修复出口）；
+   *  4. 配置校验（B3-12：渲染层先做一遍，文案走 i18n；主进程再裁决一次）——只在配置
+   *     改了（configJsonToWire 有产出）时才跑：库里合法的 {"vars":{"a":""}} 读出草稿即报
+   *     varValueRequired，先校验的话只改名称的保存也会被拦（Task 8 的订正）；拦下后切到
+   *     配置标签页、issues 交给 ConfigTab 标红；
+   *  5. caseUpdate 带乐观锁。字段语义（终审 #1/#2）：baseUrl/description 恒发（空串=
+   *     清空——条件展开「不传键不更新」≠「清空」）；stepsJson 仅 steps 深不等才发
+   *     （repo 以文本不等判清视觉基线，库内可能是带排版原文，恒发 compact 序列化会误清
+   *     基线，含「改了又改回」假阳性）；tagsJson 恒发（"[]" 即清标签）；configJson 只在
+   *     与库内值归一后不同才发（否则没配过配置的用例每次保存都多出一版；null = 清掉）。
+   *  成功后依次：clearPersisted → cancelEdit → 录制中就停录 → 目录与优先级和用例行
+   *  当前值不同才各调一次专用通道（不带锁、失败只 toast、不回滚）→ 失效（详情键、
+   *  版本、列表——经 invalidateAfterCaseWrite 一次调全，见函数内注释）→
+   *  toast「已保存」。冲突（CaseStaleConflictError）不 cancelEdit——保持编辑态由
+   *  用户决定：toast 说明后果（staleConflictSave）+ 经 invalidateAfterCaseWrite
+   *  失效（详情键在内，版本与用例列表一并——别人写过这一行；R-02）拉新行，拉回后
+   *  基准换成缓存里的行值（评审前补修：B3-7 堵的是「不知道就被覆盖」——toast 之后
+   *  用户是知情的，再点「保存」带新基准、以草稿覆盖对方那次修改；重取失败时
+   *  缓存里没有更新的行，基准等于没换，下一次保存再冲突一次、再提示一次）。其余
+   *  失败同样保持编辑态。保存不导航 */
   async function handleSaveEdit() {
-    if (draft === null || caseRow === null) return;
-    // 保险（终审修复波）：草稿基准解析不了——解析失败会被吞成空草稿，
-    // 完整度门对空数组放行；编辑入口此时已收走，这一道管的是经「恢复
-    // 草稿」进来的编辑面（旧草稿不能写回去覆盖解析不了的步骤）
+    const current = draft;
+    if (current === null) return;
     if (stepsError !== null) {
       toast.error(stepsReadOnlyNote(t, stepsError));
       return;
     }
-    const incomplete = firstIncompleteStep(draft.steps);
+    const incomplete = firstIncompleteStep(current.steps);
     if (incomplete !== null) {
       toast.error(
         t("uitest:editor.incomplete", {
@@ -916,40 +807,67 @@ export default function CaseDetailView() {
       );
       return;
     }
-    // schema 校验（PA 批 4b 合并后补充修复，台账 P3-12）：过不了 schema 的
-    // 步骤落库后详情面即转只读（上方 stepsError 守卫），编辑器里没有修复出口
-    // ——在这里拦下、保持编辑态让用户就地改
-    const draftError = stepsDraftError(draft.steps);
+    const draftError = stepsDraftError(current.steps);
     if (draftError !== null) {
       toast.error(t("uitest:editor.stepsInvalid", { message: draftError }));
       return;
     }
+    const configJson = configJsonToWire(current.config, row.configJson);
+    if (configJson !== undefined) {
+      // 带基准（终审修复波 C-01）：库内原样、没碰过的空值行不拦——那些是 core
+      // 收的形态，用户只改了配置里别的键不该被它们挡住
+      const issues = validateConfigDraft(current.config, saved.config);
+      if (issues.length > 0) {
+        setConfigIssues(issues);
+        writeQuery({ tab: "config" });
+        toast.error(t(issues[0].messageKey));
+        return;
+      }
+    }
+    setConfigIssues([]);
     setSaving(true);
     try {
-      await UitestApi.caseUpdate(caseId, {
-        name: draft.name.trim(),
-        baseUrl: draft.baseUrl.trim(),
-        description: draft.description,
-        tagsJson: JSON.stringify(tagsToArray(draft.tags)),
-        credentialId: draft.credentialId,
-        // 仅 steps 深不等才发键（savedDraft 理论非空——null 时
-        // JSON.stringify(undefined) 恒不等字符串，保守发键）
-        ...(JSON.stringify(draft.steps) !== JSON.stringify(savedDraft?.steps)
-          ? { stepsJson: serializeSteps(draft.steps) }
+      await UitestApi.caseUpdate(row.id, {
+        name: current.name.trim(),
+        baseUrl: current.baseUrl.trim(),
+        description: current.description,
+        tagsJson: JSON.stringify(tagsToArray(current.tags)),
+        credentialId: current.credentialId,
+        ...(JSON.stringify(current.steps) !== JSON.stringify(saved.steps)
+          ? { stepsJson: serializeSteps(current.steps) }
           : {}),
-        expectedUpdatedAt: caseRow.updatedAt,
+        ...(configJson !== undefined ? { configJson } : {}),
+        expectedUpdatedAt: lockBaseRef.current,
       });
       draftState.clearPersisted();
       draftState.cancelEdit();
-      // 保存成功即退出编辑：录制中先停录（fix #3——同取消路径，本条已
-      // 落库、后续录制步骤无处落地的会话不悬空）
-      if (recording) stopOwnedRecording();
-      await invalidateCase();
-      toast.success(t("uitest:detail.stepsSaved"));
+      // 保存成功即退出编辑：录制中先停录（fix #3——同取消路径，本条已落库、后续
+      // 录制步骤无处落地的会话不悬空）
+      if (recorder.recording) recorder.stopOwnedRecording();
+      await applyMetaEdit(current, row);
+      // 详情键在 ["uitest","cases"] 前缀之下（B3-5）：invalidateAfterCaseWrite 的
+      // 前缀失效一并盖到它，不再单独失效详情键——两次失效同一拍各触发一次重取
+      // （第二次 cancelRefetch 掉第一次），caseGet 会多打一次
+      await invalidateAfterCaseWrite(queryClient);
+      toast.success(t("uitest:detail.saved"));
     } catch (e) {
       if (e instanceof CaseStaleConflictError) {
-        toast.error(t("uitest:detail.staleConflict"));
-        await invalidateCase();
+        // 冲突没有写入：拉新行（让用户看到别人改了什么）。冲突意味着别人写过这
+        // 一行——版本列表与用例列表都变了，而 toast 让用户「到版本历史里看」；
+        // 应用缺省 staleTime 30 秒，只失效详情键的话 30 秒内看到的是旧列表（终审
+        // 修复波 R-02）：走 invalidateAfterCaseWrite（详情键在 ["uitest","cases"]
+        // 前缀之下，是它的超集）
+        toast.error(t("uitest:detail.staleConflictSave"));
+        await invalidateAfterCaseWrite(queryClient);
+        // 基准换成缓存里当前的行值（评审前补修，见 handleSaveEdit 头注）：重取
+        // 成功就是别人存过的那一版，再点「保存」带新基准——以草稿覆盖对方那次
+        // 修改。重取失败时缓存留的是失败前的行：有比基准新的就用它（那一版已经
+        // 显示在页面上、toast 也说明了后果），没有等于没换——下一次保存再冲突
+        // 一次、再提示一次。行读不到（查无此用例）不动
+        const latest = queryClient.getQueryData<UitestCaseRow | null>(
+          caseDetailKey(row.id),
+        );
+        if (latest != null) lockBaseRef.current = latest.updatedAt;
       } else {
         toast.error(t("uitest:list.actionFailed", { message: mapIpcError(e) }));
       }
@@ -958,448 +876,237 @@ export default function CaseDetailView() {
     }
   }
 
-  // 删除入口（confirm 二次确认 → caseDelete 应用层级联清运行与截图 →
-  // toast + 回列表）；centralId 非空团队只读行不渲染入口（R69）
-  async function handleDelete() {
-    if (caseRow === null) return;
-    const confirmed = window.confirm(
-      t("uitest:detail.deleteConfirmBody", { name: caseRow.name }),
-    );
-    if (!confirmed) return;
-    try {
-      await UitestApi.caseDelete(caseId);
-      toast.success(t("uitest:detail.caseDeleted"));
-      navigate("/module/ai/uitest");
-    } catch (e) {
-      toast.error(t("uitest:list.actionFailed", { message: mapIpcError(e) }));
-    }
-  }
+  // 标题行拿到的动作：删除成功后离开详情页去用例页（requestDelete 回 true = 已删）
+  const headerActions: CaseActions = {
+    ...actions,
+    requestDelete: async (opts) => {
+      // 删除进行中停掉详情查询：删除成功后的 ["uitest","cases"] 前缀失效（B3-5 起
+      // 盖到详情键）不会把还挂着的本页重拉成「查无此用例」的空态——旧页同一道考虑
+      onDetailHeldChange(true);
+      const deleted = await actions.requestDelete(opts);
+      if (deleted) navigate(CASES_PATH);
+      else onDetailHeldChange(false);
+      return deleted;
+    },
+  };
 
-  // 导出 spec（三期 Task 8，R39 逃生舱）：渲染层生成模板（lib/spec-export
-  // 纯模板零依赖）→ 主进程保存对话框写盘（uitest:exportSpec）；步骤 JSON
-  // 非法与 IPC 失败 toast，用户取消静默
-  async function handleExportSpec() {
-    if (caseRow === null) return;
-    const outcome = buildSpecSource({
-      name: caseRow.name,
-      baseUrl: caseRow.baseUrl,
-      stepsJson: caseRow.stepsJson,
-    });
-    if (outcome.code === null) {
-      toast.error(t("uitest:detail.exportFailed", { message: outcome.error }));
-      return;
-    }
-    try {
-      const saved = await UitestApi.exportSpec(caseRow.name, outcome.code);
-      if (saved !== null) {
-        toast.success(t("uitest:detail.specExported"));
-      }
-    } catch (e) {
-      toast.error(t("uitest:detail.exportFailed", { message: mapIpcError(e) }));
-    }
-  }
-
-  // 顶栏：返回 + 用例名 + 删除/导出 spec/重放（AI 修复入口挂在失败 run 详情内）
-  usePageHeader(
-    caseRow
-      ? {
-          leading: (
-            <IconTooltip label={t("uitest:detail.back")}>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-7 w-7"
-                aria-label={t("uitest:detail.back")}
-                onClick={() => navigate("/module/ai/uitest")}
-              >
-                <ArrowLeft className="h-4 w-4" />
-              </Button>
-            </IconTooltip>
-          ),
-          title: (
-            <h2 className="truncate text-sm font-semibold text-foreground">
-              {caseRow.name}
-            </h2>
-          ),
-          trailing: (
-            <div className="flex items-center gap-2">
-              {caseRow.centralId === null && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-7 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
-                  onClick={() => void handleDelete()}
-                >
-                  <Trash2 className="h-4 w-4" />
-                  {t("uitest:detail.deleteCase")}
-                </Button>
-              )}
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-7 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
-                onClick={() => void handleExportSpec()}
-              >
-                <Download className="h-4 w-4" />
-                {t("uitest:detail.exportSpec")}
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-7 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
-                disabled={running}
-                onClick={() => void handleReplay()}
-              >
-                {running ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Play className="h-4 w-4" />
-                )}
-                {t("uitest:detail.replay")}
-              </Button>
-            </div>
-          ),
-        }
-      : null,
-  );
-
-  if (caseQuery.isError) {
-    return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
-        <CircleAlert className="h-10 w-10 text-destructive/60" />
-        <p className="text-sm text-destructive">
-          {t("uitest:detail.loadFailed", {
-            message: mapIpcError(caseQuery.error),
-          })}
-        </p>
-        <Button
-          variant="outline"
-          className="hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
-          onClick={() => void caseQuery.refetch()}
-        >
-          {t("uitest:list.retry")}
-        </Button>
-      </div>
-    );
-  }
-
-  if (caseRow === null) {
-    return (
-      <div className="flex flex-1 items-center justify-center">
-        <Loader2 className="h-5 w-5 animate-spin text-primary" />
-      </div>
-    );
-  }
+  const counts: TabCounts = {
+    steps:
+      editing && draft !== null
+        ? draft.steps.length
+        : countSteps(row.stepsJson),
+    runs: runs.data?.total ?? null,
+    config: null,
+    versions: versions.data?.length ?? null,
+  };
 
   return (
-    <div className="flex h-full flex-col">
-      <div className="flex flex-1 overflow-hidden">
-        {/* 左栏：信息行 + 步骤区（编辑态：元数据表单 + StepsEditor + 保存条） */}
-        <div className="w-[62%] space-y-4 overflow-y-auto p-4">
-          {draft === null ? (
-            <>
-              {/* 草稿恢复提示条（R6 消费方契约）：persisted 且未在编辑才
-                  显示——restorePersisted 后 persisted 仍 true，仅凭
-                  persisted 门控会横幅滞留 */}
-              {draftState.persisted && (
-                <div className="flex items-center justify-between gap-3 rounded-lg border border-primary/30 bg-primary-subtle px-3 py-2">
-                  <span className="text-sm text-foreground">
-                    {t("uitest:detail.draftFound")}
-                  </span>
-                  <div className="flex shrink-0 gap-2">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="h-7 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
-                      onClick={() => draftState.restorePersisted()}
-                    >
-                      {t("uitest:detail.restoreDraft")}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="h-7 hover:bg-primary-subtle hover:text-primary"
-                      onClick={() => draftState.clearPersisted()}
-                    >
-                      {t("uitest:detail.discardDraft")}
-                    </Button>
-                  </div>
-                </div>
-              )}
-              <div className="space-y-1.5 rounded-lg border border-border/50 p-3">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <h3 className="truncate text-sm font-semibold text-foreground">
-                      {caseRow.name}
-                    </h3>
-                    <p className="truncate text-xs text-muted-foreground">
-                      {t("uitest:detail.baseUrl")}：{caseRow.baseUrl ?? "-"}
-                    </p>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-2">
-                    {caseRow.centralId === null && stepsError === null && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="h-7 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
-                        onClick={() => draftState.beginEdit()}
-                      >
-                        {t("uitest:detail.editCase")}
-                      </Button>
-                    )}
-                    <Label className="text-xs text-muted-foreground">
-                      {t("uitest:detail.enabled")}
-                    </Label>
-                    <Switch
-                      checked={caseRow.enabled}
-                      onCheckedChange={(next) => void handleToggle(next)}
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-medium text-foreground">
-                    {t("uitest:detail.stepsTitle")}
-                    <span className="ml-1.5 text-xs font-normal text-muted-foreground">
-                      {t("uitest:detail.stepsCount", { count: stepCount })}
-                    </span>
-                  </h3>
-                  {caseRow.centralId === null && stepsError === null && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="h-7 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
-                      onClick={() => draftState.beginEdit()}
-                    >
-                      {t("uitest:detail.editSteps")}
-                    </Button>
-                  )}
-                </div>
-                {stepsError !== null && (
-                  <p
-                    data-testid="steps-readonly-note"
-                    className="text-xs text-destructive"
-                  >
-                    {stepsReadOnlyNote(t, stepsError)}
-                  </p>
-                )}
-                <StepTimeline stepsJson={caseRow.stepsJson} />
-              </div>
-            </>
-          ) : (
-            <>
-              {/* 元数据表单（名称/入口地址/描述/标签/登录态凭据，R9）；
-                  sr-only 前缀作无障碍名（编辑模式上下文 + 字段名） */}
-              <div className="space-y-3 rounded-lg border border-border/50 p-3">
-                <div className="space-y-1.5">
-                  <Label htmlFor="case-edit-name">
-                    <span className="sr-only">
-                      {t("uitest:detail.editCase")}{" "}
-                    </span>
-                    {t("uitest:create.name")}
-                  </Label>
-                  <Input
-                    id="case-edit-name"
-                    value={draft.name}
-                    onChange={(e) =>
-                      draftState.update({ name: e.target.value })
-                    }
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="case-edit-base-url">
-                    <span className="sr-only">
-                      {t("uitest:detail.editCase")}{" "}
-                    </span>
-                    {t("uitest:detail.baseUrl")}
-                  </Label>
-                  <Input
-                    id="case-edit-base-url"
-                    value={draft.baseUrl}
-                    onChange={(e) =>
-                      draftState.update({ baseUrl: e.target.value })
-                    }
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="case-edit-description">
-                    <span className="sr-only">
-                      {t("uitest:detail.editCase")}{" "}
-                    </span>
-                    {t("uitest:detail.description")}
-                  </Label>
-                  <Textarea
-                    id="case-edit-description"
-                    value={draft.description}
-                    className="min-h-16"
-                    onChange={(e) =>
-                      draftState.update({ description: e.target.value })
-                    }
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="case-edit-tags">
-                    <span className="sr-only">
-                      {t("uitest:detail.editCase")}{" "}
-                    </span>
-                    {t("uitest:detail.tags")}
-                  </Label>
-                  <Input
-                    id="case-edit-tags"
-                    value={draft.tags}
-                    onChange={(e) =>
-                      draftState.update({ tags: e.target.value })
-                    }
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="case-edit-credential">
-                    <span className="sr-only">
-                      {t("uitest:detail.editCase")}{" "}
-                    </span>
-                    {t("uitest:detail.credential")}
-                  </Label>
-                  <Select
-                    value={
-                      draft.credentialId === null
-                        ? "none"
-                        : String(draft.credentialId)
-                    }
-                    onValueChange={(value) =>
-                      draftState.update({
-                        credentialId: value === "none" ? null : Number(value),
-                      })
-                    }
-                  >
-                    <SelectTrigger id="case-edit-credential" className="h-8">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="none">
-                        {t("uitest:detail.credentialNone")}
-                      </SelectItem>
-                      {credentials.map((credential) => (
-                        <SelectItem
-                          key={credential.id}
-                          value={String(credential.id)}
-                        >
-                          {credential.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-
-              {/* 步骤编辑（StepsEditor 受控挂载，Task 6）+ 底部保存/取消条 */}
-              <div className="space-y-2">
-                <h3 className="text-sm font-medium text-foreground">
-                  {t("uitest:detail.stepsTitle")}
-                  <span className="ml-1.5 text-xs font-normal text-muted-foreground">
-                    {t("uitest:detail.stepsCount", {
-                      count: draft.steps.length,
-                    })}
-                  </span>
-                </h3>
-                {/* 拾取进行中提示条（第三批 spec §3-3）：取消入口同区——
-                    现状拾取指示只在注入页内，渲染层此前无任何取消通道 */}
-                {pickingKind !== null && (
-                  <div
-                    data-testid="pick-hint"
-                    className="flex items-center justify-between gap-3 rounded-lg border border-primary/30 bg-primary-subtle px-3 py-2"
-                  >
-                    <span className="text-sm text-foreground">
-                      {t(
-                        pickingKind === "locator"
-                          ? "uitest:recorder.pickElement"
-                          : `uitest:recorder.${pickingKind}`,
-                      )}
-                      …
-                    </span>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="h-7 shrink-0 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
-                      data-testid="pick-cancel"
-                      onClick={handleCancelPick}
-                    >
-                      {t("uitest:recorder.cancelPick")}
-                    </Button>
-                  </div>
-                )}
-                <StepsEditor
-                  steps={draft.steps}
-                  onChange={(next) => draftState.update({ steps: next })}
-                  recording={recording}
-                  onToggleRecord={() => void handleToggleRecord()}
-                  onPickAssert={handlePickAssert}
-                  onSelectedChange={(index) => {
-                    selectedStepRef.current = index;
-                  }}
-                  onPick={handlePickLocator}
-                  externalSelect={externalSelect}
-                />
-                <div className="flex justify-end gap-2">
-                  <Button variant="ghost" size="sm" onClick={handleCancelEdit}>
-                    {t("common:cancel")}
-                  </Button>
-                  <Button
-                    size="sm"
-                    disabled={saving}
-                    onClick={() => void handleSaveEdit()}
-                  >
-                    {saving && <Loader2 className="h-4 w-4 animate-spin" />}
-                    {t("uitest:detail.save")}
-                  </Button>
-                </div>
-              </div>
-            </>
-          )}
-        </div>
-
-        {/* 右栏：运行历史 */}
-        <div className="flex w-[38%] min-w-0 flex-col border-l border-border/50">
-          <div className="flex items-center justify-between border-b border-border/50 px-4 py-3">
-            <h2 className="text-sm font-medium">
-              {t("uitest:detail.runsTitle", { count: runs.length })}
-            </h2>
-          </div>
-          {runsQuery.isError ? (
-            <p className="p-4 text-sm text-destructive">
-              {t("uitest:detail.runsLoadFailed", {
-                message: mapIpcError(runsQuery.error),
-              })}
-            </p>
-          ) : runsQuery.isLoading ? (
-            <div className="flex flex-1 items-center justify-center">
-              <Loader2 className="h-5 w-5 animate-spin text-primary" />
-            </div>
-          ) : runs.length === 0 ? (
-            <div className="flex flex-1 flex-col items-center justify-center gap-2 text-center">
-              <History className="h-8 w-8 text-muted-foreground/50" />
-              <p className="text-sm text-muted-foreground">
-                {t("uitest:detail.runsEmpty")}
-              </p>
-            </div>
-          ) : (
-            <div className="flex-1 overflow-y-auto">
-              {runs.map((run) => (
-                <RunRow
-                  key={run.id}
-                  run={run}
-                  caseRow={caseRow}
-                  expanded={expandedRunId === run.id}
-                  onToggle={() =>
-                    setExpandedRunId(expandedRunId === run.id ? null : run.id)
-                  }
-                />
-              ))}
-            </div>
-          )}
-        </div>
+    <>
+      <CaseHeader
+        row={row}
+        running={running}
+        flaky={flaky}
+        editing={editing}
+        canEdit={canEdit}
+        harFiles={harFiles}
+        starting={starting}
+        onBack={onBack}
+        onRun={() => void run()}
+        onReplayHar={(name) => void run(name)}
+        onRecord={() => enterEdit({ record: true })}
+        onEdit={() => enterEdit()}
+        onDuplicate={() => setDuplicateOpen(true)}
+        actions={headerActions}
+      />
+      {persisted && !editing && (
+        <DraftBanner
+          onRestore={() => enterEdit({ restore: true })}
+          onDiscard={draftState.clearPersisted}
+        />
+      )}
+      <TabBar
+        tab={query.tab}
+        counts={counts}
+        onSelect={(tab) => writeQuery({ tab })}
+      />
+      <div className="shrink-0 border-b border-border/50 px-3 py-2">
+        {editing && draft !== null ? (
+          // 编辑态：信息条换成信息表单（DR43；值是草稿的子集，改动直接回草稿）
+          <InfoForm
+            value={draft}
+            folders={folders.data ?? []}
+            credentials={credentials.data ?? []}
+            onChange={draftState.update}
+          />
+        ) : (
+          <InfoBar
+            row={row}
+            // 「x 由 … 修改」的时间与来源同源：都取最新一版（终审修复波 R-12）——
+            // row.updatedAt 会被启停这类不产生版本的写入刷新
+            modifiedAt={versions.data?.[0]?.createdAt ?? row.updatedAt}
+            folderName={folderName}
+            credentialName={credentialName}
+            source={source}
+            canEdit={canEdit}
+            onEdit={() => enterEdit()}
+          />
+        )}
       </div>
+      <div className="flex min-h-0 flex-1 flex-col gap-3 p-3">
+        {query.tab === "steps" && (
+          <StepsTab
+            row={row}
+            editing={editing}
+            draft={draft}
+            updateDraft={draftState.update}
+            recorder={editorRecorder}
+          />
+        )}
+        {query.tab === "runs" && (
+          <RunsTab
+            query={runs}
+            pageNo={query.page}
+            onRetry={() => void runs.refetch()}
+            onPageChange={(page) => writeQuery({ page })}
+            onOpenRun={openRun}
+          />
+        )}
+        {query.tab === "config" &&
+          (editing && draft !== null ? (
+            // 编辑态：配置可改、是草稿的一部分（B3-12）；「回放并运行」不出（B3-8）
+            <ConfigTab
+              value={draft.config}
+              readOnly={false}
+              onChange={(config) => draftState.update({ config })}
+              issues={configIssues}
+              harFiles={harFiles}
+              harStatus={harStatus}
+              onRetryHar={() => void har.refetch()}
+            />
+          ) : (
+            <ConfigTab
+              value={saved.config}
+              readOnly
+              onChange={notWired}
+              harFiles={harFiles}
+              harStatus={harStatus}
+              onRetryHar={() => void har.refetch()}
+              // 查看态的「查看 JSON」显示库内原文（终审修复波 C-05）
+              rawJson={row.configJson}
+              // 「回放并运行」查看态随标题行「运行 ▾」：两种行都给（DR46 回放是运行，
+              // 团队只读行照常——评审修复轮 1 M1）
+              onReplayHar={(name) => void run(name)}
+            />
+          ))}
+        {query.tab === "versions" && (
+          <VersionsTab
+            caseId={row.id}
+            currentVersion={row.version}
+            canRollback={canRollback}
+            expectedUpdatedAt={row.updatedAt}
+            // 回滚成功先把缓存里的行换成返回的行——只靠重取的话右栏会先短暂停在
+            // 回滚前的那一版（失效在 VersionsTab 里已照常做过）
+            onRolledBack={(updated) =>
+              queryClient.setQueryData(caseDetailKey(row.id), updated)
+            }
+          />
+        )}
+      </div>
+      {editing && (
+        // 编辑态底部固定「取消」「保存」（DR43）；保存期间「保存」禁用并转圈
+        <div
+          data-testid="case-edit-footer"
+          className="flex shrink-0 justify-end gap-2 border-t border-border/50 px-3 py-2"
+        >
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className={`h-7 ${HOVER_CLASS}`}
+            onClick={handleCancelEdit}
+          >
+            {t("common:cancel")}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            className="h-7"
+            disabled={saving}
+            onClick={() => void handleSaveEdit()}
+          >
+            {saving && (
+              <Loader2
+                className="h-3.5 w-3.5 animate-spin"
+                aria-hidden="true"
+              />
+            )}
+            {t("uitest:detail.save")}
+          </Button>
+        </div>
+      )}
+      {actions.confirmDialog}
+      {/* 离开守卫的确认框 */}
+      {leaveDialog}
+      {/* 登录态用例发布携带对话框：团队只读行没有发布入口，对话框也不挂 */}
+      {published ? null : (
+        <PublishCarryDialog
+          row={row}
+          open={actions.carryOpen}
+          onOpenChange={actions.setCarryOpen}
+          onPublish={(opts) => void actions.doPublish(opts)}
+        />
+      )}
+      {/* 复制用例对话框：源就是本用例，源下拉不给别的候选（cases=[]） */}
+      <DuplicateCaseDialog
+        open={duplicateOpen}
+        onOpenChange={setDuplicateOpen}
+        source={row}
+        cases={[]}
+        workspaceId={row.workspaceId}
+      />
+    </>
+  );
+}
+
+export default function CaseDetailView(): JSX.Element {
+  const { id } = useParams<{ id: string }>();
+  const caseId = Number(id);
+  const navigate = useNavigate();
+  const { starting, run } = useRunCase(caseId, (runId) =>
+    navigate(`${RUNS_PATH}/${runId}`, { state: { caseId } }),
+  );
+  // 删除进行中停掉详情查询（停用中的查询不算活动，前缀失效不重拉它）；取消或失败
+  // 后恢复——恢复时数据已过期会重取一次
+  const [detailHeld, setDetailHeld] = useState(false);
+  const caseQuery = useQuery({
+    queryKey: caseDetailKey(caseId),
+    queryFn: () => UitestApi.caseGet(caseId),
+    enabled: !detailHeld,
+  });
+  const back = useBack();
+  const row = caseQuery.data;
+  if (row === undefined) {
+    if (caseQuery.isError) {
+      return (
+        <CaseLoadError
+          error={caseQuery.error}
+          onRetry={() => void caseQuery.refetch()}
+        />
+      );
+    }
+    return <CaseLoading />;
+  }
+  if (row === null) return <CaseMissing onBack={back} />;
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <CasePage
+        key={row.id}
+        row={row}
+        starting={starting}
+        run={run}
+        onBack={back}
+        onDetailHeldChange={setDetailHeld}
+      />
     </div>
   );
 }

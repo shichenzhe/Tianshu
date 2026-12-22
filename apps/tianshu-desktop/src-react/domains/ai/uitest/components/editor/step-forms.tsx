@@ -61,7 +61,8 @@
  *   （消息包含）、download 可选 args.name（文件名 glob），两者无定位（免定位
  *   集合在 lib/frames-usage.ts：不出定位链编辑器与所在框架区块、闸不查
  *   frames、切过去只清不完整的 frames）。
- * 表单头 kind 图标复用 StepTimeline 的 KIND_ICON（导出化单源）。
+ * 表单头 kind 图标复用 components/step-kind 的 KIND_ICON（单源：与步骤时间线、
+ * 步骤编辑器同一份映射）。
  */
 import { useId, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -88,7 +89,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { KIND_ICON } from "../StepTimeline";
+import { KIND_ICON } from "../step-kind";
 import { kindLabelKey, parseStepsError } from "../../lib/display";
 import {
   formShowsFrameBlock,
@@ -763,7 +764,8 @@ function switchActAction(step: ActStep, action: ActStep["action"]): ActStep {
 
 /** drag 的目标定位链（PA 批 4a）——仅 ActForm 对 drag 步渲染：第二个
  *  LocatorChainEditor，行「选取元素」上提 onPick(hintIndex, "to")（未传
- *  onPick 不出按钮——与源定位链同口径），CaseDetailView 据此回填 step.to */
+ *  onPick 不出按钮——与源定位链同口径），详情页的录制编排
+ *  hooks/use-case-recorder 据此回填 step.to */
 interface DragTargetFieldProps {
   step: ActStep;
   onChange: StepSink;

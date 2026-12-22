@@ -8,7 +8,7 @@
 
 **Tech Stack:** TypeScript（Node 内建 only）、Vitest（packages 与桌面）、Jest（服务端）。
 
-**Spec:** `docs/superpowers/specs/2026-12-19-session-transcript-hooks-design.md`（§4 TR / §5 HK）；挂账出处 `docs/architecture/complexity-budget.md` 的 P3-38 (1)(3)(4)(5)(7)、P3-39 (11)(22)、P3-40 (5)(13)。
+**Spec:** `docs/superpowers/specs/2026-12-19-session-transcript-hooks-design.md`（§4 TR / §5 HK）；挂账出处 `docs/architecture/complexity-budget.md` 的 P3-170 (1)(3)(4)(5)(7)、P3-171 (11)(22)、P3-172 (5)(13)。
 
 ## Global Constraints
 
@@ -35,7 +35,7 @@
 **Interfaces:**
 - Produces（Task 2 消费）：`TRANSCRIPT_IMPORT_MAX_BYTES`（number，64 MiB）与 `TranscriptImportError` 新增的 `"TOO_LARGE"`，均从 `@tianshu/core/session-transcript` 导出；`messageIdOf(saved: unknown): number | undefined` 从同子路径导出。
 
-#### A 行查询分块（P3-38 (1)）
+#### A 行查询分块（P3-170 (1)）
 
 `findRows` 把全部 id 放进一条 `id IN (…)`，受 SQLite 绑定变量上限约束（旧版 999、新版 32766），约 3.2 万条消息的会话全量重建即失败。改为升序分块查询后拼接：
 
@@ -75,7 +75,7 @@ const ROW_QUERY_CHUNK = 900;
 - [ ] 新增用例「行查询按 900 条分块」：2000 个 id 的重建 → `findMany` 恰被调 3 次、三段的 `in` 长度为 900 / 900 / 200、每段升序；返回行与替身库按 id 升序给出的全量一致。
 - [ ] 既有用例若断言过「未排序 id 原样进 `in`」，按新行为改断言并在报告里列出改了哪几条（只许改调用参数顺序类断言，不许改结果断言）。
 
-#### B 导入加固（P3-38 (4)）
+#### B 导入加固（P3-170 (4)）
 
 **体积上限**。`importer.ts` 导出常量，并在纯函数入口兜底：
 
@@ -163,7 +163,7 @@ function badMessageLines(
 **Interfaces:**
 - Consumes: Task 1 的 `TRANSCRIPT_IMPORT_MAX_BYTES`、`"TOO_LARGE"`、`messageIdOf`。
 
-#### D 服务端 `turn_end` 补 `assistantMessageId`（P3-38 (3)）
+#### D 服务端 `turn_end` 补 `assistantMessageId`（P3-170 (3)）
 
 桌面回合留痕带 `assistantMessageId`（落库的 assistant 行 id），服务端一直缺。对齐桌面：
 
@@ -173,7 +173,7 @@ function badMessageLines(
 
 - [ ] `npm test -- test/core/session-transcript.spec.ts` 全过（在 `apps/tianshu-server`；改了 core 须先重建 dist）。
 
-#### E 桌面导入体积闸 + i18n（P3-38 (4)）
+#### E 桌面导入体积闸 + i18n（P3-170 (4)）
 
 `importFromFile` 在读文件之前按字节拒绝超限文件，并把纯函数兜底的 `TOO_LARGE` 一并映射到带 detail 的错误码：
 
@@ -194,7 +194,7 @@ function badMessageLines(
 - [ ] 用例：超过上限的文件（用 `vi.spyOn(fs, "stat")` 给出体积，不必真造 64 MiB 文件）→ reject 且错误文案以 `TRANSCRIPT_IMPORT_TOO_LARGE` 开头；未超限照常进入解析。
 - [ ] `tests/ai/chat-error-codes.test.ts` 等词表守护测试全过（新键若须登记进码表，按测试提示补）。
 
-#### F 导出文件名清不可见控制符（P3-38 (5)）
+#### F 导出文件名清不可见控制符（P3-170 (5)）
 
 `safeExportName` 在剔除非法字符之前先删掉看不见、却能改写显示顺序或伪装扩展名的字符：
 
@@ -209,7 +209,7 @@ function badMessageLines(
 
 - [ ] 用例：`"报告\u202egnp.exe"` → `报告gnp.exe-<id>.jsonl`（不出现 U+202E）；`"a\u200bb"` → `ab-<id>.jsonl`；既有用例不变。
 
-#### G 通用选项通道守卫（P3-38 (7)）
+#### G 通用选项通道守卫（P3-170 (7)）
 
 `transcriptsEnabled` / `hooksEnabled` 的读值在门面里有缓存，只有 `settings:set` 写后会失效；通用 `option:create / update / delete` 能直写这两个名字而不失效。渲染层对通用通道零调用，按保留处理：
 
@@ -262,7 +262,7 @@ export const CACHED_APP_OPTION_NAMES: ReadonlySet<string> = new Set([
 
 **Interfaces:** 无（公开方法签名不变，调用方零改动）。
 
-#### H SessionEnd 扇出并发上限（P3-39 (11)、P3-40 (5)）
+#### H SessionEnd 扇出并发上限（P3-171 (11)、P3-172 (5)）
 
 应用退出结算用 `Promise.all` 对全部在册会话同时评估 SessionEnd，批删经多个 `sessionDeleted([id])` 并行调用同样不设上限——长寿命进程里在册会话可达上百，退出时一次性拉起全部 hook 子进程。并发闸收在门面内部，两条扇出共用：
 
@@ -324,7 +324,7 @@ class Semaphore {
 
 `sessionDeleted` 与 `endAllOnQuit` 里原来的 `this.emit({ event: "SessionEnd", … })` 改为调 `emitSessionEnd`（`endAllOnQuit` 传 `controller.signal`）。类字段：`private readonly sessionEndGate = new Semaphore(SESSION_END_CONCURRENCY);`
 
-#### I 四个事件的 `permission_mode`（P3-39 (22)）
+#### I 四个事件的 `permission_mode`（P3-171 (22)）
 
 SessionEnd / PreCompact / SubagentStart / SubagentStop 的调用方不传权限模式，载荷里恒为 `default`。门面按会话记住最近一次带权限模式的事件（回合级与工具事件都带），这四个事件取记忆值：
 
@@ -345,8 +345,8 @@ SessionEnd / PreCompact / SubagentStart / SubagentStop 的调用方不传权限�
 
 ## 不在本批（裁定见执行记录）
 
-- **审阅制第三向量**（P3-40 (13)，已到裁定期限）：维持文档化限制，不做引擎级内容绑定——参照产品把信任落在「工作空间」而非 hook 引用的内容；两条候选设计各有硬伤（命令→脚本引用是启发式的、拦不住解释器 / 包管理器 / 模块加载等间接执行；按工作空间 HEAD 变更即复审会让活跃仓库的每次提交推翻全部工作空间级批准）。裁定与依据回写台账与 spec。
-- **零 hook 配置下每回合的毫秒级开销**（P3-39 (15)(23)、P3-40 (10)）、`tool-gate.ts` 硬线去重（A5）、`chat-runner.service.ts` 外迁（A8）、桌面 `session-transcript.ts` 拆分、长寿命进程的会话态、twin 收编：维持原处置（再动所在文件时一并处置 / 随保留策略批 / 到期前裁定）。
+- **审阅制第三向量**（P3-172 (13)，已到裁定期限）：维持文档化限制，不做引擎级内容绑定——参照产品把信任落在「工作空间」而非 hook 引用的内容；两条候选设计各有硬伤（命令→脚本引用是启发式的、拦不住解释器 / 包管理器 / 模块加载等间接执行；按工作空间 HEAD 变更即复审会让活跃仓库的每次提交推翻全部工作空间级批准）。裁定与依据回写台账与 spec。
+- **零 hook 配置下每回合的毫秒级开销**（P3-171 (15)(23)、P3-172 (10)）、`tool-gate.ts` 硬线去重（A5）、`chat-runner.service.ts` 外迁（A8）、桌面 `session-transcript.ts` 拆分、长寿命进程的会话态、twin 收编：维持原处置（再动所在文件时一并处置 / 随保留策略批 / 到期前裁定）。
 - 功能缺口（无头端配置文件界面、移动端拦截样式、成员引导、落地页拦截回填、评估中提示等）与 spec §10 的后续项：属新需求。
 
 ## 执行记录（2026-12-21）
@@ -425,15 +425,15 @@ SessionEnd / PreCompact / SubagentStart / SubagentStop 的调用方不传权限�
 - **修复轮 1**（→ `55f7ecd0` / `5aa31d2f`）：Minor 1 SessionEnd 排队前快照；Minor 2 每回合起点刷新记忆值；Minor 4 `64 MiB` 单源；Minor 5 结构校验去冗余；Minor 6 恒真断言；Minor 7 覆盖面（D 的 interrupted 两路与错误轮、A 的 `orderBy`）；Minor 8 `safeExportName` 头注释。Minor 3（D 的装箱）按 R153 不改。
 - **范围化复审 1**（opus）：七条全部 addressed，修复 diff 无新问题；范围外观察一条（SessionStart 评估在途期间被删会话的记忆残留——既有、有界，R158）。
 - **修复轮 2**（终验抖动，→ `117c7bfa`）：「inflight 互斥」用例把 `recoverInterruptedRuns` 钉成空操作（回收面不在它的验证范围）并新增「启动回收」正向用例；审批恢复 ② 改为等 `pendingCount` 再决议（两个测试文件，+47 / −1；两处红态均实测——不启动即「未回收」、去掉等待即 `approve` 得 false）。
-- **范围化复审 2**（opus）：七个问题逐一成立（两处根因判断、两处修法保住用例意图、新增用例有牙且确定、R161 所依据的事实属实），修复 diff 无新问题；范围外观察两条既有行为（预注入直通仍发 `approval-request` chunk；启动回收在多实例共用一库时会误标在途 run），已入台账 P3-40 (16)。
+- **范围化复审 2**（opus）：七个问题逐一成立（两处根因判断、两处修法保住用例意图、新增用例有牙且确定、R161 所依据的事实属实），修复 diff 无新问题；范围外观察两条既有行为（预注入直通仍发 `approval-request` chunk；启动回收在多实例共用一库时会误标在途 run），已入台账 P3-172 (16)。
 
 ### 残留
 
-1. **未实跑验证**：`npm run test:e2e:uitest`（见上）。上一批留下的两条同样未变——`quitAndInstall` 未在打包态实跑；`test:e2e:server` 的首用浏览器下载在慢网络下必红（台账 P3-38 (14) 余下两点）。
+1. **未实跑验证**：`npm run test:e2e:uitest`（见上）。上一批留下的两条同样未变——`quitAndInstall` 未在打包态实跑；`test:e2e:server` 的首用浏览器下载在慢网络下必红（台账 P3-170 (14) 余下两点）。
 2. **已知近似（权限模式记忆）**：四个事件报的是会话最近一次带模式的事件所用模式——成员以不同模式跑过工具后可能报成员的模式（R141）；记忆表在两类极端时序下会为已删会话各留一条小记录，有界、不随时间增长（R157 / R158）。
 3. **审阅制第三向量**：维持文档化限制，不做引擎级内容绑定（R137）——多成员部署须知在 `apps/tianshu-server/README.md`。
 4. **导入的行为变化**：只有 `blocksRaw` 的保全行（极老库的历史行）导出后再导入会被按坏行拒绝（R138）。
 5. **生产侧顺序未动（R161）**：`approval-request` chunk 仍先于挂起登记发出——理论上远程决议早于登记（一次库读之内）会被 `respond` 判为未知 id；实际链路远慢于这个窗口。
-6. **复审的范围外观察（既有，台账 P3-40 (16)）**：`requestToolApproval` 在预注入直通时仍先发 `approval-request` chunk（客户端会收到一条已自动决议的审批请求）；`recoverInterruptedRuns` 按库全局回收 `running` 行（多实例共用一库时一个实例启动会误标其它实例的在途 run——`inflight` 注册表假定单实例一库）。
+6. **复审的范围外观察（既有，台账 P3-172 (16)）**：`requestToolApproval` 在预注入直通时仍先发 `approval-request` chunk（客户端会收到一条已自动决议的审批请求）；`recoverInterruptedRuns` 按库全局回收 `running` 行（多实例共用一库时一个实例启动会误标其它实例的在途 run——`inflight` 注册表假定单实例一库）。
 7. **服务端套件仍有既有负载抖动（未修）**：`test/team/member-guard.spec.ts` 的 12 处固定 sleep（R162）——满负载终验命中时隔离重跑，别当回归查。
-8. **仍挂账**（复杂度台账）：零 hook 配置下每回合的毫秒级开销（P3-39 (15)(23)、P3-40 (10)）、`tool-gate.ts` 硬线去重、`chat-runner.service.ts` 外迁、桌面 `session-transcript.ts` 拆分、长寿命进程的门面会话态、twin 收编（P3-40 (9)，2027-06-30 前）；功能缺口与 spec §10 的后续项属新需求。
+8. **仍挂账**（复杂度台账）：零 hook 配置下每回合的毫秒级开销（P3-171 (15)(23)、P3-172 (10)）、`tool-gate.ts` 硬线去重、`chat-runner.service.ts` 外迁、桌面 `session-transcript.ts` 拆分、长寿命进程的门面会话态、twin 收编（P3-172 (9)，2027-06-30 前）；功能缺口与 spec §10 的后续项属新需求。

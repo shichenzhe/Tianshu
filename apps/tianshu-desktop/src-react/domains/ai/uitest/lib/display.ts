@@ -2,11 +2,14 @@
 /**
  * uitest 展示小工具（T11，automation run-display 先例；T12 收敛）：
  * 状态/触发来源/步骤 kind 的 i18n key 拼接、步骤计数、parseSteps 校验
- * 文案与步骤摘要。upperFirst、parseStepsOrEmpty（兜底解析→空列表）与
- * 「parseSteps 抛错→文案」单份在
- * 此（StepTimeline/CreateCaseDialog/CaseDetailView/RunDetail 共用）。
+ * 文案与步骤摘要。upperFirst、parseStepsOrEmpty（兜底解析→空列表）、
+ * 「parseSteps 抛错→文案」与「标签输入→数组 / tagsJson」单份在此
+ * （StepTimeline/create-case-dialog/CaseDetailView/RunView 等共用）。
  * runStatusKey 对 status 穷举但消费侧不写依赖 running 死分支的穷举
  * switch（runCase 返回恒为终态）。
+ * stepKindLabelKey（DR 批2 Task 6）：结果行上的 stepKind 是 string（不是
+ * schema 的 kind 联合）——运行结果页的步骤清单给对不上快照的子行、快照
+ * 解析不出的父行出类型徽标时经它回 kindLabelKey 同一把钥匙，未知值回 null。
  * PA 批 3：步骤摘要对「确实按 frame 作用域执行」的步骤（frames 非空的
  * act/extract/expect 里 frames 未被忽略的形态/wait selector）加 `frame: <路径> `
  * 前缀（framePrefix）——「哪些形态消费 frames」的判据单份在
@@ -45,12 +48,36 @@ export function kindLabelKey(kind: UitestStep["kind"]): string {
   return `uitest:step.kind${upperFirst(kind)}`;
 }
 
+/** 步骤 kind 全集——UitestStep 判别式的运行时镜像（core schema 只导出类型，
+ *  没有常量表）：Record 的键写全才过编译，core 新增 kind 时这里跟着红 */
+const STEP_KINDS: Record<UitestStep["kind"], true> = {
+  goto: true,
+  act: true,
+  extract: true,
+  expect: true,
+  wait: true,
+  screenshot: true,
+  loop: true,
+  branch: true,
+};
+
+const isStepKind = (stepKind: string): stepKind is UitestStep["kind"] =>
+  Object.hasOwn(STEP_KINDS, stepKind);
+
+/** 结果行上的 stepKind（string）→ 文案 key：已知 kind 回 kindLabelKey 同一把
+ *  钥匙；不是（结果行带了 schema 里没有的值）回 null——调用方显示原值。
+ *  结果行的 stepKind 只能是 string：对不上快照的子行、快照解析不出的父行
+ *  都只能靠它出类型徽标（DR 批2 Task 6） */
+export function stepKindLabelKey(stepKind: string): string | null {
+  return isStepKind(stepKind) ? kindLabelKey(stepKind) : null;
+}
+
 /** 触发来源 → 徽标文案 key */
 export function triggerTypeKey(triggerType: UitestTriggerType): string {
   return `uitest:run.trigger${upperFirst(triggerType)}`;
 }
 
-/** 步骤快照防御解析：成功得步骤序列，失败得空列表（RunDetail 快照对照 /
+/** 步骤快照防御解析：成功得步骤序列，失败得空列表（RunView 快照对照 /
  *  heal-prompt 修复组装 / countSteps 三处同形 try/catch 兜底收敛单份，
  *  合后跟进批 DRY） */
 export function parseStepsOrEmpty(stepsJson: string): UitestStep[] {
@@ -78,6 +105,25 @@ export function parseCaseTags(tagsJson: string | null): string[] {
   } catch {
     return [];
   }
+}
+
+/** 逗号分隔的标签输入 → 去首尾空格、去空项后的数组（不去重）。半角 `,` 与全角
+ *  `，`（中文输入法打出来的）都当分隔符（DR 批 3 终审修复波 R-23——此前只认半角，
+ *  「冒烟，回归」会成一个标签，而字段文案写的是「逗号分隔」）。parseCaseTags 的
+ *  反向取数组；tagsToJson 与详情页保存链的 tagsJson（DR43：恒发，一个标签都没有时
+ *  是 "[]"——清标签；新建对话框的 tagsToJson 空时回 undefined 不合用）共用 */
+export function tagsToArray(text: string): string[] {
+  return text
+    .split(/[,，]/)
+    .map((tag) => tag.trim())
+    .filter(Boolean);
+}
+
+/** 逗号分隔的标签输入 → 去首尾空格、去空项后的数组 JSON；一个都不剩就不传
+ *  （新建用例对话框的标签字段：空的可选键不传）。parseCaseTags 的反向 */
+export function tagsToJson(text: string): string | undefined {
+  const list = tagsToArray(text);
+  return list.length > 0 ? JSON.stringify(list) : undefined;
 }
 
 /** parseSteps 结果：成功得步骤序列，失败得可读原因 */
@@ -126,13 +172,14 @@ function locatorsSummary(locators: LocatorChain): string {
   return locators.map(hintSummary).join(" >> ");
 }
 
-type ExpectMatcher = Extract<UitestStep, { kind: "expect" }>["matcher"];
+export type ExpectMatcher = Extract<UitestStep, { kind: "expect" }>["matcher"];
 type ActStep = Extract<UitestStep, { kind: "act" }>;
 
 /** expect 摘要取值的 args 键（null = 该 matcher 的参数不进摘要）。dialog
  *  （PA 批 4c）与 text 同键——消息包含；download 的 name 可选（建议文件名
- *  的 glob），带了才进摘要 */
-function expectArgKey(
+ *  的 glob），带了才进摘要。step-sentence（DR 批2）的断言短语句取同一个键，
+ *  matcher → 参数键的对应只在这一份 */
+export function expectArgKey(
   matcher: ExpectMatcher,
 ): "text" | "contains" | "value" | "expected" | "name" | null {
   switch (matcher) {
@@ -229,8 +276,8 @@ function waitSummary(step: Extract<UitestStep, { kind: "wait" }>): string {
   return `${head}selector ${chain}`.trim();
 }
 
-/** 各 kind 摘要正文（kind 名/图标之外的补充信息；StepTimeline 与
- *  RunDetail 共用单份） */
+/** 各 kind 摘要正文（kind 名/图标之外的补充信息；StepTimeline 与编辑器
+ *  StepsEditor 共用单份——运行结果页的清单走 lib/step-sentence） */
 export function stepSummaryText(step: UitestStep): string {
   switch (step.kind) {
     case "goto":

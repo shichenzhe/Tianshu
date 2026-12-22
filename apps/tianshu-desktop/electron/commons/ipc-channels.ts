@@ -208,7 +208,7 @@ export const IPC_INVOKE_ALLOWLIST = [
   "automation:run:ensureSession",
   "automation:stat",
   "automation:stats",
-  // UI 测试域（uitest T9）：用例 CRUD 四 + 单查 + 重放 + 运行查二 + 失败步
+  // UI 测试域（uitest T9）：用例 CRUD 四 + 单查 + 重放 + 运行查一 + 失败步
   // 截图预览（base64）；观察帧流走事件通道（见 EVENT 白名单）；
   // credential 三通道（三期 Task 5，R35）：凭据 vault 列表/重命名/删除
   // （删除带引用拦截，返回 {ok:false, caseNames} 不删行）；
@@ -220,15 +220,14 @@ export const IPC_INVOKE_ALLOWLIST = [
   "uitest:caseDelete",
   "uitest:caseGet",
   "uitest:runCase",
-  "uitest:runList",
   "uitest:runGet",
   "uitest:screenshotRead",
   // traceRead（工程版批 5 EN13）：run 终态 trace.json 归属读——
   // {trace: UitestTrace | null}（旧 run 无档宽容 null）
   "uitest:traceRead",
-  // flakeSummary（工程版批 6 EN15）：用例列表抖动率聚合——近窗终态
-  // passed/failed 集合判定（flaky 徽标数据源；error 不进分子分母）
-  "uitest:flakeSummary",
+  // caseRunStats（DR 批1 Task 7，DR28/DR72）：用例运行统计——每用例近 10 次
+  // 终态（新到旧）+ 运行中的用例，恒两次查询
+  "uitest:caseRunStats",
   "uitest:setBaseline",
   "uitest:credentialList",
   "uitest:credentialRename",
@@ -255,6 +254,54 @@ export const IPC_INVOKE_ALLOWLIST = [
   // pickUploadFiles（uitest PA 批 4b Task 7）：「选取本机文件」——主进程开
   // 文件对话框并读文件，通道不收入参（渲染层传不了路径）
   "uitest:pickUploadFiles",
+  // 目录与本地字段七通道（uitest DR 批1 Task 4，spec 2026-12-19 DR66/DR70）
+  // folderList：目录树数据源（userId + workspaceId 过滤）
+  "uitest:folderList",
+  // folderCreate：新建目录（parentId 缺省 0=根；同层重名/超深度/上级不存在报错）
+  "uitest:folderCreate",
+  // folderRename：目录改名（同层不重名，重名报错不自动改名）
+  "uitest:folderRename",
+  // folderDelete：删目录——目录下用例移到未分组、子目录上移，回两个计数
+  "uitest:folderDelete",
+  // caseSetFolder：批量移动到目录（folderId null=未分组）；本地字段，团队只读行也可改
+  "uitest:caseSetFolder",
+  // caseSetPriority：批量改优先级（0–3 / null 清除）；本地字段，团队只读行也可改
+  "uitest:caseSetPriority",
+  // caseSetEnabled：批量启停（逐个预检归属与只读后经 updateCase——团队只读行计入 skipped）
+  "uitest:caseSetEnabled",
+  // caseDuplicate（uitest DR 批1 Task 5，DR26）：复制用例——产物是私有行，
+  // 步骤/配置/标签/描述/入口地址/凭据/优先级/目录照抄，名称由入参给；
+  // folderId 不传照抄、null=副本放到未分组、数字=指定目录（校验归属）；
+  // 同批 uitest:caseCreate 多收可选键 folderId / priority（DR67），通道名不变
+  "uitest:caseDuplicate",
+  // 批量运行两通道（uitest DR 批1 Task 8，DR23）：runMany——按入参顺序在
+  // 主进程逐个重放（同一时间只许一个手动批量，已有在跑的报错；用例页的
+  // 批量运行不带实时画面）；runManyCancel——停止（跑完手里这个再停）；
+  // 进度经事件 uitest:batchProgress 推送（见 EVENT 白名单）
+  "uitest:runMany",
+  "uitest:runManyCancel",
+  // runListAll（uitest DR 批2 Task 1，DR35/DR36/DR66）：跨用例的运行查询——
+  // 运行记录页的数据源；入参一个 input 对象（workspaceId + 筛选 + 分页），
+  // 出参 { rows, total, counts }，行 / 总数 / 分状态计数恒三条查询；归属
+  // 在 repo 的 SQL 里按 userId + workspaceId 过滤
+  "uitest:runListAll",
+  // runPrune（uitest DR 批2 Task 2，DR37）：清理旧记录——「清理旧记录」对话
+  // 框的数据面；入参 { workspaceId, beforeDays: 30|90|180, dryRun }，出参
+  // { count, bytes }；dryRun=true 只统计；归属同 runListAll（候选在 repo 的
+  // SQL 里按 userId + workspaceId 过滤，运行中的不删，顺带删孤儿目录）
+  "uitest:runPrune",
+  // 详情页四通道（uitest DR 批3 Task 5，DR45/DR61–DR64/DR66）：caseVersions
+  // 版本历史瘦身行（变化摘要现算、最新在前）；caseVersionGet 某一版整行
+  // （含 stepsJson）——入参都是位置参数 (caseId[, version])，不是本人的与
+  // 不存在同报
+  "uitest:caseVersions",
+  "uitest:caseVersionGet",
+  // caseRollback 回滚到某一版：入参 (caseId, version, expectedUpdatedAt)，
+  // 出参更新后的用例行；经 updateCase——团队只读行被拒、带乐观锁、落新版
+  "uitest:caseRollback",
+  // harList 该用例已录的 HAR 文件（名 / 字节数 / 修改时间，新到旧）——
+  // 「运行 ▾」菜单挑一份录制回放的数据源
+  "uitest:harList",
   // 监控模块（token/工具监控）
   "monitor:stats",
   // 编排域（LangGraph）
@@ -700,13 +747,23 @@ export const IPC_EVENT_ALLOWLIST = [
   "backup:progress",
   // UI 测试观察帧流（uitest T7/T9）：CDP screencast 帧 jpeg base64 推渲染层
   // DetailPanel 测试观察 tab（preload 拒听非白名单事件）；runStarted（二期
-  // T4/R21）：重放 runId 先行事件（createRun 后推送，RunDetail 据此挂载
-  // 「运行中」实时区并切帧目标）；runFinished（三期 Task 1）：重放完成
-  // 事件（replayCase 返回前推送、与 observe 解耦，payload {runId, caseId,
-  // status}，CaseDetailView 据此失效 run 详情单数键）
+  // T4/R21）：重放 runId 先行事件（createRun 后推送；运行结果页 RunView 据
+  // 此切到新运行并收它的帧，用例详情页据此跳到这次运行的结果页）；
+  // runFinished（三期 Task 1）：重放完成事件（replayCase 返回前
+  // 推送、与 observe 解耦，payload {runId, caseId, status}；渲染层由
+  // src-react/lib/query-invalidate-events 全局失效 ["uitest"] 前缀来刷新）
   "uitest:screencastFrame",
   "uitest:runStarted",
   "uitest:runFinished",
+  // stepFinished（uitest DR 批3 Task 4，DR30/DR33）：运行中的逐步结果——
+  // 每条步骤结果推进主进程内存表后广播（{runId, caseId}），渲染层只失效
+  // 那一次运行的详情键（uitest:runGet 在 run 仍 running 时回内存行）
+  "uitest:stepFinished",
+  // batchProgress（uitest DR 批1 Task 8，DR69）：批量运行进度——每个用例
+  // 开跑 / 跑完各一条 started / finished（{index, total, caseId, runId?,
+  // status?}），整批结束一条 done（{index, total, cancelled}）；不触发查询
+  // 失效（runFinished 已覆盖）
+  "uitest:batchProgress",
   // 录制事件三通道（uitest 第二批 Task 4，spec R20/R21）：录制步骤流
   // （recordStep {step}——RecorderHost onStep 经 fold 增量派发）/ 状态流
   // （recordStatus {status, error?}——started/stopped/failed，关窗即

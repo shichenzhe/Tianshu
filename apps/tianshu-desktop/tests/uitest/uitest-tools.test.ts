@@ -56,6 +56,15 @@
  * （任何动作可带 dialog、事件 matcher 的语义与 glob 方言、timeoutMs，钉
  * 1 条）；重复脚手架（css / clickArgs / 开页装配 / 带 on 面的替身页）收编到
  * 模块级。
+ * DR 批1 Task 6（2026-12-19，DR61）：uitest_save_case 的版本来源——更新模式
+ * 与 run 的 triggerType 同一个判定（自愈记 heal、其余记 ai），新建记 ai；
+ * 钉进既有用例对 repo.updateCase / createCase 的 toHaveBeenCalledWith（第 4
+ * 参 / 第 2 参）。
+ * DR 批3 Task 3（2026-12-21，DR76 / 裁定 B3-3）：persistUitestOutcomes 落盘
+ * 两条规则——结果带 screenshot 就写它（不再限定 kind）、没带而状态是 failed
+ * 才用整页图兜底；通过的普通步带补图与 error 步带图是新增的两种，error 步
+ * 不带图不兜；上面 save_case 的两条既有用例（验证重放不传开关）是等价性
+ * 的回归网。
  */
 import {
   existsSync,
@@ -65,6 +74,9 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+// 与被测模块同一个 default 导出对象（uitest-tools 的 fs）：uitest_har 探目录
+// 的 stat 经 spyOn 注入失败（终审修复波 F-10）
+import fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -78,6 +90,7 @@ import {
   toolResultText,
   UPLOAD_CONTENT_OMITTED,
   UPLOAD_MAX_FILES,
+  type StepOutcome,
   type UitestDriver,
   type UitestStep,
   type UitestUploadFile,
@@ -86,6 +99,7 @@ import { PNG } from "pngjs";
 import i18n from "../../src-react/i18n";
 import { UitestHost } from "../../electron/domains/ai/uitest/uitest-browser";
 import {
+  failureCategoryOf,
   makeUitestTools,
   persistUitestOutcomes,
 } from "../../electron/domains/ai/uitest/uitest-tools";
@@ -112,6 +126,12 @@ vi.mock("../../electron/domains/security/secret-field", () => secretFieldMock);
 const runnerCalls = vi.hoisted(() => ({
   options: [] as Array<Record<string, unknown>>,
 }));
+/** 一次性替身钩（DR 批2 终审修复 F-M1）：next 非空时下一次 runTestSteps 不
+ *  跑真 runner、直接回它的返回值——钉「finishRun 的 durationMs 不含块汇总
+ *  行」要 outcomes 带汇总行，真跑 runner 对 fake page 的各步行耗时都是 0 */
+const runnerOverride = vi.hoisted(() => ({
+  next: null as null | (() => Promise<unknown>),
+}));
 vi.mock("@tianshu/core", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@tianshu/core")>();
   return {
@@ -122,6 +142,11 @@ vi.mock("@tianshu/core", async (importOriginal) => {
       options: Record<string, unknown>,
     ) => {
       runnerCalls.options.push(options);
+      const once = runnerOverride.next;
+      if (once !== null) {
+        runnerOverride.next = null;
+        return once() as ReturnType<typeof actual.runTestSteps>;
+      }
       return actual.runTestSteps(
         driver as never,
         steps as never,
@@ -399,6 +424,9 @@ let tmpRoot: string;
 
 beforeEach(() => {
   tmpRoot = mkdtempSync(path.join(tmpdir(), "uitest-tools-"));
+  // 一次性替身钩逐用例清零（台账 P3-136 b）：用例在消费它之前失败时，挂着的
+  // 替身会漏给下一条（uitest-ipc.test 的同名钩同款）
+  runnerOverride.next = null;
 });
 
 afterEach(() => {
@@ -2056,6 +2084,14 @@ describe("uitest_save_case", () => {
         totalSteps: 4,
       }),
     );
+    // DR60：通过的运行没有失败归类——finishRun 只在 `!== undefined` 时落
+    // 键，这里传过去的 failureCategory 就是 undefined，等于没落这个键
+    // （真库上该列为 null 由 E2E 路径 M 场景 3b 钉）
+    const finishArg = repo.finishRun.mock.calls[0]![1] as Record<
+      string,
+      unknown
+    >;
+    expect(finishArg.failureCategory).toBeUndefined();
     // screenshot 步产物落 runs 域（occurrence 0——无重复 index 无后缀）
     expect(repo.saveStepScreenshot).toHaveBeenCalledWith(
       77,
@@ -2066,6 +2102,37 @@ describe("uitest_save_case", () => {
     );
     expect(ephemeralCloses).toHaveLength(1);
     expect(ephemeralCloses[0]).toHaveBeenCalledTimes(1);
+  });
+
+  it("验证重放的 finishRun：durationMs 不含块汇总行（终审修复 F-M1）——子行 10 + 20、汇总 30 → 30（不是 60）", async () => {
+    const harness = makeHarness();
+    await runTypicalSession(harness);
+    // 带块的 outcomes（runner 平铺口径：子行与汇总行的 index 都是父步的）：
+    // 两轮 goto 各一行 + 一条「共 2 轮」的 loop 汇总行（durationMs 已覆盖子行）
+    runnerOverride.next = async () => ({
+      status: "passed",
+      outcomes: [
+        { index: 0, kind: "goto", status: "passed", durationMs: 10 },
+        { index: 0, kind: "goto", status: "passed", durationMs: 20 },
+        {
+          index: 0,
+          kind: "loop",
+          status: "passed",
+          durationMs: 30,
+          detail: "共 2 轮",
+        },
+      ],
+    });
+    const out = await harness.byName("uitest_save_case").execute(CTX, {
+      name: "登录冒烟",
+    });
+    expect(isToolError(out)).toBe(false);
+    // 步骤结果行三行照落（步骤计数的口径不动）；耗时只数子行
+    expect(harness.repo.recordStepResult).toHaveBeenCalledTimes(3);
+    expect(harness.repo.finishRun).toHaveBeenCalledWith(
+      77,
+      expect.objectContaining({ status: "passed", durationMs: 30 }),
+    );
   });
 
   it("验证失败：通过率/首失败 detail 回喂；失败步强制截图；run 收口 failed", async () => {
@@ -2107,6 +2174,9 @@ describe("uitest_save_case", () => {
         status: "failed",
         failedSteps: 1,
         totalSteps: 3,
+        // DR60：failed 运行没有运行级 error，取第一个失败步的 detail
+        // 「元素不可点击」归类——不命中词表任何类目 → unknown
+        failureCategory: "unknown",
       }),
     );
     // 失败步（index 1）强制截图落 runs 域（occurrence 0——无重复 index）
@@ -2289,10 +2359,13 @@ describe("uitest_save_case", () => {
     });
     expect(toolResultText(out)).toContain("heal");
     expect(repo.lastRunOfCase).toHaveBeenCalledWith(12);
+    // 版本来源（DR 批1 Task 6，DR61）：与 run 的 triggerType 同一个判定——
+    // 自愈保存的一版记 heal
     expect(repo.updateCase).toHaveBeenCalledWith(
       12,
       3,
       expect.objectContaining({ name: "改名", stepsJson: expect.any(String) }),
+      { versionSource: "heal" },
     );
     expect(repo.createCase).not.toHaveBeenCalled();
     expect(repo.createRun.mock.calls[0][0]).toMatchObject({
@@ -2300,6 +2373,10 @@ describe("uitest_save_case", () => {
       triggerType: "heal",
       sessionId: 5,
     });
+    // DR68 / 裁定 8：验证重放的 run 不落数据集序号与尝试序号（两键都不传，
+    // 列保持 NULL）。toMatchObject 放过多余键，这里钉键不存在
+    expect(repo.createRun.mock.calls[0][0]).not.toHaveProperty("attempt");
+    expect(repo.createRun.mock.calls[0][0]).not.toHaveProperty("datasetIndex");
   });
 
   it("更新模式非 failed 最近 run → ai；新建模式不查 lastRunOfCase", async () => {
@@ -2314,6 +2391,13 @@ describe("uitest_save_case", () => {
       caseId: 12,
     });
     expect(repo.createRun.mock.calls[0][0].triggerType).toBe("ai");
+    // 版本来源（DR 批1 Task 6，DR61）：非自愈的更新记 ai
+    expect(repo.updateCase).toHaveBeenCalledWith(
+      12,
+      3,
+      expect.objectContaining({ name: "改名" }),
+      { versionSource: "ai" },
+    );
 
     const fresh = makeHarness();
     await fresh
@@ -2322,6 +2406,11 @@ describe("uitest_save_case", () => {
     await fresh.byName("uitest_save_case").execute(CTX, { name: "新" });
     expect(fresh.repo.lastRunOfCase).not.toHaveBeenCalled();
     expect(fresh.repo.createRun.mock.calls[0][0].triggerType).toBe("ai");
+    // AI 新建的用例：第 1 版记 ai
+    expect(fresh.repo.createCase).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "新" }),
+      { versionSource: "ai" },
+    );
   });
 
   /** EN11 裁定 2（工程版批 3 Task 4）：failed∧error——error 非空=基建
@@ -2423,6 +2512,9 @@ describe("uitest_save_case", () => {
         status: "error",
         totalSteps: 1,
         error: expect.stringContaining("落库中断"),
+        // DR60：中断收口按中断原因「db locked」归类——不命中词表任何
+        // 类目 → unknown
+        failureCategory: "unknown",
       }),
     );
     expect(harness.ephemeralCloses[0]).toHaveBeenCalledTimes(1);
@@ -2964,6 +3056,7 @@ describe("uitest_save_case vault 写侧（三期 T4，R34/R40/R41）", () => {
     });
 
     expect(repo.createCredential).toHaveBeenCalledTimes(1);
+    // 版本来源（DR 批1 Task 6，DR61）：没有 failed 的最近 run → 记 ai
     expect(repo.updateCase).toHaveBeenCalledWith(
       12,
       3,
@@ -2974,6 +3067,7 @@ describe("uitest_save_case vault 写侧（三期 T4，R34/R40/R41）", () => {
         // 迁移完成，发布前置不再被残留 relPath 永久拒发）
         storageStateRelPath: null,
       }),
+      { versionSource: "ai" },
     );
   });
 
@@ -3467,7 +3561,49 @@ describe("uitest_har（工程版批 3 EN10：HAR 录制情报回喂）", () => {
         fileName,
       });
       expect(isToolError(out), fileName).toBe(true);
-      expect(toolResultText(out)).toContain("fileName 仅允许文件名");
+      expect(toolResultText(out)).toContain(
+        "fileName 仅允许该用例 HAR 目录下的 .har 文件名",
+      );
+    }
+  });
+
+  // DR 批3 Task 5：穿越守卫改用 har-files 的 isHarFileName（规则单份——与
+  // runCase 的 harName 同一条）。带路径的照旧拒；另外不以 .har 结尾的与含
+  // NUL 的也拒（清单里只有 .har，读别的后缀本就没有出处；NUL 传给 fs 会被
+  // 截断）；文案不变
+  // 终审修复波 F-09：文案点明「.har 文件名」——守卫换成 isHarFileName 后多拒
+  // 的「非 .har」「含 NUL」两类，旧文案「不含路径分隔符」会把会话 LLM 引向
+  // 改路径而不是改后缀
+  it("fileName 不是 .har 或含 NUL → 同一句 fail（守卫单份 isHarFileName）", async () => {
+    const { byName } = makeHarness();
+    for (const fileName of ["notes.txt", "x", "a\0.har"]) {
+      const out = await byName("uitest_har").execute(CTX, {
+        caseId: 12,
+        fileName,
+      });
+      expect(isToolError(out), JSON.stringify(fileName)).toBe(true);
+      expect(toolResultText(out)).toContain(
+        "fileName 仅允许该用例 HAR 目录下的 .har 文件名",
+      );
+    }
+  });
+
+  // DR 批 3 终审修复波 F-10：探目录的 stat 只有 ENOENT 才按「目录不在」，
+  // 别的读错误（EACCES 等）原样上抛——此前任何失败都落「无 HAR 录制目录」，
+  // 权限错会被会话 LLM 读成没有录制（与 har-files 的 listHarFiles 同口径）
+  it("探目录遇到 EACCES → 上抛（只有 ENOENT 才按目录不在）", async () => {
+    const { byName } = makeHarness();
+    const statSpy = vi.spyOn(fs, "stat").mockRejectedValueOnce(
+      Object.assign(new Error("EACCES: permission denied, stat"), {
+        code: "EACCES",
+      }),
+    );
+    try {
+      await expect(
+        byName("uitest_har").execute(CTX, { caseId: 12 }),
+      ).rejects.toThrow("EACCES");
+    } finally {
+      statSpy.mockRestore();
     }
   });
 
@@ -3577,6 +3713,163 @@ describe("persistUitestOutcomes occurrence 计数（EN3 平铺落表）", () => 
     );
     // 平铺行本身照常逐条落库（无 (runId, stepIndex) 唯一约束）
     expect(repo.recordStepResult).toHaveBeenCalledTimes(3);
+  });
+});
+
+// DR 批3 Task 3（DR76 / 裁定 B3-3）：落盘规则两条——结果带 screenshot 就写
+// 它（不再限定 kind：每步截图打开时通过的普通步也带图）；没带而状态是
+// failed 才用整轮跑完后的整页图兜底（error 不兜——防基线污染的既有意图）。
+// 对现有输入逐条等价：上面 save_case 的两条既有用例（通过步不落图、失败步
+// 兜底落图）与 occurrence 计数用例是回归网；这里钉新增的两种与 error 步的
+// 两种。
+describe("persistUitestOutcomes 落盘两条规则（DR 批3 Task 3，DR76）", () => {
+  /** 最小驱动：整页截图面记调用（兜底分支的唯一驱动触点） */
+  function makeShotDriver() {
+    const screenshot = vi.fn(async () => Buffer.from("fullpage"));
+    const driver: UitestDriver = {
+      goto: async () => {},
+      act: async () => {},
+      extract: async () => "",
+      expect: async () => ({ passed: true, diff: "" }),
+      wait: async () => {},
+      screenshot,
+      viewportScreenshot: async () => Buffer.alloc(0),
+    };
+    return { driver, screenshot };
+  }
+
+  it("通过的普通步带补图（DR76 第一条）→ 写这张图；driver.screenshot 没被调", async () => {
+    const repo = makeRepoMock();
+    const { driver, screenshot } = makeShotDriver();
+    const png = Buffer.from("step-shot");
+
+    await persistUitestOutcomes(
+      repo,
+      77,
+      [
+        {
+          index: 0,
+          kind: "goto",
+          status: "passed",
+          durationMs: 1,
+          screenshot: png,
+        },
+      ],
+      driver,
+      "/tmp/shots",
+    );
+
+    expect(repo.saveStepScreenshot).toHaveBeenCalledTimes(1);
+    expect(repo.saveStepScreenshot).toHaveBeenCalledWith(
+      77,
+      0,
+      png,
+      "/tmp/shots",
+      0,
+    );
+    expect(screenshot).not.toHaveBeenCalled();
+    // 步骤结果行照落，带 screenshotPath
+    expect(repo.recordStepResult).toHaveBeenCalledWith(
+      77,
+      expect.objectContaining({
+        stepIndex: 0,
+        status: "passed",
+        screenshotPath: "uitest/runs/77/step-0.png",
+      }),
+    );
+  });
+
+  it("error 步带图 → 图被存（带图就写，不分状态）", async () => {
+    const repo = makeRepoMock();
+    const { driver, screenshot } = makeShotDriver();
+    const png = Buffer.from("error-shot");
+
+    await persistUitestOutcomes(
+      repo,
+      77,
+      [
+        {
+          index: 1,
+          kind: "goto",
+          status: "error",
+          durationMs: 1,
+          screenshot: png,
+        },
+      ],
+      driver,
+      "/tmp/shots",
+    );
+
+    expect(repo.saveStepScreenshot).toHaveBeenCalledWith(
+      77,
+      1,
+      png,
+      "/tmp/shots",
+      0,
+    );
+    expect(screenshot).not.toHaveBeenCalled();
+  });
+
+  it("error 步不带图 → 不存图，driver.screenshot 也没被调（兜底只给 failed）", async () => {
+    const repo = makeRepoMock();
+    const { driver, screenshot } = makeShotDriver();
+
+    await persistUitestOutcomes(
+      repo,
+      77,
+      [{ index: 1, kind: "goto", status: "error", durationMs: 1 }],
+      driver,
+      "/tmp/shots",
+    );
+
+    expect(repo.saveStepScreenshot).not.toHaveBeenCalled();
+    expect(screenshot).not.toHaveBeenCalled();
+    // 步骤结果行照落，不带 screenshotPath 键
+    expect(repo.recordStepResult).toHaveBeenCalledWith(
+      77,
+      expect.not.objectContaining({ screenshotPath: expect.anything() }),
+    );
+  });
+});
+
+// DR 批1 Task 2（DR60）：replayCase 与 save_case 两处 finishRun 调用方共用
+// 的失败归类——运行级错误文本优先，没有取第一个失败或异常步的结果文本，
+// 交 core 词表（classifyUitestFailure）；通过的运行 → undefined（repo 不落
+// 键）；两处都没有文本归 unknown。测试串取 core 词表里确定命中的原文。
+describe("failureCategoryOf（DR60）", () => {
+  const failed = {
+    index: 1,
+    kind: "expect",
+    status: "failed",
+    durationMs: 10,
+    detail: "断言失败：期望 5 实际 3",
+  } as StepOutcome;
+
+  it("通过的运行 → undefined", () => {
+    expect(failureCategoryOf("passed", undefined, [failed])).toBeUndefined();
+  });
+
+  it("有运行级错误文本时以它为准", () => {
+    expect(
+      failureCategoryOf(
+        "error",
+        "Timeout 30000ms exceeded waiting for locator",
+        [],
+      ),
+    ).toBe("timeout");
+  });
+
+  it("没有运行级错误时取第一个失败或异常步的 detail", () => {
+    expect(
+      failureCategoryOf("failed", undefined, [
+        { ...failed, index: 0, status: "passed" },
+        failed,
+      ]),
+    ).toBe("assertion");
+  });
+
+  it("两处都没有 → unknown", () => {
+    expect(failureCategoryOf("failed", undefined, [])).toBe("unknown");
   });
 });
 
@@ -4147,6 +4440,7 @@ describe("PA 批 4b：uitest_save_case 的哨兵回填", () => {
       12,
       3,
       expect.objectContaining({ stepsJson: serializeSteps(existing) }),
+      { versionSource: "heal" },
     );
     expect(harness.repo.createRun).toHaveBeenCalledWith(
       expect.objectContaining({ stepsSnapshotJson: serializeSteps(existing) }),

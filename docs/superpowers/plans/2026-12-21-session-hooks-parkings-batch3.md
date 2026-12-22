@@ -8,7 +8,7 @@
 
 **Tech Stack:** TypeScript（Node 内建 only）、Vitest（packages 与桌面）、Jest（服务端）、zustand（渲染层既有）、TypeScript 编译器 API（守卫测试；`typescript` 是根 devDependency，仓内先例 `tests/uitest/spec-export.test.ts`）。
 
-**Spec:** `docs/superpowers/specs/2026-12-19-session-transcript-hooks-design.md`（§5.10 界面面「提示被拦」、§5.12 已知近似、§11 验收）；挂账出处 `docs/architecture/complexity-budget.md` 的 P3-38 (12)、P3-39 (9)(17)、P3-40 (16) c。
+**Spec:** `docs/superpowers/specs/2026-12-19-session-transcript-hooks-design.md`（§5.10 界面面「提示被拦」、§5.12 已知近似、§11 验收）；挂账出处 `docs/architecture/complexity-budget.md` 的 P3-170 (12)、P3-171 (9)(17)、P3-172 (16) c。
 
 ## Global Constraints
 
@@ -41,7 +41,7 @@
 
 #### 背景（为什么是这五处）
 
-`npm run test:e2e:uitest` 用 node 原生 type stripping 直跑桌面源码与 core 源码拷贝件。node 的 strip-types 不支持构造参数属性，脚本此前靠 `--experimental-transform-types` 兜住——该 flag 在 Node 26 已移除（`node: bad option`），而 CI 与本机缺省都是 Node 26，脚本因此只能在 Node 22–25 上跑（台账 P3-38 (12)）。2026-12-21 实测：把运行时闭包圈出来（桌面闭包 83 个文件 ∪ core 拷贝件闭包 33 个文件），在 `erasableSyntaxOnly` 下恰好只有五处 TS1294，全部是构造参数属性。服务端 twin `apps/tianshu-server/src/modules/automation/automation.repository.ts` 的构造函数是 Nest DI 参数属性，必须保留、不动。
+`npm run test:e2e:uitest` 用 node 原生 type stripping 直跑桌面源码与 core 源码拷贝件。node 的 strip-types 不支持构造参数属性，脚本此前靠 `--experimental-transform-types` 兜住——该 flag 在 Node 26 已移除（`node: bad option`），而 CI 与本机缺省都是 Node 26，脚本因此只能在 Node 22–25 上跑（台账 P3-170 (12)）。2026-12-21 实测：把运行时闭包圈出来（桌面闭包 83 个文件 ∪ core 拷贝件闭包 33 个文件），在 `erasableSyntaxOnly` 下恰好只有五处 TS1294，全部是构造参数属性。服务端 twin `apps/tianshu-server/src/modules/automation/automation.repository.ts` 的构造函数是 Nest DI 参数属性，必须保留、不动。
 
 #### Step 1: 写守卫测试
 
@@ -50,7 +50,7 @@
 ```ts
 /**
  * uitest E2E 冒烟的运行时模块图守卫（挂账清偿批 3，2026-12-21；台账
- * P3-38 (12)、P3-39 (9)）。`npm run test:e2e:uitest` 以 node 原生
+ * P3-170 (12)、P3-171 (9)）。`npm run test:e2e:uitest` 以 node 原生
  * type stripping（strip-types）直跑桌面 electron 域源码与 @tianshu/core
  * 源码拷贝件，三条约束此前只靠一次性脚本与真跑把守，这里钉进常规单测集：
  * 1. 闭包不含 WATCH 清单（node-only / LLM / Electron 依赖重的桌面文件——
@@ -655,7 +655,7 @@ cd "$W" && /usr/bin/git -C "$W" commit -m "fix(uitest): E2E 冒烟回到 Node 26
 
 #### 背景
 
-`member-guard.spec.ts` 有十处 `await new Promise((resolve) => setTimeout(resolve, 100));` 之后立即数审计行 / 查最新审计行 / 查 `lastSeenAt`——而守卫的审计落库是 fire-and-forget（`teamMemberService.logAction(...)` 不 await）。满负载（jest 多 worker 并行）下 100ms 内行未必落库即红，挂账清偿批 2 终验的满负载复跑命中过一次（台账 P3-40 (16) c，裁定 R162）。同文件另两处 sleep（约 427 行的 50ms、`readLogsUntil` 助手里的 100ms）本身就在轮询循环里，不动。
+`member-guard.spec.ts` 有十处 `await new Promise((resolve) => setTimeout(resolve, 100));` 之后立即数审计行 / 查最新审计行 / 查 `lastSeenAt`——而守卫的审计落库是 fire-and-forget（`teamMemberService.logAction(...)` 不 await）。满负载（jest 多 worker 并行）下 100ms 内行未必落库即红，挂账清偿批 2 终验的满负载复跑命中过一次（台账 P3-172 (16) c，裁定 R162）。同文件另两处 sleep（约 427 行的 50ms、`readLogsUntil` 助手里的 100ms）本身就在轮询循环里，不动。
 
 #### Step 1: 写 `waitForAsync` 的单测，确认先红
 
@@ -936,7 +936,7 @@ cd "$W" && /usr/bin/git -C "$W" commit -m "test(server): member-guard 固定 sle
 
 #### 背景
 
-spec §5.10：提示被 UserPromptSubmit hook 拦截时「输入回填草稿框。例外：新建任务页的入口在发送前已创建会话，输入不回填」。主聊天视图的回填靠 `ChatInput` 自己的发送失败分支（`sendCall.catch` 里 `setContent(raw)`）——新任务页不是输入框发的：`dispatch.ts` 建会话 → 直接调 `ChatApi.send` → 清草稿 → 跳会话视图，拦截到达时只 toast 带理由，原文已丢（台账 P3-39 (17)）。本地主机下 `chat.service.ts` 以 `HOOK_PROMPT_BLOCKED: <理由>` 拒绝 `chat:send`、消息不落库——这是唯一「确定没落库」的早期失败，所以只对它回填（其它早期失败消息可能已落库，回填即重复）。拦截可能早于也可能晚于跳转落点的 `ChatInput` 挂载（hook 评估最长 60 秒），所以要一条按会话 id 隔离、两种先后都能消费的通道。远程主机的 send 不因拦截拒绝（202 即受理，拦截只经流内 chunk 到达，裁定 R80），不在本任务范围。
+spec §5.10：提示被 UserPromptSubmit hook 拦截时「输入回填草稿框。例外：新建任务页的入口在发送前已创建会话，输入不回填」。主聊天视图的回填靠 `ChatInput` 自己的发送失败分支（`sendCall.catch` 里 `setContent(raw)`）——新任务页不是输入框发的：`dispatch.ts` 建会话 → 直接调 `ChatApi.send` → 清草稿 → 跳会话视图，拦截到达时只 toast 带理由，原文已丢（台账 P3-171 (17)）。本地主机下 `chat.service.ts` 以 `HOOK_PROMPT_BLOCKED: <理由>` 拒绝 `chat:send`、消息不落库——这是唯一「确定没落库」的早期失败，所以只对它回填（其它早期失败消息可能已落库，回填即重复）。拦截可能早于也可能晚于跳转落点的 `ChatInput` 挂载（hook 评估最长 60 秒），所以要一条按会话 id 隔离、两种先后都能消费的通道。远程主机的 send 不因拦截拒绝（202 即受理，拦截只经流内 chunk 到达，裁定 R80），不在本任务范围。
 
 #### Step 1: dispatch 与错误映射的单测，确认先红
 
@@ -1050,7 +1050,7 @@ cd "$W/apps/tianshu-desktop" && rtk proxy node ../../node_modules/.bin/vitest ru
 
 ```ts
 /**
- * 被拦截草稿回填桥（挂账清偿批 3，2026-12-21；台账 P3-39 (17)、spec §5.10
+ * 被拦截草稿回填桥（挂账清偿批 3，2026-12-21；台账 P3-171 (17)、spec §5.10
  * 「提示被拦」的输入回填）：新任务页（落地页）发出的首条消息被
  * UserPromptSubmit hook 拦截时，页面已建会话并跳到会话视图，输入框不是
  * 发送方——主聊天视图「ChatInput 自己的发送失败分支回填」够不着。
@@ -1206,7 +1206,7 @@ cd "$W/apps/tianshu-desktop" && rtk proxy node ../../node_modules/.bin/vitest ru
 ```tsx
 // @vitest-environment jsdom
 /**
- * ChatInput 被拦截草稿回填（挂账清偿批 3；台账 P3-39 (17)）：
+ * ChatInput 被拦截草稿回填（挂账清偿批 3；台账 P3-171 (17)）：
  * - 拦截先于挂载（跳转落点的输入框挂载时草稿已在表里）→ 挂载即回填并清表
  * - 拦截晚于挂载（hook 评估可至 60s）→ 运行期登记即回填
  * - 按会话 id 隔离：登记给别的会话的草稿不落本输入框、留在表里
@@ -1428,13 +1428,13 @@ cd "$W" && /usr/bin/git -C "$W" commit -m "feat(chat): 新任务页首条消息�
 ## 不在本批（控制器裁定，执行记录里逐条对应）
 
 - **远程主机下拦截草稿回填**：维持裁定 R80 的既定范围（拦截只经流内 chunk 到达、send 不拒绝），spec §5.12 已列为已知行为。
-- **回填附件**（图片 / 文件 / 技能引用）：只回填文本，附件不回填——新任务页的引用是结构化对象，不进输入框文本；记入台账 P3-39 (17) 的清偿说明。
+- **回填附件**（图片 / 文件 / 技能引用）：只回填文本，附件不回填——新任务页的引用是结构化对象，不进输入框文本；记入台账 P3-171 (17) 的清偿说明。
 - **服务端四处本地异步轮询助手**（`automation-scheduler.spec` 的 `waitForDb`、`graph-api.spec` / `webhook.spec` 的 `waitFor`、`automation-save-enabled.spec` 的 `waitForDb`）收敛到 `waitForAsync`：不在本战线，台账登记。
 - **`tsconfig.e2e.json` 全图开 `erasableSyntaxOnly`**：静态类型图里还有 34 处 / 18 文件，多数在冒烟时被 stub 掉的模块里（`chat.service.ts` 七处等），与运行时无关；守卫只圈运行时闭包。
 - **CI 接入 `test:e2e:uitest`**：CI 的 node 26 现在跑得动，但需要浏览器二进制（无网即 SKIP），是否进 CI 归人。
 - **`member-guard` 之外的固定 sleep**：只修本批命中的这一处，其余套件遇到实例再评估。
-- **P3-40 (16) a**（已自动决议的审批请求）已核实为非问题，只在收官文档登记，不改码。
-- **P3-39 (5)(7)(3-移动端)(19) 与各重构项**、spec §10 八项：维持挂账 / 属新需求。
+- **P3-172 (16) a**（已自动决议的审批请求）已核实为非问题，只在收官文档登记，不改码。
+- **P3-171 (5)(7)(3-移动端)(19) 与各重构项**、spec §10 八项：维持挂账 / 属新需求。
 
 ## 执行记录（2026-12-21）
 
@@ -1490,7 +1490,7 @@ cd "$W" && /usr/bin/git -C "$W" commit -m "feat(chat): 新任务页首条消息�
 **首跑（树 `c084714a`，14:34:36–14:46:24，与只读的范围化复审并行）两步 exit 1，其余全零**：
 
 - 服务端 lint（type-aware）：本批两个服务端测试文件过不了——`wait-for.spec.ts` 四条 error（三条 async 无 await 的断言回调、一条刻意混用的 `no-misused-promises`），`member-guard.spec.ts` 被 `--fix` 去掉 17 处多余的 `!`。Task 2 的简报与修复轮 1 的总检查都只跑了 prettier 与桌面 eslint、没跑服务端 eslint（控制器疏漏）→ 修复轮 2（R178）。
-- 桌面 vitest：`tests/ai/console/relay-transport.test.ts`「request 超时拒绝」报 `relay 启动超时，输出:`——该用例起的真 relay 子进程 8 秒内零输出（639 文件里 638 过、7430 条里 7429 过）。该文件与其被测源不在本批改动面；矩阵结束后单文件隔离重跑 5 / 5。终态树全量复跑该文件通过——负载抖动性质（起真 relay 子进程的 8 秒启动窗在全量并行下被饿死），台账 P3-40 (16) g) 入册观察，不改码。
+- 桌面 vitest：`tests/ai/console/relay-transport.test.ts`「request 超时拒绝」报 `relay 启动超时，输出:`——该用例起的真 relay 子进程 8 秒内零输出（639 文件里 638 过、7430 条里 7429 过）。该文件与其被测源不在本批改动面；矩阵结束后单文件隔离重跑 5 / 5。终态树全量复跑该文件通过——负载抖动性质（起真 relay 子进程的 8 秒启动窗在全量并行下被饿死），台账 P3-172 (16) g) 入册观察，不改码。
 
 终态树矩阵首跑服务端 jest 全绿（未命中下面两条已登记的抖动）。
 
@@ -1520,8 +1520,8 @@ cd "$W" && /usr/bin/git -C "$W" commit -m "feat(chat): 新任务页首条消息�
 
 ### 残留
 
-1. **未复验**：其它平台的方向键分支、老 Node 的自重启兼容分支（见上）。上一批留下的两点未变——`quitAndInstall` 未在打包态实跑；`test:e2e:server` 的首用浏览器下载在慢网络下必红（台账 P3-38 (14) 余下两点）。上一批「`npm run test:e2e:uitest` 未实跑」这条自本批解除。
-2. **CI 未接入 `test:e2e:uitest`**：node 26 已跑得动，但需要浏览器二进制（无网即 SKIP），是否进 CI 归人（台账 P3-38 (12)）。
-3. **守卫的三处已知盲区**（台账 P3-38 (12)）与**草稿回填的四处已知局限**（台账 P3-39 (17)：只回填文本、远程不回填、晚到的拦截会抢焦点、没人取走的草稿留到应用退出）。
-4. **服务端套件仍有两条既有负载抖动（未修，R175）**与 `waitFor` 的类型口子、四处本地异步轮询助手（台账 P3-40 (16) d) e) f)）；桌面 `tests/ai/console/relay-transport.test.ts` 起真 relay 子进程的 8 秒启动窗在全量并行负载下饿死过一次（台账 P3-40 (16) g)）——满负载终验命中时隔离重跑，别当回归查。
-5. **仍挂账**（复杂度台账）：零 hook 配置下每回合的毫秒级开销（P3-39 (15)(23)、P3-40 (10)）、`tool-gate.ts` 硬线去重、`chat-runner.service.ts` 外迁、桌面 `session-transcript.ts` 拆分、长寿命进程的门面会话态、twin 收编（P3-40 (9)，2027-06-30 前）；功能缺口与 spec §10 的后续项属新需求。
+1. **未复验**：其它平台的方向键分支、老 Node 的自重启兼容分支（见上）。上一批留下的两点未变——`quitAndInstall` 未在打包态实跑；`test:e2e:server` 的首用浏览器下载在慢网络下必红（台账 P3-170 (14) 余下两点）。上一批「`npm run test:e2e:uitest` 未实跑」这条自本批解除。
+2. **CI 未接入 `test:e2e:uitest`**：node 26 已跑得动，但需要浏览器二进制（无网即 SKIP），是否进 CI 归人（台账 P3-170 (12)）。
+3. **守卫的三处已知盲区**（台账 P3-170 (12)）与**草稿回填的四处已知局限**（台账 P3-171 (17)：只回填文本、远程不回填、晚到的拦截会抢焦点、没人取走的草稿留到应用退出）。
+4. **服务端套件仍有两条既有负载抖动（未修，R175）**与 `waitFor` 的类型口子、四处本地异步轮询助手（台账 P3-172 (16) d) e) f)）；桌面 `tests/ai/console/relay-transport.test.ts` 起真 relay 子进程的 8 秒启动窗在全量并行负载下饿死过一次（台账 P3-172 (16) g)）——满负载终验命中时隔离重跑，别当回归查。
+5. **仍挂账**（复杂度台账）：零 hook 配置下每回合的毫秒级开销（P3-171 (15)(23)、P3-172 (10)）、`tool-gate.ts` 硬线去重、`chat-runner.service.ts` 外迁、桌面 `session-transcript.ts` 拆分、长寿命进程的门面会话态、twin 收编（P3-172 (9)，2027-06-30 前）；功能缺口与 spec §10 的后续项属新需求。

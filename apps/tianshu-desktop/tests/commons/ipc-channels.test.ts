@@ -134,13 +134,13 @@ describe("ipc-channels uitest 域通道（T9 装配）", () => {
     "uitest:caseDelete",
     "uitest:caseGet",
     "uitest:runCase",
-    "uitest:runList",
     "uitest:runGet",
     "uitest:screenshotRead",
     // trace 读（工程版批 5 EN13）：run 终态 trace.json 归属读
     "uitest:traceRead",
-    // 抖动率聚合（工程版批 6 EN15）：用例列表 flaky 徽标数据源
-    "uitest:flakeSummary",
+    // 用例运行统计（DR 批1 Task 7，DR28/DR72）：近 10 次终态 + 运行中用例，
+    // 恒两次查询——取代批 6 的抖动率聚合
+    "uitest:caseRunStats",
     // 凭据 vault 三通道（三期 Task 5，R35/R36）
     "uitest:credentialList",
     "uitest:credentialRename",
@@ -150,9 +150,37 @@ describe("ipc-channels uitest 域通道（T9 装配）", () => {
     "uitest:recordStop",
     "uitest:pickStart",
     "uitest:pickCancel",
+    // 目录与本地字段七通道（DR 批1 Task 4，DR66/DR70）：目录四 + 批量三
+    "uitest:folderList",
+    "uitest:folderCreate",
+    "uitest:folderRename",
+    "uitest:folderDelete",
+    "uitest:caseSetFolder",
+    "uitest:caseSetPriority",
+    "uitest:caseSetEnabled",
+    // 复制用例（DR 批1 Task 5，DR26）：产物是私有行；uitest:caseCreate 同批
+    // 多收可选键 folderId / priority（DR67），通道名不变、不新增
+    "uitest:caseDuplicate",
+    // 批量运行二通道（DR 批1 Task 8，DR23）：runMany 按顺序逐个重放（同一
+    // 时间只许一个手动批量），runManyCancel 停止（跑完手里这个再停）
+    "uitest:runMany",
+    "uitest:runManyCancel",
+    // 跨用例的运行查询（DR 批2 Task 1，DR35/DR36/DR66）：运行记录页的数据源
+    // ——行 / 总数 / 分状态计数恒三条查询
+    "uitest:runListAll",
+    // 清理旧记录（DR 批2 Task 2，DR37）：预览 / 真删两用，dryRun=true 只统计
+    "uitest:runPrune",
+    // 详情页四通道（DR 批3 Task 5，DR45/DR61–DR64/DR66）：版本历史 / 单版
+    // 读取 / 回滚，与已录 HAR 文件清单（注册在 uitest-ipc-case-detail.ts）
+    "uitest:caseVersions",
+    "uitest:caseVersionGet",
+    "uitest:caseRollback",
+    "uitest:harList",
   ] as const;
 
-  it("invoke 放行 uitest 十八通道（CRUD 四 + 用例查 + 重放 + 运行查二 + 截图预览 + trace 读（批 5 EN13）+ 抖动聚合（批 6 EN15）+ 凭据三 + 录制四）", () => {
+  it("invoke 放行 uitest 三十三通道（CRUD 四 + 用例查 + 重放 + 运行查一 + 截图预览 + trace 读（批 5 EN13）+ 用例运行统计（DR 批1 Task 7，取代抖动聚合）+ 凭据三 + 录制四 + 目录与本地字段七（DR 批1 Task 4）+ 复制用例（DR 批1 Task 5）+ 批量运行二（DR 批1 Task 8）+ 运行记录查询与清理（DR 批2）+ 详情页四（DR 批3））", () => {
+    // 清单长度与用例名里的计数一致（少登记一项名字就成了空话）
+    expect(UITEST_INVOKE).toHaveLength(33);
     for (const ch of UITEST_INVOKE) {
       expect(IPC_INVOKE_ALLOWLIST).toContain(ch);
       expect(isInvokeAllowed(ch)).toBe(true);
@@ -173,6 +201,18 @@ describe("ipc-channels uitest 域通道（T9 装配）", () => {
       expect(IPC_EVENT_ALLOWLIST).toContain(ch);
       expect(isEventAllowed(ch)).toBe(true);
     }
+  });
+
+  // 批量运行进度（DR 批1 Task 8，DR69）：started / finished / done 三相；
+  // 不触发查询失效（runFinished 已覆盖）
+  it("事件放行 uitest:batchProgress（DR 批1 Task 8：批量运行进度）", () => {
+    expect(IPC_EVENT_ALLOWLIST).toContain("uitest:batchProgress");
+    expect(isEventAllowed("uitest:batchProgress")).toBe(true);
+  });
+
+  it("事件放行 uitest:stepFinished（DR 批3 Task 4：运行中的逐步结果）", () => {
+    expect(IPC_EVENT_ALLOWLIST).toContain("uitest:stepFinished");
+    expect(isEventAllowed("uitest:stepFinished")).toBe(true);
   });
 
   it("invoke 拒绝未注册的 uitest:* 变体（防拼写绕过）", () => {

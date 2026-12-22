@@ -458,7 +458,7 @@ describe("SessionTranscriptService 门面", () => {
     }
   });
 
-  it("冲刷在途的新登记不丢：先摘下集合再 await，期间登记的改写落入新集合（批 1 残留 P3-38 (9)）", async () => {
+  it("冲刷在途的新登记不丢：先摘下集合再 await，期间登记的改写落入新集合（批 1 残留 P3-170 (9)）", async () => {
     const { state, db } = makeDb();
     state.messages.push(messageRow(5));
     let enabled = true;
@@ -555,7 +555,7 @@ describe("用户显式动作（显示 / 导出）", () => {
     expect(safeExportName("  ", 7)).toBe("session-7.jsonl");
   });
 
-  // 挂账清偿批 2（P3-38 (5)）：不可见的双向控制符 / 零宽字符先剔除——
+  // 挂账清偿批 2（P3-170 (5)）：不可见的双向控制符 / 零宽字符先剔除——
   // 文件名里看不见，却能改写显示顺序 / 伪装扩展名
   it("safeExportName：先删不可见控制符（U+202E 伪装扩展名 / U+200B 零宽空格）", () => {
     expect(safeExportName("报告\u202egnp.exe", 7)).toBe("报告gnp.exe-7.jsonl");
@@ -636,7 +636,7 @@ describe("importFromFile", () => {
     ).rejects.toThrow("TRANSCRIPT_IMPORT_FAILED");
   });
 
-  // 导入体积闸（挂账清偿批 2，P3-38 (4)）：读文件前按字节拒绝超限文件
+  // 导入体积闸（挂账清偿批 2，P3-170 (4)）：读文件前按字节拒绝超限文件
   it("导入体积闸：stat 超上限 → TRANSCRIPT_IMPORT_TOO_LARGE（不读入不解析）；未超限照常进入解析", async () => {
     const service = makeService();
     const file = path.join(dir, "..", "in.jsonl");

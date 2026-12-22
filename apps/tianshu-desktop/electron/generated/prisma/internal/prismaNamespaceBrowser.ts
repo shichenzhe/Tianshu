@@ -89,7 +89,9 @@ export const ModelName = {
   testRun: 'testRun',
   testStepResult: 'testStepResult',
   credentialRecord: 'credentialRecord',
-  llmCalibration: 'llmCalibration'
+  llmCalibration: 'llmCalibration',
+  testFolder: 'testFolder',
+  testCaseVersion: 'testCaseVersion'
 } as const
 
 export type ModelName = (typeof ModelName)[keyof typeof ModelName]
@@ -685,7 +687,12 @@ export const TestCaseScalarFieldEnum = {
   createdBySessionId: 'createdBySessionId',
   createdAt: 'createdAt',
   updatedAt: 'updatedAt',
-  lastRunAt: 'lastRunAt'
+  lastRunAt: 'lastRunAt',
+  folderId: 'folderId',
+  priority: 'priority',
+  lastRunId: 'lastRunId',
+  lastRunStatus: 'lastRunStatus',
+  version: 'version'
 } as const
 
 export type TestCaseScalarFieldEnum = (typeof TestCaseScalarFieldEnum)[keyof typeof TestCaseScalarFieldEnum]
@@ -704,7 +711,10 @@ export const TestRunScalarFieldEnum = {
   stepsSnapshotJson: 'stepsSnapshotJson',
   error: 'error',
   startedAt: 'startedAt',
-  finishedAt: 'finishedAt'
+  finishedAt: 'finishedAt',
+  failureCategory: 'failureCategory',
+  datasetIndex: 'datasetIndex',
+  attempt: 'attempt'
 } as const
 
 export type TestRunScalarFieldEnum = (typeof TestRunScalarFieldEnum)[keyof typeof TestRunScalarFieldEnum]
@@ -753,6 +763,37 @@ export const LlmCalibrationScalarFieldEnum = {
 } as const
 
 export type LlmCalibrationScalarFieldEnum = (typeof LlmCalibrationScalarFieldEnum)[keyof typeof LlmCalibrationScalarFieldEnum]
+
+
+export const TestFolderScalarFieldEnum = {
+  id: 'id',
+  userId: 'userId',
+  workspaceId: 'workspaceId',
+  parentId: 'parentId',
+  name: 'name',
+  createdAt: 'createdAt',
+  updatedAt: 'updatedAt'
+} as const
+
+export type TestFolderScalarFieldEnum = (typeof TestFolderScalarFieldEnum)[keyof typeof TestFolderScalarFieldEnum]
+
+
+export const TestCaseVersionScalarFieldEnum = {
+  id: 'id',
+  userId: 'userId',
+  caseId: 'caseId',
+  version: 'version',
+  source: 'source',
+  name: 'name',
+  baseUrl: 'baseUrl',
+  description: 'description',
+  tagsJson: 'tagsJson',
+  stepsJson: 'stepsJson',
+  configJson: 'configJson',
+  createdAt: 'createdAt'
+} as const
+
+export type TestCaseVersionScalarFieldEnum = (typeof TestCaseVersionScalarFieldEnum)[keyof typeof TestCaseVersionScalarFieldEnum]
 
 
 export const SortOrder = {

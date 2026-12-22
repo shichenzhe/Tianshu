@@ -6,8 +6,10 @@
  * 运行结果页路径与详情页路径表驱动各核一遍，DR 批1 终审修复），标签与面板相连
  * （P3-81：aria-controls / aria-labelledby），子页经 Outlet 渲染，壳提供撑满高度的
  * flex 列（子页根节点 flex-1 的依赖，jsdom 测不了布局就钉 class——classList 逐个核，
- * 不靠子串），TeamView 的 ?focus= 透传：URL 焦点参数交给团队面板（跨分区「在团队区
- * 打开」），消费后清掉这个参数（replace——后退回上一分区、不重新带回焦点）。
+ * 不靠子串），顶栏标签的键盘走位（DR 批4 Task 13，P3-104：链接式的标签只接
+ * useRovingTabs——方向键只移焦点、不选中），TeamView 的 ?focus= 透传：URL 焦点参数
+ * 交给团队面板（跨分区「在团队区打开」），消费后清掉这个参数（replace——后退回
+ * 上一分区、不重新带回焦点）。
  * TeamLibraryPanel 用桩替换（team-stub / consume-focus），用位置探针
  * 与后退按钮断言 URL（SearchProbe / go-back）。
  */
@@ -47,6 +49,7 @@ vi.mock(
 
 import "../../src-react/i18n";
 import { usePageHeaderStore } from "../../src-react/components/layout/page-header.store";
+import { UITEST_PATH } from "../../src-react/domains/ai/uitest/lib/uitest-paths";
 import UitestView from "../../src-react/domains/ai/uitest/views/UitestView";
 import TeamView from "../../src-react/domains/ai/uitest/views/TeamView";
 
@@ -87,10 +90,17 @@ function renderShell(pathname: string, testid = "child-stub") {
 }
 
 /** 取顶栏槽位里注册的分段标签：槽位元素里的 Link 要路由上下文，单独包一层
- *  MemoryRouter 渲染出来再取 */
-function headerTabs() {
+ *  MemoryRouter 渲染出来再取。pathname 是这层路由器的起始地址（缺省 /），旁边
+ *  挂位置探针 location-search——断言这层路由器的地址用（壳自己那个路由器的
+ *  地址与它无关） */
+function headerTabs(pathname = "/") {
   const title = usePageHeaderStore.getState().slot?.title;
-  const header = render(<MemoryRouter>{title}</MemoryRouter>);
+  const header = render(
+    <MemoryRouter initialEntries={[pathname]}>
+      {title}
+      <SearchProbe />
+    </MemoryRouter>,
+  );
   return within(header.container).getAllByRole("tab");
 }
 
@@ -180,6 +190,29 @@ describe("UitestView 模块壳与路由", () => {
     expect(panel?.id).toBe("uitest-tabpanel");
     expect(panel?.getAttribute("role")).toBe("tabpanel");
     expect(panel?.getAttribute("aria-labelledby")).toBe("uitest-tab-runs");
+  });
+
+  it("顶栏标签的键盘走位（DR 批4 Task 13，P3-104）：roving tabindex——选中的 0、其余 -1；方向键只移焦点、不选中（链接式的标签是手动激活，回车由浏览器跟随）", async () => {
+    const casesPath = `${UITEST_PATH}/cases`;
+    renderShell(casesPath);
+    const tabs = headerTabs(casesPath);
+    // 选中「用例」：它是 0，其余 -1（Tab 键从它进出标签栏）
+    expect(tabs.map((tab) => tab.tabIndex)).toEqual([-1, 0, -1, -1, -1]);
+    const cases = tabs.find((tab) => tab.id === "uitest-tab-cases")!;
+    cases.focus();
+    fireEvent.keyDown(cases, { key: "ArrowRight" });
+    // 焦点移到「运行」；地址没动——方向键不选中
+    const focused = document.activeElement as HTMLAnchorElement;
+    expect(focused.id).toBe("uitest-tab-runs");
+    expect(focused.getAttribute("href")).toBe(`${UITEST_PATH}/runs`);
+    expect(screen.getByTestId("location-search").textContent).toBe(casesPath);
+    // 点它才跟随链接（这层路由器的地址换成「运行」）
+    fireEvent.click(focused);
+    await waitFor(() =>
+      expect(screen.getByTestId("location-search").textContent).toBe(
+        `${UITEST_PATH}/runs`,
+      ),
+    );
   });
 
   it("TeamView：URL 带 focus 时把它交给团队面板，消费后清掉这个参数（replace：后退回用例页不带回焦点）", async () => {

@@ -29,6 +29,10 @@
  *   传进来，随对话框的开合状态存着，再交给对话框的 useReturnFocus。
  * - 「返回」（B3-18）：判据是 lib/history-entry 的 hasPreviousEntry——站内历史里有前
  *   一项就后退，没有（直接落在页面上）去用例页。
+ * - 标签栏是共用基件 components/tab-bar 的 TabBar（DR 批4 Task 13；P3-104 清账：
+ *   roving tabindex、方向键、aria-controls 都在基件里——方向键切标签页同样写回
+ *   地址）；内容区那层是它的面板（id case-tabpanel，aria-labelledby 指向选中的
+ *   标签）。编辑态标签栏照常在（DR43：四个标签页在编辑态都还在），面板也照常。
  * 编辑态（DR43；裁定 B3-6 至 B3-8、B3-12、B3-21、B3-22）：
  * - 进入编辑态的五个入口——标题行「编辑」「录制」、信息条「编辑信息」、?edit=1、
  *   「恢复草稿」——都经 enterEdit：先记乐观锁基准（B3-7：进入那一刻的 updatedAt，
@@ -77,10 +81,10 @@ import {
   type UseQueryResult,
 } from "@tanstack/react-query";
 import { toast } from "sonner";
+import type { TFunction } from "i18next";
 import { serializeSteps } from "@tianshu/core/uitest/schema";
 import { CircleAlert, FileX, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import { useConfirm } from "../components/confirm-dialog";
 import {
@@ -103,6 +107,7 @@ import { VersionsTab } from "../components/case-detail/versions-tab";
 import { DuplicateCaseDialog } from "../components/case-table/duplicate-case-dialog";
 import { PublishCarryDialog } from "../components/case-table/publish-carry-dialog";
 import { EmptyState } from "../components/empty-state";
+import { TabBar, type TabItem } from "../components/tab-bar";
 import {
   firstIncompleteStep,
   stepsDraftError,
@@ -373,52 +378,27 @@ function CaseMissing({ onBack }: { onBack: () => void }): JSX.Element {
 /** 四个标签页各自的计数；null = 还取不到（不显示数字） */
 type TabCounts = Record<CaseDetailTab, number | null>;
 
-/** 标签栏（DR39）：四个标签页带计数，点哪个把 tab 写回地址；当前项高亮 */
-function TabBar({
-  tab,
-  counts,
-  onSelect,
-}: {
-  tab: CaseDetailTab;
-  counts: TabCounts;
-  onSelect: (tab: CaseDetailTab) => void;
-}): JSX.Element {
-  const { t } = useTranslation(["uitest"]);
-  return (
-    <div
-      role="tablist"
-      aria-label={t("uitest:detail.tabs.label")}
-      className="flex shrink-0 items-center gap-1 border-b border-border/50 px-3"
-    >
-      {CASE_DETAIL_TABS.map((key) => {
-        const count = counts[key];
-        const active = tab === key;
-        const label = t(`uitest:detail.tabs.${key}`);
-        // 标签与计数写在同一个文本节点里：可访问名才是「运行记录 12」（可访问名的
-        // 计算会丢掉只含空白的文本节点、并裁掉每个文本节点两端的空白——拆成两个
-        // 节点就成了「运行记录12」）
-        const text = count === null ? label : `${label} ${count}`;
-        return (
-          <button
-            key={key}
-            type="button"
-            role="tab"
-            data-testid={`case-tab-${key}`}
-            aria-selected={active}
-            className={cn(
-              "flex items-center border-b-2 px-3 py-2 text-sm tabular-nums transition-colors",
-              active
-                ? "border-primary text-primary"
-                : "border-transparent text-muted-foreground hover:text-primary",
-            )}
-            onClick={() => onSelect(key)}
-          >
-            {text}
-          </button>
-        );
-      })}
-    </div>
-  );
+/** 内容区（标签页内容）的 id：标签栏每个标签的 aria-controls 都指它 */
+const CASE_TABPANEL_ID = "case-tabpanel";
+
+/** 标签栏的四个标签（DR39），计数拼进 label——null = 还取不到，不显示数字。
+ *  标签与计数写在同一个文字里：可访问名才是「运行记录 12」（可访问名的计算会
+ *  丢掉只含空白的文本节点、并裁掉每个文本节点两端的空白——拆成两个节点就成了
+ *  「运行记录12」） */
+function caseTabItems(
+  t: TFunction,
+  counts: TabCounts,
+): ReadonlyArray<TabItem<CaseDetailTab>> {
+  return CASE_DETAIL_TABS.map((key) => {
+    const label = t(`uitest:detail.tabs.${key}`);
+    const count = counts[key];
+    return {
+      key,
+      label: count === null ? label : `${label} ${count}`,
+      id: `case-tab-${key}`,
+      testId: `case-tab-${key}`,
+    };
+  });
 }
 
 /** 草稿提示条（R6 消费方契约）：persisted 且未在编辑才显示——restorePersisted 后
@@ -936,9 +916,13 @@ function CasePage({
         />
       )}
       <TabBar
-        tab={query.tab}
-        counts={counts}
+        items={caseTabItems(t, counts)}
+        active={query.tab}
         onSelect={(tab) => writeQuery({ tab })}
+        variant="underline"
+        listClassName="flex shrink-0 items-center gap-1 border-b border-border/50 px-3"
+        label={t("uitest:detail.tabs.label")}
+        panelId={CASE_TABPANEL_ID}
       />
       <div className="shrink-0 border-b border-border/50 px-3 py-2">
         {editing && draft !== null ? (
@@ -963,7 +947,13 @@ function CasePage({
           />
         )}
       </div>
-      <div className="flex min-h-0 flex-1 flex-col gap-3 p-3">
+      {/* 标签页内容的面板：可访问名指向选中的标签（标签栏在编辑态照常在，面板也照常） */}
+      <div
+        id={CASE_TABPANEL_ID}
+        role="tabpanel"
+        aria-labelledby={`case-tab-${query.tab}`}
+        className="flex min-h-0 flex-1 flex-col gap-3 p-3"
+      >
         {query.tab === "steps" && (
           <StepsTab
             row={row}

@@ -3,9 +3,12 @@
  * 运行查看器标签壳与网络 / DOM / 步骤详情三个标签（DR 批2 Task 5；规格
  * DR31，裁定 R-13、R-15）：
  * - 标签壳：四个内联 role="tab" 按钮（run-view-tab-<key> + aria-selected）；
- *   trace 为 null 的终态运行只剩「截图」+「这次运行没有诊断数据」；运行中
- *   只剩「截图」+ 结束后可看的说明；trace 读取失败给 run.traceLoadFailed、
- *   四个标签照常而网络 / DOM 是空态；换选中的步标签不动（R-13 的推论）；
+ *   DR 批4 Task 13 起标签栏是共用基件 components/tab-bar（键盘走位与面板关联，
+ *   P3-104——基件自身由 tab-bar.test 核，这里核接进查看器之后的行为）；trace 为
+ *   null 的终态运行留「截图」「步骤详情」+「这次运行没有诊断数据」（P3-111：
+ *   步骤详情不依赖 trace）；运行中只剩「截图」+ 结束后可看的说明；trace 读取
+ *   失败给 run.traceLoadFailed、四个标签照常而网络 / DOM 是空态；换选中的步
+ *   标签不动（R-13 的推论）；
  * - 焦点行的 trace 步决定 DOM 与步骤详情的内容（R-13）——块步取第一条失败的
  *   子行，不取最后一行；「网络」标签对块步取组内每一行配对的 trace 步的
  *   network 并集（V-I1：通过的块焦点行是汇总行，汇总行恒无请求）；
@@ -423,14 +426,69 @@ describe("RunViewer 标签（DR31）", () => {
     expect(screen.getByText("本次运行的全部请求（4）")).toBeTruthy();
   });
 
-  it("trace 为 null（旧运行 / 验证运行）：只剩「截图」一个标签，下面一行「这次运行没有诊断数据」（R-15）", async () => {
+  it("方向键切标签（P3-104）：→ 移到下一个并选中，← 回到上一个", () => {
+    renderViewer({
+      group: GROUPS[1]!,
+      trace: TRACE,
+      traceState: "ready",
+      runStatus: "failed",
+    });
+    const screenshot = screen.getByTestId("run-view-tab-screenshot");
+    screenshot.focus();
+    fireEvent.keyDown(screenshot, { key: "ArrowRight" });
+    const network = screen.getByTestId("run-view-tab-network");
+    expect(selectedTab()).toBe("run-view-tab-network");
+    expect(document.activeElement).toBe(network);
+    fireEvent.keyDown(network, { key: "ArrowLeft" });
+    expect(selectedTab()).toBe("run-view-tab-screenshot");
+    expect(document.activeElement).toBe(screenshot);
+  });
+
+  it("与面板关联（P3-104）：四个 tab 的 aria-controls 指向同一个面板；选中的 0、其余 -1", () => {
+    renderViewer({
+      group: GROUPS[1]!,
+      trace: TRACE,
+      traceState: "ready",
+      runStatus: "failed",
+    });
+    const tabs = screen.getAllByRole("tab");
+    const panelIds = new Set(
+      tabs.map((tab) => tab.getAttribute("aria-controls")),
+    );
+    expect([...panelIds]).toHaveLength(1);
+    expect(screen.getByRole("tabpanel").id).toBe([...panelIds][0]);
+    expect(tabs.map((tab) => tab.tabIndex)).toEqual([0, -1, -1, -1]);
+  });
+
+  it("缺档时「步骤详情」照常可看（P3-111）：步骤快照与结果行不依赖 trace", () => {
     renderViewer({
       group: GROUPS[1]!,
       trace: null,
       traceState: "absent",
       runStatus: "failed",
     });
-    expect(tabIds()).toEqual(["run-view-tab-screenshot"]);
+    expect(tabIds()).toEqual([
+      "run-view-tab-screenshot",
+      "run-view-tab-detail",
+    ]);
+    fireEvent.click(screen.getByTestId("run-view-tab-detail"));
+    expect(selectedTab()).toBe("run-view-tab-detail");
+    expect(screen.getByTestId("run-view-step-json").textContent).toBe(
+      JSON.stringify(SNAPSHOT[1], null, 2),
+    );
+  });
+
+  it("trace 为 null（旧运行 / 验证运行）：留「截图」「步骤详情」，下面一行「这次运行没有诊断数据」（R-15；P3-111）", async () => {
+    renderViewer({
+      group: GROUPS[1]!,
+      trace: null,
+      traceState: "absent",
+      runStatus: "failed",
+    });
+    expect(tabIds()).toEqual([
+      "run-view-tab-screenshot",
+      "run-view-tab-detail",
+    ]);
     expect(selectedTab()).toBe("run-view-tab-screenshot");
     expect(screen.getByText("这次运行没有诊断数据")).toBeTruthy();
     expect(screen.getByTestId("run-view-tab-screenshot").textContent).toBe(
@@ -461,7 +519,7 @@ describe("RunViewer 标签（DR31）", () => {
       traceState: "error",
       runStatus: "failed",
     });
-    expect(screen.getByText("trace 加载失败")).toBeTruthy();
+    expect(screen.getByText("诊断数据加载失败")).toBeTruthy();
     expect(tabIds()).toEqual(ALL_TAB_IDS);
     expect(selectedTab()).toBe("run-view-tab-screenshot");
     expect(await screen.findByTestId("run-step-shot")).toBeTruthy();
@@ -478,19 +536,22 @@ describe("RunViewer 标签（DR31）", () => {
     );
   });
 
-  it("trace 还没读到（终态）：只留「截图」且不下结论；读到后长出另外三个标签", async () => {
+  it("trace 还没读到（终态）：留「截图」「步骤详情」且不下结论；读到后长出网络 / DOM（P3-111）", async () => {
     const { rerenderViewer } = renderViewer({
       group: GROUPS[1]!,
       trace: null,
       traceState: "pending",
       runStatus: "failed",
     });
-    expect(tabIds()).toEqual(["run-view-tab-screenshot"]);
+    expect(tabIds()).toEqual([
+      "run-view-tab-screenshot",
+      "run-view-tab-detail",
+    ]);
     expect(screen.queryByText("这次运行没有诊断数据")).toBeNull();
     expect(
       screen.queryByText("运行结束后可以查看网络请求与 DOM 快照"),
     ).toBeNull();
-    expect(screen.queryByText("trace 加载失败")).toBeNull();
+    expect(screen.queryByText("诊断数据加载失败")).toBeNull();
     await screen.findByTestId("run-step-shot");
     rerenderViewer({
       group: GROUPS[1]!,
@@ -525,7 +586,7 @@ describe("RunViewer 标签（DR31）", () => {
     expect(stepList.textContent).toContain("https://a.test/login");
   });
 
-  it("运行中停在「截图」；结束后 trace 缺档仍只有「截图」且换成缺档说明", async () => {
+  it("运行中停在「截图」；结束后 trace 缺档留「截图」「步骤详情」且换成缺档说明（P3-111）", async () => {
     const { rerenderViewer } = renderViewer({
       group: GROUPS[1]!,
       trace: null,
@@ -539,7 +600,11 @@ describe("RunViewer 标签（DR31）", () => {
       traceState: "absent",
       runStatus: "failed",
     });
-    expect(tabIds()).toEqual(["run-view-tab-screenshot"]);
+    expect(selectedTab()).toBe("run-view-tab-screenshot");
+    expect(tabIds()).toEqual([
+      "run-view-tab-screenshot",
+      "run-view-tab-detail",
+    ]);
     expect(screen.getByText("这次运行没有诊断数据")).toBeTruthy();
     expect(
       screen.queryByText("运行结束后可以查看网络请求与 DOM 快照"),

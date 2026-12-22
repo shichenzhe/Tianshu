@@ -3,8 +3,8 @@
  * CaseDetailView 查看态（DR 批3 Task 13-A；规格 DR1、DR5、DR23、DR38–DR42、
  * DR44–DR47；裁定 B3-5、B3-9、B3-14 至 B3-16、B3-18、B3-22、B3-24）：
  * - 页面在模块壳下（路由表由 uitest-routes.test 核），自己不注册顶栏；标题行
- *   （返回 / 用例名 / 最近结果 / 操作区）、标签栏（?tab=，replace 写回，带计数）、
- *   信息条、四个标签页；
+ *   （返回 / 用例名 / 最近结果 / 操作区）、标签栏（?tab=，replace 写回，带计数；
+ *   键盘走位与面板关联——DR 批4 Task 13，P3-104）、信息条、四个标签页；
  * - 运行入口（DR23 / DR46）：「运行 ▾」→「运行」或「回放 <HAR 文件名>」；视图层
  *   订阅 uitest:runStarted——payload.caseId 匹配当前用例时失效本用例的运行记录键
  *   前缀；只有本页发起的那次才跳到该运行的结果页（压栈，来路带用例 id——定时
@@ -782,6 +782,44 @@ describe("CaseDetailView 标签页、计数与步骤叠加（DR39 / DR42 / B3-14
         .getAttribute("aria-selected"),
     ).toBe("true");
     expect(screen.queryAllByTestId("step-row")).toHaveLength(0);
+  });
+
+  // DR 批4 Task 13（P3-104）：标签栏换共用基件 components/tab-bar——键盘走位
+  // （roving tabindex / 方向键）与面板关联。基件自身由 tab-bar.test 核，这里核
+  // 接进详情页之后的行为
+  it("标签页内容是面板，名字指向选中的标签（P3-104）：恰好一个 tabpanel，aria-labelledby 是 case-tab-steps，id 等于它的 aria-controls", async () => {
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    const panels = screen.getAllByRole("tabpanel");
+    expect(panels).toHaveLength(1);
+    const stepsTab = screen.getByTestId("case-tab-steps");
+    expect(panels[0]!.getAttribute("aria-labelledby")).toBe("case-tab-steps");
+    expect(panels[0]!.id).toBe(stepsTab.getAttribute("aria-controls"));
+  });
+
+  it("方向键切标签页写回地址（P3-104）：聚焦「步骤」按 → → 地址 ?tab=runs（replace，不堆历史），焦点落在「运行记录」", async () => {
+    const { router } = renderCaseView();
+    await screen.findByText("登录冒烟");
+    const stepsTab = screen.getByTestId("case-tab-steps");
+    stepsTab.focus();
+    fireEvent.keyDown(stepsTab, { key: "ArrowRight" });
+    await waitFor(() => expect(router.state.location.search).toBe("?tab=runs"));
+    expect(router.state.historyAction).toBe("REPLACE");
+    expect(document.activeElement).toBe(screen.getByTestId("case-tab-runs"));
+  });
+
+  // 规格 DR43（补充）：「四个标签页在编辑态都还在」——编辑态没有的是标题行的
+  // 运行入口，不是标签栏；面板跟着标签栏在
+  it("编辑态标签栏照常在（DR43：四个标签页在编辑态都还在），面板也照常指向选中的标签（P3-104）", async () => {
+    renderCaseView("/module/ai/uitest/case/12?edit=1");
+    await screen.findByLabelText("用例名称");
+    expect(screen.getByRole("tablist", { name: "用例详情" })).toBeTruthy();
+    const panels = screen.getAllByRole("tabpanel");
+    expect(panels).toHaveLength(1);
+    expect(panels[0]!.getAttribute("aria-labelledby")).toBe("case-tab-steps");
+    expect(panels[0]!.id).toBe(
+      screen.getByTestId("case-tab-steps").getAttribute("aria-controls"),
+    );
   });
 
   it("步骤叠加：有 lastRunId → 开关默认开、runGet 被调；点第 2 行 → /runs/<id>?step=1；关掉开关 → 行里没有 button", async () => {

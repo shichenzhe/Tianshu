@@ -3,15 +3,15 @@
  * 运行查看器（DR 批2 Task 5；规格 DR31，裁定 R-13、R-15）：运行结果页右栏
  * ——标签壳 + 四个标签：截图（screenshot-tab）/ 网络（network-tab）/ DOM
  * 快照（dom-tab）/ 步骤详情（step-detail-tab）。
- * - 标签是内联的 role="tablist" / role="tab" 按钮（id / testid 都是
- *   run-view-tab-<key> + aria-selected；面板 role="tabpanel" 经 aria-labelledby
- *   指向选中的标签；仓库没有 tabs 组件，不另引依赖——roving tabindex / 方向键
- *   不在本批）；
- * - 诊断三标签能不能看（R-15）：运行中只留「截图」+「结束后可看」的说明；
- *   旧运行 / 验证运行没有 trace（absent）只留「截图」+「没有诊断数据」；
- *   trace 还在读（pending）只留「截图」且不下结论——读到了再长出三个；
- *   读取失败（error）run.traceLoadFailed 一行，四个标签照常、网络 / DOM
- *   给空态；
+ * - 标签栏是共用基件 components/tab-bar 的 TabBar（DR 批4 Task 13；P3-104 清账：
+ *   roving tabindex、方向键、aria-controls 都在基件里）：id / testid 都是
+ *   run-view-tab-<key> + aria-selected；面板 role="tabpanel"（id run-view-panel）
+ *   经 aria-labelledby 指向选中的标签；
+ * - 标签出哪几个（R-15；P3-111 订正）：运行中只留「截图」+「结束后可看」的说明；
+ *   旧运行 / 验证运行没有 trace（absent）、trace 还在读（pending，终态）留
+ *   「截图」+「步骤详情」——步骤详情取步骤快照与结果行，不碰 trace——缺档另出
+ *   一行「没有诊断数据」、读取中不下结论；读到（ready）或读取失败（error）四个
+ *   标签全出，读取失败出 run.traceLoadFailed 一行、网络 / DOM 给空态；
  * - 内容跟着焦点行（lib/run-viewer 的 focusRowOf：第一条失败或异常的行，
  *   没有就是汇总行，再没有就是最后一行）——DOM 取它配对的 trace 步
  *   （traceStepAtRow 的 occurrence 配对），步骤详情取它这一行与快照里这一步；
@@ -32,7 +32,6 @@
  */
 import { useState, type JSX } from "react";
 import { useTranslation } from "react-i18next";
-import { cn } from "@/lib/utils";
 import type {
   NetworkEntry,
   UitestTrace,
@@ -45,6 +44,7 @@ import {
   stepRowPosition,
   type StepGroup,
 } from "../../lib/run-viewer";
+import { TabBar, type TabItem } from "../tab-bar";
 import { traceStepAtRow, type TraceLoadState } from "../TraceStepSection";
 import { DomTab } from "./dom-tab";
 import { NetworkTab, NoStepRequests } from "./network-tab";
@@ -69,6 +69,9 @@ const TABS: ReadonlyArray<TabDef> = [
   { key: "detail", labelKey: "uitest:viewer.tabDetail" },
 ];
 
+/** 面板的 id：每个标签的 aria-controls 都指它 */
+const PANEL_ID = "run-view-panel";
+
 /** 标签栏下面的说明行：运行中 / 没有诊断数据 / 读取失败；没有为 null */
 type ViewerNote = "pending" | "none" | "error" | null;
 
@@ -78,16 +81,19 @@ const NOTE_KEY: Record<Exclude<ViewerNote, null>, string> = {
   error: "uitest:run.traceLoadFailed",
 };
 
-/** 诊断三标签现在能不能看（R-15）：运行中、trace 还没读到、旧运行没有
- *  trace 时只留「截图」；读取失败时照常给四个（网络 / DOM 是空态） */
-function diagnosticsAvailable(
+/** 标签栏现在出哪几个（R-15；P3-111 订正）：运行中只有「截图」；trace 读到或读取
+ *  失败四个全出（读取失败时网络 / DOM 是空态）；还没读到（终态）、或这次运行没有
+ *  trace（旧运行 / 验证运行）出「截图」+「步骤详情」——步骤详情取步骤快照与结果行，
+ *  不碰 trace，不随缺档收掉。顺序照 TABS */
+function visibleTabs(
   runStatus: UitestRunStatus,
   traceState: TraceLoadState,
-): boolean {
-  return (
-    runStatus !== "running" &&
-    (traceState === "ready" || traceState === "error")
-  );
+): ReadonlyArray<TabDef> {
+  if (runStatus === "running") return TABS.slice(0, 1);
+  const diagnosticsReadable = traceState === "ready" || traceState === "error";
+  return diagnosticsReadable
+    ? TABS
+    : TABS.filter(({ key }) => key !== "network" && key !== "dom");
 }
 
 /** 标签栏下面的说明行选哪条：运行中 > 读取失败 > 没有诊断数据 */
@@ -99,44 +105,6 @@ function viewerNote(
   if (traceState === "error") return "error";
   if (traceState === "absent") return "none";
   return null;
-}
-
-function ViewerTabBar({
-  tabs,
-  active,
-  onSelect,
-}: {
-  tabs: ReadonlyArray<TabDef>;
-  active: ViewerTab;
-  onSelect: (tab: ViewerTab) => void;
-}) {
-  const { t } = useTranslation(["uitest"]);
-  return (
-    <div
-      role="tablist"
-      className="inline-flex items-start self-start rounded-lg border border-border/50 bg-primary-subtle/30 p-0.5 text-xs"
-    >
-      {tabs.map(({ key, labelKey }) => (
-        <button
-          key={key}
-          type="button"
-          role="tab"
-          id={`run-view-tab-${key}`}
-          data-testid={`run-view-tab-${key}`}
-          aria-selected={active === key}
-          className={cn(
-            "cursor-pointer rounded-md px-2.5 py-1 transition-colors",
-            active === key
-              ? "bg-primary text-primary-foreground"
-              : "text-muted-foreground hover:text-primary",
-          )}
-          onClick={() => onSelect(key)}
-        >
-          {t(labelKey)}
-        </button>
-      ))}
-    </div>
-  );
 }
 
 /** 「截图」之外的三个标签的面板：DOM 与步骤详情对着焦点行与它配对的 trace
@@ -211,9 +179,7 @@ export function RunViewer({
   const [picked, setPicked] = useState<ViewerTab>("screenshot");
   // 看图状态记在这一层：截图标签切走时会被卸下，回来时接着上次的看
   const [shotView, setShotView] = useState<ShotView>(DEFAULT_SHOT_VIEW);
-  const tabs = diagnosticsAvailable(runStatus, traceState)
-    ? TABS
-    : TABS.slice(0, 1);
+  const tabs = visibleTabs(runStatus, traceState);
   // 选中的步换了标签不动；正停在的标签这会儿出不了才回落到截图
   const active: ViewerTab = tabs.some(({ key }) => key === picked)
     ? picked
@@ -226,15 +192,30 @@ export function RunViewer({
   const traceStep = traceStepAt(focusRow);
   const requests = networkRequestsOf(group, traceStepAt);
   const note = viewerNote(runStatus, traceState);
+  const tabItems: ReadonlyArray<TabItem<ViewerTab>> = tabs.map(
+    ({ key, labelKey }) => ({
+      key,
+      label: t(labelKey),
+      id: `run-view-tab-${key}`,
+      testId: `run-view-tab-${key}`,
+    }),
+  );
   return (
     <div className="flex min-h-0 flex-col gap-2">
-      <ViewerTabBar tabs={tabs} active={active} onSelect={setPicked} />
+      <TabBar
+        items={tabItems}
+        active={active}
+        onSelect={setPicked}
+        variant="pill"
+        listClassName="inline-flex items-start self-start rounded-lg border border-border/50 bg-primary-subtle/30 p-0.5 text-xs"
+        panelId={PANEL_ID}
+      />
       {note !== null && (
         <p className="text-xs text-muted-foreground">{t(NOTE_KEY[note])}</p>
       )}
-      {/* 面板的可访问名指向选中的那个标签（半套 APG tabs：roving tabindex /
-          方向键 / aria-controls 不在本批，入台账） */}
+      {/* 面板的可访问名指向选中的那个标签 */}
       <div
+        id={PANEL_ID}
         role="tabpanel"
         aria-labelledby={`run-view-tab-${active}`}
         className="min-h-0 flex-1 overflow-auto"

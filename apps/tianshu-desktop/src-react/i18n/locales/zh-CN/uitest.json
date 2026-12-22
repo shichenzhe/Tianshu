@@ -271,7 +271,7 @@
     "traceNetworkEmpty": "本步无归属网络请求",
     "traceNetworkNoStatus": "无响应",
     "traceDomTitle": "DOM 快照（aria）",
-    "traceLoadFailed": "trace 加载失败"
+    "traceLoadFailed": "诊断数据加载失败"
   },
   "flakeTooltip": "近 {{window}} 次运行中 {{failed}} 次失败——通过/失败交替，属不稳定用例",
   "flakeRetryHint": "该用例未配置失败重试，建议在用例配置中开启重试",

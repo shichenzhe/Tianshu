@@ -4,7 +4,7 @@
  * （src-react/routes/index.tsx）+ RouterProvider 渲染，核的是路由表本身，
  * 不是各视图测试里手搭的 Route 树——
  * - 模块根 /module/ai/uitest 的 index 直接渲染概览（DR 批4 Task 8，DR3；地址不变、
- *   不再重定向到 cases）
+ *   不再重定向到 cases；带尾斜杠同理）
  * - cases / runs / credentials / team 四个子路由渲染在模块壳（真实的 UitestView）
  *   下：壳是它们的父节点、顶栏槽位注册着分段标签且当前分区选中
  * - /module/ai/uitest/runs/:id（运行结果页，DR 批2 Task 7）与 /module/ai/uitest/case/:id
@@ -114,20 +114,28 @@ function headerTabs(): HTMLElement[] {
 }
 
 describe("uitest 模块路由表（routes/index.tsx，真实 router）", () => {
-  it("模块根 /module/ai/uitest 渲染概览（DR3；DR 批4 起不再重定向到 cases）：壳是它的父节点，顶栏「概览」选中", async () => {
-    usePageHeaderStore.getState().setPageHeader(null);
-    await open("/module/ai/uitest");
-    const view = await screen.findByTestId("overview-view");
-    expect(view.parentElement?.classList.contains("flex-col")).toBe(true);
-    expect(view.parentElement?.parentElement).toBe(
-      screen.getByTestId("ai-layout"),
-    );
-    expect(router.state.location.pathname).toBe("/module/ai/uitest");
-    expect(screen.queryByTestId("cases-view")).toBeNull();
-    expect(
-      headerTabs().map((tab) => tab.getAttribute("aria-selected")),
-    ).toEqual(["true", "false", "false", "false", "false"]);
-  });
+  // 第二行是任务 8 留下的用例（DR 批4 Task 13 补）：模块根带尾斜杠——路由照常匹配
+  // index 渲染概览、地址原样不重定向；壳的选中判定归一尾斜杠，「概览」照样选中
+  it.each([
+    ["/module/ai/uitest", "/module/ai/uitest"],
+    ["/module/ai/uitest/", "/module/ai/uitest/"],
+  ])(
+    "模块根 %s 渲染概览（DR3；DR 批4 起不再重定向到 cases）：壳是它的父节点，顶栏「概览」选中",
+    async (path, pathname) => {
+      usePageHeaderStore.getState().setPageHeader(null);
+      await open(path);
+      const view = await screen.findByTestId("overview-view");
+      expect(view.parentElement?.classList.contains("flex-col")).toBe(true);
+      expect(view.parentElement?.parentElement).toBe(
+        screen.getByTestId("ai-layout"),
+      );
+      expect(router.state.location.pathname).toBe(pathname);
+      expect(screen.queryByTestId("cases-view")).toBeNull();
+      expect(
+        headerTabs().map((tab) => tab.getAttribute("aria-selected")),
+      ).toEqual(["true", "false", "false", "false", "false"]);
+    },
+  );
 
   it.each([
     ["cases", "cases-view", ["false", "true", "false", "false", "false"]],

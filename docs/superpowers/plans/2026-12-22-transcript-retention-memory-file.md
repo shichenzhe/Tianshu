@@ -800,7 +800,7 @@ describe("保留期（RM 批：门面 sweepExpired 读 option 行，spec 2026-12
     expect(optionReads()).toBe(2);
   });
 
-  it("替身库缺委托：返回 0 且不读 option、不构造投影器", async () => {
+  it("替身库缺委托：返回 0 且不读 option", async () => {
     const delegate = prismaStub.session as Record<string, unknown>;
     const findMany = delegate.findMany;
     delete delegate.findMany;
@@ -813,17 +813,22 @@ describe("保留期（RM 批：门面 sweepExpired 读 option 行，spec 2026-12
   });
 
   it("startTranscriptRetentionSweeps：立即清扫一次，此后每天一次；取消后不再触发", async () => {
+    // 只看触发次数：清扫本身打桩（读值有缓存，第二次清扫不会再查 option）
     vi.useFakeTimers();
+    const sweep = vi
+      .spyOn(sessionTranscripts(), "sweepExpired")
+      .mockResolvedValue(0);
     try {
       const stop = startTranscriptRetentionSweeps();
       await vi.advanceTimersByTimeAsync(0);
-      expect(optionReads()).toBe(1);
+      expect(sweep).toHaveBeenCalledTimes(1);
       await vi.advanceTimersByTimeAsync(RETENTION_SWEEP_INTERVAL_MS);
-      expect(optionReads()).toBe(2);
+      expect(sweep).toHaveBeenCalledTimes(2);
       stop();
       await vi.advanceTimersByTimeAsync(RETENTION_SWEEP_INTERVAL_MS);
-      expect(optionReads()).toBe(2);
+      expect(sweep).toHaveBeenCalledTimes(2);
     } finally {
+      sweep.mockRestore();
       vi.useRealTimers();
     }
   });

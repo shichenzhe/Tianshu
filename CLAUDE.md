@@ -151,6 +151,8 @@ npm run typecheck -w apps/tianshu-mobile   # tsc
 - 所有异常必须处理，出错提示要有用
 - 复杂函数必须有单测
 - 测试里起监听桩（`listen(0)`、`new WebSocketServer({ port: 0 })` 等）一律显式绑客户端拨号的地址（`host: "127.0.0.1"`），不要用缺省的通配监听：Node 缺省绑双栈通配，macOS 上它的端口 0 分配看不见 IPv4 套接字，会与别的进程的 `127.0.0.1` 监听共用同一个端口号而被接管——整套并行时偶发「首连失败」的根因（2026-12-21 挂账清偿批 4 裁定 R210；supertest 7 对被测应用一律 `listen(0, "127.0.0.1")`，同理）
+- 全局测试 setup（`tests/setup.ts`）每个测试文件各跑一遍：**不要从 `@tianshu/core` 主入口 import**（整包进每个文件的 setup，每文件约 1.4 秒、全量一轮累计约 1000 秒；2026-12-23 起只留 `@tianshu/core/token-count` 一条子路径 import），临时数据根在 `afterAll` 里删——vitest 的工作进程跑完即被收掉、不走 `process.on("exit")`，原先每跑一轮漏一批目录
+- 回放类单测（`tests/uitest/uitest-tools.test.ts` / `uitest-ipc.test.ts`）用 `tests/uitest/goto-settle-compress.ts` 把执行核 goto 步后的稳定窗（`GOTO_SETTLE_MS`）压成立即到期（`beforeEach` 开、`afterEach` 里先 `vi.useRealTimers()` 再关；两个文件原先合计 63 秒里有 60 秒在等它）；稳定窗本身的语义由 core 的 `runner.test.ts` 用假时钟钉，别在桌面测试里断言它的时长
 - 变量作用域最小化，避免全局变量
 
 ### 国际化（i18n）规范

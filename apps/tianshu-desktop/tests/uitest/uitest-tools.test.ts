@@ -111,6 +111,7 @@ import type {
 import type UitestRepo from "../../electron/domains/ai/uitest/uitest.repo";
 import { buildHealPrompt } from "../../src-react/domains/ai/uitest/lib/heal-prompt";
 import { makeFrameWorld } from "../lib/uitest-frame-fake";
+import { compressGotoSettle, restoreGotoSettle } from "./goto-settle-compress";
 
 /** security 域密封/解封替身（vault 写侧与验证重放读侧的确定性控制面；
  *  缺省恒等——入什么返什么） */
@@ -427,6 +428,9 @@ beforeEach(() => {
   // 一次性替身钩逐用例清零（台账 P3-136 b）：用例在消费它之前失败时，挂着的
   // 替身会漏给下一条（uitest-ipc.test 的同名钩同款）
   runnerOverride.next = null;
+  // 验证重放（uitest_verify / heal…）经真 runner 跑步骤：goto 步之后的稳定窗
+  // 不必真等（本文件原先 32 秒里有 30 秒在等它）——见 goto-settle-compress.ts
+  compressGotoSettle();
 });
 
 afterEach(() => {
@@ -434,6 +438,8 @@ afterEach(() => {
   // 实现回归成永不结算时用例超时、用例内的 finally 跑不到，伪造计时器会
   // 外溢到后面的用例；没装伪造计时器的用例之后调用无害
   vi.useRealTimers();
+  // 卸掉伪造计时器之后再关压缩——那一层才会露出来
+  restoreGotoSettle();
   rmSync(tmpRoot, { recursive: true, force: true });
 });
 

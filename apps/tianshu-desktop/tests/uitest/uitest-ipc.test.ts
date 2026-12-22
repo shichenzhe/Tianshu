@@ -342,6 +342,7 @@ import {
   type LiveStepRow,
 } from "../../electron/domains/ai/uitest/live-steps";
 import { appDataHome, uitestHarDir } from "../../electron/commons/paths";
+import { compressGotoSettle, restoreGotoSettle } from "./goto-settle-compress";
 
 /** 测试用户 id（handleUser 剥 token 后注入） */
 const UID = 3;
@@ -438,6 +439,13 @@ beforeEach(() => {
   runnerOverride.next = null;
   runnerOverride.lastOptions = null;
   registerUitestIpc();
+  // 回放类用例（runCase / runMany / heal…）经真 runner 跑步骤：goto 步之后的
+  // 稳定窗不必真等（本文件原先 31 秒里有 30 秒在等它）——见 goto-settle-compress.ts
+  compressGotoSettle();
+});
+
+afterEach(() => {
+  restoreGotoSettle();
 });
 
 describe("registerUitestIpc 通道注册", () => {

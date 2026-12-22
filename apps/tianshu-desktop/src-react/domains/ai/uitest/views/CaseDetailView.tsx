@@ -533,17 +533,18 @@ function CasePage({
   const harFiles: UitestHarFile[] | null = config.harReplay
     ? (har.data ?? [])
     : null;
-  // HAR 文件列表的取数状态（终审修复波 C-04，DR81 四态）：开录制时才有——首次读取
-  // 在途 / 失败交 ConfigTab 出状态文案，不折成「还没有录制的文件」；手里有数据时
-  // 后台重取失败不进出错态（与版本历史右栏同口径）。标题行「运行 ▾」拿的
+  // HAR 文件列表的取数状态（终审修复波 C-04，DR81 四态）：开录制时才有——取数在途
+  // （含出错态点「重试」后的重取，复审补修 S-7）/ 失败交 ConfigTab 出状态文案，不折成
+  // 「还没有录制的文件」；手里有数据时后台重取（失败或在途）都停在 ready——列表
+  // 不闪成「正在读取」、不进出错态（与版本历史右栏同口径）。标题行「运行 ▾」拿的
   // harFiles 不动
   const harStatus: "loading" | "error" | "ready" | undefined = !config.harReplay
     ? undefined
-    : har.data === undefined
-      ? har.isError
-        ? "error"
-        : "loading"
-      : "ready";
+    : har.data !== undefined
+      ? "ready"
+      : har.isFetching || !har.isError
+        ? "loading"
+        : "error";
 
   // 私有行且步骤解析得了才可编辑（录制 / 编辑 / 编辑信息）；步骤解析不了的判定
   // 单份在 components/editor/step-forms 的 stepsSourceError（stepsJson 不是字符串的

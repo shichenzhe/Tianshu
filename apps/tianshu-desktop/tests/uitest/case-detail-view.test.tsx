@@ -2152,6 +2152,39 @@ describe("CaseDetailView 编辑态：信息表单与保存链（DR43 / B3-7 / B3
     expect(screen.queryByTestId("config-har-status")).toBeNull();
   });
 
+  it("HAR 列表出错态点「重试」（复审补修 S-7）：重取在途先出「正在读取 HAR 文件…」、重试按钮不在；落定后出文件", async () => {
+    vi.mocked(UitestApi.caseGet).mockResolvedValue(
+      caseRow({ configJson: '{"harReplay":true}' }),
+    );
+    vi.mocked(UitestApi.harList).mockRejectedValueOnce(
+      new Error("数据库已关闭"),
+    );
+    const refetch = deferred<UitestHarFile[]>();
+    vi.mocked(UitestApi.harList).mockReturnValueOnce(refetch.promise);
+    renderCaseView("/module/ai/uitest/case/12?tab=config");
+    await screen.findByText("登录冒烟");
+    const failed = await screen.findByTestId("config-har-status");
+    await waitFor(() =>
+      expect(failed.textContent).toContain("HAR 文件列表读取失败。"),
+    );
+    fireEvent.click(within(failed).getByRole("button", { name: "重试" }));
+    expect(UitestApi.harList).toHaveBeenCalledTimes(2);
+    // 在途（探针核过：重取期间查询是 status=pending / fetchStatus=fetching——没有数据
+    // 的出错查询在重取开始时回到 pending）：状态按「在途」算，出加载文案
+    await waitFor(() =>
+      expect(screen.getByTestId("config-har-status").textContent).toBe(
+        "正在读取 HAR 文件…",
+      ),
+    );
+    expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
+    expect(screen.queryByText(/还没有录制的文件/)).toBeNull();
+    await act(async () => {
+      refetch.resolve(HAR_FILES);
+    });
+    expect(await screen.findAllByTestId("config-har-file")).toHaveLength(2);
+    expect(screen.queryByTestId("config-har-status")).toBeNull();
+  });
+
   it("查看态的「查看 JSON」显示库内原文（终审修复波 C-05）：排版与显式写的键原样", async () => {
     const raw = '{\n  "stopOnFailure": true\n}';
     vi.mocked(UitestApi.caseGet).mockResolvedValue(

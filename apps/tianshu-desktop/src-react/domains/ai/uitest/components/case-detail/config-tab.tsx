@@ -76,7 +76,8 @@ export interface ConfigTabProps {
   /** 「回放并运行」；不传就不出（编辑态不传；查看态随标题行「运行 ▾」，团队只读行照常） */
   onReplayHar?: (name: string) => void;
   /** 「查看 JSON」显示的库内原文（终审修复波 C-05）：查看态页面传 row.configJson；
-   *  不传 / null 时显示 configDraftToJson(value)（编辑态——显示将要保存的文本） */
+   *  不传 / null / 空串时显示 configDraftToJson(value)（编辑态——显示将要保存的
+   *  文本；空串与 {} 等价，复审补修 S-8） */
   rawJson?: string | null;
 }
 
@@ -295,6 +296,18 @@ function HarFileList({
 
 // —— 两个出口 ——
 
+/** 「查看 JSON」显示的文本：查看态给的库内原文（终审修复波 C-05）；空串按 null
+ *  算——库里 configJson 为 "" 与 {} 等价（渲染层不发它，但别的写径能落库），
+ *  回落到草稿往返文本（空草稿是 {}），不留一个空白框（复审补修 S-8） */
+function jsonToShow(
+  value: CaseConfigDraft,
+  rawJson: string | null | undefined,
+): string {
+  return rawJson === undefined || rawJson === null || rawJson === ""
+    ? configDraftToJson(value)
+    : rawJson;
+}
+
 /** 表单盖不住的键那一句 + 「查看 JSON」「粘贴 JSON 导入」（只读不出后者）。
  *  查看态给了 rawJson 时「查看 JSON」显示它（库内原文，终审修复波 C-05） */
 function ConfigExits({
@@ -324,7 +337,7 @@ function ConfigExits({
         </p>
       )}
       <div className="flex items-center gap-2">
-        <ViewJsonEntry json={rawJson ?? configDraftToJson(value)} />
+        <ViewJsonEntry json={jsonToShow(value, rawJson)} />
         {!readOnly && <ImportJsonEntry onChange={onChange} />}
       </div>
     </div>

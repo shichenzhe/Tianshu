@@ -795,6 +795,19 @@ describe("ConfigTab（DR 批3 Task 11，DR45 / DR73，裁定 B3-12）", () => {
     );
   });
 
+  it('查看态给的 rawJson 是空串（复审补修 S-8）：库内 configJson 为 "" 与 null 等价——显示草稿文本 {}，不是空白框', () => {
+    renderTab({
+      initial: configDraftFromJson(""),
+      rawJson: "",
+      readOnly: true,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "查看 JSON" }));
+    expect(screen.getByTestId("config-json-text")).toHaveProperty(
+      "value",
+      "{}",
+    );
+  });
+
   it("表单盖不住的键：extra 里有一个键 → 出「另有 1 个键…」那一句，带上键名；没有 extra 时不出", () => {
     renderTab({
       initial: { ...emptyConfigDraft(), extra: { futureKey: { a: 1 } } },

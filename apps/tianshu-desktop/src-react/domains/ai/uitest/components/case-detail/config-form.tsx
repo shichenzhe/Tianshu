@@ -9,9 +9,9 @@
  * - 校验项（issues）由页面在保存被拦后带进来，这里只管呈现：出问题的控件
  *   aria-invalid="true" + aria-describedby 指向那条文案（t(issue.messageKey)）。
  *   落在哪个控件看 messageKey（FIELD_OF_ISSUE，键经 lib 的 ConfigIssueKey 绑定）：
- *   变量行至多一条、文案在行下；规则行按控件各标、文案在规则下；数据集的三条
+ *   变量行至多一条、文案在行下；规则行按控件各标、文案在规则下；数据集的两条
  *   列级校验项没有行 id——重名的列头、有值却没起名的列头各自标、文案在表下；
- *   列名格式不对（终审修复波 C-03）的列头按 lib 给的 "column:<下标>" 标。
+ *   列名格式不对（终审修复波 C-03）的那条带 "column:<下标>"，按它标列头。
  * - 旁注（C-06）：视口组下、语言 / 时区下一行 text-xs text-muted-foreground 的说明
  *   （与「每步截图」的提示同款），不挂在控件上（不是 aria-describedby）。
  * - 新加的行一律 newRowId()，形态与 lib/case-config 的「空行」判定对齐（变量行
@@ -717,35 +717,51 @@ function setCell(
   });
 }
 
-/** 列级校验项落在哪些列头上：重名的列头、格式不对的列头（终审修复波 C-03，
- *  按 lib 给的 "column:<下标>"——基准豁免在 lib 算过，这里不按列名重算）、有值
- *  却没起名的列头。三条都没有行 id：只在对应的校验项带来时才标，前两条的判据
- *  与 lib 的 datasetIssues 同一份 */
+/** 格式不对的列的校验项（终审修复波 C-03）：lib 给的 rowId 是 "column:<下标>"
+ *  （基准豁免在 lib 算过）——表单只按它标、不按列名重算 */
+function columnFormatIssues(issues: readonly ConfigIssue[]): ConfigIssue[] {
+  return issues.filter(
+    (issue) =>
+      issue.messageKey === COLUMN_NAME_INVALID &&
+      issue.rowId?.startsWith(COLUMN_ID_PREFIX),
+  );
+}
+
+/** 一条格式校验项指的列下标（rowId 是 "column:<下标>"） */
+const columnIndexOf = (issue: ConfigIssue): number =>
+  Number(issue.rowId!.slice(COLUMN_ID_PREFIX.length));
+
+interface DatasetMarks {
+  /** 重名的列头（列名） */
+  duplicates: Set<string>;
+  /** 格式不对的列头（下标）——formatIssues 的派生 */
+  badlyNamed: Set<number>;
+  /** 有值却没起名的列头（下标） */
+  unnamed: Set<number>;
+  /** 格式不对的列的校验项（文案与列头都按它） */
+  formatIssues: readonly ConfigIssue[];
+}
+
+/** 列级校验项落在哪些列头上。重名 / 没起名两条没有行 id：只在对应的校验项
+ *  带来时才标，判据与 lib 的 datasetIssues 同一份（duplicatedColumns /
+ *  unnamedValueColumns）；格式不对的那条带 "column:<下标>"——直接取 lib 的校验
+ *  项，不重算 */
 function datasetMarks(
   issues: readonly ConfigIssue[],
   value: CaseConfigDraft,
-): {
-  duplicates: Set<string>;
-  badlyNamed: Set<number>;
-  unnamed: Set<number>;
-} {
+): DatasetMarks {
   const has = (key: ConfigIssueKey) =>
     issues.some((issue) => issue.messageKey === key);
-  const badlyNamed = issues
-    .filter(
-      (issue) =>
-        issue.messageKey === COLUMN_NAME_INVALID &&
-        issue.rowId?.startsWith(COLUMN_ID_PREFIX),
-    )
-    .map((issue) => Number(issue.rowId!.slice(COLUMN_ID_PREFIX.length)));
+  const formatIssues = columnFormatIssues(issues);
   return {
     duplicates: has(DATASET_COLUMN_DUPLICATE)
       ? duplicatedColumns(value.datasets.columns)
-      : new Set(),
-    badlyNamed: new Set(badlyNamed),
+      : new Set<string>(),
+    badlyNamed: new Set(formatIssues.map(columnIndexOf)),
     unnamed: has(DATASET_COLUMN_NAME_REQUIRED)
       ? new Set(unnamedValueColumns(value.datasets))
-      : new Set(),
+      : new Set<number>(),
+    formatIssues,
   };
 }
 
@@ -758,27 +774,25 @@ export function DatasetsGroup({
 }: ConfigGroupProps): JSX.Element {
   const { t } = useTranslation(["uitest"]);
   const { columns, rows } = value.datasets;
-  const marks = datasetMarks(issues, value);
+  const { duplicates, badlyNamed, unnamed, formatIssues } = datasetMarks(
+    issues,
+    value,
+  );
   const duplicateIssue = issues.find(
     (issue) => issue.messageKey === DATASET_COLUMN_DUPLICATE,
   );
   const nameIssue = issues.find(
     (issue) => issue.messageKey === DATASET_COLUMN_NAME_REQUIRED,
   );
-  const formatIssues = issues.filter(
-    (issue) =>
-      issue.messageKey === COLUMN_NAME_INVALID &&
-      issue.rowId?.startsWith(COLUMN_ID_PREFIX),
-  );
   const duplicateIssueId = `${idPrefix}-dataset-duplicate-issue`;
   const nameIssueId = `${idPrefix}-dataset-name-issue`;
   const formatIssueId = `${idPrefix}-dataset-format-issue`;
   const headerAttrs = (name: string, index: number) => {
-    if (marks.duplicates.has(name))
+    if (duplicates.has(name))
       return invalidAttrs(duplicateIssue, duplicateIssueId);
-    if (marks.badlyNamed.has(index))
+    if (badlyNamed.has(index))
       return invalidAttrs(formatIssues[0], formatIssueId);
-    if (marks.unnamed.has(index)) return invalidAttrs(nameIssue, nameIssueId);
+    if (unnamed.has(index)) return invalidAttrs(nameIssue, nameIssueId);
     return {};
   };
   // 没起名的列头与格用序号称呼（占位也是它）；起了名的格按列名叫

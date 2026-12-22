@@ -228,7 +228,6 @@ function renderList() {
 beforeEach(() => {
   useBatchRunStore.setState({
     progress: null,
-    result: null,
     counts: EMPTY_BATCH_COUNTS,
   });
   queryClient = new QueryClient({

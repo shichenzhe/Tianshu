@@ -6,6 +6,8 @@
  * - 四态：读取中 / 出错且没有数据（重试重新取数；有数据时后台重取失败——运行列表
  *   不惊动用户，目录列表 toast，见下）/ 空两种（没有筛选、有筛选 + 清除筛选）/
  *   就绪；一个工作空间都没有时不算加载中
+ * - 加载判据含目录列表（DR 批4 Task 16，台账 P3-140）：运行列表先到、目录列表还没到
+ *   时停在读取态，不出一帧第二行全是「未分组」的表格
  * - 出错判定含目录列表的首次读取失败（否则所有行的第二行都静默显示「未分组」）；
  *   目录列表有数据之后的重取失败 toast 一次原因（批 1 用例页的口径）
  * - 表格八列（DR36）：状态、用例（第二行目录名，folderId 为 null 或目录已不在列表里
@@ -65,6 +67,7 @@ import {
 } from "vitest";
 import "../../src-react/i18n";
 import type {
+  UitestFolderRow,
   UitestRunListPage,
   UitestRunListRow,
 } from "../../src-react/domains/ai/uitest/api/uitest.api";
@@ -292,6 +295,39 @@ describe("RunsView 四态（DR35；Review Focus 5）", () => {
     expect(screen.getByTestId("runs-page-info").textContent).toBe(
       "第 1 / 3 页 · 共 120 条",
     );
+  });
+
+  it("目录列表还没到：停在读取态，不出一帧「未分组」；目录列表到了那一行才显示目录名（P3-140）", async () => {
+    const folders = deferred<UitestFolderRow[]>();
+    vi.mocked(UitestApi.folderList).mockReturnValue(folders.promise);
+    renderRuns();
+    // 工作空间到了 → 运行列表（已落定）与目录列表（攥在手里）两个查询都发出。
+    // 查缓存要钉到工作空间 7 的那份（find 缺省精确匹配）：首帧还建过一份
+    // workspaceId 未解析、永不启用的同前缀查询
+    await waitFor(() => expect(UitestApi.folderList).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(
+        queryClient.getQueryCache().find({
+          queryKey: ["uitest", "runs", "list", 7],
+          exact: false,
+        })?.state.data,
+      ).toBe(PAGE),
+    );
+    await act(async () => {});
+    expect(UitestApi.folderList).toHaveBeenCalledWith(7);
+    // 运行列表有数据、目录列表未决：仍是读取态，表格不出（第 1 行带目录 3）
+    expect(screen.getByTestId("runs-loading").textContent).toContain(
+      "正在读取运行记录…",
+    );
+    expect(screen.queryByTestId("run-row-1")).toBeNull();
+    await act(async () => {
+      folders.resolve(FOLDERS);
+    });
+    expect(await screen.findByTestId("run-row-1")).toBeTruthy();
+    expect(
+      within(screen.getByTestId("run-row-1")).getByText("登录流程"),
+    ).toBeTruthy();
+    expect(screen.queryByTestId("runs-loading")).toBeNull();
   });
 
   it("出错且没有数据：runs-error 出「运行记录读取失败」与原因、「重试」重新取数；有数据时后台重取失败不进出错态", async () => {

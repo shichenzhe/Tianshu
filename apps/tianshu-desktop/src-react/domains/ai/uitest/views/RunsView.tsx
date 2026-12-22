@@ -110,7 +110,7 @@ interface RunListState {
   workspaceId: number | undefined;
   /** 本页数据（翻页期间是上一页的占位）；undefined = 还没有数据 */
   data: UitestRunListPage | undefined;
-  /** 首次读取中（工作空间未到，或启用中的列表查询未到） */
+  /** 首次读取中（工作空间未到，或启用中的运行列表 / 目录列表任一未到） */
   loading: boolean;
   /** 这一页空着但还没落定（占位数据是空的、或回退在途）：表格区显示读取态 */
   pagePending: boolean;
@@ -158,10 +158,13 @@ function isEmptyPending(
 }
 
 /** 跨用例的运行查询；一个工作空间都没有时列表与目录查询不启用、永远 pending——不算
- *  加载中。出错只算首次读取就失败的（没有数据可显示）：工作空间、运行列表、目录
- *  列表任一首次读取失败都进出错态——工作空间失败不出加载态，目录列表首次失败时
- *  运行列表有数据也进出错态（否则所有行的第二行都静默显示「未分组」）。有数据之后
- *  的重取失败：运行列表静默，目录列表 toast 一次原因（useFolderFailureNotice） */
+ *  加载中。加载判据含目录列表（DR 批4 Task 16，台账 P3-140；与用例页 useCaseTable
+ *  同一判据）：目录还没到时不出页面——否则运行列表先到的那一帧，所有行的第二行
+ *  都先显示「未分组」。出错只算首次读取就失败的（没有数据可显示）：工作空间、
+ *  运行列表、目录列表任一首次读取失败都进出错态——工作空间失败不出加载态，目录
+ *  列表首次失败时运行列表有数据也进出错态（否则所有行的第二行都静默显示
+ *  「未分组」）。有数据之后的重取失败：运行列表静默，目录列表 toast 一次原因
+ *  （useFolderFailureNotice） */
 function useRunList(query: RunListQuery): RunListState {
   const workspaces = useWorkspaceList();
   const workspaceId = workspaces.data?.[0]?.id;
@@ -176,7 +179,9 @@ function useRunList(query: RunListQuery): RunListState {
   return {
     workspaceId,
     data: runs.data,
-    loading: workspaces.isPending || (enabled && runs.isPending),
+    loading:
+      workspaces.isPending ||
+      (enabled && (runs.isPending || folders.isPending)),
     // 一个工作空间都没有时列表查询永远不落定：按空页显示，不是读取态
     pagePending: enabled && isEmptyPending(query, runs),
     error: failed === undefined ? null : failed.error,
@@ -468,12 +473,16 @@ function RunsPane({ state }: { state: RunsPageState }): JSX.Element {
     <div className="flex min-h-0 flex-1 flex-col gap-3 p-3">
       <RunsControls state={state} page={page} pruneDisabled={noWorkspace} />
       <RunsBody state={state} page={page} onOpen={openRun} />
-      <PruneRunsDialog
-        open={state.pruneOpen}
-        onOpenChange={state.setPruneOpen}
-        workspaceId={state.workspaceId ?? 0}
-        onPruned={state.onPruned}
-      />
+      {/* 没有工作空间就不挂对话框：入口已经禁用，不必拿一个走不到的 0 去建预览
+          查询、发真请求（DR 批4 Task 16，台账 P3-140） */}
+      {state.workspaceId !== undefined && (
+        <PruneRunsDialog
+          open={state.pruneOpen}
+          onOpenChange={state.setPruneOpen}
+          workspaceId={state.workspaceId}
+          onPruned={state.onPruned}
+        />
+      )}
     </div>
   );
 }

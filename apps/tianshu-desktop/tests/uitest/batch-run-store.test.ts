@@ -7,7 +7,8 @@
  *   是新的一批，计数从头算、stopping 复位
  * - useBatchRunStore：onBatchProgress 落 state 并返回摘要；markStopping 只改
  *   标志（stopping 带进后面的事件）；resetStopping 把它拨回去（「停止」没记到
- *   主进程时调）；clearResult 清摘要
+ *   主进程时调）；摘要只从 onBatchProgress 的返回值出（DR 批4 Task 16 起不再落
+ *   state）
  * - notifyBatchResult：被停止 → toast.warning（不算成功完成）；否则有失败或
  *   异常 toast.error，其余 toast.success；文案带总数与三个计数，没跑完的
  *   （skipped > 0）追加「，其余 N 个未运行」
@@ -41,7 +42,6 @@ const STORE_PATH = "../../src-react/domains/ai/uitest/store/batch-run.store";
 beforeEach(() => {
   useBatchRunStore.setState({
     progress: null,
-    result: null,
     counts: EMPTY_BATCH_COUNTS,
   });
   vi.mocked(toast.success).mockClear();
@@ -231,7 +231,6 @@ describe("useBatchRunStore", () => {
   it("一批结束后再来 index=1 的 started：计数从头算", () => {
     useBatchRunStore.setState({
       progress: null,
-      result: null,
       counts: { passed: 5, failed: 5, error: 0, skipped: 0 },
     });
     useBatchRunStore
@@ -240,7 +239,7 @@ describe("useBatchRunStore", () => {
     expect(useBatchRunStore.getState().counts).toEqual(EMPTY_BATCH_COUNTS);
   });
 
-  it("markStopping 只改标志；clearResult 清结果摘要", () => {
+  it("markStopping 只改标志", () => {
     const counts = { passed: 1, failed: 0, error: 0, skipped: 0 };
     useBatchRunStore.setState({
       progress: {
@@ -250,7 +249,6 @@ describe("useBatchRunStore", () => {
         phase: "started",
         stopping: false,
       },
-      result: null,
       counts,
     });
     useBatchRunStore.getState().markStopping();
@@ -269,9 +267,6 @@ describe("useBatchRunStore", () => {
       total: 3,
       cancelled: true,
     });
-    expect(useBatchRunStore.getState().result).not.toBeNull();
-    useBatchRunStore.getState().clearResult();
-    expect(useBatchRunStore.getState().result).toBeNull();
     // 没有进度时点停止：不凭空造出进度
     useBatchRunStore.getState().markStopping();
     expect(useBatchRunStore.getState().progress).toBeNull();
@@ -287,7 +282,6 @@ describe("useBatchRunStore", () => {
     };
     useBatchRunStore.setState({
       progress,
-      result: null,
       counts: EMPTY_BATCH_COUNTS,
     });
     useBatchRunStore.getState().resetStopping();
@@ -304,7 +298,7 @@ describe("useBatchRunStore", () => {
     expect(useBatchRunStore.getState().progress).toBeNull();
   });
 
-  it("onBatchProgress：done 之前返回 null，done 返回摘要并落 result；新的一批开始时上一批的摘要作废", () => {
+  it("onBatchProgress：done 之前返回 null，done 返回摘要；摘要只从返回值出——新的一批开始时回 null", () => {
     const started = useBatchRunStore
       .getState()
       .onBatchProgress({ phase: "started", index: 1, total: 1, caseId: 1 });
@@ -339,12 +333,16 @@ describe("useBatchRunStore", () => {
       skipped: 0,
       cancelled: false,
     });
-    expect(useBatchRunStore.getState().result).toEqual(done);
     expect(useBatchRunStore.getState().progress).toBeNull();
-    useBatchRunStore
-      .getState()
-      .onBatchProgress({ phase: "started", index: 1, total: 2, caseId: 2 });
-    expect(useBatchRunStore.getState().result).toBeNull();
+    // 摘要只从返回值出：新的一批开始时回 null
+    expect(
+      useBatchRunStore.getState().onBatchProgress({
+        phase: "started",
+        index: 1,
+        total: 2,
+        caseId: 2,
+      }),
+    ).toBeNull();
   });
 });
 

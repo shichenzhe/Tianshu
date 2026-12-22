@@ -16,7 +16,8 @@
  *   退出动画期间再点会发第二次真删）且有东西可删时可点：运行候选，或只有残留目录
  *   （主进程对「没有候选、只有孤儿目录」照删目录，界面上要走得到）。真删走
  *   useMutation：成功 toast（删掉的条数与释放的体积；只清了目录的变体不说「已删除
- *   0 条」）、调 onPruned、关框；失败 toast 原因、不关框。
+ *   0 条」；0 条且 0 字节复用「这个范围之内没有可清理的记录」）、调 onPruned、
+ *   关框；失败 toast 原因、不关框。
  * - 删除进行中整个表单锁住：两个按钮与天数下拉禁用，Esc / 遮罩 / 叉也关不掉——关掉
  *   再重开会新建一份 mutation（isPending 为假、预览可能是旧缓存），「删除」就能再点
  *   一次。锁是一个 ref，mutation 的 onMutate 上锁、onSettled 解锁；Dialog 的
@@ -135,12 +136,16 @@ function pruneAmount(result: UitestRunPruneResult): {
   return { count: result.count, size: freedSize(result) };
 }
 
-/** 真删成功的提示：有候选报条数与体积；没有候选（只清了残留目录）不说「已删除
- *  0 条运行记录」 */
+/** 真删成功的提示三分支：有候选报条数与体积；没有候选、只清了残留目录的不说
+ *  「已删除 0 条运行记录」；0 条且 0 字节（预览之后残留目录已被别处清掉）复用
+ *  预览的「这个范围之内没有可清理的记录」——不说「已清理约 0 B 的残留目录」
+ *  （DR 批4 Task 16，台账 P3-140） */
 function pruneDoneText(t: TFunction, result: UitestRunPruneResult): string {
-  return result.count === 0
-    ? t("uitest:prune.doneOrphans", { size: freedSize(result) })
-    : t("uitest:prune.done", pruneAmount(result));
+  if (result.count > 0) return t("uitest:prune.done", pruneAmount(result));
+  if (result.bytes > 0) {
+    return t("uitest:prune.doneOrphans", { size: freedSize(result) });
+  }
+  return t("uitest:prune.previewNothing");
 }
 
 /** 真删：进行中上锁；成功 toast、onPruned、关框；失败 toast 原因、不关框 */

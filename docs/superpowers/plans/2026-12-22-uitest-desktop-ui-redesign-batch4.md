@@ -1855,7 +1855,7 @@ export function folderName(folderId: number | null, folderNames: ReadonlyMap<num
 - Modify: `src-react/domains/ai/uitest/components/run-viewer/run-viewer.tsx`（`diagnosticsAvailable` 换成 `visibleTabs`；`ViewerTabBar` 删掉改引基件；面板带 `id`）、`views/CaseDetailView.tsx`（本地 `TabBar` 删掉改引基件；内容区标 `tabpanel`）、`views/UitestView.tsx`（顶栏链接接 roving tabindex）
 - Modify（注释）: `src-react/domains/ai/uitest/components/run-viewer/run-viewer.tsx` 头注释里提到「诊断三标签」的句子随实现改准；规格 §15 的 DR31 勘误与 `CLAUDE.md` 由控制器在 Task 17 自己写（见该任务）
 - Modify: `src-react/i18n/locales/zh-CN/uitest.json`、`src-react/i18n/locales/en-US/uitest.json`（`run.traceLoadFailed` 的文案）
-- Test: `tests/uitest/tab-bar.test.tsx`（新）；`tests/uitest/run-viewer-tabs.test.tsx`（三条断言随 P3-111 订正、两处文案随 P3-112 订正、加三条）、`tests/uitest/case-detail-view.test.tsx`（加三条）、`tests/uitest/uitest-view.test.tsx`（加一条）
+- Test: `tests/uitest/tab-bar.test.tsx`（新）；`tests/uitest/run-viewer-tabs.test.tsx`（三条断言随 P3-111 订正、两处文案随 P3-112 订正、加三条）、`tests/uitest/case-detail-view.test.tsx`（加三条）、`tests/uitest/uitest-view.test.tsx`（加一条）、`tests/uitest/uitest-routes.test.tsx`（加一行：模块根带尾斜杠——任务 8 留下的）
 
 **Interfaces:**
 - Consumes: `TraceLoadState`（`"pending" | "error" | "ready" | "absent"`，`components/TraceStepSection.tsx`）；`CASE_DETAIL_TABS` / `CaseDetailTab`（`lib/case-detail-route.ts`）；Task 8 给壳的五个链接与根节点加的 `id`（`uitest-tab-<key>` / `uitest-tabpanel`）。
@@ -1950,17 +1950,17 @@ export function TabBar<K extends string>(props: {
   | `tests/uitest/case-detail-view.test.tsx` | 标签页内容是面板，名字指向选中的标签（P3-104） | 缺省地址 | `getAllByRole("tabpanel")` 长度 1；它的 `aria-labelledby` 是 `case-tab-steps`、`id` 等于 `case-tab-steps` 的 `aria-controls` |
   | 同上 | 方向键切标签页写回地址（P3-104） | 聚焦 `case-tab-steps` 按 → | `router.state.location.search` 是 `?tab=runs`；`document.activeElement` 是 `case-tab-runs`；`router.state.historyAction` 是 `"REPLACE"` |
   | 同上 | 编辑态没有标签栏也就没有面板 | 地址 `?edit=1` | `queryByRole("tablist")` 与 `queryByRole("tabpanel")` 都是 `null` |
-  | `tests/uitest/uitest-view.test.tsx` | 顶栏标签的键盘走位：方向键只移焦点（P3-104） | 渲染在 `${UITEST_PATH}/cases`；取五个链接：概览 / 用例 / 运行 / 凭据 / 团队 | 「用例」`tabIndex` 0、其余 -1；聚焦「用例」按 → 后 `document.activeElement` 的 `href` 以 `/module/ai/uitest/runs` 结尾、地址仍是 `cases`（没被选中）；对它 `fireEvent.click` 后地址是 `runs` |
+  | `tests/uitest/uitest-view.test.tsx` | 顶栏标签的键盘走位：方向键只移焦点（P3-104） | 壳照 `renderShell` 渲染在 `${UITEST_PATH}/cases`；顶栏那五个链接照本文件 `headerTabs()` 的做法、把槽位元素单独包一层 `MemoryRouter` 渲染——这一条给那层路由器 `initialEntries={[`${UITEST_PATH}/cases`]}` 并在旁边挂一个 `SearchProbe`，「地址」断言的是这个探针（壳自己那个路由器的地址与这层无关） | 「用例」`tabIndex` 0、其余 -1；聚焦「用例」按 → 后 `document.activeElement` 的 `href` 以 `/module/ai/uitest/runs` 结尾、探针仍是 `/module/ai/uitest/cases`（没被选中）；对它 `fireEvent.click` 后探针是 `/module/ai/uitest/runs` |
 
   同一个文件里**随 P3-111 订正的三条既有用例**（断言钉着「只剩截图」的旧行为——这是台账点名的订正，改断言、不改做法）：
 
   | 行 | 用例名（改后） | 断言变化 |
   |---|---|---|
-  | L438 | trace 为 null（旧运行 / 验证运行）：留「截图」「步骤详情」，下面一行「这次运行没有诊断数据」（R-15；P3-111） | `tabIds()` 由 `["run-view-tab-screenshot"]` 改 `["run-view-tab-screenshot", "run-view-tab-detail"]` |
-  | L493 | trace 还没读到（终态）：留「截图」「步骤详情」且不下结论；读到后长出网络 / DOM（P3-111） | 读取中 `tabIds()` 同上改两项；读到后仍是四个 |
-  | L540 | 运行中停在「截图」；结束后 trace 缺档留「截图」「步骤详情」且换成缺档说明（P3-111） | 结束后 `tabIds()` 同上改两项 |
+  | 「trace 为 null（旧运行 / 验证运行）…」那条 | trace 为 null（旧运行 / 验证运行）：留「截图」「步骤详情」，下面一行「这次运行没有诊断数据」（R-15；P3-111） | `tabIds()` 由 `["run-view-tab-screenshot"]` 改 `["run-view-tab-screenshot", "run-view-tab-detail"]` |
+  | 「trace 还没读到（终态）…」那条 | trace 还没读到（终态）：留「截图」「步骤详情」且不下结论；读到后长出网络 / DOM（P3-111） | 读取中 `tabIds()` 同上改两项；读到后仍是四个 |
+  | 「运行中停在「截图」…」那条 | 运行中停在「截图」；结束后 trace 缺档留「截图」「步骤详情」且换成缺档说明（P3-111） | 结束后 `tabIds()` 同上改两项 |
 
-  运行中那条（L454）与读取失败那条（L469）的标签断言不动；随术语订正（P3-112）只改文案的两处：L476 的 `getByText("trace 加载失败")` 与 L505 的 `queryByText("trace 加载失败")` 改成「诊断数据加载失败」（用例名不变）。
+  「运行中：只剩「截图」…」那条与「trace 读取失败：显示 run.traceLoadFailed…」那条的标签断言不动；随术语订正（P3-112）只改文案的两处：后一条里的 `getByText("trace 加载失败")` 与「trace 还没读到」那条里的 `queryByText("trace 加载失败")` 改成「诊断数据加载失败」（用例名不变；上面三条按用例名找，不按行号）。
 
   Run（`apps/tianshu-desktop`）: `npx vitest run tests/uitest/run-viewer-tabs.test.tsx tests/uitest/case-detail-view.test.tsx tests/uitest/uitest-view.test.tsx`
   Expected: 新用例与三条订正后的用例 FAIL，其余不动
@@ -1971,9 +1971,9 @@ export function TabBar<K extends string>(props: {
   - `components/run-viewer/run-viewer.tsx`：`diagnosticsAvailable` 换成 `visibleTabs(runStatus, traceState): ReadonlyArray<TabDef>`（三态见口径表；返回的顺序照 `TABS`）；`ViewerTabBar` 删掉，改用 `<TabBar items={…} active={active} onSelect={setPicked} variant="pill" listClassName="…现款那一串…" panelId="run-view-panel" />`——`items` 由 `tabs` 映射（`id` / `testId` 都是 `run-view-tab-${key}`、`label` 是 `t(labelKey)`）；面板那层加 `id="run-view-panel"`；那段「半套 APG tabs」的注释删掉。
   - `views/CaseDetailView.tsx`：本地 `TabBar` 删掉，改引基件；`items` 由 `CASE_DETAIL_TABS` 映射，`label` 照原来的拼法（`count === null ? label : `${label} ${count}``）；内容区加 `id` / `role` / `aria-labelledby`。
   - 两份 `uitest.json`：`run.traceLoadFailed` 改「诊断数据加载失败」/ "Failed to load diagnostics"。
-  - `views/UitestView.tsx`：调 `useRovingTabs({ items, active })`（不给 `onActivate`；`items` 由 `TABS` 映射、`id` 是 `uitest-tab-${key}`），每个 `Link` 加 `tabIndex={tabIndexOf(key)}` 与 `onKeyDown`。
+  - `views/UitestView.tsx`：调 `useRovingTabs({ items, active })`（不给 `onActivate`；`items` 由 `TABS` 映射、`id` 是 `uitest-tab-${key}`），每个 `Link` 加 `tabIndex={tabIndexOf(key)}` 与 `onKeyDown`。顺手补任务 8 留下的两件：`activeTab` 里 `key !== "overview"` 的理由写在代码旁（「概览」的地址就是模块根，其余分区的地址都以它开头，不排除的话恒命中概览）；`tests/uitest/uitest-routes.test.tsx` 加一行（或把「模块根渲染概览」那条改成 `it.each`）——`/module/ai/uitest/` 带尾斜杠同样渲染概览、「概览」选中。
 
-  Run（`apps/tianshu-desktop`）: `npx vitest run tests/uitest/tab-bar.test.tsx tests/uitest/run-viewer-tabs.test.tsx tests/uitest/case-detail-view.test.tsx tests/uitest/uitest-view.test.tsx`
+  Run（`apps/tianshu-desktop`）: `npx vitest run tests/uitest/tab-bar.test.tsx tests/uitest/run-viewer-tabs.test.tsx tests/uitest/case-detail-view.test.tsx tests/uitest/uitest-view.test.tsx` tests/uitest/uitest-routes.test.tsx
   Expected: 全过（有 Windows 基线失败的文件逐文件一致）
 
 - [ ] **Step 4: 跑回归与类型检查**
@@ -1987,8 +1987,8 @@ export function TabBar<K extends string>(props: {
 - [ ] **Step 5: 提交**
 
   ```bash
-  git add apps/tianshu-desktop/src-react/domains/ai/uitest/components/tab-bar.tsx apps/tianshu-desktop/src-react/domains/ai/uitest/components/run-viewer/run-viewer.tsx apps/tianshu-desktop/src-react/domains/ai/uitest/views/CaseDetailView.tsx apps/tianshu-desktop/src-react/domains/ai/uitest/views/UitestView.tsx apps/tianshu-desktop/src-react/i18n/locales/zh-CN/uitest.json apps/tianshu-desktop/src-react/i18n/locales/en-US/uitest.json apps/tianshu-desktop/tests/uitest/tab-bar.test.tsx apps/tianshu-desktop/tests/uitest/run-viewer-tabs.test.tsx apps/tianshu-desktop/tests/uitest/case-detail-view.test.tsx apps/tianshu-desktop/tests/uitest/uitest-view.test.tsx
-  git commit -m "feat(uitest): DR 批4 Task 13——标签栏基件（键盘走位与面板关联）接进运行查看器、详情页与模块壳；「步骤详情」不再随 trace 缺档收掉；用户可见文案统一说「诊断数据」（P3-104、P3-111、P3-112）"
+  git add apps/tianshu-desktop/src-react/domains/ai/uitest/components/tab-bar.tsx apps/tianshu-desktop/src-react/domains/ai/uitest/components/run-viewer/run-viewer.tsx apps/tianshu-desktop/src-react/domains/ai/uitest/views/CaseDetailView.tsx apps/tianshu-desktop/src-react/domains/ai/uitest/views/UitestView.tsx apps/tianshu-desktop/src-react/i18n/locales/zh-CN/uitest.json apps/tianshu-desktop/src-react/i18n/locales/en-US/uitest.json apps/tianshu-desktop/tests/uitest/tab-bar.test.tsx apps/tianshu-desktop/tests/uitest/run-viewer-tabs.test.tsx apps/tianshu-desktop/tests/uitest/case-detail-view.test.tsx apps/tianshu-desktop/tests/uitest/uitest-view.test.tsx apps/tianshu-desktop/tests/uitest/uitest-routes.test.tsx
+  git commit -m "feat(uitest): DR 批4 Task 13——标签栏基件（键盘走位与面板关联）接进运行查看器、详情页与模块壳；「步骤详情」不再随 trace 缺档收掉；用户可见文案统一说「诊断数据」（P3-104、P3-111、P3-112）；模块根带尾斜杠的选中判定补用例"
   ```
 
 ---
@@ -1998,9 +1998,9 @@ export function TabBar<K extends string>(props: {
 规格：DR16（表格列）、DR18（团队只读行也能点进去）、DR21（多选）、DR23（列表类页面的「运行」不带实时画面）；复杂度台账 P3-81 的余项（行内键盘激活、勾着的标签不在选项里）、P3-90 (b)（行内「运行」的原生 `disabled`）、P3-86 (1)（行运行失败也弹绿色成功）、P3-70 的操作列读屏列名。裁定：B4-36 至 B4-38。
 
 **Files:**
-- Modify: `apps/tianshu-desktop/src-react/domains/ai/uitest/components/case-table/case-table.tsx`（`NameCell`、`RowActionsCell`、`CaseTable` 的 props、操作列表头）、`components/case-table/case-row-menu.tsx`（删 `useRunCase`）、`components/case-table/case-toolbar.tsx`（标签筛选的选项）、`views/CaseListView.tsx`（launcher 的装配）
+- Modify: `apps/tianshu-desktop/src-react/domains/ai/uitest/components/case-table/case-table.tsx`（`NameCell`、`RowActionsCell`、`CaseTable` 的 props、操作列表头）、`components/case-table/case-row-menu.tsx`（删 `useRunCase`）、`components/case-table/case-toolbar.tsx`（标签筛选的选项）、`views/CaseListView.tsx`（launcher 的装配）、`components/credentials/credentials-table.tsx`（操作列表头的读屏名——任务 10 照旧例写的）
 - Modify: `src-react/i18n/locales/zh-CN/uitest.json`、`src-react/i18n/locales/en-US/uitest.json`
-- Test: `tests/uitest/case-list.test.tsx`（加五条）、`tests/uitest/case-table-perf.test.tsx`（补 prop、加一条）；回归网：`tests/uitest/case-list-central.test.tsx`、`tests/uitest/case-list-batch.test.tsx`
+- Test: `tests/uitest/case-list.test.tsx`（加五条）、`tests/uitest/case-table-perf.test.tsx`（补 prop、加一条）；回归网：`tests/uitest/case-list-central.test.tsx`、`tests/uitest/case-list-batch.test.tsx`、`tests/uitest/credentials-view.test.tsx`（两处断言随操作列表头那条改）
 
 **Interfaces:**
 - Consumes: Task 7 的 `RunLauncher { isRunning(caseId); run(caseId); runningIds }`（对象引用稳定）与 `useRunLauncher({ onFinished })`；Task 12 的地址状态（标签那条用例带着 `?tag=` 进来）与位置探针；`Link`（`react-router-dom`）。
@@ -2022,7 +2022,7 @@ export interface CaseTableProps {
 - **用例名是链接**（B4-36）：`NameCell` 第一行的名称由 `<div>` 改成 `<Link to={`/module/ai/uitest/case/${row.id}`} data-testid={`case-name-link-${row.id}`}>`——键盘用户 Tab 到名称上回车即进详情（原来整行只有 `onClick`，键盘要走「⋯ → 打开」）。链接的点击自己拦掉冒泡：整行的 `onClick` 导航留给鼠标点行上别处，点名称时不导航两次。类名 `block truncate font-medium text-foreground hover:text-primary hover:underline`，停用的行照旧加 `text-muted-foreground`，`title` 保留。
 - **行内「运行」换共用的 launcher**（B4-37）：现在每行各有一份 `useRunCase(row)`——没有入口守卫、任何结局都弹成功、按钮是原生 `disabled`（运行开始那一刻聚焦它的键盘用户失焦）。换成 Task 7 的 `useRunLauncher`：`CaseListView` 持有一份，`onFinished` 里照旧失效 `["uitest","cases"]` 与 `["uitest","runStats"]`；经 `CaseTable` 的 `runLauncher` prop 下传。**行是 memo 组件**（批 1 终审修复）——`CaseTable` 里把 `runLauncher.runningIds` 派生成 `Set`（`useMemo`），每行收布尔值 `launching` 与引用稳定的 `runLauncher.run`，行里 `useMemo` 出 `RunCaseAction`；于是一行开跑只有那一行重渲染。行尾按钮去掉 `disabled`，改 `aria-disabled` + `aria-busy` + 类名 `aria-disabled:opacity-50`（入口守卫在 launcher 里）。行菜单「运行」项的 `disabled={run.running}` 不动——Radix 菜单项的 disabled 本来就能聚焦、只是选不动。结局提示随 launcher：通过 success、失败或异常 error（P3-86 (1)）。
 - **勾着的标签不在选项里**（B4-38，P3-81）：标签筛选的 `options` 改成「全部用例现有的标签，接上已勾而其中没有的」。原来这种时候筛选仍在生效、按钮却不带选中数、下拉里也没有可取消的那一项；`disabled` 的判据跟着换成并入后的选项数。
-- **操作列表头的读屏名**（P3-70）：`<span className="sr-only">` 里的「更多操作」换成新键 `table.columnActions`「操作」/ "Actions"——列头说的是这一列是什么，不是每一行里那个按钮的名字。
+- **操作列表头的读屏名**（P3-70）：`<span className="sr-only">` 里的「更多操作」换成新键 `table.columnActions`「操作」/ "Actions"——列头说的是这一列是什么，不是每一行里那个按钮的名字。凭据表的操作列表头（`components/credentials/credentials-table.tsx`，任务 10 照旧例写的 `table.rowMenu`）一并换成它——`tests/uitest/credentials-view.test.tsx` 里表头文字与操作列可访问名的两处断言（「更多操作」）跟着改成「操作」。
 - **不做**（记进计划头的取舍）：Shift 区间选择；行「⋯」触发器的可访问名带用例名（读屏在表格里逐格走时自带行上下文，改了要连带十几个测试的选择器）。
 
 - [ ] **Step 1: 写失败的测试**
@@ -2032,11 +2032,11 @@ export interface CaseTableProps {
   | 用例 | 做法 | 断言 |
   |---|---|---|
   | 用例名是进详情页的链接（P3-81） | `renderListWithRouter(`${UITEST_PATH}/cases`)`，就绪后点 `case-name-link-1` | 点之前它的 `href` 是 `/module/ai/uitest/case/1`；点后 `probe-case` 在、地址是 `/module/ai/uitest/case/1`；`router.navigate(-1)` 后 `probe-case` 不在、地址回到 `/module/ai/uitest/cases`（历史里只压入了一条——链接拦了冒泡，整行的导航没有再发一次） |
-  | 勾着的标签已不在选项里：按钮带选中数、下拉里有可取消的那一项（P3-81） | 初始地址 `cases?tag=旧标签`（夹具的用例只有「冒烟」「表单」两个标签） | `filter-tags` 的文字是「标签1」；`pointerDown` 打开后 `menuitemcheckbox`「旧标签」在、`aria-checked` 是 `"true"`；点它后探针里没有 `tag=`、按钮文字回「标签」 |
+  | 勾着的标签已不在选项里：按钮带选中数、下拉里有可取消的那一项（P3-81） | 初始地址 `cases?tag=旧标签`（缺省夹具的用例只带「冒烟」一个标签；此时没有行命中，页面出的是「没有符合条件的用例」加工具条） | `filter-tags` 的文字是「标签1」；`pointerDown` 打开后 `menuitemcheckbox`「旧标签」在、`aria-checked` 是 `"true"`；点它后探针里没有 `tag=`、按钮文字回「标签」 |
   | 行内「运行」在途：不是原生禁用、焦点不丢、连点只发起一次（P3-90） | `runCase` 回手攥的 `deferred`；取 1 号行的「运行」按钮，`focus()` 后点 | 点后按钮没有 `disabled` 属性，`aria-disabled` 与 `aria-busy` 都是 `"true"`，`document.activeElement` 仍是它；再点两次 `runCase` 仍只调 1 次；resolve 后两个属性都不在 |
   | 行运行结局是失败：错误级别的提示（P3-86 (1)） | `runCase` resolve `{ id: 900, status: "failed", passedSteps: 1, failedSteps: 1, totalSteps: 2, error: null }` | `toast.error` 以「重放完成：失败」调 1 次、`toast.success` 没调；`invalidateSpy` 照旧以 `["uitest","cases"]` 与 `["uitest","runStats"]` 各调过 |
   | 两行各开各的 | `runCase` 第一次回 `deferred`、第二次 resolve 通过；先点 1 号行的「运行」、再点 2 号行的 | 1 号行的按钮带 `aria-disabled`、2 号行的不带；resolve 后 1 号行的也不带 |
-| 点名称进详情、后退回来：地址上的筛选还在、表格行不变（P3-82 的主路径） | `renderListWithRouter(`${UITEST_PATH}/cases?status=failed&q=登录`)` | 就绪后记下行 id；点首行的 `case-name-link-<id>` → `probe-case` 在；`router.navigate(-1)` 后 `probe-case` 不在、探针的地址仍是 `?status=failed&q=登录`、行 id 与离开前相同 |
+  | 点名称进详情、后退回来：地址上的筛选还在、表格行不变（P3-82 的主路径） | `renderListWithRouter(`${UITEST_PATH}/cases?status=failed&q=登录`)`（缺省夹具里没有既失败又带「登录」的行——这条给 `caseList` 一份专用夹具） | 就绪后记下行 id；点首行的 `case-name-link-<id>` → `probe-case` 在；`router.navigate(-1)` 后 `probe-case` 不在、探针的地址仍是 `?status=failed&q=登录`、行 id 与离开前相同 |
 
   `tests/uitest/case-table-perf.test.tsx`：`Harness` 加一个 prop `launching: number[] = []`，`runLauncher` 给 `useMemo` 出来的 `{ runningIds: launching, isRunning: (id) => launching.includes(id), run: async () => null }`；`CaseTable 行级 memo` 里加一段：带着 `launching={[2]}` 重渲染 → `countStepsSpy` 只多 1 次（在途的那一行重渲染，其余两行不动）。
 
@@ -2049,9 +2049,10 @@ export interface CaseTableProps {
   - `case-table.tsx`：props 加 `runLauncher`；`const launching = useMemo(() => new Set(runLauncher.runningIds), [runLauncher.runningIds])`；行传 `launching={launching.has(row.id)}` 与 `runCase={runLauncher.run}`。`CaseTableRow`：`useRunCase(row)` 换成 `useMemo<RunCaseAction>(() => ({ running: launching, run: async () => { await runCase(row.id); } }), [launching, runCase, row.id])`。`NameCell` 改链接（`Link` 的 `onClick` 上 `event.stopPropagation()`）。`RowActionsCell` 的运行按钮：`disabled` 换 `aria-disabled={run.running}`、`aria-busy={run.running}`，类名补 `aria-disabled:opacity-50`；注释里「在途」那几句改准。操作列表头换 `t("uitest:table.columnActions")`。头注释「两处「运行」共用 useRunCase 的一份」改成指向 launcher。
   - `case-row-menu.tsx`：删 `useRunCase` 与不再用的 import（`toast` / `mapIpcError` / `UitestApi` / `useQueryClient` / `runStatusKey` 等——以 `tsc` / eslint 的未使用报告为准）；文件头注释里介绍 `useRunCase` 的那一条改成「行级「运行」：页面持有一份 launcher（hooks/use-run-launcher），行里适配成 `RunCaseAction`，行尾按钮与菜单共用」。
   - `case-toolbar.tsx`：标签筛选前算 `tagItems`（见口径），`options` 与 `disabled` 用它。
+  - `components/credentials/credentials-table.tsx`：操作列表头换成 `t("uitest:table.columnActions")`。
   - 两份 `uitest.json` 加 `table.columnActions`。
 
-  Run（`apps/tianshu-desktop`）: `npx vitest run tests/uitest/case-list.test.tsx tests/uitest/case-table-perf.test.tsx tests/uitest/case-list-central.test.tsx tests/uitest/case-list-batch.test.tsx tests/uitest/uitest-i18n-keys.test.ts`
+  Run（`apps/tianshu-desktop`）: `npx vitest run tests/uitest/case-list.test.tsx tests/uitest/case-table-perf.test.tsx tests/uitest/case-list-central.test.tsx tests/uitest/case-list-batch.test.tsx tests/uitest/uitest-i18n-keys.test.ts` tests/uitest/credentials-view.test.tsx
   Expected: 新用例全过；其余与改动前同一基线（`:535` 那条「恢复可用」断言 `disabled === false` 照旧成立）
 
 - [ ] **Step 3: 类型检查与残留检查**
@@ -2060,12 +2061,12 @@ export interface CaseTableProps {
   Expected: 0 错
 
   Run（`apps/tianshu-desktop`）: `/usr/bin/grep -rn "useRunCase" src-react tests`
-  Expected: 只剩 `views/CaseDetailView.tsx` 里那个同名局部函数（详情页自己的运行入口，不读实时画面才提示、带跟随）与它的注释
+  Expected: 只剩 `views/CaseDetailView.tsx` 里那个同名局部函数（详情页自己的运行入口，不读实时画面才提示、带跟随）与它的注释，以及 `hooks/use-run-launcher.ts` 头注释里的历史提及（「此前用例页的 useRunCase …」——说的是换掉之前的事，留着）
 
 - [ ] **Step 4: 提交**
 
   ```bash
-  git add apps/tianshu-desktop/src-react/domains/ai/uitest/components/case-table/case-table.tsx apps/tianshu-desktop/src-react/domains/ai/uitest/components/case-table/case-row-menu.tsx apps/tianshu-desktop/src-react/domains/ai/uitest/components/case-table/case-toolbar.tsx apps/tianshu-desktop/src-react/domains/ai/uitest/views/CaseListView.tsx apps/tianshu-desktop/src-react/i18n/locales/zh-CN/uitest.json apps/tianshu-desktop/src-react/i18n/locales/en-US/uitest.json apps/tianshu-desktop/tests/uitest/case-list.test.tsx apps/tianshu-desktop/tests/uitest/case-table-perf.test.tsx
+  git add apps/tianshu-desktop/src-react/domains/ai/uitest/components/case-table/case-table.tsx apps/tianshu-desktop/src-react/domains/ai/uitest/components/case-table/case-row-menu.tsx apps/tianshu-desktop/src-react/domains/ai/uitest/components/case-table/case-toolbar.tsx apps/tianshu-desktop/src-react/domains/ai/uitest/views/CaseListView.tsx apps/tianshu-desktop/src-react/i18n/locales/zh-CN/uitest.json apps/tianshu-desktop/src-react/i18n/locales/en-US/uitest.json apps/tianshu-desktop/tests/uitest/case-list.test.tsx apps/tianshu-desktop/tests/uitest/case-table-perf.test.tsx apps/tianshu-desktop/src-react/domains/ai/uitest/components/credentials/credentials-table.tsx apps/tianshu-desktop/tests/uitest/credentials-view.test.tsx
   git commit -m "feat(uitest): DR 批4 Task 14——用例名是进详情的链接；行内「运行」换共用的 launcher（aria-disabled、入口守卫、按结局提示）；标签筛选保留已勾而不在选项里的（P3-81、P3-90、P3-86）"
   ```
 

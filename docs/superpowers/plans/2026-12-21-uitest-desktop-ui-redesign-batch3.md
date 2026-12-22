@@ -1885,3 +1885,161 @@ export function draftOfRow(row: UitestCaseRow): CaseEditDraft;
 ## 执行期勘误
 
 执行期回写：计划正文与派单简报分开记——标「（简报）」的是计划正文没写、派单时写错或写漏的；标「订正」的是原文与实现不一致、以实现为准的；标「补充」的是原文没写、实现时才定下来的。读者是写批 4 计划的人。
+
+### 〇、裁定一览的回写
+
+文件头「裁定一览」的 B3-1 至 B3-24 没有被推翻的；被执行期的裁定细化、读原文时要连着看的有这几条（全文见下面第四节）：
+
+- **B3-1**：每步截图的 Buffer 驻留 `result.outcomes` 到运行结束才落盘，core 不设上限（步数受运行预算约束）。
+- **B3-2**：补图超时 / 抛错的等待也计入该步 `durationMs`（三个出口对称）。
+- **B3-10**：给了 `harName` 时处理器先验用例归属、再碰文件系统；会话工具 `uitest_har` 的清单改用 `listHarFiles`。
+- **B3-11**：回滚后的步骤与当前不同时会清掉视觉断言的基线（`updateCase` 既有口径）——确认框里写明；回滚冲突的提示复用旧页口径。
+- **B3-12**（`configJson` 只在归一后不同才发）：「没动过」的判定是「库内值解出的草稿再写回的文本」与当前草稿的写回文本归一后相等。
+- **B3-14**：没落结果行的步不可点（不是只有「开关关着」时不可点）。
+- **B3-20**：回滚成功后清掉「另选」、选中跟到新的当前版本。
+- **B3-22**：「录制」入口预先把 `?step=N` 标成已消费（终审修复波）。
+- **B3-6 / B3-7 / B3-8**：盘上恢复的草稿不存基准这一条按原文做了、代价入复杂度台账；离开守卫只拦 pathname 变化（13-B 顾虑 1）。
+
+### 一、计划正文的勘误
+
+**全局**
+
+- **订正**：桌面 E2E「本批加到 74 条」「`74/74 断言组通过`」（Global Constraints 与 Task 6 Step 3）→ 实际 75（Task 6 裁定加了第六组「运行中的逐步结果」）。
+- **订正**：Global Constraints「`tests/commons/ipc-channels.test.ts` 的 `UITEST_INVOKE` Task 15 后 33」——白名单 33 项是对的；注册的 uitest invoke 处理器是 40 个，差的那几个是编排口 / 非直通通道。
+- **补充**：Global Constraints「函数不超过 20 行」——`requestRollback` 一度 35 行（Task 12），整分支终审修复波拆成「确认 / 执行 + 失效 / 收尾」三段。
+
+**执行引擎与主进程（Task 1–6）**
+
+- **订正**：Task 1 Step 7 把补图放在 `runStep` 之后，而通过步的「出现对话框并已取消」提示在 `runStep` 内部算——落在补图窗内的框两步都不提示（计划的缺口）。终审修复波：补图前取对话框标记，补图后挂到通过步的 `detail` 上（`attachStepScreenshot`，提交 `bf5322f7`）。
+- **订正**：Task 1 Step 7 的代码在 catch 分支漏加 `withElapsed`（Task 1 裁定已修）；`schema.ts` 里补图限时的条款号是 DR74 不是 DR73。
+- **订正**：Task 2 与 `src/index.ts` 写「渲染层自 barrel 取」——实际渲染层三处都按子路径 `@tianshu/core/uitest/version-diff` 导入，barrel 那行没有消费者（注释已改准，barrel 行保留）。
+- **订正**：Task 6 Step 1「头两字节是 PNG 的 `89 50`」→ 实现查四字节（更强）；第六组第一份快照钉「恰是 goto」，窗口只有约 0.8 秒、事件循环卡一次就假红——终审修复波把 `#a` / `#b` 推到 2500 / 5000ms，断言放宽成「终态行的非空真前缀、第二份恰多一行」。
+- **补充**：Task 5 的 `listHarFiles` 逐文件 `stat` 曾吞掉所有错误（与头注「别的读错误原样上抛」不符）——终审修复波：只有 ENOENT 当不存在；`uitest_har` 探目录的那一处同口径。
+- **补充**：`configJson: ""` 能过校验（`parseCaseConfig("")` 回 `null`）并落库成 `""`；建用例与回滚把可空字段落 `null`、界面保存恒发 `""` / `"[]"`——`contentChanged` 原先只归一 `null`，没改内容的保存会多出版本（DR62）。终审修复波：比较时把空值的两种写法当同一个值（不在写入库时归一）。
+- **补充**：仓储层的回滚用例是 `spyOn(updateCase)` 钉转调实参；R69 / 乐观锁 / 来源 `rollback` 落库的真行为由 E2E 路径 V 兜住——与计划「真库证据（E2E 路径 V）」一致。
+
+**渲染层地基（Task 7–11）**
+
+- **订正**：Task 7 Step 5「`api` 的四个方法……失败原样上抛」与 Task 12 的「`caseRollback` 抛 `CaseStaleConflictError`」矛盾——映射抽成共用函数 `rethrowStaleConflict`（Task 7 裁定）。**它最初的 `startsWith("UITEST_CASE_STALE")` 在真实运行时永不命中**（Electron 的 invoke 拒绝带包装前缀，见规格 §15 批 3 一节的「仓库级事实」）——批 1 计划 `2026-12-06-uitest-editor-batch1.md:520-521` 的原文就是它；终审修复波按子串定位，两处测试夹具换成真实包装形状。
+- **订正**：Task 8 Interfaces `ConfigVarRow { id; name; values }`、`rows: string[][]`「短的原样存，写回时补空串」→ 实际加了 `isArray`、`rows: (string | undefined)[][]`、写回不补空串（Task 8 三条裁定）；Step 1「第二行是 `["","3"]`」→ `[undefined,"3"]`；Step 3「一个值落字符串、多个值落数组」→ 按 `isArray`（单元素数组保持数组）。
+- **订正**：Task 8 的校验表没有 `varNameRequired`、`datasetColumnNameRequired`（执行期两条裁定加的），也没说 `varValueRequired` 把库内的 `""` / `[]` 也算「没值」——Task 13 订正了「配置校验只在 `configJson` 会发时才跑」，仍没堵「改了配置里任何别的键」。终审修复波：`validateConfigDraft(draft, baseline?)`，与基准里同 id 且深等的行豁免「名称必填 / 值必填 / 名称格式」三项（重名与「有值的未命名列」不豁免）；另加 `nameInvalid`（变量名与数据集列名 `^\w+$`，运行时只认 `${\w+}`）。
+- **订正**：Task 10 Interfaces `requestDelete: () => Promise<boolean>` → `(opts?: { returnFocusTo? }) => Promise<boolean>`（裁定）；测试表里「名称」→「用例名称」（裁定）。
+- **订正**：Task 11「空行不进 JSON」没说哪些字段算「填了」，中断方式被漏在外面——只选了中断方式、没填地址的规则保存时被静默丢掉。终审修复波：`isBlankMockRow` 把非缺省的中断方式算填了东西。
+- **订正**：Task 11 的 prop 注释「`onReplayHar` 不传就不出（编辑态、团队只读行）」→ 查看态两种行都传（13-A 评审 M1：回放是运行的一种）。
+- **补充**：查看态的「查看 JSON」原先显示草稿往返文本（排版、显式写的缺省值、表单表达不了的行都看不到）——终审修复波改成库内原文（编辑态仍是将要保存的文本）；HAR 文件列表的加载中 / 读取失败两态补上（DR81）；视口与语言 / 时区各加一句说明。
+
+**版本历史与详情页（Task 12–14）**
+
+- **订正**：Task 12 Step 6「每格是序号、类型徽标、一句话描述」没提快照不过 schema——`stepSentence` 假定入参合法，差异面板遇到 `{kind:"branch"}` 这类旧快照步骤渲染即抛、整窗白屏（路由层没有错误边界）。终审修复波：`StepCell` 先过 schema，不过的格子出「无法识别这一步，展开 JSON 查看」。
+- **补充**：`VersionDiffPaneProps` 多 `prev` / `next`（裁定）；文案键表外多 `empty`、`versionLabel`、`changeRow`、`summary.sep` / `summary.listSep`（裁定）与 `versionGone`（评审修复轮 1）。
+- **订正**：Task 13 Step 3 `groupRunSteps(run.steps, parseStepsOrEmpty(row.stepsJson))` 按位置硬对——那次运行之后步骤改过就错位（计划的缺口，规格 DR42 也没说）。终审修复波：那次运行的步骤快照与当前步骤不等时默认不叠加、开关旁出提示（`detail.overlayStale`），读不到结果时出 `detail.overlayUnavailable`。
+- **订正**：Task 13 Step 4「成功后……失效 `caseDetailKey` 与 `invalidateAfterCaseWrite(queryClient)`」→ 只调后者（13-B 顾虑 2）；「`CaseStaleConflictError`：toast `detail.staleConflict`、失效详情键、保持编辑态」→ `staleConflictSave` + `invalidateAfterCaseWrite` + 基准换成缓存里的当前行、再存即覆盖（13-B 顾虑 3 及补修；终审订正了我自己在顾虑 2 末句写的「冲突路径只失效详情键」）。
+- **订正**：Task 13 Step 6 `useBlocker(dirty)` → 判定函数（只拦 pathname 变化，13-B 顾虑 1）。
+- **订正**：Task 13 Step 8「迁移表 83 条 + 新用例 15 条 + 草稿 3 条」→ 页面测试 104 条（13-A 27 + 13-B 71 + 评审修复轮 6；终审修复波后又加了约 15 条）。
+- **补充**：Task 13 Step 1 的文案键 `detail.editing` 零读者（Task 15 已删）；详情页多一个「删除在途停掉详情查询」的外层状态（`onDetailHeldChange`，13-A 裁定）；「录制」入口预先把地址上的 `?step=N` 标成已消费（录进步落在尾部，终审修复波）。
+- **订正**：Task 14 Interfaces「`stepScreenshotsEnabled(caseRow?.configJson ?? null)` 传下去」→ 三态（用例没取到 / 已删除 / 团队只读时不劝开；Task 14 顾虑 4 的评审前补修）；Step 4「全局失效加一条 `on("uitest:stepFinished", …)`」→ 抽成导出的 `subscribeStepFinishedInvalidation`（顾虑 1）；「跑完、没开每步截图」的空态只给「打开配置」一个入口（顾虑 2）。
+- **订正**：Task 14 Step 4 的三种空态没考虑运行中开关关着——缺省配置下每个通过的步都在说一句跑完即被推翻的话（计划三分法的缺口）。终审修复波：运行中只在「这一步跑完会有图」时才说「结束后可看」。
+
+**退役与收尾（Task 15–16）**
+
+- **订正**：Task 15 Step 1 建议用 `isStale` 或 spy → 实现用 `isInvalidated` 并在用例里写明理由（缺省 `staleTime` 0 之下 `isStale` 恒真）；新用例「断言这三个前缀里至少前两个被失效」→ 三个都钉外加一条对照键。
+- **订正**：计划与台账把英文句式那个键写成 `stepSentence.waitNetMock`，实际是 `sentence.waitNetMock`。
+- **订正**：Task 16 Step 1「`## Unreleased` 下加批 3 一条」→ 七条；Step 3 的「`74/74`」→ 75/75。
+- **补充**：B3-7「盘上恢复的草稿不存基准……（记台账）」与 B3-22 的「从 0 起」对规格 DR5「第 N 步」的措辞出入，都在收尾文档里落实（复杂度台账、规格 §15 批 3 一节）。
+
+### 二、派单简报的勘误（计划正文没写、派单时写错或写漏的）
+
+- Task 13-B 简报的用例计数（27 / 98）是开工前的数；Task 15 简报的行号漂移、漏列三份 `case-list*.test.tsx`；Task 16 简报的 E2E 预期写成 74（实为 75）、`check:drift` 写成在桌面端目录（实为仓库根脚本）、漏列无头端 tsc 与移动端 typecheck。
+- 13-B 报告 §七「store 还有两个读者」不实（全仓零引用，Task 15 照删）；配置页没有「导出」按钮（JSON 只有「查看 JSON」与「粘贴 JSON 导入」）。
+
+### 三、整分支终审与唯一一次修复波（2026-12-22）
+
+- 十六个任务全部过了任务级评审之后，整分支终审按领域拆九份并行（A1 core / 主进程新件 / E2E、A2 主进程既有大件、B 渲染层接口与全局失效、C1 详情页页面、C2 详情页部件、D1 用例配置、D2 版本历史与运行结果页、E1 横切、E2 文档）：**Critical 0 / Important 6**——E2E 第六组快照窗口易假红（A1）；`contentChanged` 不认空值的两种写法（A2 分诊出的必修）；`rethrowStaleConflict` 的 `startsWith` 在真实运行时永不命中（B）；保存冲突只失效详情键（C1，我自己的裁定留下的破绽）；步骤叠加按位置硬对（C2）；差异面板喂了过不了 schema 的步骤、整窗白屏（D2）。各份报的「Declined to judge」逐条裁定（见下面的裁定全文），没有一条被悄悄丢掉。
+- 唯一一次修复波：一个修复者拿完整清单（`fix-wave-brief.md`，54 条）分四段先后做，六个提交——`bf5322f7`（core、主进程与 E2E，F-01…F-10）、`cd61a69b`（渲染层接口与详情页，R-01…R-23）、`7f84eaca`（版本历史与运行结果页，V-01…V-10）、`d49b1a4f`（用例配置，C-01…C-11）、`1030fc51`（复审挑出的五处补修 S-1…S-5）、`965b2341`（复审补修：配置表单的三处小瑕疵 S-6…S-8）。六条 Important 全部落成修复。
+- 四份范围化复审（每段一份，补修由原复审者续核）：**62 条（54 条清单 + 8 处补修）全部 ADDRESSED**；修复 diff 自己引入的问题 Critical 0 / Important 0——十条 Minor 里八条是修复自身的缺口、已补修并经原复审者续核（两条是修复引入的窄面回归：运行中点截图步错说没有截图、团队只读行一刀切；一条是叠加提示在后台重取失败时错说「没有读到」），一条被复审者自己撤回，一条入册（复杂度台账）。
+- 被终审更正的两处裁定：13-B 顾虑 2 的末句（冲突只失效详情键）→ 换成 `invalidateAfterCaseWrite`；Task 8「配置校验只在会发时才跑」留下的缺口 → 加基准豁免。
+- 批外存量发现（不在本批修、已入册，收尾时向用户报告）：`src-react/domains/ai/chat/lib/error-message.ts` 的 `mapIpcError` 对 invoke 拒绝永不命中；路由层没有错误边界。
+- 收尾文档提交 `1b454b71`：残余入册 16 条（复杂度台账 P3-154 … P3-169，按主题归并，含两条批外——`mapIpcError` 与路由层没有错误边界）；清偿 P3-153、P3-148 与四条的一半（P3-44 (9)、P3-146、P3-149、P3-151）；更新日志加「Follow-up fixes found in the final review…」一条、订正前两批被本批推翻的三句；术语表订正五处。
+- 最终树上没跑 `npm run test:e2e:server`（无头端真浏览器全链）——无头端经 dist 消费改过的 runner / schema，开关缺省关闭时零调用，两条 server jest 74 条已过。
+
+### 四、裁定全文（台账摘录，按时间顺序；每条带「为什么」与「错了的代价」）
+
+- Ruling P-1（Task 8）：`ConfigNetMockRow` 加 `extra`，行上的未知键与 `respond` 里表单不出的键（`headers`、`bodyBase64`）原样透传 — core 的 `netmock.ts:80` 从 HAR 转出来的规则就带 `bodyBase64`，按原文任何一次保存都会悄悄改掉被桩的响应 — 错了的代价：草稿类型多一个字段，没有功能代价。
+- Ruling P-2（Task 13）：标题行的「编辑」用新键 `detail.header.edit`，`detail.editCase`（「编辑信息」）留给信息条 — 规格 DR38 与 DR40 是两个按钮两个文案 — 错了的代价：多一个文案键。
+- Ruling P-3（Task 5）：新通道用位置参数（`caseRollback(caseId, version, expectedUpdatedAt)` 等），不按 DR66「写操作传 input 对象」 — 与同域既有的 `uitest:caseUpdate(id, patch)`、`uitest:runGet(runId)` 一致，规格 §15 已有「入参以实现为准」的先例 — 错了的代价：形状不一，将来改签名要动四处。
+- Ruling P-4（Task 15）：不单独跑 E2E（约 3 分钟），由 Task 16 的全量验证兜底 — E2E 脚本在类型检查门内（`tsconfig.e2e.json`），类型层面的断裂当场就会红 — 错了的代价：运行期的回归晚一个任务才发现。
+- Ruling P-5（Task 13）：分两次派单——13-A 查看态（Step 1–3、7；迁移表 A、D、X 与 N1–N5、N13–N15），13-B 编辑态、录制、守卫（Step 4–6、8；B、C、E、F、G 与 N6–N12），各过一次任务级评审；提交仍是计划里的四次 — 旧页 1100 行、旧测试 2400 行，一个新上下文从头读到写完风险太大 — 错了的代价：多一次评审。
+- Ruling P-6（Review Focus 5）：团队只读行保留「回放 HAR」入口 — DR38 只禁录制、编辑、删除，DR46 没有按行型限制，回放是「运行」的一种 — 错了的代价：团队只读行的「运行 ▾」多几项（只是运行）。
+- Task 1: Ruling: 补图超时 / 抛错的等待也计入该步 durationMs — 计划代码的 catch 分支漏了，与「补图耗时计入 durationMs」的意图不对称，trace 的步区间会少最多 5 秒 — 错了的代价：一行代码。评审前让原实现者改，amend 原提交；同批补「空图不挂」用例与常量锚定
+- Task 1: Ruling: 每步截图的 Buffer 驻留 `result.outcomes` 到运行结束才落盘，core 不设上限 — 步数受运行预算约束（每步至少一次补图），实际是有界的，开关缺省关闭；改成逐步落盘要让 onStep 可等待（B3-1 已否） — 错了的代价：长用例开着开关时内存峰值偏高；Task 16 入册台账
+- Task 2: Ruling: core 的 `CaseVersionContent.tagsJson` 保持 `string`，不在 core 放宽成可空 — 库里 `testCase.tagsJson` / `testCaseVersion.tagsJson` 是 `String?`（写径会落 null），但差异函数的入参语义是「一版的内容」；在主进程喂行处兜 `?? "[]"`、渲染层 API 归一 — 错了的代价：两处各多一行归一。carry → Task 5、Task 7
+- Task 3: Ruling: 给了 `harName` 时处理器先验用例归属、再碰文件系统（非本人用例报「用例不存在或无权访问」，不查文件在不在），加一条用例 — 否则报错文案的差别会成为别人 HAR 文件的存在性探针；仓库约定归属一律按 userId — 错了的代价：给了 harName 时多一次 getCase 读
+- Task 5: Ruling: 回滚后的步骤与当前不同时，视觉断言的基线会被清掉（`updateCase` 的既有口径：stepsJson 变了就 `clearBaselines`；基线按步序号存，留着也对不上）——语义不变，但回滚确认框的正文要写明这一条不可逆的副作用 — 被恢复的那一版的基线早在步骤被改走时就已清掉，回滚并不多丢东西 — 错了的代价：确认框多一句。carry → Task 12
+- Task 6: Ruling: 路径 V 补第六组「运行中的逐步结果」——运行中途轮询 `uitest:runGet`，抓到 running 且 steps 非空的快照（行 id 从 1 起、截图 null），跑完再读是库行 — Task 4 的内存表是这批唯一还没有真引擎证据的运行期行为，计划的五组没覆盖 — 错了的代价：E2E 多几秒、总数 74 → 75（计划、CLAUDE.md、规格 §15 的数字由控制器收尾时订正）。评审前让原实现者补，amend
+- Task 7: Ruling: `caseRollback` 把 `UITEST_CASE_STALE` 映射成 `CaseStaleConflictError`（简报 Step 5 字面是「失败原样上抛」） — 计划 Task 12 的用例「回滚冲突：`caseRollback` 抛 `CaseStaleConflictError`」依赖它，是计划内部的不一致；映射抽成共用函数，`caseUpdate` 也改调它 — 错了的代价：约 10 行
+- Task 8: Ruling: `ConfigVarRow` 加 `isArray`，单元素数组的变量原样往返 — 简报「一个值落字符串」会把 `["only"]` 写成 `"only"`，而 core 的 `loop over` 只接受数组，经表单保存一次就坏 — 错了的代价：行多一个布尔字段。评审前让原实现者改，amend
+- Task 8: Ruling: 归一时已知键的空容器当成没设置；数据集缺的格写回时不补空串（`rows` 的元素类型改 `(string | undefined)[][]`） — 数据集一行的变量盖在 `vars` 之上，补成空串会把同名变量盖成空 — 错了的代价：类型多一个 undefined
+- Task 8: Ruling: 「名称空、值非空」的变量行报 `uitest:config.issue.varNameRequired` — 否则会落一个空串键 — 错了的代价：Task 11 多一条文案
+- Task 8: Ruling: `configDraftFromJson` 生成的行 id 是确定的（变量行按名称、规则行按下标），`newRowId()` 只留给用户新加的行 — 后续页面用「草稿对基准深不等」判脏，基准每次渲染从用例行重算，id 随机会恒脏 — 错了的代价：同名行在重复出现时 id 相撞（变量名是键、规则按下标，不会撞）
+- Task 8: Ruling: `configJsonToWire` 的「没动过」判定改成「库内值解出的草稿再写回的文本」与当前草稿写回文本归一后比较 — 显式写了缺省值的键（`{"harReplay":false}` 等）草稿分不清它与没设置，按原判定会多发一次；换成草稿往返基准后所有「草稿表达不了的形态」走同一条判定，不用枚举 — 错了的代价：每次保存多一次草稿往返的计算（微秒级）
+- Task 8: Ruling (计划 Task 13 Step 4 的订正): 配置校验那一道闸只在 `configJsonToWire(draft.config, row.configJson) !== undefined` 时才跑 — 库里合法的 `{"vars":{"a":""}}` / `{"a":[]}` 读出即报 `varValueRequired`，照计划原文的次序（先校验后决定发不发）只改名称的保存也会被拦 — 错了的代价：保存链多一个条件
+- Task 10: Ruling: 信息条描述的「超过一行」按实际量测判（`scrollHeight > clientHeight`，尺寸变了经 `ResizeObserver` 重量；jsdom 里守住构造器缺失、用例对量测打桩），不用字符数阈值 — DR41 与简报都没说怎么判；阈值在中英文混排与不同窗口宽度下会判错 — 错了的代价：约 15 行（一个量测 effect）
+- Task 10: Ruling: `requestDelete` 加可选入参 `(opts?: { returnFocusTo?: ReturnFocusTarget }) => Promise<boolean>`，列表页行菜单的删除项把「⋯」触发器传回去 — 简报的接口没入参，Task 13 的「删除确认框传 returnFocusTo」传不进去；B3-16 与台账 P3-90 的修法原文都点名行菜单删除路径要把「⋯」显式传回去，简报的「行菜单行为不变」漏了它 — 错了的代价：约 10 行 + 一条用例
+- Task 10: Ruling: `StepList` 叠加时没落结果行的步不可点（`onSelect !== null` 且 `group !== undefined` 才是 button） — 没有结果行就没有 `?step=N` 可去，运行页对没有组的序号回落到第一步 — 错了的代价：一个条件 + 一句断言
+- Task 10: Ruling（不改）: 信息表单的名称标签用 `create.name` 的「用例名称」；en-US 相对时间用缩写（避开 `_one` / `_other` 后缀键——键集合测试守两份一致）；`InfoForm` 用纯字段名做标签、不带旧页的读屏「编辑信息」前缀（简报的用例按纯标签断言）；相对时间不复用 project 域的 date-fns（简报定了纯函数 + `uitest:relativeTime.*`）
+- Task 11: Ruling: 数据集的格——表单里空着的格是 `undefined`（这一行不带这个变量、运行时沿用 `vars`），用户清空 → `undefined`，表单从不往格子里写 `""` — Task 8 把「新加一行每格给 `""` 还是 `undefined`」留给表单定；`""` 会在运行时把同名变量盖成空 — 错了的代价：类型不变，只是格子的取值约定
+- Task 11: Ruling (扩了简报的 Files): 数据集全空的行（每格都是 `undefined`）写回时丢掉——`lib/case-config.ts` 的 `datasetsToJson` 加一个过滤 + `case-config.test.ts` 加一条用例 — 与变量行、规则行「空行不进 JSON」同一约定；否则「添加一行」后没填就保存会写出 `{}`、用例每次运行多跑一遍；只要有一格是 `""` 或别的值就保留 — 错了的代价：一行代码（代价：手写成 `{}` 的数据集行在用户改了别的配置后会被丢掉——库内原文没动时不会发，原文保留）
+- Task 11: Ruling: en-US 带 `{{count}}` 的键（`config.retryTimes`、`config.extraKeys`）避开复数形式，不用 `_one` / `_other` 后缀键 — 键集合测试要求两份文件键集合相同；台账 P3-138 就是这一类，Task 15 的修法是改句式 — 错了的代价：两条文案
+- Task 11: Ruling: 「粘贴 JSON 导入」不往 `onChange` 发 `brokenRaw` 非空的草稿（对话框先验、坏了留在对话框里）——`brokenRaw` 非空的草稿只可能来自库内值 — Task 8 的 carry (3)「界面不能呈现成已保存」由此成立 — 错了的代价：无
+- Task 11: Ruling: `datasetsToJson` 的过滤取实现的那一版——丢掉空名列之后一个键都不剩的行都不落（含「值只填在没起名的列下」的行），一行都没留下时 `datasets` 不落键 — 裁定原文只写了「每格都是 undefined 的行」，但那一种行同样会写出 `{}`；空名列写回时本就去掉，不多丢数据 — 错了的代价：一行代码
+- Task 11: Ruling（不改）: `mockUrlPlaceholder` 的反引号是计划里的 Markdown 排版，落「如 **/api/**」；en-US `config.retryTimes` = "Retry ×{{count}}"、`config.extraKeys` 用 "key(s)"；坏草稿下不出「查看 JSON」（原文已显示）；「添加一行」没列时禁用；`retryInvalid` 留着与其它校验项对称；改掉 Task 8 文件里与裁定 1 相反的两处注释
+- Task 11: Ruling (评审前补): 数据集里列名是空串且该列至少有一格非 `undefined` 的，`validateConfigDraft` 报新的 `uitest:config.issue.datasetColumnNameRequired`（每个这样的列一条、不带 rowId，排在列名重复之后；两份文案 zh「请填写列名」/ en "Enter a name for this column"）；表单标这些列头 `aria-invalid` — 写回会丢掉没起名的列，不报就是静默丢数据；变量那边已有同款守卫 `varNameRequired` — 错了的代价：约 20 行 + 两条用例
+- Task 12: Ruling: 列表里 `summary` 是 null 的行（第 1 版、上一版已裁剪）摘要格显示「—」，原因由右栏在选中时说明 — 简报的 `describeVersionSummary` 只收非空摘要、没说列表格里画什么 — 错了的代价：一处文案
+- Task 12: Ruling: en-US 带 `{{n}}` 的三条摘要键避开复数形式（与 Task 11 同一约定）；回滚冲突的提示复用旧页口径（`toast.error(t("uitest:detail.staleConflict"))` + 失效列表查询） — 键集合测试守两份一致；旧页保存冲突就是这么处理的 — 错了的代价：几行
+- Task 12: Ruling: `VersionDiffPaneProps` 加 `prev: CaseVersionContent | null` 与 `next: CaseVersionContent` — 简报的 `diff` 只有字段名 / 键名，画不出「旧 → 新」的值（计划的缺口） — 错了的代价：接口多两个 prop
+- Task 12: Ruling（不改）: 表外加五个文案键（`empty`、`versionLabel`、`changeRow`、`summary.sep` / `summary.listSep`——分隔符随语言走）；`showCase=false` 时状态格的链接经 `onOpen` 走（详情页的跳转归页面管）；「第 1 版没有回滚」读成「只有一版」（DR47 只排除当前版本与团队只读行）；步骤差异把没变的条目也画出（灰）；确认键不红（回滚产生新版本，非破坏性）；en-US「Added {{n}} step(s)」
+- Task 12: Ruling (评审前改): 回滚成功后清掉「另选」、选中跟着新的当前版本走（右栏随即显示这次回滚改了什么，与 B3-20 的出发点一致）— 实现者选了「停在用户点过的那一版」，简报没说 — 错了的代价：几行 + 一条用例
+- Ruling（P-5 的细化，2026-12-22）: 13-A 另接迁移表的 B7、B8、C8、C16–C18（删除、团队只读行、导航落点——测的是查看态行为，按字母分组会落到 13-B，13-A 的删除路径就没有回归网）；D3、D4 归 13-B（`?edit=1` 与编辑器保存入口是编辑态的）— 于是 13-A 27 条（旧 19 + 新 8）、13-B 71 条（旧 64 + 新 7）— 错了的代价：无（只是归组）
+- Task 13-A: Ruling: `StepsTab` 这一半只收 `row`（`editing` / `draft` / `updateDraft` / `recorder` 四个 prop 由 13-B 补）；`CaseHeaderProps` 全量实现、页面传 `editing={false}`；「编辑」「录制」「编辑信息」渲染但传空操作并留一行注释 — 这一半没有草稿与录制编排，编辑态是 13-B 的 — 错了的代价：13-B 多改一处签名
+- Task 13-A: Ruling: 标签栏计数（查询没到不显示数字）；切标签页与翻页都写回地址、不堆历史；「叠加」开关是本地状态；查看态忽略 `step` — 简报只在 N1 写了切标签页用 replace — 错了的代价：几行
+- Task 13-A: Ruling: 删除在途期间停掉详情查询（`CasePage` 多一个入参 `onDetailHeldChange`、外层 `detailHeld`）— 详情键挪到 `["uitest","cases"]` 前缀下之后，`requestDelete` 里的 `invalidateAfterCaseWrite` 会把还挂着的详情查询重拉成 null、真删之后闪一帧「查无此用例」 — 错了的代价：多一个 prop 与一个 state
+- Task 13-A: Ruling（不改）: `case-header.tsx` 另导出 `CaseBackButton`（页内空态复用）；简报列为删除的四个文案键因 `TeamLibraryPanel.tsx` 与 `step-forms.tsx` 还在用而保留（`detail.stepsTitle` / `stepsCount` / `editSteps` / `stepsReadOnly`）；路由参数沿用旧页不校验（`Number(id)` 得 NaN 落「读取失败」态）
+- Task 13-A: Ruling (评审 M1): 查看态下配置标签页的「回放并运行」对团队只读行也出（与标题行「运行 ▾」一致，DR46「团队只读行照常，回放是运行」），只有编辑态不传 — Task 11 的 prop 注释写「编辑态、团队只读行」、计划 Step 3 写「团队只读行照常」，同一行两处入口不一致 — 错了的代价：一个判据
+- Task 13-A: Ruling (评审 M7): 查看态 `canRollback = !isPublished(row)`，不再绑在「可编辑」上 — 计划原文的后果是步骤解析不了的私有行没有任何修复出口（不能编辑、不能回滚到能解析的旧版、导出 spec 也失败）；回滚写入的是一份存过的快照，正是这种情况的修复路径 — 错了的代价：一个判据（回滚到的旧版同样解析不了时不会更坏）
+- Task 13-B: Ruling: `useRunCase.run`（`views/CaseDetailView.tsx:150`，模块内私有）加在途守卫（ref，在途中直接返回）并补一条页面级用例 — 13-A 的复审发现配置页「回放并运行」在 `starting` 期间没禁用、连点会发两次 `runCase`；标题行触发器是 disabled 的，只有这一个入口漏 — 错了的代价：多一个 ref 与一条用例
+- Task 13-B: Ruling (顾虑 1): 离开守卫只拦 pathname 变化（`useBlocker` 收判定函数，脏态经 ref 读）— 计划写的 `useBlocker(dirty)` 抄自旧页、旧页没有页内导航；新页的标签页 / 翻页 / 清 `?edit=1` 是同一路径下的 replace 导航，草稿还在内存里，按布尔拦的话脏着连标签页都切不了（N11 首跑抓到）— 错了的代价：一个判定函数
+- Task 13-B: Ruling (顾虑 2): 保存成功后只调 `invalidateAfterCaseWrite`、不再单独失效详情键 — 详情键在 `["uitest","cases"]` 前缀下（B3-5），两次失效同一拍各触发一次重取（C10 红：`caseGet` 3 次）；冲突路径只失效详情键 — 错了的代价：一次调用
+- Task 13-B: Ruling (顾虑 3，评审前修): 保存冲突后把乐观锁基准换成拉回来的新行的 `updatedAt`——再点「保存」即以用户的草稿覆盖对方那次修改；保存路径的 toast 换成说明这一点的文案（新键 `detail.staleConflictSave`，回滚路径的 `detail.staleConflict` 不动）— B3-7 堵的是「不知道就被覆盖」；冲突提示之后用户是知情的。实现者照 B3-7 字面做成「基准不换」，后果是死胡同：之后每次保存都冲突，文案让用户「刷新后重试」（实际要取消 → 草稿提示条 → 恢复草稿三步才存得下来）— 错了的代价：一个文案键与几行
+- Task 13-B: Ruling (顾虑 4，不改): `tagsToJson` 改调 `tagsToArray`（`lib/display.ts`，行为零变化、仓库的 DRY 规则）
+- Task 13-B: Ruling (补修的半步): 基准换成「缓存里当前行的值」而不是「这次重取拿到的值」— 编辑期间行已被聚焦重取换成更新的版本、冲突后的重取又失败时，按字面保持旧基准会让 toast 的承诺落空（下一次保存仍冲突）；换成页面已显示的版本则与 toast 一致 — 错了的代价：一行（赋值前判查询状态）
+- Task 14: Ruling (顾虑 1): 新导出 `subscribeStepFinishedInvalidation(client): () => void`，`registerQueryInvalidation` 调它并照旧丢掉退订函数 — 退订路径（清定时器与集合）要写得出来、测得到；不动既有签名 — 错了的代价：一个导出
+- Task 14: Ruling (顾虑 2): 「跑完、没开每步截图」的空态只给「打开配置」一个入口（不再并列「打开用例」）— 两个链接去的是同一页，配置标签页打开就看得见开关 — 错了的代价：一个链接
+- Task 14: Ruling (顾虑 3，不改): 运行中没点过某一步时，默认选中跟着「第一条失败的步」走——它的结果行到达那一刻右栏切过去；点过的步不动 — 这是规格 DR30「失败的步默认选中」在逐步到位后的自然延伸，一个运行里通常只跳一次、落点正是用户最想看的那一步；改成「首拍定住」要另定规则 — 错了的代价：一次右栏切换（收尾目视）
+- Task 14: Ruling (顾虑 4，评审前修): `stepScreenshotsOn` 按三态读——`undefined` = 不劝开（空态同批 2：「这一步没有截图」+「打开用例」）；页面在用例查询未落定（读取中 / 失败）或用例已不存在时传 `undefined`，落定且存在才传布尔值 — 计划原文 `stepScreenshotsEnabled(caseRow?.configJson ?? null)` 让深链进运行页时先闪一下「劝开」再撤回、用例已删除时出指向已删页面的「打开配置」；号召性的提示不该先出再撤 — 错了的代价：两行与一条用例
+- Task 15: Ruling: 连 `export type TestRunSlimRow` 一起删（`listRuns` 的返回类型，全仓零使用者）— 不留死类型 — 错了的代价：三行
+- Task 16: Ruling: P3-121（旧详情页在离开守卫选「取消」留下后，运行跑完没有完成提示）判「已随重建消失」— 编辑态没有运行入口（B3-8）、本页发起的运行开跑即跟到结果页，离开守卫（只在草稿脏时拦）与它不再相交 — 错了的代价：一条台账的处置列
+- 整分支终审 C2: Ruling（待修复波）: 那次运行的步骤快照与当前步骤深不等时，叠加默认关、开关旁出一句提示（新键 `detail.overlayStale`），仍允许手动打开；`runGet` 失败 / 回 null 的静默降级收进同一个提示位 — 一个通情达理的使用者不会期待旧结果无声地贴到新步骤上，而「跑失败 → 编辑步骤 → 回详情页」是最常见的回路 — 错了的代价：约 12 行与一条用例
+- 整分支终审 A1: Ruling: 最终树不跑 `test:e2e:server`（无头端真浏览器全链）— 无头端经 dist 消费改过的 runner / schema，开关缺省关闭时零调用（A1 评审逐行核过）、两条 server jest 74 条已过；那套 E2E 要带 `UITEST_BROWSER_PATH`、首次先 prisma:generate、约十几分钟且本机有握手超时史 — 错了的代价：无头端回归晚发现（收尾报告里写明没跑）
+- 整分支终审 D1: Ruling: 修复波的配置段收 M1、M2（评审建议）+ 顺手的小改 M6 / M8 / M16 / M11 / M15 / M12（变量名与数据集列名按 `^\w+$` 校验、只对改动过的行）+ 视口与语言 / 时区两句旁注（截图基线按视口存——控制器核 `uitest-tools.ts:556-590` 基线文件名 `step-<n>@<w>x<h>.png` 属实；语言留空回落 `currentUitestLocale()`、时区留空回落浏览器默认）+ `aria-describedby` 的 id 改用行 id — 都是几行到二十行的小改，且 M1 / M2 / M11 / M15 都是「界面说的话与事实不符」— 错了的代价：修复波变大约十项
+- 整分支终审 D1: Ruling: `bg-primary-subtle/40` 保留、不去 `/40`（C2 建议去掉、D1 建议保留——D1 有证据：token 在 `@theme`、全仓 40 余处 `/30` `/40` `/50` `/60` 先例，含同款 `<pre … bg-primary-subtle/40 …>`）— 与全仓一致优先于单处观感；收尾目视项加一条「步骤清单选中行 / JSON 查看框的底色看不看得见，看不见该动的是 token」— 错了的代价：两处底色偏淡
+- 整分支终审 D1: Ruling: Declined 逐条 — (1) 视口宽高无上限（core schema 也无）：入册；(2) 改视口不提示视觉基线会失效：修复波加旁注；(3) 语言 / 时区没有「留空 = 沿用」的提示：修复波加旁注；(4) 数据集库内 `""` 与未设置不分：维持 Task 11 裁定（只有「粘贴 JSON 导入」能表达显式空值）；(5) 手写的数据集 `{}` 行在改了别的键之后被丢：入册（表单表达不了的库内形态、要留得给行加来源标记；只经手写 / AI 的 JSON 可达）— 错了的代价：这种行在下一次改配置保存时消失；(6) 无拖动排序：销掉（规格没要求）；(7) 变量值明文 / 坏配置原文对团队可见：销掉（团队只读行本来就拿得到整份用例，不是新的暴露面）；(8) 「回放并运行」在途不禁用：入册（页面的在途守卫挡住了重复起跑）；(9) 导入框与坏配置原文无长度上限：销掉（本地数据）；(10) 校验标红要到再点保存才消失：销掉（提交时校验的常见做法）；(11) core zod 剥 `__proto__` + 变量名格式：修复波加表单校验，core 行为不动、入册记这条链的事实；(12) `aria-describedby` 的 id 带变量名：随 (11) 改用行 id
+- 整分支终审 D2: Ruling: 修复波收 I1（`StepCell` 先判这一步过不过 schema——不过的格子换成说明「无法识别这一步，展开 JSON 查看」、「查看 JSON」照出、图标按 `Object.hasOwn`）、必修五处（M1 / M2 / M3+M9 / M5 / I1）+ 顺手的小改 M4 / M6 / M7 / M8 / M16 + 测试缺口 M15 的 (b)(d) — M5 是「界面说的话与事实不符」同族；其余入册 — 错了的代价：修复波多约十一条
+- 整分支终审 D2: Ruling: Declined 逐条 — (1) core 比较按键序敏感的 JSON 文本：入册（与 A1 M-10 同一条；键序不同的保存本来就会记一版，与「只换了标签顺序的保存显示没有变化」同一口径）；(2) `CaseVersionSummary` 不带 `stepsUnparsable`：入册；(3) `caseCreate` / `caseUpdate` 不校验 `stepsJson`：不入这一刀、入册（主进程拦写是行为变更，存量行与 AI 写径都受影响；渲染层的差异面板自己兜——即 I1 的修法）— 错了的代价：坏步骤仍能存进库，靠各读取面兜底；(4) 路由层没有错误边界（全仓既有）：入册并在收尾报告里向用户点名为批外发现（任何渲染异常都是整窗白屏）；(5)「只看变化」开关：入册（增强）；(6) 内容相同的回滚不产生新版本、toast 仍说「已回滚」：维持 B3-11、入册文案小项；(7) 切走标签页另选的版本丢：销掉（规格沉默、可接受）；(8) 直链 `?tab=config&edit=1` 有进编辑态的副作用：销掉（写进 §15）；(9) 落在别的区的条目：随该区的裁定
+- 整分支终审 E1: Ruling: 修复波收前四条小改与「by You」（R-18 至 R-22）；存量两条入册（复数键作 P3-138 的续条；`display.ts` 的「子步」）— 错了的代价：无（都是分钟级小改）
+- 整分支终审 E1: Ruling: Declined 逐条 — (1) 状态格链接的可读名字只是状态文字：入册（a11y 打磨）；(2) `RowLink` 连 Ctrl / 中键新开窗也拦掉：销掉（Electron 单窗口应用）；(3) `STATUS_LINK_CLASS` 悬停是 opacity、与用例名链接不是一个风格：销掉、进收尾目视清单；(4) i18n 键集合测试不守原始 JSON 重复键：入册（实测两份都是 0）；(5) `step-kind.tsx` 无 JSX 却 `.tsx`、存量 PascalCase 文件名：销掉（不是本批的）；(6) 出处注释指向已删的 `case-detail-export.test`：销掉（是「从哪来」的出处）；(7)(8) 英文 "(hits: …)" 偏电报体、"Edited Name, Base URL" 略生硬：销掉（裁定原文、语义无误）
+- 整分支终审: Ruling: 修复波派**一个**修复者、按简报四个段落先后做（技能要求一个修复者拿完整清单；四段共享两份 `uitest.json` 与 `views/CaseDetailView.tsx`，不能并行）— 撞用量上限就用 SendMessage 让它从断点续 — 错了的代价：单个子代理上下文吃紧时中途要续
+- 整分支终审 E2: Ruling: 文档的十条必修与两条顺手项并入收尾的文档提交（`docs/` 下三份派文档子代理；`CLAUDE.md` 两处与 `docs/superpowers/specs/README.md` 一行由控制器本人改）；四条入册（恢复草稿的基准并进 P3-146；P3-152 补回 `uitest.api.ts`；HAR 清单无上限 + 目录无回收新开一条；P3-6 / P3-113 补现状）— 错了的代价：无（都是改字与入册）
+- 整分支终审 E2: Ruling: Declined 逐条 — (1) HAR 清单要不要设上限：不在修复波定（上限多少与旧文件留多久是策略，规格 DR46 写「最近的」而实现列全部——入册、§15 写明，留给用户或批 4 定）— 错了的代价：开着 HAR 录制跑几百次的用例，两个清单几百项；(2) 删用例不清 HAR 目录（EN8 起存量）：并入同一条入册；(3) 更新日志要不要写「编辑态去步骤编辑器的工具条录」：销掉（文案取舍）；(4) `glossary.md:92` 漏「编辑态也不出回滚」：销掉；(5) P3-95 的「69 条」是入册当日的数：销掉；(6) 更新日志七条 vs 规格 §13「一批一条」：维持七条（比一条好读，批 1 也是五条）、§15 写明
+- 整分支终审 A1: Ruling: Declined 逐条 — (1) 主进程四个通道与 `har-files.ts` 的报错文案是写死的中文：销掉（uitest 域 IPC 一贯如此，渲染层原样 toast）；(2) `caseUpdate` 的 `expectedUpdatedAt` 只查类型、`configJson: ""` 过校验：前者入册（宽严不一，A1 M-8），后者由 F-08 吃掉多出版本（落库仍是 `""`，不做写入库归一）；(3)(4) 落在别的区的文件：随该区；(5) 最终树没跑 `test:e2e:server`：已裁（见上）；(6) `updateCase` 的乐观锁是先查后写两步、AI `save_case` 不经此锁：销掉并入册一句（既有形态，主进程单线程）；(7) `existsSync` 与 `readFile` 之间的 TOCTOU：销掉（头注写明、都在建 run 行之前）；(8) Windows 设备名（`NUL.har`）过得了守卫、读盘得空串：销掉（不越出用例目录，界面只提供清单里的名字）；(9) 预算边界上的补图可超线 ≤5 秒、末步补图把总耗时推过线时整次运行变 error：销掉（DR74 第三条写明、开关旁有提示）；(10) 定时回归与批量运行同样补图、磁盘增长没评估：入册（并在 P3-143 上补记）；(11) 开着每步截图时步 `durationMs` 含补图时间：销掉（Task 1 裁定的直接后果，§15 写明）；(12) `resolveRunCaseHarInput` 用整行 `getCase`：销掉（Task 3 裁定已接受）
+- 整分支终审 A2: Ruling: Declined 逐条 — (1) 旧的 `harReplayPath` 参数接受渲染层给的任意绝对路径去读盘（工程版批 2 既有、本批没扩大也没收进数据根）：入册（渲染层是应用自己的可信面、读到的只当 HAR 解析，不外传）；(2) AI 的 `save_case` 写 `configJson` 不经 `parseCaseConfig`：入册（既有写径，配置标签页对坏文本有「配置无法解析」态）；(3) `caseUpdate` 的 `expectedUpdatedAt` 不查 ISO 形状：入册（与 A1 (2) 同一条）；(4) 批量运行与定时回归也广播 `uitest:stepFinished`：销掉（与 DR68 同口径，150ms 去抖，没开运行页是空操作）；(5) 失败即停后的补标 skipped 紧循环发 N 条 `stepFinished`：销掉（被去抖合并）；(6) `uitest_har` 的清单匹配变成大小写不敏感：销掉（录制器只写小写名）；(7) `caseUpdate` 里 `configJson` 校验先于基准与归属：销掉（只影响几个错同时成立时先报哪一句）；(8) `existsSync` 与 `readFile` 之间的 TOCTOU：销掉（头注已写明、在建 run 行之前）
+- 整分支终审 B: Ruling: Declined 逐条 — (1) `?tab=Steps` / 带空白不归一：销掉（规格只给四个取值，手改地址才出现）；(2) `?edit=true` / `?edit=01` 不算编辑态：销掉（DR5 写的是 `?edit=1`，有用例钉）；(3) `?step=007` 读成 7、重复参数取第一个：销掉（浏览器标准行为；R-17 钉前导零）；(4) **`tagsToArray` 只认半角逗号：修复波加 R-23**（中文输入法打出来的全角「，」会留在标签里，字段文案却写「逗号分隔」）— 错了的代价：本来就含全角逗号的标签在下次保存时被切成两个；(5)(6) 相对时间的远未来与日期档边界：销掉；(7) `stepFinished` 的 `runId` 只查 `typeof number`：销掉（失效不存在的键是空操作）；(8) 退订函数丢掉待失效集合：销掉（app 级常驻订阅，头注与用例已写）；(9) `caseRollback` 非冲突拒绝以主进程中文文案原样 toast：销掉（裁定原文）；(10) `runCase({ harName: "" })`：销掉（调用方只传清单给的文件名）；(11) `uitest:stepFinished` 的订阅不看活动主机：销掉（与同文件其余订阅一致）；(12) `UitestCaseVersionSource` 是手写镜像类型：销掉（计划指定、与 `UitestCaseRow` 同口径）；(13) **`src-react/domains/ai/chat/lib/error-message.ts` 的 `mapIpcError` 对 invoke 拒绝同样永不命中**：批外存量、不在本批修，入册并在收尾时向用户报告；(14) i18n 键测试不守库里拼出来的键：销掉（全仓既有口径）
+- 整分支终审 C1: Ruling: Declined 逐条 — (1) 录制起步地址取用例行的 `baseUrl`、不是信息表单里改过的值：入册（旧页同形，规格沉默）；(2) **盘上已有草稿时点「编辑」/「录制」而不是「恢复草稿」——800ms 后干净态把盘上那份静默删掉**：入册（旧 hook 既有、Review Focus 1 的用例把它钉成预期；要改得先定「编辑遇盘上草稿是恢复还是先问」，是设计决定——收尾时点名为待用户定夺项）— 错了的代价：用户点错入口就丢了上一份草稿；(3) 保存期间「取消」不禁用、`handleSaveEdit` 没有 ref 在途守卫：销掉（按钮 `disabled={saving}` 已挡住连点）；(4) 保存时仍在录制、停录冲刷的尾部步被丢：销掉（fix #3 既有语义，存的是点保存那一刻的草稿）；(5) `runStarted` 分不清本页发起与别处同时发起：销掉（旧页同语义）；(6) 编辑期间行被别处发布不强制退出编辑态：销掉（保存由主进程 R69 拒）；(7) `/case/1 → /case/2` 时外层 `detailHeld` 不复位：销掉（评审分析过不会卡死）；(8) 浏览器级 `beforeunload` / 关窗不拦：销掉（旧页同形，草稿有防抖落盘兜底）；(9) 删用例后 `uitest-case-draft-<id>` 成孤儿键：销掉（id 不复用，无害）；(10) 停用的用例仍可从详情页「运行」：入册（P3-64 只管批量的延伸）；(11) 第 4 道闸的标红要到下一次保存或取消才清：销掉（与 D1 的同一条）；(12) `saving` 期间 `await invalidateQueries` 让「保存」多禁用约一秒：销掉；(13) 冲突后重取持续失败时 toast 的承诺落空：销掉（裁定已自知，不静默覆盖）
+- 整分支终审 C2: Ruling: Declined 逐条 — (1) `recordStart` 在途时退出编辑不停录：由 R-05 修掉；(2) 标题行「运行 ▾」触发器用原生 `disabled`、聚焦中翻转会掉焦到 body：销掉（13-B 裁定已点名，进收尾目视清单）；(3) 连接列表取数失败时发布面报「没有团队连接」：入册（原样搬出，失败与没有连接不分）；(4) 信息表单的凭据不在列表里时显示「—」：销掉（旧页同形，保存时由主进程裁决）；(5) 相对时间不随时间走：销掉；(6) 拾取进行中换选中卡、结果落到换后的那一步：销掉（旧页同形）；(7) 三个录制事件在查看态恒订阅：销掉（守卫第一行就返回，用例钉死）；(8) `requestDelete` 打开确认框那一刻就停掉详情查询：销掉（取消后恢复，无害）；(9) `handleSync` / `runPick` / `handleToggleRecord` 22–24 行：入册（与 hook 拆分同一条）；(10) 批 2 的 `bg-primary-subtle/30`、`/40`：销掉（不在本批）；(11) 删除在途时经路由换用例：销掉（界面无此路径）
+- 范围化复审 段落三: Ruling: S-1…S-4 是修复自己的缺口（两条是修复引入的窄面回归）、每条一到几行——让同一个修复者在段落四之后顺手修掉并单独提交，再让段落三的复审者核这一小段（同一次范围化复审的续核，不是第二次修复波）— 错了的代价：无（不修就是两条窄面回归进库）
+- 整分支终审 A1: Ruling: E2E 第六组的时序推到 2500 / 5000ms、断言放宽成「终态行的非空真前缀、第二份恰多一行」；`listHarFiles` 与 `uitest_har` 探目录的 stat 只把 ENOENT 当不存在、其余上抛；补图窗内被缺省取消的对话框提示挂回通过步（计划 Task 1 Step 7 的缺口）— 前者是每批都要跑的收口门，假红一次要重跑近四分钟；后两者与头注不符 — 错了的代价：无（放宽后的断言仍保留三条判别）
+- 整分支终审 A2: Ruling: `contentChanged` 在比较侧把 `""` / `"[]"` 当 null（没改内容的保存不再多出版本），**不在写入库时归一** — 改落库形状会波及团队发布与 AI 写径，不在这一刀里 — 错了的代价：库里同一份「空」有 null 与 `""` 两种写法并存（显示与比较都已归一，用户看不到）
+- 整分支终审 B: Ruling: `rethrowStaleConflict` 改成按子串 `UITEST_CASE_STALE: ` 定位、测试夹具换成 Electron invoke 拒绝的真实包装形状；批外的 `src-react/domains/ai/chat/lib/error-message.ts` `mapIpcError`（同形）不在本批修、入册并向用户报告 — 冲突处理的两条 UX 在真实运行里整体不可达而测试全绿；聊天域那条是另一个域的存量 — 错了的代价：聊天域的业务错误码在真实运行时不走 i18n 映射（由用户定是否另修）
+- 整分支终审 C1: Ruling: 保存冲突的失效换成 `invalidateAfterCaseWrite`（订正我在 13-B 顾虑 2 的裁定末句「冲突路径只失效详情键」）— 冲突恰恰意味着别人写过这一行，版本列表与用例列表都变了 — 错了的代价：无（多失效一个超集）
+- 范围化复审 段落二: Ruling: S-5 与 S-1…S-4 同一次补修（同一位复审者续核）— 修复自己的缺口 — 错了的代价：无
+- 范围化复审 段落四: Ruling: S-6（`datasetMarks` 超 20 行、筛法重复、头注不准）、S-7（重试没有在途反馈）、S-8（空串配置的「查看 JSON」是空白框）是修复自身的瑕疵——让同一个修复者补修并单独提交，段落四的复审者续核；列的豁免按下标对位（删掉前面的列后库内原样的坏名列左移——过报不是漏报）入册 — 错了的代价：无
+- 整分支终审 A2: Ruling（订正自己的裁定）: 「AI 的 `save_case` 写 `configJson` 不经 `parseCaseConfig`」一条销掉而不是入册——收尾文档的实现者对码核过 `uitest_save_case` 先过 `parseCaseConfig`，A2 终审的那条 Declined 与代码不符 — 错了的代价：无

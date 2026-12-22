@@ -47,6 +47,7 @@ import { NetworkTab } from "../../src-react/domains/ai/uitest/components/run-vie
 import { StepDetailTab } from "../../src-react/domains/ai/uitest/components/run-viewer/step-detail-tab";
 import { RunViewer } from "../../src-react/domains/ai/uitest/components/run-viewer/run-viewer";
 import "../../src-react/i18n";
+import { makeStepRow } from "./run-test-utils";
 
 vi.mock("../../src-react/domains/ai/uitest/api/uitest.api", () => ({
   UitestApi: { readScreenshot: vi.fn(), setBaseline: vi.fn() },
@@ -65,20 +66,7 @@ function stepRow(
   stepIndex: number,
   overrides: Partial<UitestStepRow> = {},
 ): UitestStepRow {
-  return {
-    id: stepIndex + 1,
-    runId: RUN_ID,
-    stepIndex,
-    stepKind: "act",
-    action: null,
-    status: "passed",
-    detail: null,
-    durationMs: 120,
-    screenshotPath: null,
-    diffImageRelPath: null,
-    startedAt: "2026-12-20T03:04:05.000Z",
-    ...overrides,
-  };
+  return makeStepRow(stepIndex, { runId: RUN_ID, ...overrides });
 }
 
 const SNAPSHOT = [

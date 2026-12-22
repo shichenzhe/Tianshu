@@ -27,6 +27,7 @@ import {
   type ErrorSummaryCardProps,
 } from "../../src-react/domains/ai/uitest/components/run-viewer/error-summary-card";
 import "../../src-react/i18n";
+import { makeRunRow, makeStepRow } from "./run-test-utils";
 
 const FAILED_DETAIL = "元素未找到：登录按钮";
 const RUN_ERROR = "页面在步骤之间失去了响应";
@@ -46,42 +47,30 @@ vi.mock("../../src-react/domains/ai/chat/hooks/use-copy-text", () => ({
 }));
 
 function runRow(overrides: Partial<UitestRunRow> = {}): UitestRunRow {
-  return {
-    id: 1,
-    caseId: 12,
-    triggerType: "replay",
+  return makeRunRow({
     status: "failed",
     passedSteps: 2,
     failedSteps: 1,
     totalSteps: 5,
     durationMs: 1200,
-    sessionId: null,
-    stepsSnapshotJson: "[]",
-    error: null,
     startedAt: "2026-12-20T03:04:05.000Z",
     finishedAt: "2026-12-20T03:04:06.200Z",
     failureCategory: "selector",
-    datasetIndex: null,
-    attempt: null,
     ...overrides,
-  };
+  });
 }
 
 function stepRow(overrides: Partial<UitestStepRow> = {}): UitestStepRow {
-  return {
+  return makeStepRow(2, {
     id: 31,
-    runId: 1,
-    stepIndex: 2,
-    stepKind: "act",
     action: "click",
     status: "failed",
     detail: FAILED_DETAIL,
     durationMs: 300,
     screenshotPath: "uitest/runs/1/step-2.png",
-    diffImageRelPath: null,
     startedAt: "2026-12-20T03:04:05.500Z",
     ...overrides,
-  };
+  });
 }
 
 /** 第 3 步（顶层序号 2）失败——lib/run-viewer firstFailedStep 的形状 */

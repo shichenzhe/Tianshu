@@ -76,6 +76,7 @@ import {
   removeRadixStubs,
   selectOption,
 } from "./case-table-test-utils";
+import { makeRunListRow } from "./run-test-utils";
 
 vi.mock("../../src-react/domains/ai/uitest/api/uitest.api", () => ({
   UitestApi: {
@@ -114,24 +115,7 @@ const STARTED_AT = "2026-12-19T08:05:00.000Z";
 function runRow(
   p: Partial<UitestRunListRow> & Pick<UitestRunListRow, "id">,
 ): UitestRunListRow {
-  return {
-    caseId: 12,
-    triggerType: "replay",
-    status: "passed",
-    passedSteps: 3,
-    failedSteps: 0,
-    totalSteps: 3,
-    durationMs: 1500,
-    error: null,
-    startedAt: STARTED_AT,
-    finishedAt: "2026-12-19T08:05:01.500Z",
-    failureCategory: null,
-    datasetIndex: null,
-    attempt: null,
-    caseName: "登录冒烟",
-    folderId: 3,
-    ...p,
-  };
+  return makeRunListRow({ caseId: 12, ...p });
 }
 
 /** 缺省五行：1 通过（目录「登录流程」）、2 失败（未分组、AI 触发、带 error）、

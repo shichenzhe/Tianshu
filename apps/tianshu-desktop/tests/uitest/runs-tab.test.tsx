@@ -41,30 +41,11 @@ import type {
 } from "../../src-react/domains/ai/uitest/api/uitest.api";
 import { RunsTab } from "../../src-react/domains/ai/uitest/components/case-detail/runs-tab";
 import { deferred } from "./case-table-test-utils";
+import { makeRunListRow } from "./run-test-utils";
 import "../../src-react/i18n";
 
-const STARTED_AT = "2026-12-19T08:05:00.000Z";
-
 function runRow(p: Partial<UitestRunListRow> & Pick<UitestRunListRow, "id">) {
-  const row: UitestRunListRow = {
-    caseId: 9,
-    triggerType: "replay",
-    status: "passed",
-    passedSteps: 3,
-    failedSteps: 0,
-    totalSteps: 3,
-    durationMs: 1500,
-    error: null,
-    startedAt: STARTED_AT,
-    finishedAt: "2026-12-19T08:05:01.500Z",
-    failureCategory: null,
-    datasetIndex: null,
-    attempt: null,
-    caseName: "登录冒烟",
-    folderId: 3,
-    ...p,
-  };
-  return row;
+  return makeRunListRow({ caseId: 9, ...p });
 }
 
 const COUNTS = { passed: 2, failed: 1, error: 0, running: 0 };

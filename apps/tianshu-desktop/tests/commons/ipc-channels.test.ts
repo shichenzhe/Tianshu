@@ -211,3 +211,16 @@ describe("ipc-channels Hook 域通道（HK 批）", () => {
     expect(isInvokeAllowed("server:hooksOpenConfig")).toBe(false);
   });
 });
+
+describe("ipc-channels 记录保留期通道（RM 批）", () => {
+  it("invoke 放行 settings:getTranscriptRetention / setTranscriptRetention；拼写变体拒绝", () => {
+    for (const channel of [
+      "settings:getTranscriptRetention",
+      "settings:setTranscriptRetention",
+    ]) {
+      expect(IPC_INVOKE_ALLOWLIST).toContain(channel);
+      expect(isInvokeAllowed(channel)).toBe(true);
+    }
+    expect(isInvokeAllowed("settings:getTranscriptRetentions")).toBe(false);
+  });
+});

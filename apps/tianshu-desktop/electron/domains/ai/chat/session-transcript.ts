@@ -1,7 +1,7 @@
 /**
  * 会话记录（transcript）桌面门面（TR 批，spec 2026-12-19 §4 / §6）：包 core
- * 投影器为聊天链路各写点提供统一入口，并承载桌面专属面——开关（option
- * transcriptsEnabled）、目录（transcriptsDir）、工作空间 cwd、应用版本、
+ * 投影器为聊天链路各写点提供统一入口，并承载桌面专属面——开关与保留期（option
+ * `transcriptsEnabled` / `transcriptsRetention`）、目录（transcriptsDir）、工作空间 cwd、应用版本、
  * 导入落库与导出。
  * - 惰性：sessionTranscripts() 构造不触碰 electron / 磁盘；目录在开关
  *   确认开启后的首次写入才解析
@@ -16,7 +16,9 @@ import fs from "node:fs/promises";
 import { existsSync } from "node:fs";
 import type { HookTranscriptInput } from "@tianshu/core/hooks";
 import {
+  DEFAULT_TRANSCRIPT_RETENTION,
   parseTranscriptImport,
+  parseTranscriptRetention,
   SessionTranscriptProjector,
   TRANSCRIPT_IMPORT_MAX_BYTES,
   TRANSCRIPT_MESSAGE_SELECT,
@@ -28,6 +30,7 @@ import {
   type TranscriptImport,
   type TranscriptImportError,
   type TranscriptImportResult,
+  type TranscriptRetentionParse,
   type TranscriptTurnHooks,
   type TruncateInput,
 } from "@tianshu/core/session-transcript";
@@ -120,56 +123,87 @@ export function hasTranscriptDelegates(db: unknown): boolean {
   ].every(Boolean);
 }
 
-let enabledCache: boolean | undefined;
-let enabledRead: Promise<boolean> | null = null;
-let enabledGeneration = 0;
-
-/** 开关写入后调用（settings:set）：丢弃读值缓存，下次使用重读 */
-export function invalidateTranscriptEnabled(): void {
-  enabledCache = undefined;
-  enabledRead = null;
-  enabledGeneration += 1;
+/** 记录面两项设置的单次读值（RM 批：开关之外并读保留期——一次库读两项） */
+interface TranscriptSettings {
+  enabled: boolean;
+  /** malformed：保留期行在场但不可解析（已按关闭处理，调用方告警） */
+  retention: TranscriptRetentionParse;
 }
 
-/** option 行 → 开关值（缺省开）；读值期间世代未变才落缓存（写入竞争防串值） */
-function enabledOfMap(generation: number, map: Map<string, string>): boolean {
-  const enabled = parseBoolOption(
-    map.get(OPTION_NAMES.transcriptsEnabled),
-    true,
-  );
-  if (generation === enabledGeneration) {
-    enabledCache = enabled;
+/** 读失败 / 替身库缺委托时的取值：全关（malformed=false——不是配置坏了） */
+const CLOSED_SETTINGS: TranscriptSettings = {
+  enabled: false,
+  retention: {
+    retention: { enabled: false, days: DEFAULT_TRANSCRIPT_RETENTION.days },
+    malformed: false,
+  },
+};
+
+let settingsCache: TranscriptSettings | undefined;
+let settingsRead: Promise<TranscriptSettings> | null = null;
+let settingsGeneration = 0;
+/** 保留期配置不可解析只告警一次（读值有缓存；设置重写后允许再告警一次） */
+let retentionMalformedWarned = false;
+
+/** 记录面设置（开关 / 保留期）写入后调用（settings:set）：丢弃读值缓存，下次使用重读 */
+export function invalidateTranscriptSettings(): void {
+  settingsCache = undefined;
+  settingsRead = null;
+  settingsGeneration += 1;
+  retentionMalformedWarned = false;
+}
+
+/** option 行 → 两项设置（开关缺省开；保留期行缺席 = 缺省）；读值期间世代未变才落缓存
+ *  （写入竞争防串值） */
+function settingsOfMap(
+  generation: number,
+  map: Map<string, string>,
+): TranscriptSettings {
+  const settings: TranscriptSettings = {
+    enabled: parseBoolOption(map.get(OPTION_NAMES.transcriptsEnabled), true),
+    retention: parseTranscriptRetention(
+      map.get(OPTION_NAMES.transcriptsRetention),
+    ),
+  };
+  if (generation === settingsGeneration) {
+    settingsCache = settings;
   }
-  return enabled;
+  return settings;
 }
 
-/** 发起一次开关读（缺省开）：读失败本次按关闭、不缓存（读后即弃） */
-function startEnabledRead(): Promise<boolean> {
-  const generation = enabledGeneration;
-  const read: Promise<boolean> = getAppOptionMap(prisma.option, [
+/** 发起一次设置读：读失败本次按全关、不缓存（读后即弃） */
+function startSettingsRead(): Promise<TranscriptSettings> {
+  const generation = settingsGeneration;
+  const read: Promise<TranscriptSettings> = getAppOptionMap(prisma.option, [
     OPTION_NAMES.transcriptsEnabled,
+    OPTION_NAMES.transcriptsRetention,
   ])
-    .then((map) => enabledOfMap(generation, map))
-    .catch(() => false)
+    .then((map) => settingsOfMap(generation, map))
+    .catch(() => CLOSED_SETTINGS)
     .finally(() => {
-      if (enabledRead === read) {
-        enabledRead = null;
+      if (settingsRead === read) {
+        settingsRead = null;
       }
     });
-  enabledRead = read;
+  settingsRead = read;
   return read;
 }
 
-/** 读开关（缺省开）：替身库缺委托 = 关闭并缓存；读失败本次按关闭、不缓存 */
-async function readTranscriptEnabled(): Promise<boolean> {
-  if (enabledCache !== undefined) {
-    return enabledCache;
+/** 读记录面设置：替身库缺委托 = 全关并缓存；读失败本次按全关、不缓存 */
+async function readTranscriptSettings(): Promise<TranscriptSettings> {
+  if (settingsCache) {
+    return settingsCache;
   }
   if (!hasTranscriptDelegates(prisma)) {
-    enabledCache = false;
-    return false;
+    settingsCache = CLOSED_SETTINGS;
+    return settingsCache;
   }
-  return enabledRead ?? startEnabledRead();
+  return settingsRead ?? startSettingsRead();
+}
+
+/** 读记录开关（缺省开）：两项设置同一次读值 */
+async function readTranscriptEnabled(): Promise<boolean> {
+  return (await readTranscriptSettings()).enabled;
 }
 
 /** Prisma 委托 → 投影器库访问面（调用期才解引用委托——替身库缺委托不炸） */
@@ -753,6 +787,34 @@ export class SessionTranscriptService {
     }
   }
 
+  /** 保留期清扫（RM 批，spec 2026-12-22 §4.2）：删最后写入早于保留期的记录文件——
+   *  清理非写入，不受开关约束（同 sweepOrphans）；保留期关闭或不可解析返回 0 */
+  async sweepExpired(): Promise<number> {
+    if (!hasTranscriptDelegates(prisma)) {
+      return 0;
+    }
+    try {
+      const days = await this.retentionDays();
+      return days === null ? 0 : await this.projectorOf().sweepExpired(days);
+    } catch (error) {
+      this.safeWarn("[transcript] 保留期清扫失败", error);
+      return 0;
+    }
+  }
+
+  /** 生效的保留天数：关闭 / 不可解析返回 null（不可解析只告警一次） */
+  private async retentionDays(): Promise<number | null> {
+    const { retention, malformed } = (await readTranscriptSettings()).retention;
+    if (malformed && !retentionMalformedWarned) {
+      retentionMalformedWarned = true;
+      this.safeWarn(
+        "[transcript] 记录文件保留期配置不可解析，按关闭处理（不清扫）",
+        new Error(`bad option row: ${OPTION_NAMES.transcriptsRetention}`),
+      );
+    }
+    return retention.enabled ? retention.days : null;
+  }
+
   /** 导出缺省文件名：<安全化标题>-<sessionId>.jsonl（await 同步——与库一致） */
   async exportFileName(sessionId: number, userId: number): Promise<string> {
     const { title } = await this.pathForUser(sessionId, userId);
@@ -929,4 +991,37 @@ export class SessionTranscriptService {
     void this.sync(row.id, { origin: "import" });
     return toSessionRecord(row);
   }
+}
+
+// ---------- 保留期清扫调度（RM5） ----------
+
+/** 保留期清扫间隔：每天一次（桌面是常驻进程；文件过期最多晚一天被删） */
+export const RETENTION_SWEEP_INTERVAL_MS = 24 * 60 * 60 * 1000;
+
+/** info 日志兜底：宿主 logger 抛错不得外溢（同门面 safeWarn 纪律） */
+function logInfo(message: string): void {
+  try {
+    Log.info(message);
+  } catch {
+    // logger 抛错不影响调用方
+  }
+}
+
+/** 跑一次保留期清扫；有删除才记日志 */
+async function runRetentionSweep(): Promise<void> {
+  const count = await sessionTranscripts().sweepExpired();
+  if (count > 0) {
+    logInfo(`transcripts 保留期清扫：${count} 个过期记录文件已删除`);
+  }
+}
+
+/** 启动保留期清扫：立即一次，此后每天一次；定时器 unref（不挡退出）。
+ *  返回取消函数（单测与停机清理用） */
+export function startTranscriptRetentionSweeps(): () => void {
+  void runRetentionSweep().catch(() => undefined);
+  const timer = setInterval(() => {
+    void runRetentionSweep().catch(() => undefined);
+  }, RETENTION_SWEEP_INTERVAL_MS);
+  timer.unref();
+  return () => clearInterval(timer);
 }

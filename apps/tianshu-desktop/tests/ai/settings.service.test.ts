@@ -122,7 +122,7 @@ import {
 import SettingsService from "../../electron/domains/app-settings/settings.service";
 import prisma from "../../electron/commons/prisma-client";
 import {
-  invalidateTranscriptEnabled,
+  invalidateTranscriptSettings,
   sessionTranscripts,
 } from "../../electron/domains/ai/chat/session-transcript";
 import {
@@ -166,6 +166,49 @@ const handlerOf = (channel: string) => {
   }
   return handler;
 };
+
+const SESSION_ID = 990001;
+
+/** 临时补属性并登记原值（缺省记 undefined → 还原时删除） */
+function patch(target: object, key: string, value: unknown): () => void {
+  const holder = target as Record<string, unknown>;
+  const original = holder[key];
+  holder[key] = value;
+  return () => {
+    if (original === undefined) {
+      delete holder[key];
+    } else {
+      holder[key] = original;
+    }
+  };
+}
+
+/** 门面能力探测所需委托：会话在库、无消息（同步只建 meta 行） */
+function armTranscriptFacade(): () => void {
+  const restoreSession = patch(prisma, "session", {
+    findUnique: async () => ({
+      id: SESSION_ID,
+      title: "开关用例",
+      workspaceId: null,
+      createdAt: new Date("2026-12-01T00:00:00.000Z"),
+    }),
+    findMany: async () => [],
+    findFirst: async () => null,
+  });
+  const restoreMessage = patch(prisma, "message", {
+    findMany: async () => [],
+  });
+  const restoreVersion = patch(
+    app,
+    "getVersion",
+    vi.fn(() => "0.0.0-test"),
+  );
+  return () => {
+    restoreSession();
+    restoreMessage();
+    restoreVersion();
+  };
+}
 
 /** powerSaveBlocker 状态机（start 返回递增 id，模拟真实行为） */
 let psbActiveId: number | null = null;
@@ -867,6 +910,8 @@ describe("IPC 通道注册与 getAll/set", () => {
         "settings:setWebhookPort",
         "settings:getRunRetention",
         "settings:setRunRetention",
+        "settings:getTranscriptRetention",
+        "settings:setTranscriptRetention",
         "settings:getAutoLaunch",
         "settings:setAutoLaunch",
         "settings:getKeepAwake",
@@ -942,56 +987,14 @@ describe("IPC 通道注册与 getAll/set", () => {
 // 探测需要 session / message 委托与 app.getVersion（本文件桩未带）：用例内
 // 临时补齐、结束还原，不动既有桩
 describe("会话记录开关：settings:set 写入 → 门面读值缓存失效", () => {
-  const SESSION_ID = 990001;
   const transcriptFile = /transcripts[/\\]990001\.jsonl$/;
-
-  /** 临时补属性并登记原值（缺省记 undefined → 还原时删除） */
-  function patch(target: object, key: string, value: unknown): () => void {
-    const holder = target as Record<string, unknown>;
-    const original = holder[key];
-    holder[key] = value;
-    return () => {
-      if (original === undefined) {
-        delete holder[key];
-      } else {
-        holder[key] = original;
-      }
-    };
-  }
-
-  /** 门面能力探测所需委托：会话在库、无消息（同步只建 meta 行） */
-  function armTranscriptFacade(): () => void {
-    const restoreSession = patch(prisma, "session", {
-      findUnique: async () => ({
-        id: SESSION_ID,
-        title: "开关用例",
-        workspaceId: null,
-        createdAt: new Date("2026-12-01T00:00:00.000Z"),
-      }),
-      findMany: async () => [],
-      findFirst: async () => null,
-    });
-    const restoreMessage = patch(prisma, "message", {
-      findMany: async () => [],
-    });
-    const restoreVersion = patch(
-      app,
-      "getVersion",
-      vi.fn(() => "0.0.0-test"),
-    );
-    return () => {
-      restoreSession();
-      restoreMessage();
-      restoreVersion();
-    };
-  }
 
   it("门面已缓存开 → handler 写 false → 下一次读取为关；写回 true → 再读到开", async () => {
     const restore = armTranscriptFacade();
     try {
       new SettingsService();
       optionRows.delete(OPTION_NAMES.transcriptsEnabled);
-      invalidateTranscriptEnabled();
+      invalidateTranscriptSettings();
       // 缺省开：首次读取把开关值落入缓存
       await expect(sessionTranscripts().sync(SESSION_ID)).resolves.toMatch(
         transcriptFile,
@@ -1015,7 +1018,7 @@ describe("会话记录开关：settings:set 写入 → 门面读值缓存失效"
       );
     } finally {
       restore();
-      invalidateTranscriptEnabled();
+      invalidateTranscriptSettings();
     }
   });
 
@@ -1024,7 +1027,7 @@ describe("会话记录开关：settings:set 写入 → 门面读值缓存失效"
     try {
       new SettingsService();
       optionRows.delete(OPTION_NAMES.transcriptsEnabled);
-      invalidateTranscriptEnabled();
+      invalidateTranscriptSettings();
       await sessionTranscripts().sync(SESSION_ID);
       optionStub.findMany.mockClear();
       await handlerOf("settings:set")(undefined, "theme", "dark");
@@ -1041,7 +1044,7 @@ describe("会话记录开关：settings:set 写入 → 门面读值缓存失效"
       ).toHaveLength(0);
     } finally {
       restore();
-      invalidateTranscriptEnabled();
+      invalidateTranscriptSettings();
     }
   });
 });
@@ -1080,6 +1083,83 @@ describe("Hook 总开关：settings:set 写入 → 门面读值缓存失效", ()
       });
     } finally {
       optionRows.delete(OPTION_NAMES.hooksEnabled);
+    }
+  });
+});
+
+// RM 批：记录文件保留期的两个专用通道——读缺省 / 不可解析、写 patch 合并与校验、
+// 写后失效门面读值缓存并立即清扫一次（spec 2026-12-22 §4.1 / §4.3）
+describe("记录文件保留期：getTranscriptRetention / setTranscriptRetention", () => {
+  const ROW = OPTION_NAMES.transcriptsRetention;
+  const retentionOf = () =>
+    handlerOf("settings:getTranscriptRetention")() as Promise<{
+      enabled: boolean;
+      days: number;
+    }>;
+
+  beforeEach(() => {
+    new SettingsService();
+  });
+
+  it("get：无行回缺省（开启 30 天）；行值原样归一", async () => {
+    await expect(retentionOf()).resolves.toEqual({ enabled: true, days: 30 });
+    optionRows.set(ROW, '{"enabled":false,"days":45}');
+    await expect(retentionOf()).resolves.toEqual({ enabled: false, days: 45 });
+  });
+
+  it("get：行不可解析回关闭态（与清扫闸同一归一）", async () => {
+    optionRows.set(ROW, '{"enabled":true,"days":0}');
+    await expect(retentionOf()).resolves.toEqual({ enabled: false, days: 30 });
+  });
+
+  it("set：部分提交合并当前值；只落两字段（多余键丢弃）", async () => {
+    optionRows.set(ROW, '{"enabled":true,"days":90}');
+    await handlerOf("settings:setTranscriptRetention")(undefined, { days: 7 });
+    expect(JSON.parse(optionRows.get(ROW)!)).toEqual({
+      enabled: true,
+      days: 7,
+    });
+    await handlerOf("settings:setTranscriptRetention")(undefined, {
+      enabled: false,
+      extra: "x",
+    });
+    expect(JSON.parse(optionRows.get(ROW)!)).toEqual({
+      enabled: false,
+      days: 7,
+    });
+  });
+
+  it("set：坏值拒绝（TRANSCRIPT_RETENTION_INVALID）且不落库", async () => {
+    for (const patch of [
+      { days: 0 },
+      { days: 3651 },
+      { days: 1.5 },
+      { days: "30" },
+      { enabled: "false" },
+    ]) {
+      await expect(
+        handlerOf("settings:setTranscriptRetention")(undefined, patch),
+      ).rejects.toThrow("TRANSCRIPT_RETENTION_INVALID");
+    }
+    expect(optionRows.has(ROW)).toBe(false);
+  });
+
+  it("set：写成功后失效门面读值缓存，并立即清扫一次", async () => {
+    const restore = armTranscriptFacade();
+    try {
+      await sessionTranscripts().sweepExpired();
+      await sessionTranscripts().sweepExpired();
+      expect(optionStub.findMany).toHaveBeenCalledTimes(1);
+      const sweep = vi.spyOn(sessionTranscripts(), "sweepExpired");
+      await handlerOf("settings:setTranscriptRetention")(undefined, {
+        days: 60,
+      });
+      // 写后立即清扫；该次清扫因缓存已失效而重读 option（get 1 次 + 重读 1 次）
+      expect(sweep).toHaveBeenCalledTimes(1);
+      expect(optionStub.findMany).toHaveBeenCalledTimes(3);
+      sweep.mockRestore();
+    } finally {
+      restore();
     }
   });
 });

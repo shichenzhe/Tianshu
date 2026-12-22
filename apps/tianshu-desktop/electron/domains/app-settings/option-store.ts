@@ -33,13 +33,17 @@ export const OPTION_NAMES = {
   transcriptsEnabled: "transcriptsEnabled",
   /** 生命周期 Hook 总开关（HK 批）：缺省开——读值走 parseBoolOption(raw, true) */
   hooksEnabled: "hooksEnabled",
+  /** 记录文件保留期（RM 批）：JSON 串 { enabled, days }，缺省开 30 天——读值走
+   *  core parseTranscriptRetention，经专用通道 settings:setTranscriptRetention 写入 */
+  transcriptsRetention: "transcriptsRetention",
 } as const;
 
-/** 读值带缓存的应用设置项名：写入只经 settings:set（写后失效缓存）——通用
- *  option:* 通道直写会让门面继续用旧值 */
+/** 读值带缓存的应用设置项名：写入只经 settings:set / settings:setTranscriptRetention（写后失效
+ *  缓存）——通用 option:* 通道直写会让门面继续用旧值 */
 export const CACHED_APP_OPTION_NAMES: ReadonlySet<string> = new Set([
   OPTION_NAMES.transcriptsEnabled,
   OPTION_NAMES.hooksEnabled,
+  OPTION_NAMES.transcriptsRetention,
 ]);
 
 /** prisma option delegate 结构子集（真实客户端/测试 stub 均可注入） */

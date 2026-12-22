@@ -6,7 +6,9 @@
  * 持久化供启动重放）、storageInfo（userData 递归占用 + statfs 磁盘）、
  * pickDirectory/openDirectory（目录选择与打开，打开前 stat 校验仅放行目录）、
  * getRunRetention/setRunRetention（自动化执行历史保留，option 行
- * patch 合并持久化）、beep（提示音）、
+ * patch 合并持久化）、getTranscriptRetention/setTranscriptRetention（会话记录
+ * 文件保留期，同款 patch 合并 + 严格校验，写后失效门面缓存并立即清扫）、
+ * beep（提示音）、
  * openExternal（白名单外部地址跳转，当前仅系统通知授权设置页）、
  * testNotification（测试通知，主进程 Notification：未签名 dev 下渲染层
  * 通知被 macOS 静默丢弃且 permission 谎报 granted，故收口到主进程）。
@@ -50,7 +52,15 @@ import {
   parseRunRetention,
   type RunRetentionConfig,
 } from "../ai/automation/automation-retention";
-import { invalidateTranscriptEnabled } from "../ai/chat/session-transcript";
+import {
+  invalidateTranscriptSettings,
+  sessionTranscripts,
+} from "../ai/chat/session-transcript";
+import {
+  isTranscriptRetentionValid,
+  parseTranscriptRetention,
+  type TranscriptRetention,
+} from "@tianshu/core/session-transcript";
 
 /** 执行历史保留配置落 option 表的设置名（Task 1 裁定：automation.runRetention） */
 const RUN_RETENTION_OPTION = "automation.runRetention";
@@ -106,9 +116,9 @@ export default class SettingsService {
       "settings:set",
       async (_, name: string, value: string): Promise<void> => {
         await setAppOption(this.db, name, value);
-        // TR：会话记录开关写入后丢弃读值缓存（下次使用重读生效）
+        // TR / RM：会话记录开关或保留期写入后丢弃读值缓存（下次使用重读生效）
         if (name === OPTION_NAMES.transcriptsEnabled) {
-          invalidateTranscriptEnabled();
+          invalidateTranscriptSettings();
         }
         // HK：Hook 总开关写入后丢弃读值缓存（下次使用重读生效）
         if (name === OPTION_NAMES.hooksEnabled) {
@@ -145,6 +155,17 @@ export default class SettingsService {
       "settings:setRunRetention",
       (_, patch: Partial<RunRetentionConfig>): Promise<void> =>
         this.setRunRetention(patch),
+    );
+    // 记录文件保留期（RM 批）：读缺席回缺省、不可解析回关闭态；patch 合并当前值
+    // 并严格校验后整行 JSON upsert
+    ipcMain.handle(
+      "settings:getTranscriptRetention",
+      (): Promise<TranscriptRetention> => this.getTranscriptRetention(),
+    );
+    ipcMain.handle(
+      "settings:setTranscriptRetention",
+      (_, patch: Partial<TranscriptRetention>): Promise<void> =>
+        this.setTranscriptRetention(patch),
     );
     ipcMain.handle("settings:getAutoLaunch", () => this.getAutoLaunch());
     ipcMain.handle(
@@ -299,6 +320,43 @@ export default class SettingsService {
     );
     const next = { ...current, ...clean };
     await setAppOption(this.db, RUN_RETENTION_OPTION, JSON.stringify(next));
+  }
+
+  /** 记录文件保留期：读 option 行（缺席 = 缺省开 30 天；不可解析 = 关闭——
+   *  与清扫闸同一归一） */
+  async getTranscriptRetention(): Promise<TranscriptRetention> {
+    const map = await getAppOptionMap(this.db, [
+      OPTION_NAMES.transcriptsRetention,
+    ]);
+    return parseTranscriptRetention(map.get(OPTION_NAMES.transcriptsRetention))
+      .retention;
+  }
+
+  /**
+   * 改记录文件保留期：patch 合并当前值（只取两个已知字段——多余键丢弃）后
+   * 严格校验（enabled 须布尔、days 须 [1, 3650] 内的整数，不夹取、坏值拒绝），
+   * 整行落 JSON；写成功后失效门面读值缓存并立即清扫一次（缩短保留期即刻生效）。
+   */
+  async setTranscriptRetention(
+    patch: Partial<TranscriptRetention>,
+  ): Promise<void> {
+    const current = await this.getTranscriptRetention();
+    const next: TranscriptRetention = {
+      enabled: patch.enabled === undefined ? current.enabled : patch.enabled,
+      days: patch.days === undefined ? current.days : patch.days,
+    };
+    if (!isTranscriptRetentionValid(next)) {
+      throw new Error("TRANSCRIPT_RETENTION_INVALID");
+    }
+    await setAppOption(
+      this.db,
+      OPTION_NAMES.transcriptsRetention,
+      JSON.stringify(next),
+    );
+    invalidateTranscriptSettings();
+    void sessionTranscripts()
+      .sweepExpired()
+      .catch(() => undefined);
   }
 
   /** 存储信息：~/.tianshu 数据根递归占用 + 所在卷总量/可用（statfs 失败降级 0 并记日志） */

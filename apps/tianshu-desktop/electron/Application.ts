@@ -106,7 +106,10 @@ import {
 } from "./domains/ai/uitest/uitest-ipc";
 import { sweepStaleTempStorageStates } from "./domains/ai/uitest/uitest-storage-state";
 import UitestRepo from "./domains/ai/uitest/uitest.repo";
-import { sessionTranscripts } from "./domains/ai/chat/session-transcript";
+import {
+  sessionTranscripts,
+  startTranscriptRetentionSweeps,
+} from "./domains/ai/chat/session-transcript";
 import { HookService, setHookService } from "./domains/ai/hooks/hook-service";
 import { registerHookIpc } from "./domains/ai/hooks/hook-ipc";
 const __filename = fileURLToPath(import.meta.url);
@@ -179,6 +182,9 @@ export default class Application {
         }
       })
       .catch((e) => Log.error("transcripts 清扫失败", e));
+    // RM：会话记录保留期清扫——启动一次 + 此后每天一次（最后写入超过保留天数
+    // 的记录文件按龄删除；清理非写入，不受记录开关约束，失败只告警）
+    startTranscriptRetentionSweeps();
     await this.registerServices();
     // 审批挂起重启恢复（A1 批 Task 5）：扫未决行重建内存表——恢复行无活流
     // 等待者，待审卡经 chat:status 透出，决议以新输入续跑（消息级重建）

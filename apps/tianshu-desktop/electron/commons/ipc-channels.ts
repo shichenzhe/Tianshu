@@ -330,6 +330,8 @@ export const IPC_INVOKE_ALLOWLIST = [
   "settings:setWebhookPort",
   "settings:getRunRetention",
   "settings:setRunRetention",
+  "settings:getTranscriptRetention",
+  "settings:setTranscriptRetention",
   "settings:getAutoLaunch",
   "settings:setAutoLaunch",
   "settings:getKeepAwake",

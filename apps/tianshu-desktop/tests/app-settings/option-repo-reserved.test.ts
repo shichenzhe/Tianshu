@@ -78,11 +78,15 @@ describe("通用 option 通道拒写保留类型（hookApproval）", () => {
     expect(prisma.option.deleteMany).toHaveBeenCalledTimes(1);
   });
 
-  it("读值带缓存的应用设置项（app/transcriptsEnabled、app/hooksEnabled）update / delete 抛 RESERVED_OPTION_NAME 且不触库", async () => {
+  it("读值带缓存的应用设置项（app/transcriptsEnabled、app/hooksEnabled、app/transcriptsRetention）update / delete 抛 RESERVED_OPTION_NAME 且不触库", async () => {
     vi.mocked(prisma.option.updateMany).mockClear();
     vi.mocked(prisma.option.deleteMany).mockClear();
     const repo = new OptionRepository();
-    for (const name of ["transcriptsEnabled", "hooksEnabled"]) {
+    for (const name of [
+      "transcriptsEnabled",
+      "hooksEnabled",
+      "transcriptsRetention",
+    ]) {
       await expect(
         repo.update({ type: "app", name, value: "false", note: undefined }, 1),
       ).rejects.toThrow(`RESERVED_OPTION_NAME: app/${name}`);

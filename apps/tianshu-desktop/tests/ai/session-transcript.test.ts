@@ -5,9 +5,11 @@
  */
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
@@ -69,9 +71,11 @@ import {
 import {
   SessionTranscriptService,
   hasTranscriptDelegates,
-  invalidateTranscriptEnabled,
+  invalidateTranscriptSettings,
+  RETENTION_SWEEP_INTERVAL_MS,
   safeExportName,
   sessionTranscripts,
+  startTranscriptRetentionSweeps,
 } from "../../electron/domains/ai/chat/session-transcript";
 import { OPTION_NAMES } from "../../electron/domains/app-settings/option-store";
 import type { TruncateInput } from "@tianshu/core/session-transcript";
@@ -1027,7 +1031,7 @@ describe("开关读值缓存（替身库兼容）", () => {
     prismaStub.option.findMany.mockResolvedValue([
       { name: OPTION_NAMES.transcriptsEnabled, value: "false" },
     ]);
-    invalidateTranscriptEnabled();
+    invalidateTranscriptSettings();
     expect(await sessionTranscripts().sync(12)).toBeNull();
   });
 
@@ -1037,14 +1041,14 @@ describe("开关读值缓存（替身库兼容）", () => {
     // 沿用上一用例留下的关态
     expect(await sessionTranscripts().sync(12)).toBeNull();
     prismaStub.option.findMany.mockResolvedValue([]);
-    invalidateTranscriptEnabled();
+    invalidateTranscriptSettings();
     expect(await sessionTranscripts().sync(12)).toMatch(
       /transcripts[/\\]12\.jsonl$/,
     );
   });
 
   it("能力探测否定（集成）：缺 session.findMany → 全入口 no-op 且不构造投影器；否定被缓存", async () => {
-    invalidateTranscriptEnabled();
+    invalidateTranscriptSettings();
     const delegate = prismaStub.session as Record<string, unknown>;
     const findMany = delegate.findMany;
     delete delegate.findMany;
@@ -1066,7 +1070,7 @@ describe("开关读值缓存（替身库兼容）", () => {
     } finally {
       delegate.findMany = findMany;
       getVersion.mockRestore();
-      invalidateTranscriptEnabled();
+      invalidateTranscriptSettings();
     }
   });
 
@@ -1077,7 +1081,7 @@ describe("开关读值缓存（替身库兼容）", () => {
     // 首次调用是全量 id 探测（select {id}），其后按 id 集取行才带八列 select
     prismaStub.message.findMany.mockResolvedValueOnce([{ id: 1 }]);
     prismaStub.message.findMany.mockResolvedValue([messageRow(1)]);
-    invalidateTranscriptEnabled();
+    invalidateTranscriptSettings();
     try {
       await expect(sessionTranscripts().sync(12)).resolves.toMatch(
         /transcripts[/\\]12\.jsonl$/,
@@ -1093,7 +1097,123 @@ describe("开关读值缓存（替身库兼容）", () => {
       );
     } finally {
       prismaStub.message.findMany.mockReset();
-      invalidateTranscriptEnabled();
+      invalidateTranscriptSettings();
+    }
+  });
+});
+
+describe("保留期（RM 批：门面 sweepExpired 读 option 行，spec 2026-12-22 §4.1 / §4.3）", () => {
+  const RETENTION = OPTION_NAMES.transcriptsRetention;
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  const ageFile = (sessionId: number, daysAgo: number) => {
+    const at = new Date(Date.now() - daysAgo * DAY_MS);
+    utimesSync(fileOf(sessionId), at, at);
+  };
+  const optionReads = () => prismaStub.option.findMany.mock.calls.length;
+
+  beforeEach(() => {
+    mkdirSync(dir, { recursive: true });
+    prismaStub.option.findMany.mockResolvedValue([]);
+    invalidateTranscriptSettings();
+  });
+
+  afterEach(() => {
+    prismaStub.option.findMany.mockResolvedValue([]);
+    invalidateTranscriptSettings();
+  });
+
+  it("缺省开启 30 天：31 天前的文件被删、29 天前的保留；返回删除数", async () => {
+    const service = makeService();
+    writeFileSync(fileOf(12), "");
+    writeFileSync(fileOf(13), "");
+    ageFile(12, 31);
+    ageFile(13, 29);
+    expect(await service.sweepExpired()).toBe(1);
+    expect(existsSync(fileOf(12))).toBe(false);
+    expect(existsSync(fileOf(13))).toBe(true);
+  });
+
+  it("关闭保留期 → 返回 0 且文件保留", async () => {
+    prismaStub.option.findMany.mockResolvedValue([
+      { name: RETENTION, value: '{"enabled":false,"days":30}' },
+    ]);
+    const service = makeService();
+    writeFileSync(fileOf(12), "");
+    ageFile(12, 400);
+    expect(await service.sweepExpired()).toBe(0);
+    expect(existsSync(fileOf(12))).toBe(true);
+  });
+
+  it("天数取配置值：保留 7 天时 8 天前的删、6 天前的留", async () => {
+    prismaStub.option.findMany.mockResolvedValue([
+      { name: RETENTION, value: '{"enabled":true,"days":7}' },
+    ]);
+    const service = makeService();
+    writeFileSync(fileOf(12), "");
+    writeFileSync(fileOf(13), "");
+    ageFile(12, 8);
+    ageFile(13, 6);
+    expect(await service.sweepExpired()).toBe(1);
+    expect(existsSync(fileOf(12))).toBe(false);
+    expect(existsSync(fileOf(13))).toBe(true);
+  });
+
+  it("配置不可解析 → 返回 0 不删文件，并只告警一次", async () => {
+    prismaStub.option.findMany.mockResolvedValue([
+      { name: RETENTION, value: "not-json" },
+    ]);
+    const service = makeService();
+    writeFileSync(fileOf(12), "");
+    ageFile(12, 400);
+    expect(await service.sweepExpired()).toBe(0);
+    expect(await service.sweepExpired()).toBe(0);
+    expect(existsSync(fileOf(12))).toBe(true);
+    const messages = warn.mock.calls.map((call) => String(call[0]));
+    expect(
+      messages.filter((message) => message.includes("保留期配置不可解析")),
+    ).toHaveLength(1);
+  });
+
+  it("读值缓存：失效前两次清扫只读一次 option；失效后重读", async () => {
+    const service = makeService();
+    await service.sweepExpired();
+    await service.sweepExpired();
+    expect(optionReads()).toBe(1);
+    invalidateTranscriptSettings();
+    await service.sweepExpired();
+    expect(optionReads()).toBe(2);
+  });
+
+  it("替身库缺委托：返回 0 且不读 option", async () => {
+    const delegate = prismaStub.session as Record<string, unknown>;
+    const findMany = delegate.findMany;
+    delete delegate.findMany;
+    try {
+      expect(await sessionTranscripts().sweepExpired()).toBe(0);
+      expect(optionReads()).toBe(0);
+    } finally {
+      delegate.findMany = findMany;
+    }
+  });
+
+  it("startTranscriptRetentionSweeps：立即清扫一次，此后每天一次；取消后不再触发", async () => {
+    // 只看触发次数：清扫本身打桩（读值有缓存，第二次清扫不会再查 option）
+    vi.useFakeTimers();
+    const sweep = vi
+      .spyOn(sessionTranscripts(), "sweepExpired")
+      .mockResolvedValue(0);
+    try {
+      const stop = startTranscriptRetentionSweeps();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sweep).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(RETENTION_SWEEP_INTERVAL_MS);
+      expect(sweep).toHaveBeenCalledTimes(2);
+      stop();
+      await vi.advanceTimersByTimeAsync(RETENTION_SWEEP_INTERVAL_MS);
+      expect(sweep).toHaveBeenCalledTimes(2);
+    } finally {
+      sweep.mockRestore();
+      vi.useRealTimers();
     }
   });
 });

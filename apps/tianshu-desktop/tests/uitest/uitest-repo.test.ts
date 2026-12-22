@@ -45,8 +45,8 @@
  * 运行中、起点绑 Date、只取五列、整数归一 number」与「一次 findMany 取六列、
  * 按 id 升序、不逐用例取数」。
  * DR 批4 Task 4（DR54）：listCredentials 的返回行多一个 usedBy（引用它的用例
- * id 与名称，查询序）——与 refCount 同源（refCount 是它的长度）；没被引用的
- * 凭据是空数组、引用查询仍只有一次（不逐条凭据查）。
+ * id 与名称，查询序）；没被引用的凭据是空数组、引用查询仍只有一次（不逐条
+ * 凭据查）。DR 批4 Task 10：refCount 退役（旧凭据面板是它唯一的读者）。
  */
 import {
   existsSync,
@@ -1321,7 +1321,7 @@ describe("凭据 vault CRUD（三期 §4.1，均带 userId 隔离）", () => {
     expect(prismaStub.credentialRecord.deleteMany).not.toHaveBeenCalled();
   });
 
-  it("listCredentials：encrypted 按信封前缀判定、byteSize 字节长、refCount 按 credentialId 计数；usedBy 带用例 id 与名称、与 refCount 同源（DR54）", async () => {
+  it("listCredentials：encrypted 按信封前缀判定、byteSize 字节长；usedBy 带用例 id 与名称（DR54）", async () => {
     const d0 = new Date("2026-11-21T00:00:00Z");
     const d1 = new Date("2026-11-22T08:00:00Z");
     prismaStub.credentialRecord.findMany.mockResolvedValue([
@@ -1354,7 +1354,6 @@ describe("凭据 vault CRUD（三期 §4.1，均带 userId 隔离）", () => {
         byteSize: Buffer.byteLength("enc:v1:AAAA"),
         updatedAt: d0,
         lastUsedAt: d1,
-        refCount: 2,
         usedBy: [
           { caseId: 101, name: "登录冒烟" },
           { caseId: 103, name: "对账" },
@@ -1369,7 +1368,6 @@ describe("凭据 vault CRUD（三期 §4.1，均带 userId 隔离）", () => {
         byteSize: Buffer.byteLength("plain-secret"),
         updatedAt: d1,
         lastUsedAt: null,
-        refCount: 1,
         usedBy: [{ caseId: 102, name: "下单流" }],
         teamCredentialId: "tv-6",
       },
@@ -1380,7 +1378,7 @@ describe("凭据 vault CRUD（三期 §4.1，均带 userId 隔离）", () => {
     });
   });
 
-  it("listCredentials：没有被引用的凭据 usedBy 是空数组、refCount 是 0；引用查询仍只有一次（不逐条凭据查）", async () => {
+  it("listCredentials：没有被引用的凭据 usedBy 是空数组；引用查询仍只有一次（不逐条凭据查）", async () => {
     prismaStub.credentialRecord.findMany.mockResolvedValue([
       makeCredentialRow({ id: 5 }),
       makeCredentialRow({ id: 6, name: "备用登录态" }),
@@ -1390,7 +1388,7 @@ describe("凭据 vault CRUD（三期 §4.1，均带 userId 隔离）", () => {
     ]);
     const rows = await UitestRepo.listCredentials(UID);
     expect(rows).toHaveLength(2);
-    expect(rows[1]).toMatchObject({ id: 6, refCount: 0, usedBy: [] });
+    expect(rows[1]).toMatchObject({ id: 6, usedBy: [] });
     expect(prismaStub.testCase.findMany).toHaveBeenCalledTimes(1);
   });
 

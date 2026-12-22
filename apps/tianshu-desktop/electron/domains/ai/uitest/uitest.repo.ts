@@ -56,7 +56,7 @@
  * 升序）；整数结果归一 number，健康类怎么算在纯计算模块 overview.ts。
  * DR 批4 Task 4（DR54）：listCredentials 的返回行多一个 usedBy——引用这条
  * 凭据的用例（id 与名称，查询序），仍是一次引用查询取全、按 credentialId
- * 归并；refCount 是它的长度（同源），保留到旧凭据面板删除为止（B4-16）。
+ * 归并。DR 批4 Task 10：refCount 退役（旧凭据面板是它唯一的读者，随面板删除）。
  * 纯 repo 无 IPC（通道在 T9 注册，automation.repo 先例的分壳位）；
  * prisma 单例直引，测试经 vi.mock commons/prisma-client stub。
  * 截图证据落数据根 uitest/ 子树（R9：不复用 artifact 表）——落盘根经
@@ -1867,7 +1867,7 @@ export default class UitestRepo {
   }
 
   /** 凭据列表（R35 面板数据源）：updatedAt 倒序（listCases 先例）；
-   *  usedBy 按 credentialId 归并引用它的用例（DR54）；refCount 是它的长度；
+   *  usedBy 按 credentialId 归并引用它的用例（DR54）；
    *  encrypted 按 sealedBlob 信封前缀判定（safeStorage 不可用的明文兜底行
    *  false），byteSize 为 UTF-8 字节长（内容不回显）；teamCredentialId 非空=
    *  团队派生行（四期四线——面板展示/上传对话框按名回传的出处） */
@@ -1880,7 +1880,6 @@ export default class UitestRepo {
       byteSize: number;
       updatedAt: Date;
       lastUsedAt: Date | null;
-      refCount: number;
       teamCredentialId: string | null;
       usedBy: UitestCredentialUse[];
     }>
@@ -1910,7 +1909,6 @@ export default class UitestRepo {
         byteSize: Buffer.byteLength(row.sealedBlob, "utf8"),
         updatedAt: row.updatedAt,
         lastUsedAt: row.lastUsedAt,
-        refCount: usedBy.length,
         usedBy,
         teamCredentialId: row.teamCredentialId,
       };

@@ -546,7 +546,7 @@ describe("registerUitestIpc 通道注册", () => {
 /** 凭据 vault 三通道（三期 Task 5，R35/R36）：列表只给字节数/加密标记
  *  不回显内容；重命名校验非空；删除带引用拦截（{ok:false, caseNames}） */
 describe("uitest:credential 三通道（三期 Task 5，R35/R36）", () => {
-  it("credentialList 透传 listCredentials（userId 隔离；encrypted/byteSize/refCount/usedBy 装配）", async () => {
+  it("credentialList 透传 listCredentials（userId 隔离；encrypted/byteSize/usedBy 装配）", async () => {
     prismaStub.credentialRecord.findMany.mockResolvedValue([
       {
         id: 66,
@@ -569,7 +569,6 @@ describe("uitest:credential 三通道（三期 Task 5，R35/R36）", () => {
       id: number;
       encrypted: boolean;
       byteSize: number;
-      refCount: number;
       usedBy: Array<{ caseId: number; name: string }>;
     }>;
     expect(prismaStub.credentialRecord.findMany).toHaveBeenCalledWith({
@@ -581,7 +580,6 @@ describe("uitest:credential 三通道（三期 Task 5，R35/R36）", () => {
       id: 66,
       encrypted: true,
       byteSize: expect.any(Number),
-      refCount: 2,
       usedBy: [
         { caseId: 7, name: "登录冒烟" },
         { caseId: 8, name: "下单流" },

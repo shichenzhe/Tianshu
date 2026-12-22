@@ -246,7 +246,6 @@ const CREDENTIALS: UitestCredentialRow[] = [
     byteSize: 512,
     updatedAt: ISO,
     lastUsedAt: null,
-    refCount: 0,
     usedBy: [],
   },
   {
@@ -257,7 +256,6 @@ const CREDENTIALS: UitestCredentialRow[] = [
     byteSize: 256,
     updatedAt: ISO,
     lastUsedAt: null,
-    refCount: 1,
     usedBy: [],
   },
 ];

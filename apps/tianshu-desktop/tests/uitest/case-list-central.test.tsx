@@ -228,7 +228,6 @@ function credRow(
     byteSize: 16,
     updatedAt: "2026-11-26T00:00:00.000Z",
     lastUsedAt: null,
-    refCount: 1,
     usedBy: [],
     ...p,
   };

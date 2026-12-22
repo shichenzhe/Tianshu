@@ -359,7 +359,6 @@ const CREDENTIALS: UitestCredentialRow[] = [
     byteSize: 2048,
     updatedAt: "2026-12-19T00:00:00.000Z",
     lastUsedAt: null,
-    refCount: 1,
     usedBy: [],
   },
   {
@@ -370,7 +369,6 @@ const CREDENTIALS: UitestCredentialRow[] = [
     byteSize: 1024,
     updatedAt: "2026-12-19T00:00:00.000Z",
     lastUsedAt: null,
-    refCount: 0,
     usedBy: [],
   },
 ];

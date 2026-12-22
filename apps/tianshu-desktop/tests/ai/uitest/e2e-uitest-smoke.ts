@@ -407,7 +407,7 @@
  *   空间全空；days: 14 与 workspaceId: 1.5 被拒、文案逐字；②近 30 天：
  *   daily 30 格、runs 8 / prevRuns 0 / passRate 0.125 / prevPassRate null，
  *   health 与近 7 天逐字段相同；③凭据：X 被 A、B 引用（usedBy 按用例 id
- *   升序、refCount 2）、Y 没人引用、Z 只被路径 D 空间的用例引用、他人的不
+ *   升序、共两个）、Y 没人引用、Z 只被路径 D 空间的用例引用、他人的不
  *   在清单里，删 X 被拦下（caseNames 恰 A、B）且不删行、删 Y 真删；④手动
  *   批量：两个慢用例经 uitest:runMany 真跑，假窗口抓 batchProgress——第 1
  *   例跑着时停止（{ cancelled: true }、结果 [passed, skipped]、进度三条、
@@ -13063,11 +13063,11 @@ async function pathWCredentials(
   deepStrictEqual(
     [
       x.usedBy,
-      x.refCount,
+      x.usedBy.length,
       y.usedBy,
-      y.refCount,
+      y.usedBy.length,
       z.usedBy,
-      z.refCount,
+      z.usedBy.length,
       rows.some((row) => row.name === PATH_W_CRED_OTHER_NAME),
       [x, y, z].map((row) => [row.byteSize > 0, row.encrypted]),
     ],
@@ -13088,7 +13088,7 @@ async function pathWCredentials(
         [true, true],
       ],
     ],
-    `${LABEL}：X 的 usedBy 应是引用它的 A、B 两个用例（按用例 id 升序）、refCount 2；Y 没人引用（[] / 0）；Z 只被路径 D 空间那个用例引用；他人的凭据不在本人的清单里；三条 byteSize > 0、encrypted 为 true`,
+    `${LABEL}：X 的 usedBy 应是引用它的 A、B 两个用例（按用例 id 升序）、usedBy.length 2；Y 没人引用（[] / 0）；Z 只被路径 D 空间那个用例引用；他人的凭据不在本人的清单里；三条 byteSize > 0、encrypted 为 true`,
   );
   // 删除：被引用的拦下且不删行；没人引用的删掉
   const blocked = await caller.call<
@@ -13116,7 +13116,7 @@ async function pathWCredentials(
   );
   pass(
     "路径W 凭据 usedBy 与删除拦截（真库）",
-    `uitest:credentialList（user ${PATH_D_UID}，清单 ${rows.length} 条——含前面各路径建的，不断言总数）：X ${x.id}「${PATH_W_CRED_X_NAME}」usedBy = ${x.usedBy.map((use) => use.caseId).join("/")}（refCount ${x.refCount}）、Y ${y.id}「${PATH_W_CRED_Y_NAME}」usedBy 空（refCount ${y.refCount}）、Z ${z.id}「${PATH_W_CRED_Z_NAME}」usedBy 只有路径 D 空间的 ${z.usedBy.map((use) => use.caseId).join("/")}，三条 byteSize ${[x, y, z].map((row) => row.byteSize).join("/")}、encrypted 都为 true，他人的「${PATH_W_CRED_OTHER_NAME}」不在；删 X → { ok: false, caseNames: ${JSON.stringify(blocked.ok ? [] : blocked.caseNames)} }、X 仍在；删 Y → { ok: true }、清单里没有 Y 了`,
+    `uitest:credentialList（user ${PATH_D_UID}，清单 ${rows.length} 条——含前面各路径建的，不断言总数）：X ${x.id}「${PATH_W_CRED_X_NAME}」usedBy = ${x.usedBy.map((use) => use.caseId).join("/")}（usedBy.length ${x.usedBy.length}）、Y ${y.id}「${PATH_W_CRED_Y_NAME}」usedBy 空（usedBy.length ${y.usedBy.length}）、Z ${z.id}「${PATH_W_CRED_Z_NAME}」usedBy 只有路径 D 空间的 ${z.usedBy.map((use) => use.caseId).join("/")}，三条 byteSize ${[x, y, z].map((row) => row.byteSize).join("/")}、encrypted 都为 true，他人的「${PATH_W_CRED_OTHER_NAME}」不在；删 X → { ok: false, caseNames: ${JSON.stringify(blocked.ok ? [] : blocked.caseNames)} }、X 仍在；删 Y → { ok: true }、清单里没有 Y 了`,
   );
 }
 

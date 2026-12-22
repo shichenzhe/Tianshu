@@ -1918,7 +1918,7 @@ export function TabBar<K extends string>(props: {
   | 还没读到（终态）、或这次运行没有 trace（旧运行 / 验证运行） | 「截图」+「步骤详情」（说明行照旧：缺档出「这次运行没有诊断数据」、读取中不出） |
 
   `StepDetailTab` 的入参只有 `group.step` 与 `focusRow`，本来就不碰 trace。规格 DR31「后三个标签整体换成一行说明」由此订正为「网络 / DOM 两个标签」——规格 §15 的勘误由控制器在 Task 17 写。
-- **详情页补面板**：内容区那层现成的 `<div className="flex min-h-0 flex-1 flex-col gap-3 p-3">` 加 `id="case-tabpanel"`、`role="tabpanel"`、`aria-labelledby={`case-tab-${query.tab}`}`；编辑态没有标签栏（`TabBar` 不渲染），这层也就不带 `role`。
+- **详情页补面板**：内容区那层现成的 `<div className="flex min-h-0 flex-1 flex-col gap-3 p-3">` 加 `id="case-tabpanel"`、`role="tabpanel"`、`aria-labelledby={`case-tab-${query.tab}`}`；编辑态标签栏照常在（规格 DR43 补充：「四个标签页在编辑态都还在」），面板的角色也就不分查看 / 编辑——两态都带。（计划初稿这里写的是「编辑态没有标签栏，这层也就不带 role」，与规格和代码相反；执行期订正，见台账。）
 - **术语：用户可见文案一律说「诊断数据」**（B4-35，P3-112）：同一位置的说明里「这次运行没有诊断数据」与「trace 加载失败」两个词并用。定「诊断数据」为用户可见的说法，`trace` 只作代码标识符（类型、通道、文件名）。用户可见的 `trace` 只剩一处——`run.traceLoadFailed` 的文案改成「诊断数据加载失败」/ "Failed to load diagnostics"（键名不动；`TraceStepSection` 也在用这个键，团队面板随之统一）。术语表的词条由 Task 17 加。
 
 - [ ] **Step 1: 写失败的测试（基件）**
@@ -1949,7 +1949,7 @@ export function TabBar<K extends string>(props: {
   | 同上 | 缺档时「步骤详情」照常可看（P3-111） | `traceState: "absent"`、`runStatus: "failed"` | `tabIds()` 是 `["run-view-tab-screenshot", "run-view-tab-detail"]`；点「步骤详情」后 `run-view-step-json` 的 `textContent` 是 `JSON.stringify(SNAPSHOT[1], null, 2)` |
   | `tests/uitest/case-detail-view.test.tsx` | 标签页内容是面板，名字指向选中的标签（P3-104） | 缺省地址 | `getAllByRole("tabpanel")` 长度 1；它的 `aria-labelledby` 是 `case-tab-steps`、`id` 等于 `case-tab-steps` 的 `aria-controls` |
   | 同上 | 方向键切标签页写回地址（P3-104） | 聚焦 `case-tab-steps` 按 → | `router.state.location.search` 是 `?tab=runs`；`document.activeElement` 是 `case-tab-runs`；`router.state.historyAction` 是 `"REPLACE"` |
-  | 同上 | 编辑态没有标签栏也就没有面板 | 地址 `?edit=1` | `queryByRole("tablist")` 与 `queryByRole("tabpanel")` 都是 `null` |
+  | 同上 | 编辑态标签栏照常在，面板也照常指向选中的标签（规格 DR43 补充） | 地址 `?edit=1` | `getByRole("tablist")` 在；`getByRole("tabpanel")` 的 `aria-labelledby` 是 `case-tab-steps`、`id` 是 `case-tabpanel` |
   | `tests/uitest/uitest-view.test.tsx` | 顶栏标签的键盘走位：方向键只移焦点（P3-104） | 壳照 `renderShell` 渲染在 `${UITEST_PATH}/cases`；顶栏那五个链接照本文件 `headerTabs()` 的做法、把槽位元素单独包一层 `MemoryRouter` 渲染——这一条给那层路由器 `initialEntries={[`${UITEST_PATH}/cases`]}` 并在旁边挂一个 `SearchProbe`，「地址」断言的是这个探针（壳自己那个路由器的地址与这层无关） | 「用例」`tabIndex` 0、其余 -1；聚焦「用例」按 → 后 `document.activeElement` 的 `href` 以 `/module/ai/uitest/runs` 结尾、探针仍是 `/module/ai/uitest/cases`（没被选中）；对它 `fireEvent.click` 后探针是 `/module/ai/uitest/runs` |
 
   同一个文件里**随 P3-111 订正的三条既有用例**（断言钉着「只剩截图」的旧行为——这是台账点名的订正，改断言、不改做法）：

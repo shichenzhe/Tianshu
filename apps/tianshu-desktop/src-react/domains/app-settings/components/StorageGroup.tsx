@@ -123,9 +123,11 @@ export default function StorageGroup() {
   const [picking, setPicking] = useState(false);
   const [dataRoot, setDataRoot] = useState<DataRootInfo | null>(null);
   // 执行历史保留配置（null = 未装载，控件禁用并按默认档展示）
-  const [retention, setRetention] = useState<RunRetentionSetting | null>(null);
+  const [runRetention, setRunRetention] = useState<RunRetentionSetting | null>(
+    null,
+  );
   // 会话记录文件开关（TR 批，审阅 H5）：null = 未装载（初始载入失败时
-  // 不渲染该行——retention 同款缺态，防库中实值与 UI 相反）；装载后可操作
+  // 不渲染该行——runRetention 同款缺态，防库中实值与 UI 相反）；装载后可操作
   const [transcriptsEnabled, setTranscriptsEnabled] = useState<boolean | null>(
     null,
   );
@@ -163,7 +165,7 @@ export default function StorageGroup() {
         setInfo(storage);
         setWorkspacePath(toOptionMap(items)[WORKSPACE_PATH_KEY] ?? "");
         setDataRoot(root);
-        setRetention(retentionConfig);
+        setRunRetention(retentionConfig);
         if (isTranscriptRetention(retention)) {
           applyTranscriptRetention(retention);
         } else {
@@ -195,15 +197,15 @@ export default function StorageGroup() {
 
   /** 保存执行历史保留配置：单字段 patch 乐观更新，失败回滚并提示 */
   const saveRetention = (patch: Partial<RunRetentionSetting>) => {
-    if (!retention) {
+    if (!runRetention) {
       return;
     }
-    const previous = retention;
-    setRetention({ ...retention, ...patch });
+    const previous = runRetention;
+    setRunRetention({ ...runRetention, ...patch });
     SettingsApi.setRunRetention(patch)
       .then(() => toast.success(t("settings:executionHistory.saved")))
       .catch(() => {
-        setRetention(previous);
+        setRunRetention(previous);
         toast.error(t("settings:error.saveFailed"));
       });
   };
@@ -455,9 +457,9 @@ export default function StorageGroup() {
           </div>
           <Switch
             aria-label={t("settings:executionHistory.enabledLabel")}
-            checked={retention?.enabled ?? true}
+            checked={runRetention?.enabled ?? true}
             onCheckedChange={(enabled) => saveRetention({ enabled })}
-            disabled={!retention}
+            disabled={!runRetention}
           />
         </div>
         <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
@@ -469,14 +471,14 @@ export default function StorageGroup() {
               min={1}
               max={3650}
               aria-label={t("settings:executionHistory.successDaysLabel")}
-              value={retention?.successDays ?? 7}
+              value={runRetention?.successDays ?? 7}
               onChange={(e) => {
                 const successDays = Number(e.target.value);
                 if (successDays >= 1) {
                   saveRetention({ successDays });
                 }
               }}
-              disabled={!retention}
+              disabled={!runRetention}
             />
           </div>
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -487,14 +489,14 @@ export default function StorageGroup() {
               min={1}
               max={3650}
               aria-label={t("settings:executionHistory.failureDaysLabel")}
-              value={retention?.failureDays ?? 30}
+              value={runRetention?.failureDays ?? 30}
               onChange={(e) => {
                 const failureDays = Number(e.target.value);
                 if (failureDays >= 1) {
                   saveRetention({ failureDays });
                 }
               }}
-              disabled={!retention}
+              disabled={!runRetention}
             />
           </div>
         </div>

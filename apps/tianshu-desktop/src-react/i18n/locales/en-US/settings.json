@@ -397,6 +397,7 @@
       "MEMORY_COMPILE_FAILED": "Memory compilation failed, please try again later",
       "MEMORY_NO_MATERIAL": "No conversation content available to compile yet",
       "MEMORY_BUSY": "Memory compilation in progress, please try again shortly",
+      "MEMORY_FILE_UNAVAILABLE": "The memory file feature is unavailable right now",
       "MEMORY_FILE_OPEN_FAILED": "Failed to open the memory file",
       "MEMORY_FILE_REVEAL_FAILED": "Could not reveal the memory file in the file manager"
     },

@@ -862,6 +862,21 @@ function DisabledNotice() {
   );
 }
 
+/** 记忆文件 IPC 面的三个错误码（memory-file-ipc.ts 抛出；invoke 的拒绝消息带包装前缀） */
+const MEMORY_FILE_ERROR_CODES = [
+  "MEMORY_FILE_UNAVAILABLE",
+  "MEMORY_FILE_OPEN_FAILED",
+  "MEMORY_FILE_REVEAL_FAILED",
+] as const;
+
+/** 实际错误码优先（消息里含码即用），否则回落到按钮自带的键 */
+function memoryFileErrorKey(error: unknown, fallback: string): string {
+  const message = error instanceof Error ? error.message : String(error);
+  return (
+    MEMORY_FILE_ERROR_CODES.find((code) => message.includes(code)) ?? fallback
+  );
+}
+
 /** 记忆文件行（MF，RM19）：路径 + 打开 / 显示位置 + 超限提示；信息取不到时不渲染。
  *  查询键并入 userId——与登录时清空缓存（lib/query-cache-session.ts）互为
  *  双保险：键不含用户时，换号后的组件重挂载可能命中前一用户的路径与动作 */
@@ -874,13 +889,15 @@ function MemoryFileRow({ userId }: { userId: number }) {
   if (!info) {
     return null;
   }
-  /** 两个按钮共用的失败处理：动作抛错即提示对应文案（错误码按按钮写死、
-   *  catch 丢弃实际错误——与指令路径映射主进程返回的实际错误码不同） */
+  /** 两个按钮共用的失败处理：动作抛错即提示对应文案——消息里含已知错误码
+   *  用它（invoke 拒绝带包装前缀，includes 判断），否则回落按钮自带的键 */
   const run = async (action: () => Promise<unknown>, errorKey: string) => {
     try {
       await action();
-    } catch {
-      toast.error(t(`settings:memory.error.${errorKey}`));
+    } catch (error) {
+      toast.error(
+        t(`settings:memory.error.${memoryFileErrorKey(error, errorKey)}`),
+      );
     }
   };
   return (

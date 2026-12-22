@@ -397,6 +397,7 @@
       "MEMORY_COMPILE_FAILED": "记忆整理失败，请稍后重试",
       "MEMORY_NO_MATERIAL": "暂无可整理的对话内容",
       "MEMORY_BUSY": "记忆整理进行中，请稍后再试",
+      "MEMORY_FILE_UNAVAILABLE": "记忆文件功能当前不可用",
       "MEMORY_FILE_OPEN_FAILED": "记忆文件打开失败",
       "MEMORY_FILE_REVEAL_FAILED": "无法在文件管理器中显示记忆文件"
     },

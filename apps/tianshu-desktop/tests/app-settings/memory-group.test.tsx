@@ -913,7 +913,9 @@ describe("记忆文件行（RM 批，spec 2026-12-22 §5.9）", () => {
     });
     renderGroup();
     await screen.findByText(FILE_TITLE);
-    expect(screen.getByText(/settings:memory\.file\.overLimit/)).toBeTruthy();
+    expect(
+      screen.getByText('settings:memory.file.overLimit:{"limit":8000}'),
+    ).toBeTruthy();
   });
 
   it("未登录态（无用户目录）不渲染，也不请求", async () => {
@@ -949,16 +951,62 @@ describe("记忆文件行（RM 批，spec 2026-12-22 §5.9）", () => {
     );
   });
 
-  it("打开失败 / 显示位置失败 → 对应错误 toast", async () => {
+  it("打开失败 / 显示位置失败 → 对应错误 toast（拒绝消息为 invoke 包装前缀形态）", async () => {
     vi.mocked(MemoryApi.fileInfo).mockResolvedValue({
       path: "/p/memory.md",
       overLimit: false,
     });
     vi.mocked(MemoryApi.openFile).mockRejectedValueOnce(
-      new Error("MEMORY_FILE_OPEN_FAILED"),
+      new Error(
+        "Error invoking remote method 'personalization:openMemoryFile': Error: MEMORY_FILE_OPEN_FAILED",
+      ),
     );
     vi.mocked(MemoryApi.revealFile).mockRejectedValueOnce(
-      new Error("MEMORY_FILE_REVEAL_FAILED"),
+      new Error(
+        "Error invoking remote method 'personalization:revealMemoryFile': Error: MEMORY_FILE_REVEAL_FAILED",
+      ),
+    );
+    renderGroup();
+    fireEvent.click(await screen.findByText("settings:memory.file.open"));
+    fireEvent.click(screen.getByText("settings:memory.file.reveal"));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(2));
+    expect(toast.error).toHaveBeenCalledWith(
+      "settings:memory.error.MEMORY_FILE_OPEN_FAILED",
+    );
+    expect(toast.error).toHaveBeenCalledWith(
+      "settings:memory.error.MEMORY_FILE_REVEAL_FAILED",
+    );
+  });
+
+  it("文件面不可用（MEMORY_FILE_UNAVAILABLE）→ 提示不可用而不是打开失败", async () => {
+    vi.mocked(MemoryApi.fileInfo).mockResolvedValue({
+      path: "/p/memory.md",
+      overLimit: false,
+    });
+    vi.mocked(MemoryApi.openFile).mockRejectedValueOnce(
+      new Error(
+        "Error invoking remote method 'personalization:openMemoryFile': Error: MEMORY_FILE_UNAVAILABLE",
+      ),
+    );
+    renderGroup();
+    fireEvent.click(await screen.findByText("settings:memory.file.open"));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+    expect(toast.error).toHaveBeenCalledWith(
+      "settings:memory.error.MEMORY_FILE_UNAVAILABLE",
+    );
+    expect(toast.error).not.toHaveBeenCalledWith(
+      "settings:memory.error.MEMORY_FILE_OPEN_FAILED",
+    );
+  });
+
+  it("未知错误 → 回落到按钮自带的键", async () => {
+    vi.mocked(MemoryApi.fileInfo).mockResolvedValue({
+      path: "/p/memory.md",
+      overLimit: false,
+    });
+    vi.mocked(MemoryApi.openFile).mockRejectedValueOnce(new Error("IPC 断连"));
+    vi.mocked(MemoryApi.revealFile).mockRejectedValueOnce(
+      new Error("Error invoking remote method 'x': Error: 别的错"),
     );
     renderGroup();
     fireEvent.click(await screen.findByText("settings:memory.file.open"));

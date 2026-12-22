@@ -11,7 +11,11 @@ import { shell } from "electron";
 import { handleUser } from "../../../commons/ipc-user";
 import Log from "../../../commons/Log";
 import { loadPersonalization } from "./personalization.repo";
-import { ensureMemoryFile, type MemoryFileInfo } from "./memory-file";
+import {
+  ensureMemoryFile,
+  readShadowProfile,
+  type MemoryFileInfo,
+} from "./memory-file";
 
 /** 本 IPC 面的服务结构子集（MemoryFileService 实例天然满足；测试替身不引类构造） */
 export interface MemoryFileFace {
@@ -21,10 +25,14 @@ export interface MemoryFileFace {
 }
 
 export class MemoryFileService {
-  /** 记忆文件信息：确保文件在场（缺席以影子行补建）；文件面未装配 / 未登录态返回 null */
+  /** 记忆文件信息：确保文件在场（缺席以影子行原文补建）；文件面未装配 / 未登录态返回 null */
   async fileInfo(userId: number): Promise<MemoryFileInfo | null> {
-    const { memoryProfile } = await loadPersonalization(userId);
-    return ensureMemoryFile(userId, memoryProfile);
+    // 补建底稿取影子行原文（RM32）：生效副本已截到 8000 字符，
+    // 超限画像用它补建会丢掉超出部分；影子行也没有才回落生效副本
+    const shadow = await readShadowProfile(userId);
+    const fallback =
+      shadow ?? (await loadPersonalization(userId)).memoryProfile;
+    return ensureMemoryFile(userId, fallback);
   }
 
   /** 用系统默认应用打开记忆文件；返回文件路径 */

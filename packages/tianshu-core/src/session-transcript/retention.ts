@@ -107,9 +107,8 @@ export function parseTranscriptRetention(
   if (enabled !== undefined && typeof enabled !== "boolean") {
     return off(true);
   }
-  return enabled === false
-    ? closedRetention(daysOf(value.days))
-    : openRetention(daysOf(value.days));
+  const days = daysOf(value.days);
+  return enabled === false ? closedRetention(days) : openRetention(days);
 }
 
 /** 写入前的严格校验（设置项 patch 合并后用）：两字段齐全、days 为取值域内整数 */

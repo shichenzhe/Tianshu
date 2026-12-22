@@ -104,6 +104,17 @@ async function isDirectory(targetPath: string): Promise<boolean> {
   }
 }
 
+/** 合并保留期 patch：缺席字段继承当前值（形状与取值域由调用方校验） */
+function mergeTranscriptRetention(
+  current: TranscriptRetention,
+  patch: Partial<TranscriptRetention>,
+): TranscriptRetention {
+  return {
+    enabled: patch.enabled === undefined ? current.enabled : patch.enabled,
+    days: patch.days === undefined ? current.days : patch.days,
+  };
+}
+
 export default class SettingsService {
   /** 防休眠阻断器 id（未启用为 null）：幂等起停与退出清理的依据 */
   private blockerId: number | null = null;
@@ -355,11 +366,10 @@ export default class SettingsService {
     if (typeof patch !== "object" || patch === null) {
       throw new Error("TRANSCRIPT_RETENTION_INVALID");
     }
-    const current = await this.getTranscriptRetention();
-    const next: TranscriptRetention = {
-      enabled: patch.enabled === undefined ? current.enabled : patch.enabled,
-      days: patch.days === undefined ? current.days : patch.days,
-    };
+    const next = mergeTranscriptRetention(
+      await this.getTranscriptRetention(),
+      patch,
+    );
     if (!isTranscriptRetentionValid(next)) {
       throw new Error("TRANSCRIPT_RETENTION_INVALID");
     }

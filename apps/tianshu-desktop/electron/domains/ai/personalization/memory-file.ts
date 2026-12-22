@@ -2,7 +2,8 @@
  * 个人记忆文件（MF，RM 批，spec 2026-12-22 §5）：画像记忆（memoryProfile）的真源——
  * 每用户一份 <数据根分组>/memory/<userId>/memory.md。
  * - 文件即真源（RM11）：读入口文件在场取文件、缺席回落 option 影子行；写入口先写
- *   文件、成功后落影子行（影子行两个用途：降级到旧版本不断忆；升级首启的回填来源）
+ *   文件、成功后落影子行（影子行用途：降级到旧版本不断忆；升级首启的回填来源；
+ *   文件缺席时补建的底稿取行原文——生效副本已截限，超限画像用它补建会丢超出部分，RM32）
  * - 生效值 = 形态归一（去 BOM / 换行归一 / 去首尾空白）后截前 8000 字符；截限只作用
  *   于生效副本，盘上文件不动（RM13）
  * - 目录经显式注册注入（RM17）：本模块不静态依赖 commons/paths（它 import electron，
@@ -17,11 +18,13 @@ import path from "node:path";
 import prisma from "../../../commons/prisma-client";
 import Log from "../../../commons/Log";
 import {
+  getAppOptionMap,
   listAppOptions,
   setAppOption,
   type OptionPrismaLike,
 } from "../../app-settings/option-store";
 import {
+  PERSONALIZATION_KEYS,
   PERSONALIZATION_LIMITS,
   memoryProfileKeyFor,
   memoryProfileUserIdOf,
@@ -239,7 +242,28 @@ export async function ensureMemoryFile(
     return { path: filePath, overLimit: isOverLimit(raw) };
   }
   await writeFileAtomically(filePath, normalizeMemoryText(fallback));
-  return { path: filePath, overLimit: false };
+  return { path: filePath, overLimit: isOverLimit(fallback) };
+}
+
+/** 影子行原文（与启动回填同源，未经读侧归一与截限）：记忆文件缺席时补建的底稿。
+ *  先找当前用户的画像行，找不到再找旧全局键的行；都没有返回 null */
+export async function readShadowProfile(
+  userId: number,
+): Promise<string | null> {
+  const names = [
+    memoryProfileKeyFor(userId),
+    PERSONALIZATION_KEYS.memoryProfile,
+  ];
+  const map = await getAppOptionMap(prisma.option, names).catch(
+    () => new Map<string, string>(),
+  );
+  for (const name of names) {
+    const raw = map.get(name);
+    if (raw !== undefined) {
+      return normalizeMemoryText(raw);
+    }
+  }
+  return null;
 }
 
 /**

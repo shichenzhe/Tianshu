@@ -132,6 +132,16 @@ describe("MemoryFileService", () => {
     expect(readFileSync(fileOf(7), "utf8")).toBe("库里的画像");
   });
 
+  it("补建以影子行原文为底（RM32）：行 9000 字符超限 → 补建全文且 overLimit 为 true", async () => {
+    optionRows.set(PROFILE_KEY, "x".repeat(9000));
+    expect(await service.fileInfo(7)).toEqual({
+      path: fileOf(7),
+      overLimit: true,
+    });
+    // 生效副本已截到 8000——用生效副本补建会丢 1000 字符（本用例的回归点）
+    expect(readFileSync(fileOf(7), "utf8")).toHaveLength(9000);
+  });
+
   it("openFile：用系统默认应用打开并返回路径", async () => {
     optionRows.set(PROFILE_KEY, "库里的画像");
     expect(await service.openFile(7)).toBe(fileOf(7));

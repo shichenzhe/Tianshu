@@ -26,6 +26,9 @@
  * FAILURE_HINT_VALUES 一并导出（概览的失败原因按它定同数时的次序、拿它
  * 判落库的类别在不在值集里）；另加概览时间范围的取值域 OVERVIEW_DAYS
  * （校验外壳在通道那一任务加）。
+ * DR 批4 Task 3（DR66）：概览通道 uitest:overview 的 days 校验外壳
+ * requireOverviewDays（照 requirePruneDays——requireOneOf 过取值域
+ * OVERVIEW_DAYS，文案按取值数组拼成「days 必须为 7 / 30」）。
  */
 
 import type { UitestFailureHint } from "@tianshu/core/uitest/failure-classify";
@@ -253,3 +256,10 @@ export function describeCause(cause: unknown): string {
  *  不收别的）；时间窗由纯函数 overviewWindow 按它推 */
 export const OVERVIEW_DAYS = [7, 30] as const;
 export type OverviewDays = (typeof OVERVIEW_DAYS)[number];
+
+/** 概览时间范围的入参（uitest:overview 的 days，DR48 / DR66）：必给、只收
+ *  7 / 30——缺、null、字符串化的 "7" 与别的数字都抛「days 必须为 7 / 30」
+ *  （requireOneOf 按取值数组拼文案） */
+export function requireOverviewDays(value: unknown): OverviewDays {
+  return requireOneOf(value, OVERVIEW_DAYS, "days");
+}

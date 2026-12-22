@@ -2076,25 +2076,27 @@ export interface CaseTableProps {
 
 规格：DR81（可访问性与既有约束）；`CLAUDE.md` 的主题颜色规范与边框样式规范（悬停效果、弹出层边框）；复杂度台账 P3-70。裁定：B4-39。
 
-**现状（2026-12-22 清点，`src-react/domains/ai/uitest` 下）**：悬停串 `hover:bg-primary-subtle hover:text-primary hover:border-primary/30` 在 16 个文件 44 处（含 `runs-classes.ts` 的定义本身），其中七处是各文件私有的同值常量（`case-table/batch-bar.tsx` 与 `batch-progress-bar.tsx` 的 `HOVER_CLASS`、`case-toolbar.tsx` 的 `HOVER_CLASS`、`folder-tree.tsx` 的 `ROW_ACTION_HOVER`、`selects.tsx` 的 `OUTLINE_BUTTON_HOVER`、`editor/upload-files-field.tsx` 的 `OUTLINE_HOVER`）；弹出层串 `border border-border/50 rounded-lg shadow-lg` 在 14 个文件 19 处（含定义本身；`case-toolbar.tsx` 另有一份私有的 `POPOVER_CLASS`）。Task 10 删掉 `CredentialPanel.tsx` 后再少 5 + 1 处。
+**现状（2026-12-22 清点，`src-react/domains/ai/uitest` 下）**：悬停串 `hover:bg-primary-subtle hover:text-primary hover:border-primary/30` 在 16 个文件 44 处（含 `runs-classes.ts` 的定义本身），其中六处是各文件私有的同值常量（`case-table/batch-bar.tsx` 与 `batch-progress-bar.tsx` 的 `HOVER_CLASS`、`case-toolbar.tsx` 的 `HOVER_CLASS`（它另有一份私有的同名 `POPOVER_CLASS`）、`folder-tree.tsx` 的 `ROW_ACTION_HOVER`、`selects.tsx` 的 `OUTLINE_BUTTON_HOVER`、`editor/upload-files-field.tsx` 的 `OUTLINE_HOVER`）；弹出层串 `border border-border/50 rounded-lg shadow-lg` 在 14 个文件 19 处（含定义本身；`case-toolbar.tsx` 另有一份私有的 `POPOVER_CLASS`）。Task 10 删掉 `CredentialPanel.tsx` 后再少 5 + 1 处。 2026-12-23 复点（任务 14 落地后、派单前，`git log -S` 核过任务 7、10 之后没有再变）：悬停串 14 个文件 37 处、弹出层串 12 个文件 17 处（都不含 `runs-classes.ts` 的定义本身），与下面两份 Modify 清单对得上——弹出层多出的那个文件是 `case-toolbar.tsx`（私有的同名 `POPOVER_CLASS`，已列在悬停清单里）。
 
 **Files:**
-- Rename: `apps/tianshu-desktop/src-react/domains/ai/uitest/components/runs-classes.ts` → `components/ui-classes.ts`（引用它的每个文件改 import 路径——`git grep -l runs-classes` 为准，写计划时是 17 个文件，本批 Task 6–14 还会新增引用）
+- Rename: `apps/tianshu-desktop/src-react/domains/ai/uitest/components/runs-classes.ts` → `components/ui-classes.ts`（引用它的每个文件改 import 路径——`git grep -l runs-classes` 为准，写计划时是 17 个文件，2026-12-23 是 29 个（26 个在 `components/` 下、3 个在 `views/`；import 路径三种写法 `./runs-classes` / `../runs-classes` / `../components/runs-classes`，都以 `/runs-classes"` 结尾）。Step 3 要替换的悬停 / 弹出层 25 个文件里，21 个此前不引它（新增 import），三个团队面板与 `prune-runs-dialog.tsx` 已引 `LIST_FRAME_CLASS`（并进同一条 import））
 - Modify（悬停串）: `components/TeamLibraryPanel.tsx`、`TeamRunPanel.tsx`、`TeamVaultPanel.tsx`、`components/editor/steps-editor.tsx`、`frame-path-editor.tsx`、`locator-chain-editor.tsx`、`upload-files-field.tsx`、`components/case-table/batch-bar.tsx`、`batch-progress-bar.tsx`、`case-toolbar.tsx`、`folder-form-dialog.tsx`、`folder-tree.tsx`、`selects.tsx`、`views/CaseListView.tsx`
 - Modify（弹出层串）: `components/case-table/case-row-menu.tsx`、`create-case-dialog.tsx`、`duplicate-case-dialog.tsx`、`folder-form-dialog.tsx`、`move-to-dialog.tsx`、`priority-dialog.tsx`、`publish-carry-dialog.tsx`、`selects.tsx`、`components/prune-runs-dialog.tsx`、`components/TeamRunPanel.tsx`、`components/TeamVaultPanel.tsx`
+- Modify（表格骨架与概览的两串——任务 6、10 评审延后到这里收，控制器裁定并进本任务）: `components/credentials/credentials-table.tsx`、`components/runs-table.tsx`、`components/case-table/case-table.tsx`（骨架四串）；`components/overview/section-card.tsx`、`metric-card.tsx`、`overview-range.tsx`、`components/runs-toolbar.tsx`（卡片外框与下拉触发器基串）
 - Test: `tests/uitest/ui-classes.test.ts`（新）
 
 **Interfaces:**
 - Consumes: `HOVER_CLASS` / `POPOVER_CLASS`（已有）与 `STICKY_HEADER_CLASS`（Task 10 加的）。
-- Produces: `components/ui-classes.ts` 导出 `HOVER_CLASS`、`POPOVER_CLASS`、`STICKY_HEADER_CLASS` 三个常量——值不变；uitest 域内所有悬停 / 弹出层 / 粘性表头的类名串都从它引。
+- Produces: `components/ui-classes.ts` 导出 `HOVER_CLASS`、`POPOVER_CLASS`、`STICKY_HEADER_CLASS`、`LIST_FRAME_CLASS`（任务 11 加的，随文件一起改名）四个常量——值不变；另新增 `TABLE_FRAME_CLASS` / `BARE_TABLE_CLASS` / `TABLE_HEAD_ROW_CLASS` / `TABLE_BODY_ROW_BORDER_CLASS` / `CARD_FRAME_CLASS` / `SELECT_TRIGGER_CLASS` 六个（值见口径）；uitest 域内这些类名串都从它引。
 
 口径（B4-39）：
 
 - **文件改名**：`runs-classes` 是批 2 起的名字，那时只有运行记录页一侧引它；现在全域都引，名字要如实。改名是纯机械的一步，单独一个提交（`git mv` + 改 import 路径），与收口分开，评审好读。
-- **换法**：类名整串就是那一串的，直接换常量；带修饰的写成 `cn("h-7", HOVER_CLASS)`（或模板串）——修饰在前、常量在后，**DOM 上的类名次序与改前逐字相同**（`DialogContent className="max-w-md border border-border/50 …"` 改成 `cn("max-w-md", POPOVER_CLASS)`）。有测试逐字核类名的地方因此不用改。
+- **换法**：类名整串就是那一串的，直接换常量；带修饰的写成 `cn("h-7", HOVER_CLASS)`（或模板串）——修饰在前、常量在后，**DOM 上的类名次序与改前逐字相同**（`DialogContent className="max-w-md border border-border/50 …"` 改成 `cn("max-w-md", POPOVER_CLASS)`）。有测试逐字核类名的地方因此不用改。例外一处：`editor/steps-editor.tsx` 的录制开关（`data-testid="record-toggle"`）是模板串、这一串在最前、后面接录制态的修饰——照原次序写成模板串 `` `${HOVER_CLASS} ${…}` ``。
 - **私有同值常量**一律删掉改引共用的。
-- **头注释重写**：`ui-classes.ts` 的头注释放三个常量各是什么规范（悬停效果 / 弹出层边框 / 表格粘性表头）、怎么拼接（修饰在前），删掉「uitest 域其余文件…不在本批收编」那一段与旧数字。
-- **守护测试**：读源码文本（`node:fs`，非 jsdom）——两串字面量在域内各只出现 1 次（定义本身），三个常量的值逐字钉死。
+- **头注释重写**：`ui-classes.ts` 的头注释放各个常量各是什么规范（悬停效果 / 弹出层边框 / 表格粘性表头 / 行列表外框 / 表格骨架 / 卡片外框 / 下拉触发器）、怎么拼接（修饰在前），删掉「uitest 域其余文件…不在本批收编」那一段与旧数字。注释里不要整串照抄这些类名串（守护测试数的是源码文本，注释里出现一次就多算一次）。
+- **守护测试**：读源码文本（`node:fs`，非 jsdom）——口径里点了「只留一份定义」的每一串字面量在域内都只出现 1 次（定义本身），全部常量的值逐字钉死。
+- **批内评审延后到这里收的同款串**（任务 6、10 的 Minor）：三张表（用例 / 运行 / 凭据）的骨架四串逐字相同，收成 `TABLE_FRAME_CLASS`（`min-h-0 flex-1 overflow-auto rounded-lg border border-border/50`）、`BARE_TABLE_CLASS`（`w-full caption-bottom text-sm border-separate border-spacing-0`）、`TABLE_HEAD_ROW_CLASS`（`border-b-0 hover:bg-transparent`）、`TABLE_BODY_ROW_BORDER_CLASS`（`border-b-0 [&_td]:border-b [&_td]:border-primary/8 [&:last-child_td]:border-b-0`）——用例表与运行记录表的私有 `BODY_ROW_BORDER_CLASS` 删掉改引；凭据表的行常量 `BODY_ROW_CLASS`（`border-b-0 hover:bg-transparent [&_td]:border-b …`，行不可点所以带 `hover:bg-transparent`）删掉，行上写 `cn("hover:bg-transparent", TABLE_BODY_ROW_BORDER_CLASS)`（类名在属性里的次序不影响样式——现有测试只断言行类名含 `[&_td]:border-b`，不用改）。概览的卡片外框（`section-card.tsx` 与 `metric-card.tsx` 逐字相同）收成 `CARD_FRAME_CLASS`（`flex flex-col gap-3 rounded-lg border border-border/50 p-4`）；`min-w-[104px]` 的下拉触发器基串（`overview-range.tsx` 与 `runs-toolbar.tsx` 时间范围那个逐字相同）收成 `SELECT_TRIGGER_CLASS`（`h-7 w-auto min-w-[104px] gap-1 border-border/50`）——`runs-toolbar.tsx` 里触发方式那个的宽度是 `[132px]`，不动。
 
 - [ ] **Step 1: 改名（单独提交）**
 
@@ -2107,8 +2109,8 @@ export interface CaseTableProps {
   Run（仓库根）: `npm run typecheck` 然后 `npm run lint`
   Expected: 0 错（漏改的 import 在这里现形）
 
-  Run（`apps/tianshu-desktop`）: `/usr/bin/grep -rn "runs-classes" src-react tests docs/superpowers/plans/2026-12-22-uitest-desktop-ui-redesign-batch2.md`
-  Expected: 命中数 0（批 2 的计划文档是历史记录，其中的旧名不改）
+  Run（`apps/tianshu-desktop`）: `/usr/bin/grep -rn "runs-classes" src-react tests`
+  Expected: 命中数 0。`sed` 只改 import 路径，注释里的旧名要手改：`components/case-detail/case-header.tsx`、`case-table/case-table.tsx`、`credentials/credentials-table.tsx`、`runs-table.tsx` 的头注释各一处，加上文件自己头注释的路径行（文档里的旧名是历史记录，不改）。改完看 `git diff --cached --stat`：除改名的那一对，每个文件恰好 1 行改动。
 
   ```bash
   git add -u apps/tianshu-desktop/src-react apps/tianshu-desktop/tests
@@ -2121,22 +2123,25 @@ export interface CaseTableProps {
 
   | 用例 | 做法 | 断言 |
   |---|---|---|
-  | 三个常量的值逐字钉死 | `import { HOVER_CLASS, POPOVER_CLASS, STICKY_HEADER_CLASS }` | 依次等于 `"hover:bg-primary-subtle hover:text-primary hover:border-primary/30"`、`"border border-border/50 rounded-lg shadow-lg"`、`"sticky top-0 z-10 bg-background [&_tr]:border-b-0 [&_th]:border-b [&_th]:border-primary/10"` |
+  | 四个常量的值逐字钉死 | `import { HOVER_CLASS, POPOVER_CLASS, STICKY_HEADER_CLASS, LIST_FRAME_CLASS }` | 依次等于 `"hover:bg-primary-subtle hover:text-primary hover:border-primary/30"`、`"border border-border/50 rounded-lg shadow-lg"`、`"sticky top-0 z-10 bg-background [&_tr]:border-b-0 [&_th]:border-b [&_th]:border-primary/10"`、`"rounded-lg border border-border/50 divide-y divide-border/50 overflow-hidden"` |
   | 悬停串全域只留一份定义 | 递归读 `src-react/domains/ai/uitest` 下所有 `.ts` / `.tsx` 的源码文本，数 `HOVER_CLASS` 这个值出现的次数 | 总数 1，且在 `components/ui-classes.ts` |
   | 弹出层串全域只留一份定义 | 同上，数 `POPOVER_CLASS` 的值 | 总数 1，且在 `components/ui-classes.ts` |
   | 粘性表头串全域只留一份定义 | 同上，数 `STICKY_HEADER_CLASS` 的值 | 总数 1，且在 `components/ui-classes.ts` |
+  | 行列表外框串全域只留一份定义 | 同上，数 `LIST_FRAME_CLASS` 的值 | 总数 1，且在 `components/ui-classes.ts` |
+  | 六个新常量的值逐字钉死 | `import { TABLE_FRAME_CLASS, BARE_TABLE_CLASS, TABLE_HEAD_ROW_CLASS, TABLE_BODY_ROW_BORDER_CLASS, CARD_FRAME_CLASS, SELECT_TRIGGER_CLASS }` | 依次等于口径里给的六个串 |
+  | 表格骨架四串、卡片外框、下拉触发器基串全域只留一份定义 | 同上，数 `TABLE_FRAME_CLASS` / `BARE_TABLE_CLASS` / `TABLE_HEAD_ROW_CLASS` / `TABLE_BODY_ROW_BORDER_CLASS` / `CARD_FRAME_CLASS` / `SELECT_TRIGGER_CLASS` 的值 | 各总数 1，且都在 `components/ui-classes.ts` |
 
   Run（`apps/tianshu-desktop`）: `npx vitest run tests/uitest/ui-classes.test.ts`
-  Expected: 后三条 FAIL（现状：悬停串几十处、弹出层串十几处、粘性表头两处——把失败信息里的实际数记进实现报告）
+  Expected: 「值逐字钉死」里四个常量那条过（守卫）、六个新常量那条 FAIL（新常量还不存在）；「只留一份定义」各条里，悬停串、弹出层串、表格骨架四串、卡片外框、下拉触发器基串 FAIL（现状含定义本身：悬停串 38 处、弹出层串 18 处、表格骨架的外框与裸表各 3 处、表头行 4 处（凭据表的行常量里也带着它）、表体行边框 2 处、卡片外框 2 处、下拉触发器基串 2 处——把失败信息里的实际数记进实现报告），粘性表头串与行列表外框串已经是 1（任务 12、11 换引过——这两条是守卫）。
 
 - [ ] **Step 3: 记基线，逐文件替换**
 
-  Run（`apps/tianshu-desktop`）: `npx vitest run tests/uitest 2>&1 | tee ../../uitest-dr4-task15-before.log`，看每个文件的通过 / 失败数
+  Run（`apps/tianshu-desktop`）: `npx vitest run tests/uitest 2>&1 | tee <SDD 工作区>/task-15-before.log`，看每个文件的通过 / 失败数
   Expected: 记下逐文件的数（本机有 Windows 环境基线失败，以逐文件一致为准）
 
-  按 Files 清单逐文件替换（口径的换法），每换完一组（三个团队面板 → 步骤编辑器 → `case-table/` → 用例页）跑一次这些文件的测试。
+  按 Files 清单逐文件替换（口径的换法），每换完一组（三个团队面板 → 编辑器 → `case-table/` → 用例页 → 三张表与概览）跑一次这些文件的测试。
 
-  Run（`apps/tianshu-desktop`）: `npx vitest run tests/uitest 2>&1 | tee ../../uitest-dr4-task15-after.log`
+  Run（`apps/tianshu-desktop`）: `npx vitest run tests/uitest 2>&1 | tee <SDD 工作区>/task-15-after.log`
   Expected: 新守护测试全过；其余逐文件与 Step 3 的基线一致（`diff` 两个日志的逐文件行）
 
   Run（仓库根）: `npm run typecheck` 然后 `npm run lint`
@@ -2145,11 +2150,11 @@ export interface CaseTableProps {
 - [ ] **Step 4: 提交**
 
   ```bash
-  git add apps/tianshu-desktop/src-react/domains/ai/uitest apps/tianshu-desktop/tests/uitest/ui-classes.test.ts
-  git commit -m "feat(uitest): DR 批4 Task 15——悬停串与弹出层串全域只留一份定义，私有同值常量删掉；加守护测试（P3-70）"
+  git add apps/tianshu-desktop/src-react/domains/ai/uitest apps/tianshu-desktop/tests/uitest   # 机械替换面广，按目录加；提交前确认 `git status --short` 里只有这个任务的改动
+  git commit -m "refactor(uitest): DR 批4 Task 15——悬停串、弹出层串、表格骨架、卡片外框、下拉触发器的类名串全域各只留一份定义（ui-classes），私有同值常量删掉；加守护测试（P3-70）"
   ```
 
-  两个日志文件在仓库根（`uitest-dr4-task15-before.log` / `-after.log`）不入库：写完实现报告里的逐文件对照后删掉。
+  两个日志文件在 SDD 工作区（`task-15-before.log` / `-after.log`，绝对路径在派单消息里），不入库。
 
 ---
 

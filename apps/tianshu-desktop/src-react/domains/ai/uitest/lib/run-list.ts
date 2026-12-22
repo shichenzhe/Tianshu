@@ -88,8 +88,9 @@ export const TRIGGER_TYPES: readonly UitestTriggerType[] = [
 const DAY_MS = 86_400_000;
 
 /** 取值在值集里才认，不认识的回落到 fallback（URL 可以被手改——不认识的
- *  取值不当筛选用，也不抛） */
-function pick<T extends string, F>(
+ *  取值不当筛选用，也不抛）。导出给用例页的地址库（lib/case-list-route）复用
+ *  ——两处同一把尺，别再抄一份（DR 批4 Task 12 评审修复） */
+export function pick<T extends string, F>(
   raw: string | null,
   allowed: readonly T[],
   fallback: F,

@@ -3,7 +3,8 @@
  * 用例页地址的纯函数库（DR 批4 Task 12；规格 2026-12-19 DR2、DR14–DR17、DR21，
  * 裁定 B4-29 / B4-30）：用例页（/module/ai/uitest/cases）的视图状态放在 URL 查询
  * 参数里——刷新、深链接、从详情页返回都保持（批 1 的「从详情页返回时筛选被重置」
- * 随之消失，台账 P3-82）。运行记录页的 lib/run-list 是镜像先例。
+ * 随之消失，台账 P3-82）。运行记录页的 lib/run-list 是镜像先例（取值白名单的 pick
+ * 直接引它导出的那份，不另抄）。
  * - 七个键：folder（目录范围：none = 未分组，十进制正整数 = 目录 id，「全部用例」
  *   不写）、status（统计条）、q（搜索词，去首尾空格）、priority（逗号分隔的 0–3，
  *   升序去重）、tag（可重复，一个标签一个键）、team / private（为真才写 1）、
@@ -27,6 +28,7 @@ import {
   type FolderScope,
   type HealthChip,
 } from "./case-table";
+import { pick } from "./run-list";
 
 /** 用例页的视图状态（URL 查询参数的形状） */
 export interface CaseListQuery {
@@ -86,16 +88,6 @@ const FIRST_CLICK_DIR: Record<CaseSortKey, CaseSort["dir"]> = {
   lastRunAt: "desc",
 };
 
-/** 取值在值集里才认，不认识的回落到 fallback（URL 可以被手改——不认识的取值不当
- *  筛选用，也不抛） */
-function pick<T extends string, F>(
-  raw: string,
-  allowed: readonly T[],
-  fallback: F,
-): T | F {
-  return (allowed as readonly string[]).includes(raw) ? (raw as T) : fallback;
-}
-
 /** 目录范围：none = 未分组；十进制正整数 = 目录 id；其余（含缺的）回落「全部用例」 */
 function parseScope(raw: string | null): FolderScope {
   if (raw === "none") return "none";
@@ -139,7 +131,7 @@ function isDefaultSort(sort: CaseSort): boolean {
 export function parseCaseListQuery(params: URLSearchParams): CaseListQuery {
   return {
     scope: parseScope(params.get("folder")),
-    chip: pick(params.get("status") ?? "", HEALTH_CHIPS, "all"),
+    chip: pick(params.get("status"), HEALTH_CHIPS, "all"),
     search: (params.get("q") ?? "").trim(),
     priorities: parsePriorities(params.get("priority")),
     tags: normalizeTags(params.getAll("tag")),

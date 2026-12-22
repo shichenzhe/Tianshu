@@ -1384,8 +1384,8 @@ export default function OverviewView(): JSX.Element;
   Run（`apps/tianshu-desktop`）: `npx vitest run tests/uitest/uitest-view.test.tsx tests/uitest/uitest-routes.test.tsx tests/uitest/overview-view.test.tsx`
   Expected: 全过
 
-  Run（`apps/tianshu-desktop`）: `/usr/bin/grep -rnF "/module/ai/uitest" src-react --include=*.ts --include=*.tsx | /usr/bin/grep -vF "uitest/"`
-  Expected: 恰三行——`GlobalSidebar.tsx` 两行（侧栏入口的导航与它的选中判据，落地即概览）、`lib/uitest-paths.ts` 一行（常量定义本身）；没有别处还指着「进模块根 = 用例页」
+  Run（`apps/tianshu-desktop`）: `/usr/bin/grep -rnE '/module/ai/uitest([^/]|$)' src-react --include=*.ts --include=*.tsx`
+  Expected: 恰四行——`GlobalSidebar.tsx` 两行（侧栏入口的导航与它的选中判据，落地即概览）、`lib/uitest-paths.ts` 一行（常量定义本身）、`views/OverviewView.tsx` 的头注释一行（写明它的路由是模块根）；没有别处还指着「进模块根 = 用例页」。（执行期订正：原命令用 `grep -vF "uitest/"` 滤子路径，会把路径里带 `uitest/` 的行——包括常量定义那一行——一起滤掉，只剩两行；改成按内容判「后面不跟斜杠」。）
 
   Run（仓库根）: `npm run typecheck` 然后 `npm run lint`
   Expected: 0 错

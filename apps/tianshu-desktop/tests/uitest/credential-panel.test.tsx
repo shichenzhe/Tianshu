@@ -53,6 +53,7 @@ function credRow(
     updatedAt: "2026-11-27T08:00:00.000Z",
     lastUsedAt: null,
     refCount: 0,
+    usedBy: [],
     ...p,
   };
 }

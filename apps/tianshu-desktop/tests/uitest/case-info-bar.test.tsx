@@ -360,6 +360,7 @@ const CREDENTIALS: UitestCredentialRow[] = [
     updatedAt: "2026-12-19T00:00:00.000Z",
     lastUsedAt: null,
     refCount: 1,
+    usedBy: [],
   },
   {
     id: 8,
@@ -370,6 +371,7 @@ const CREDENTIALS: UitestCredentialRow[] = [
     updatedAt: "2026-12-19T00:00:00.000Z",
     lastUsedAt: null,
     refCount: 0,
+    usedBy: [],
   },
 ];
 

@@ -54,6 +54,9 @@
  * 运行一次取全，只取分桶要的五列，进行中的不取，归属经用例行按 userId +
  * workspaceId 过滤、起点只绑 Date）与一次 findMany（全部用例的六列、按 id
  * 升序）；整数结果归一 number，健康类怎么算在纯计算模块 overview.ts。
+ * DR 批4 Task 4（DR54）：listCredentials 的返回行多一个 usedBy——引用这条
+ * 凭据的用例（id 与名称，查询序），仍是一次引用查询取全、按 credentialId
+ * 归并；refCount 是它的长度（同源），保留到旧凭据面板删除为止（B4-16）。
  * 纯 repo 无 IPC（通道在 T9 注册，automation.repo 先例的分壳位）；
  * prisma 单例直引，测试经 vi.mock commons/prisma-client stub。
  * 截图证据落数据根 uitest/ 子树（R9：不复用 artifact 表）——落盘根经
@@ -635,6 +638,14 @@ function removeRunDirs(
       });
     }
   }
+}
+
+/** 引用一条凭据的用例（DR54）：listCredentials 返回行 usedBy 的元素——凭据页
+ *  「被这些用例使用」列的数据。与渲染层 uitest.api.ts 的 UitestCredentialUse
+ *  同形，两边各自声明（渲染层不从主进程 import 类型） */
+interface UitestCredentialUse {
+  caseId: number;
+  name: string;
 }
 
 export default class UitestRepo {
@@ -1856,9 +1867,9 @@ export default class UitestRepo {
   }
 
   /** 凭据列表（R35 面板数据源）：updatedAt 倒序（listCases 先例）；
-   *  refCount 按本用户用例的 credentialId 引用计数；encrypted 按
-   *  sealedBlob 信封前缀判定（safeStorage 不可用的明文兜底行 false），
-   *  byteSize 为 UTF-8 字节长（内容不回显）；teamCredentialId 非空=
+   *  usedBy 按 credentialId 归并引用它的用例（DR54）；refCount 是它的长度；
+   *  encrypted 按 sealedBlob 信封前缀判定（safeStorage 不可用的明文兜底行
+   *  false），byteSize 为 UTF-8 字节长（内容不回显）；teamCredentialId 非空=
    *  团队派生行（四期四线——面板展示/上传对话框按名回传的出处） */
   static async listCredentials(userId: number): Promise<
     Array<{
@@ -1871,6 +1882,7 @@ export default class UitestRepo {
       lastUsedAt: Date | null;
       refCount: number;
       teamCredentialId: string | null;
+      usedBy: UitestCredentialUse[];
     }>
   > {
     const rows = await prisma.credentialRecord.findMany({
@@ -1879,28 +1891,30 @@ export default class UitestRepo {
     });
     const refRows = await prisma.testCase.findMany({
       where: { userId, credentialId: { not: null } },
-      select: { credentialId: true },
+      select: { credentialId: true, id: true, name: true },
     });
-    const refCount = new Map<number, number>();
+    const usedByOf = new Map<number, UitestCredentialUse[]>();
     for (const row of refRows) {
-      if (row.credentialId !== null) {
-        refCount.set(
-          row.credentialId,
-          (refCount.get(row.credentialId) ?? 0) + 1,
-        );
-      }
+      if (row.credentialId === null) continue;
+      const usedBy = usedByOf.get(row.credentialId) ?? [];
+      usedBy.push({ caseId: row.id, name: row.name });
+      usedByOf.set(row.credentialId, usedBy);
     }
-    return rows.map((row) => ({
-      id: row.id,
-      name: row.name,
-      kind: row.kind,
-      encrypted: isEncryptedField(row.sealedBlob),
-      byteSize: Buffer.byteLength(row.sealedBlob, "utf8"),
-      updatedAt: row.updatedAt,
-      lastUsedAt: row.lastUsedAt,
-      refCount: refCount.get(row.id) ?? 0,
-      teamCredentialId: row.teamCredentialId,
-    }));
+    return rows.map((row) => {
+      const usedBy = usedByOf.get(row.id) ?? [];
+      return {
+        id: row.id,
+        name: row.name,
+        kind: row.kind,
+        encrypted: isEncryptedField(row.sealedBlob),
+        byteSize: Buffer.byteLength(row.sealedBlob, "utf8"),
+        updatedAt: row.updatedAt,
+        lastUsedAt: row.lastUsedAt,
+        refCount: usedBy.length,
+        usedBy,
+        teamCredentialId: row.teamCredentialId,
+      };
+    });
   }
 
   /** 重放读侧命中时更新 lastUsedAt（T4 replayCase 接线）：裸 UPDATE 只写

@@ -250,6 +250,12 @@ export interface UitestRunDetail {
   steps: UitestStepRow[];
 }
 
+/** 引用一条凭据的用例（DR54）：凭据页「被这些用例使用」列；本用户全部工作空间 */
+export interface UitestCredentialUse {
+  caseId: number;
+  name: string;
+}
+
 /** 凭据行（credentialRecord 面板面，三期 Task 5 R35/R36）：内容不回显——
  *  只给 sealedBlob 的字节长与加密标记（encrypted=false 即「未加密」徽标）；
  *  refCount 为本用户用例的 credentialId 引用计数 */
@@ -266,6 +272,8 @@ export interface UitestCredentialRow {
   /** 重放读侧命中时更新（touchCredentialUsed），null=从未用于重放 */
   lastUsedAt: string | null;
   refCount: number;
+  /** 引用这条凭据的用例（DR54），查询序；空数组 = 没有被引用 */
+  usedBy: UitestCredentialUse[];
 }
 
 /** 凭据删除结果（R35 引用拦截：被用例引用时 {ok:false, caseNames} 不删行） */
@@ -699,7 +707,7 @@ export class UitestApi {
   }
 
   /** 凭据列表（R35 面板数据源，updatedAt 倒序；只给字节数/加密标记/
-   *  引用数，内容不回显） */
+   *  引用数与引用它的用例 usedBy（DR54），内容不回显） */
   static async credentialList(): Promise<UitestCredentialRow[]> {
     const rows = await invoke<CredentialWireRow[]>("uitest:credentialList");
     return rows.map(toCredentialRow);

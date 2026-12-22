@@ -6,6 +6,8 @@
  *   文件缺席时补建的底稿取行原文——生效副本已截限，超限画像用它补建会丢超出部分，RM32）
  * - 生效值 = 形态归一（去 BOM / 换行归一 / 去首尾空白）后截前 8000 字符；截限只作用
  *   于生效副本，盘上文件不动（RM13）
+ * - 整理输入（RM34）：AI 整理喂给模型的当前记忆取文件全文——形态归一、不按画像上限截限，
+ *   只受整理输入安全帽（2 倍上限）约束；超限时由提示词要求模型压回上限内
  * - 目录经显式注册注入（RM17）：本模块不静态依赖 commons/paths（它 import electron，
  *   而 personalization.repo 的间接依赖面很宽）。未注册 = 文件面关闭：读不叠加、写只
  *   落影子行——与改动前逐字一致
@@ -35,6 +37,9 @@ import {
 export const MEMORY_FILE_NAME = "memory.md";
 /** 画像生效副本的字符上限（单源 PERSONALIZATION_LIMITS.memoryProfile） */
 export const MEMORY_PROFILE_LIMIT = PERSONALIZATION_LIMITS.memoryProfile;
+
+/** 整理输入的安全帽（RM34）：进整理提示词的当前记忆最多取 2 倍画像上限 */
+export const MEMORY_COMPILE_INPUT_LIMIT = MEMORY_PROFILE_LIMIT * 2;
 
 const DIR_MODE = 0o700;
 const FILE_MODE = 0o600;
@@ -116,11 +121,12 @@ async function readMemoryFile(filePath: string): Promise<string | null> {
   }
 }
 
-/** 读某用户的画像生效值：文件在场取文件；缺席或读取失败回落 fallback（option
- *  影子行）——不外抛 */
-export async function readMemoryProfile(
+/** 读某用户的记忆文件并投影成文本：文件缺席或读取失败回落 fallback（读失败告警），
+ *  不外抛。生效值与整理输入共用这一段读逻辑，只是投影不同 */
+async function readMemoryTextThrough(
   userId: number,
   fallback: string,
+  project: (raw: string) => string,
 ): Promise<string> {
   const filePath = filePathOf(userId);
   if (filePath === null) {
@@ -128,7 +134,7 @@ export async function readMemoryProfile(
   }
   try {
     const raw = await readMemoryFile(filePath);
-    return raw === null ? fallback : effectiveMemoryText(raw);
+    return raw === null ? fallback : project(raw);
   } catch (error) {
     warn(
       `[memory-file] 用户 ${userId} 的记忆文件读取失败，回落库内影子行`,
@@ -136,6 +142,30 @@ export async function readMemoryProfile(
     );
     return fallback;
   }
+}
+
+/** 读某用户的画像生效值：文件在场取文件；缺席或读取失败回落 fallback（option
+ *  影子行）——不外抛 */
+export async function readMemoryProfile(
+  userId: number,
+  fallback: string,
+): Promise<string> {
+  return readMemoryTextThrough(userId, fallback, effectiveMemoryText);
+}
+
+/** 整理输入文本（RM34）：形态归一后截前 MEMORY_COMPILE_INPUT_LIMIT 字符 */
+function compileInputText(raw: string): string {
+  return normalizeMemoryText(raw).slice(0, MEMORY_COMPILE_INPUT_LIMIT);
+}
+
+/** 读某用户的整理输入（RM34）：记忆文件全文——形态归一、不按画像上限截限，只受整理
+ * 输入安全帽约束；文件缺席或读取失败回落 fallback（生效副本，与改动前的整理输入
+ * 一致）——不外抛 */
+export async function readMemoryCompileText(
+  userId: number,
+  fallback: string,
+): Promise<string> {
+  return readMemoryTextThrough(userId, fallback, compileInputText);
 }
 
 /** 原子整写：目录懒建（0700）→ 临时文件收紧 0600 → rename；任一步失败都

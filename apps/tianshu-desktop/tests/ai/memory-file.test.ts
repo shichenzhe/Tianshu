@@ -3,6 +3,7 @@
  * - 归一与截限：形态归一作用于落盘与生效两处，截限只作用于生效副本（RM13）
  * - 未装配 = 文件面关闭：读回落、写只落影子行（既有单测零回归的前提，RM17）
  * - 读写：文件即真源、影子行落原文（RM11 / RM14）、权限、失败语义
+ * - 整理输入取全文、带安全帽、缺席回落（RM34）
  * - 读叠加：loadPersonalization 与 settings:getAll 两入口（RM15）
  * - 启动回填与确保文件在场（RM16）；Application 装配绑定
  */
@@ -77,6 +78,7 @@ import {
 } from "../../electron/domains/ai/personalization/personalization.config";
 import { loadPersonalization } from "../../electron/domains/ai/personalization/personalization.repo";
 import {
+  MEMORY_COMPILE_INPUT_LIMIT,
   MEMORY_PROFILE_LIMIT,
   applyMemoryProfileFile,
   backfillMemoryFiles,
@@ -87,6 +89,7 @@ import {
   normalizeMemoryText,
   overlayMemoryProfiles,
   persistPersonalizationOption,
+  readMemoryCompileText,
   readMemoryProfile,
   readShadowProfile,
   uninstallMemoryFile,
@@ -217,6 +220,47 @@ describe("persistPersonalizationOption（主进程写入口，RM14）", () => {
     await persistPersonalizationOption(LEGACY_KEY, "全局");
     expect(optionRows.get(LEGACY_KEY)).toBe("全局");
     expect(existsSync(path.join(root, "memory"))).toBe(false);
+  });
+});
+
+describe("readMemoryCompileText（整理输入取全文，RM34）", () => {
+  it("超过画像上限的文件：整理输入是不截限的全文（生效副本仍截到上限）", async () => {
+    const full = "x".repeat(9000);
+    putFile(7, full);
+    expect(await readMemoryCompileText(7, "不该用到")).toBe(full);
+    expect(await readMemoryProfile(7, "不该用到")).toHaveLength(
+      MEMORY_PROFILE_LIMIT,
+    );
+  });
+
+  it("超过整理输入安全帽：只取前 MEMORY_COMPILE_INPUT_LIMIT 字符", async () => {
+    putFile(7, "y".repeat(MEMORY_COMPILE_INPUT_LIMIT + 500));
+    expect(MEMORY_COMPILE_INPUT_LIMIT).toBe(MEMORY_PROFILE_LIMIT * 2);
+    expect(await readMemoryCompileText(7, "不该用到")).toBe(
+      "y".repeat(MEMORY_COMPILE_INPUT_LIMIT),
+    );
+  });
+
+  it("形态归一：去 BOM、换行归一为 LF、去首尾空白", async () => {
+    putFile(7, "\uFEFF  甲\r\n乙  \n");
+    expect(await readMemoryCompileText(7, "不该用到")).toBe("甲\n乙");
+  });
+
+  it("文件缺席：回落 fallback 且不告警", async () => {
+    expect(await readMemoryCompileText(7, "生效副本")).toBe("生效副本");
+    expect(Log.warn).not.toHaveBeenCalled();
+  });
+
+  it("读失败（路径被目录占用）：回落 fallback 并告警", async () => {
+    mkdirSync(fileOf(7), { recursive: true });
+    expect(await readMemoryCompileText(7, "生效副本")).toBe("生效副本");
+    expect(Log.warn).toHaveBeenCalledTimes(1);
+  });
+
+  it("未装配（文件面关闭）：回落 fallback，不读盘", async () => {
+    uninstallMemoryFile();
+    putFile(7, "x".repeat(9000));
+    expect(await readMemoryCompileText(7, "生效副本")).toBe("生效副本");
   });
 });
 

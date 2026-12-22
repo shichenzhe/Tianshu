@@ -12,7 +12,10 @@ import { PrismaModule } from 'src/commons/database/prisma.module';
 import { resolveDataRoot } from 'src/commons/util/path.util';
 import { SwaggerConfig } from 'src/commons/config/swagger-config.entity';
 import type { TianshuConfig } from 'src/commons/config/tianshu-config.entity';
-import { TianshuConfig as TianshuConfigEntity } from 'src/commons/config/tianshu-config.entity';
+import {
+  TianshuConfig as TianshuConfigEntity,
+  TianshuTranscriptConfig,
+} from 'src/commons/config/tianshu-config.entity';
 import {
   SESSION_TRANSCRIPT_OPTIONS,
   SessionTranscriptService,
@@ -34,15 +37,23 @@ export function dataRootOf(configService: ConfigService): string {
     {
       provide: SESSION_TRANSCRIPT_OPTIONS,
       inject: [ConfigService],
-      useFactory: (configService: ConfigService): SessionTranscriptOptions => ({
-        dataRoot: dataRootOf(configService),
-        appVersion: String(
-          configService.get<SwaggerConfig>(
-            'swagger',
-            SwaggerConfig.getDefault(),
-          ).version,
-        ),
-      }),
+      useFactory: (configService: ConfigService): SessionTranscriptOptions => {
+        const tianshu = configService.get<TianshuConfig>(
+          'tianshu',
+          TianshuConfigEntity.getDefault(),
+        );
+        return {
+          dataRoot: dataRootOf(configService),
+          appVersion: String(
+            configService.get<SwaggerConfig>(
+              'swagger',
+              SwaggerConfig.getDefault(),
+            ).version,
+          ),
+          // RM：config.yml 的 tianshu 段未写 transcript 时回落缺省（开启 30 天）
+          retention: tianshu.transcript ?? TianshuTranscriptConfig.getDefault(),
+        };
+      },
     },
     SessionTranscriptService,
   ],

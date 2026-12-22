@@ -16,6 +16,8 @@ export class TianshuConfig {
   relay?: TianshuRelayConfig;
   // 图编排 HTTP 节点守卫策略（逃生口 2026-11-04）
   graph?: TianshuGraphConfig;
+  // 会话记录配置（RM 批：transcript.retention 保留期）
+  transcript?: TianshuTranscriptConfig;
   // 是否启用与桌面端的握手
   handshake: boolean;
 
@@ -28,6 +30,7 @@ export class TianshuConfig {
     defaultConfig.security = TianshuSecurityConfig.getDefault();
     defaultConfig.relay = TianshuRelayConfig.getDefault();
     defaultConfig.graph = TianshuGraphConfig.getDefault();
+    defaultConfig.transcript = TianshuTranscriptConfig.getDefault();
     defaultConfig.handshake = true;
     return defaultConfig;
   }
@@ -94,6 +97,37 @@ export class TianshuGraphConfig {
     const config = new TianshuGraphConfig();
     config.allowPrivateNetwork = false;
     config.allowlist = [];
+    return config;
+  }
+}
+
+/**
+ * 会话记录保留期（config.yml `tianshu.transcript.retention` 段，RM 批，spec
+ * 2026-12-22 §4.1）：与桌面 option 行 transcriptsRetention 同名同义；缺省开启
+ * 30 天。归一单份在 @tianshu/core/session-transcript 的 parseTranscriptRetention
+ * ——不可解析按关闭处理并记告警（宁可不删）
+ */
+export class TianshuTranscriptRetentionConfig {
+  enabled: boolean;
+  days: number;
+
+  static getDefault(): TianshuTranscriptRetentionConfig {
+    const config = new TianshuTranscriptRetentionConfig();
+    config.enabled = true;
+    config.days = 30;
+    return config;
+  }
+}
+
+/**
+ * 天枢会话记录配置（config.yml `tianshu.transcript` 段，RM 批）
+ */
+export class TianshuTranscriptConfig {
+  retention: TianshuTranscriptRetentionConfig;
+
+  static getDefault(): TianshuTranscriptConfig {
+    const config = new TianshuTranscriptConfig();
+    config.retention = TianshuTranscriptRetentionConfig.getDefault();
     return config;
   }
 }

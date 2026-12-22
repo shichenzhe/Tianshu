@@ -8,9 +8,11 @@
 // turnInterrupted 对开着的回合）。
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -70,6 +72,16 @@ describe('会话记录无头端接线', () => {
     recordsOf(sessionId)
       .filter((record) => record.type === 'turn_start')
       .map((record) => (record as { kind: string }).kind);
+
+  /** 直落一份「daysAgo 天前最后写入」的记录文件（保留期以文件 mtime 为时钟）；
+   *  目录兜底创建——单独过滤跑保留期用例时 transcripts/ 可能尚未建 */
+  const putAgedFile = (sessionId: number, daysAgo: number): void => {
+    const file = fileOf(sessionId);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, '');
+    const at = new Date(Date.now() - daysAgo * 24 * 60 * 60 * 1000);
+    utimesSync(file, at, at);
+  };
 
   function makeTranscriptRunner(scripts: StepScript[]): {
     runner: ChatRunnerService;
@@ -404,6 +416,7 @@ describe('会话记录无头端接线', () => {
     await waitFor(() => {
       expect(existsSync(fileOf(999_101))).toBe(false);
     });
+    transcripts.onModuleDestroy();
   }, 15000);
 
   // F6（终审修复波）：记录面是否生效可观测——启动清扫落定后记带目录与删除数的 info
@@ -441,6 +454,7 @@ describe('会话记录无头端接线', () => {
       expect(warnSpy).toHaveBeenCalledWith(
         `会话记录启动清扫失败：目录 ${path.join(dirs.dataRoot, 'transcripts')}（EACCES）`,
       );
+      transcripts.onModuleDestroy();
     } finally {
       // 断言失败也不把 spy 泄漏给后续用例
       logSpy.mockRestore();
@@ -509,5 +523,98 @@ describe('会话记录无头端接线', () => {
     // 冲刷屏障：remove 是 fire-and-forget，同会话尾链 touch 排其后
     await transcripts.touch(session.id);
     expect(existsSync(fileOf(session.id))).toBe(false);
+  }, 15000);
+
+  // RM 批（spec 2026-12-22 §4.1 / §4.3 / §4.5）：保留期——归一单份在 core，这里钉装配语义
+  it('sweepExpired：缺省 30 天——31 天前的删、29 天前的留；关闭返回 0；不可解析返回 0 并记 warn', async () => {
+    const { transcripts } = makeTranscriptRunner([]);
+    putAgedFile(999_301, 31);
+    putAgedFile(999_302, 29);
+    expect(await transcripts.sweepExpired()).toBe(1);
+    expect(existsSync(fileOf(999_301))).toBe(false);
+    expect(existsSync(fileOf(999_302))).toBe(true);
+
+    const off = new SessionTranscriptService(db.prisma, {
+      dataRoot: dirs.dataRoot,
+      appVersion: 'test',
+      retention: { enabled: false, days: 7 },
+    });
+    putAgedFile(999_302, 400);
+    expect(await off.sweepExpired()).toBe(0);
+    expect(existsSync(fileOf(999_302))).toBe(true);
+
+    const broken = new SessionTranscriptService(db.prisma, {
+      dataRoot: dirs.dataRoot,
+      appVersion: 'test',
+      retention: { enabled: true, days: 0 },
+    });
+    const warnSpy = jest.spyOn(Logger.prototype, 'warn');
+    try {
+      expect(await broken.sweepExpired()).toBe(0);
+      expect(warnSpy).toHaveBeenCalledWith(
+        `会话记录保留期配置不可解析，按关闭处理（不清扫）：目录 ${path.join(dirs.dataRoot, 'transcripts')}`,
+      );
+    } finally {
+      warnSpy.mockRestore();
+    }
+    expect(existsSync(fileOf(999_302))).toBe(true);
+    // 清场：describe 内共享目录，不把过期文件留给下一条用例
+    rmSync(fileOf(999_302));
+  }, 15000);
+
+  it('sweepExpired：天数取配置值（7 天——8 天前的删、6 天前的留）', async () => {
+    const transcripts = new SessionTranscriptService(db.prisma, {
+      dataRoot: dirs.dataRoot,
+      appVersion: 'test',
+      retention: { enabled: true, days: 7 },
+    });
+    putAgedFile(999_311, 8);
+    putAgedFile(999_312, 6);
+    expect(await transcripts.sweepExpired()).toBe(1);
+    expect(existsSync(fileOf(999_311))).toBe(false);
+    expect(existsSync(fileOf(999_312))).toBe(true);
+    // 清场：describe 内共享目录，不把未过期文件留给下一条用例
+    rmSync(fileOf(999_312));
+  }, 15000);
+
+  it('onModuleInit：挂每日定时器（24 小时）——触发即按保留期清扫并记 info；onModuleDestroy 清理定时器', async () => {
+    const setIntervalSpy = jest.spyOn(global, 'setInterval');
+    const clearIntervalSpy = jest.spyOn(global, 'clearInterval');
+    const logSpy = jest.spyOn(Logger.prototype, 'log');
+    try {
+      const transcripts = new SessionTranscriptService(db.prisma, {
+        dataRoot: dirs.dataRoot,
+        appVersion: 'test',
+        retention: { enabled: true, days: 7 },
+      });
+      putAgedFile(999_321, 8);
+      transcripts.onModuleInit();
+      // 启动清扫先行落定（同样按 7 天删）
+      await waitFor(() => {
+        expect(existsSync(fileOf(999_321))).toBe(false);
+      });
+      const tickIndex = setIntervalSpy.mock.calls.findIndex(
+        (call) => call[1] === 24 * 60 * 60 * 1000,
+      );
+      expect(tickIndex).toBeGreaterThanOrEqual(0);
+      const timer = setIntervalSpy.mock.results[tickIndex]
+        .value as NodeJS.Timeout;
+      const tick = setIntervalSpy.mock.calls[tickIndex][0];
+      logSpy.mockClear();
+      putAgedFile(999_322, 8);
+      tick();
+      await waitFor(() => {
+        expect(existsSync(fileOf(999_322))).toBe(false);
+        expect(logSpy).toHaveBeenCalledWith(
+          `会话记录保留期清扫：目录 ${path.join(dirs.dataRoot, 'transcripts')}，删除过期文件 1 个`,
+        );
+      });
+      transcripts.onModuleDestroy();
+      expect(clearIntervalSpy).toHaveBeenCalledWith(timer);
+    } finally {
+      logSpy.mockRestore();
+      clearIntervalSpy.mockRestore();
+      setIntervalSpy.mockRestore();
+    }
   }, 15000);
 });

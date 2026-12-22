@@ -3,14 +3,23 @@
  * 以 Nest 提供者包 core 投影器——接线点与桌面一一对应（ChatRunnerService
  * 的落库 / 删尾改写 / 压缩 / 回合起止、SessionRepository.delete；hook 门面（HK 批 3）：hook 行留痕与 transcript_path）。无开关
  * （恒开）、无导入导出端点。失败不外抛：投影器自吞错，本类只接 warn 日志。
+ * 保留期（RM 批，spec 2026-12-22 §4.3）：启动清扫之后、以及此后每天一次，按龄
+ * 删最后写入早于保留期的记录文件；配置不可解析按关闭处理并记告警。
  */
-import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+} from '@nestjs/common';
 import path from 'node:path';
 import { existsSync } from 'node:fs';
 import {
   SessionTranscriptProjector,
   TRANSCRIPT_DIR_NAME,
   TRANSCRIPT_MESSAGE_SELECT,
+  parseTranscriptRetention,
   type CompactRecordTrigger,
   type TranscriptDb,
   type TranscriptTurnHooks,
@@ -27,9 +36,14 @@ import { PrismaService } from 'src/commons/database/prisma.service';
 export interface SessionTranscriptOptions {
   dataRoot: string;
   appVersion: string;
+  /** 保留期配置原始值（RM 批；归一单份在 core）。缺省 = 开启 30 天——直构不传即缺省 */
+  retention?: unknown;
 }
 
 export const SESSION_TRANSCRIPT_OPTIONS = Symbol('SESSION_TRANSCRIPT_OPTIONS');
+
+/** 保留期清扫间隔：每天一次（无头端是常驻进程；文件过期最多晚一天被删） */
+export const RETENTION_SWEEP_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
 type TranscriptPrisma = Pick<PrismaService, 'sessionRecord' | 'messageRecord'>;
 
@@ -82,17 +96,22 @@ export async function workspaceDirectoryOf(
 }
 
 @Injectable()
-export class SessionTranscriptService implements OnModuleInit {
+export class SessionTranscriptService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(SessionTranscriptService.name);
   /** 记录目录（绝对路径；启动日志透出——记录面是否生效可观测） */
   private readonly dir: string;
   private readonly projector: SessionTranscriptProjector;
+  /** 保留期配置原始值（每次清扫现归一；缺省开启 30 天） */
+  private readonly retention: unknown;
+  /** 每日保留期清扫定时器（unref；onModuleDestroy 清理） */
+  private retentionTimer: NodeJS.Timeout | null = null;
 
   constructor(
     prisma: PrismaService,
     @Inject(SESSION_TRANSCRIPT_OPTIONS) options: SessionTranscriptOptions,
   ) {
     this.dir = path.join(options.dataRoot, TRANSCRIPT_DIR_NAME);
+    this.retention = options.retention;
     this.projector = new SessionTranscriptProjector({
       db: transcriptDbOf(prisma),
       dir: this.dir,
@@ -107,11 +126,26 @@ export class SessionTranscriptService implements OnModuleInit {
     });
   }
 
-  /** 启动清扫：删库里已不存在的会话文件（fire-and-forget，投影器自吞错）。
-   *  清扫落定后记一条 info（记录目录 + 删除数）——记录面是否生效可观测；
-   *  清扫失败同样只记日志，不抛（启动不被记录面阻断） */
+  /** 启动清扫：孤儿（库里已不存在的会话文件）之后接保留期清扫（RM 批），均
+   *  fire-and-forget、各自只记日志不抛（启动不被记录面阻断）；随后挂每日
+   *  保留期清扫定时器——unref 不挡事件循环，onModuleDestroy 清理 */
   onModuleInit(): void {
     void this.sweepOnStartup();
+    this.retentionTimer = setInterval(() => {
+      void this.sweepExpired()
+        .then((removed) => this.logExpiredSweep(removed))
+        .catch((error) =>
+          this.logger.warn(this.failureOf('保留期清扫失败', error)),
+        );
+    }, RETENTION_SWEEP_INTERVAL_MS);
+    this.retentionTimer.unref();
+  }
+
+  onModuleDestroy(): void {
+    if (this.retentionTimer !== null) {
+      clearInterval(this.retentionTimer);
+      this.retentionTimer = null;
+    }
   }
 
   private async sweepOnStartup(): Promise<void> {
@@ -121,10 +155,27 @@ export class SessionTranscriptService implements OnModuleInit {
         `会话记录启动清扫完成：目录 ${this.dir}，删除孤儿文件 ${removed} 个`,
       );
     } catch (error) {
-      this.logger.warn(
-        `会话记录启动清扫失败：目录 ${this.dir}（${
-          error instanceof Error ? error.message : String(error)
-        }）`,
+      this.logger.warn(this.failureOf('启动清扫失败', error));
+    }
+    await this.sweepExpired()
+      .then((removed) => this.logExpiredSweep(removed))
+      .catch((error) =>
+        this.logger.warn(this.failureOf('保留期清扫失败', error)),
+      );
+  }
+
+  /** 失败日志的统一形态：`会话记录<标签>：目录 <dir>（<原因>）` */
+  private failureOf(label: string, error: unknown): string {
+    return `会话记录${label}：目录 ${this.dir}（${
+      error instanceof Error ? error.message : String(error)
+    }）`;
+  }
+
+  /** 保留期清扫有删除才记 info（记录面是否生效可观测） */
+  private logExpiredSweep(removed: number): void {
+    if (removed > 0) {
+      this.logger.log(
+        `会话记录保留期清扫：目录 ${this.dir}，删除过期文件 ${removed} 个`,
       );
     }
   }
@@ -166,6 +217,21 @@ export class SessionTranscriptService implements OnModuleInit {
   /** 删除库里已不存在的会话的记录文件；返回删除数 */
   sweepOrphans(): Promise<number> {
     return this.projector.sweepOrphans();
+  }
+
+  /** 保留期清扫（RM 批，spec 2026-12-22 §4.2）：删最后写入早于保留期的记录文件，
+   *  返回删除数；保留期关闭返回 0，不可解析按关闭处理并记告警（宁可不删） */
+  sweepExpired(): Promise<number> {
+    const { retention, malformed } = parseTranscriptRetention(this.retention);
+    if (malformed) {
+      this.logger.warn(
+        `会话记录保留期配置不可解析，按关闭处理（不清扫）：目录 ${this.dir}`,
+      );
+      return Promise.resolve(0);
+    }
+    return retention.enabled
+      ? this.projector.sweepExpired(retention.days)
+      : Promise.resolve(0);
   }
 
   /** hook 运行留痕（HK 批 spec §4.3）：每次运行一行 hook——门面自吞错 */

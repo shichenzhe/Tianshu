@@ -1302,7 +1302,7 @@ export default function OverviewView(): JSX.Element;
   Run（`apps/tianshu-desktop`）: `npx vitest run tests/uitest/overview-view.test.tsx`
   Expected: 全过
 
-  Run（`apps/tianshu-desktop`）: `npx vitest run tests/uitest/run-view.test.tsx tests/uitest/case-list-view.test.tsx tests/uitest/case-list-central.test.tsx tests/uitest/case-list-batch.test.tsx tests/uitest/overview-widgets.test.tsx`
+  Run（`apps/tianshu-desktop`）: `npx vitest run tests/uitest/run-view.test.tsx tests/uitest/case-list.test.tsx tests/uitest/case-list-central.test.tsx tests/uitest/case-list-batch.test.tsx tests/uitest/overview-widgets.test.tsx`
   Expected: 与改动前同一基线（`run-view.test.tsx` 是 `useHeal` 搬家的回归网；三个 `case-list*` 是 `NoCasesState` 搬家的回归网——有 Windows 基线失败的文件，收口前后逐文件一致）
 
   Run（仓库根）: `npm run typecheck` 然后 `npm run lint`

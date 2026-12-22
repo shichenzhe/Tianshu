@@ -29,7 +29,7 @@
 2. **宁可不删**：保留期配置不可解析时暂停清扫并留告警，绝不按猜测的参数删文件。
 3. **画像记忆落成个人记忆文件**：每用户一份 `memory.md`，是画像记忆的真源；用户可直接阅读、手工编辑，改动从下一次对话起生效。
 4. **升级不断忆、回滚不断忆**：升级后库内既有画像自动落成文件；降级到旧版本仍能读到最近一次程序写入的画像。
-5. **记忆文件随备份走**：真源在盘上，就必须进备份范围与数据根迁移清单。
+5. **记忆文件随备份走**：真源在盘上，就必须进备份范围。
 6. **不新增依赖、不动数据库 schema**。
 
 ### Non-goals（不入本批的范围，即 RM20）
@@ -284,7 +284,7 @@ installMemoryFile({ userDir: memoryUserDir });   // Application 启动时调用�
 ### §5.8 备份与数据根（RM18）
 
 - `memory` 加入 `BACKUP_ASSET_DIRS`：备份档带上记忆文件目录，恢复时随数据库一起换回——备份与恢复消费同一个常量，契约测试同步更新。
-- 自定义数据根的冷拷贝清单（`tianshu-data.ts`）加入记忆目录：换根时记忆文件跟着库走。
+- 自定义数据根的冷拷贝（`tianshu-data.ts`）是整分组拷贝——把 `appDataHome()` 整目录拷到新根，`memory/` 天然随行，无需改动。
 - 不带 `memory` 的旧备份档恢复时，本地记忆目录原样保留（恢复的既有语义：包中无该项则本地不动）。
 
 ### §5.9 界面与 IPC（RM19）
@@ -322,7 +322,6 @@ installMemoryFile({ userDir: memoryUserDir });   // Application 启动时调用�
 | `electron/domains/app-settings/settings.service.ts` | 两个保留期通道；`settings:getAll` 叠加、`settings:set` 分流 | RP / MF |
 | `electron/Application.ts` | 启动清扫与定时器；注册记忆文件目录；启动回填；被控面 save 换入口 | RP / MF |
 | `electron/commons/paths.ts` | `memoryDir`、`memoryUserDir` | MF |
-| `electron/commons/tianshu-data.ts` | 冷拷贝清单加记忆目录 | MF |
 | `electron/domains/ai/personalization/memory-file.ts` | 新增：文件面全部逻辑 | MF |
 | `electron/domains/ai/personalization/personalization.repo.ts` | 读叠加 | MF |
 | `electron/domains/ai/personalization/memory.service.ts`、`memory-scheduler.ts` | 写入口收敛；三个 IPC 通道 | MF |
@@ -340,7 +339,7 @@ installMemoryFile({ userDir: memoryUserDir });   // Application 启动时调用�
 | 层 | 覆盖 |
 |---|---|
 | core 单测 | `retention.test.ts`：§4.1 归一表逐行（含 `malformed` 标志）。`file-store.test.ts`：`modifiedAt` 的三态。`projector.test.ts`：过期删除 / 新鲜保留 / 尾链内复核（初筛后被写）跳过 / 未收尾回合跳过 / 坏参数返回 0 / 单文件失败不中断 / 记录开关关闭时照常清扫。`personalization-budget.test.ts`：`memoryProfileUserIdOf` |
-| 桌面主进程单测 | 门面：保留期读值缓存、`sweepExpired`（含不可解析即 0 并告警）、缓存失效后重读；定时器触发清扫。`settings.service.test.ts`：两个保留期通道的 patch 合并与校验、写入后失效缓存并清扫；`getAll` 叠加与 `set` 分流。`memory-file.test.ts`：归一、截限、原子写与权限、读回、缺席回落、启动回填幂等、影子行失败不致命、文件写失败上抛。备份契约测试更新；冷拷贝清单；IPC 白名单；`Application` 绑定测试 |
+| 桌面主进程单测 | 门面：保留期读值缓存、`sweepExpired`（含不可解析即 0 并告警）、缓存失效后重读；定时器触发清扫。`settings.service.test.ts`：两个保留期通道的 patch 合并与校验、写入后失效缓存并清扫；`getAll` 叠加与 `set` 分流。`memory-file.test.ts`：归一、截限、原子写与权限、读回、缺席回落、启动回填幂等、影子行失败不致命、文件写失败上抛。备份契约测试更新；IPC 白名单；`Application` 绑定测试 |
 | 桌面渲染层单测 | `StorageGroup`：保留期行渲染、失焦提交、中间值不发请求、失败回滚。`MemoryGroup`：记忆文件行、两个按钮的错误提示、超限提示。i18n 键 zh-CN / en-US 对齐 |
 | 服务端单测 | 配置缺省；启动清扫（含保留期）；不可解析即不清扫并告警；每日定时器与销毁清理 |
 | 回归 | packages、桌面、服务端全量单测；两端 lint；drift；服务端 build → bundle → export-openapi → test；E2E 冒烟 |
@@ -355,7 +354,7 @@ installMemoryFile({ userDir: memoryUserDir });   // Application 启动时调用�
 | RM-T2 | 桌面主进程：设置项、读值缓存、门面清扫与定时器、两个设置通道、启动接线 | T1 |
 | RM-T3 | 桌面界面：保留期行与文案 | T2 |
 | RM-T4 | 无头端：配置段、启动 + 每日清扫 | T1 |
-| RM-T5 | 桌面主进程：记忆文件模块、四个写入口与两个读入口收敛、启动回填、备份与冷拷贝 | 无 |
+| RM-T5 | 桌面主进程：记忆文件模块、四个写入口与两个读入口收敛、启动回填、备份范围 | 无 |
 | RM-T6 | 桌面界面：三个 IPC 通道、记忆文件行与文案 | T5 |
 | RM-T7 | 文档同步（CLAUDE.md、服务端配置说明、术语表） | T2–T6 |
 
@@ -418,7 +417,7 @@ T1–T4（RP）与 T5–T6（MF）互不依赖，除 `settings.service.ts`、`Ap
 | RM15 | 两个读入口叠加文件值，不缓存 | 同 option 行「改了即生效」口径 | 每次读多一次小文件读 |
 | RM16 | 启动回填幂等；删除文件不等于清空 | 升级不断忆；删除多为误操作 | 想靠删文件清空的用户清不掉 |
 | RM17 | 目录经显式注册注入，模块不静态依赖 `paths.ts` | `personalization.repo.ts` 的间接依赖面很宽 | 漏注册时文件面静默关闭，由绑定测试兜住 |
-| RM18 | `memory` 进备份范围与冷拷贝清单 | 真源在盘上 | 旧备份档不带记忆目录 |
+| RM18 | `memory` 进备份范围；数据根冷拷贝是整分组拷贝，不另登记 | 真源在盘上 | 旧备份档不带记忆目录 |
 | RM19 | 记忆文件行：路径 + 打开 + 显示位置 + 超限提示；动作前确保文件存在 | hook 配置「打开」先例 | 无 |
 | RM20 | 不做：无头端记忆文件面、手动记忆文件、日志与话题文件、frontmatter、模型自主维护、会话内快照 | §2 Non-goals | 无 |
 | RM21 | 保留期清扫只作用于 `transcripts/` | Claude Code 记忆目录豁免 | 无 |

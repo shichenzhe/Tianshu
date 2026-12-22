@@ -432,3 +432,8 @@ T1–T4（RP）与 T5–T6（MF）互不依赖，除 `settings.service.ts`、`Ap
 | 编号 | 裁定 | 依据 | 错了的代价 |
 |---|---|---|---|
 | RM22 | 记忆文件三通道独立成 `memory-file-ipc.ts`，不并入 `memory.service.ts` 的 `registerIpc`（订正 §6 模块表的归属） | `memory.service.ts` 既有单测的 electron 桩不带 `shell`，并入即炸在 import 阶段；文件面逻辑仍单份在 `memory-file.ts` | 多一个文件，无行为差异 |
+| RM23 | `settings:setTranscriptRetention` 写侧严格校验：在场的字段类型或取值域不合法（含非对象 patch）即整笔拒绝（`TRANSCRIPT_RETENTION_INVALID`），不夹取、不静默吞掉；缺席的字段才继承当前值 | §4.1「不做任何夹取、坏值拒绝」；读侧归一只是兜底，替不了写侧把关（Task 2 执行期订正了计划代码里的合并式写法） | 界面只发合法值，无影响；脚本直调坏值得到明确报错而不是被悄悄改写 |
+| RM24 | 通用 `settings:set` 直写 `transcriptsRetention` 同样失效门面读值缓存，但不做写侧校验（读侧归一为关闭并告警） | 与 `transcriptsEnabled` 同款先例；通用通道不认识具体键的取值域 | 误写坏值后清扫暂停，日志有告警、设置页显示关闭；是否收窄通用写入口记在复杂度台账 |
+| RM25 | 桌面与无头端的清扫日志同形「目录、保留天数、删除数」，有删除才记 info；桌面经门面 `sweepExpiredWithInfo()` 一次归一并带出天数，`sweepExpired()` 保持返回删除数 | §4.3 的可观测要求；两端同语义，排障时按目录定位 | 日志文案变长，无行为影响 |
+| RM26 | 超限（超过 8000 字符）的记忆文件读取时截限、盘上文件不动；但 AI 整理的输入是截限后的生效副本，产物整写回文件——超出的部分会在下一次整理时丢失；设置页的超限提示写明 | 整理链路经 `loadPersonalization(userId).memoryProfile` 取现行画像（RM15），全文喂模型会让上限失效 | 没看到提示的用户，手改的超限内容在整理后丢失 |
+| RM27 | drift 基线 `personalization-repo-read` 133 → 136 行过账 | 读段叠加记忆文件是必然增长；无头端不接记忆文件面（RM20），两份文件有意分叉 | 双份文件的后续差异多 3 行容差 |

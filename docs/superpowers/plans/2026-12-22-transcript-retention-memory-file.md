@@ -77,7 +77,7 @@
   - `SessionTranscriptProjector.sweepExpired(retentionDays: number): Promise<number>`
   - 子路径出口 `@tianshu/core/session-transcript` 导出以上全部（服务端经 `@tianshu/core/dist/session-transcript` 消费）。
 
-- [ ] **Step 1: 写归一函数的失败测试**
+- [x] **Step 1: 写归一函数的失败测试**
 
 新建 `packages/tianshu-core/src/session-transcript/retention.test.ts`：
 
@@ -158,12 +158,12 @@ describe("parseTranscriptRetention（spec 2026-12-22 §4.1）", () => {
 });
 ```
 
-- [ ] **Step 2: 跑测试确认失败**
+- [x] **Step 2: 跑测试确认失败**
 
 Run: `npm run test:packages -- retention > /tmp/rm-pkg.log 2>&1; echo "exit=$?"`
 Expected: FAIL——`Failed to resolve import "./retention"`（模块尚不存在）。
 
-- [ ] **Step 3: 写 `retention.ts`**
+- [x] **Step 3: 写 `retention.ts`**
 
 ```ts
 /**
@@ -288,12 +288,12 @@ export function isTranscriptRetentionValid(
 }
 ```
 
-- [ ] **Step 4: 跑归一测试确认通过**
+- [x] **Step 4: 跑归一测试确认通过**
 
 Run: `npm run test:packages -- retention > /tmp/rm-pkg.log 2>&1; echo "exit=$?"`
 Expected: PASS（20 条 + 3 条）。
 
-- [ ] **Step 5: 写 `modifiedAt` 的失败测试**
+- [x] **Step 5: 写 `modifiedAt` 的失败测试**
 
 在 `packages/tianshu-core/src/session-transcript/file-store.test.ts` 里：把 `utimesSync` 加进文件顶部 `node:fs` 的 import 列表（按字母序放在 `statSync` 之后、`writeFileSync` 之前），并在 `describe("session-transcript file-store", …)` 的第一个用例之后追加：
 
@@ -307,12 +307,12 @@ Expected: PASS（20 条 + 3 条）。
   });
 ```
 
-- [ ] **Step 6: 跑测试确认失败**
+- [x] **Step 6: 跑测试确认失败**
 
 Run: `npm run test:packages -- file-store > /tmp/rm-pkg.log 2>&1; echo "exit=$?"`
 Expected: FAIL——`store.modifiedAt is not a function`（TypeScript 层先报 `Property 'modifiedAt' does not exist`）。
 
-- [ ] **Step 7: 实现 `modifiedAt`**
+- [x] **Step 7: 实现 `modifiedAt`**
 
 `packages/tianshu-core/src/session-transcript/file-store.ts` 四处改动：
 
@@ -356,12 +356,12 @@ async function modifiedAtOfFile(file: string): Promise<number> {
     modifiedAt: (sessionId) => modifiedAtOfFile(pathOf(sessionId)),
 ```
 
-- [ ] **Step 8: 跑文件层测试确认通过**
+- [x] **Step 8: 跑文件层测试确认通过**
 
 Run: `npm run test:packages -- file-store > /tmp/rm-pkg.log 2>&1; echo "exit=$?"`
 Expected: PASS。
 
-- [ ] **Step 9: 写 `sweepExpired` 的失败测试**
+- [x] **Step 9: 写 `sweepExpired` 的失败测试**
 
 `packages/tianshu-core/src/session-transcript/projector.test.ts` 四处改动：
 
@@ -526,12 +526,12 @@ describe("sweepExpired（RM 批：按龄清理，spec 2026-12-22 §4.2）", () =
 });
 ```
 
-- [ ] **Step 10: 跑测试确认失败**
+- [x] **Step 10: 跑测试确认失败**
 
 Run: `npm run test:packages -- projector > /tmp/rm-pkg.log 2>&1; echo "exit=$?"`
 Expected: FAIL——`projector.sweepExpired is not a function`。
 
-- [ ] **Step 11: 实现 `sweepExpired`**
+- [x] **Step 11: 实现 `sweepExpired`**
 
 `packages/tianshu-core/src/session-transcript/projector.ts` 三处改动：
 
@@ -613,12 +613,12 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export * from "./retention";
 ```
 
-- [ ] **Step 12: 跑 core 单测确认通过**
+- [x] **Step 12: 跑 core 单测确认通过**
 
 Run: `npm run test:packages -- session-transcript > /tmp/rm-pkg.log 2>&1; echo "exit=$?"`
 Expected: PASS（`projector` / `file-store` / `retention` 三个文件全绿）。
 
-- [ ] **Step 13: lint 与提交**
+- [x] **Step 13: lint 与提交**
 
 Run: `rtk proxy node node_modules/.bin/eslint packages/tianshu-core/src/session-transcript/retention.ts packages/tianshu-core/src/session-transcript/retention.test.ts packages/tianshu-core/src/session-transcript/file-store.ts packages/tianshu-core/src/session-transcript/file-store.test.ts packages/tianshu-core/src/session-transcript/projector.ts packages/tianshu-core/src/session-transcript/projector.test.ts packages/tianshu-core/src/session-transcript/index.ts > /tmp/rm-lint-pkg.log 2>&1; echo "exit=$?"`
 Expected: `exit=0`（有格式问题就用同一个 eslint 命令加 `--fix` 后复跑）。
@@ -653,7 +653,7 @@ Expected: `exit=0`（有格式问题就用同一个 eslint 命令加 `--fix` 后
 
 **背景（改动的由来）**：门面的开关读值原本只读 `transcriptsEnabled` 一项并带缓存（`enabledCache / enabledRead / enabledGeneration`）。保留期与开关同属「记录面设置」，本任务把这一次库读扩成两项（不给保留期再抄一份缓存），失效函数随之改名 `invalidateTranscriptSettings`。读失败 / 替身库缺委托时两项都按「关」处理。
 
-- [ ] **Step 1: 登记设置项名并钉住通用通道拒写**
+- [x] **Step 1: 登记设置项名并钉住通用通道拒写**
 
 `apps/tianshu-desktop/electron/domains/app-settings/option-store.ts` 两处改动（**不得新增 import**）：
 
@@ -696,7 +696,7 @@ Expected: `exit=0`（有格式问题就用同一个 eslint 命令加 `--fix` 后
 
 并把该用例标题里的「（app/transcriptsEnabled、app/hooksEnabled）」改成「（app/transcriptsEnabled、app/hooksEnabled、app/transcriptsRetention）」。
 
-- [ ] **Step 2: 写门面保留期读值与清扫的失败测试**
+- [x] **Step 2: 写门面保留期读值与清扫的失败测试**
 
 `apps/tianshu-desktop/tests/ai/session-transcript.test.ts` 四处改动：
 
@@ -835,12 +835,12 @@ describe("保留期（RM 批：门面 sweepExpired 读 option 行，spec 2026-12
 });
 ```
 
-- [ ] **Step 3: 跑测试确认失败**
+- [x] **Step 3: 跑测试确认失败**
 
 Run: `npm run test -w apps/tianshu-desktop -- tests/ai/session-transcript.test.ts > /tmp/rm-dsk.log 2>&1; echo "exit=$?"`
 Expected: FAIL——导入失败：`invalidateTranscriptSettings` / `startTranscriptRetentionSweeps` / `RETENTION_SWEEP_INTERVAL_MS` 不是 `session-transcript` 模块的导出。
 
-- [ ] **Step 4: 门面——读值缓存扩成两项**
+- [x] **Step 4: 门面——读值缓存扩成两项**
 
 `apps/tianshu-desktop/electron/domains/ai/chat/session-transcript.ts` 四处改动：
 
@@ -1008,12 +1008,12 @@ export function startTranscriptRetentionSweeps(): () => void {
 
 同时把文件头注释里描述开关的一句话（「开关（option transcriptsEnabled）」）改为「开关与保留期（option `transcriptsEnabled` / `transcriptsRetention`）」。
 
-- [ ] **Step 5: 跑门面测试确认通过**
+- [x] **Step 5: 跑门面测试确认通过**
 
 Run: `npm run test -w apps/tianshu-desktop -- tests/ai/session-transcript.test.ts > /tmp/rm-dsk.log 2>&1; echo "exit=$?"`
 Expected: PASS（既有「开关读值缓存」四个用例与新增七个用例全绿）。
 
-- [ ] **Step 6: 写设置通道的失败测试**
+- [x] **Step 6: 写设置通道的失败测试**
 
 `apps/tianshu-desktop/tests/ai/settings.service.test.ts` 四处改动：
 
@@ -1107,12 +1107,12 @@ describe("记录文件保留期：getTranscriptRetention / setTranscriptRetentio
 });
 ```
 
-- [ ] **Step 7: 跑设置服务测试确认失败**
+- [x] **Step 7: 跑设置服务测试确认失败**
 
 Run: `npm run test -w apps/tianshu-desktop -- tests/ai/settings.service.test.ts > /tmp/rm-dsk.log 2>&1; echo "exit=$?"`
 Expected: FAIL——通道集合用例缺两个新通道；新用例 `handler 未注册: settings:getTranscriptRetention`。
 
-- [ ] **Step 8: 实现两个设置通道**
+- [x] **Step 8: 实现两个设置通道**
 
 `apps/tianshu-desktop/electron/domains/app-settings/settings.service.ts` 六处改动：
 
@@ -1197,7 +1197,7 @@ import {
 
 ⑥ `RUN_RETENTION_OPTION` 常量保留不动（本任务用 `OPTION_NAMES.transcriptsRetention` 取名，不另立常量）。
 
-- [ ] **Step 9: 白名单登记与启动接线**
+- [x] **Step 9: 白名单登记与启动接线**
 
 ① `apps/tianshu-desktop/electron/commons/ipc-channels.ts`：`IPC_INVOKE_ALLOWLIST` 里 `"settings:setRunRetention",` 之后加两行（**不得新增 import**）：
 
@@ -1240,12 +1240,12 @@ import {
     startTranscriptRetentionSweeps();
 ```
 
-- [ ] **Step 10: 跑桌面相关单测确认通过**
+- [x] **Step 10: 跑桌面相关单测确认通过**
 
 Run: `npm run test -w apps/tianshu-desktop -- tests/ai/settings.service.test.ts tests/ai/session-transcript.test.ts tests/app-settings/option-repo-reserved.test.ts tests/commons/ipc-channels.test.ts > /tmp/rm-dsk.log 2>&1; echo "exit=$?"`
 Expected: PASS。再用 `/usr/bin/grep -rn invalidateTranscriptEnabled apps/tianshu-desktop/electron apps/tianshu-desktop/tests` 确认命中 0 行。
 
-- [ ] **Step 11: lint、类型检查与提交**
+- [x] **Step 11: lint、类型检查与提交**
 
 Run（桌面 lint、类型检查）:
 
@@ -1280,7 +1280,7 @@ Expected: 两个 `exit=0`。
 
 **交互要点（spec §4.4）**：开关即存；**天数在失焦或回车时提交**——不逐键即存，否则把 90 改成 180 的过程中的中间值 1 会触发一次「按 1 天」的清扫。
 
-- [ ] **Step 1: 写界面测试（先红）**
+- [x] **Step 1: 写界面测试（先红）**
 
 新建 `apps/tianshu-desktop/tests/app-settings/storage-group-transcript-retention.test.tsx`：
 
@@ -1504,12 +1504,12 @@ describe("StorageGroup 记录文件保留期行", () => {
 });
 ```
 
-- [ ] **Step 2: 跑测试确认失败**
+- [x] **Step 2: 跑测试确认失败**
 
 Run: `npm run test -w apps/tianshu-desktop -- tests/app-settings/storage-group-transcript-retention.test.tsx > /tmp/rm-dsk.log 2>&1; echo "exit=$?"`
 Expected: FAIL——`Unable to find role "switch" with name "settings:storage.transcriptsRetention"`（行尚不存在，8 条全红）。
 
-- [ ] **Step 3: 设置 API 客户端**
+- [x] **Step 3: 设置 API 客户端**
 
 `apps/tianshu-desktop/src-react/domains/app-settings/api/settings.api.ts` 两处改动：
 
@@ -1544,7 +1544,7 @@ export interface TranscriptRetentionSetting {
   }
 ```
 
-- [ ] **Step 4: 存储分组加保留期行**
+- [x] **Step 4: 存储分组加保留期行**
 
 `apps/tianshu-desktop/src-react/domains/app-settings/components/StorageGroup.tsx` 六处改动：
 
@@ -1699,7 +1699,7 @@ const isValidRetentionDays = (days: number): boolean =>
       </div>
 ```
 
-- [ ] **Step 5: 文案与既有测试桩补齐**
+- [x] **Step 5: 文案与既有测试桩补齐**
 
 ① `apps/tianshu-desktop/src-react/i18n/locales/zh-CN/settings.json`：`storage` 对象里 `"transcriptsEnabledDesc"` 那一行之后（该行末尾补逗号）加：
 
@@ -1726,12 +1726,12 @@ const isValidRetentionDays = (days: number): boolean =>
     setTranscriptRetention: vi.fn(async () => undefined),
 ```
 
-- [ ] **Step 6: 跑界面测试确认通过**
+- [x] **Step 6: 跑界面测试确认通过**
 
 Run: `npm run test -w apps/tianshu-desktop -- tests/app-settings/storage-group-transcript-retention.test.tsx tests/app-settings/settings-entry.test.tsx tests/app-settings/memory-group.test.tsx tests/app-settings/settings-dialog.test.tsx tests/app-settings/settings-shortcuts.test.tsx tests/ai/app-settings-retention.test.tsx > /tmp/rm-dsk.log 2>&1; echo "exit=$?"`
 Expected: PASS（新文件 8 条；凡渲染存储分组的既有测试不回归）。若 `settings-dialog.test.tsx` / `settings-shortcuts.test.tsx` 的通道分发桩对未知通道抛错而转红，就在它们的分发表里补一项 `"settings:getTranscriptRetention"` 回 `{ enabled: true, days: 30 }`（组件对回空已有守卫，这两个文件只为桩的严格而补）。
 
-- [ ] **Step 7: lint、类型检查与提交**
+- [x] **Step 7: lint、类型检查与提交**
 
 Run:
 
@@ -1766,12 +1766,12 @@ Expected: 两个 `exit=0`。
   - `SessionTranscriptService.sweepExpired(): Promise<number>`、`onModuleDestroy(): void`、常量 `RETENTION_SWEEP_INTERVAL_MS`
   - 配置类 `TianshuTranscriptConfig { retention: TianshuTranscriptRetentionConfig }`、`TianshuTranscriptRetentionConfig { enabled: boolean; days: number }`（各带 `getDefault()`），挂在 `TianshuConfig.transcript?`
 
-- [ ] **Step 0: 重建共享包 dist**
+- [x] **Step 0: 重建共享包 dist**
 
 Run: `npm run sync:core -w apps/tianshu-server > /tmp/rm-sync.log 2>&1; echo "exit=$?"`
 Expected: `exit=0`（Task 1 改了 core 源码，服务端经 dist 消费）。
 
-- [ ] **Step 1: 写无头端保留期测试（先红）**
+- [x] **Step 1: 写无头端保留期测试（先红）**
 
 `apps/tianshu-server/test/core/session-transcript.spec.ts` 三处改动：
 
@@ -1896,12 +1896,12 @@ Expected: `exit=0`（Task 1 改了 core 源码，服务端经 dist 消费）。
 
 （「清扫落定后记 info」用例写在 `try` 的末尾、`logSpy` 还原之前。）
 
-- [ ] **Step 2: 跑测试确认失败**
+- [x] **Step 2: 跑测试确认失败**
 
 Run: `npm run test -w apps/tianshu-server -- test/core/session-transcript.spec.ts > /tmp/rm-srv.log 2>&1; echo "exit=$?"`
 Expected: FAIL——`transcripts.sweepExpired is not a function`、`transcripts.onModuleDestroy is not a function`（TypeScript 层先报属性不存在）。
 
-- [ ] **Step 3: 配置实体与模块装配**
+- [x] **Step 3: 配置实体与模块装配**
 
 ① `apps/tianshu-server/src/commons/config/tianshu-config.entity.ts`：
 
@@ -1984,7 +1984,7 @@ import {
 
 （原工厂是直接返回对象字面量，改成上面的 `const tianshu = …; return { … };` 形态；`dataRoot` / `appVersion` 两行的取值表达式逐字保留。）
 
-- [ ] **Step 4: 服务——保留期清扫与每日定时器**
+- [x] **Step 4: 服务——保留期清扫与每日定时器**
 
 `apps/tianshu-server/src/core/session-transcript.service.ts`：
 
@@ -2143,12 +2143,12 @@ export class SessionTranscriptService implements OnModuleInit, OnModuleDestroy {
       days: 30
 ```
 
-- [ ] **Step 5: 跑服务端单测确认通过**
+- [x] **Step 5: 跑服务端单测确认通过**
 
 Run: `npm run test -w apps/tianshu-server -- test/core/session-transcript.spec.ts > /tmp/rm-srv.log 2>&1; echo "exit=$?"`
 Expected: PASS（既有用例含两个 `onModuleInit` 用例 + 新增三条）。
 
-- [ ] **Step 6: lint、构建与提交**
+- [x] **Step 6: lint、构建与提交**
 
 Run:
 
@@ -2192,7 +2192,7 @@ Expected: 两个 `exit=0`（lint 带 `--fix`，若有文件被自动改格式，
 
 **设计要点（spec §5）**：文件即真源（RM11）——读入口文件在场取文件、缺席回落 option 影子行；四个写入口收敛到 `writeMemoryProfile`（先写文件、成功后落影子行，影子行落原文）。模块不静态依赖 `paths.ts`，目录经 `installMemoryFile` 注册（RM17）；未注册时行为与改动前逐字一致。
 
-- [ ] **Step 0: 重建共享包 dist 并写 core 反解函数**
+- [x] **Step 0: 重建共享包 dist 并写 core 反解函数**
 
 ① `packages/tianshu-core/src/personalization-config.ts`：`memoryProfileKeyFor` 函数之后加：
 
@@ -2233,7 +2233,7 @@ export function memoryProfileUserIdOf(name: string): number | null {
 Run: `npm run test:packages -- personalization-budget > /tmp/rm-pkg.log 2>&1; echo "exit=$?"` → `exit=0`。
 Run: `npm run sync:core -w apps/tianshu-server > /tmp/rm-sync.log 2>&1; echo "exit=$?"` → `exit=0`。
 
-- [ ] **Step 1: 路径函数**
+- [x] **Step 1: 路径函数**
 
 `apps/tianshu-desktop/electron/commons/paths.ts`：`transcriptsDir()` 之后加：
 
@@ -2257,7 +2257,7 @@ export function memoryUserDir(userId: number): string {
     expect(memoryUserDir(7)).toBe(path.join(appDataHome(), "memory", "7"));
 ```
 
-- [ ] **Step 2: 写记忆文件模块的失败测试**
+- [x] **Step 2: 写记忆文件模块的失败测试**
 
 新建 `apps/tianshu-desktop/tests/ai/memory-file.test.ts`：
 
@@ -2574,12 +2574,12 @@ describe("Application 装配绑定（漏注册时文件面静默关闭，RM17）
 });
 ```
 
-- [ ] **Step 3: 跑测试确认失败**
+- [x] **Step 3: 跑测试确认失败**
 
 Run: `npm run test -w apps/tianshu-desktop -- tests/ai/memory-file.test.ts > /tmp/rm-dsk.log 2>&1; echo "exit=$?"`
 Expected: FAIL——`Failed to resolve import "../../electron/domains/ai/personalization/memory-file"`（模块尚不存在）。
 
-- [ ] **Step 4: 写 `memory-file.ts`**
+- [x] **Step 4: 写 `memory-file.ts`**
 
 新建 `apps/tianshu-desktop/electron/domains/ai/personalization/memory-file.ts`：
 
@@ -2866,12 +2866,12 @@ async function backfillRow(row: {
 }
 ```
 
-- [ ] **Step 5: 跑模块单测确认通过**
+- [x] **Step 5: 跑模块单测确认通过**
 
 Run: `npm run test -w apps/tianshu-desktop -- tests/ai/memory-file.test.ts > /tmp/rm-dsk.log 2>&1; echo "exit=$?"`
 Expected: 除「Application 装配绑定」一条外全部 PASS；该条 FAIL（`Application.ts` 尚未接线）——Step 11 接线后转绿。
 
-- [ ] **Step 6: 两个读入口叠加文件值**
+- [x] **Step 6: 两个读入口叠加文件值**
 
 ① `apps/tianshu-desktop/electron/domains/ai/personalization/personalization.repo.ts`：import 列表加
 
@@ -2926,7 +2926,7 @@ import {
 
 （`setAppOption` 在本文件仍被其他设置项使用，import 保留。）
 
-- [ ] **Step 7: 三个写入口收敛**
+- [x] **Step 7: 三个写入口收敛**
 
 ① `apps/tianshu-desktop/electron/domains/ai/personalization/memory.service.ts`：生产装配里
 
@@ -2971,7 +2971,7 @@ import {
             save: persistPersonalizationOption,
 ```
 
-- [ ] **Step 8: 启动装配与备份范围**
+- [x] **Step 8: 启动装配与备份范围**
 
 ① `apps/tianshu-desktop/electron/Application.ts`：
 
@@ -3050,7 +3050,7 @@ export const BACKUP_ASSET_DIRS = [
     expect(listing.some((l) => l === "memory/7/memory.md")).toBe(true);
 ```
 
-- [ ] **Step 9: 写设置通道分流的测试并确认接线后全绿**
+- [x] **Step 9: 写设置通道分流的测试并确认接线后全绿**
 
 `apps/tianshu-desktop/tests/ai/settings.service.test.ts`：`node:fs` 的 import 列表加 `existsSync`、`readFileSync`、`readdirSync`（按字母序）；加两个 import：
 
@@ -3129,7 +3129,7 @@ npm run test -w apps/tianshu-desktop -- tests/ai/memory-file.test.ts tests/ai/se
 
 Expected: PASS（含「Application 装配绑定」用例）。若 `tests/ai/backup` 下有别的用例逐项枚举恢复目标 / 切换单元数，按新增的 `memory` 目标同步其期望值。
 
-- [ ] **Step 10: lint、类型检查、drift 与提交**
+- [x] **Step 10: lint、类型检查、drift 与提交**
 
 Run:
 
@@ -3180,7 +3180,7 @@ Expected: 四个 `exit=0`。
 
 **为什么要独立模块**：`memory.service.ts` 的单测 electron 桩不带 `shell`——把 `shell.openPath` / `shell.showItemInFolder` 放进 `MemoryService` 会逼着改一批无关测试的桩。本任务的 IPC 面单独成文件，只有它自己的测试触达 electron。
 
-- [ ] **Step 1: 写 IPC 与服务的失败测试**
+- [x] **Step 1: 写 IPC 与服务的失败测试**
 
 新建 `apps/tianshu-desktop/tests/ai/memory-file-ipc.test.ts`：
 
@@ -3356,12 +3356,12 @@ describe("MemoryFileService", () => {
 });
 ```
 
-- [ ] **Step 2: 跑测试确认失败**
+- [x] **Step 2: 跑测试确认失败**
 
 Run: `npm run test -w apps/tianshu-desktop -- tests/ai/memory-file-ipc.test.ts > /tmp/rm-dsk.log 2>&1; echo "exit=$?"`
 Expected: FAIL——`Failed to resolve import "../../electron/domains/ai/personalization/memory-file-ipc"`。
 
-- [ ] **Step 3: 写 `memory-file-ipc.ts`**
+- [x] **Step 3: 写 `memory-file-ipc.ts`**
 
 新建 `apps/tianshu-desktop/electron/domains/ai/personalization/memory-file-ipc.ts`：
 
@@ -3441,7 +3441,7 @@ export function registerMemoryFileIpc(face: MemoryFileFace): void {
 }
 ```
 
-- [ ] **Step 4: 白名单与应用装配**
+- [x] **Step 4: 白名单与应用装配**
 
 ① `apps/tianshu-desktop/electron/commons/ipc-channels.ts`：`"personalization:resolveMemorySources",` 那一行所在的括号语句之后（不新增 import）加：
 
@@ -3488,12 +3488,12 @@ import {
     registerMemoryFileIpc(new MemoryFileService());
 ```
 
-- [ ] **Step 5: 跑 IPC 测试确认通过**
+- [x] **Step 5: 跑 IPC 测试确认通过**
 
 Run: `npm run test -w apps/tianshu-desktop -- tests/ai/memory-file-ipc.test.ts tests/commons/ipc-channels.test.ts > /tmp/rm-dsk.log 2>&1; echo "exit=$?"`
 Expected: PASS。
 
-- [ ] **Step 6: 写界面测试（先红）**
+- [x] **Step 6: 写界面测试（先红）**
 
 `apps/tianshu-desktop/tests/app-settings/memory-group.test.tsx` 四处改动：
 
@@ -3616,7 +3616,7 @@ describe("记忆文件行（RM 批，spec 2026-12-22 §5.9）", () => {
 Run: `npm run test -w apps/tianshu-desktop -- tests/app-settings/memory-group.test.tsx tests/app-settings/memory-i18n.test.ts > /tmp/rm-dsk.log 2>&1; echo "exit=$?"`
 Expected: FAIL——界面尚无「记忆文件」行（`Unable to find "settings:memory.file.title"` 等；`MemoryApi` 桩本步已补，失败不在桩上）；i18n 关键 key 缺失。
 
-- [ ] **Step 7: 渲染层 API、界面与文案**
+- [x] **Step 7: 渲染层 API、界面与文案**
 
 ① `apps/tianshu-desktop/src-react/domains/app-settings/api/memory.api.ts`：`MemoryServiceResult` 接口之后加：
 
@@ -3799,12 +3799,12 @@ function MemoryFileRow() {
 
 改完用 node 校验两份 JSON 可解析：`node -e "JSON.parse(require('fs').readFileSync('apps/tianshu-desktop/src-react/i18n/locales/zh-CN/settings.json','utf8')); JSON.parse(require('fs').readFileSync('apps/tianshu-desktop/src-react/i18n/locales/en-US/settings.json','utf8')); console.log('json-ok')"`。
 
-- [ ] **Step 8: 跑界面测试确认通过**
+- [x] **Step 8: 跑界面测试确认通过**
 
 Run: `npm run test -w apps/tianshu-desktop -- tests/app-settings tests/ai/memory-file-ipc.test.ts tests/commons/ipc-channels.test.ts > /tmp/rm-dsk.log 2>&1; echo "exit=$?"`
 Expected: PASS（`tests/app-settings` 整个目录不回归）。
 
-- [ ] **Step 9: lint、类型检查与提交**
+- [x] **Step 9: lint、类型检查与提交**
 
 Run:
 
@@ -3833,7 +3833,7 @@ Expected: 两个 `exit=0`。
 - Consumes: Task 1–6 的最终形态（本任务只写文档，不动代码）。
 - Produces: 新人与后续会话能从 `CLAUDE.md` 与术语表查到两项功能的落点与纪律。
 
-- [ ] **Step 1: CLAUDE.md——数据根条目补两项**
+- [x] **Step 1: CLAUDE.md——数据根条目补两项**
 
 用 Edit 工具做两处**唯一子串**替换（`CLAUDE.md` 的这一行很长，不要整行重写）。
 
@@ -3849,7 +3849,7 @@ Expected: 两个 `exit=0`。
 不入 `BACKUP_ASSET_DIRS`（可由库全量重建）；**记录保留期**（RM 批，2026-12-22，设计见 `docs/superpowers/specs/2026-12-22-transcript-retention-memory-file-design.md` §4）：缺省开启 30 天（设置 → 存储「记录文件保留期」，option `transcriptsRetention`，值 `{ enabled, days }`），core `sweepExpired(days)` 按文件 mtime 按龄删除（候选经会话尾链复核、未收尾回合让位），桌面启动 + 每 24 小时 + 改设置后各扫一次、不受记录开关约束；行不可解析即暂停并告警（宁可不删；归一单份 `parseTranscriptRetention`，天数取 1–3650 的整数、不夹取坏值）；无头端同语义走 `config.yml` 的 `tianshu.transcript.retention`；个人记忆文件（RM 批）落 `memory/<userId>/memory.md`（`memoryUserDir(userId)`）——**画像记忆的真源**，已入 `BACKUP_ASSET_DIRS`（随备份走）
 ```
 
-- [ ] **Step 2: CLAUDE.md——模块化业务域补 personalization 一条**
+- [x] **Step 2: CLAUDE.md——模块化业务域补 personalization 一条**
 
 在「模块化业务域」列表里 `- transcript - 会话记录域（…）` 那一行之后、`- hooks - …` 那一行之前插入一行：
 
@@ -3857,7 +3857,7 @@ Expected: 两个 `exit=0`。
 - personalization - 个性化域（`electron/domains/ai/personalization`：回复风格 / 人设 / 记忆整理与个人记忆文件。**记忆文件**（RM 批，2026-12-22，设计见 `docs/superpowers/specs/2026-12-22-transcript-retention-memory-file-design.md` §5）：画像记忆 `memoryProfile` 的真源是 `<数据根分组>/memory/<userId>/memory.md`（`memory-file.ts`，目录 0700、文件 0600、原子整写）——文件在场文件说了算，option 行 `personalization.<userId>.memoryProfile` 降为影子行（每次写入同步落原文：降级不断忆 + 升级首启 `backfillMemoryFiles` 的回填来源）；读入口 `loadPersonalization(userId)` 与 `settings:getAll` 叠加文件值、每次现读不缓存；写入口四处（指令整理 / 定时整理 / 被控面 `memory-tap` / `settings:set`）收敛到 `persistPersonalizationOption`——画像键先写文件、成功后才落影子行，文件写失败即保存失败、影子行写失败只告警；生效值 = 形态归一后截前 8000 字符而盘上文件不动；目录解析经 `installMemoryFile` 在 `Application` 启动时显式注册（模块不静态依赖 `paths.ts`——未注册即文件面关闭，既有单测零回归）；设置页「记忆文件」行三通道 `personalization:memoryFileInfo / openMemoryFile / revealMemoryFile`（`memory-file-ipc.ts`，动作前确保文件在场）；删除文件不等于清空（回落影子行、下次启动回填）；无头端不实现记忆整理、不接文件面）
 ```
 
-- [ ] **Step 3: 术语表补「记忆」一行**
+- [x] **Step 3: 术语表补「记忆」一行**
 
 `docs/architecture/glossary.md` 的「八、易混词补充」表里，以 ``| `hook` |`` 开头的那一行之后插入一行（单元格内不要出现未转义的竖线）：
 
@@ -3865,7 +3865,7 @@ Expected: 两个 `exit=0`。
 | `记忆` / `memory` | 四个所指：**手动记忆**（`personalization.memory`，设置页手填的长期记忆，option 行）/ **画像记忆**（`memoryProfile`，夜间整理产出的四段式 markdown；真源是**个人记忆文件** `memory/<userId>/memory.md`（RM 批），option 行 `personalization.<userId>.memoryProfile` 只是影子行）/ **项目记忆**（项目资产空间的 `memory.md`，`project-memory.ts`，项目级交接摘要——与个人记忆文件同名不同处）/ 外部产品的 `MEMORY.md`（Claude Code、WorkBuddy 等的记忆文件名，只在逆向笔记与 spec 对照里出现） |
 ```
 
-- [ ] **Step 4: 核对与提交**
+- [x] **Step 4: 核对与提交**
 
 Run: `/usr/bin/grep -c 'RM 批' CLAUDE.md docs/architecture/glossary.md apps/tianshu-server/src/config/config.yml`（期望三处文件都有命中）；`node -e "const t=require('fs').readFileSync('docs/architecture/glossary.md','utf8').split('\n').filter(l=>l.startsWith('| \`记忆\`')); console.log(t.length)"` → `1`。
 
@@ -3899,3 +3899,67 @@ Expected: 八个 `exit=0`。桌面全量的通过数应为「基线 7434 条 + �
 - 类型一致性：`TranscriptRetention { enabled; days }`（core）、`TranscriptRetentionSetting`（渲染层，契约内联同名两字段）、`TianshuTranscriptRetentionConfig`（服务端配置）三者同名同义；`MemoryFileInfo { path; overLimit }` 在 `memory-file.ts` 与 `memory.api.ts` 各声明一次（渲染层不得 import 主进程文件）。
 - 失效函数旧名 `invalidateTranscriptEnabled` 全仓 0 命中（T2 完成后）。
 - `memory-file.ts` 的 import 列表里没有 `commons/paths`；`option-store.ts` / `ipc-channels.ts` 的 import 区没有新增行。
+
+## 执行记录
+
+**执行方式**：SDD（子代理驱动）——每个任务派一个新的实现者（sonnet），任务审阅与范围化复审用 sonnet，整分支终审与终审修复波的复审用 opus（模型全部显式指定）；控制器不自己改代码。执行日期 2026-12-22，分支 `feat/transcript-retention-memory-file`，自 main 起 20 个提交，另加收官文档提交（本记录所在的提交）。裁定全文见 spec §12「执行期裁定」（RM22–RM27）与复杂度台账 P2-18 / P3-41。
+
+### 提交链
+
+| 提交 | 内容 |
+|---|---|
+| `96ff33f0` → `edb1cf7d` → `729fd7e3` | spec（冷拷贝订正；§6 模块表订正，入裁定 RM22）与索引登记 |
+| `b71a8615` | 实施计划（RM-T1..T7，62 步） |
+| `5b05cf82` | RM-T1 core：归一单份 `parseTranscriptRetention`、文件层 `modifiedAt`、投影器按龄清扫 `sweepExpired` |
+| `dfb7af86`、`7b4787e1`、`fa333186`、`e8710e7a`、`2cd6c6d5`、`cc1e6751` | 计划的执行期订正（六次，逐次写进对应任务正文） |
+| `49b77a86` + `8ceee2ed` | RM-T2 桌面门面与设置（含修复轮 1） |
+| `871601d6` | RM-T3 设置页存储分组的保留期行 |
+| `1fff241a` + `589e6342` | RM-T4 无头端配置与定时清扫（含修复轮 1） |
+| `96ccf00f` | RM-T5 记忆文件真源迁移（含 drift 基线 133 → 136 过账） |
+| `3e11733c` | RM-T6 记忆文件行与三通道 |
+| `93cdf274` | RM-T7 CLAUDE.md 与术语表同步 |
+| `8f50a146` | 整分支终审修复波（单提交，18 个文件） |
+
+### 偏离计划之处
+
+本文件正文是计划定稿时的形态。下面几处落地代码与正文不同，以代码为准：
+
+- **RM-T2（`sweepExpired` 与清扫日志）**：正文里的 `sweepExpired()` 已被 `sweepExpiredWithInfo()`（返回 `{ removed, days }`，一次归一）取代实现，`sweepExpired()` 是只返回删除数的薄包装；定时器与设置通道调前者，`runRetentionSweep` 记 `transcripts 保留期清扫：目录 …，保留 … 天，删除过期文件 … 个`。正文里的旧日志行（约 :993）不再使用。`setTranscriptRetention` 的写法由「typeof 判断的合并式」改为「缺席才继承当前值，在场值交给 `isTranscriptRetentionValid` 单一闸拒绝」，并多一道非对象 patch 的闸（RM23）。`settings:set` 直写保留期同样失效门面读值缓存（RM24）。
+- **RM-T3（保留期行）**：开关关闭与未装载时天数输入框是「禁用」而非正文最初写的「隐藏」（派发前已按 spec §4.4 订正）；回车提交后不再程序化离焦（修复波，见下）。新测试文件是 8 条 + 修复波的 1 条。
+- **RM-T4（无头端）**：保留期清扫的收尾（记 info / 记 warn）抽成一个助手，定时器回调与启动清扫共用；两条保留期用例改由 describe 级 `afterEach` 清场。
+- **RM-T5（记忆文件）**：`writeFileAtomically` 的 `writeFile` / `chmod` / `rename` 全在 try 内，任一步失败都清理临时文件；临时名带 PID 与时间戳。
+- **RM-T6（记忆文件行）**：`MemoryFileRow` 接 `userId`，查询键是 `["personalization", "memory-file", userId]`；`REVEAL_FAILED` 抛错带 `{ cause: error }`。
+- **超限文案**：`memory.file.overLimit` 改为写明「下一次 AI 整理会基于前 8000 字符重写文件，超出的部分会丢失」（RM26）。
+
+### 执行期裁定（按任务）
+
+- 派发前：RM-T3 的「隐藏」与 spec §4.4 的「禁用」不符——按 spec 订正计划。
+- RM-T2：实现者上报简报三处内部矛盾（测试直写未建目录、直调处理器缺事件占位、合并式写法与同任务的测试及 spec §4.1 矛盾），按 spec 与测试意图修正并经审阅核实。任务审阅后两条 Minor 升格进修复轮而不是留到终审：`settings:set` 写保留期不失效门面缓存、写后清扫未走 `runRetentionSweep`——改动都在本任务文件内，且 RM-T5 还会动同一段，早修免得往上叠。
+- RM-T4：计划用例一在共享目录留下 400 天前的文件、被用例二一并删除——每条用例清掉自己留下的文件；`as NodeJS.Timeout` 的折行是 TS 语法错误，机械修正；清扫收尾两处逐字重复，按「重复两次即抽取」修。
+- RM-T5：计划的「影子行写失败」用例给 `updateMany` 与 `create` 各排一次性拒绝，前者先抛、后者永不消费并泄漏到后续用例（`vi.clearAllMocks()` 不清一次性队列）——删掉不可达的一行；drift 基线随任务过账并把理由写进 manifest 的 note（RM27）。
+- RM-T6：两处执行级偏离（`{ cause: error }`、新测试组清调用计数）经审阅核实为行为保持。
+- 终审修复波的范围：3 条 Important + 1 条必须修的延期 Minor，外加各自一两行的顺手项；超出这个量级的留台账。
+
+### 终审
+
+整分支终审（opus，审阅覆盖 19 个提交）结论「With fixes」：Critical 0 / Important 3 / Minor 11；执行期裁定逐条独立评估，无一被否。3 条 Important 是：回车提交保留天数会发两次请求（任务审阅曾把它判为幂等——jsdom 对未聚焦元素的 `blur()` 是空操作，当时的用例没有 `focus()`，这条路径根本没执行）、桌面清扫日志缺目录与天数、记忆文件行查询键缺 userId。修复波 `8f50a146` 一次派发，范围化复审（opus）判八组发现全部 ADDRESSED、修复 diff 内新增 Critical 0 / Important 0 / Minor 1（`setTranscriptRetention` 因新增的四行非对象闸到 23 行，超「函数不超过 20 行」规则，登记 P3-41）。
+
+### 延期 Minor 的去向
+
+- 修复波收掉：T1-1（两个超长函数拆分）、T1-3（归一表补「enabled 缺席」一行）、T3-2（回车双提交）、T3-3（注释）、T5-1（根因注释）、T5-2（临时文件名）、T6-4（查询键）、T7-1（CLAUDE.md 措辞）、T6-2 的注释部分；终审新列的 Minor 里收掉 8 条（非对象 patch 错误码、原子写清理范围、超限文案、CLAUDE.md 措辞、`run` 注释、spec §11.6 限定、§9 代价表两行、服务端用例清场）。
+- 判不成立：T6-1（lint 规则 `preserve-caught-error` 查无实据）、T7-2（报告计数措辞）。
+- 留到后续（登记复杂度台账）：P2-18——画像读面的两处按用户隔离缺口（两个 `["personalization"]` 查询键不含 userId；通用 `settings:set` 可写任意 `personalization.<userId>.memoryProfile` 键），均为本批之前的既有行为；P3-41——本批的观察项与已知近似（时钟向前跳变、超限文件被整理截短、`fileInfo` 补建来源、无头端 malformed 重复告警、记忆文件行错误码映射与 i18n、启动回填竞窗、生产装配无直接测试、保留期面的零碎、复审新增的 23 行函数与 `daysOf` 重复调用、服务端 spec 清场范围）。
+
+### 验证
+
+- 每个任务：实现者跑受影响的测试并附先红后绿证据，任务审阅核对报告与 diff。
+- 整分支矩阵两次全零，每次 18 步：修复波之前的树 `cc1e6751`（预跑）与修复波之后的树 `8f50a146`（定稿）。定稿数字：packages 61 个文件 1091 条；桌面 642 个文件 7494 条；服务端 160 套件 1744 条；两端 lint、typecheck、drift（59 对，告警 0 / 错误 0）、reach 全 0；服务端冒烟 PASS 64 / FAIL 0；uitest 冒烟 PASS 61 / FAIL 0 / SKIP 0；relay 抓帧 E2E 10/10；UI 冒烟 E2E 5/5；`tracked-changes-after=0`。
+- spec §11 的 1–9 条是人工验收步骤，未在本批实跑应用（按代码路径与单测核对）；第 10 条即上面的矩阵。
+
+### 执行期教训
+
+- **依赖副作用的用例要先制造副作用的前提**：jsdom 对未聚焦元素的 `blur()` 是空操作，「回车后离焦」的用例没有先 `focus()`，双提交从任务审阅一路漏到终审。
+- **`vi.clearAllMocks()` 不清一次性 mock 队列**：`mockRejectedValueOnce` 的残留会被后面的用例吃掉，表现为「无关用例莫名的拒绝」。
+- **计划里的完整代码要和它自己的测试对读**：RM-T2 的合并式写法、RM-T5 的一次性拒绝、RM-T4 的共享目录残留，都是「代码与同任务的测试互相矛盾」；派发前的预检核了锚点与清单，没核这层语义。
+- **直调 IPC 处理器要带事件占位**：`handlerOf(通道)(undefined, …参数)`。
+- **打桩计触发要看被调的是哪个方法**：门面加了带信息的新入口后，原先对 `sweepExpired` 打桩的用例要跟着换桩对象，否则计数为 0。

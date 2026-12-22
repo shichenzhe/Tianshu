@@ -43,7 +43,7 @@ interface UserActions {
 /**
  * 用户 Store 类型
  */
-type UserStore = UserState & UserActions;
+export type UserStore = UserState & UserActions;
 
 /**
  * 初始状态

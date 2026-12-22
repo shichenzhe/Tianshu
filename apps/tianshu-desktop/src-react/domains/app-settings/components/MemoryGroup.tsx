@@ -863,8 +863,8 @@ function DisabledNotice() {
 }
 
 /** 记忆文件行（MF，RM19）：路径 + 打开 / 显示位置 + 超限提示；信息取不到时不渲染。
- *  查询键并入 userId——登出不清全局 QueryClient 缓存，键不含用户会让下一个
- *  登录用户最长 30 秒命中前一用户的路径与动作 */
+ *  查询键并入 userId——与登录时清空缓存（lib/query-cache-session.ts）互为
+ *  双保险：键不含用户时，换号后的组件重挂载可能命中前一用户的路径与动作 */
 function MemoryFileRow({ userId }: { userId: number }) {
   const { t } = useTranslation(["settings"]);
   const { data: info } = useQuery({

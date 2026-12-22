@@ -15,6 +15,7 @@ import { registerMainWindowNavigate } from "@/domains/ai/file-window/lib/main-wi
 import { initUiDriveListener } from "@/domains/ai/server/lib/ui-drive-listener";
 import { initHookEvents } from "@/domains/ai/hooks/lib/hook-events";
 import { registerQueryInvalidation } from "@/lib/query-invalidate-events";
+import { registerQueryCacheSession } from "@/lib/query-cache-session";
 import { hostScopedQueryHash } from "@/domains/ai/host-routing/host-query";
 import "./i18n";
 import { initLocale } from "./i18n";
@@ -62,6 +63,10 @@ const queryClient = new QueryClient({
 
 // changed 事件 → 缓存失效常驻注册（app 级：组件级监听随路由卸载丢事件）
 registerQueryInvalidation(queryClient);
+
+// 登录用户变化 → 清空查询缓存常驻注册（RM 清偿批，spec §13.1）：换号登录
+// 不沿用上一个用户的数据（见 lib/query-cache-session.ts 头注释）
+registerQueryCacheSession(queryClient);
 
 // 确保存在 root 元素
 let rootElement = document.getElementById("root");

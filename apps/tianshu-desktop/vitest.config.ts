@@ -17,7 +17,8 @@ export default defineConfig({
       ),
       // 双 ABI 根治（2026-11-04-abi-dual-copy）：vitest 全依赖图（含
       // @prisma/adapter-better-sqlite3 的 require）改吃 .native-node 的
-      // node-ABI 副本；主 node_modules 常驻 Electron ABI 供 dev/打包
+      // node-ABI 副本（适配器须内联，见 test.server.deps.inline）；
+      // 主 node_modules 常驻 Electron ABI 供 dev/打包
       "better-sqlite3": path.resolve(
         import.meta.dirname,
         ".native-node/node_modules/better-sqlite3",
@@ -41,5 +42,13 @@ export default defineConfig({
     ],
     // 全局隔离数据根（tests/setup.ts）：防 jwt-secret 等落盘副作用写真实 ~/.tianshu
     setupFiles: ["tests/setup.ts"],
+    server: {
+      deps: {
+        // 真库集成测试（RM 清偿批，spec §13.4）：Prisma 的 better-sqlite3 适配器
+        // 默认被外部化、其 require 不经上面的 better-sqlite3 别名——内联后
+        // 才能吃到 .native-node 的 node-ABI 副本（先例 tests/ai/rm-acceptance.test.ts）
+        inline: ["@prisma/adapter-better-sqlite3"],
+      },
+    },
   },
 });

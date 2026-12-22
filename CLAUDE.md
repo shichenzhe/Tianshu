@@ -265,7 +265,7 @@ npm run typecheck -w apps/tianshu-mobile   # tsc
 - 硬件加速已禁用
 - 构建时自动复制 `script` 与 `docs/update-log.md` 到 `dist-electron`（Prisma 客户端随主进程打包内联）
 - tianshu-server 独立部署（`node dist/src/main.js` / Dockerfile），桌面端安装包**不内嵌**（2026-10-27 拆除内嵌裁定）；本地无头端仅 dev 态（spawn 兄弟仓产物，`startLocalServer` 通道保留经 IPC/脚本可达，打包态前置拒绝）；monorepo 内路径，无兄弟仓依赖；server Docker 全栈部署经 `apps/tianshu-server/docker-compose.yml`（server 镜像基于 Playwright 基座 v1.65.1-noble）——compose `TIANSHU_DATA_ROOT=/app/data` 把数据根整体上卷到 server-data 卷：SQLite 主库与 uitest baselines/runs/截图/浏览器下载等子树随根入卷长寿命（容器重建不弃）
-- 双 ABI 常备（2026-11-04 双 ABI 根治）：主 node_modules 的 better-sqlite3 常驻 Electron ABI 供 dev/打包；`apps/tianshu-desktop/.native-node/` 装同版本 node-ABI 副本供 vitest 经 alias 消费
+- 双 ABI 常备（2026-11-04 双 ABI 根治）：主 node_modules 的 better-sqlite3 常驻 Electron ABI 供 dev/打包；`apps/tianshu-desktop/.native-node/` 装同版本 node-ABI 副本供 vitest 经 alias 消费；真库集成测试的先例是 `tests/ai/rm-acceptance.test.ts`——vitest 配置把 `@prisma/adapter-better-sqlite3` 内联（否则它的 require 不经别名、吃到 Electron ABI 那一份），测试里对临时数据根跑 `runMigrations` 建表，electron 用 `vi.mock` 桩
 - **勿再手动 `npm rebuild better-sqlite3` 来回切换 ABI**——两端互不覆盖，rebuild 反而破坏另一端
 - 副本装配随根 postinstall 自动跑；失败（或缺失）时跑 `npm run setup:native-node` 修复后再跑真库测试
 - 原生自愈（2026-11-04）：postinstall 末段 `setup:native` 三件套一次验齐/修好（主树 Electron ABI 瀑布修：冷缓存→本机 app asar→源码编译；node-ABI 副本；mobile nativewind 本地树），任一失败非零退出+分级报告，手动修复入口 `npm run setup:native`

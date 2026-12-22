@@ -4,7 +4,10 @@
  * automationRun.uitestResultJson（UitestResultItem[]）逐用例状态徽标
  * （五枚举 passed/failed/error/case_missing/skipped）+ 通过率（执行项
  * 口径，R17——skipped/case_missing 不参与，执行项为零省率段）+ 每项
- * 「查看用例」跳转 /module/ai/uitest/case/:id。防御性解析（T3 known
+ * 「查看用例」：条目带 runId 进那次运行的结果页 /module/ai/uitest/runs/:runId
+ * （运行已被清理时结果页有现成的「这次运行不存在或已被清理」态），没有
+ * runId（case_missing / skipped）才跳用例 /module/ai/uitest/case/:id（DR 批4
+ * Task 16，裁定 B4-41）。防御性解析（T3 known
  * boundary：64KB 截断可致非法 JSON）——失败显示降级文案不崩；空数组
  * （executeUitestTask 批前异常路径恒写 "[]"）显错误文案不渲染空盒。
  * 工程版批 6 扩（EN16）：failed 项带 failureHint 时状态徽标旁追加
@@ -170,7 +173,13 @@ export function UitestRunAggregate({ run }: { run: RunRecord }) {
             variant="ghost"
             size="sm"
             className="h-6 shrink-0 px-1.5 text-xs text-muted-foreground hover:bg-primary-subtle hover:text-primary"
-            onClick={() => navigate(`/module/ai/uitest/case/${item.caseId}`)}
+            onClick={() =>
+              navigate(
+                item.runId !== undefined
+                  ? `/module/ai/uitest/runs/${item.runId}`
+                  : `/module/ai/uitest/case/${item.caseId}`,
+              )
+            }
           >
             {t("chat:automation.history.uitestViewCase")}
             <ChevronRight className="h-3 w-3" />

@@ -14,7 +14,8 @@
  *   提示一次——点「刷新」失败不能像没反应）。
  * - 空态两种（DR27）：目录范围里一个用例都没有（也没有筛选在生效）——图标、
  *   「还没有用例」、「新建用例」、一行提示、「去新建任务」链接，外加「刷新」
- *   （工具条随表格缺席，否则远程 / 他处新建的用例在本页没有手动重拉的手段）；
+ *   （工具条随表格缺席，否则远程 / 他处新建的用例在本页没有手动重拉的手段）——这一种
+ *   是 components/no-cases-state 的 NoCasesState（DR 批4 Task 7 起与概览页共用）；
  *   筛选或统计条把行筛光了——「没有符合条件的用例」加「清除筛选」。
  * - 统计条：全部 / 通过 / 失败 / 运行中（为 0 时不显示）/ 未运行 / 不稳定，
  *   计数按目录范围内的全部行算（不受搜索和筛选影响）；点亮的一格再点一次
@@ -46,18 +47,9 @@ import {
 } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import {
-  CircleAlert,
-  FlaskConical,
-  Link2,
-  Loader2,
-  Plus,
-  RefreshCw,
-  Search,
-} from "lucide-react";
+import { CircleAlert, Loader2, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
@@ -76,6 +68,7 @@ import { CaseTable } from "../components/case-table/case-table";
 import { CaseToolbar } from "../components/case-table/case-toolbar";
 import { useConfirm } from "../components/confirm-dialog";
 import { EmptyState } from "../components/empty-state";
+import { NoCasesState } from "../components/no-cases-state";
 import { StatChips, type Chip } from "../components/stat-chips";
 import {
   UitestApi,
@@ -641,54 +634,6 @@ function ErrorState({
         {t("uitest:list.retry")}
       </Button>
     </div>
-  );
-}
-
-/** 一个用例都没有（DR27）：新建用例、去对话里让 AI 录制、刷新 */
-function NoCasesState({
-  canCreate,
-  fetching,
-  onRefresh,
-  onCreate,
-}: {
-  canCreate: boolean;
-  fetching: boolean;
-  onRefresh: () => void;
-  onCreate: () => void;
-}) {
-  const { t } = useTranslation(["uitest"]);
-  return (
-    <EmptyState
-      icon={<FlaskConical className="h-12 w-12" aria-hidden="true" />}
-      title={t("uitest:list.emptyTitle")}
-      description={t("uitest:list.emptyHint")}
-      actions={
-        <>
-          <Button onClick={onCreate} disabled={!canCreate}>
-            <Plus aria-hidden="true" />
-            {t("uitest:list.createButton")}
-          </Button>
-          <Button
-            variant="outline"
-            className="hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
-            onClick={onRefresh}
-          >
-            {/* 在途转圈：远程 / 他处新建的用例靠它手动拉回来 */}
-            <RefreshCw
-              className={cn(fetching && "animate-spin")}
-              aria-hidden="true"
-            />
-            {t("uitest:list.refreshButton")}
-          </Button>
-          <Button asChild variant="link">
-            <Link to="/module/ai/new">
-              <Link2 aria-hidden="true" />
-              {t("uitest:list.goNewTask")}
-            </Link>
-          </Button>
-        </>
-      }
-    />
   );
 }
 

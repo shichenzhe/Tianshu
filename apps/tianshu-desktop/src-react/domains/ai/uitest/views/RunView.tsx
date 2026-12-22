@@ -67,7 +67,6 @@ import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import type { UitestTrace } from "@tianshu/core/uitest/runner";
 import {
   UitestApi,
-  type UitestCaseRow,
   type UitestRunDetail,
   type UitestRunRow,
   type UitestRunStatus,
@@ -84,12 +83,12 @@ import {
   StepListPane,
   type StepCounts,
 } from "../components/run-viewer/step-list-pane";
+import { useHealLaunch } from "../hooks/use-heal";
 import { useRunFrames, useRunStartedFollow } from "../hooks/use-run-observe";
 import { stepScreenshotsEnabled } from "../lib/case-config";
 import { caseDetailKey } from "../lib/case-detail-route";
 import { isPublished } from "../lib/case-table";
 import { parseStepsOrEmpty } from "../lib/display";
-import { buildHealPrompt, HEAL_PROMPT_STORAGE_KEY } from "../lib/heal-prompt";
 import { hasPreviousEntry } from "../lib/history-entry";
 import { RUNS_PATH } from "../lib/run-list";
 import {
@@ -253,23 +252,6 @@ function useRerun(caseId: number): {
   }
 
   return { starting, run };
-}
-
-/** 「让 AI 修复」（照旧详情页 handleHeal）：prompt 写 sessionStorage 后跳新建
- *  任务页（预填不自动发送）；用例不在无从修——调用方不出入口，这里再守一道 */
-function useHeal(
-  run: UitestRunRow,
-  steps: UitestStepRow[],
-  caseRow: UitestCaseRow | null,
-): () => void {
-  const { t } = useTranslation(["uitest"]);
-  const navigate = useNavigate();
-  return () => {
-    if (caseRow === null) return;
-    const prompt = buildHealPrompt(t, { caseRow, run, steps });
-    sessionStorage.setItem(HEAL_PROMPT_STORAGE_KEY, prompt);
-    navigate("/module/ai/new");
-  };
 }
 
 /** 「返回」按钮的去处（R-17；判据单份在 lib/history-entry——用例详情页共用，
@@ -530,7 +512,14 @@ function RunPage({
   );
   // 劝开只对私有行（团队只读行改不了配置，V-08）
   const canSuggestConfig = caseRow !== null && !isPublished(caseRow);
-  const heal = useHeal(run, steps, caseRow);
+  // 「让 AI 修复」：prompt 写 sessionStorage 后跳新建任务页（预填不自动发送），出口
+  // 单份在 hooks/use-heal（DR 批4 Task 7 起与概览共用）；用例不在无从修——调用方
+  // 不出入口，这里再守一道
+  const launchHeal = useHealLaunch();
+  const heal = () => {
+    if (caseRow === null) return;
+    launchHeal({ caseRow, run, steps });
+  };
   const back = useBack();
   return (
     <>

@@ -50,7 +50,7 @@
 - Consumes: 本文件既有的 `filePathOf`、`readMemoryFile`、`warn`、`normalizeMemoryText`、`effectiveMemoryText`、`MEMORY_PROFILE_LIMIT`。
 - Produces: `export const MEMORY_COMPILE_INPUT_LIMIT = MEMORY_PROFILE_LIMIT * 2`（16000）；`export async function readMemoryCompileText(userId: number, fallback: string): Promise<string>`——文件在场取全文（形态归一、截前 16000 字符），文件缺席 / 读失败 / 文件面未装配回落 `fallback`，不外抛。
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
 
 `tests/ai/memory-file.test.ts`：从 `memory-file` 的 import 列表里补 `MEMORY_COMPILE_INPUT_LIMIT`（放在 `MEMORY_PROFILE_LIMIT` 之前）与 `readMemoryCompileText`（放在 `readMemoryProfile` 之前）；在 `describe("读叠加（RM15）"` 之前插入：
 
@@ -99,12 +99,12 @@ describe("readMemoryCompileText（整理输入取全文，RM34）", () => {
 
 文件头注释的要点列表里补一行 `- 整理输入取全文、带安全帽、缺席回落（RM34）`。
 
-- [ ] **Step 2: 跑测试确认失败**
+- [x] **Step 2: 跑测试确认失败**
 
 Run: `cd apps/tianshu-desktop && npm run test -- tests/ai/memory-file.test.ts > /tmp/rmp2-t1-red.log 2>&1; echo "exit=$?"`
 Expected: FAIL——新 describe 的 6 条全红（`readMemoryCompileText is not a function`），其余用例照常绿。
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 `memory-file.ts` 三处改动。
 
@@ -173,20 +173,20 @@ export async function readMemoryCompileText(
 }
 ```
 
-- [ ] **Step 4: 跑测试确认通过**
+- [x] **Step 4: 跑测试确认通过**
 
 Run: `cd apps/tianshu-desktop && npm run test -- tests/ai/memory-file.test.ts > /tmp/rmp2-t1-green.log 2>&1; echo "exit=$?"`
 Expected: PASS（新增 6 条 + 既有用例全绿）。
 
 可红性确认：把 `compileInputText` 里的 `.slice(0, MEMORY_COMPILE_INPUT_LIMIT)` 临时换成 `effectiveMemoryText(raw)` 再跑，应当红在「超过画像上限的文件」（返回 8000 而不是 9000）；确认完恢复。
 
-- [ ] **Step 5: lint 与 typecheck**
+- [x] **Step 5: lint 与 typecheck**
 
 Run: `cd apps/tianshu-desktop && npm run lint > /tmp/rmp2-t1-lint.log 2>&1; echo "exit=$?"`
 Run: `npm run typecheck > /tmp/rmp2-t1-tsc.log 2>&1; echo "exit=$?"`
 Expected: 两个 `exit=0`；`/tmp/rmp2-t1-lint.log` 里没有 `warning` / `problem` 行。
 
-- [ ] **Step 6: 提交**
+- [x] **Step 6: 提交**
 
 ```bash
 /usr/bin/git add apps/tianshu-desktop/electron/domains/ai/personalization/memory-file.ts apps/tianshu-desktop/tests/ai/memory-file.test.ts
@@ -207,7 +207,7 @@ Expected: 两个 `exit=0`；`/tmp/rmp2-t1-lint.log` 里没有 `warning` / `probl
 - Consumes: 任务 1 的 `readMemoryCompileText(userId, fallback)`。
 - Produces: `MemoryService` 生产装配的 `loadConfig` 改为模块级 `loadCompileConfig(userId): Promise<PersonalizationConfig>`（`memoryProfile` 字段是整理输入用的全文）；`MemoryScheduler` 新增私有方法 `currentMemoryOf(userId): Promise<string>`；`buildCompileUserPrompt` / `buildInstructionUserPrompt` 签名不变。
 
-- [ ] **Step 1: 写超限说明的失败测试**
+- [x] **Step 1: 写超限说明的失败测试**
 
 `tests/ai/memory-compiler.test.ts`：从 `memory-compiler` 的 import 列表里补 `MEMORY_PROFILE_LIMIT`（放在 `MEMORY_COMPILER_SYSTEM_PROMPT` 之前）。在 `describe("prompt 构建")` 的最后一条（「当前记忆为空时以（空）占位」）之后补两条：
 
@@ -265,12 +265,12 @@ Expected: 两个 `exit=0`；`/tmp/rmp2-t1-lint.log` 里没有 `warning` / `probl
   });
 ```
 
-- [ ] **Step 2: 跑测试确认失败**
+- [x] **Step 2: 跑测试确认失败**
 
 Run: `cd apps/tianshu-desktop && npm run test -- tests/ai/memory-compiler.test.ts > /tmp/rmp2-t2a-red.log 2>&1; echo "exit=$?"`
 Expected: FAIL——「超限说明」与「当前记忆超限」两条红（prompt 里没有「注意：」），「未超限的 prompt 与改动前逐字一致」绿。
 
-- [ ] **Step 3: 实现超限说明**
+- [x] **Step 3: 实现超限说明**
 
 `memory-compiler.ts`：把 `buildCompileUserPrompt` 与 `buildInstructionUserPrompt` 两个函数替换成下面三段（`MEMORY_PROFILE_LIMIT` 已在 import 列表里）：
 
@@ -308,12 +308,12 @@ export function buildInstructionUserPrompt(
 
 注意：提示词字符串里的换行是模板字面量里的 `\n` 转义序列（源码里是反斜杠加 n 两个字符），不要写成真的换行。
 
-- [ ] **Step 4: 跑测试确认通过**
+- [x] **Step 4: 跑测试确认通过**
 
 Run: `cd apps/tianshu-desktop && npm run test -- tests/ai/memory-compiler.test.ts > /tmp/rmp2-t2a-green.log 2>&1; echo "exit=$?"`
 Expected: PASS。
 
-- [ ] **Step 5: 写两处生产装配的失败测试（执行级）**
+- [x] **Step 5: 写两处生产装配的失败测试（执行级）**
 
 (a) `tests/ai/memory-service.test.ts`：
 
@@ -468,12 +468,12 @@ describe("整理输入取记忆文件全文（RM34，生产装配）", () => {
 });
 ```
 
-- [ ] **Step 6: 跑两份测试确认失败**
+- [x] **Step 6: 跑两份测试确认失败**
 
 Run: `cd apps/tianshu-desktop && npm run test -- tests/ai/memory-service.test.ts tests/ai/memory-scheduler.test.ts > /tmp/rmp2-t2b-red.log 2>&1; echo "exit=$?"`
 Expected: FAIL——两条新用例红在 `currentMemory`：断言期望 9000 字符的全文，实际是截到 8000 的生效副本；其余用例绿。
 
-- [ ] **Step 7: 改两处生产装配**
+- [x] **Step 7: 改两处生产装配**
 
 (a) `memory.service.ts`：
 
@@ -559,20 +559,20 @@ import 段把 `import { persistPersonalizationOption } from "./memory-file";` �
 
 两个早退合成一个（无对话材料时不再白跑一次模型解析，可观察行为不变），`compileOnce` 由 22 行回到 20 行。
 
-- [ ] **Step 8: 跑受影响的测试确认通过**
+- [x] **Step 8: 跑受影响的测试确认通过**
 
 Run: `cd apps/tianshu-desktop && npm run test -- tests/ai/memory-service.test.ts tests/ai/memory-scheduler.test.ts tests/ai/memory-compiler.test.ts tests/ai/memory-file.test.ts tests/ai/memory-write-path-binding.test.ts > /tmp/rmp2-t2b-green.log 2>&1; echo "exit=$?"`
 Expected: PASS（含源码接线钉：`memory.service` / `memory-scheduler` 仍无 `setAppOption` 直写画像键）。
 
 可红性确认：把 `memory.service.ts` 里 `loadConfig: loadCompileConfig,` 临时改回 `loadConfig: (userId) => loadPersonalization(userId),` 再跑 `memory-service.test.ts`，应当只有「生产装配」那条红；把 `memory-scheduler.ts` 的 `currentMemoryOf` 里 `readMemoryCompileText(userId, config.memoryProfile)` 临时换成 `config.memoryProfile` 再跑 `memory-scheduler.test.ts`，应当只有「整理输入取记忆文件全文」那条红；确认完恢复。
 
-- [ ] **Step 9: lint 与 typecheck**
+- [x] **Step 9: lint 与 typecheck**
 
 Run: `cd apps/tianshu-desktop && npm run lint > /tmp/rmp2-t2-lint.log 2>&1; echo "exit=$?"`
 Run: `npm run typecheck > /tmp/rmp2-t2-tsc.log 2>&1; echo "exit=$?"`
 Expected: 两个 `exit=0`；lint 日志里没有 `warning` / `problem` 行。
 
-- [ ] **Step 10: 提交**
+- [x] **Step 10: 提交**
 
 ```bash
 /usr/bin/git add apps/tianshu-desktop/electron/domains/ai/personalization/memory-compiler.ts apps/tianshu-desktop/electron/domains/ai/personalization/memory.service.ts apps/tianshu-desktop/electron/domains/ai/personalization/memory-scheduler.ts apps/tianshu-desktop/tests/ai/memory-compiler.test.ts apps/tianshu-desktop/tests/ai/memory-service.test.ts apps/tianshu-desktop/tests/ai/memory-scheduler.test.ts
@@ -592,7 +592,7 @@ Expected: 两个 `exit=0`；lint 日志里没有 `warning` / `problem` 行。
 - Consumes: 任务 2 的生产装配（`MemoryService.compileNow` 喂给 `compileMemory` 的 `currentMemory` 是全文）。
 - Produces: 无新导出。`rm-acceptance.test.ts` 的 `seedSession` 多一个可选参 `userId`（缺省 4201）。
 
-- [ ] **Step 1: 写验收条目的失败测试**
+- [x] **Step 1: 写验收条目的失败测试**
 
 `tests/ai/rm-acceptance.test.ts` 六处改动。
 
@@ -709,12 +709,12 @@ async function runMigrationsQuietly(): Promise<void> {
 
 文件头注释的「§11.5 … §11.8 …」一句之后补「§11.10 的模型调用是替身」。
 
-- [ ] **Step 2: 跑验收测试确认失败**
+- [x] **Step 2: 跑验收测试确认失败**
 
 Run: `cd apps/tianshu-desktop && npm run test -- tests/ai/rm-acceptance.test.ts > /tmp/rmp2-t3-red.log 2>&1; echo "exit=$?"`
 Expected: FAIL——§11.10 红在 `expect(fed).toBe(full)`（拿到 8000 字符的生效副本），§11.1–§11.9 照常绿。
 
-- [ ] **Step 3: 改超限提示文案**
+- [x] **Step 3: 改超限提示文案**
 
 两份 `settings.json` 的 `memory.file.overLimit` 只改值、不改键：
 
@@ -732,7 +732,7 @@ Expected: FAIL——§11.10 红在 `expect(fed).toBe(full)`（拿到 8000 字符
 
 界面测试断言的是键名与插值（`settings:memory.file.overLimit:{"limit":8000}`），不需要改。
 
-- [ ] **Step 4: 收两处测试侧小项**
+- [x] **Step 4: 收两处测试侧小项**
 
 (a) `apps/tianshu-server/test/core/transcript-options.spec.ts`：`describe` 之前补助手，两条数据根用例改成（各自原来的注释并入助手头注释）：
 
@@ -777,7 +777,7 @@ function withDataRootEnv<T>(value: string | undefined, body: () => T): T {
 
 (b) 验收集成测试的迁移输出：已在本任务 Step 1 (d) 完成（`runMigrationsQuietly`）。
 
-- [ ] **Step 5: 跑测试确认通过**
+- [x] **Step 5: 跑测试确认通过**
 
 Run: `cd apps/tianshu-desktop && npm run test -- tests/ai/rm-acceptance.test.ts > /tmp/rmp2-t3-dsk.log 2>&1; echo "exit=$?"`
 Run: `cd apps/tianshu-desktop && npm run test -- tests/app-settings tests/ai/memory-file.test.ts tests/ai/memory-file-ipc.test.ts > /tmp/rmp2-t3-reg.log 2>&1; echo "exit=$?"`
@@ -786,14 +786,14 @@ Expected: 三个 `exit=0`；`/tmp/rmp2-t3-dsk.log` 的输出里没有 `execute s
 
 可红性确认（服务端）：把 `withDataRootEnv` 里的赋值 `process.env.TIANSHU_DATA_ROOT = value;` 临时删掉再跑，第一条用例应当红在 `dataRoot` 为空串（环境变量没设上）——证明断言经由助手成立、不是碰巧绿；确认完恢复。
 
-- [ ] **Step 6: lint 与 typecheck**
+- [x] **Step 6: lint 与 typecheck**
 
 Run: `cd apps/tianshu-desktop && npm run lint > /tmp/rmp2-t3-lint-dsk.log 2>&1; echo "exit=$?"`
 Run: `cd apps/tianshu-desktop && npm run lint -w apps/tianshu-server > /tmp/rmp2-t3-lint-srv.log 2>&1; echo "exit=$?"`
 Run: `npm run typecheck > /tmp/rmp2-t3-tsc.log 2>&1; echo "exit=$?"`
 Expected: 三个 `exit=0`；两份 lint 日志里没有 `warning` / `problem` 行。
 
-- [ ] **Step 7: 提交**
+- [x] **Step 7: 提交**
 
 ```bash
 /usr/bin/git add apps/tianshu-desktop/src-react/i18n/locales/zh-CN/settings.json apps/tianshu-desktop/src-react/i18n/locales/en-US/settings.json apps/tianshu-desktop/tests/ai/rm-acceptance.test.ts apps/tianshu-server/test/core/transcript-options.spec.ts
@@ -813,19 +813,19 @@ Expected: 三个 `exit=0`；两份 lint 日志里没有 `warning` / `problem` �
 - Modify: `CLAUDE.md`
 - Modify: 本计划（勾选步骤 + 文末「## 执行记录」）
 
-- [ ] **Step 1: spec 补记**
+- [x] **Step 1: spec 补记**
 
 §12 末尾按实际执行补裁定的代价列；RM26 行末加「（RM34 修订）」；§14 按落地代码核对一遍，偏离设计的地方以代码为准改写 §14。
 
-- [ ] **Step 2: 复杂度台账过账**
+- [x] **Step 2: 复杂度台账过账**
 
 P3-41 划掉本批收掉的条目（超限文件被整理截短、两处装配钉非执行级、服务端 spec 的重复块、红跑迁移输出），余下的重列；不新增条目，除非执行期审阅登记了新的观察项。
 
-- [ ] **Step 3: CLAUDE.md 与索引**
+- [x] **Step 3: CLAUDE.md 与索引**
 
 个性化域条目里「生效值 = 形态归一后截前 8000 字符而盘上文件不动」之后补一句整理输入的口径（带上裁定编号与安全帽数值）；`docs/superpowers/specs/README.md` 的 RM 行补「RM34–RM38（清偿批 2，§14）」。
 
-- [ ] **Step 4: 计划收尾**
+- [x] **Step 4: 计划收尾**
 
 勾选全部步骤、追加「## 执行记录」（提交链、偏离计划之处、执行期裁定、终审结论、验证数字、执行期教训），提交：
 
@@ -833,3 +833,67 @@ P3-41 划掉本批收掉的条目（超限文件被整理截短、两处装配�
 /usr/bin/git add docs/superpowers/specs/2026-12-22-transcript-retention-memory-file-design.md docs/superpowers/specs/README.md docs/architecture/complexity-budget.md CLAUDE.md docs/superpowers/plans/2026-12-22-transcript-retention-memory-file-parkings-2.md
 /usr/bin/git commit -m "docs(rm): 清偿批 2 收官——spec §14 与裁定 RM34–RM38 的代价补记、复杂度台账 P3-41 过账、CLAUDE.md 个性化域补整理输入口径、计划执行记录"
 ```
+
+## 执行记录
+
+**执行方式**：SDD（子代理驱动）——三个实现任务各派一个新的实现者（sonnet）；任务审阅里任务 1 用 sonnet、任务 2 与任务 3 用 opus；整分支终审用 opus；终审后的修复波由一个新的实现者（sonnet）落地，范围化复审用 sonnet（模型全部显式指定）；控制器不自己改代码，文档过账由控制器在收官提交里做。执行日期 2026-12-22，分支 `chore/transcript-retention-memory-file-parkings-2`，自 main `257d89bb` 起，另加收官文档提交（本记录所在的提交）。裁定全文见 spec §12 末尾的 RM34–RM38 与 §14（含 §14.7 的执行期补记）。
+
+### 提交链
+
+| 提交 | 内容 |
+|---|---|
+| `1375a189` | spec §14（设计要点与业界对照）、§12 续编 RM34–RM38、§5.3 / §9 / §11 / §13.5 的开工前改写、本计划 |
+| `9b393ba7` | 任务 1：记忆文件层新增整理输入读入口 `readMemoryCompileText` |
+| `7eccba1f` | 任务 2：整理链路改读全文、超限说明、两处生产装配的执行级接线钉 |
+| `35af68aa` | 任务 3：超限提示文案、验收条目 §11.10 的真库测试、两处测试侧小项 |
+| `3450f3a6` | 整分支终审修复波（单提交，三个测试文件） |
+
+### 偏离计划之处
+
+本文件正文是计划定稿时的形态。下面几处落地代码与正文不同，以代码为准。终审把计划自身的缺陷单列了 11 条，这里记对落地有影响的：
+
+- **任务 2（Step 1）**：计划让测试从 `memory-compiler` 的 import 里取 `MEMORY_PROFILE_LIMIT`，但该模块不导出它——改为从真源 `memory-markdown` 导入。
+- **任务 2（Step 3）**：`overLimitNotice` 的末段是无插值的模板字面量，过不了 eslint 的 `quotes` 规则——改为双引号字符串，值逐字节相同。
+- **任务 2（Step 5）**：(a) 用例用了 `beforeEach` / `afterEach`，计划的 import 行没带；(b) 定时器用例在 `advanceTimersByTimeAsync(90_000)` 之后立即断言，没给真实文件 I/O 留收尾——新读入口带来真实文件读写，假定时器的异步推进收不了尾，照写会红在调用次数为 0；落地补了一段轮询（每轮让出一次事件循环，上限 200 轮，正常 6–7 轮收尾）。
+- **任务 3（Step 1）**：(d) 初版把 `console.warn` / `console.error` 也一并收起，终审修复波收窄到只收 `console.info`；(f) 一处 prettier 折行；影子行清理在用例体内（计划如此，维持）；`seedSession` 改后 25 行（原 22 行已超）。
+- **任务 3（Step 2）**：计划的「预期红」是对着任务 2 之前的树写的；任务 2 先落地后，新用例落笔即绿。红性证据靠临时回退一行生产装配取得，还原后提交。
+- **任务 3（Step 6）**：计划写的服务端 lint 命令目录不对（`-w` 只能从 workspace 根解析）——改在仓库根跑同一条脚本。
+- **修复波**：控制器简报里相等钉的 import 相对路径多写了一级，实现者按同目录既有约定改正（`../../src-react/…`）。
+
+### 执行期裁定（按任务）
+
+- **范围**：上一批留账的四项，逐项对照业界后裁成「收两项 + 维持两项」——超限截短改通读全文（RM34）与两处测试侧小项（RM37、RM38）收；时钟向前跳变不加闸（RM35）、同机画像隔离维持 RM29（RM36）。取证由一个子代理完成（约 24 分钟、中途限流），控制器对五条承重引文复核了原文；没查到的（Letta、Hermes 源码、Gemini CLI 记忆整合源码、OpenClaw 会话维护源码、Codex 截断函数形态）在 spec §14.1 单列，不当依据用；同机隔离一问只取到 Chrome 官方帮助一家，VS Code 与 Slack 未取证。
+- **RM26 订正**：「全文喂模型会让上限失效」不成立——输出校验 `validateMemoryOutput` 本就只保留 8000 字符。RM26 保留原文并标注「由 RM34 修订」。
+- **验收条目**：用真库集成测试落地，不启动桌面应用实跑——按「未经允许不启动 GUI 进程」的约定。真机上的界面操作（设置页超限提示的文案）因此没有实跑验证，界面以下的链路由 `tests/ai/rm-acceptance.test.ts` 在真库与真文件系统上验到。
+- **审阅模型**：任务 1 的任务审阅用 sonnet（diff 小、处方逐字落地），任务 2 与任务 3 用 opus——定时器驱动与「测试是否真的在验东西」最易空转；整分支终审用 opus。
+- **任务 1**：实现逐字按计划，审阅（sonnet）Approved，两条 Minor（读失败告警文案是画像口径；「先归一再截」与「先截再归一」在现有用例下不可区分）留到终审分诊。
+- **任务 2**：三处自报偏差全部接受（都是计划自身缺陷的必要修正，断言未削弱）。审阅（opus）Approved，三条 Minor（超限说明后的空行未断言；fallback 取生效副本的决定两处各写一遍；五文件全量证据是拼接的）留到终审分诊——第三条由控制器在 `7eccba1f` 上单次整跑补上（97/97）。
+- **任务 3**：计划的「先红」步骤是时序缺陷，接受用临时变异取红性证据（提交里不含变异）。审阅（opus）Approved，八条 Minor 留到终审分诊。
+- **终审**：结论「可以合并」，Critical 0 / Important 0 / Minor 6；14 项点名风险逐项核查无恙，8 条执行期裁定逐条评估全部同意。13 条 LEDGER 分诊为 FIX-NOW 3 条、OPTIONAL 6 条、LEDGER 3 条、已闭合 1 条。修复波取「FIX-NOW 三条 + 控制器并入三项」：静音收窄到 info 一路（消掉 RM38 记下的代价）、§11.10 补影子行断言、两处 8000 上限加相等钉。范围化复审（sonnet）判七条全部已解决、修复 diff 内无新增问题。不在本批改的四条记复杂度台账 P3-41：整理路径读两次与读失败告警两次；模型不压缩时丢头部且不可观测；定时器测试的轮询按轮数设上限（负载下最坏变红不假绿）；`memory-service.test.ts` 里 repo 夹具字面量重复。
+- **文档**：spec 的两处措辞随终审订正——§9 缓解列不再声称界面提示写明了安全帽、§5.3 末句补上手动整理；§5.4 表补半句说明整理输入的主来源。
+
+### 延期 Minor 的去向
+
+- 修复波收掉：超限说明后的空行分隔补断言（`memory-compiler.test.ts`）；§11.10 用例钉 `compileMemory` 调用次数、补影子行断言、承重准备加注释；`captureConsole` 收窄到 info 一路；两处 8000 上限的相等钉（`memory-file.test.ts`）。
+- 收官提交里补：spec §9 行、§5.3 末句、§5.4 行、RM38 代价列、§14.5 措辞、新增 §14.7 执行期补记；复杂度台账 P3-41 重列（四项已清偿、四项新增）；CLAUDE.md 个性化域补整理输入口径；spec 索引行补 RM34–RM38 与本计划指针。
+- 判不做：读失败告警文案改中性措辞（没有测试断言它，收益很小）；「超帽文件带 BOM」用例（两种顺序最多差 1 个字符）；影子行清理挪进 `afterEach`（计划强制，今天无害）；迁移日志回放改用 `util.inspect`（对象参数今天不存在）；界面提示里写安全帽（极端场景，写了反而添噪）；定时器测试换等待机制（没复现抖动前不改）。
+- 留到后续（复杂度台账 P3-41 余项）：整理路径的双读与双告警（出现第三个调用点时在 `personalization.repo.ts` 收合并读法）；模型不压缩时截断处记告警；`seedSession` 行数；服务端测试里环境变量「设值 → 跑 → 还原」的跨文件助手；定时器测试的轮询；`memory-service.test.ts` 的 repo 夹具重复；既有的测试日志噪音（`localStorage` ExperimentalWarning、同批 `session-transcript.spec.ts` 的预期告警）。
+
+### 验证
+
+- 每个任务：实现者跑受影响的测试并附证据（任务 1 红 6/27 → 绿 27/27；任务 2 两段各自红绿、可红性两查各恰红 1 条；任务 3 的红性靠临时回退一行取证），任务审阅核对报告与 diff。
+- 整分支矩阵在最终代码树 `3450f3a6` 上跑了一遍（定稿）：packages 61 个文件 1093 条；桌面 645 个文件 7528 条；服务端 161 套件 1748 条；两端 lint（问题数 0）、typecheck、drift（59 对，告警 0 / 错误 0）、reach 全 0；服务端冒烟 PASS 64 / FAIL 0；uitest 冒烟 PASS 61 / FAIL 0 / SKIP 0；relay 抓帧 E2E 10 / 10；UI 冒烟 E2E 5 / 5；`tracked-changes-after=0`。
+- 相对基线：桌面条数 7515 → 7528（净增 13：`memory-file.test.ts` 7 条（任务 1 的 6 条与修复波的相等钉）、`memory-compiler.test.ts` 3 条、`memory-service.test.ts` / `memory-scheduler.test.ts` / `rm-acceptance.test.ts` 各 1 条）；packages 与服务端条数不变（本批没有改 core 与服务端生产代码，服务端只做了一处 spec 内的去重）。
+- 真机界面上的操作（设置页超限提示的文案）没有启动应用实跑；界面以下的链路由 `tests/ai/rm-acceptance.test.ts` 在真库与真文件系统上验到。
+
+### 执行期教训
+
+- **验收用例要在改生产代码之前写**：任务 3 的「先红」步骤是对着任务 2 之前的树写的，任务 2 先落地后新用例落笔即绿，红性只能靠变异取证。计划排任务顺序时，把验收用例排在它要验的生产改动之前，或明写「落笔即绿、以变异取证」。
+- **引入真实 I/O 的路径会打破假定时器用例的收尾假设**：`advanceTimersByTimeAsync` 推得了微任务与定时器，推不了线程池上的文件读写。给假定时器用例接入会落盘的依赖时，收尾要另留让出事件循环的轮询，并让轮询的退出条件就是被测的终态（耗尽即红，不假绿）。
+- **写进简报的相对路径先数目录层级**：相等钉的 import 多写了一级，实现者靠同目录既有约定纠正。处方里的路径照抄目标目录下既有 import，不要凭印象推。
+- **处方里的命令要在目标目录下试一遍**：服务端 lint 的 `-w` 写在了桌面端目录下（`No workspaces found`）；无插值的模板字面量过不了 `quotes` 规则；要被 import 的符号得先确认那个模块真的导出它。三处都是读代码就能发现、写计划时没核对。
+- **静音 / 收集类夹具的范围只取噪音源那一路**：迁移静音初版照着「控制台四路」写，把 warn / error 也收掉了，spec 随即把它记成代价——代价本可一行避开。先定位噪音来自哪一路，只收那一路。
+- **取证子代理要限时收尾**：取证子代理跑了两遍计划时间还在往下挖，限时后把没查完的列进「未能核实」清单交回，结论一样够用。派取证时直接给定时间上限与「未查完即列清单」的收尾方式。
+- **网页取证优先取 markdown 版**：官方文档站的单页经阅读器抓回来动辄十万字符；同一页面的 `.md` 版或原始仓库里的文档文件只有几千字符，引文一样可核。
+- **提示词里不要写 BOM 的转义序列**：写在派发提示词里的转义序列会被生成为字面的 BOM 字符，子代理照抄就把不可见字符带进了源码。需要表达它时用文字描述（反斜杠、小写 u、FEFF），夹具里的写法放进简报文件并先过一遍不可见字符扫描。
+- **落笔脚本的预演要打印目标路径，写入路径不能用显示名拼**：收官过账脚本初版把显示名（`spec`、`README.md`）拼成了写入路径，预演只打印行数变化、没暴露；正式落盘时 spec 索引的内容覆盖到了仓库根的 `README.md`，另在根目录多写了两个文件。落盘后先看 `git status` 与 `git diff --stat` 才发现；三个被改的 tracked 文件从 HEAD 恢复、两个误写文件删除后重做（脚本改为真实路径、显式 `--write`、目标集合校验）。批量写入的脚本，预演必须打印每个目标的绝对路径，写入后第一眼核对改动的文件集合。

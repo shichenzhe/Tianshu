@@ -1729,7 +1729,7 @@ const isValidRetentionDays = (days: number): boolean =>
 - [ ] **Step 6: 跑界面测试确认通过**
 
 Run: `npm run test -w apps/tianshu-desktop -- tests/app-settings/storage-group-transcript-retention.test.tsx tests/app-settings/settings-entry.test.tsx tests/app-settings/memory-group.test.tsx tests/app-settings/settings-dialog.test.tsx tests/app-settings/settings-shortcuts.test.tsx tests/ai/app-settings-retention.test.tsx > /tmp/rm-dsk.log 2>&1; echo "exit=$?"`
-Expected: PASS（新文件 9 条；凡渲染存储分组的既有测试不回归）。若 `settings-dialog.test.tsx` / `settings-shortcuts.test.tsx` 的通道分发桩对未知通道抛错而转红，就在它们的分发表里补一项 `"settings:getTranscriptRetention"` 回 `{ enabled: true, days: 30 }`（组件对回空已有守卫，这两个文件只为桩的严格而补）。
+Expected: PASS（新文件 8 条；凡渲染存储分组的既有测试不回归）。若 `settings-dialog.test.tsx` / `settings-shortcuts.test.tsx` 的通道分发桩对未知通道抛错而转红，就在它们的分发表里补一项 `"settings:getTranscriptRetention"` 回 `{ enabled: true, days: 30 }`（组件对回空已有守卫，这两个文件只为桩的严格而补）。
 
 - [ ] **Step 7: lint、类型检查与提交**
 
@@ -3413,7 +3413,7 @@ export class MemoryFileService {
       shell.showItemInFolder(info.path);
     } catch (error) {
       Log.warn("[memory-file] 记忆文件显示位置失败", error);
-      throw new Error("MEMORY_FILE_REVEAL_FAILED");
+      throw new Error("MEMORY_FILE_REVEAL_FAILED", { cause: error });
     }
   }
 
@@ -3528,6 +3528,12 @@ describe("记忆文件行（RM 批，spec 2026-12-22 §5.9）", () => {
 
   beforeEach(() => {
     login(7);
+    // 调用计数隔离：文件级 vi.fn 桩跨用例累积（批9 各组登录态渲染亦会触发
+    // fileInfo），本组断言调用次数，先清史再定值（同「AI 指令模式」组做法）
+    vi.mocked(MemoryApi.fileInfo).mockClear();
+    vi.mocked(MemoryApi.openFile).mockClear();
+    vi.mocked(MemoryApi.revealFile).mockClear();
+    vi.mocked(toast.error).mockClear();
     vi.mocked(MemoryApi.fileInfo).mockResolvedValue(null);
   });
 

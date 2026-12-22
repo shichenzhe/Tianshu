@@ -1,7 +1,7 @@
 // 装配选项纯函数（RM 清偿批任务 2 / f，spec 2026-12-22 §13）：config.yml 的
 // tianshu 段 → SessionTranscriptOptions 的映射——缺 transcript 段回落缺省
 // （RM9）、写了原样透传、数据根经 resolveDataRoot 解析（TIANSHU_DATA_ROOT
-// 环境变量优先）。直驱纯函数，不起 Nest 测试图
+// 环境变量优先、缺席时用配置值）。直驱纯函数，不起 Nest 测试图
 import { TianshuTranscriptConfig } from 'src/commons/config/tianshu-config.entity';
 import { transcriptOptionsOf } from 'src/core/transcript.module';
 
@@ -42,6 +42,19 @@ describe('transcriptOptionsOf', () => {
       if (prev === undefined) {
         delete process.env.TIANSHU_DATA_ROOT;
       } else {
+        process.env.TIANSHU_DATA_ROOT = prev;
+      }
+    }
+  });
+
+  it('数据根：环境变量缺席时用配置值', () => {
+    const prev = process.env.TIANSHU_DATA_ROOT;
+    delete process.env.TIANSHU_DATA_ROOT;
+    try {
+      const options = transcriptOptionsOf(getOf({ dataRoot: '/tmp/rmp-root' }));
+      expect(options.dataRoot).toBe('/tmp/rmp-root');
+    } finally {
+      if (prev !== undefined) {
         process.env.TIANSHU_DATA_ROOT = prev;
       }
     }

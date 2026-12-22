@@ -26,17 +26,26 @@ import {
   vi,
 } from "vitest";
 
+// 失败即停闸（早于一切 import 的副作用）：数据根由 tests/setup.ts 指到临时目录。
+// 环境变量缺席时路径解析会落到真实的 ~/.tianshu——prisma-client 在模块求值期就
+// 建目录，beforeAll 的 runMigrations 与 afterEach 的 rmSync 更会直接改真实数据
+const dataRoot = vi.hoisted(() => {
+  const root = process.env.TIANSHU_DATA_ROOT;
+  if (!root) {
+    throw new Error(
+      "真库测试要求 TIANSHU_DATA_ROOT 指向临时数据根（tests/setup.ts 负责）",
+    );
+  }
+  return root;
+});
+
 vi.mock("electron", () => ({
   app: {
     // 桩路径落本次运行的临时数据根下（tests/setup.ts）：ensureTianshuData
     // 会读 <userData>/data-root.json 并从 userData、appPath 迁旧数据——
     // 固定的 /tmp 路径在机器上恰好有同名文件时会碰真实数据
-    getPath: vi.fn(
-      () => `${process.env.TIANSHU_DATA_ROOT ?? ""}/electron-user-data`,
-    ),
-    getAppPath: vi.fn(
-      () => `${process.env.TIANSHU_DATA_ROOT ?? ""}/electron-app`,
-    ),
+    getPath: vi.fn(() => `${dataRoot}/electron-user-data`),
+    getAppPath: vi.fn(() => `${dataRoot}/electron-app`),
     isPackaged: false,
     getName: vi.fn(() => "tianshu"),
     getVersion: vi.fn(() => "0.0.0-test"),
@@ -159,17 +168,10 @@ const memoryFileOf = (userId: number): string =>
 /** 真库 + 文件系统上的清扫，全量并行下可能超过 waitFor 缺省的 1 秒 */
 const SWEEP_WAIT_MS = 3000;
 
-beforeAll(async () => {
-  const result = await runMigrations(Constants.DATABASE_VERSION);
-  expect(result.from).toBe(0);
-  installMemoryFile({ userDir: memoryUserDir });
-  new SettingsService();
-});
-
-afterEach(async () => {
-  // 写回缺省前先放一个牺牲文件：setTranscriptRetention 写后即扫的
-  // fire-and-forget 清扫以它为靶排空（waitFor 等它被删）——否则该清扫
-  // 可能拖到下一用例建好过期文件之后才轮到删除，串场误删
+/** 把保留期复位成缺省，并等写后即扫的清扫跑完——否则它会拖到下一用例建好
+ *  过期文件之后才轮到删除，串场误删。牺牲文件恒为候选里的最后一个（id 最大），
+ *  waitFor 等它被删即清扫结束 */
+const drainRetentionSweep = async (): Promise<void> => {
   const drain = putFile(919_999, [], 400);
   await handlerOf("settings:setTranscriptRetention")(undefined, {
     enabled: true,
@@ -181,6 +183,21 @@ afterEach(async () => {
     },
     { timeout: SWEEP_WAIT_MS },
   );
+};
+
+beforeAll(async () => {
+  // 路径解析必须落在闸校验过的根下（transcriptsDir / memoryUserDir 不经桩）
+  expect(transcriptsDir().startsWith(dataRoot)).toBe(true);
+  expect(memoryUserDir(4201).startsWith(dataRoot)).toBe(true);
+  const result = await runMigrations(Constants.DATABASE_VERSION);
+  expect(result.from).toBe(0);
+  installMemoryFile({ userDir: memoryUserDir });
+  new SettingsService();
+});
+
+afterEach(async () => {
+  await drainRetentionSweep();
+  // 清桩放在排空之后：复位触发的清扫会记一条 info
   vi.mocked(Log.info).mockClear();
   vi.mocked(Log.warn).mockClear();
   vi.mocked(Log.error).mockClear();

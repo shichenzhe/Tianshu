@@ -127,10 +127,11 @@ function makeProjector(
   db: TranscriptDb,
   enabled: boolean | (() => boolean) = true,
   clock: () => Date = () => NOW,
+  dirPath: string = dir,
 ) {
   return new SessionTranscriptProjector({
     db,
-    dir,
+    dir: dirPath,
     appVersion: () => "0.0.0-test",
     isEnabled: async () =>
       typeof enabled === "function" ? enabled() : enabled,
@@ -155,22 +156,14 @@ function ageFile(sessionId: number, daysAgo: number): void {
   utimesSync(fileOf(sessionId), at, at);
 }
 
-/** 保留期用例的投影器：时钟取真实当前时间（与 utimes 设定的 mtime 同一时间轴） */
-function makeRetentionProjector(db: TranscriptDb, enabled = true) {
-  return makeProjector(db, enabled, () => new Date());
-}
-
-/** 防御分支用：目录路径可注入的保留期投影器（记录目录缺席 / 被占位时建） */
-function makeRetentionProjectorAt(db: TranscriptDb, dirPath: string) {
-  return new SessionTranscriptProjector({
-    db,
-    dir: dirPath,
-    appVersion: () => "0.0.0-test",
-    isEnabled: async () => true,
-    sessionCwd: async () => "/w",
-    warn,
-    now: () => new Date(),
-  });
+/** 保留期用例的投影器：时钟取真实当前时间（与 utimes 设定的 mtime 同一时间轴）；
+ *  防御分支用例经 dirPath 指定被占位 / 缺席的目录 */
+function makeRetentionProjector(
+  db: TranscriptDb,
+  enabled = true,
+  dirPath: string = dir,
+) {
+  return makeProjector(db, enabled, () => new Date(), dirPath);
 }
 
 type StoreInternals = {
@@ -953,7 +946,7 @@ describe("sweepExpired（RM 批：按龄清理，spec 2026-12-22 §4.2）", () =
     // ENOENT，其余错误上抛，落进 sweepExpired 自己的 catch
     const blocked = path.join(dir, "blocked");
     writeFileSync(blocked, "");
-    const atBlocked = makeRetentionProjectorAt(db, blocked);
+    const atBlocked = makeRetentionProjector(db, true, blocked);
     expect(await atBlocked.sweepExpired(30)).toBe(0);
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn).toHaveBeenCalledWith(
@@ -962,7 +955,11 @@ describe("sweepExpired（RM 批：按龄清理，spec 2026-12-22 §4.2）", () =
     );
     expect(existsSync(blocked)).toBe(true);
     // 对照：目录不存在是宽容面（ENOENT → 空表），返回 0 且不新增告警
-    const atMissing = makeRetentionProjectorAt(db, path.join(dir, "missing"));
+    const atMissing = makeRetentionProjector(
+      db,
+      true,
+      path.join(dir, "missing"),
+    );
     expect(await atMissing.sweepExpired(30)).toBe(0);
     expect(warn).toHaveBeenCalledTimes(1);
   });

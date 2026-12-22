@@ -241,8 +241,15 @@ export async function ensureMemoryFile(
   if (raw !== null) {
     return { path: filePath, overLimit: isOverLimit(raw) };
   }
-  await writeFileAtomically(filePath, normalizeMemoryText(fallback));
-  return { path: filePath, overLimit: isOverLimit(fallback) };
+  const text = normalizeMemoryText(fallback);
+  await writeFileAtomically(filePath, text);
+  return { path: filePath, overLimit: isOverLimit(text) };
+}
+
+/** 读影子行失败：告警并按「没有行」处理（调用方回落生效副本） */
+function profileRowsOrNone(error: unknown): Map<string, string> {
+  warn("[memory-file] 影子行读取失败，回落生效副本", error);
+  return new Map<string, string>();
 }
 
 /** 影子行原文（与启动回填同款：形态归一、不截限）：记忆文件缺席时补建的底稿。
@@ -255,7 +262,7 @@ export async function readShadowProfile(
     PERSONALIZATION_KEYS.memoryProfile,
   ];
   const map = await getAppOptionMap(prisma.option, names).catch(
-    () => new Map<string, string>(),
+    profileRowsOrNone,
   );
   for (const name of names) {
     const raw = map.get(name);

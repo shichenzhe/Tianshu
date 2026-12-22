@@ -88,6 +88,7 @@ import {
   overlayMemoryProfiles,
   persistPersonalizationOption,
   readMemoryProfile,
+  readShadowProfile,
   uninstallMemoryFile,
   writeMemoryProfile,
 } from "../../electron/domains/ai/personalization/memory-file";
@@ -290,6 +291,29 @@ describe("ensureMemoryFile / backfillMemoryFiles（RM16 / RM19）", () => {
     optionStub.findMany.mockRejectedValueOnce(new Error("boom"));
     expect(await backfillMemoryFiles(prisma.option)).toBe(0);
     expect(Log.warn).toHaveBeenCalled();
+  });
+});
+
+describe("readShadowProfile（补建底稿取影子行原文，RM32）", () => {
+  it("用户行优先于旧全局行；用户行缺席才回落旧全局行（形态归一、不截限）", async () => {
+    optionRows.set(LEGACY_KEY, `  ${"x".repeat(9000)}\r\n`);
+    // 用户 7 还没有自己的行：回落旧全局行，取原文（不截限）并做形态归一
+    expect(await readShadowProfile(7)).toHaveLength(9000);
+    optionRows.set(PROFILE_KEY, "  用户七的画像  ");
+    // 两行都在场：用户行优先
+    expect(await readShadowProfile(7)).toBe("用户七的画像");
+    optionRows.delete(LEGACY_KEY);
+    optionRows.delete(PROFILE_KEY);
+    expect(await readShadowProfile(7)).toBeNull();
+  });
+
+  it("读 option 行失败：告警并返回 null（调用方回落生效副本）", async () => {
+    optionStub.findMany.mockRejectedValueOnce(new Error("boom"));
+    expect(await readShadowProfile(7)).toBeNull();
+    expect(Log.warn).toHaveBeenCalledWith(
+      "[memory-file] 影子行读取失败，回落生效副本",
+      expect.anything(),
+    );
   });
 });
 

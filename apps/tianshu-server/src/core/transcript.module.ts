@@ -31,29 +31,32 @@ export function dataRootOf(configService: ConfigService): string {
   return resolveDataRoot(tianshu.dataRoot);
 }
 
+/** 装配选项（导出供单测直驱）：config.yml 的 tianshu 段未写 transcript 时
+ *  retention 回落缺省（RM9）；数据根与 HooksModule 的 dataRootOf 同一解析 */
+export function transcriptOptionsOf(
+  get: <T>(key: string, defaultValue: T) => T,
+): SessionTranscriptOptions {
+  const tianshu = get<TianshuConfig>(
+    'tianshu',
+    TianshuConfigEntity.getDefault(),
+  );
+  return {
+    dataRoot: resolveDataRoot(tianshu.dataRoot),
+    appVersion: String(
+      get<SwaggerConfig>('swagger', SwaggerConfig.getDefault()).version,
+    ),
+    retention: tianshu.transcript ?? TianshuTranscriptConfig.getDefault(),
+  };
+}
+
 @Module({
   imports: [PrismaModule],
   providers: [
     {
       provide: SESSION_TRANSCRIPT_OPTIONS,
       inject: [ConfigService],
-      useFactory: (configService: ConfigService): SessionTranscriptOptions => {
-        const tianshu = configService.get<TianshuConfig>(
-          'tianshu',
-          TianshuConfigEntity.getDefault(),
-        );
-        return {
-          dataRoot: dataRootOf(configService),
-          appVersion: String(
-            configService.get<SwaggerConfig>(
-              'swagger',
-              SwaggerConfig.getDefault(),
-            ).version,
-          ),
-          // RM：config.yml 的 tianshu 段未写 transcript 时回落缺省（开启 30 天）
-          retention: tianshu.transcript ?? TianshuTranscriptConfig.getDefault(),
-        };
-      },
+      useFactory: (configService: ConfigService): SessionTranscriptOptions =>
+        transcriptOptionsOf(configService.get.bind(configService)),
     },
     SessionTranscriptService,
   ],

@@ -54,7 +54,7 @@ import {
 } from "../ai/automation/automation-retention";
 import {
   invalidateTranscriptSettings,
-  sessionTranscripts,
+  runRetentionSweep,
 } from "../ai/chat/session-transcript";
 import {
   isTranscriptRetentionValid,
@@ -117,7 +117,10 @@ export default class SettingsService {
       async (_, name: string, value: string): Promise<void> => {
         await setAppOption(this.db, name, value);
         // TR / RM：会话记录开关或保留期写入后丢弃读值缓存（下次使用重读生效）
-        if (name === OPTION_NAMES.transcriptsEnabled) {
+        if (
+          name === OPTION_NAMES.transcriptsEnabled ||
+          name === OPTION_NAMES.transcriptsRetention
+        ) {
           invalidateTranscriptSettings();
         }
         // HK：Hook 总开关写入后丢弃读值缓存（下次使用重读生效）
@@ -354,9 +357,7 @@ export default class SettingsService {
       JSON.stringify(next),
     );
     invalidateTranscriptSettings();
-    void sessionTranscripts()
-      .sweepExpired()
-      .catch(() => undefined);
+    void runRetentionSweep().catch(() => undefined);
   }
 
   /** 存储信息：~/.tianshu 数据根递归占用 + 所在卷总量/可用（statfs 失败降级 0 并记日志） */

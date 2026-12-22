@@ -1007,8 +1007,8 @@ function logInfo(message: string): void {
   }
 }
 
-/** 跑一次保留期清扫；有删除才记日志 */
-async function runRetentionSweep(): Promise<void> {
+/** 跑一次保留期清扫；有删除才记日志（写后立即清扫亦经此——spec §4.3） */
+export async function runRetentionSweep(): Promise<void> {
   const count = await sessionTranscripts().sweepExpired();
   if (count > 0) {
     logInfo(`transcripts 保留期清扫：${count} 个过期记录文件已删除`);

@@ -95,10 +95,12 @@ vi.mock("../../electron/commons/prisma-client", () => ({
 }));
 
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import fsp from "node:fs/promises";
@@ -121,6 +123,8 @@ import {
 } from "undici";
 import SettingsService from "../../electron/domains/app-settings/settings.service";
 import prisma from "../../electron/commons/prisma-client";
+import Log from "../../electron/commons/Log";
+import { transcriptsDir } from "../../electron/commons/paths";
 import {
   invalidateTranscriptSettings,
   sessionTranscripts,
@@ -1160,6 +1164,50 @@ describe("记录文件保留期：getTranscriptRetention / setTranscriptRetentio
       sweep.mockRestore();
     } finally {
       restore();
+    }
+  });
+
+  it("settings:set 直写 transcriptsRetention 同样失效门面读值缓存（下次清扫重读 option）", async () => {
+    const restore = armTranscriptFacade();
+    try {
+      await sessionTranscripts().sweepExpired();
+      optionStub.findMany.mockClear();
+      await handlerOf("settings:set")(
+        undefined,
+        OPTION_NAMES.transcriptsRetention,
+        '{"enabled":false,"days":30}',
+      );
+      await sessionTranscripts().sweepExpired();
+      // 通用通道写保留期 → 缓存失效 → 清扫重读 option（不失效则为 0 次读）
+      expect(optionStub.findMany).toHaveBeenCalledTimes(1);
+    } finally {
+      restore();
+      invalidateTranscriptSettings();
+    }
+  });
+
+  it("set 后立即清扫走 runRetentionSweep：过期文件被删且有删除记 info", async () => {
+    const restore = armTranscriptFacade();
+    const file = path.join(transcriptsDir(), `${SESSION_ID}.jsonl`);
+    try {
+      mkdirSync(transcriptsDir(), { recursive: true });
+      writeFileSync(file, "");
+      const at = new Date(Date.now() - 400 * 24 * 60 * 60 * 1000);
+      utimesSync(file, at, at);
+      await handlerOf("settings:setTranscriptRetention")(undefined, {
+        days: 60,
+      });
+      // void 起 fire-and-forget 清扫：轮询等待文件被删（有删除才记 info）
+      await vi.waitFor(() => {
+        expect(existsSync(file)).toBe(false);
+      });
+      expect(Log.info).toHaveBeenCalledWith(
+        "transcripts 保留期清扫：1 个过期记录文件已删除",
+      );
+    } finally {
+      rmSync(file, { force: true });
+      restore();
+      invalidateTranscriptSettings();
     }
   });
 });

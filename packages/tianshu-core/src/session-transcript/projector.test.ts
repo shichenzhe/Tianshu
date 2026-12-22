@@ -1,9 +1,11 @@
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -156,6 +158,19 @@ function ageFile(sessionId: number, daysAgo: number): void {
 /** 保留期用例的投影器：时钟取真实当前时间（与 utimes 设定的 mtime 同一时间轴） */
 function makeRetentionProjector(db: TranscriptDb, enabled = true) {
   return makeProjector(db, enabled, () => new Date());
+}
+
+/** 防御分支用：目录路径可注入的保留期投影器（记录目录缺席 / 被占位时建） */
+function makeRetentionProjectorAt(db: TranscriptDb, dirPath: string) {
+  return new SessionTranscriptProjector({
+    db,
+    dir: dirPath,
+    appVersion: () => "0.0.0-test",
+    isEnabled: async () => true,
+    sessionCwd: async () => "/w",
+    warn,
+    now: () => new Date(),
+  });
 }
 
 type StoreInternals = {
@@ -931,4 +946,48 @@ describe("sweepExpired（RM 批：按龄清理，spec 2026-12-22 §4.2）", () =
     expect(await projector.sweepExpired(30)).toBe(0);
     expect(warn).not.toHaveBeenCalled();
   });
+
+  it("目录读不出来（外层 catch）：目录位置是普通文件（ENOTDIR 非 ENOENT）告警并返回 0；目录不存在（ENOENT）返回 0 且不告警", async () => {
+    const { db } = makeDb();
+    // 记录目录的位置上是一个普通文件：readdir 报 ENOTDIR——宽容面只认
+    // ENOENT，其余错误上抛，落进 sweepExpired 自己的 catch
+    const blocked = path.join(dir, "blocked");
+    writeFileSync(blocked, "");
+    const atBlocked = makeRetentionProjectorAt(db, blocked);
+    expect(await atBlocked.sweepExpired(30)).toBe(0);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(
+      "[transcript] session 0 会话记录过期清扫失败",
+      expect.anything(),
+    );
+    expect(existsSync(blocked)).toBe(true);
+    // 对照：目录不存在是宽容面（ENOENT → 空表），返回 0 且不新增告警
+    const atMissing = makeRetentionProjectorAt(db, path.join(dir, "missing"));
+    expect(await atMissing.sweepExpired(30)).toBe(0);
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "单个文件时间读失败（逐 stat catch）：软链指向普通文件下方（ENOTDIR 非 ENOENT）只告警跳过，其余过期文件照删",
+    async () => {
+      const { db } = makeDb();
+      const projector = makeRetentionProjector(db);
+      // 目录内放普通文件 blocker，软链 5.jsonl → blocker/x：stat 跟随软链
+      // 解析到「普通文件下面的路径」，报 ENOTDIR 而非 ENOENT——逐 stat
+      // catch 分支的确定性触发（blocker 本身非记录命名，不入候选）
+      writeFileSync(path.join(dir, "blocker"), "");
+      symlinkSync(path.join(dir, "blocker", "x"), fileOf(5));
+      writeFileSync(fileOf(6), "");
+      ageFile(6, 40);
+      expect(await projector.sweepExpired(30)).toBe(1);
+      // 断链用 lstat 探测（existsSync 跟随软链，断链恒 false）
+      expect(lstatSync(fileOf(5)).isSymbolicLink()).toBe(true);
+      expect(existsSync(fileOf(6))).toBe(false);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(
+        "[transcript] session 5 会话记录文件时间读取失败",
+        expect.anything(),
+      );
+    },
+  );
 });

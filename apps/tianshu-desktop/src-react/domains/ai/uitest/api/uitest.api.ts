@@ -15,6 +15,7 @@ import type { UitestTrace } from "@tianshu/core/uitest/runner";
 import type { UitestUploadPickResult } from "@tianshu/core/uitest/upload";
 import type { UitestFailureHint } from "@tianshu/core/uitest/failure-classify";
 import type { CaseVersionSummary } from "@tianshu/core/uitest/version-diff";
+import { iso, type WireDate } from "./wire-date";
 
 // screencast 帧载荷单份透出（单源 electron uitest-screencast.ts；照
 // automation.api UitestTarget re-export 先例——electron 相对路径直引源码，
@@ -392,9 +393,6 @@ export interface UitestHarFile {
   recordedAt: string;
 }
 
-/** wire 行日期字段：结构化克隆到达为 Date，JSON 中转则为 string */
-type WireDate = Date | string;
-
 interface CaseWireRow extends Omit<
   UitestCaseRow,
   "createdAt" | "updatedAt" | "lastRunAt"
@@ -467,13 +465,6 @@ interface CaseVersionWireDetail {
 
 interface HarWireFile extends Omit<UitestHarFile, "recordedAt"> {
   recordedAt: WireDate;
-}
-
-/** 日期归一 ISO（两种 wire 形状统一出口） */
-function iso(value: WireDate): string {
-  return value instanceof Date
-    ? value.toISOString()
-    : new Date(value).toISOString();
 }
 
 function toCaseRow(row: CaseWireRow): UitestCaseRow {

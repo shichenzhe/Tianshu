@@ -67,8 +67,8 @@
 **收尾**
 
 - **B4-39 类名字面量全域只留一份定义。** 写计划时悬停串在 16 个文件 44 处、弹出层串在 14 个文件 19 处（都含 `runs-classes.ts` 的定义本身，另有七处是各文件私有的同值常量）——全部换成常量，私有常量删掉；`components/runs-classes.ts` 改名 `components/ui-classes.ts`（现在全域都引它，名字要如实）。带修饰的写成 `cn("h-7", HOVER_CLASS)`——修饰在前，DOM 上的类名次序与改前逐字相同。加守护测试：悬停串、弹出层串、粘性表头串在域内各只出现一次。
-- **B4-40 三处文案。** en-US 的「1 steps」「1 runs」改句式避开单复数（仓库没用过 i18next 的复数键，两份语言的键集要对称）；移动对话框的标题去掉悬空的「到」；批量条的「运行」在已有批量运行时带 `title` 说明原因。
-- **B4-41 自动化运行聚合的「查看用例」：有 `runId` 就进那次运行的结果页。** 没有（`case_missing` / `skipped`）才跳用例。规格 §11 那一行写的「路径不变，不动」被台账 P3-118 取代；运行已被清理时结果页有现成的「这次运行不存在或已被清理」态，不用另兜底。按钮的文案不动（`chat` 命名空间的键）。
+- **B4-40 三处文案。** en-US 的「1 steps」「1 runs」改句式避开单复数（仓库没用过 i18next 的复数键，两份语言的键集要对称）；移动对话框的标题去掉悬空的「到」（执行期订正：en-US 用本文件惯例 "Move {{count}} case(s)"；用例表「步骤」格的 `table.stepsCount` 英文只写 `{{count}}`——表头已经是 Steps；`detail.stepsCount` 独立成句，才是 "Steps: {{count}}"）；批量条的「运行」在已有批量运行时带 `title` 说明原因。
+- **B4-41 自动化运行聚合的「查看用例」：有 `runId` 就进那次运行的结果页。** 没有（`case_missing` / `skipped`）才跳用例。规格 §11 那一行写的「路径不变，不动」被台账 P3-118 取代；运行已被清理时结果页有现成的「这次运行不存在或已被清理」态，不用另兜底——但那个态里的「打开用例」靠来路的 `location.state.caseId` 出（执行期订正：Task 16 评审的 Important，计划漏看了这一层），所以进结果页时带 `navigate(path, { state: { caseId: item.caseId } })`，与运行记录页行点击的 `openRun` 同一形状；跳用例的那一岔不带。按钮的文案不动（`chat` 命名空间的键）。
 - **B4-42 孤儿文案键做一次不入库的扫描。** 带阳性对照的一次性脚本（动态键的前缀不判），候选逐个 grep 确认才删；脚本体与清单写进实现报告。不做成常驻测试——动态键的白名单口径还没定（P3-86 (7)）。
 
 **本批不动的**（台账里处置列写着「批 4」、这里裁定不做或改期的）：
@@ -2182,10 +2182,10 @@ export interface CaseTableProps {
   - `pruneDoneText`：真删结果 0 条且 0 字节时不出「已清理约 0 B 的残留目录」，改用现有的 `prune.previewNothing`（「这个范围之内没有可清理的记录」）。
   - 同一条里的第四处（`DialogContent` 的类名字面量）已由 Task 15 收。
 - **三处文案**（B4-40）：
-  - en-US 单复数（P3-86 (2)）：仓库没有用过 i18next 的复数键（两份语言的键集要对称，`uitest-i18n-keys.test.ts` 守着），改句式避开——`table.stepsCount` 与 `detail.stepsCount` 的 "{{count}} steps" 改 "Steps: {{count}}"；`runs.pageInfo` 的 "Page {{page}} / {{pages}} · {{total}} runs" 改 "Page {{page}} / {{pages}} · Runs: {{total}}"。zh-CN 不动。
-  - 移动对话框的标题（P3-86 (3)）：「移动 {{count}} 个用例到」悬空——改成「移动 {{count}} 个用例」/ "Move {{count}} cases"（目标目录是下一行的选择器）。
+  - en-US 单复数（P3-86 (2)）：仓库没有用过 i18next 的复数键（两份语言的键集要对称，`uitest-i18n-keys.test.ts` 守着），改句式避开——`detail.stepsCount` 的 "{{count}} steps" 改 "Steps: {{count}}"，`table.stepsCount` 的改 "{{count}}"（表头已经是 Steps；执行期订正）；`runs.pageInfo` 的 "Page {{page}} / {{pages}} · {{total}} runs" 改 "Page {{page}} / {{pages}} · Runs: {{total}}"。zh-CN 不动。
+  - 移动对话框的标题（P3-86 (3)）：「移动 {{count}} 个用例到」悬空——改成「移动 {{count}} 个用例」/ "Move {{count}} case(s)"（目标目录是下一行的选择器；en-US 照本文件惯例，执行期订正）。
   - 批量条「运行」被禁用的原因（P3-86 (4)）：`BatchBarProps` 加可选的 `runHint?: string | null`——给了就作为「运行」按钮的 `title`；`CaseListView` 的 `useBatchActions` 在 `batchRunning`（不是自己正在发起）时给 `t("uitest:batch.runningHint")`「已有批量运行在进行中」/ "A batch run is already in progress"。
-- **聚合「查看用例」的落点**（B4-41，P3-118）：条目带 `runId` 跳那次运行的结果页 `/module/ai/uitest/runs/<runId>`，没有（`case_missing` / `skipped`）才跳用例 `/module/ai/uitest/case/<caseId>`。运行已被清理时结果页有现成的「这次运行不存在或已被清理」态（`runView.missing`），不用另兜底。
+- **聚合「查看用例」的落点**（B4-41，P3-118）：条目带 `runId` 跳那次运行的结果页 `/module/ai/uitest/runs/<runId>`，没有（`case_missing` / `skipped`）才跳用例 `/module/ai/uitest/case/<caseId>`。运行已被清理时结果页有现成的「这次运行不存在或已被清理」态（`runView.missing`），不用另兜底；进结果页时带 `state.caseId`（`navigate(path, { state: { caseId } })`）——那个态里的「打开用例」靠它出（执行期订正），跳用例的那一岔不带。
 - **孤儿文案键**（B4-42）：Task 10、Task 11 删组件时各自删过；这里再做一次全域扫描，把三批积累的死键清掉。
 
 - [ ] **Step 1: 批量 store 与运行记录页——先写失败的测试**
@@ -2231,7 +2231,7 @@ export interface CaseTableProps {
 
 - [ ] **Step 4: 实现，提交**
 
-  - 两份 `uitest.json`：`folder.moveToTitle` 改文案；`batch` 段加 `runningHint`；en-US 的 `table.stepsCount`、`detail.stepsCount`、`runs.pageInfo` 改句式。
+  - 两份 `uitest.json`：`folder.moveToTitle` 改文案；`batch` 段加 `runningHint`；en-US 的 `detail.stepsCount`、`runs.pageInfo` 改句式，`table.stepsCount` 改成只写 `{{count}}`；`folder.moveToTitle` 的 en-US 是 "Move {{count}} case(s)"。
   - `components/case-table/batch-bar.tsx`：`BatchBarProps` 加 `runHint?: string | null`；`batchActions` 给「运行」那一项带 `title: runHint ?? undefined`（`ActionSpec` 加 `title?: string`，渲染在 `Button` 上）。
   - `views/CaseListView.tsx` 的 `useBatchActions`：算 `runHint` 并交给批量条。
 
@@ -2248,7 +2248,7 @@ export interface CaseTableProps {
 
 - [ ] **Step 5: 聚合「查看用例」的落点——先改测试，再实现，提交**
 
-  `tests/ai/automation-uitest-detail.test.tsx`：第一条用例里 `navigateMock` 的期望由 `/module/ai/uitest/case/1` 改成 `/module/ai/uitest/runs/11`（夹具 1 号条目带 `runId: 11`），并在其后加一句——点第 5 个「查看用例」（`case_missing`，没有 `runId`）→ `navigateMock` 以 `/module/ai/uitest/case/5` 被调。注释「用例跳转：/module/ai/uitest/case/:id」改准。
+  `tests/ai/automation-uitest-detail.test.tsx`：第一条用例里 `navigateMock` 的期望由 `/module/ai/uitest/case/1` 改成以 `("/module/ai/uitest/runs/11", { state: { caseId: 1 } })` 被调（夹具 1 号条目带 `runId: 11`、`caseId: 1`），并在其后加一句——点第 5 个「查看用例」（`case_missing`，没有 `runId`）→ `navigateMock` 以单实参 `/module/ai/uitest/case/5` 被调。注释与用例名里的「用例跳转」改准（行为是「查看用例」两岔）。
 
   Run（`apps/tianshu-desktop`）: `npx vitest run tests/ai/automation-uitest-detail.test.tsx`
   Expected: 第一条 FAIL

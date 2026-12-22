@@ -162,6 +162,11 @@ describe("prompt 构建", () => {
     expect(instruction.indexOf("注意：")).toBeLessThan(
       instruction.indexOf("用户指令（"),
     );
+    // 说明与后面的材料 / 指令之间空一行（模型实际读到的分隔）
+    expect(compile).toContain("最有用的内容。\n\n近期对话材料：\n材料");
+    expect(instruction).toContain(
+      "最有用的内容。\n\n用户指令（应用增删改后输出完整新记忆）：\n指令",
+    );
   });
 });
 

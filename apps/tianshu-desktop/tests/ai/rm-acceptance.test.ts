@@ -204,10 +204,11 @@ const drainRetentionSweep = async (): Promise<void> => {
   );
 };
 
-/** 收起控制台四路输出并收集成行；返回收集到的行与恢复函数 */
+/** 收起迁移执行器的 console.info 并收集成行；返回收集到的行与恢复函数——只收 info
+ *  一路，迁移里的 warn / error 在绿跑时照样可见 */
 function captureConsole(): { lines: string[]; restore: () => void } {
   const lines: string[] = [];
-  const spies = (["info", "log", "warn", "error"] as const).map((method) =>
+  const spies = (["info"] as const).map((method) =>
     vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
       lines.push(`${method} ${args.join(" ")}`);
     }),
@@ -218,8 +219,8 @@ function captureConsole(): { lines: string[]; restore: () => void } {
   };
 }
 
-/** 迁移期间收起控制台输出（SQL 执行器逐文件打印），只在迁移抛错时回放——红跑时
- *  失败信息不被淹没，迁移本身坏了时轨迹还在 */
+/** 迁移期间收起 SQL 执行器的逐文件 info 输出，只在迁移抛错时回放——红跑时失败信息
+ *  不被淹没，迁移本身坏了时轨迹还在 */
 async function runMigrationsQuietly(): Promise<void> {
   const { lines, restore } = captureConsole();
   try {
@@ -411,6 +412,8 @@ describe("RM spec §11 验收条目（真库集成）", () => {
   });
 
   it("§11.10 超限文件被整理：模型收到文件全文，产物整写回后不再超限", async () => {
+    // 承重准备：手动整理无对话材料即 MEMORY_NO_MATERIAL（闸门见 memory.service 的
+    // passGates），种一条会话让闸门放行
     await seedSession(910_020, 4203);
     mkdirSync(memoryUserDir(4203), { recursive: true });
     const full = "z".repeat(9000);
@@ -441,6 +444,7 @@ describe("RM spec §11 验收条目（真库集成）", () => {
       ok: true,
       memory: compiled,
     });
+    expect(compileMemoryMock).toHaveBeenCalledTimes(1);
     const fed = (
       compileMemoryMock.mock.calls[0][0] as {
         currentMemory: string;
@@ -448,6 +452,10 @@ describe("RM spec §11 验收条目（真库集成）", () => {
     ).currentMemory;
     expect(fed).toBe(full);
     expect(readFileSync(memoryFileOf(4203), "utf8")).toBe(compiled);
+    const profileKey = memoryProfileKeyFor(4203);
+    expect(
+      (await getAppOptionMap(prisma.option, [profileKey])).get(profileKey),
+    ).toBe(compiled);
     expect((await new MemoryFileService().fileInfo(4203))?.overLimit).toBe(
       false,
     );

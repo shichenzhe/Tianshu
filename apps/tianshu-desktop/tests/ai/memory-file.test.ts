@@ -95,6 +95,7 @@ import {
   uninstallMemoryFile,
   writeMemoryProfile,
 } from "../../electron/domains/ai/personalization/memory-file";
+import { MEMORY_PROFILE_LIMIT as MARKDOWN_PROFILE_LIMIT } from "../../src-react/domains/app-settings/model/memory-markdown";
 
 const PROFILE_KEY = memoryProfileKeyFor(7);
 const LEGACY_KEY = PERSONALIZATION_KEYS.memoryProfile;
@@ -239,6 +240,13 @@ describe("readMemoryCompileText（整理输入取全文，RM34）", () => {
     expect(await readMemoryCompileText(7, "不该用到")).toBe(
       "y".repeat(MEMORY_COMPILE_INPUT_LIMIT),
     );
+  });
+
+  it("整理说明的阈值与文件层的画像上限是同一个数（两处真源相等钉）", () => {
+    // memory-compiler 的超限说明阈值与输出截限取 memory-markdown 的 MEMORY_PROFILE_LIMIT，
+    // 文件层取 PERSONALIZATION_LIMITS.memoryProfile——两者分叉时「归一后不超限 ⇒ 无说明
+    // 且 prompt 逐字一致」不再成立
+    expect(MARKDOWN_PROFILE_LIMIT).toBe(MEMORY_PROFILE_LIMIT);
   });
 
   it("形态归一：去 BOM、换行归一为 LF、去首尾空白", async () => {

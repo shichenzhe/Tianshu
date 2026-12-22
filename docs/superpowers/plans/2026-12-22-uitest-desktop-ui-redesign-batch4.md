@@ -1593,7 +1593,7 @@ export function RenameCredentialDialog(props: {
 
 - [ ] **Step 3: 实现**
 
-  - `components/credentials/rename-credential-dialog.tsx`：`Dialog` + `DialogTitle`（`credentials.renameTitle`）+ `Input`（`aria-label` 同名）+ 底部「取消」「保存」；外框类名 `rounded-lg border-border/50 shadow-lg`；`DialogContent onCloseAutoFocus={useReturnFocus(row !== null, { returnFocusTo: () => props.returnFocusTo })}`。
+  - `components/credentials/rename-credential-dialog.tsx`：`Dialog` + `DialogTitle`（`credentials.renameTitle`）+ `Input`（`aria-label` 同名）+ 底部「取消」「保存」；外框类名引 `components/runs-classes.ts` 的 `POPOVER_CLASS`（不另写字面量）；`DialogContent onCloseAutoFocus={useReturnFocus(row !== null, { returnFocusTo: () => props.returnFocusTo })}`。
   - `views/CredentialsView.tsx`：四态分流照 `RunsView` 的形状；就绪态是「说明行 + `CredentialsTable`」；`CredentialsTable`（页面私有或同目录新件）渲染七列，每行 `CredentialRow`；「⋯」用 `DropdownMenu`，触发器带 `ref`（`useRef<HTMLElement | null>`），两项各以 `{ returnFocusTo: triggerRef }` 打开重命名对话框与确认框；「+N」的展开状态是行内 `useState`。
   - 删 `components/CredentialPanel.tsx`；两份 `uitest.json` 按口径加减键。
 

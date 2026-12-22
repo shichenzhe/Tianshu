@@ -6,6 +6,7 @@
  */
 import type { JSX, ReactNode } from "react";
 import { cn } from "@/lib/utils";
+import { CARD_FRAME_CLASS } from "../ui-classes";
 
 export function SectionCard({
   title,
@@ -22,13 +23,7 @@ export function SectionCard({
   className?: string;
 }): JSX.Element {
   return (
-    <section
-      data-testid={testId}
-      className={cn(
-        "flex flex-col gap-3 rounded-lg border border-border/50 p-4",
-        className,
-      )}
-    >
+    <section data-testid={testId} className={cn(CARD_FRAME_CLASS, className)}>
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-sm font-medium text-foreground">{title}</h3>
         {action}

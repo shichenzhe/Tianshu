@@ -28,13 +28,10 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { HOVER_CLASS } from "../ui-classes";
 
 /** 一次批量操作最多的用例数（主进程 requireCaseIds 的上限，超过明确报错） */
 export const BATCH_LIMIT = 500;
-
-/** 规范里的悬停效果：悬停底色 / 文字 / 边框跟随主题 */
-const HOVER_CLASS =
-  "hover:bg-primary-subtle hover:text-primary hover:border-primary/30";
 
 export interface BatchBarProps {
   /** 已选行数；0 时不渲染 */

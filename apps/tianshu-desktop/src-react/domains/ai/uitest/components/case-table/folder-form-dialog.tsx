@@ -30,6 +30,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import { useReturnFocus } from "../../hooks/use-return-focus";
+import { HOVER_CLASS, POPOVER_CLASS } from "../ui-classes";
 
 export interface FolderFormDialogProps {
   open: boolean;
@@ -53,7 +54,7 @@ export function FolderFormDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="border border-border/50 rounded-lg shadow-lg"
+        className={POPOVER_CLASS}
         onCloseAutoFocus={onCloseAutoFocus}
       >
         <DialogHeader>
@@ -118,7 +119,7 @@ function FolderNameForm({
           type="button"
           variant="outline"
           disabled={submitting}
-          className="hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+          className={HOVER_CLASS}
           onClick={onDone}
         >
           {t("common:cancel")}

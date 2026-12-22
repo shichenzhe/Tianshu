@@ -31,7 +31,7 @@ import { cn } from "@/lib/utils";
 import type { UitestTriggerType } from "../api/uitest.api";
 import { triggerTypeKey } from "../lib/display";
 import { RUN_RANGES, TRIGGER_TYPES, type RunRange } from "../lib/run-list";
-import { HOVER_CLASS, POPOVER_CLASS } from "./ui-classes";
+import { HOVER_CLASS, POPOVER_CLASS, SELECT_TRIGGER_CLASS } from "./ui-classes";
 import { SearchBox } from "./search-box";
 
 export interface RunsToolbarProps {
@@ -133,7 +133,7 @@ export function RunsToolbar({
           data-testid="runs-range"
           aria-label={t("uitest:runs.rangeLabel")}
           className={cn(
-            "h-7 w-auto min-w-[104px] gap-1 border-border/50",
+            SELECT_TRIGGER_CLASS,
             HOVER_CLASS,
             range !== "all" &&
               "border-primary/40 bg-primary-subtle text-primary",

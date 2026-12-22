@@ -79,6 +79,7 @@ import { useConfirm } from "../components/confirm-dialog";
 import { EmptyState } from "../components/empty-state";
 import { NoCasesState } from "../components/no-cases-state";
 import { StatChips, type Chip } from "../components/stat-chips";
+import { HOVER_CLASS } from "../components/ui-classes";
 import {
   UitestApi,
   type UitestCaseRow,
@@ -694,11 +695,7 @@ function ErrorState({
       <p className="text-sm text-destructive">
         {t("uitest:list.loadFailed", { message })}
       </p>
-      <Button
-        variant="outline"
-        className="hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
-        onClick={onRetry}
-      >
+      <Button variant="outline" className={HOVER_CLASS} onClick={onRetry}>
         {t("uitest:list.retry")}
       </Button>
     </div>
@@ -713,11 +710,7 @@ function NoMatchState({ onClear }: { onClear: () => void }) {
       icon={<Search className="h-12 w-12" aria-hidden="true" />}
       title={t("uitest:list.noMatch")}
       actions={
-        <Button
-          variant="outline"
-          className="hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
-          onClick={onClear}
-        >
+        <Button variant="outline" className={HOVER_CLASS} onClick={onClear}>
           {t("uitest:table.clearFilters")}
         </Button>
       }

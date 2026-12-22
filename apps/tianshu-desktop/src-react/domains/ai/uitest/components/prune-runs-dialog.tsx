@@ -87,7 +87,7 @@ export function PruneRunsDialog({
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
-        className="border border-border/50 rounded-lg shadow-lg"
+        className={POPOVER_CLASS}
         onCloseAutoFocus={onCloseAutoFocus}
       >
         <DialogHeader>

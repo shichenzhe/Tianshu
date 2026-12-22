@@ -45,6 +45,7 @@ import {
   PRIORITY_OPTIONS,
   type FolderNode,
 } from "../../lib/case-table";
+import { HOVER_CLASS, POPOVER_CLASS } from "../ui-classes";
 
 /** 「未分组」「未设置」在 Radix Select 里的哨兵值（value 不许是空串项） */
 const NONE_VALUE = "none";
@@ -52,10 +53,6 @@ const NONE_VALUE = "none";
 /** SelectItem 自带的左内边距（pl-2）；每深一级再加一档缩进 */
 const BASE_INDENT_PX = 8;
 const INDENT_STEP_PX = 14;
-
-/** 规范里的悬停效果：悬停底色 / 文字 / 边框跟随主题 */
-const OUTLINE_BUTTON_HOVER =
-  "hover:bg-primary-subtle hover:text-primary hover:border-primary/30";
 
 // —— 字段壳与底部按钮 ——
 
@@ -112,7 +109,7 @@ export function FormFooter({
         type="button"
         variant="outline"
         disabled={submitting}
-        className={OUTLINE_BUTTON_HOVER}
+        className={HOVER_CLASS}
         onClick={onCancel}
       >
         {t("common:cancel")}
@@ -210,7 +207,7 @@ export function FolderSelect({
           {label}
         </SelectValue>
       </SelectTrigger>
-      <SelectContent className="border border-border/50 rounded-lg shadow-lg">
+      <SelectContent className={POPOVER_CLASS}>
         {allowUngrouped && (
           <SelectItem value={NONE_VALUE}>
             {t("uitest:folder.ungrouped")}
@@ -286,7 +283,7 @@ export function PrioritySelect({
           {value === undefined ? undefined : priorityLabel(t, value)}
         </SelectValue>
       </SelectTrigger>
-      <SelectContent className="border border-border/50 rounded-lg shadow-lg">
+      <SelectContent className={POPOVER_CLASS}>
         <SelectItem value={NONE_VALUE}>{priorityLabel(t, null)}</SelectItem>
         {PRIORITY_OPTIONS.map((priority) => (
           <SelectItem key={priority} value={String(priority)}>

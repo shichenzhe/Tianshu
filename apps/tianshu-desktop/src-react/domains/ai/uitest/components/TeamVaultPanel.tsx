@@ -68,7 +68,7 @@ import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import { UitestApi, type UitestCredentialRow } from "../api/uitest.api";
 import VaultApi, { type VaultSummary } from "../api/vault.api";
 import { useReturnFocus } from "../hooks/use-return-focus";
-import { LIST_FRAME_CLASS } from "./ui-classes";
+import { HOVER_CLASS, LIST_FRAME_CLASS, POPOVER_CLASS } from "./ui-classes";
 
 /** 版本历史（versions 倒序快照链，R82 列表随 summary 下发零额外请求）：
  *  版本/修改人/时间/大小 + 行内回滚（rollback connId 末位——软删行 404
@@ -137,7 +137,7 @@ function VaultVersionHistory({
             <Button
               variant="outline"
               size="sm"
-              className="h-6 shrink-0 px-2 text-xs hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+              className={`h-6 shrink-0 px-2 text-xs ${HOVER_CLASS}`}
               aria-label={t("uitest:team.rollbackButton")}
               disabled={rolling !== null}
               onClick={() => void handleRollback(v.version)}
@@ -236,7 +236,7 @@ function UploadDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="max-w-md border border-border/50 rounded-lg shadow-lg"
+        className={`max-w-md ${POPOVER_CLASS}`}
         onCloseAutoFocus={onCloseAutoFocus}
       >
         <DialogHeader>
@@ -402,7 +402,7 @@ function VaultRow({ row, connId }: { row: VaultSummary; connId: string }) {
           <Button
             variant="outline"
             size="sm"
-            className="h-7 shrink-0 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+            className={`h-7 shrink-0 ${HOVER_CLASS}`}
             disabled={busy}
             aria-label={t("uitest:team.vaultRestoreButton")}
             onClick={() =>
@@ -425,7 +425,7 @@ function VaultRow({ row, connId }: { row: VaultSummary; connId: string }) {
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-7 w-7 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+                className={`h-7 w-7 ${HOVER_CLASS}`}
                 aria-label={t("uitest:credentials.renameButton")}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -440,7 +440,7 @@ function VaultRow({ row, connId }: { row: VaultSummary; connId: string }) {
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-7 w-7 text-muted-foreground hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+                className={`h-7 w-7 text-muted-foreground ${HOVER_CLASS}`}
                 aria-label={t("uitest:credentials.deleteButton")}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -458,7 +458,7 @@ function VaultRow({ row, connId }: { row: VaultSummary; connId: string }) {
       {/* 改名弹层（预填当前名；空名禁存——主进程同样校验） */}
       <Dialog open={renameOpen} onOpenChange={setRenameOpen}>
         <DialogContent
-          className="max-w-sm border border-border/50 rounded-lg shadow-lg"
+          className={`max-w-sm ${POPOVER_CLASS}`}
           onCloseAutoFocus={onRenameCloseAutoFocus}
         >
           <DialogHeader>
@@ -497,7 +497,7 @@ function VaultRow({ row, connId }: { row: VaultSummary; connId: string }) {
       {/* 软删确认弹层（幂等软删；恢复入口随失效列表出现） */}
       <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
         <AlertDialogContent
-          className="border border-border/50 rounded-lg shadow-lg"
+          className={POPOVER_CLASS}
           onCloseAutoFocus={onDeleteCloseAutoFocus}
         >
           <AlertDialogHeader>
@@ -556,7 +556,7 @@ export default function TeamVaultPanel({ connId }: { connId: string }) {
           <Button
             variant="outline"
             size="sm"
-            className="h-7 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+            className={`h-7 ${HOVER_CLASS}`}
             aria-label={t("uitest:credentials.refreshButton")}
             onClick={() => void listQuery.refetch()}
           >
@@ -568,7 +568,7 @@ export default function TeamVaultPanel({ connId }: { connId: string }) {
           <Button
             variant="outline"
             size="sm"
-            className="h-7 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+            className={`h-7 ${HOVER_CLASS}`}
             onClick={() => setUploadOpen(true)}
           >
             <CloudUpload className="mr-1 h-4 w-4" />
@@ -588,7 +588,7 @@ export default function TeamVaultPanel({ connId }: { connId: string }) {
           <Button
             variant="outline"
             size="sm"
-            className="hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+            className={HOVER_CLASS}
             onClick={() => void listQuery.refetch()}
           >
             {t("uitest:credentials.retry")}

@@ -21,7 +21,11 @@ import {
   DEFAULT_OVERVIEW_DAYS,
   OVERVIEW_DAYS_OPTIONS,
 } from "../../lib/overview-view";
-import { HOVER_CLASS, POPOVER_CLASS } from "../ui-classes";
+import {
+  HOVER_CLASS,
+  POPOVER_CLASS,
+  SELECT_TRIGGER_CLASS,
+} from "../ui-classes";
 
 const RANGE_LABEL_KEY: Record<OverviewDays, string> = {
   7: "uitest:overview.range7",
@@ -52,10 +56,7 @@ export function OverviewRange({
       <SelectTrigger
         data-testid="overview-range"
         aria-label={t("uitest:overview.rangeLabel")}
-        className={cn(
-          "h-7 w-auto min-w-[104px] gap-1 border-border/50",
-          HOVER_CLASS,
-        )}
+        className={cn(SELECT_TRIGGER_CLASS, HOVER_CLASS)}
       >
         <SelectValue>{t(RANGE_LABEL_KEY[days])}</SelectValue>
       </SelectTrigger>

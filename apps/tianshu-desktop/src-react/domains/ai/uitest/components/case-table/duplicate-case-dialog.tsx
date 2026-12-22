@@ -56,6 +56,7 @@ import {
   useReturnFocus,
   type ReturnFocusTarget,
 } from "../../hooks/use-return-focus";
+import { POPOVER_CLASS } from "../ui-classes";
 import { enterToSubmit, FormField, FormFooter, FolderSelect } from "./selects";
 
 export interface DuplicateCaseDialogProps {
@@ -91,7 +92,7 @@ export function DuplicateCaseDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="border border-border/50 rounded-lg shadow-lg"
+        className={POPOVER_CLASS}
         onCloseAutoFocus={onCloseAutoFocus}
       >
         <DialogHeader>
@@ -293,7 +294,7 @@ function SourceSelect({ id, options, active, onChange }: SourceSelectProps) {
           {active?.name}
         </SelectValue>
       </SelectTrigger>
-      <SelectContent className="border border-border/50 rounded-lg shadow-lg">
+      <SelectContent className={POPOVER_CLASS}>
         {options.map((row) => (
           <SelectItem key={row.id} value={String(row.id)}>
             {row.name}

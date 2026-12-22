@@ -59,6 +59,7 @@ import type { UitestCaseRow } from "../../api/uitest.api";
 import { useCaseActions, type CaseActions } from "../../hooks/use-case-actions";
 import type { ReturnFocusTarget } from "../../hooks/use-return-focus";
 import { isPublished, toPriority } from "../../lib/case-table";
+import { POPOVER_CLASS } from "../ui-classes";
 import { BusyMenuTrigger } from "./busy-menu-trigger";
 import { PriorityDialog } from "./priority-dialog";
 import { PublishCarryDialog } from "./publish-carry-dialog";
@@ -223,10 +224,7 @@ export function CaseRowMenu({
         <BusyMenuTrigger ref={triggerRef} busy={actions.busy}>
           {children}
         </BusyMenuTrigger>
-        <DropdownMenuContent
-          align="end"
-          className="border border-border/50 rounded-lg shadow-lg"
-        >
+        <DropdownMenuContent align="end" className={POPOVER_CLASS}>
           <MenuLine
             icon={<FolderOpen aria-hidden="true" />}
             label={t("uitest:rowMenu.open")}

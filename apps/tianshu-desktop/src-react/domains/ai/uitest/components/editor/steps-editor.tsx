@@ -102,6 +102,7 @@ import {
   type PickHintHandler,
 } from "./step-forms";
 import type { AssertPickKind } from "../../api/uitest.api";
+import { HOVER_CLASS } from "../ui-classes";
 
 /** 步骤 kind 全集（+添加菜单项序，与 schema 判别联合一致；批7 补
  *  loop/branch 两块 kind——顶层可加块，块内子列表滤除（深度 ≤2 裁定，
@@ -250,7 +251,7 @@ export function StepListEditor({
               type="button"
               variant="outline"
               size="sm"
-              className="hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+              className={HOVER_CLASS}
             >
               <Plus className="h-3.5 w-3.5" />
               {t("uitest:editor.addStep")}
@@ -583,7 +584,7 @@ export default function StepsEditor({
               type="button"
               variant="outline"
               size="sm"
-              className="hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+              className={HOVER_CLASS}
             >
               <Plus className="h-3.5 w-3.5" />
               {t("uitest:editor.addStep")}
@@ -612,7 +613,7 @@ export default function StepsEditor({
             variant="outline"
             size="sm"
             data-testid="record-toggle"
-            className={`hover:bg-primary-subtle hover:text-primary hover:border-primary/30 ${
+            className={`${HOVER_CLASS} ${
               recording ? "border-destructive/40 text-destructive" : ""
             }`}
             onClick={onToggleRecord}
@@ -636,7 +637,7 @@ export default function StepsEditor({
                 type="button"
                 variant="outline"
                 size="sm"
-                className="hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+                className={HOVER_CLASS}
               >
                 <CircleCheck className="h-3.5 w-3.5" />
                 {t("uitest:recorder.assertMenu")}
@@ -743,7 +744,7 @@ export default function StepsEditor({
                 size="sm"
                 disabled={jsonError !== null}
                 onClick={finishJsonEditing}
-                className="hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+                className={HOVER_CLASS}
               >
                 <Check className="h-3.5 w-3.5" />
                 {t("uitest:editor.doneEditing")}
@@ -754,7 +755,7 @@ export default function StepsEditor({
                 variant="outline"
                 size="sm"
                 onClick={() => setJsonEditing(true)}
-                className="hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+                className={HOVER_CLASS}
               >
                 <Pencil className="h-3.5 w-3.5" />
                 {t("uitest:editor.editJson")}

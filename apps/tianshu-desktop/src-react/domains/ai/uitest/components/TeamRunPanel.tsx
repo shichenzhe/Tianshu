@@ -89,7 +89,7 @@ import UitestRunApi, {
 } from "../api/uitest-run.api";
 import { stepStatusKey, upperFirst } from "../lib/display";
 import { useReturnFocus } from "../hooks/use-return-focus";
-import { LIST_FRAME_CLASS } from "./ui-classes";
+import { HOVER_CLASS, LIST_FRAME_CLASS, POPOVER_CLASS } from "./ui-classes";
 import { StatusPill } from "./status-pill";
 import {
   StepTraceBlock,
@@ -181,7 +181,7 @@ function ScheduleCreateDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         data-testid="team-schedule-dialog"
-        className="max-w-lg border border-border/50 rounded-lg shadow-lg"
+        className={`max-w-lg ${POPOVER_CLASS}`}
         onCloseAutoFocus={onCloseAutoFocus}
       >
         <DialogHeader>
@@ -375,7 +375,7 @@ function ScheduleRow({
             <Button
               variant="outline"
               size="sm"
-              className="h-7 px-2 text-xs hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+              className={`h-7 px-2 text-xs ${HOVER_CLASS}`}
               disabled={busy}
               aria-label={t("uitest:team.scheduleRunNowButton")}
               onClick={() => void handleRunNow()}
@@ -385,7 +385,7 @@ function ScheduleRow({
             <Button
               variant="outline"
               size="sm"
-              className="h-7 px-2 text-xs hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+              className={`h-7 px-2 text-xs ${HOVER_CLASS}`}
               disabled={busy}
               aria-label={t(
                 row.enabled
@@ -403,7 +403,7 @@ function ScheduleRow({
             <Button
               variant="ghost"
               size="sm"
-              className="h-7 px-2 text-xs text-muted-foreground hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+              className={`h-7 px-2 text-xs text-muted-foreground ${HOVER_CLASS}`}
               disabled={busy}
               aria-label={t("uitest:team.scheduleDeleteButton")}
               onClick={() => setDeleteOpen(true)}
@@ -439,7 +439,7 @@ function ScheduleRow({
 
       <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
         <AlertDialogContent
-          className="border border-border/50 rounded-lg shadow-lg"
+          className={POPOVER_CLASS}
           onCloseAutoFocus={onDeleteCloseAutoFocus}
         >
           <AlertDialogHeader>
@@ -842,7 +842,7 @@ export default function TeamRunPanel({
           <Button
             variant="outline"
             size="sm"
-            className="h-7 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+            className={`h-7 ${HOVER_CLASS}`}
             onClick={() => setCreateOpen(true)}
           >
             <Plus className="mr-1 h-3.5 w-3.5" />

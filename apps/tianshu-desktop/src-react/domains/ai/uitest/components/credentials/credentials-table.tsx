@@ -18,7 +18,7 @@
  * - 表头粘住：照运行记录页（runs-table）用裸 <table> + 表格基件的头 / 行 / 格——基件
  *   <Table> 自带一层 overflow-auto 包裹，粘住的表头要贴着真正的滚动容器；粘住的表头
  *   要配分离边框模型（基件的边框挂在 tr 上，粘住的 thead 的下边框会随滚动走掉），边框
- *   挪到单元格。表头类串引 STICKY_HEADER_CLASS（ui-classes）。
+ *   挪到单元格。表头类串与表格骨架四串引 ui-classes 的常量。
  */
 import { useRef, useState, type JSX, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -48,7 +48,15 @@ import { UitestApi, type UitestCredentialRow } from "../../api/uitest.api";
 import type { ReturnFocusTarget } from "../../hooks/use-return-focus";
 import { CASE_PATH } from "../../lib/case-detail-route";
 import { useConfirm } from "../confirm-dialog";
-import { HOVER_CLASS, POPOVER_CLASS, STICKY_HEADER_CLASS } from "../ui-classes";
+import {
+  BARE_TABLE_CLASS,
+  HOVER_CLASS,
+  POPOVER_CLASS,
+  STICKY_HEADER_CLASS,
+  TABLE_BODY_ROW_BORDER_CLASS,
+  TABLE_FRAME_CLASS,
+  TABLE_HEAD_ROW_CLASS,
+} from "../ui-classes";
 import { RenameCredentialDialog } from "./rename-credential-dialog";
 
 /** 行菜单打开的对话框请求：null = 关着；开着时带着关框后焦点还给谁 */
@@ -74,11 +82,6 @@ const COLUMN_KEYS = [
 /** 「被这些用例使用」直接列出的上限；超过的折叠成「+N」 */
 const USED_BY_VISIBLE = 2;
 
-/** 表体行的边框挂在单元格上（分离边框模型不看 tr 的边框——见头注释）；末行的 td
- *  不带下边框。行不可点，去掉基件行的悬停底色（悬停高亮在这几张表里读作「能点」） */
-const BODY_ROW_CLASS =
-  "border-b-0 hover:bg-transparent [&_td]:border-b [&_td]:border-primary/8 [&:last-child_td]:border-b-0";
-
 export function CredentialsTable({
   rows,
 }: {
@@ -86,10 +89,10 @@ export function CredentialsTable({
 }): JSX.Element {
   const { t } = useTranslation(["uitest"]);
   return (
-    <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-border/50">
-      <table className="w-full caption-bottom text-sm border-separate border-spacing-0">
+    <div className={TABLE_FRAME_CLASS}>
+      <table className={BARE_TABLE_CLASS}>
         <TableHeader className={STICKY_HEADER_CLASS}>
-          <TableRow className="border-b-0 hover:bg-transparent">
+          <TableRow className={TABLE_HEAD_ROW_CLASS}>
             {COLUMN_KEYS.map((key) => (
               <TableHead key={key}>{t(`uitest:credentials.${key}`)}</TableHead>
             ))}
@@ -117,7 +120,9 @@ function CredentialTableRow({
   return (
     <TableRow
       data-testid={`credential-row-${row.id}`}
-      className={BODY_ROW_CLASS}
+      // 行不可点：去掉基件行的悬停底色（悬停高亮在这几张表里读作「能点」）；
+      // 边框挂在单元格上、末行的 td 不带下边框——见 ui-classes 的表格骨架四串
+      className={cn("hover:bg-transparent", TABLE_BODY_ROW_BORDER_CLASS)}
     >
       <TableCell className="max-w-[280px] font-medium text-foreground">
         <div className="truncate" title={row.name}>

@@ -44,6 +44,7 @@ import { cn } from "@/lib/utils";
 import type { UitestPriority } from "../../api/uitest.api";
 import { PRIORITY_OPTIONS, type CaseFilter } from "../../lib/case-table";
 import { SearchBox } from "../search-box";
+import { HOVER_CLASS, POPOVER_CLASS } from "../ui-classes";
 
 export interface CaseToolbarProps {
   filter: CaseFilter;
@@ -79,11 +80,6 @@ export interface CaseToolbarProps {
   /** 范围标签上的关闭：回「全部用例」 */
   onClearScope?: () => void;
 }
-
-/** 规范里的悬停效果：悬停底色 / 文字 / 边框跟随主题 */
-const HOVER_CLASS =
-  "hover:bg-primary-subtle hover:text-primary hover:border-primary/30";
-const POPOVER_CLASS = "border border-border/50 rounded-lg shadow-lg";
 
 /** 多选里取反一项：在就去掉，不在就加上（返回新数组） */
 function toggled<T>(list: readonly T[], value: T): T[] {

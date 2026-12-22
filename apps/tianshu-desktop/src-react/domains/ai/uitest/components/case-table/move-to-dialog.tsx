@@ -38,6 +38,7 @@ import {
   useReturnFocus,
   type ReturnFocusTarget,
 } from "../../hooks/use-return-focus";
+import { POPOVER_CLASS } from "../ui-classes";
 import { FolderSelect, FormField, FormFooter } from "./selects";
 
 export interface MoveToDialogProps {
@@ -76,7 +77,7 @@ export function MoveToDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="border border-border/50 rounded-lg shadow-lg"
+        className={POPOVER_CLASS}
         onCloseAutoFocus={onCloseAutoFocus}
       >
         <DialogHeader>

@@ -7,6 +7,7 @@
  */
 import type { JSX, ReactNode } from "react";
 import { cn } from "@/lib/utils";
+import { CARD_FRAME_CLASS } from "../ui-classes";
 import type { HintTone } from "../../lib/overview-view";
 
 /** 说明的色调（HintTone）→ 文字色；通过 emerald、坏 destructive 沿用先例 */
@@ -31,10 +32,7 @@ export function MetricCard({
   testId: string;
 }): JSX.Element {
   return (
-    <div
-      data-testid={testId}
-      className="flex flex-col gap-3 rounded-lg border border-border/50 p-4"
-    >
+    <div data-testid={testId} className={CARD_FRAME_CLASS}>
       <span className="text-xs text-muted-foreground">{label}</span>
       <span className="text-2xl font-semibold tabular-nums text-foreground">
         {value}

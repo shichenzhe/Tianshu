@@ -25,15 +25,12 @@ import {
   useBatchRunStore,
   type BatchProgressState,
 } from "../../store/batch-run.store";
+import { HOVER_CLASS } from "../ui-classes";
 
 export interface BatchProgressBarProps {
   /** 当前工作空间的全部用例（进度文案取名称用） */
   cases: UitestCaseRow[];
 }
-
-/** 规范里的悬停效果：悬停底色 / 文字 / 边框跟随主题 */
-const HOVER_CLASS =
-  "hover:bg-primary-subtle hover:text-primary hover:border-primary/30";
 
 /** 「1 / 3：会员积分抵扣」；用例不在列表里就只显示序号 */
 function progressLabel(

@@ -58,6 +58,7 @@ import {
   type FolderScope,
 } from "../../lib/case-table";
 import { useConfirm } from "../confirm-dialog";
+import { HOVER_CLASS } from "../ui-classes";
 import { FolderFormDialog } from "./folder-form-dialog";
 
 export interface FolderTreeProps {
@@ -251,8 +252,6 @@ const ROW_STATE_CLASS = (active: boolean) =>
   active
     ? "border-primary bg-primary-subtle font-medium text-primary"
     : "border-transparent hover:bg-primary-subtle hover:text-primary";
-const ROW_ACTION_HOVER =
-  "hover:bg-primary-subtle hover:text-primary hover:border-primary/30";
 const SELECT_BUTTON_CLASS =
   "flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary";
 const COUNT_CLASS = "ml-auto pl-2 text-xs tabular-nums text-muted-foreground";
@@ -345,7 +344,7 @@ function ToggleButton({
       aria-label={label}
       title={label}
       onClick={onToggle}
-      className={cn("h-6 w-6 text-muted-foreground", ROW_ACTION_HOVER)}
+      className={cn("h-6 w-6 text-muted-foreground", HOVER_CLASS)}
     >
       {icon}
     </Button>
@@ -634,7 +633,7 @@ function RowActions({ actions }: { actions: RowAction[] }) {
           onClick={action.run}
           className={cn(
             "pointer-events-auto h-6 w-6 text-muted-foreground",
-            ROW_ACTION_HOVER,
+            HOVER_CLASS,
             "aria-disabled:pointer-events-none aria-disabled:opacity-50",
           )}
         >

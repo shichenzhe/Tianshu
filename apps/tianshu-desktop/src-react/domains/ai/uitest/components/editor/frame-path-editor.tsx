@@ -18,6 +18,7 @@ import {
   type LocatorChain,
 } from "@tianshu/core/uitest/schema";
 import { Button } from "@/components/ui/button";
+import { HOVER_CLASS } from "../ui-classes";
 import { emptyHintOf, LocatorChainEditor } from "./locator-chain-editor";
 
 export interface FramePathEditorProps {
@@ -76,7 +77,7 @@ function FrameLevelAddButton({ onClick }: { onClick: () => void }) {
       type="button"
       variant="outline"
       size="sm"
-      className="hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+      className={HOVER_CLASS}
       data-testid="frame-level-add"
       onClick={onClick}
     >

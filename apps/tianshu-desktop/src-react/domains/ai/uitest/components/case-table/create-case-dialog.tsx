@@ -50,6 +50,7 @@ import {
   useReturnFocus,
   type ReturnFocusTarget,
 } from "../../hooks/use-return-focus";
+import { POPOVER_CLASS } from "../ui-classes";
 import {
   enterToSubmit,
   FormField,
@@ -85,7 +86,7 @@ export function CreateCaseDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="max-w-xl max-h-[85vh] overflow-y-auto border border-border/50 rounded-lg shadow-lg"
+        className={`max-w-xl max-h-[85vh] overflow-y-auto ${POPOVER_CLASS}`}
         onCloseAutoFocus={onCloseAutoFocus}
       >
         <DialogHeader>

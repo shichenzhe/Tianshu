@@ -46,6 +46,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import { UitestApi } from "../../api/uitest.api";
 import { fitPickedFiles } from "../../lib/upload-files";
+import { HOVER_CLASS } from "../ui-classes";
 
 /** act 步（step-forms 的同名类型是那边的模块私有——此处等价重声明） */
 type ActStep = Extract<UitestStep, { kind: "act" }>;
@@ -101,12 +102,8 @@ function withMimeType(
   return orderedUploadFile(mimeType === "" ? rest : { ...rest, mimeType });
 }
 
-/** outline 小按钮的悬停类（Global Constraints） */
-const OUTLINE_HOVER =
-  "hover:bg-primary-subtle hover:text-primary hover:border-primary/30";
-
 /** 本文件的 outline 小按钮（「添加文件」「选取本机文件」带图标，「移除」
- *  不带——三处同构） */
+ *  不带——三处同构）；悬停效果引共用的 HOVER_CLASS */
 function OutlineButton({
   icon,
   children,
@@ -117,7 +114,7 @@ function OutlineButton({
       type="button"
       variant="outline"
       size="sm"
-      className={OUTLINE_HOVER}
+      className={HOVER_CLASS}
       {...rest}
     >
       {icon}

@@ -36,6 +36,7 @@ import {
   useReturnFocus,
   type ReturnFocusTarget,
 } from "../../hooks/use-return-focus";
+import { POPOVER_CLASS } from "../ui-classes";
 import { FormField, FormFooter, PrioritySelect } from "./selects";
 
 export interface PriorityDialogProps {
@@ -71,7 +72,7 @@ export function PriorityDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="border border-border/50 rounded-lg shadow-lg"
+        className={POPOVER_CLASS}
         onCloseAutoFocus={onCloseAutoFocus}
       >
         <DialogHeader>

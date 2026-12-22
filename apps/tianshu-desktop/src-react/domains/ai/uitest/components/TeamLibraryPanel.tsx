@@ -100,7 +100,7 @@ import {
   stepsReadOnlyNote,
   stepsSourceError,
 } from "./editor/step-forms";
-import { LIST_FRAME_CLASS } from "./ui-classes";
+import { HOVER_CLASS, LIST_FRAME_CLASS } from "./ui-classes";
 import { StatusPill } from "./status-pill";
 import { StepList } from "./step-list";
 import TeamRunPanel from "./TeamRunPanel";
@@ -368,7 +368,7 @@ function CentralCaseRow({
         <Button
           variant="outline"
           size="sm"
-          className="h-7 shrink-0 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+          className={`h-7 shrink-0 ${HOVER_CLASS}`}
           disabled={running}
           aria-label={t("uitest:team.caseRunButton")}
           onClick={(e) => {
@@ -387,7 +387,7 @@ function CentralCaseRow({
       <Button
         variant="outline"
         size="sm"
-        className="h-7 shrink-0 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+        className={`h-7 shrink-0 ${HOVER_CLASS}`}
         disabled={pulling || workspaceId === undefined}
         aria-label={t("uitest:team.pullButton")}
         onClick={(e) => {
@@ -656,7 +656,7 @@ function VersionHistorySection({
             <Button
               variant="outline"
               size="sm"
-              className="h-7 shrink-0 px-2 text-xs hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+              className={`h-7 shrink-0 px-2 text-xs ${HOVER_CLASS}`}
               aria-label={t("uitest:team.rollbackButton")}
               disabled={rolling !== null}
               onClick={() => void handleRollback(row.version)}
@@ -732,7 +732,7 @@ function CentralCaseDetailSection({
         <Button
           variant="outline"
           size="sm"
-          className="hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+          className={HOVER_CLASS}
           onClick={() => void detailQuery.refetch()}
         >
           <RefreshCw className="mr-1 h-3.5 w-3.5" />
@@ -755,7 +755,7 @@ function CentralCaseDetailSection({
         <Button
           variant="ghost"
           size="sm"
-          className="h-7 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+          className={`h-7 ${HOVER_CLASS}`}
           aria-label={t("uitest:detail.back")}
           onClick={onBack}
         >
@@ -805,7 +805,7 @@ function CentralCaseDetailSection({
             <Button
               variant="ghost"
               size="sm"
-              className="h-7 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+              className={`h-7 ${HOVER_CLASS}`}
               onClick={() => setEditing(true)}
             >
               <Pencil className="h-4 w-4" />
@@ -1108,7 +1108,7 @@ export default function TeamLibraryPanel({
           <Button
             variant="outline"
             size="sm"
-            className="hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+            className={HOVER_CLASS}
             onClick={() => void infoQuery.refetch()}
           >
             <RefreshCw className="mr-1 h-3.5 w-3.5" />
@@ -1140,7 +1140,7 @@ export default function TeamLibraryPanel({
             <Button
               variant="outline"
               size="sm"
-              className="h-7 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+              className={`h-7 ${HOVER_CLASS}`}
               onClick={() => void listQuery.refetch()}
             >
               <RefreshCw
@@ -1166,7 +1166,7 @@ export default function TeamLibraryPanel({
               <Button
                 variant="outline"
                 size="sm"
-                className="hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+                className={HOVER_CLASS}
                 onClick={() => void listQuery.refetch()}
               >
                 {t("uitest:list.retry")}

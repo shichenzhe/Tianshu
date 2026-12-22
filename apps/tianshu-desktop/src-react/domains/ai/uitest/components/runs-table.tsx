@@ -15,8 +15,9 @@
  * - 表头粘住：照 CaseTable 用裸 <table> + 表格基件的头 / 行 / 格——基件 <Table> 自带
  *   一层 overflow-auto 包裹，粘住的表头要贴着真正的滚动容器；粘住的表头要配分离边框
  *   模型（基件的边框挂在 tr 上，粘住的 thead 的下边框会随滚动走掉），边框挪到单元格。
- *   表头类串引 ui-classes 的 STICKY_HEADER_CLASS（DR 批4 Task 12 起两张表与凭据表
- *   共用一份）；第二行的目录名经 lib/display 的 folderName（与 CaseTable 共用）。
+ *   表头类串与表格骨架四串引 ui-classes 的常量（表头自 DR 批4 Task 12、骨架四串
+ *   自 Task 15 起，三张表共用一份）；第二行的目录名经 lib/display 的 folderName
+ *   （与 CaseTable 共用）。
  * - 分页：上一页（第一页禁用）/ 下一页（最后一页禁用）/「第 N / M 页 · 共 T 条」。
  */
 import type { JSX, MouseEvent, ReactNode } from "react";
@@ -39,7 +40,14 @@ import {
 import type { UitestRunListRow } from "../api/uitest.api";
 import { folderName, triggerTypeKey } from "../lib/display";
 import { RUNS_PATH } from "../lib/run-list";
-import { HOVER_CLASS, STICKY_HEADER_CLASS } from "./ui-classes";
+import {
+  BARE_TABLE_CLASS,
+  HOVER_CLASS,
+  STICKY_HEADER_CLASS,
+  TABLE_BODY_ROW_BORDER_CLASS,
+  TABLE_FRAME_CLASS,
+  TABLE_HEAD_ROW_CLASS,
+} from "./ui-classes";
 import { StatusPill } from "./status-pill";
 
 /** 失败原因格的占位（没有原因） */
@@ -68,11 +76,6 @@ function columnKeys(showCase: boolean): readonly string[] {
 const STATUS_LINK_CLASS =
   "inline-flex rounded-md transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2";
 
-/** 表体行的边框挂在单元格上（分离边框模型不看 tr 的边框——见表格处的说明）；
- *  末行的 td 不带下边框（CaseTable 同款） */
-const BODY_ROW_BORDER_CLASS =
-  "border-b-0 [&_td]:border-b [&_td]:border-primary/8 [&:last-child_td]:border-b-0";
-
 export function RunTable({
   rows,
   folderNames,
@@ -87,12 +90,12 @@ export function RunTable({
 }): JSX.Element {
   const { t } = useTranslation(["uitest"]);
   return (
-    <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-border/50">
+    <div className={TABLE_FRAME_CLASS}>
       {/* 粘住的表头要配分离边框模型（基件 <Table> 的边框挂在 tr 上，粘住的 thead 的
           下边框会随滚动走掉）：边框挪到单元格，照 CaseTable 的做法 */}
-      <table className="w-full caption-bottom text-sm border-separate border-spacing-0">
+      <table className={BARE_TABLE_CLASS}>
         <TableHeader className={STICKY_HEADER_CLASS}>
-          <TableRow className="border-b-0 hover:bg-transparent">
+          <TableRow className={TABLE_HEAD_ROW_CLASS}>
             {columnKeys(showCase).map((key) => (
               <TableHead key={key}>{t(`uitest:runs.${key}`)}</TableHead>
             ))}
@@ -173,7 +176,7 @@ function RunTableRow({
     <TableRow
       data-testid={`run-row-${row.id}`}
       data-status={row.status}
-      className={cn("cursor-pointer", BODY_ROW_BORDER_CLASS)}
+      className={cn("cursor-pointer", TABLE_BODY_ROW_BORDER_CLASS)}
       onClick={(event) => {
         if (!isLinkClick(event)) onOpen(row);
       }}

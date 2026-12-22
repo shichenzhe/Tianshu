@@ -36,9 +36,9 @@
  *   在途用 aria-disabled + aria-busy 而不是原生 disabled（聚焦它的键盘用户不在
  *   运行开始时失焦，台账 P3-90），连点由 launcher 的入口守卫挡。
  * - 表头粘住（sticky）配的是分离边框模型，行分隔线挂在 td / th 上而不是 tr
- *   ——见表格处的说明；表头类串引 ui-classes 的 STICKY_HEADER_CLASS（DR 批4
- *   Task 12 起与运行记录表、凭据表共用一份）。jsdom 不应用 CSS，这条只有代码
- *   依据、待目视。
+ *   ——见表格处的说明；表头类串与表格骨架四串引 ui-classes 的常量（表头自
+ *   DR 批4 Task 12、骨架四串自 Task 15 起，三张表共用一份）。jsdom 不应用
+ *   CSS，这条只有代码依据、待目视。
  * - 行是 memo 组件（DR 批1 终审修复）：行收的都是稳定引用（行对象、目录名
  *   表、运行统计、布尔值、稳定的 toggle 与 rowActions），输入没变的行在
  *   翻另一行的复选框、某一行自己开跑时不再重渲染——行里有复选框、菜单、
@@ -97,7 +97,13 @@ import { RUNS_PATH } from "../../lib/run-list";
 import type { RowSelection } from "../../hooks/use-row-selection";
 import type { RunLauncher } from "../../hooks/use-run-launcher";
 import { LastRunsBar } from "../last-runs-bar";
-import { STICKY_HEADER_CLASS } from "../ui-classes";
+import {
+  BARE_TABLE_CLASS,
+  STICKY_HEADER_CLASS,
+  TABLE_BODY_ROW_BORDER_CLASS,
+  TABLE_FRAME_CLASS,
+  TABLE_HEAD_ROW_CLASS,
+} from "../ui-classes";
 import { StatusPill } from "../status-pill";
 import {
   CaseRowMenu,
@@ -155,14 +161,14 @@ export function CaseTable({
         : "indeterminate";
 
   return (
-    <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-border/50">
+    <div className={TABLE_FRAME_CLASS}>
       {/* 粘住的表头要配分离边框模型：Tailwind preflight 给 table 的是
           border-collapse: collapse，粘住的 thead 的下边框会随滚动走掉。但
           分离模型里 tr 上的边框一律被忽略（CSS 2.1 §17.6.1），而表格基件
           （components/ui/table.tsx）的边框挂在 tr 上——所以这里把边框挪到
           单元格：关掉 tr 的边框，th / td 各带上同款 border-b（颜色照基件：
           表头 primary/10、表体 primary/8），末行的 td 去掉。基件本身不动 */}
-      <table className="w-full caption-bottom text-sm border-separate border-spacing-0">
+      <table className={BARE_TABLE_CLASS}>
         <CaseTableHead
           sort={sort}
           onSort={onSort}
@@ -208,7 +214,7 @@ function CaseTableHead({
   const { t } = useTranslation(["uitest"]);
   return (
     <TableHeader className={STICKY_HEADER_CLASS}>
-      <TableRow className="border-b-0 hover:bg-transparent">
+      <TableRow className={TABLE_HEAD_ROW_CLASS}>
         <TableHead className="w-10">
           <Checkbox
             data-testid="case-check-all"
@@ -327,11 +333,6 @@ function stopRowClick(event: MouseEvent<HTMLElement>): void {
   event.stopPropagation();
 }
 
-/** 表体行的边框挂在单元格上（分离边框模型不看 tr 的边框——见表格处的说明）；
- *  末行的 td 不带下边框 */
-const BODY_ROW_BORDER_CLASS =
-  "border-b-0 [&_td]:border-b [&_td]:border-primary/8 [&:last-child_td]:border-b-0";
-
 const CaseTableRow = memo(function CaseTableRow({
   row,
   folderNames,
@@ -360,7 +361,7 @@ const CaseTableRow = memo(function CaseTableRow({
   return (
     <TableRow
       data-testid={`case-row-${row.id}`}
-      className={cn("group cursor-pointer", BODY_ROW_BORDER_CLASS)}
+      className={cn("group cursor-pointer", TABLE_BODY_ROW_BORDER_CLASS)}
       onClick={() => navigate(`/module/ai/uitest/case/${row.id}`)}
     >
       <TableCell className="w-10" onClick={stopRowClick}>

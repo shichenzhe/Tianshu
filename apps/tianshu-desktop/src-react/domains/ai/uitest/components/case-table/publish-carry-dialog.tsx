@@ -30,6 +30,7 @@ import {
   useReturnFocus,
   type ReturnFocusTarget,
 } from "../../hooks/use-return-focus";
+import { POPOVER_CLASS } from "../ui-classes";
 
 export interface PublishCarryDialogProps {
   row: UitestCaseRow;
@@ -96,7 +97,7 @@ export function PublishCarryDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="max-w-md border border-border/50 rounded-lg shadow-lg"
+        className={`max-w-md ${POPOVER_CLASS}`}
         onCloseAutoFocus={onCloseAutoFocus}
       >
         <DialogHeader>

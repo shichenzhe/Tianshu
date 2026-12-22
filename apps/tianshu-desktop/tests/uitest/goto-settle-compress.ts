@@ -7,10 +7,12 @@
  * 文件里 driver 是替身、页面是假的，每个带 goto 的用例却要为它真等半秒——
  * 两个文件合计 63 秒里有 60 秒在等它。
  *
- * 做法：beforeEach 里把 globalThis.setTimeout 换成一层「时长等于稳定窗的改成立即
- * 到期、其它时长原样下传」的包装，afterEach 里换回。只动时长，不动顺序——被压的
- * 定时器仍然是异步的一拍。不借助 vi.useFakeTimers：那会把所有定时器都拨进假时钟，
- * 而这两个文件里的回放夹着真实的文件与数据库读写。
+ * 做法：beforeEach 里把 globalThis.setTimeout 换成一层包装，afterEach 里换回。
+ * 只认执行核那一次等待：时长相等、且调用栈经过 runner.ts 里模块私有的 sleep
+ * （只按时长认会误伤——步超时恰为 500 毫秒时执行核也排一个 500 的定时器）。
+ * 被认出来的定时器改成立即到期，其余原样下传；只动时长，不动顺序——被压的
+ * 定时器仍然是异步的一拍。不借助 vi.useFakeTimers：那会把所有定时器都拨进假
+ * 时钟，而这两个文件里的回放夹着真实的文件与数据库读写。
  *
  * 用法：
  *   beforeEach(() => { compressGotoSettle(); });
@@ -19,6 +21,17 @@
 import { GOTO_SETTLE_MS } from "@tianshu/core";
 
 type SetTimeout = typeof globalThis.setTimeout;
+
+/** 执行核稳定窗的调用点：runner.ts 里模块私有的 sleep（setTimeout 的 Promise 包装） */
+const SETTLE_CALL_SITE = /\bsleep \([^)\n]*uitest\/runner\.ts:/;
+
+/** 这次 setTimeout 是不是 goto 步之后的那次稳定窗等待 */
+function isGotoSettle(delay: number | undefined): boolean {
+  if (delay !== GOTO_SETTLE_MS) return false;
+  // 栈里的路径分隔符随平台（Windows 是反斜杠），统一成正斜杠再认
+  const stack = (new Error().stack ?? "").split("\\").join("/");
+  return SETTLE_CALL_SITE.test(stack);
+}
 
 /** 当前压在 globalThis.setTimeout 上的那一层；null = 没开着 */
 let patched: SetTimeout | null = null;
@@ -36,7 +49,7 @@ export function compressGotoSettle(): void {
   ) =>
     underlying(
       handler,
-      patched !== null && delay === GOTO_SETTLE_MS ? 0 : delay,
+      patched !== null && isGotoSettle(delay) ? 0 : delay,
       ...args,
     )) as SetTimeout;
   globalThis.setTimeout = patched;

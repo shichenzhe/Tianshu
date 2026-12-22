@@ -396,7 +396,16 @@
       "MEMORY_MODEL_MISSING": "暂无可用模型，请先在服务商设置中配置",
       "MEMORY_COMPILE_FAILED": "记忆整理失败，请稍后重试",
       "MEMORY_NO_MATERIAL": "暂无可整理的对话内容",
-      "MEMORY_BUSY": "记忆整理进行中，请稍后再试"
+      "MEMORY_BUSY": "记忆整理进行中，请稍后再试",
+      "MEMORY_FILE_OPEN_FAILED": "记忆文件打开失败",
+      "MEMORY_FILE_REVEAL_FAILED": "无法在文件管理器中显示记忆文件"
+    },
+    "file": {
+      "title": "记忆文件",
+      "desc": "画像记忆保存在本地的 memory.md 文件里，可以直接用编辑器修改，改动从下一次对话起生效",
+      "open": "打开",
+      "reveal": "显示位置",
+      "overLimit": "记忆文件超过 {{limit}} 字符：注入对话时只取前 {{limit}} 字符，文件本身未被改动"
     },
     "entry": {
       "jump": "查看来源会话",

@@ -68,6 +68,13 @@ describe("memory i18n（zh/en key 对齐）", () => {
       "error.MEMORY_COMPILE_FAILED",
       "error.MEMORY_NO_MATERIAL",
       "error.MEMORY_BUSY",
+      "file.title",
+      "file.desc",
+      "file.open",
+      "file.reveal",
+      "file.overLimit",
+      "error.MEMORY_FILE_OPEN_FAILED",
+      "error.MEMORY_FILE_REVEAL_FAILED",
     ]) {
       expect(flatKeys(zh.memory)).toContain(`${key}.`);
     }

@@ -224,3 +224,17 @@ describe("ipc-channels 记录保留期通道（RM 批）", () => {
     expect(isInvokeAllowed("settings:getTranscriptRetentions")).toBe(false);
   });
 });
+
+describe("ipc-channels 记忆文件通道（MF，RM 批）", () => {
+  it("invoke 放行 personalization:memoryFile* 三通道；拼写变体拒绝", () => {
+    for (const channel of [
+      "personalization:memoryFileInfo",
+      "personalization:openMemoryFile",
+      "personalization:revealMemoryFile",
+    ]) {
+      expect(IPC_INVOKE_ALLOWLIST).toContain(channel);
+      expect(isInvokeAllowed(channel)).toBe(true);
+    }
+    expect(isInvokeAllowed("personalization:openMemoryFiles")).toBe(false);
+  });
+});

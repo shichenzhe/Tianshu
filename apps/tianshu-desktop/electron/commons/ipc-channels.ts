@@ -323,6 +323,10 @@ export const IPC_INVOKE_ALLOWLIST = [
   "personalization:compileMemory",
   // 批9 P4：条目溯源（msgId → 来源会话，设置页逐条跳转源）
   "personalization:resolveMemorySources",
+  // MF（RM 批）：个人记忆文件三通道（信息 / 打开 / 显示位置）
+  "personalization:memoryFileInfo",
+  "personalization:openMemoryFile",
+  "personalization:revealMemoryFile",
   // 设置（通用设置面板）
   "settings:getAll",
   "settings:set",

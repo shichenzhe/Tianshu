@@ -61,6 +61,9 @@ vi.mock("../../src-react/domains/app-settings/api/memory.api", () => ({
     applyInstruction: (...args: unknown[]) => applyInstructionMock(...args),
     compileNow: vi.fn(async () => ({ ok: true })),
     resolveSources: (...args: unknown[]) => resolveSourcesMock(...args),
+    fileInfo: vi.fn(async () => null),
+    openFile: vi.fn(async () => "/p/memory.md"),
+    revealFile: vi.fn(async () => undefined),
   },
 }));
 
@@ -134,6 +137,7 @@ vi.mock("../../src-react/domains/app-settings/api/settings.api", () => ({
 import MemoryGroup from "../../src-react/domains/app-settings/components/MemoryGroup";
 import SettingsDialog from "../../src-react/domains/app-settings/components/SettingsDialog";
 import { SettingsApi } from "../../src-react/domains/app-settings/api/settings.api";
+import { MemoryApi } from "../../src-react/domains/app-settings/api/memory.api";
 
 const PROFILE_MD = [
   "## 工作背景",
@@ -862,6 +866,85 @@ describe("MemoryGroup 批9：记忆导出/导入 JSON", () => {
     expect(parsed.memory).toBe("手动记忆");
     expect(toast.success).toHaveBeenCalledWith(
       "settings:memory.toast.exported",
+    );
+  });
+});
+
+describe("记忆文件行（RM 批，spec 2026-12-22 §5.9）", () => {
+  const FILE_TITLE = "settings:memory.file.title";
+  const login = (id: number) =>
+    useUserStore.setState({ user: { ...useUserStore.getState().user, id } });
+
+  beforeEach(() => {
+    login(7);
+    // 调用计数隔离：文件级 vi.fn 桩跨用例累积（批9 各组登录态渲染亦会触发
+    // fileInfo），本组断言调用次数，先清史再定值（同「AI 指令模式」组做法）
+    vi.mocked(MemoryApi.fileInfo).mockClear();
+    vi.mocked(MemoryApi.openFile).mockClear();
+    vi.mocked(MemoryApi.revealFile).mockClear();
+    vi.mocked(toast.error).mockClear();
+    vi.mocked(MemoryApi.fileInfo).mockResolvedValue(null);
+  });
+
+  afterEach(() => {
+    login(0);
+    cleanup();
+  });
+
+  it("已登录：渲染标题 / 说明 / 路径 / 两个按钮；未超限不显示提示", async () => {
+    vi.mocked(MemoryApi.fileInfo).mockResolvedValue({
+      path: "/data/memory/7/memory.md",
+      overLimit: false,
+    });
+    renderGroup();
+    expect(await screen.findByText(FILE_TITLE)).toBeTruthy();
+    expect(screen.getByText("settings:memory.file.desc")).toBeTruthy();
+    expect(screen.getByText("/data/memory/7/memory.md")).toBeTruthy();
+    expect(screen.getByText("settings:memory.file.open")).toBeTruthy();
+    expect(screen.getByText("settings:memory.file.reveal")).toBeTruthy();
+    expect(screen.queryByText(/settings:memory\.file\.overLimit/)).toBeNull();
+  });
+
+  it("超限：显示提示（带字符上限）", async () => {
+    vi.mocked(MemoryApi.fileInfo).mockResolvedValue({
+      path: "/p/memory.md",
+      overLimit: true,
+    });
+    renderGroup();
+    await screen.findByText(FILE_TITLE);
+    expect(screen.getByText(/settings:memory\.file\.overLimit/)).toBeTruthy();
+  });
+
+  it("未登录态（无用户目录）不渲染，也不请求", async () => {
+    login(0);
+    renderGroup();
+    await waitFor(() =>
+      expect(screen.getByText("settings:memory.title")).toBeTruthy(),
+    );
+    expect(screen.queryByText(FILE_TITLE)).toBeNull();
+    expect(MemoryApi.fileInfo).not.toHaveBeenCalled();
+  });
+
+  it("打开失败 / 显示位置失败 → 对应错误 toast", async () => {
+    vi.mocked(MemoryApi.fileInfo).mockResolvedValue({
+      path: "/p/memory.md",
+      overLimit: false,
+    });
+    vi.mocked(MemoryApi.openFile).mockRejectedValueOnce(
+      new Error("MEMORY_FILE_OPEN_FAILED"),
+    );
+    vi.mocked(MemoryApi.revealFile).mockRejectedValueOnce(
+      new Error("MEMORY_FILE_REVEAL_FAILED"),
+    );
+    renderGroup();
+    fireEvent.click(await screen.findByText("settings:memory.file.open"));
+    fireEvent.click(screen.getByText("settings:memory.file.reveal"));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(2));
+    expect(toast.error).toHaveBeenCalledWith(
+      "settings:memory.error.MEMORY_FILE_OPEN_FAILED",
+    );
+    expect(toast.error).toHaveBeenCalledWith(
+      "settings:memory.error.MEMORY_FILE_REVEAL_FAILED",
     );
   });
 });

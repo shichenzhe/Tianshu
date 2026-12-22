@@ -10,6 +10,8 @@
  * 导出/导入 JSON（本地文件面，ImportMemoryDialog 合并语义复用）。
  * 开关复用乐观更新 + revert 失败回滚模式（与 ProfileGroup 的
  * ToggleSection 同构）。
+ * MF（RM 批）：管理卡下方「记忆文件」行——画像真源 memory.md 的路径 + 打开 / 显示位置
+ * + 超限提示（未登录态不显示；文件在场即真源，改动从下一次对话起生效）。
  */
 
 import {
@@ -57,6 +59,7 @@ import { MemoryApi } from "../api/memory.api";
 import { SettingsApi } from "../api/settings.api";
 import {
   MEMORY_SECTION_DEFS,
+  MEMORY_PROFILE_LIMIT,
   mergeMemoryMarkdown,
   parseMemoryEntry,
   parseMemoryMarkdown,
@@ -376,6 +379,8 @@ export default function MemoryGroup() {
         onEntryJump={(msgId) => void jumpToSource(msgId)}
         showContent={editing || hasProfile}
       />
+      {/* MF（RM19）：个人记忆文件行——未登录态（无用户目录）不渲染 */}
+      {scopedUserId !== undefined && <MemoryFileRow />}
       {/* 批9 导入 JSON：原生文件选择器（accept 收口 .json），选择即导入 */}
       <input
         ref={importJsonInputRef}
@@ -853,5 +858,77 @@ function DisabledNotice() {
       <Info size={14} className="shrink-0" />
       {t("settings:memory.disabledNotice")}
     </div>
+  );
+}
+
+/** 记忆文件行（MF，RM19）：路径 + 打开 / 显示位置 + 超限提示；信息取不到时不渲染 */
+function MemoryFileRow() {
+  const { t } = useTranslation(["settings"]);
+  const { data: info } = useQuery({
+    queryKey: ["personalization", "memory-file"],
+    queryFn: () => MemoryApi.fileInfo(),
+  });
+  if (!info) {
+    return null;
+  }
+  /** 两个按钮共用的失败处理：动作抛错即提示对应文案（错误码即 i18n 键段，同本页指令路径） */
+  const run = async (action: () => Promise<unknown>, errorKey: string) => {
+    try {
+      await action();
+    } catch {
+      toast.error(t(`settings:memory.error.${errorKey}`));
+    }
+  };
+  return (
+    <section className="space-y-2 rounded-lg border border-border/50 bg-card p-4">
+      <div className="flex items-center justify-between gap-4">
+        <div className="space-y-0.5">
+          <Label className="text-sm font-normal">
+            {t("settings:memory.file.title")}
+          </Label>
+          <p className="text-xs text-muted-foreground">
+            {t("settings:memory.file.desc")}
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            className="hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+            onClick={() =>
+              void run(() => MemoryApi.openFile(), "MEMORY_FILE_OPEN_FAILED")
+            }
+          >
+            {t("settings:memory.file.open")}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            className="hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+            onClick={() =>
+              void run(
+                () => MemoryApi.revealFile(),
+                "MEMORY_FILE_REVEAL_FAILED",
+              )
+            }
+          >
+            {t("settings:memory.file.reveal")}
+          </Button>
+        </div>
+      </div>
+      <p
+        className="break-all font-mono text-xs text-muted-foreground"
+        title={info.path}
+      >
+        {info.path}
+      </p>
+      {info.overLimit && (
+        <p className="text-xs text-muted-foreground">
+          {t("settings:memory.file.overLimit", {
+            limit: MEMORY_PROFILE_LIMIT,
+          })}
+        </p>
+      )}
+    </section>
   );
 }

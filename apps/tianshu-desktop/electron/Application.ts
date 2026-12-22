@@ -45,6 +45,10 @@ import { graphTestInflight } from "./domains/ai/orchestration/graph-inflight";
 import { closeCheckpointStore } from "./domains/ai/orchestration/checkpoint-store";
 import MemoryScheduler from "./domains/ai/personalization/memory-scheduler";
 import MemoryService from "./domains/ai/personalization/memory.service";
+import {
+  MemoryFileService,
+  registerMemoryFileIpc,
+} from "./domains/ai/personalization/memory-file-ipc";
 import AuditLogService from "./domains/security/audit/audit-log.service";
 import SecurityService from "./domains/security/security.service";
 import {
@@ -348,6 +352,8 @@ export default class Application {
     // 记忆 IPC 服务（spec §4）：编辑指令应用 + 手动整理触发，复用 repo 实例
     this.memoryService = new MemoryService({ providerRepo, modelRepo });
     this.memoryService.registerIpc();
+    // MF（RM 批）：个人记忆文件三通道（信息 / 打开 / 显示位置）
+    registerMemoryFileIpc(new MemoryFileService());
     // 技能管理：list 自愈对账（扫描→对账→落库）+启停/批量/卸载 IPC；
     // 禁用名单供 chat 组装过滤（P-A §4.2），须先于 ChatService 实例化传入；
     // 已安装技能名清单另供专家工具 skillNames 过滤（专家 2.0 Task 3），

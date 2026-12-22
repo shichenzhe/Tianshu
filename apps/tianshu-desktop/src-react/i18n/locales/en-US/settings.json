@@ -396,7 +396,16 @@
       "MEMORY_MODEL_MISSING": "No model available; configure one in provider settings first",
       "MEMORY_COMPILE_FAILED": "Memory compilation failed, please try again later",
       "MEMORY_NO_MATERIAL": "No conversation content available to compile yet",
-      "MEMORY_BUSY": "Memory compilation in progress, please try again shortly"
+      "MEMORY_BUSY": "Memory compilation in progress, please try again shortly",
+      "MEMORY_FILE_OPEN_FAILED": "Failed to open the memory file",
+      "MEMORY_FILE_REVEAL_FAILED": "Could not reveal the memory file in the file manager"
+    },
+    "file": {
+      "title": "Memory file",
+      "desc": "Your profile memory lives in a local memory.md file. Edit it directly with any editor; changes take effect from the next conversation",
+      "open": "Open",
+      "reveal": "Reveal in folder",
+      "overLimit": "The memory file exceeds {{limit}} characters. Only the first {{limit}} characters are injected into conversations; the file itself is left unchanged"
     },
     "entry": {
       "jump": "Open source conversation",

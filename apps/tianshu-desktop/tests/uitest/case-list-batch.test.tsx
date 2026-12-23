@@ -544,7 +544,7 @@ describe("CaseListView 批量运行（DR23 / DR69）", () => {
     expect(toast.error).not.toHaveBeenCalled();
   });
 
-  it("已有批量在跑时再点运行：主进程报错，原样 toast", async () => {
+  it("已有批量在跑时再点运行：主进程报错，toast 带原因（list.actionFailed 的「操作失败：」前缀，与其它批量操作同口径；修复波 C1-5）", async () => {
     vi.mocked(UitestApi.runMany).mockRejectedValue(
       new Error("已有批量运行在进行中"),
     );
@@ -553,7 +553,9 @@ describe("CaseListView 批量运行（DR23 / DR69）", () => {
     selectRows(1, 2);
     fireEvent.click(screen.getByTestId("batch-run"));
     await waitFor(() =>
-      expect(toast.error).toHaveBeenCalledWith("已有批量运行在进行中"),
+      expect(toast.error).toHaveBeenCalledWith(
+        "操作失败：已有批量运行在进行中",
+      ),
     );
     // 没能发起：没有进度条；「运行」恢复可点，选择还在
     expect(screen.queryByTestId("batch-progress")).toBeNull();

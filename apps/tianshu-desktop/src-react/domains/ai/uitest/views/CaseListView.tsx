@@ -390,12 +390,14 @@ function useBatchActions({ table, openMove }: BatchActionsDeps) {
     if (count > 0) toast.info(t("uitest:batch.skippedTeam", { count }));
   }
 
+  /** 发起批量运行（主进程同一时间只许一个手动批量——「运行」在已有批量在跑时
+   *  不可用，见 batch-bar.tsx；发起失败与其它批量操作同一句提示） */
   async function run(): Promise<void> {
     setStarting(true);
     try {
       await UitestApi.runMany(selectedIds);
     } catch (cause) {
-      toast.error(mapIpcError(cause));
+      reportFailure(cause);
     } finally {
       setStarting(false);
     }

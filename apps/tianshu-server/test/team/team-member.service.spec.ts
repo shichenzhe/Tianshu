@@ -14,6 +14,18 @@ function sha256Hex(input: string): string {
   return createHash('sha256').update(input, 'utf8').digest('hex');
 }
 
+/** 事务撞上时限的两种报错：交互事务过期（P2028）、SQLite 等锁超时
+ * （P1008）。本机复现的失败形态是环境把事务卡住 5 秒以上；这两个错误码
+ * 也可能出自别的事由，所以只用来判定「这一轮作废重跑」，扣减语义靠
+ * 每一轮的不变量兜底 */
+function hasTxTimeLimitError(reason: unknown): boolean {
+  const code = (reason as { code?: string } | null | undefined)?.code;
+  return code === 'P2028' || code === 'P1008';
+}
+
+/** 并发 join 至多跑几轮（含第一轮）：遇到事务撞时限的那一轮作废 */
+const JOIN_ROUNDS_MAX = 3;
+
 describe('TeamMemberService（一线团队鉴权 spec 2026-11-28）', () => {
   let db: TestDb;
   let svc: TeamMemberService;
@@ -261,26 +273,59 @@ describe('TeamMemberService（一线团队鉴权 spec 2026-11-28）', () => {
     });
 
     it('并发 join 原子扣减不超发（maxUses=2，6 并发恰好放行 2）', async () => {
-      const { inviteCode } = await svc.createInviteCode({ maxUses: 2 });
-      const results = await Promise.allSettled(
-        Array.from({ length: 6 }, (_, i) =>
-          svc.joinByInvite(inviteCode, `并发${i}`),
-        ),
-      );
-      const fulfilled = results.filter((r) => r.status === 'fulfilled');
-      expect(fulfilled).toHaveLength(2);
-      const row = await db.prisma.teamInvite.findFirst({
-        where: { codeHash: sha256Hex(inviteCode) },
-      });
-      expect(row!.uses).toBe(2);
+      // 一轮：建码 → 6 并发 join → 清点。每一轮都核对两条与快慢无关的
+      // 不变量：库内扣减数 = 放行数（不空扣）、放行数不超过 maxUses（不超发）
+      const runRound = async (
+        round: number,
+      ): Promise<{
+        inviteId: string;
+        fulfilled: unknown[];
+        rejections: unknown[];
+      }> => {
+        const { inviteCode } = await svc.createInviteCode({ maxUses: 2 });
+        const results = await Promise.allSettled(
+          Array.from({ length: 6 }, (_, i) =>
+            svc.joinByInvite(inviteCode, `并发${round}-${i}`),
+          ),
+        );
+        const fulfilled = results.filter((r) => r.status === 'fulfilled');
+        const rejections = results.flatMap((r) =>
+          r.status === 'rejected' ? [r.reason as unknown] : [],
+        );
+        const row = await db.prisma.teamInvite.findFirst({
+          where: { codeHash: sha256Hex(inviteCode) },
+        });
+        expect(row!.uses).toBe(fulfilled.length);
+        expect(fulfilled.length).toBeLessThanOrEqual(2);
+        return { inviteId: row!.id, fulfilled, rejections };
+      };
+      // CI 上这条红过一次（2026-12-23，run 51216433335，注解只留下用例名）。
+      // 本机能复现的失败形态是环境把事务卡住 5 秒以上：持锁者自己过期
+      // （P2028），接着拿到锁的也过期，等锁的超时（P1008）——每个事务都卡
+      // 5.5 秒时一个都放行不了（常态 5000 轮零异常；只卡第一个时其余人
+      // 顶上，仍是 2）。有事务撞时限的轮次作废重跑，连续几轮都有才判
+      // 失败；一轮约 5–10 秒，所以给这条 60 秒
+      let settled: Awaited<ReturnType<typeof runRound>> | undefined;
+      for (let round = 1; round <= JOIN_ROUNDS_MAX && !settled; round += 1) {
+        const result = await runRound(round);
+        if (!result.rejections.some(hasTxTimeLimitError)) settled = result;
+      }
+      if (!settled) {
+        throw new Error(
+          `连续 ${JOIN_ROUNDS_MAX} 轮并发 join 都有事务撞上时限（P2028 / P1008），没有一轮干净`,
+        );
+      }
+      // 没有事务撞时限的那一轮：恰好放行 2 人，其余全是业务拒绝（次数已达上限）
+      expect(settled.fulfilled).toHaveLength(2);
+      expect(settled.rejections).toHaveLength(4);
+      for (const reason of settled.rejections) {
+        expect(reason).toBeInstanceOf(BusinessException);
+      }
       const joined = await db.prisma.teamMember.findMany({
-        where: {
-          createdBy: { startsWith: 'invite:' },
-          displayName: { contains: '并发' },
-        },
+        where: { createdBy: `invite:${settled.inviteId}` },
       });
       expect(joined).toHaveLength(2);
-    });
+    }, 60_000);
 
     it('join 未知码拒（不泄露存在性差异之外的信息面）', async () => {
       await expect(

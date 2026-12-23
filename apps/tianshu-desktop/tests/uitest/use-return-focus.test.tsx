@@ -6,6 +6,8 @@
  * 断言直读 DOM。
  * 夹具 Harness 照域内对话框的结构：「打开」按钮控制 open，hook 在对话框组件 Panel
  * 里调，处理器交给 DialogContent 的 onCloseAutoFocus。
+ * DR 批4 修复波 C2-6 / C2-9 补：打开前聚焦的不是 HTMLElement（SVG 元素）的那条
+ * false 分支（记 null、关框还给 body），与回的处理器引用稳定。
  */
 import { useState } from "react";
 import {
@@ -13,6 +15,7 @@ import {
   cleanup,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
   within,
@@ -193,12 +196,46 @@ describe("useReturnFocus（DR 批4 Task 9，裁定 B4-22 / 台账 P3-90）", () 
     await waitFor(() => expect(document.activeElement).toBe(document.body));
   });
 
-  it("打开前聚焦的不是元素（body）：不抛", async () => {
+  it("打开前聚焦的是 body（它也是 HTMLElement——走的是「记下元素」那条路，DR 批4 修复波 C2-6 改准用例名）：记下 body，关框还给 body，不抛", async () => {
     render(<Harness />);
     expect(document.activeElement).toBe(document.body);
     // 不聚焦任何按钮直接开框（fireEvent.click 不移动焦点）
     fireEvent.click(screen.getByRole("button", { name: "打开" }));
     await closeWith(await cancelButton());
     await waitFor(() => expect(document.activeElement).toBe(document.body));
+  });
+
+  it("打开前聚焦的不是 HTMLElement（SVG 元素）：记 null，关框还给 body、不抛（DR 批4 修复波 C2-6）", async () => {
+    render(<Harness />);
+    // 带 tabindex 的 SVG 元素：它自己是可聚焦的——若被错记成目标，关框那一刻会
+    // 真的聚焦到它身上（没有 tabindex 的话 focus() 无效、焦点本来就在 body，看不出）
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("tabindex", "0");
+    document.body.appendChild(svg);
+    // 开框那一拍 document.activeElement 是 SVG 元素（instanceof HTMLElement 为假）；
+    // 只在点「打开」的那一拍顶替，之后的读取回到真值（Radix 的焦点作用域也读它）
+    Object.defineProperty(document, "activeElement", {
+      get: () => svg,
+      configurable: true,
+    });
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "打开" }));
+    } finally {
+      Reflect.deleteProperty(document, "activeElement");
+    }
+    await closeWith(await cancelButton());
+    await waitFor(() => expect(document.activeElement).toBe(document.body));
+    svg.remove();
+  });
+
+  it("回的处理器引用稳定（DR 批4 修复波 C2-9）：重渲染、开关对话框都不换新函数", () => {
+    const { result, rerender } = renderHook(
+      ({ open }: { open: boolean }) => useReturnFocus(open),
+      { initialProps: { open: false } },
+    );
+    const first = result.current;
+    rerender({ open: true });
+    rerender({ open: false });
+    expect(result.current).toBe(first);
   });
 });

@@ -14,7 +14,10 @@
  *   确定还读得到「打开它的按钮」；放进副作用的话，子组件的副作用先于父组件跑，
  *   那时焦点可能已经被移走了——取决于 Radix 用的是布局副作用还是被动副作用、
  *   内部多晚才拿到内容节点，那是它的实现细节，不拿来当依赖。代价：条件挂载的
- *   对话框（`open` 恒真）只能记首次渲染那一拍的焦点——够用。
+ *   对话框（`open` 恒真）只能记首次渲染那一拍的焦点——够用。另一处代价：被丢弃
+ *   的渲染（Concurrent 渲染打断的那一帧）同样在 ref 上留痕——关框那次渲染若被
+ *   丢弃，下一次 `open=true` 不再重记目标；域内开合全是同步更新（事件处理器里的
+ *   setState），不触发。
  * - 经菜单项打开的对话框必须由调用点经 `options.returnFocusTo` 显式给触发器：
  *   菜单项选中那一刻聚焦的是即将卸载的菜单项，缺省记下的那个还不回去。
  * - 关框时拦掉 Radix 的缺省后聚焦目标，三种落点：没给 `returnFocusTo`、或它回
@@ -27,7 +30,7 @@
  * 回归网：tests/uitest/use-return-focus.test.tsx；接进对话框之后的集成用例在
  * case-list / case-detail-view / runs-view / team-run-panel 四个页面测试里。
  */
-import { useRef, type RefObject } from "react";
+import { useCallback, useRef, type RefObject } from "react";
 
 /** 关框后焦点还到哪里：元素本身，或 ref（取关框那一刻的当前值）；null = 不还 */
 export type ReturnFocusTarget =
@@ -69,12 +72,14 @@ export function useReturnFocus(
   }
   wasOpenRef.current = open;
 
-  return (event: Event) => {
+  // 处理器只读 ref，引用稳定：对话框每次重渲染不换新函数（交给 DialogContent 的
+  // onCloseAutoFocus 的那个）
+  return useCallback((event: Event) => {
     event.preventDefault();
     const explicit = openOptionsRef.current?.returnFocusTo?.();
     // undefined = 没给，用记下的元素；null = 显式不还；其余聚焦它（关框那一刻
     // 才调 returnFocusTo——ref 的当前值要到这时才读）
     const target = explicit === undefined ? capturedRef.current : explicit;
     focusTargetOf(target)?.focus();
-  };
+  }, []);
 }

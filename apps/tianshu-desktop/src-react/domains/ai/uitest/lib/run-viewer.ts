@@ -349,7 +349,8 @@ export function parseDiffRatio(detail: string | null): string | null {
 }
 
 /** 状态色点（passed 绿 / failed|error 红 / skipped 灰；error 与 failed 同
- *  红系照 RunStatusBadge 先例，文案/图标区分；主题规则只禁硬编码蓝） */
+ *  红系照 StatusPill 先例（两者都是 destructive 一色），文案/图标区分；主题规则
+ *  只禁硬编码蓝） */
 export const STEP_DOT_CLASS: Record<UitestStepStatus, string> = {
   passed: "bg-emerald-500",
   failed: "bg-destructive",

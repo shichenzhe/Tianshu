@@ -588,8 +588,10 @@ describe("CaseListView 表格行（DR16 / DR19 / DR20 / DR28）", () => {
       expect(toast.error).toHaveBeenCalledWith("操作失败：浏览器启动失败"),
     );
     expect(toast.success).not.toHaveBeenCalled();
+    // 行内「运行」在途用 aria-disabled 而不是原生 disabled（DR 批4 修复波 C1-2：
+    // 原先断 .disabled 恒成立）
     await waitFor(() =>
-      expect((buttons[0] as HTMLButtonElement).disabled).toBe(false),
+      expect(buttons[0]!.hasAttribute("aria-disabled")).toBe(false),
     );
     expect(navigateMock).not.toHaveBeenCalled();
   });

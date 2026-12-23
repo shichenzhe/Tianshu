@@ -1,6 +1,7 @@
 /** LlmNodeFields——自 GraphNodeEditor.tsx 按 kind 拆出（P1-8 拆分批 2026-12-02），
  * 内容逐字迁移零行为变化；共享小部件见同目录 shared.tsx */
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -15,6 +16,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Loader2, Maximize2, Sparkles } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { type LlmNode } from "../../api/graph.schema";
 import { GraphApi } from "../../api/orchestration.api";
@@ -39,6 +41,26 @@ export function LlmNodeFields({
   const { t } = useTranslation(["chat"]);
   const toolsEnabled = node.tools !== false;
   const whitelist = Array.isArray(node.tools) ? node.tools : [];
+  // 工具白名单候选（与图运行注入面同源；查询未就绪/失败 → null，白名单
+  // 区回落自由文本 StringListInput——离线与通道异常零功能损失）
+  const { data: candidates } = useQuery({
+    queryKey: ["orchestration", "toolCandidates"],
+    queryFn: () => GraphApi.toolCandidates(),
+  });
+  /** 展示序：白名单既有项在前（含候选外存量名——保存过的配置不丢），
+   * 其后候选中未勾选项 */
+  const rows: Array<{ name: string; description: string }> = candidates
+    ? [
+        ...whitelist.map((name) => ({
+          name,
+          description:
+            candidates.find((c) => c.name === name)?.description ?? "",
+        })),
+        ...candidates
+          .filter((c) => !whitelist.includes(c.name))
+          .map((c) => ({ name: c.name, description: c.description })),
+      ]
+    : [];
   const [promptLarge, setPromptLarge] = useState(false);
   const [polishOpen, setPolishOpen] = useState(false);
   const [polishedText, setPolishedText] = useState("");
@@ -243,13 +265,46 @@ export function LlmNodeFields({
           hint={t("chat:orchestration.editor.whitelistHint")}
           className="col-span-full"
         >
-          <StringListInput
-            values={whitelist}
-            placeholder={t("chat:orchestration.editor.whitelistPlaceholder")}
-            onChange={(next) =>
-              onPatch({ tools: next.length > 0 ? next : true })
-            }
-          />
+          {candidates && rows.length > 0 ? (
+            <div className="flex max-h-44 flex-col gap-1 overflow-y-auto rounded-md border border-border/50 p-2">
+              {rows.map((row) => (
+                <div
+                  key={row.name}
+                  className="flex items-start gap-2 rounded px-1 py-0.5 hover:bg-primary-subtle"
+                >
+                  <Checkbox
+                    className="mt-0.5"
+                    aria-label={row.name}
+                    checked={whitelist.includes(row.name)}
+                    onCheckedChange={(checked) => {
+                      const next = checked
+                        ? [...whitelist, row.name]
+                        : whitelist.filter((n) => n !== row.name);
+                      onPatch({ tools: next.length > 0 ? next : true });
+                    }}
+                  />
+                  <span className="flex min-w-0 flex-col">
+                    <span className="font-mono text-xs text-foreground">
+                      {row.name}
+                    </span>
+                    {row.description !== "" && (
+                      <span className="truncate text-xs text-muted-foreground">
+                        {row.description}
+                      </span>
+                    )}
+                  </span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <StringListInput
+              values={whitelist}
+              placeholder={t("chat:orchestration.editor.whitelistPlaceholder")}
+              onChange={(next) =>
+                onPatch({ tools: next.length > 0 ? next : true })
+              }
+            />
+          )}
         </Field>
       )}
       {toolsEnabled && (

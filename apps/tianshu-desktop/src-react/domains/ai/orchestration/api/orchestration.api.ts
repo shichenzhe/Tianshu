@@ -185,6 +185,14 @@ export class GraphApi {
     return invoke<GraphTemplate[]>("orchestration:templates");
   }
 
+  /** LLM 节点工具白名单候选（与图运行注入面同源——plan 组现名 todo_*、
+   * uitest_ 前缀、专家推荐组已剔除；MCP 动态面随注册表实时） */
+  static async toolCandidates(): Promise<
+    Array<{ name: string; description: string; kind: "read" | "write" }>
+  > {
+    return invoke("orchestration:toolCandidates");
+  }
+
   /** 导出工作流（主进程另存对话框）：取消返回 null，成功返回落盘路径——
    *  本地文件系统语义，远程态门控（跨端导入导出待专项） */
   static async exportWorkflow(payload: {

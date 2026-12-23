@@ -97,3 +97,72 @@ describe("LlmNodeFields maxTokens", () => {
     expect(patches).toEqual([]);
   });
 });
+
+describe("LlmNodeFields 工具白名单候选勾选", () => {
+  const withCandidates = (
+    candidates: Array<{ name: string; description: string }>,
+  ) => {
+    invokeMock.mockImplementation((channel: string) => {
+      if (channel === "orchestration:toolCandidates") {
+        return Promise.resolve(candidates);
+      }
+      return Promise.resolve([]);
+    });
+  };
+
+  it("候选清单渲染为勾选行，勾选即回写 tools 数组", async () => {
+    withCandidates([
+      { name: "bash", description: "执行命令" },
+      { name: "workflow_write", description: "创建/修改工作流" },
+    ]);
+    const patches: unknown[] = [];
+    const { findByRole } = renderFields(
+      { ...baseNode, tools: ["bash"] },
+      (p) => patches.push(p),
+    );
+    const workflowBox = await findByRole("checkbox", {
+      name: "workflow_write",
+    });
+    expect(
+      screen
+        .getByRole("checkbox", { name: "bash" })
+        .getAttribute("aria-checked"),
+    ).toBe("true");
+    fireEvent.click(workflowBox);
+    expect(patches).toContainEqual({ tools: ["bash", "workflow_write"] });
+  });
+
+  it("存量白名单项在候选清单缺失时也显示（保存过的配置不丢）", async () => {
+    withCandidates([{ name: "bash", description: "执行命令" }]);
+    const patches: unknown[] = [];
+    const { findByRole } = renderFields(
+      { ...baseNode, tools: ["legacy_tool"] },
+      (p) => patches.push(p),
+    );
+    const legacyBox = await findByRole("checkbox", { name: "legacy_tool" });
+    expect(legacyBox.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(legacyBox);
+    // 取消唯一存量项 → 空白名单=全注入（既有语义）
+    expect(patches).toContainEqual({ tools: true });
+  });
+
+  it("候选查询失败回落自由文本输入（既有 StringListInput 兜底）", async () => {
+    invokeMock.mockImplementation((channel: string) => {
+      if (channel === "orchestration:toolCandidates") {
+        return Promise.reject(new Error("channel gone"));
+      }
+      return Promise.resolve([]);
+    });
+    const patches: unknown[] = [];
+    const { findByPlaceholderText } = renderFields(
+      { ...baseNode, tools: true },
+      (p) => patches.push(p),
+    );
+    const freeInput = await findByPlaceholderText(
+      "chat:orchestration.editor.whitelistPlaceholder",
+    );
+    fireEvent.change(freeInput, { target: { value: "bash," } });
+    fireEvent.keyDown(freeInput, { key: "Enter" });
+    expect(patches).toContainEqual({ tools: ["bash"] });
+  });
+});

@@ -916,28 +916,34 @@ describe("CaseListView 行菜单（DR18）", () => {
 });
 
 describe("CaseListView 四态（DR27）", () => {
-  it("加载中：出加载文案，不出空态", async () => {
+  it("加载中：出加载文案（基件 load-states，DR 批4 修复波 S-1），不出空态", async () => {
     vi.mocked(UitestApi.caseList).mockReturnValue(
       deferred<UitestCaseRow[]>().promise,
     );
     renderList();
-    expect(await screen.findByText("正在加载用例…")).toBeTruthy();
+    expect((await screen.findByTestId("cases-loading")).textContent).toContain(
+      "正在加载用例…",
+    );
     expect(screen.queryByText("还没有用例")).toBeNull();
   });
 
-  it("加载失败：「用例加载失败：…」加「重试」；点重试再拉", async () => {
+  it("加载失败：「用例加载失败」加一行原因、「重试」（基件 load-states，DR 批4 修复波 S-1）；点重试再拉", async () => {
     vi.mocked(UitestApi.caseList).mockRejectedValue(new Error("磁盘坏了"));
     renderList();
-    expect(await screen.findByText("用例加载失败：磁盘坏了")).toBeTruthy();
+    const error = await screen.findByTestId("cases-error");
+    expect(error.textContent).toContain("用例加载失败");
+    expect(within(error).getByText("磁盘坏了")).toBeTruthy();
     vi.mocked(UitestApi.caseList).mockResolvedValue(CASES);
-    fireEvent.click(screen.getByRole("button", { name: "重试" }));
+    fireEvent.click(within(error).getByRole("button", { name: "重试" }));
     expect(await screen.findByText("登录冒烟")).toBeTruthy();
   });
 
   it("运行统计加载失败也进出错态（不吞成空集）：不出表格", async () => {
     vi.mocked(UitestApi.caseRunStats).mockRejectedValue(new Error("统计库忙"));
     renderList();
-    expect(await screen.findByText("用例加载失败：统计库忙")).toBeTruthy();
+    const error = await screen.findByTestId("cases-error");
+    expect(error.textContent).toContain("用例加载失败");
+    expect(within(error).getByText("统计库忙")).toBeTruthy();
     expect(screen.queryByTestId("case-row-1")).toBeNull();
   });
 

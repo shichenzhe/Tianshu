@@ -1,7 +1,9 @@
 // src-react/domains/ai/uitest/hooks/use-background-failure-notice.ts
 /**
  * 已有数据时后台重拉失败的提示（DR 批4 Task 12 收成一份，台账 P3-92）：用例页
- * （useCaseTable 的 backgroundError，文案 uitest:list.loadFailed）、概览页
+ * （useCaseTable 的 backgroundError，文案 uitest:list.loadFailedWithReason——带原因；
+ * 出错态的标题 list.loadFailed 自 DR 批4 修复波 S-1 起不带原因，原因由基件
+ * load-states 的原因行出）、概览页
  * （useOverview 的 backgroundError，文案 uitest:overview.refetchFailed）与运行
  * 记录页（目录列表的重取失败，文案 uitest:runs.folderLoadFailed）共用——首次加载
  * 就失败的查询进出错态由页面自己管，不在这里。

@@ -1072,7 +1072,10 @@ describe("CaseListView 加载态 / 出错态下的批量进度条", () => {
     vi.mocked(UitestApi.caseList).mockRejectedValue(new Error("磁盘坏了"));
     vi.mocked(UitestApi.runManyCancel).mockResolvedValue({ cancelled: true });
     renderList();
-    expect(await screen.findByText("用例加载失败：磁盘坏了")).toBeTruthy();
+    // 出错态是基件 load-states（DR 批4 修复波 S-1）：标题「用例加载失败」+ 一行原因
+    const error = await screen.findByTestId("cases-error");
+    expect(error.textContent).toContain("用例加载失败");
+    expect(within(error).getByText("磁盘坏了")).toBeTruthy();
     act(() =>
       useBatchRunStore.getState().onBatchProgress({
         phase: "started",

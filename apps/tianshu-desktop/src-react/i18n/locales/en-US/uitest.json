@@ -84,7 +84,8 @@
   "list": {
     "createButton": "New Case",
     "refreshButton": "Refresh",
-    "loadFailed": "Failed to load cases: {{message}}",
+    "loadFailed": "Failed to load cases",
+    "loadFailedWithReason": "Failed to load cases: {{message}}",
     "retry": "Retry",
     "deleteTitle": "Delete Case",
     "deleteBody": "Delete case \"{{name}}\"? All of its run history will be removed too",
@@ -138,7 +139,7 @@
     "backToCases": "Back to cases",
     "loading": "Loading case…",
     "notFound": "Case not found or not accessible",
-    "loadFailed": "Failed to load case: {{message}}",
+    "loadFailed": "Failed to load case",
     "baseUrl": "Base URL",
     "exportSpec": "Export spec",
     "specExported": "spec file saved",

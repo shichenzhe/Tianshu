@@ -61,7 +61,7 @@ import {
 } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { CircleAlert, FileX, Loader2 } from "lucide-react";
+import { FileX } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import type { UitestTrace } from "@tianshu/core/uitest/runner";
@@ -73,6 +73,7 @@ import {
   type UitestStepRow,
 } from "../api/uitest.api";
 import { EmptyState } from "../components/empty-state";
+import { LoadErrorState, LoadingState } from "../components/load-states";
 import type { TraceLoadState } from "../components/TraceStepSection";
 import { HOVER_CLASS } from "../components/ui-classes";
 import { ErrorSummaryCard } from "../components/run-viewer/error-summary-card";
@@ -148,7 +149,11 @@ function useCaseLoadFailureNotice(isError: boolean, error: Error | null): void {
   const { t } = useTranslation(["uitest"]);
   useEffect(() => {
     if (isError) {
-      toast.error(t("uitest:list.loadFailed", { message: mapIpcError(error) }));
+      toast.error(
+        t("uitest:list.loadFailedWithReason", {
+          message: mapIpcError(error),
+        }),
+      );
     }
   }, [isError, error, t]);
 }
@@ -292,58 +297,9 @@ function caseIdFromState(state: unknown): number | null {
   return typeof caseId === "number" ? caseId : null;
 }
 
-// —— 四态里的三态 ——
-
-function RunLoading(): JSX.Element {
-  const { t } = useTranslation(["uitest"]);
-  return (
-    <div
-      data-testid="run-view-loading"
-      className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground"
-    >
-      <Loader2
-        className="h-4 w-4 animate-spin text-primary"
-        aria-hidden="true"
-      />
-      {t("uitest:runView.loading")}
-    </div>
-  );
-}
-
-function RunLoadError({
-  error,
-  onRetry,
-}: {
-  error: Error | null;
-  onRetry: () => void;
-}): JSX.Element {
-  const { t } = useTranslation(["uitest", "common"]);
-  return (
-    <div
-      data-testid="run-view-error"
-      className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center"
-    >
-      <CircleAlert
-        className="h-10 w-10 text-destructive/60"
-        aria-hidden="true"
-      />
-      <p className="text-sm text-destructive">
-        {t("uitest:runView.loadFailed")}
-      </p>
-      {error !== null && (
-        <p className="text-xs text-muted-foreground">{mapIpcError(error)}</p>
-      )}
-      <Button
-        data-testid="run-view-retry"
-        variant="outline"
-        className={HOVER_CLASS}
-        onClick={onRetry}
-      >
-        {t("common:retry")}
-      </Button>
-    </div>
-  );
-}
+// —— 四态里的读取中 / 读取失败直接用基件 components/load-states（DR 批4 修复波
+// S-1：此前这里私有的 RunLoading / RunLoadError 与基件逐字相同，只差 testid 与文案键；
+// testid 与文案键照旧）；查无此运行与就绪态在下面 ——
 
 /** 运行不存在（runGet 回 null，或路由参数不合法）：知道是哪个用例时能回用例
  *  （R-18），恒给「返回运行记录」 */
@@ -570,13 +526,21 @@ export default function RunView(): JSX.Element {
   if (detail === undefined) {
     if (runQuery.isError) {
       return (
-        <RunLoadError
+        <LoadErrorState
+          testId="run-view-error"
+          retryTestId="run-view-retry"
+          titleKey="uitest:runView.loadFailed"
           error={runQuery.error}
           onRetry={() => void runQuery.refetch()}
         />
       );
     }
-    return <RunLoading />;
+    return (
+      <LoadingState
+        testId="run-view-loading"
+        messageKey="uitest:runView.loading"
+      />
+    );
   }
   if (detail === null) return <RunMissing caseId={caseIdFromState(state)} />;
   return (

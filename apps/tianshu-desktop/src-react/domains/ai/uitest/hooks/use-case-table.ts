@@ -9,10 +9,10 @@
  * - rows 是经目录范围 → 筛选 → 统计条 → 排序之后的行；summary 只按目录范围内
  *   的全部行算，不受搜索、筛选和统计条影响（统计条要一直显示「一共多少」）。
  * - 运行统计查询失败不当成空集：空集会被读成「没有运行」。首次加载就失败的
- *   查询（没有数据可显示）进出错态（error 是它的原因），由页面显示「加载
- *   失败 + 重试」；已有数据时后台重拉失败不压掉页面（backgroundError，页面
- *   留着数据并提示原因——运行结束后的失效重拉失败一次，不能把可用的表格翻
- *   成出错页，DR 批1 Task 14）。
+ *   查询（没有数据可显示）进出错态（error 是它的原始 Error，页面交给基件
+ *   load-states 出「加载失败 + 原因 + 重试」）；已有数据时后台重拉失败不压掉页面
+ *   （backgroundError，页面留着数据并提示原因——运行结束后的失效重拉失败一次，
+ *   不能把可用的表格翻成出错页，DR 批1 Task 14）。
  * - 目录范围、筛选、统计条任一变化就清空已选——避免「选了却看不见」（DR21）。
  * - 统计条点的是「运行中」而这一格已经不在统计条上（它计数为 0 就不显示：
  *   运行结束了，或切到一个没有运行中用例的目录）时，生效的格回落到「全部」
@@ -78,8 +78,9 @@ export interface UseCaseTableResult {
   statsById: ReadonlyMap<number, UitestCaseRunStat>;
   /** 首次加载中（还没有可显示的数据） */
   loading: boolean;
-  /** 第一个「没有数据可显示」的查询失败的原因（首次加载失败）；没有则 null */
-  error: string | null;
+  /** 第一个「没有数据可显示」的查询的失败（首次加载失败）；原始 Error 原样给——
+   *  页面交给基件 load-states，原因那一行由基件经 mapIpcError 出；没有则 null */
+  error: Error | null;
   /** 已有数据时后台重拉失败（页面留着数据并提示原因）；没有这样的失败则 null */
   backgroundError: BackgroundFailure | null;
   /** 有查询在途（刷新按钮转圈） */
@@ -120,7 +121,7 @@ interface CaseQueries {
   foldersQuery: UseQueryResult<UitestFolderRow[]>;
   statsQuery: UseQueryResult<UitestCaseRunStats>;
   loading: boolean;
-  error: string | null;
+  error: Error | null;
   backgroundError: BackgroundFailure | null;
   fetching: boolean;
   refetch: () => Promise<void>;
@@ -184,7 +185,7 @@ function useCaseQueries(): CaseQueries {
         (casesQuery.isPending ||
           foldersQuery.isPending ||
           statsQuery.isPending)),
-    error: failed === undefined ? null : mapIpcError(failed.error),
+    error: failed === undefined ? null : failed.error,
     // attempt 是该查询第几次失败：同一原因连着失败两次，页面也各提示一次
     backgroundError:
       stale === undefined

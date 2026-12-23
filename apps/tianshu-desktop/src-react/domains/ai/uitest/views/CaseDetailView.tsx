@@ -83,7 +83,7 @@ import {
 import { toast } from "sonner";
 import type { TFunction } from "i18next";
 import { serializeSteps } from "@tianshu/core/uitest/schema";
-import { CircleAlert, FileX, Loader2 } from "lucide-react";
+import { FileX, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import { useConfirm } from "../components/confirm-dialog";
@@ -107,6 +107,7 @@ import { VersionsTab } from "../components/case-detail/versions-tab";
 import { DuplicateCaseDialog } from "../components/case-table/duplicate-case-dialog";
 import { PublishCarryDialog } from "../components/case-table/publish-carry-dialog";
 import { EmptyState } from "../components/empty-state";
+import { LoadErrorState, LoadingState } from "../components/load-states";
 import { TabBar, type TabItem } from "../components/tab-bar";
 import {
   firstIncompleteStep,
@@ -290,56 +291,10 @@ function useBack(): () => void {
 /** 空操作占位：查看态下 ConfigTab 的 onChange（控件禁用，不会被调） */
 const notWired = (): void => {};
 
-// —— 三态里的两态 ——
-
-function CaseLoading(): JSX.Element {
-  const { t } = useTranslation(["uitest"]);
-  return (
-    <div
-      data-testid="case-detail-loading"
-      className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground"
-    >
-      <Loader2
-        className="h-4 w-4 animate-spin text-primary"
-        aria-hidden="true"
-      />
-      {t("uitest:detail.loading")}
-    </div>
-  );
-}
-
-function CaseLoadError({
-  error,
-  onRetry,
-}: {
-  error: Error | null;
-  onRetry: () => void;
-}): JSX.Element {
-  const { t } = useTranslation(["uitest", "common"]);
-  return (
-    <div
-      data-testid="case-detail-error"
-      className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center"
-    >
-      <CircleAlert
-        className="h-10 w-10 text-destructive/60"
-        aria-hidden="true"
-      />
-      <p className="text-sm text-destructive">
-        {t("uitest:detail.loadFailed", { message: mapIpcError(error) })}
-      </p>
-      <Button
-        type="button"
-        data-testid="case-detail-retry"
-        variant="outline"
-        className={HOVER_CLASS}
-        onClick={onRetry}
-      >
-        {t("common:retry")}
-      </Button>
-    </div>
-  );
-}
+// —— 三态里的读取中 / 读取失败直接用基件 components/load-states（DR 批4 修复波
+// S-1：此前这里私有的 CaseLoading / CaseLoadError 与基件同形，只差 testid、文案键与
+// 「原因拼在标题里」——原因改由基件的原因行出，标题键 detail.loadFailed 去掉
+// {{message}}）；查无此用例在下面 ——
 
 /** 查无此用例（B3-24）：页内空态——标题行只剩「返回」，正文是说明与「返回用例」；
  *  不 toast、不跳转（地址不变，用户看到的是为什么停在原地） */
@@ -1099,13 +1054,21 @@ export default function CaseDetailView(): JSX.Element {
   if (row === undefined) {
     if (caseQuery.isError) {
       return (
-        <CaseLoadError
+        <LoadErrorState
+          testId="case-detail-error"
+          retryTestId="case-detail-retry"
+          titleKey="uitest:detail.loadFailed"
           error={caseQuery.error}
           onRetry={() => void caseQuery.refetch()}
         />
       );
     }
-    return <CaseLoading />;
+    return (
+      <LoadingState
+        testId="case-detail-loading"
+        messageKey="uitest:detail.loading"
+      />
+    );
   }
   if (row === null) return <CaseMissing onBack={back} />;
   return (

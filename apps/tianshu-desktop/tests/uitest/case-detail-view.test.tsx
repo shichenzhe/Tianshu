@@ -1048,13 +1048,15 @@ describe("CaseDetailView 四态（读取中 / 读取失败 / 查无此用例 / �
     await screen.findByText("登录冒烟");
     loading.unmount();
 
-    // 读取失败：带原因与重试；重试成功进就绪态
+    // 读取失败：标题 + 一行原因 + 重试（基件 load-states，DR 批4 修复波 S-1）；
+    // 重试成功进就绪态
     vi.mocked(UitestApi.caseGet)
       .mockRejectedValueOnce(new Error("库文件被占用"))
       .mockResolvedValue(caseRow());
     const failed = renderCaseView();
     const error = await screen.findByTestId("case-detail-error");
-    expect(error.textContent).toContain("用例加载失败：库文件被占用");
+    expect(error.textContent).toContain("用例加载失败");
+    expect(within(error).getByText("库文件被占用")).toBeTruthy();
     expect(screen.queryByTestId("case-header")).toBeNull();
     fireEvent.click(screen.getByTestId("case-detail-retry"));
     await screen.findByText("登录冒烟");

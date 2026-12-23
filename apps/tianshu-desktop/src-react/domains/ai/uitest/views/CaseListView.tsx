@@ -10,8 +10,9 @@
  *   地址上（DR 批4 Task 12，useCaseListView——刷新、深链接、从详情页返回都保持，
  *   写入一律 replace）；页面把两处接起来：`const view = useCaseListView();
  *   const table = useCaseTable(view)`。这里只做四态切换与对话框编排。加载中 /
- *   出错态占满整块（目录树也不出）：
- *   首次加载失败的查询进出错态——「用例加载失败：原因」加「重试」，不静默
+ *   出错态占满整块（目录树也不出），两态是基件 components/load-states：
+ *   首次加载失败的查询进出错态——标题「用例加载失败」加一行原因与「重试」
+ *   （common:retry），不静默
  *   伪装成空态；已有数据时后台重拉失败（运行结束后的失效重拉等）不进出
  *   错态，表格与进度条留在原处，只 toast 一次原因（同一原因再失败一次再
  *   提示一次——点「刷新」失败不能像没反应）。
@@ -58,7 +59,7 @@ import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { CircleAlert, Loader2, Search } from "lucide-react";
+import { Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
@@ -77,6 +78,7 @@ import { CaseTable } from "../components/case-table/case-table";
 import { CaseToolbar } from "../components/case-table/case-toolbar";
 import { useConfirm } from "../components/confirm-dialog";
 import { EmptyState } from "../components/empty-state";
+import { LoadErrorState, LoadingState } from "../components/load-states";
 import { NoCasesState } from "../components/no-cases-state";
 import { StatChips, type Chip } from "../components/stat-chips";
 import { HOVER_CLASS } from "../components/ui-classes";
@@ -112,21 +114,32 @@ export default function CaseListView() {
   const table = useCaseTable(view);
   const [collapsed, setCollapsed] = useFolderTreeCollapsed();
   const teamConnId = useTeamConnId();
-  useBackgroundFailureNotice(table.backgroundError, "uitest:list.loadFailed");
+  // 已有数据时后台重拉失败的提示（文案带原因——与出错态的标题不是同一个键）
+  useBackgroundFailureNotice(
+    table.backgroundError,
+    "uitest:list.loadFailedWithReason",
+  );
 
-  // 加载 / 出错态占满整块（目录树也不出），进度条仍挂在顶部
+  // 加载 / 出错态占满整块（目录树也不出），进度条仍挂在顶部；两态是基件
+  // load-states（DR 批4 修复波 S-1）
   if (table.loading) {
     return (
       <FullState cases={table.cases}>
-        <LoadingState />
+        <LoadingState
+          testId="cases-loading"
+          messageKey="uitest:table.loading"
+        />
       </FullState>
     );
   }
   if (table.error !== null) {
     return (
       <FullState cases={table.cases}>
-        <ErrorState
-          message={table.error}
+        <LoadErrorState
+          testId="cases-error"
+          retryTestId="cases-retry"
+          titleKey="uitest:list.loadFailed"
+          error={table.error}
           onRetry={() => void table.refetch()}
         />
       </FullState>
@@ -670,44 +683,11 @@ function CaseDialogs({
   );
 }
 
-// —— 四态里的三态 ——
-
-function LoadingState() {
-  const { t } = useTranslation(["uitest"]);
-  return (
-    <div className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground">
-      <Loader2
-        className="h-4 w-4 animate-spin text-primary"
-        aria-hidden="true"
-      />
-      {t("uitest:table.loading")}
-    </div>
-  );
-}
-
-function ErrorState({
-  message,
-  onRetry,
-}: {
-  message: string;
-  onRetry: () => void;
-}) {
-  const { t } = useTranslation(["uitest"]);
-  return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
-      <CircleAlert
-        className="h-10 w-10 text-destructive/60"
-        aria-hidden="true"
-      />
-      <p className="text-sm text-destructive">
-        {t("uitest:list.loadFailed", { message })}
-      </p>
-      <Button variant="outline" className={HOVER_CLASS} onClick={onRetry}>
-        {t("uitest:list.retry")}
-      </Button>
-    </div>
-  );
-}
+// —— 四态里的加载 / 出错直接用基件 components/load-states（DR 批4 修复波 S-1：
+// 此前这里私有的 LoadingState / ErrorState 与基件同名、同形，只差 testid（原先没有，
+// 现给 cases-loading / cases-error / cases-retry）、文案键与「原因拼在标题里」——原因
+// 改由基件的原因行出，标题键 list.loadFailed 去掉 {{message}}，「重试」用基件的
+// common:retry）；空态与就绪态在下面 ——
 
 /** 筛选或统计条把行筛光了：清除筛选（搜索与全部筛选、统计条一起清） */
 function NoMatchState({ onClear }: { onClear: () => void }) {

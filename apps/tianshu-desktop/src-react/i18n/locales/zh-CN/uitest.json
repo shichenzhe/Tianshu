@@ -84,7 +84,8 @@
   "list": {
     "createButton": "新建用例",
     "refreshButton": "刷新",
-    "loadFailed": "用例加载失败：{{message}}",
+    "loadFailed": "用例加载失败",
+    "loadFailedWithReason": "用例加载失败：{{message}}",
     "retry": "重试",
     "deleteTitle": "删除用例",
     "deleteBody": "确定删除用例「{{name}}」？其全部运行历史将一并删除",
@@ -138,7 +139,7 @@
     "backToCases": "返回用例",
     "loading": "正在读取用例…",
     "notFound": "用例不存在或无权访问",
-    "loadFailed": "用例加载失败：{{message}}",
+    "loadFailed": "用例加载失败",
     "baseUrl": "入口地址",
     "exportSpec": "导出 spec",
     "specExported": "spec 文件已保存",

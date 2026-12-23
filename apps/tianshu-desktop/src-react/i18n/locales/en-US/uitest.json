@@ -62,7 +62,7 @@
     "colUsedBy": "Used by these cases",
     "statusEncrypted": "Encrypted",
     "usedByMore": "+{{count}}",
-    "usedByMoreLabel": "Show {{count}} more case(s)",
+    "usedByMoreLabel": "+{{count}}: show {{count}} more case(s)",
     "empty": "No credentials yet. They are collected when cases are saved with a live session login",
     "refreshButton": "Refresh",
     "loadFailed": "Failed to load credentials",

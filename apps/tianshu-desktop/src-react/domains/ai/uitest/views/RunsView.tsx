@@ -305,7 +305,12 @@ interface SearchInput {
   onCompositionStart: () => void;
   /** 输入法合成结束（带输入框此刻的值）：据此补排——上屏的词到点写回 */
   onCompositionEnd: (value: string) => void;
-  /** 失焦兜底（带输入框此刻的值）：合成标记还挂着时清标记并补排；否则不做事 */
+  /** 失焦兜底（带输入框此刻的值；DR 批4 修复波，与用例页 useSearchInput 的 C1-7 对称）：
+   *  合成没等到 compositionend 输入框就失焦（窗口失焦、切页等没把合成收尾的情形）时
+   *  标记会一直挂着，之后的输入全不排、地址再也不更新。标记还挂着时等同于一次
+   *  compositionend——清标记、按输入框此刻的值补排；没挂着时什么都不做（不打断到点中
+   *  的防抖）。Chromium 失焦时 compositionend 先到、blur 后到——那种情况下补排仍是
+   *  compositionend 那一次，blur 不重复排 */
   onBlur: (value: string) => void;
   /** 清筛选：输入框清空、还没到点的防抖作废（URL 上本来就没有这个 q，靠 q 变化
    *  跟随的那条路盖不到它） */
@@ -338,7 +343,11 @@ function useRunSearch(query: RunListQuery, write: WriteQuery): SearchInput {
     onCompositionStart: () => startComposition(pending),
     onCompositionEnd: (value) =>
       endComposition(value, pending, setText, latest),
-    onBlur: (value) => blurFallback(value, pending, setText, latest),
+    // 失焦兜底：标记还挂着时就是一次 compositionend（委托给 endComposition），
+    // 没挂着时不做事——语义见 SearchInput.onBlur
+    onBlur: (value) => {
+      if (pending.composing) endComposition(value, pending, setText, latest);
+    },
     reset: () => resetSearch(pending, setText),
   };
 }
@@ -359,22 +368,6 @@ function endComposition(
   setText: (text: string) => void,
   latest: { current: SearchLatest },
 ): void {
-  pending.composing = false;
-  scheduleSearch(value, pending, setText, latest);
-}
-
-/** 合成标记的失焦兜底（DR 批4 修复波，与用例页 useSearchInput 的 C1-7 对称）：合成
- *  没等到 compositionend 输入框就失焦（窗口失焦、切页等没把合成收尾的情形）时标记
- *  会一直挂着，之后的输入全不排、地址再也不更新。标记还挂着时清掉并按输入框此刻的
- *  值补排；没挂着时什么都不做（不打断到点中的防抖）。Chromium 失焦时 compositionend
- *  先到、blur 后到——那种情况下补排仍是 compositionend 那一次，blur 不重复排 */
-function blurFallback(
-  value: string,
-  pending: PendingSearch,
-  setText: (text: string) => void,
-  latest: { current: SearchLatest },
-): void {
-  if (!pending.composing) return;
   pending.composing = false;
   scheduleSearch(value, pending, setText, latest);
 }

@@ -338,11 +338,14 @@ describe("CredentialsView 表格（DR53）", () => {
     ).toHaveLength(2);
   });
 
-  it("「+N」的可访问名带个数；展开后焦点落到新露出的第一个用例链接（按钮自己卸载，键盘用户不掉到 body）", async () => {
+  it("「+N」的可访问名里原样带着可见的「+2」（WCAG 2.5.3：语音控制用户照屏幕念「+2」要点得中；修复波尾声 T2）、再说还剩几个；展开后焦点落到新露出的第一个用例链接（按钮自己卸载，键盘用户不掉到 body）", async () => {
     renderCredentials();
     await screen.findByTestId("credential-row-11");
-    // 可访问名不是按钮上那两个字的「+2」，读屏念得出还剩几个
-    const more = screen.getByRole("button", { name: "再显示 2 个用例" });
+    const more = screen.getByRole("button", { name: "+2：再显示 2 个用例" });
+    // 可见文字与名字的前缀逐字相同（名字不是把「+2」整个换掉）
+    const visible = more.textContent ?? "";
+    expect(visible).toBe("+2");
+    expect(more.getAttribute("aria-label")?.startsWith(visible)).toBe(true);
     more.focus();
     expect(document.activeElement).toBe(more);
     // 回车在原生按钮上就是一次 click

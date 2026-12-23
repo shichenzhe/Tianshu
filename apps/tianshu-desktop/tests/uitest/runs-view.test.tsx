@@ -947,16 +947,19 @@ describe("RunsView 筛选写进 URL（R-22）", () => {
     expect(UitestApi.runListAll).toHaveBeenCalledTimes(callsBefore + 2);
   });
 
-  it("不在合成中时失焦不做事：不打断到点中的防抖、不额外排", async () => {
+  it("不在合成中时失焦不做事：不打断到点中的防抖（击键 150 毫秒后才失焦，仍在 300 毫秒处写回——若被重排要到 450；修复波尾声 T4）、不额外排", async () => {
     const { router } = renderRuns();
     await screen.findByTestId("run-row-1");
     vi.useFakeTimers();
     const input = searchInput();
     fireEvent.change(input, { target: { value: "ab" } });
+    await advance(150);
     fireEvent.blur(input);
-    await advance(299);
+    await advance(149);
+    // 第 299 毫秒：还没到点
     expect(searchOf(router)).toBe("");
     await advance(1);
+    // 第 300 毫秒：写了——失焦没有把计时器重新起算（重排的话这一拍还是空的）
     expect(searchOf(router)).toBe("?q=ab");
     await advance(400);
     expect(searchOf(router)).toBe("?q=ab");

@@ -94,6 +94,7 @@ import {
 } from "../../lib/case-table";
 import { countSteps, folderName } from "../../lib/display";
 import { RUNS_PATH } from "../../lib/run-list";
+import { folderNamesOf } from "../../hooks/use-folder-list";
 import type { RowSelection } from "../../hooks/use-row-selection";
 import type { RunLauncher } from "../../hooks/use-run-launcher";
 import { LastRunsBar } from "../last-runs-bar";
@@ -139,10 +140,7 @@ export function CaseTable({
   rowActions,
   runLauncher,
 }: CaseTableProps) {
-  const folderNames = useMemo(
-    () => new Map(folders.map((folder) => [folder.id, folder.name])),
-    [folders],
-  );
+  const folderNames = useMemo(() => folderNamesOf(folders), [folders]);
   const runningIds = useMemo(() => new Set(runningCaseIds), [runningCaseIds]);
   // launcher 的在途集合 → 每行一个布尔值（集合变了才换新 Set；行是 memo 组件）
   const launchingIds = useMemo(

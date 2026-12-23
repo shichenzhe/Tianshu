@@ -11,8 +11,9 @@
  *   一条都没有（一句「还没有运行记录」）/ 表格（components/runs-table 的 RunTable，包在
  *   max-h-[30rem] 的 flex 列里——表头粘在框顶，十行不必把整页撑长）。有数据之后的
  *   重取失败：表格留在原处（这张卡不提示）。
- * - 目录名：useFolderList 拼成 id → 名称的表（运行记录页同款拼法）；目录读取失败时行
- *   的第二行按「未分组」显示（RunTable 的口径），这张卡不另提示。
+ * - 目录名：useFolderList + folderNamesOf 拼成 id → 名称的表（用例表格、运行记录页
+ *   同一份）；目录读取失败时行的第二行按「未分组」显示（RunTable 的口径），这张卡
+ *   不另提示。
  */
 import { useMemo } from "react";
 import type { JSX } from "react";
@@ -21,12 +22,11 @@ import { Link, useNavigate } from "react-router-dom";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import {
   UitestApi,
-  type UitestFolderRow,
   type UitestRunListPage,
   type UitestRunListRow,
 } from "../../api/uitest.api";
+import { folderNamesOf, useFolderList } from "../../hooks/use-folder-list";
 import { RUNS_PATH } from "../../lib/run-list";
-import { useFolderList } from "../../hooks/use-folder-list";
 import { RunTable } from "../runs-table";
 import { RunsLoadError, RunsLoading } from "../runs-states";
 import { SectionCard } from "./section-card";
@@ -41,15 +41,6 @@ function useRecentRuns(workspaceId: number): UseQueryResult<UitestRunListPage> {
     queryFn: () =>
       UitestApi.runListAll({ workspaceId, offset: 0, limit: RECENT_LIMIT }),
   });
-}
-
-/** 目录 id → 名称（运行记录页同款拼法） */
-function folderNamesOf(
-  folders: UitestFolderRow[] | undefined,
-): ReadonlyMap<number, string> {
-  return new Map(
-    (folders ?? []).map((folder) => [folder.id, folder.name] as const),
-  );
 }
 
 /** 三种非就绪形态，或表格 */

@@ -75,7 +75,7 @@ import {
 } from "../components/runs-states";
 import { StatChips } from "../components/stat-chips";
 import { useBackgroundFailureNotice } from "../hooks/use-background-failure-notice";
-import { useFolderList } from "../hooks/use-folder-list";
+import { folderNamesOf, useFolderList } from "../hooks/use-folder-list";
 import { useWorkspaceList } from "../hooks/use-uitest-workspace";
 import {
   DEFAULT_RUN_LIST_QUERY,
@@ -422,10 +422,7 @@ function useRunsPage(): RunsPageState {
   useLastPageFallback(query.page, list.data, update);
   const [pruneOpen, setPruneOpen] = useState(false);
   const folderNames = useMemo(
-    () =>
-      new Map(
-        (list.folders.data ?? []).map((folder) => [folder.id, folder.name]),
-      ),
+    () => folderNamesOf(list.folders.data),
     [list.folders.data],
   );
   const onPruned = usePruneSettled();

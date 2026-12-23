@@ -74,6 +74,7 @@ import type {
 import type { WorkspaceRecord } from "../../src-react/domains/ai/api/workspace.api";
 import { formatDateTime } from "../../src-react/domains/ai/automation/lib/run-display";
 import {
+  cancelDialogExpectFocusBack,
   deferred,
   folder,
   installRadixStubs,
@@ -1194,14 +1195,7 @@ describe("RunsView 清理旧记录入口（DR37）", () => {
       entry.focus();
     });
     fireEvent.click(entry);
-    const dialog = await screen.findByRole("dialog");
-    await waitFor(() =>
-      expect(dialog.contains(document.activeElement)).toBe(true),
-    );
-    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    // 关框后回到「清理旧记录…」（Radix 在 setTimeout(0) 里派发关闭事件，等一拍）
-    await waitFor(() => expect(document.activeElement).toBe(entry));
+    await cancelDialogExpectFocusBack(entry);
     expect(
       vi
         .mocked(UitestApi.runPrune)

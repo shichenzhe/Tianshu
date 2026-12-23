@@ -79,6 +79,7 @@ import type {
 import { parseStepsError } from "../../src-react/domains/ai/uitest/lib/display";
 import { SPEC_HEADER_NOTE } from "../../src-react/domains/ai/uitest/lib/spec-export";
 import {
+  cancelDialogExpectFocusBack,
   deferred,
   folder,
   installRadixStubs,
@@ -1198,21 +1199,16 @@ describe("CaseDetailView 标题行（DR38 / DR46 / DR70 / B3-9 / B3-16）", () =
     expect(await screen.findByRole("menuitem", { name: "启用" })).toBeTruthy();
   });
 
+  // 还焦点的四步样板（等框出来 → 等焦点进框 → 点「取消」→ 等框卸掉且焦点回到 target）
+  // 收在 case-table-test-utils 的 cancelDialogExpectFocusBack（DR 批4 修复波 C2-8）
   it("确认框还焦点（B3-16）：「⋯ → 删除用例」后点取消 → 焦点回到「⋯」触发器", async () => {
     renderCaseView();
     await screen.findByText("登录冒烟");
     const trigger = moreTrigger();
     openMenu(trigger);
     fireEvent.click(await screen.findByRole("menuitem", { name: "删除用例" }));
-    const dialog = await screen.findByRole("alertdialog");
-    await waitFor(() =>
-      expect(dialog.contains(document.activeElement)).toBe(true),
-    );
-    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
-    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await cancelDialogExpectFocusBack(trigger, "alertdialog");
     expect(UitestApi.caseDelete).not.toHaveBeenCalled();
-    // 关框后回到「⋯」触发器（Radix 在 setTimeout(0) 里派发关闭事件，等一拍）
-    await waitFor(() => expect(document.activeElement).toBe(trigger));
   });
 
   it("对话框还焦点（DR 批4 Task 9，裁定 B4-22 / 台账 P3-90）：「⋯ → 复制一份」打开复制用例对话框，点取消 → 焦点回到「⋯」触发器（CaseHeader 把 triggerRef 随 onDuplicate 的入参传给页面，页面随对话框的开合存着）", async () => {
@@ -1221,14 +1217,7 @@ describe("CaseDetailView 标题行（DR38 / DR46 / DR70 / B3-9 / B3-16）", () =
     const trigger = moreTrigger();
     openMenu(trigger);
     fireEvent.click(await screen.findByRole("menuitem", { name: "复制一份" }));
-    const dialog = await screen.findByRole("dialog");
-    await waitFor(() =>
-      expect(dialog.contains(document.activeElement)).toBe(true),
-    );
-    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    // 关框后回到「⋯」触发器（Radix 在 setTimeout(0) 里派发关闭事件，等一拍）
-    await waitFor(() => expect(document.activeElement).toBe(trigger));
+    await cancelDialogExpectFocusBack(trigger);
   });
 });
 

@@ -5,6 +5,13 @@
  * 量，运行行在 runs-view / runs-tab / error-summary-card 各有一份；收成这一份
  * 后各文件只留一层薄包装（名字与签名保持原样，只写原夹具里与共用缺省不同
  * 的字段）。这里只放夹具构造器与它们的类型，不放断言助手。
+ *
+ * 两种覆盖语义并存（DR 批4 修复波 C2-7，统一要动二十多处调用点、不做）：展开
+ * 覆盖——makeRunBase / makeStepRow 是 `{ ...缺省, ...overrides }`，调用点显式传
+ * `undefined` 的字段会盖成 undefined；解构缺省——makeRunRow / makeRunListRow 是
+ * `const { key = 缺省, ...rest } = overrides`，显式传 `undefined` 照样落缺省。
+ * 调用点别显式传 `undefined`（要「没有」就写 null，类型允许的话），两种语义下
+ * 结果才一致。
  */
 import type {
   UitestRunListRow,

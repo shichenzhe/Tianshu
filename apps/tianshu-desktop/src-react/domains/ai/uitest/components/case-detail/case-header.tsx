@@ -14,8 +14,10 @@
  *   UI 双层不给入口）。启停、发布、同步、删除取自 useCaseActions（在途防重、携带
  *   对话框的开合、确认框都在那里）；在途时「⋯」触发器「看着是禁用、打不开菜单，但
  *   仍然可聚焦」——守卫在 case-table/busy-menu-trigger，与用例表格的行菜单共用一份
- *   （P3-87）。删除确认框把「⋯」触发器经 returnFocusTo 传回去：经菜单打开的确认框，
- *   关框后焦点回到触发器，而不是随菜单项卸载落到 body（B3-16 / P3-90）。
+ *   （P3-87）。菜单项打开的对话框关框后焦点回到「⋯」触发器，而不是随菜单项卸载
+ *   落到 body（删除确认框是 B3-16 / P3-90；复制一份与发布到团队的携带对话框是
+ *   DR 批4 Task 9 的 B4-22——页面与 useCaseActions 把触发器随开合状态存着，再交给
+ *   对话框的 useReturnFocus）。
  * - 导出 spec 自旧详情页 handleExportSpec 原样搬入（R39 逃生舱）。
  * - 编辑态（editing）整个操作区不出（B3-8）。
  */
@@ -55,10 +57,11 @@ import {
   type UitestHarFile,
 } from "../../api/uitest.api";
 import type { CaseActions } from "../../hooks/use-case-actions";
+import type { ReturnFocusTarget } from "../../hooks/use-return-focus";
 import { isPublished } from "../../lib/case-table";
 import { buildSpecSource } from "../../lib/spec-export";
 import { BusyMenuTrigger } from "../case-table/busy-menu-trigger";
-import { HOVER_CLASS, POPOVER_CLASS } from "../runs-classes";
+import { HOVER_CLASS, POPOVER_CLASS } from "../ui-classes";
 import { StatusPill } from "../status-pill";
 
 export interface CaseHeaderProps {
@@ -79,11 +82,13 @@ export interface CaseHeaderProps {
   onReplayHar: (name: string) => void;
   onRecord: () => void;
   onEdit: () => void;
-  onDuplicate: () => void;
+  /** 「⋯ → 复制一份」：页面打开复制用例对话框。options.returnFocusTo 是关框后
+   *  焦点还给谁——这里是「⋯」触发器（经菜单项打开，裁定 B4-22） */
+  onDuplicate: (options?: { returnFocusTo?: ReturnFocusTarget }) => void;
   actions: CaseActions;
 }
 
-/** 标题行右侧按钮的外观（规范里的悬停效果，runs-classes） */
+/** 标题行右侧按钮的外观（规范里的悬停效果，ui-classes） */
 const ACTION_CLASS = `h-7 ${HOVER_CLASS}`;
 
 /** 「⋯」触发器：在途时看着是禁用（aria-disabled 带出禁用外观——与用例表格的
@@ -184,9 +189,10 @@ export function CaseHeader({
   const { t } = useTranslation(["uitest"]);
   const published = isPublished(row);
   const hasHarFiles = harFiles !== null && harFiles.length > 0;
-  // 「⋯」触发器的元素：删除确认框关框后焦点还到它（裁定 B3-16）。ref 经
-  // BusyMenuTrigger 放在 DropdownMenuTrigger 上——Radix 把它与自己内部的 triggerRef
-  // 合并，asChild 再转给传入的子按钮，拿到的就是那个按钮（case-row-menu 同款）
+  // 「⋯」触发器的元素：菜单项打开的对话框（删除确认框、复制用例、发布携带）关框后
+  // 焦点还到它。ref 经 BusyMenuTrigger 放在 DropdownMenuTrigger 上——Radix 把它与
+  // 自己内部的 triggerRef 合并，asChild 再转给传入的子按钮，拿到的就是那个按钮
+  // （case-row-menu 同款）
   const triggerRef = useRef<HTMLButtonElement>(null);
 
   return (
@@ -302,7 +308,7 @@ export function CaseHeader({
               <HeaderMenuItem
                 icon={<Copy aria-hidden="true" />}
                 label={t("uitest:rowMenu.duplicate")}
-                onSelect={onDuplicate}
+                onSelect={() => onDuplicate({ returnFocusTo: triggerRef })}
               />
               <HeaderMenuItem
                 icon={<Download aria-hidden="true" />}
@@ -321,7 +327,10 @@ export function CaseHeader({
                   <HeaderMenuItem
                     icon={<CloudUpload aria-hidden="true" />}
                     label={t("uitest:list.publishButton")}
-                    onSelect={actions.publish}
+                    // 携带对话框关框后焦点还到「⋯」触发器
+                    onSelect={() =>
+                      actions.publish({ returnFocusTo: triggerRef })
+                    }
                     disabled={actions.busy}
                   />
                   <DropdownMenuSeparator />

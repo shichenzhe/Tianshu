@@ -141,15 +141,26 @@ describe("ipc-channels uitest 域通道（T9 装配）", () => {
     // 用例运行统计（DR 批1 Task 7，DR28/DR72）：近 10 次终态 + 运行中用例，
     // 恒两次查询——取代批 6 的抖动率聚合
     "uitest:caseRunStats",
+    // 失败步设为视觉基线（三期 Task 6，R29①）
+    "uitest:setBaseline",
     // 凭据 vault 三通道（三期 Task 5，R35/R36）
     "uitest:credentialList",
     "uitest:credentialRename",
     "uitest:credentialDelete",
+    // 导出 spec（三期 Task 8，R39）；四期二线的中心库编排三通道；四期四线
+    // 的上传编排
+    "uitest:exportSpec",
+    "uitest:casePublishToTeam",
+    "uitest:casePullFromTeam",
+    "uitest:caseSyncFromTeam",
+    "uitest:vaultUploadFromLocal",
     // 录制四通道（第二批 Task 4，R20/R21）
     "uitest:recordStart",
     "uitest:recordStop",
     "uitest:pickStart",
     "uitest:pickCancel",
+    // 选取本机文件（PA 批 4b）
+    "uitest:pickUploadFiles",
     // 目录与本地字段七通道（DR 批1 Task 4，DR66/DR70）：目录四 + 批量三
     "uitest:folderList",
     "uitest:folderCreate",
@@ -176,15 +187,23 @@ describe("ipc-channels uitest 域通道（T9 装配）", () => {
     "uitest:caseVersionGet",
     "uitest:caseRollback",
     "uitest:harList",
+    // 概览（DR 批4）：入参 { workspaceId, days }，出参整份概览
+    "uitest:overview",
   ] as const;
 
-  it("invoke 放行 uitest 三十三通道（CRUD 四 + 用例查 + 重放 + 运行查一 + 截图预览 + trace 读（批 5 EN13）+ 用例运行统计（DR 批1 Task 7，取代抖动聚合）+ 凭据三 + 录制四 + 目录与本地字段七（DR 批1 Task 4）+ 复制用例（DR 批1 Task 5）+ 批量运行二（DR 批1 Task 8）+ 运行记录查询与清理（DR 批2）+ 详情页四（DR 批3））", () => {
+  it("invoke 放行 uitest 四十一通道（CRUD 四 + 用例查 + 重放 + 运行查一 + 截图预览 + trace 读（批 5 EN13）+ 用例运行统计（DR 批1 Task 7，取代抖动聚合）+ 设基线 + 凭据三 + 导出 spec + 中心库编排三 + 团队凭据上传 + 录制四 + 上传拾取（PA 批 4b）+ 目录与本地字段七（DR 批1 Task 4）+ 复制用例（DR 批1 Task 5）+ 批量运行二（DR 批1 Task 8）+ 运行记录查询与清理（DR 批2）+ 详情页四（DR 批3）+ 概览（DR 批4））", () => {
     // 清单长度与用例名里的计数一致（少登记一项名字就成了空话）
-    expect(UITEST_INVOKE).toHaveLength(33);
+    expect(UITEST_INVOKE).toHaveLength(41);
     for (const ch of UITEST_INVOKE) {
       expect(IPC_INVOKE_ALLOWLIST).toContain(ch);
       expect(isInvokeAllowed(ch)).toBe(true);
     }
+    // 反向也钉（DR 批4，P3-40）：白名单里的 uitest invoke 通道恰是这份清单——
+    // 多登记、少登记都在这里现形，不再只钉「清单里的都在白名单里」
+    const allowlisted = IPC_INVOKE_ALLOWLIST.filter((ch) =>
+      ch.startsWith("uitest:"),
+    ).sort();
+    expect(allowlisted).toEqual([...UITEST_INVOKE].sort());
   });
 
   it("事件放行 uitest:screencastFrame（观察帧流，preload 拒听非白名单事件）", () => {

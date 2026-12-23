@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 /**
  * uitest 运行聚合渲染（uitest 二期 T5）：运行历史行展开 =
- * automationRun.uitestResultJson 聚合（五状态徽标/通过率/用例跳转）。
+ * automationRun.uitestResultJson 聚合（五状态徽标/通过率/查看用例两岔——条目带
+ * runId 进那次运行的结果页并带 state.caseId，没有 runId（case_missing / skipped）
+ * 才跳用例；DR 批4 Task 16，裁定 B4-41）。
  * 防御性解析（T3 known boundary：64KB 截断可致非法 JSON）——失败降级
  * 文案不崩。api mock 骨架照 tests/ai/run-history-panel.test.tsx；真实
  * i18n（zh-CN）据文案断言（case-list.test.tsx 先例）。
@@ -108,7 +110,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("RunHistoryPanel uitest 聚合渲染", () => {
-  it("行展开聚合：五状态徽标/通过率 2/4/步骤与耗时摘要/用例跳转/再点收起", async () => {
+  it("行展开聚合：五状态徽标/通过率 2/4/步骤与耗时摘要/查看用例两岔/再点收起", async () => {
     taskRuns.mockResolvedValue({
       total: 1,
       items: [run({ id: 21, status: "success", uitestResultJson: AGGREGATE })],
@@ -129,10 +131,19 @@ describe("RunHistoryPanel uitest 聚合渲染", () => {
     expect(screen.getByText("登录冒烟")).toBeTruthy();
     expect(screen.getByText("3/3 步通过")).toBeTruthy();
     expect(screen.getByText("900ms")).toBeTruthy();
-    // 用例跳转：/module/ai/uitest/case/:id
+    // 查看用例的落点：条目带 runId → 那次运行的结果页（1 号条目 runId: 11），并带来路
+    // 的用例 id——运行已被清理时，结果页的「不存在或已被清理」态靠它出「打开用例」
     fireEvent.click(screen.getAllByRole("button", { name: "查看用例" })[0]);
     await waitFor(() =>
-      expect(navigateMock).toHaveBeenCalledWith("/module/ai/uitest/case/1"),
+      expect(navigateMock).toHaveBeenCalledWith("/module/ai/uitest/runs/11", {
+        state: { caseId: 1 },
+      }),
+    );
+    // 没有 runId（case_missing / skipped）才跳用例，且不带 state（目标就是用例页）：
+    // 第 5 个（下标 4）是 case_missing、caseId 5
+    fireEvent.click(screen.getAllByRole("button", { name: "查看用例" })[4]);
+    await waitFor(() =>
+      expect(navigateMock).toHaveBeenCalledWith("/module/ai/uitest/case/5"),
     );
     // 再点收起（toggle）
     fireEvent.click(screen.getByText("成功"));

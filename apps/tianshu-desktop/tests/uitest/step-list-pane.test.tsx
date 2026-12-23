@@ -48,6 +48,7 @@ import {
   type StepListPaneProps,
 } from "../../src-react/domains/ai/uitest/components/run-viewer/step-list-pane";
 import "../../src-react/i18n";
+import { makeStepRow } from "./run-test-utils";
 
 const FAILED_DETAIL = "元素未找到：登录按钮";
 
@@ -60,20 +61,7 @@ function stepRow(
   stepIndex: number,
   overrides: Partial<UitestStepRow> = {},
 ): UitestStepRow {
-  return {
-    id: nextId++,
-    runId: 5,
-    stepIndex,
-    stepKind: "act",
-    action: null,
-    status: "passed",
-    detail: null,
-    durationMs: 120,
-    screenshotPath: null,
-    diffImageRelPath: null,
-    startedAt: "2026-12-20T03:04:05.000Z",
-    ...overrides,
-  };
+  return makeStepRow(stepIndex, { id: nextId++, runId: 5, ...overrides });
 }
 
 const SNAPSHOT = [

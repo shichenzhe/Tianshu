@@ -1,20 +1,24 @@
 // src-react/domains/ai/uitest/api/uitest.api.ts
 /**
- * UI 测试（uitest）域 API（IPC 封装，T10 骨架）：十二通道直通主进程
- * （T9 注册，automation.api invoke 封装先例）。本地数据面——不做主机
- * 路由化：重放/截图预览依赖本地浏览器宿主与本地数据根 uitest/ 子树，
- * 远程态语义待后续专项（host-route 接线时再评估）。
+ * UI 测试（uitest）域 API（IPC 封装；T10 骨架期起，通道随各批递增——这里不写
+ * 个数，数以 tests/commons/ipc-channels.test.ts 的清单为准）：invoke 直通主进程
+ * （automation.api 的 invoke 封装先例）。本地数据面——不做主机路由化：
+ * 重放/截图预览依赖本地浏览器宿主与本地数据根 uitest/ 子树，远程态语义待
+ * 后续专项（host-route 接线时再评估）。概览的接口（uitest:overview 的封装）
+ * 不在这个文件，在 api/uitest-overview.api.ts。
  *
  * Row 字段对齐 electron/domains/ai/uitest/uitest.repo.ts 返回行
  * （prisma testCase/testRun/testStepResult）；日期字段主进程原样透传
  * prisma Date（结构化克隆到渲染层仍是 Date 实例），api 边界统一归一
- * ISO 字符串（automation/orchestration 域同口径，视图层直接 dayjs/格式化）。
+ * ISO 字符串（automation/orchestration 域同口径，视图层直接 dayjs/格式化；
+ * WireDate 与归一函数 iso 在 api/wire-date.ts，概览封装共用）。
  */
 import { invoke } from "@/lib/ipc";
 import type { UitestTrace } from "@tianshu/core/uitest/runner";
 import type { UitestUploadPickResult } from "@tianshu/core/uitest/upload";
 import type { UitestFailureHint } from "@tianshu/core/uitest/failure-classify";
 import type { CaseVersionSummary } from "@tianshu/core/uitest/version-diff";
+import { iso, type WireDate } from "./wire-date";
 
 // screencast 帧载荷单份透出（单源 electron uitest-screencast.ts；照
 // automation.api UitestTarget re-export 先例——electron 相对路径直引源码，
@@ -82,7 +86,9 @@ export interface UitestCaseRow {
   createdBySessionId: number | null;
   createdAt: string;
   updatedAt: string;
-  /** 最近一次完成运行时间（finishRun 同步，null=从未跑过） */
+  /** 最近一次完成运行时间（finishRun 同步；null=没有已收口的运行——从未运行，
+   *  或运行被「清理旧记录」删光：主进程 recomputeLastRun 会把三个「最近」字段
+   *  一起清空，两种情形在数据上不可区分） */
   lastRunAt: string | null;
   /** 所在目录（testFolder 行 id；DR 批1 Task 4，DR10）：null=未分组。本地
    *  字段，不随团队同步（DR58） */
@@ -90,9 +96,10 @@ export interface UitestCaseRow {
   /** 0–3 对应 P0–P3（DR67）；null=未设置。本地字段，不随团队同步 */
   priority: number | null;
   /** 最近一次跑完的运行 id（DR59 冗余列，主进程裸 SQL 写、不刷新
-   *  updatedAt；null=从未跑完过） */
+   *  updatedAt；null=没有已收口的运行——从未运行，或运行被清理光） */
   lastRunId: number | null;
-  /** 最近一次跑完的运行状态（DR59 冗余列；null=从未跑完过） */
+  /** 最近一次跑完的运行状态（DR59 冗余列；null=没有已收口的运行——从未运行，
+   *  或运行被清理光） */
   lastRunStatus: UitestRunStatus | null;
   /** 当前版本号（DR61：testCaseVersion 里最大的 version；建行即第 1 版） */
   version: number;
@@ -250,9 +257,14 @@ export interface UitestRunDetail {
   steps: UitestStepRow[];
 }
 
+/** 引用一条凭据的用例（DR54）：凭据页「被这些用例使用」列；本用户全部工作空间 */
+export interface UitestCredentialUse {
+  caseId: number;
+  name: string;
+}
+
 /** 凭据行（credentialRecord 面板面，三期 Task 5 R35/R36）：内容不回显——
- *  只给 sealedBlob 的字节长与加密标记（encrypted=false 即「未加密」徽标）；
- *  refCount 为本用户用例的 credentialId 引用计数 */
+ *  只给 sealedBlob 的字节长与加密标记（encrypted=false 即「未加密」徽标） */
 export interface UitestCredentialRow {
   id: number;
   name: string;
@@ -265,7 +277,8 @@ export interface UitestCredentialRow {
   updatedAt: string;
   /** 重放读侧命中时更新（touchCredentialUsed），null=从未用于重放 */
   lastUsedAt: string | null;
-  refCount: number;
+  /** 引用这条凭据的用例（DR54），查询序；空数组 = 没有被引用 */
+  usedBy: UitestCredentialUse[];
 }
 
 /** 凭据删除结果（R35 引用拦截：被用例引用时 {ok:false, caseNames} 不删行） */
@@ -384,9 +397,6 @@ export interface UitestHarFile {
   recordedAt: string;
 }
 
-/** wire 行日期字段：结构化克隆到达为 Date，JSON 中转则为 string */
-type WireDate = Date | string;
-
 interface CaseWireRow extends Omit<
   UitestCaseRow,
   "createdAt" | "updatedAt" | "lastRunAt"
@@ -459,13 +469,6 @@ interface CaseVersionWireDetail {
 
 interface HarWireFile extends Omit<UitestHarFile, "recordedAt"> {
   recordedAt: WireDate;
-}
-
-/** 日期归一 ISO（两种 wire 形状统一出口） */
-function iso(value: WireDate): string {
-  return value instanceof Date
-    ? value.toISOString()
-    : new Date(value).toISOString();
 }
 
 function toCaseRow(row: CaseWireRow): UitestCaseRow {
@@ -698,8 +701,8 @@ export class UitestApi {
     );
   }
 
-  /** 凭据列表（R35 面板数据源，updatedAt 倒序；只给字节数/加密标记/
-   *  引用数，内容不回显） */
+  /** 凭据列表（R35 面板数据源，updatedAt 倒序；只给字节数/加密标记与
+   *  引用它的用例 usedBy（DR54），内容不回显） */
   static async credentialList(): Promise<UitestCredentialRow[]> {
     const rows = await invoke<CredentialWireRow[]>("uitest:credentialList");
     return rows.map(toCredentialRow);

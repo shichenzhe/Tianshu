@@ -54,7 +54,7 @@ import { parseCaseTags } from "../../lib/display";
 import { relativeTimeKey } from "../../lib/relative-time";
 import { versionSourceKey } from "../../lib/version-diff-view";
 import { FormField, FolderSelect, PrioritySelect } from "../case-table/selects";
-import { HOVER_CLASS, POPOVER_CLASS } from "../runs-classes";
+import { HOVER_CLASS, POPOVER_CLASS } from "../ui-classes";
 
 /** 空值的占位（与 formatDuration 的缺省同一记号） */
 const PLACEHOLDER = "—";

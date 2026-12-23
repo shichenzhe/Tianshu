@@ -17,8 +17,8 @@
  * - 筛选 / 计数 / 默认选中只看父行状态——子行不单独参与（R-11）。
  * - 视觉步判定、diff 率解析、步骤状态色点 / 文字色四件迁自已退役的旧详情页
  *   组件 components/RunDetail.tsx（DR 批2 Task 9 删除）——运行结果页从这里引；
- *   components/StepTimeline.tsx 另有一份同名的 STEP_STATUS_CLASS，不在本次
- *   收编范围。
+ *   原来另有一份同名 STEP_STATUS_CLASS 的步骤时间线组件，已随 DR 批4 Task 11
+ *   删除（现在只剩这一份）。
  * - 结果行上的 stepKind 是不是块类型由 isBlockStepKind 单份判定——本文件的
  *   归组回退分支与运行结果页步骤清单（块类型的子行把 detail 当结论显示）
  *   共用（DR 批2 Task 6）。
@@ -349,7 +349,8 @@ export function parseDiffRatio(detail: string | null): string | null {
 }
 
 /** 状态色点（passed 绿 / failed|error 红 / skipped 灰；error 与 failed 同
- *  红系照 RunStatusBadge 先例，文案/图标区分；主题规则只禁硬编码蓝） */
+ *  红系照 StatusPill 先例（两者都是 destructive 一色），文案/图标区分；主题规则
+ *  只禁硬编码蓝） */
 export const STEP_DOT_CLASS: Record<UitestStepStatus, string> = {
   passed: "bg-emerald-500",
   failed: "bg-destructive",

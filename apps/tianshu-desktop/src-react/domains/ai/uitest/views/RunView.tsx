@@ -61,21 +61,21 @@ import {
 } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { CircleAlert, FileX, Loader2 } from "lucide-react";
+import { FileX } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import type { UitestTrace } from "@tianshu/core/uitest/runner";
 import {
   UitestApi,
-  type UitestCaseRow,
   type UitestRunDetail,
   type UitestRunRow,
   type UitestRunStatus,
   type UitestStepRow,
 } from "../api/uitest.api";
 import { EmptyState } from "../components/empty-state";
+import { LoadErrorState, LoadingState } from "../components/load-states";
 import type { TraceLoadState } from "../components/TraceStepSection";
-import { HOVER_CLASS } from "../components/runs-classes";
+import { HOVER_CLASS } from "../components/ui-classes";
 import { ErrorSummaryCard } from "../components/run-viewer/error-summary-card";
 import { LiveFrame } from "../components/run-viewer/live-frame";
 import { RunHeader } from "../components/run-viewer/run-header";
@@ -84,14 +84,14 @@ import {
   StepListPane,
   type StepCounts,
 } from "../components/run-viewer/step-list-pane";
+import { useHealLaunch } from "../hooks/use-heal";
 import { useRunFrames, useRunStartedFollow } from "../hooks/use-run-observe";
 import { stepScreenshotsEnabled } from "../lib/case-config";
-import { caseDetailKey } from "../lib/case-detail-route";
+import { caseDetailKey, toCasePath } from "../lib/case-detail-route";
 import { isPublished } from "../lib/case-table";
 import { parseStepsOrEmpty } from "../lib/display";
-import { buildHealPrompt, HEAL_PROMPT_STORAGE_KEY } from "../lib/heal-prompt";
 import { hasPreviousEntry } from "../lib/history-entry";
-import { RUNS_PATH } from "../lib/run-list";
+import { RUNS_PATH, runLocation } from "../lib/run-list";
 import {
   defaultStepIndex,
   effectiveStepSelection,
@@ -149,7 +149,11 @@ function useCaseLoadFailureNotice(isError: boolean, error: Error | null): void {
   const { t } = useTranslation(["uitest"]);
   useEffect(() => {
     if (isError) {
-      toast.error(t("uitest:list.loadFailed", { message: mapIpcError(error) }));
+      toast.error(
+        t("uitest:list.loadFailedWithReason", {
+          message: mapIpcError(error),
+        }),
+      );
     }
   }, [isError, error, t]);
 }
@@ -255,23 +259,6 @@ function useRerun(caseId: number): {
   return { starting, run };
 }
 
-/** 「让 AI 修复」（照旧详情页 handleHeal）：prompt 写 sessionStorage 后跳新建
- *  任务页（预填不自动发送）；用例不在无从修——调用方不出入口，这里再守一道 */
-function useHeal(
-  run: UitestRunRow,
-  steps: UitestStepRow[],
-  caseRow: UitestCaseRow | null,
-): () => void {
-  const { t } = useTranslation(["uitest"]);
-  const navigate = useNavigate();
-  return () => {
-    if (caseRow === null) return;
-    const prompt = buildHealPrompt(t, { caseRow, run, steps });
-    sessionStorage.setItem(HEAL_PROMPT_STORAGE_KEY, prompt);
-    navigate("/module/ai/new");
-  };
-}
-
 /** 「返回」按钮的去处（R-17；判据单份在 lib/history-entry——用例详情页共用，
  *  DR 批3 Task 7 / B3-18）：站内有前一项就后退；直接落在运行页（首项、没有
  *  可退的）就去运行记录页 */
@@ -294,12 +281,13 @@ function useBack(): () => void {
  *  未到、来路也没带用例 id）时不订阅 */
 function useFollowNewRun(caseId: number | null): void {
   const navigate = useNavigate();
-  useRunStartedFollow(caseId, (id) =>
-    navigate(`/module/ai/uitest/runs/${id}`, {
-      replace: true,
-      state: { caseId },
-    }),
-  );
+  useRunStartedFollow(caseId, (id) => {
+    // 订阅只在 caseId 非 null 时挂（见 useRunStartedFollow），回调里它必非 null；
+    // runLocation 的 caseId 是数字（state.caseId 是契约），这里收一次类型
+    if (caseId === null) return;
+    const target = runLocation(id, caseId);
+    navigate(target.pathname, { replace: true, state: target.state });
+  });
 }
 
 /** 来路带来的用例 id（location.state.caseId）：是数字才有 */
@@ -309,58 +297,9 @@ function caseIdFromState(state: unknown): number | null {
   return typeof caseId === "number" ? caseId : null;
 }
 
-// —— 四态里的三态 ——
-
-function RunLoading(): JSX.Element {
-  const { t } = useTranslation(["uitest"]);
-  return (
-    <div
-      data-testid="run-view-loading"
-      className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground"
-    >
-      <Loader2
-        className="h-4 w-4 animate-spin text-primary"
-        aria-hidden="true"
-      />
-      {t("uitest:runView.loading")}
-    </div>
-  );
-}
-
-function RunLoadError({
-  error,
-  onRetry,
-}: {
-  error: Error | null;
-  onRetry: () => void;
-}): JSX.Element {
-  const { t } = useTranslation(["uitest", "common"]);
-  return (
-    <div
-      data-testid="run-view-error"
-      className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center"
-    >
-      <CircleAlert
-        className="h-10 w-10 text-destructive/60"
-        aria-hidden="true"
-      />
-      <p className="text-sm text-destructive">
-        {t("uitest:runView.loadFailed")}
-      </p>
-      {error !== null && (
-        <p className="text-xs text-muted-foreground">{mapIpcError(error)}</p>
-      )}
-      <Button
-        data-testid="run-view-retry"
-        variant="outline"
-        className={HOVER_CLASS}
-        onClick={onRetry}
-      >
-        {t("common:retry")}
-      </Button>
-    </div>
-  );
-}
+// —— 四态里的读取中 / 读取失败直接用基件 components/load-states（DR 批4 修复波
+// S-1：此前这里私有的 RunLoading / RunLoadError 与基件逐字相同，只差 testid 与文案键；
+// testid 与文案键照旧）；查无此运行与就绪态在下面 ——
 
 /** 运行不存在（runGet 回 null，或路由参数不合法）：知道是哪个用例时能回用例
  *  （R-18），恒给「返回运行记录」 */
@@ -380,7 +319,7 @@ function RunMissing({ caseId }: { caseId: number | null }): JSX.Element {
               <Button asChild>
                 <Link
                   data-testid="run-view-open-case-missing"
-                  to={`/module/ai/uitest/case/${caseId}`}
+                  to={toCasePath(caseId)}
                 >
                   {t("uitest:runView.openCase")}
                 </Link>
@@ -530,7 +469,14 @@ function RunPage({
   );
   // 劝开只对私有行（团队只读行改不了配置，V-08）
   const canSuggestConfig = caseRow !== null && !isPublished(caseRow);
-  const heal = useHeal(run, steps, caseRow);
+  // 「让 AI 修复」：prompt 写 sessionStorage 后跳新建任务页（预填不自动发送），出口
+  // 单份在 hooks/use-heal（DR 批4 Task 7 起与概览共用）；用例不在无从修——调用方
+  // 不出入口，这里再守一道
+  const launchHeal = useHealLaunch();
+  const heal = () => {
+    if (caseRow === null) return;
+    launchHeal({ caseRow, run, steps });
+  };
   const back = useBack();
   return (
     <>
@@ -580,13 +526,21 @@ export default function RunView(): JSX.Element {
   if (detail === undefined) {
     if (runQuery.isError) {
       return (
-        <RunLoadError
+        <LoadErrorState
+          testId="run-view-error"
+          retryTestId="run-view-retry"
+          titleKey="uitest:runView.loadFailed"
           error={runQuery.error}
           onRetry={() => void runQuery.refetch()}
         />
       );
     }
-    return <RunLoading />;
+    return (
+      <LoadingState
+        testId="run-view-loading"
+        messageKey="uitest:runView.loading"
+      />
+    );
   }
   if (detail === null) return <RunMissing caseId={caseIdFromState(state)} />;
   return (

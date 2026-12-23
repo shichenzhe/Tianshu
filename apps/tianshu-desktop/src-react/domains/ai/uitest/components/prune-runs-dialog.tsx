@@ -16,7 +16,8 @@
  *   退出动画期间再点会发第二次真删）且有东西可删时可点：运行候选，或只有残留目录
  *   （主进程对「没有候选、只有孤儿目录」照删目录，界面上要走得到）。真删走
  *   useMutation：成功 toast（删掉的条数与释放的体积；只清了目录的变体不说「已删除
- *   0 条」）、调 onPruned、关框；失败 toast 原因、不关框。
+ *   0 条」；0 条且 0 字节复用「这个范围之内没有可清理的记录」）、调 onPruned、
+ *   关框；失败 toast 原因、不关框。
  * - 删除进行中整个表单锁住：两个按钮与天数下拉禁用，Esc / 遮罩 / 叉也关不掉——关掉
  *   再重开会新建一份 mutation（isPending 为假、预览可能是旧缓存），「删除」就能再点
  *   一次。锁是一个 ref，mutation 的 onMutate 上锁、onSettled 解锁；Dialog 的
@@ -24,6 +25,9 @@
  * - 表单状态放在内层组件里，随对话框内容一起挂载、一起卸载：每次打开天数都回到
  *   30、预览重新取。失效哪些查询由页面决定（对话框不知道页面有什么），所以只在
  *   真删成功后回调 onPruned。
+ * - 关框后焦点还给工具条的入口按钮（DR 批4 Task 9，裁定 B4-22 / 台账 P3-90）：
+ *   经 hooks/use-return-focus 接 onCloseAutoFocus（没有 trigger 的受控对话框，
+ *   Radix 关框时不还焦点）。
  */
 import { useId, useRef, useState, type JSX } from "react";
 import { useTranslation } from "react-i18next";
@@ -50,8 +54,9 @@ import {
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import { formatBytes } from "@/domains/app-settings/model/storage-display";
 import { UitestApi, type UitestRunPruneResult } from "../api/uitest.api";
+import { useReturnFocus } from "../hooks/use-return-focus";
 import { FormField } from "./case-table/selects";
-import { HOVER_CLASS, POPOVER_CLASS } from "./runs-classes";
+import { HOVER_CLASS, POPOVER_CLASS } from "./ui-classes";
 
 export interface PruneRunsDialogProps {
   open: boolean;
@@ -75,13 +80,17 @@ export function PruneRunsDialog({
   const { t } = useTranslation(["uitest"]);
   // 真删进行中的锁：锁着时 Esc / 遮罩 / 叉关不掉框
   const deleting = useRef(false);
+  const onCloseAutoFocus = useReturnFocus(open);
   const handleOpenChange = (next: boolean) => {
     if (!next && deleting.current) return;
     onOpenChange(next);
   };
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="border border-border/50 rounded-lg shadow-lg">
+      <DialogContent
+        className={POPOVER_CLASS}
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
         <DialogHeader>
           <DialogTitle>{t("uitest:prune.title")}</DialogTitle>
           {/* 后果写清楚：删了什么、能不能撤销 */}
@@ -127,12 +136,16 @@ function pruneAmount(result: UitestRunPruneResult): {
   return { count: result.count, size: freedSize(result) };
 }
 
-/** 真删成功的提示：有候选报条数与体积；没有候选（只清了残留目录）不说「已删除
- *  0 条运行记录」 */
+/** 真删成功的提示三分支：有候选报条数与体积；没有候选、只清了残留目录的不说
+ *  「已删除 0 条运行记录」；0 条且 0 字节（预览之后残留目录已被别处清掉）复用
+ *  预览的「这个范围之内没有可清理的记录」——不说「已清理约 0 B 的残留目录」
+ *  （DR 批4 Task 16，台账 P3-140） */
 function pruneDoneText(t: TFunction, result: UitestRunPruneResult): string {
-  return result.count === 0
-    ? t("uitest:prune.doneOrphans", { size: freedSize(result) })
-    : t("uitest:prune.done", pruneAmount(result));
+  if (result.count > 0) return t("uitest:prune.done", pruneAmount(result));
+  if (result.bytes > 0) {
+    return t("uitest:prune.doneOrphans", { size: freedSize(result) });
+  }
+  return t("uitest:prune.previewNothing");
 }
 
 /** 真删：进行中上锁；成功 toast、onPruned、关框；失败 toast 原因、不关框 */

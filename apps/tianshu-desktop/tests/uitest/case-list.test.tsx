@@ -23,9 +23,24 @@
  * - DR 批1 终审修复：表头粘住配分离边框模型的类名契约；DR28 的查询次数
  *   （201 行三个列表查询各 1 次）；「仅团队只读」「仅私有」互斥；目录树收起
  *   时的范围标签
+ * - DR 批4 Task 9（裁定 B4-22 / 台账 P3-90）：对话框关框后还焦点——经行菜单
+ *   打开的回到那一行的「⋯」触发器，经工具条「新建用例 ▾」菜单项打开的回到下拉
+ *   的触发器，从空态按钮打开的回到那个按钮
+ * - DR 批4 Task 12（规格 DR2，裁定 B4-29 至 B4-32；台账 P3-92 / P3-79 / P3-80 /
+ *   P3-82 / P3-86 (6)）：目录范围、统计条、搜索、四个筛选条件、排序写进地址的七个
+ *   键，一律 replace；带着地址进来与点出来是同一个视图；第三次点表头回缺省；清除
+ *   筛选只清筛选；已选不进地址；输入法合成期间地址不动；地址里写着已不存在的目录
+ *   时不出空态、地址改干净
+ * - DR 批4 Task 14（裁定 B4-36 至 B4-38；台账 P3-81 / P3-90 (b) / P3-86 (1)）：用例名是
+ *   进详情页的链接（键盘可达，点名称只导航一次）；行内「运行」换共用的 launcher
+ *   （hooks/use-run-launcher）——在途不是原生禁用、焦点不丢、连点只发起一次，失败
+ *   结局弹错误级别；勾着的标签不在选项里时按钮带选中数、下拉里有可取消的那一项
  * mock：UitestApi / WorkspaceApi / ServerApi.listConnections / sonner；
- * useNavigate 部分替身；真实 i18n（zh-CN）据文案断言；真实 QueryClient 上
- * spyOn invalidateQueries 断言失效的键；仓库未装 jest-dom，断言直读 DOM。
+ * useNavigate 部分替身（useSearchParams / useLocation / useNavigationType 是真的；
+ * 要真导航的用例另用数据路由器装配 renderListWithRouter——Link 走 router 包自己的
+ * useNavigate，不受替身影响）；
+ * 真实 i18n（zh-CN）据文案断言；真实 QueryClient 上 spyOn invalidateQueries 断言
+ * 失效的键；仓库未装 jest-dom，断言直读 DOM。
  * Radix 交互桩、selectOption、openRowMenu 等共用件见 case-table-test-utils。
  */
 import {
@@ -38,7 +53,13 @@ import {
   within,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter } from "react-router-dom";
+import {
+  createMemoryRouter,
+  MemoryRouter,
+  RouterProvider,
+  useLocation,
+  useNavigationType,
+} from "react-router-dom";
 import {
   afterAll,
   afterEach,
@@ -55,6 +76,7 @@ import type {
   UitestCaseRow,
   UitestCaseRunStats,
   UitestRunStatus,
+  UitestRunSummary,
 } from "../../src-react/domains/ai/uitest/api/uitest.api";
 import type { WorkspaceRecord } from "../../src-react/domains/ai/api/workspace.api";
 import type { ConnectionView } from "../../src-react/domains/ai/server/api/server.api";
@@ -62,6 +84,7 @@ import { formatDateTime } from "../../src-react/domains/ai/automation/lib/run-di
 import { toast } from "sonner";
 import {
   ISO,
+  cancelDialogExpectFocusBack,
   deferred,
   folder,
   installRadixStubs,
@@ -210,11 +233,46 @@ function statsOf(
 let queryClient: QueryClient;
 let invalidateSpy: MockInstance<QueryClient["invalidateQueries"]>;
 
-function renderList() {
-  render(
+/** 用例页的地址（DR 批4 Task 12 起视图状态在它的查询参数上） */
+const CASES_PATH = "/module/ai/uitest/cases";
+
+/** 把查询串写成地址里的样子（百分号编码）：既是初始地址，也是探针文本的期望 */
+function encodedSearch(search: string): string {
+  return `?${new URLSearchParams(search).toString()}`;
+}
+
+/** 位置探针：pathname + search，外加本次导航的类型（PUSH / REPLACE / POP）。
+ *  MemoryRouter 下拿不到 router.state.historyAction，replace 用 useNavigationType
+ *  断言（react-router 7.18.3 的 MemoryRouter 把 state.action 交给它） */
+function LocationProbe() {
+  const { pathname, search } = useLocation();
+  const action = useNavigationType();
+  return (
+    <>
+      <div data-testid="location-probe">{`${pathname}${search}`}</div>
+      <div data-testid="action-probe">{action}</div>
+    </>
+  );
+}
+
+/** 探针文本里的查询串（? 起的那一段；没有就是空串） */
+function locationSearch(): string {
+  const text = screen.getByTestId("location-probe").textContent ?? "";
+  const index = text.indexOf("?");
+  return index === -1 ? "" : text.slice(index);
+}
+
+/** 地址上的参数（解码后的） */
+function locationParams(): URLSearchParams {
+  return new URLSearchParams(locationSearch());
+}
+
+function renderList(entry: string = CASES_PATH) {
+  return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[entry]}>
         <CaseListView />
+        <LocationProbe />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -248,6 +306,9 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   invalidateSpy.mockRestore();
+  // 目录树的收起状态存在 localStorage、跨用例留着（有用例靠前面的用例收起过目录
+  // 树）；每条用例后清掉，用例之间不串（DR 批4 修复波 C1-15）
+  window.localStorage.clear();
 });
 
 // —— 查询助手 ——
@@ -531,8 +592,10 @@ describe("CaseListView 表格行（DR16 / DR19 / DR20 / DR28）", () => {
       expect(toast.error).toHaveBeenCalledWith("操作失败：浏览器启动失败"),
     );
     expect(toast.success).not.toHaveBeenCalled();
+    // 行内「运行」在途用 aria-disabled 而不是原生 disabled（DR 批4 修复波 C1-2：
+    // 原先断 .disabled 恒成立）
     await waitFor(() =>
-      expect((buttons[0] as HTMLButtonElement).disabled).toBe(false),
+      expect(buttons[0]!.hasAttribute("aria-disabled")).toBe(false),
     );
     expect(navigateMock).not.toHaveBeenCalled();
   });
@@ -708,7 +771,10 @@ describe("CaseListView 行菜单（DR18）", () => {
     openRowMenu(1);
     fireEvent.click(await screen.findByRole("menuitem", { name: "移动到…" }));
     const dialog = await screen.findByRole("dialog");
-    expect(dialog.textContent).toContain("移动 1 个用例到");
+    // 标题是「移动 N 个用例」——不带「到」（目标目录是下一行的选择器；DR 批4 Task 16，台账 P3-86 (3)）
+    expect(
+      within(dialog).getByRole("heading", { name: "移动 1 个用例" }),
+    ).toBeTruthy();
     expect(confirmButton().disabled).toBe(true);
     await selectOption(screen.getByLabelText("目录"), "支付");
     expect(confirmButton().disabled).toBe(false);
@@ -850,28 +916,34 @@ describe("CaseListView 行菜单（DR18）", () => {
 });
 
 describe("CaseListView 四态（DR27）", () => {
-  it("加载中：出加载文案，不出空态", async () => {
+  it("加载中：出加载文案（基件 load-states，DR 批4 修复波 S-1），不出空态", async () => {
     vi.mocked(UitestApi.caseList).mockReturnValue(
       deferred<UitestCaseRow[]>().promise,
     );
     renderList();
-    expect(await screen.findByText("正在加载用例…")).toBeTruthy();
+    expect((await screen.findByTestId("cases-loading")).textContent).toContain(
+      "正在加载用例…",
+    );
     expect(screen.queryByText("还没有用例")).toBeNull();
   });
 
-  it("加载失败：「用例加载失败：…」加「重试」；点重试再拉", async () => {
+  it("加载失败：「用例加载失败」加一行原因、「重试」（基件 load-states，DR 批4 修复波 S-1）；点重试再拉", async () => {
     vi.mocked(UitestApi.caseList).mockRejectedValue(new Error("磁盘坏了"));
     renderList();
-    expect(await screen.findByText("用例加载失败：磁盘坏了")).toBeTruthy();
+    const error = await screen.findByTestId("cases-error");
+    expect(error.textContent).toContain("用例加载失败");
+    expect(within(error).getByText("磁盘坏了")).toBeTruthy();
     vi.mocked(UitestApi.caseList).mockResolvedValue(CASES);
-    fireEvent.click(screen.getByRole("button", { name: "重试" }));
+    fireEvent.click(within(error).getByRole("button", { name: "重试" }));
     expect(await screen.findByText("登录冒烟")).toBeTruthy();
   });
 
   it("运行统计加载失败也进出错态（不吞成空集）：不出表格", async () => {
     vi.mocked(UitestApi.caseRunStats).mockRejectedValue(new Error("统计库忙"));
     renderList();
-    expect(await screen.findByText("用例加载失败：统计库忙")).toBeTruthy();
+    const error = await screen.findByTestId("cases-error");
+    expect(error.textContent).toContain("用例加载失败");
+    expect(within(error).getByText("统计库忙")).toBeTruthy();
     expect(screen.queryByTestId("case-row-1")).toBeNull();
   });
 
@@ -1571,5 +1643,695 @@ describe("CaseListView 目录树收起时的范围标签", () => {
     expect(
       screen.getByTestId("scope-chip-clear").getAttribute("aria-label"),
     ).toBe("清除目录范围");
+  });
+});
+
+/** DR 批4 Task 9（裁定 B4-22 / 台账 P3-90）：对话框关框后还焦点——域内的对话框
+ *  没有 trigger，经 useReturnFocus 接 onCloseAutoFocus；经菜单项打开的由调用点把
+ *  触发器显式传回去，普通按钮打开的走缺省（hook 记打开那一拍聚焦的元素）。真实
+ *  Radix 菜单与对话框跑，不走替身 */
+describe("CaseListView 对话框关框后还焦点（DR 批4 Task 9）", () => {
+  // 四步样板（等框出来 → 等焦点进框 → 点「取消」→ 等框卸掉且焦点回到 target）收在
+  // case-table-test-utils 的 cancelDialogExpectFocusBack 里（DR 批4 修复波 C1-14）
+  it("经行菜单打开的对话框关框后焦点回到这一行的「⋯」触发器（以「复制一份」为例——菜单项选中那一刻聚焦的是即将卸载的菜单项，行菜单把 triggerRef 传回去）", async () => {
+    renderList();
+    await screen.findByText("登录冒烟");
+    // 菜单开着时 Radix 给菜单外的一切加 aria-hidden，getByRole 找不到触发器——
+    // 先拿到它再开菜单
+    const trigger = within(screen.getByTestId("case-row-1")).getByRole(
+      "button",
+      { name: "更多操作" },
+    );
+    openRowMenu(1);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "复制一份" }));
+    await cancelDialogExpectFocusBack(trigger);
+  });
+
+  it("从空态的「新建用例」按钮打开的对话框关框后焦点回到那个按钮（普通按钮打开的不传触发器，走缺省）", async () => {
+    vi.mocked(UitestApi.caseList).mockResolvedValue([]);
+    renderList();
+    const createButton = await screen.findByRole("button", {
+      name: "新建用例",
+    });
+    act(() => {
+      createButton.focus();
+    });
+    fireEvent.click(createButton);
+    await cancelDialogExpectFocusBack(createButton);
+  });
+
+  it("经工具条「新建用例 ▾」菜单项打开的对话框关框后焦点回到下拉的触发器（页面持有的 createMenuRef / duplicateMenuRef 经工具条落在同一个触发器按钮上）", async () => {
+    renderList();
+    await screen.findByText("登录冒烟");
+    // 表格在时工具条上的「新建用例」就是那个下拉的触发器；菜单开着后 getByRole
+    // 找不到它（aria-hidden），先拿到再开菜单
+    const trigger = screen.getByRole("button", { name: "新建用例" });
+    act(() => {
+      trigger.focus();
+    });
+    await openCreateMenu();
+    fireEvent.click(await screen.findByRole("menuitem", { name: "空白用例" }));
+    await cancelDialogExpectFocusBack(trigger);
+  });
+});
+
+/** DR 批4 Task 12（规格 DR2，裁定 B4-29 至 B4-32；台账 P3-92 / P3-79 / P3-80 / P3-82 /
+ *  P3-86 (6)）：用例页的视图状态进地址。写入一律 replace——筛选是同一页的视图状态，
+ *  后退应该离开用例页，而不是在各个筛选之间一步步倒。探针文本是百分号编码的，
+ *  断言经 URLSearchParams 比解码后的值，或比 encodedSearch 拼出来的编码串 */
+describe("用例页筛选写进地址（DR2；P3-92）", () => {
+  /** 等地址变成 search，并核对这一步是 replace */
+  async function expectAddress(search: string): Promise<void> {
+    await waitFor(() => expect(locationSearch()).toBe(search));
+    expect(screen.getByTestId("action-probe").textContent).toBe("REPLACE");
+  }
+
+  /** 打开一个筛选下拉、逐个勾选（勾完不关菜单）、Escape 关掉 */
+  async function checkInMenu(
+    testId: string,
+    ...names: string[]
+  ): Promise<void> {
+    fireEvent.pointerDown(screen.getByTestId(testId), { button: 0 });
+    for (const name of names) {
+      fireEvent.click(await screen.findByRole("menuitemcheckbox", { name }));
+    }
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+  }
+
+  /** 可排序表头的 aria-sort */
+  function columnSort(name: string): string | null {
+    return screen.getByRole("columnheader", { name }).getAttribute("aria-sort");
+  }
+
+  /** 目录树某一行的选中态：行里带 aria-pressed 的是选中按钮（目录行另有三个行内
+   *  操作按钮，按 role 找会撞） */
+  function folderPressed(testId: string): string | null {
+    const select = screen
+      .getByTestId(testId)
+      .querySelector("button[aria-pressed]");
+    return select === null ? null : select.getAttribute("aria-pressed");
+  }
+
+  /** 目录树的收起状态存在 localStorage 里。afterEach 每条用例后清掉它（DR 批4 修复波
+   *  C1-15），用例之间不串；要用目录树的用例在页面就绪后仍先调它——树已展开时
+   *  是空操作 */
+  function expandFolderTree(): void {
+    const expand = screen.queryByRole("button", { name: "展开目录" });
+    if (expand !== null) fireEvent.click(expand);
+  }
+
+  it("目录、统计条、筛选、排序逐项写进地址，都是 replace", async () => {
+    // 一行同时满足全部条件：筛到最后表格还在（表头才点得到）
+    vi.mocked(UitestApi.folderList).mockResolvedValue([folder(1, 0, "登录")]);
+    vi.mocked(UitestApi.caseList).mockResolvedValue([
+      caseRow({
+        id: 1,
+        name: "登录冒烟",
+        folderId: 1,
+        priority: 0,
+        tagsJson: '["冒烟"]',
+        lastRunStatus: "failed",
+        lastRunId: 11,
+      }),
+      caseRow({ id: 2, name: "表单校验", lastRunStatus: "failed" }),
+      caseRow({ id: 3, name: "新录制用例" }),
+    ]);
+    renderList();
+    await screen.findByText("登录冒烟");
+    expandFolderTree();
+    expect(locationSearch()).toBe("");
+
+    fireEvent.click(
+      within(screen.getByTestId("folder-row-1")).getByText("登录"),
+    );
+    await expectAddress("?folder=1");
+    fireEvent.click(screen.getByTestId("chip-failed"));
+    await expectAddress("?folder=1&status=failed");
+    await checkInMenu("filter-priority", "P0");
+    await expectAddress("?folder=1&status=failed&priority=0");
+    await checkInMenu("filter-tags", "冒烟");
+    await expectAddress(
+      encodedSearch("folder=1&status=failed&priority=0&tag=冒烟"),
+    );
+    fireEvent.click(screen.getByTestId("sort-name"));
+    await expectAddress(
+      encodedSearch("folder=1&status=failed&priority=0&tag=冒烟&sort=name.asc"),
+    );
+    expect(rowIds()).toEqual([1]);
+  });
+
+  /** 每个条件都恰好卡掉一行：只有 1、2 两行同时满足目录 / 失败 / 搜索词 / P0 或
+   *  P2 / 标签 a 或 b / 团队只读 */
+  function mockFilteredRows(): void {
+    vi.mocked(UitestApi.folderList).mockResolvedValue([folder(1, 0, "登录")]);
+    const rows = [
+      caseRow({
+        id: 1,
+        name: "A 登录冒烟",
+        folderId: 1,
+        priority: 2,
+        tagsJson: '["a"]',
+        centralId: "cc-1",
+        lastRunStatus: "failed",
+      }),
+      caseRow({
+        id: 2,
+        name: "B 登录回归",
+        folderId: 1,
+        priority: 0,
+        tagsJson: '["b", "冒烟"]',
+        centralId: "cc-2",
+        lastRunStatus: "error",
+      }),
+      // 目录外 / 通过 / 名称不含搜索词 / 私有 / P1 / 没标签 / 标签不在所选里
+      caseRow({
+        id: 3,
+        name: "A 登录散装",
+        priority: 0,
+        tagsJson: '["a"]',
+        centralId: "cc-3",
+        lastRunStatus: "failed",
+      }),
+      caseRow({
+        id: 4,
+        name: "A 登录通过",
+        folderId: 1,
+        priority: 0,
+        tagsJson: '["a"]',
+        centralId: "cc-4",
+        lastRunStatus: "passed",
+      }),
+      caseRow({
+        id: 5,
+        name: "A 结算流程",
+        folderId: 1,
+        priority: 0,
+        tagsJson: '["a"]',
+        centralId: "cc-5",
+        lastRunStatus: "failed",
+      }),
+      caseRow({
+        id: 6,
+        name: "A 登录私有",
+        folderId: 1,
+        priority: 0,
+        tagsJson: '["a"]',
+        lastRunStatus: "failed",
+      }),
+      caseRow({
+        id: 7,
+        name: "A 登录P1",
+        folderId: 1,
+        priority: 1,
+        tagsJson: '["a"]',
+        centralId: "cc-7",
+        lastRunStatus: "failed",
+      }),
+      caseRow({
+        id: 8,
+        name: "A 登录无标签",
+        folderId: 1,
+        priority: 0,
+        centralId: "cc-8",
+        lastRunStatus: "failed",
+      }),
+      caseRow({
+        id: 9,
+        name: "A 登录冒烟备",
+        folderId: 1,
+        priority: 0,
+        tagsJson: '["冒烟"]',
+        centralId: "cc-9",
+        lastRunStatus: "failed",
+      }),
+    ];
+    vi.mocked(UitestApi.caseList).mockResolvedValue(rows);
+    vi.mocked(UitestApi.caseRunStats).mockResolvedValue({
+      stats: rows.map((row) => ({
+        caseId: row.id,
+        statuses: [],
+        lastDurationMs: null,
+        flaky: false,
+      })),
+      runningCaseIds: [],
+    });
+  }
+
+  const SHARED_ADDRESS = encodedSearch(
+    "folder=1&status=failed&q=登录&priority=0,2&tag=a&tag=b&team=1&sort=name.asc",
+  );
+
+  /** 七个键都生效时的页面：两条行、目录树与统计条点亮、搜索框文字、三个筛选按钮
+   *  的选中数、排序箭头——带着地址进来与逐项点出来共用 */
+  function expectSharedView(): void {
+    expect(rowIds()).toEqual([1, 2]);
+    expect(folderPressed("folder-row-1")).toBe("true");
+    expect(screen.getByTestId("chip-failed").getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    expect(searchInput().value).toBe("登录");
+    expect(screen.getByTestId("filter-priority").textContent).toBe("优先级2");
+    expect(screen.getByTestId("filter-tags").textContent).toBe("标签2");
+    expect(screen.getByTestId("filter-other").textContent).toBe("其它1");
+    expect(columnSort("用例")).toBe("ascending");
+    expect(columnSort("优先级")).toBe("none");
+  }
+
+  it("带着地址进来与点出来是同一个视图", async () => {
+    mockFilteredRows();
+    const withAddress = renderList(`${CASES_PATH}${SHARED_ADDRESS}`);
+    await screen.findByText("A 登录冒烟");
+    expandFolderTree();
+    expect(locationSearch()).toBe(SHARED_ADDRESS);
+    expectSharedView();
+    withAddress.unmount();
+
+    renderList();
+    await screen.findByText("A 登录P1");
+    expandFolderTree();
+    expect(rowIds()).toHaveLength(9);
+    fireEvent.click(
+      within(screen.getByTestId("folder-row-1")).getByText("登录"),
+    );
+    await expectAddress("?folder=1");
+    fireEvent.click(screen.getByTestId("chip-failed"));
+    await expectAddress("?folder=1&status=failed");
+    fireEvent.change(searchInput(), { target: { value: "登录" } });
+    await expectAddress(encodedSearch("folder=1&status=failed&q=登录"));
+    await checkInMenu("filter-priority", "P0", "P2");
+    await expectAddress(
+      encodedSearch("folder=1&status=failed&q=登录&priority=0%2C2"),
+    );
+    await checkInMenu("filter-tags", "a", "b");
+    await expectAddress(
+      encodedSearch("folder=1&status=failed&q=登录&priority=0%2C2&tag=a&tag=b"),
+    );
+    await checkInMenu("filter-other", "仅团队只读");
+    await expectAddress(
+      encodedSearch(
+        "folder=1&status=failed&q=登录&priority=0%2C2&tag=a&tag=b&team=1",
+      ),
+    );
+    fireEvent.click(screen.getByTestId("sort-name"));
+    await expectAddress(SHARED_ADDRESS);
+    expectSharedView();
+  });
+
+  it("第三次点表头回缺省（P3-79）：desc → asc → 地址上去掉 sort，行序回到最近编辑在前", async () => {
+    // 缺省序 [1, 2, 3] 与两个方向的排序结果都不同，三种状态才分得开
+    vi.mocked(UitestApi.caseList).mockResolvedValue([
+      caseRow({ id: 1, name: "用例甲", priority: 1 }),
+      caseRow({ id: 2, name: "用例乙" }),
+      caseRow({ id: 3, name: "用例丙", priority: 0 }),
+    ]);
+    renderList();
+    await screen.findByText("用例甲");
+    expect(rowIds()).toEqual([1, 2, 3]);
+    fireEvent.click(screen.getByTestId("sort-priority"));
+    await expectAddress("?sort=priority.desc");
+    expect(rowIds()).toEqual([3, 1, 2]);
+    expect(columnSort("优先级")).toBe("descending");
+    fireEvent.click(screen.getByTestId("sort-priority"));
+    await expectAddress("?sort=priority.asc");
+    expect(rowIds()).toEqual([1, 3, 2]);
+    expect(columnSort("优先级")).toBe("ascending");
+    fireEvent.click(screen.getByTestId("sort-priority"));
+    await waitFor(() => expect(locationParams().has("sort")).toBe(false));
+    expect(screen.getByTestId("action-probe").textContent).toBe("REPLACE");
+    expect(rowIds()).toEqual([1, 2, 3]);
+    expect(columnSort("优先级")).toBe("none");
+  });
+
+  it("清除筛选只清筛选：搜索、筛选条件、统计条回缺省；目录范围与排序不动；搜索框清空", async () => {
+    vi.mocked(UitestApi.folderList).mockResolvedValue([folder(1, 0, "登录")]);
+    vi.mocked(UitestApi.caseList).mockResolvedValue([
+      caseRow({
+        id: 1,
+        name: "登录冒烟",
+        folderId: 1,
+        lastRunStatus: "passed",
+      }),
+    ]);
+    renderList(
+      `${CASES_PATH}${encodedSearch("q=登录&status=failed&folder=1&sort=name.asc")}`,
+    );
+    // 通过的行被「失败」格筛掉
+    await screen.findByText("没有符合条件的用例");
+    expandFolderTree();
+    expect(searchInput().value).toBe("登录");
+    fireEvent.click(screen.getByRole("button", { name: "清除筛选" }));
+    await expectAddress(encodedSearch("folder=1&sort=name.asc"));
+    expect(searchInput().value).toBe("");
+    expect(await screen.findByText("登录冒烟")).toBeTruthy();
+    expect(screen.getByTestId("chip-all").getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    expect(columnSort("用例")).toBe("ascending");
+    expect(folderPressed("folder-row-1")).toBe("true");
+  });
+
+  it("已选不进地址（DR21：范围 / 筛选 / 统计条一变就清空已选，进了地址也没有可恢复的东西）", async () => {
+    renderList(`${CASES_PATH}?sort=name.asc`);
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByTestId("case-check-1"));
+    fireEvent.click(screen.getByTestId("case-check-2"));
+    expect(checkboxState("case-check-1")).toBe("checked");
+    expect(checkboxState("case-check-2")).toBe("checked");
+    expect(locationSearch()).toBe("?sort=name.asc");
+  });
+
+  it("输入法合成期间地址不动（P3-80）：拼音中间态不写、表格不被筛空；合成结束以输入框的值补写", async () => {
+    renderList();
+    await screen.findByText("登录冒烟");
+    const input = searchInput();
+    fireEvent.compositionStart(input);
+    fireEvent.change(input, { target: { value: "ni" } });
+    expect(input.value).toBe("ni");
+    expect(locationParams().has("q")).toBe(false);
+    expect(rowIds()).toEqual([1, 2, 3]);
+    // 上屏的词是最后一个 input 落下的——还在合成里，照旧不写
+    fireEvent.change(input, { target: { value: "你" } });
+    expect(locationParams().has("q")).toBe(false);
+    expect(rowIds()).toEqual([1, 2, 3]);
+    fireEvent.compositionEnd(input);
+    await expectAddress(encodedSearch("q=你"));
+  });
+
+  it("合成没等到 compositionend 输入框就失焦（兜底，DR 批4 修复波 C1-7）：失焦那一刻按输入框的值补写，之后的击键照常立刻写", async () => {
+    renderList();
+    await screen.findByText("登录冒烟");
+    const input = searchInput();
+    fireEvent.compositionStart(input);
+    fireEvent.change(input, { target: { value: "ni" } });
+    expect(locationParams().has("q")).toBe(false);
+    fireEvent.blur(input);
+    await expectAddress(encodedSearch("q=ni"));
+    expect(input.value).toBe("ni");
+    // 标记已清：之后的击键立刻写
+    fireEvent.change(input, { target: { value: "你好" } });
+    await expectAddress(encodedSearch("q=你好"));
+  });
+
+  it("输入框里只有空白时「清除筛选」把输入框也清掉（DR 批4 修复波 C1-4）", async () => {
+    renderList(`${CASES_PATH}${encodedSearch("status=flaky")}`);
+    // 没有不稳定的行：「不稳定」格筛空
+    await screen.findByText("没有符合条件的用例");
+    const input = searchInput();
+    fireEvent.change(input, { target: { value: "   " } });
+    // 地址上的 q 去了首尾空格是空串：输入框里的空白靠「跟着地址」的效应清不掉
+    expect(input.value).toBe("   ");
+    expect(locationParams().has("q")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "清除筛选" }));
+    await expectAddress("");
+    expect(input.value).toBe("");
+    expect(await screen.findByText("登录冒烟")).toBeTruthy();
+  });
+
+  it("同一拍里两个回落（目录不存在 + 「运行中」格不在统计条上）：自愈各落一次，地址回到干净的、不落在空表（DR 批4 修复波 C1-8）", async () => {
+    renderList(`${CASES_PATH}${encodedSearch("folder=999&status=running")}`);
+    // 目录列表到了之后：选中的目录不在其中 → 回「全部用例」；「运行中」计数为 0 → 回「全部」
+    await screen.findByText("登录冒烟");
+    await waitFor(() => expect(locationSearch()).toBe(""));
+    expect(screen.queryByText("没有符合条件的用例")).toBeNull();
+    expect(screen.getByTestId("chip-all").getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    expect(rowIds()).toEqual([1, 2, 3]);
+  });
+
+  /** 记下渲染过程中每次提交进 DOM 的文字（MutationObserver）：数据到手的那一拍里
+   *  两次提交挤在同一个任务中，同步断言看不见中间那一帧。返回的函数断开观察器
+   *  并给出记下的全部文字 */
+  function recordAddedTexts(): () => string {
+    const texts: string[] = [];
+    const observer = new MutationObserver((records) => {
+      for (const record of records) {
+        if (record.type === "characterData") {
+          texts.push(record.target.textContent ?? "");
+        }
+        for (const node of record.addedNodes) {
+          texts.push(node.textContent ?? "");
+        }
+      }
+    });
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+    return () => {
+      observer.disconnect();
+      return texts.join("\n");
+    };
+  }
+
+  it("地址里写着已不存在的目录：不出空态、地址改干净（P3-86 (6)）", async () => {
+    const addedTexts = recordAddedTexts();
+    // 目录列表是空的：地址上的 999 不存在
+    renderList(`${CASES_PATH}${encodedSearch("folder=999")}`);
+    await screen.findByText("登录冒烟");
+    expandFolderTree();
+    expect(screen.queryByText("还没有用例")).toBeNull();
+    expect(rowIds()).toEqual([1, 2, 3]);
+    await waitFor(() => expect(locationParams().has("folder")).toBe(false));
+    expect(folderPressed("folder-row-all")).toBe("true");
+    // 观察器的回调是微任务：断言前先让它跑完
+    await act(async () => {});
+    expect(addedTexts()).not.toContain("还没有用例");
+  });
+});
+
+/** DR 批4 Task 14（规格 DR16 / DR18 / DR21 / DR23，裁定 B4-36 至 B4-38；台账 P3-81 /
+ *  P3-90 (b) / P3-86 (1) / P3-82）：用例页的可访问性与行内运行——用例名是链接、行内
+ *  「运行」换共用的 launcher（hooks/use-run-launcher）、勾着的标签不在选项里。用例名
+ *  那两条要真导航：本文件的 useNavigate 是替身，用数据路由器另装配（Link 走 router
+ *  包自己的 useNavigate，不受替身影响；整行的 onClick 仍走替身——点名称后它没被调
+ *  过，就是「链接拦了冒泡」的证据） */
+describe("用例页的可访问性与行内运行（DR 批4）", () => {
+  /** 跑完是通过的一次运行（launcher 只看 status） */
+  const PASSED: UitestRunSummary = {
+    id: 900,
+    status: "passed",
+    passedSteps: 1,
+    failedSteps: 0,
+    totalSteps: 1,
+    error: null,
+  };
+
+  /** 真导航的装配：用例页（带位置探针）与详情页地址（探针 probe-case）两条路由；
+   *  外面照旧包 QueryClientProvider。返回 router——后退与地址断言用它 */
+  function renderListWithRouter(initialEntry: string) {
+    const router = createMemoryRouter(
+      [
+        {
+          path: CASES_PATH,
+          element: (
+            <>
+              <CaseListView />
+              <LocationProbe />
+            </>
+          ),
+        },
+        {
+          path: "/module/ai/uitest/case/:id",
+          element: (
+            <>
+              <div data-testid="probe-case" />
+              <LocationProbe />
+            </>
+          ),
+        },
+      ],
+      { initialEntries: [initialEntry] },
+    );
+    const view = render(
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+    return { ...view, router };
+  }
+
+  /** 某一行行尾的「运行」按钮 */
+  function runButton(rowId: number): HTMLButtonElement {
+    return within(screen.getByTestId(`case-row-${rowId}`)).getByRole("button", {
+      name: "运行",
+    }) as HTMLButtonElement;
+  }
+
+  /** 探针里的整条地址（pathname + search） */
+  function probeAddress(): string {
+    return screen.getByTestId("location-probe").textContent ?? "";
+  }
+
+  it("用例名是进详情页的链接：地址指向详情页，点了进去；后退回到用例页；点名称只导航一次（P3-81）", async () => {
+    const { router } = renderListWithRouter(CASES_PATH);
+    const link = await screen.findByTestId("case-name-link-1");
+    expect(link.tagName).toBe("A");
+    expect(link.getAttribute("href")).toBe("/module/ai/uitest/case/1");
+    fireEvent.click(link);
+    expect(await screen.findByTestId("probe-case")).toBeTruthy();
+    expect(probeAddress()).toBe("/module/ai/uitest/case/1");
+    expect(router.state.historyAction).toBe("PUSH");
+    // 链接拦了冒泡：整行的导航没有再发一次（历史里只压入了链接这一条）
+    expect(navigateMock).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await router.navigate(-1);
+    });
+    expect(await screen.findByTestId("case-name-link-1")).toBeTruthy();
+    expect(screen.queryByTestId("probe-case")).toBeNull();
+    expect(probeAddress()).toBe(CASES_PATH);
+  });
+
+  it("勾着的标签已不在选项里：按钮带选中数、下拉里有可取消的那一项（P3-81）", async () => {
+    // 地址上留着的「旧标签」用例里已经没有（缺省夹具只带「冒烟」）：筛选仍在
+    // 生效、没有行命中——页面出的是「没有符合条件的用例」加工具条
+    renderList(`${CASES_PATH}${encodedSearch("tag=旧标签")}`);
+    await screen.findByText("没有符合条件的用例");
+    expect(screen.getByTestId("filter-tags").textContent).toBe("标签1");
+    fireEvent.pointerDown(screen.getByTestId("filter-tags"), {
+      button: 0,
+    });
+    const stale = await screen.findByRole("menuitemcheckbox", {
+      name: "旧标签",
+    });
+    expect(stale.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(stale);
+    await waitFor(() => expect(locationParams().has("tag")).toBe(false));
+    expect(screen.getByTestId("filter-tags").textContent).toBe("标签");
+    // 取消之后筛选不再生效：行回来
+    expect(rowIds()).toEqual([1, 2, 3]);
+  });
+
+  it("操作列表头的读屏名是「操作」：列头说的是这一列是什么，每行「⋯」按钮的名字照旧（P3-70）", async () => {
+    renderList();
+    await screen.findByText("登录冒烟");
+    expect(screen.getByRole("columnheader", { name: "操作" })).toBeTruthy();
+    expect(screen.queryByRole("columnheader", { name: "更多操作" })).toBeNull();
+    expect(screen.getAllByRole("button", { name: "更多操作" })).toHaveLength(3);
+  });
+
+  it("行内「运行」在途：不是原生禁用、焦点不丢、连点只发起一次（P3-90）", async () => {
+    const pending = deferred<UitestRunSummary>();
+    vi.mocked(UitestApi.runCase).mockReturnValue(pending.promise);
+    renderList();
+    await screen.findByText("登录冒烟");
+    const button = runButton(1);
+    act(() => {
+      button.focus();
+    });
+    fireEvent.click(button);
+    expect(button.hasAttribute("disabled")).toBe(false);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    expect(button.getAttribute("aria-busy")).toBe("true");
+    expect(document.activeElement).toBe(button);
+    // 在途再点两次：入口守卫挡下，不重发
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(UitestApi.runCase).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(button);
+
+    await act(async () => {
+      pending.resolve(PASSED);
+    });
+    await waitFor(() =>
+      expect(button.hasAttribute("aria-disabled")).toBe(false),
+    );
+    expect(button.hasAttribute("aria-busy")).toBe(false);
+    expect(UitestApi.runCase).toHaveBeenCalledTimes(1);
+  });
+
+  it("行运行结局是失败：错误级别的提示，照旧失效用例列表与运行统计（P3-86 (1)）", async () => {
+    vi.mocked(UitestApi.runCase).mockResolvedValue({
+      id: 900,
+      status: "failed",
+      passedSteps: 1,
+      failedSteps: 1,
+      totalSteps: 2,
+      error: null,
+    });
+    renderList();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(runButton(1));
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith("重放完成：失败"),
+    );
+    expect(toast.error).toHaveBeenCalledTimes(1);
+    expect(toast.success).not.toHaveBeenCalled();
+    // 最近结果在用例行上、近 10 次在运行统计里：两个查询照旧一起失效
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ["uitest", "cases"],
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ["uitest", "runStats"],
+    });
+    expect(navigateMock).not.toHaveBeenCalled();
+  });
+
+  it("两行各开各的：在途只标自己那一行，跑完各自撤掉", async () => {
+    const pending = deferred<UitestRunSummary>();
+    vi.mocked(UitestApi.runCase)
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce(PASSED);
+    renderList();
+    await screen.findByText("登录冒烟");
+    const first = runButton(1);
+    const second = runButton(2);
+    fireEvent.click(first);
+    fireEvent.click(second);
+    expect(first.getAttribute("aria-disabled")).toBe("true");
+    // 2 号行那次立刻跑完：它的按钮不带在途标记，1 号行的还带着
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith("重放完成：通过"),
+    );
+    expect(second.hasAttribute("aria-disabled")).toBe(false);
+    expect(first.getAttribute("aria-disabled")).toBe("true");
+
+    await act(async () => {
+      pending.resolve(PASSED);
+    });
+    await waitFor(() =>
+      expect(first.hasAttribute("aria-disabled")).toBe(false),
+    );
+  });
+
+  it("点名称进详情、后退回来：地址上的筛选还在、表格行不变（P3-82 的主路径）", async () => {
+    // 专用夹具：既失败又带「登录」的两行留下，另两行各只满足一个条件（两个条件
+    // 都在筛，回来时行序对得上才算筛选真的还在）
+    const rows = [
+      caseRow({ id: 1, name: "登录冒烟", lastRunStatus: "failed" }),
+      caseRow({ id: 2, name: "登录回归", lastRunStatus: "failed" }),
+      caseRow({ id: 3, name: "表单校验", lastRunStatus: "failed" }),
+      caseRow({ id: 4, name: "登出检查", lastRunStatus: "passed" }),
+    ];
+    vi.mocked(UitestApi.caseList).mockResolvedValue(rows);
+    vi.mocked(UitestApi.caseRunStats).mockResolvedValue({
+      stats: rows.map((row) => ({
+        caseId: row.id,
+        statuses: [],
+        lastDurationMs: null,
+        flaky: false,
+      })),
+      runningCaseIds: [],
+    });
+    const address = encodedSearch("status=failed&q=登录");
+    const { router } = renderListWithRouter(`${CASES_PATH}${address}`);
+    await screen.findByText("登录回归");
+    const before = rowIds();
+    expect(before).toEqual([1, 2]);
+
+    fireEvent.click(screen.getByTestId(`case-name-link-${before[0]}`));
+    expect(await screen.findByTestId("probe-case")).toBeTruthy();
+    await act(async () => {
+      await router.navigate(-1);
+    });
+    expect(
+      await screen.findByTestId(`case-name-link-${before[0]}`),
+    ).toBeTruthy();
+    expect(screen.queryByTestId("probe-case")).toBeNull();
+    expect(locationSearch()).toBe(address);
+    expect(rowIds()).toEqual(before);
   });
 });

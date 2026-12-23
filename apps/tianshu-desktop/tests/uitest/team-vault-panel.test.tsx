@@ -228,7 +228,7 @@ function localCredential(id: number, name: string) {
     byteSize: 16,
     updatedAt: "2026-11-27T00:00:00.000Z",
     lastUsedAt: null,
-    refCount: 0,
+    usedBy: [],
   };
 }
 

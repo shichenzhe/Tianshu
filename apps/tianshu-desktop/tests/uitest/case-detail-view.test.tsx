@@ -3,14 +3,15 @@
  * CaseDetailView 查看态（DR 批3 Task 13-A；规格 DR1、DR5、DR23、DR38–DR42、
  * DR44–DR47；裁定 B3-5、B3-9、B3-14 至 B3-16、B3-18、B3-22、B3-24）：
  * - 页面在模块壳下（路由表由 uitest-routes.test 核），自己不注册顶栏；标题行
- *   （返回 / 用例名 / 最近结果 / 操作区）、标签栏（?tab=，replace 写回，带计数）、
- *   信息条、四个标签页；
+ *   （返回 / 用例名 / 最近结果 / 操作区）、标签栏（?tab=，replace 写回，带计数；
+ *   键盘走位与面板关联——DR 批4 Task 13，P3-104）、信息条、四个标签页；
  * - 运行入口（DR23 / DR46）：「运行 ▾」→「运行」或「回放 <HAR 文件名>」；视图层
  *   订阅 uitest:runStarted——payload.caseId 匹配当前用例时失效本用例的运行记录键
  *   前缀；只有本页发起的那次才跳到该运行的结果页（压栈，来路带用例 id——定时
  *   回归、会话里的重放是后台运行，不带走页面）；
  * - 「⋯」随行型变（DR70）：复制 / 导出 spec / 发布或同步 / 启停 / 删除（useCaseActions，
- *   删除确认框把「⋯」触发器传回去还焦点——B3-16）；在途时触发器「看着禁用、打不开
+ *   删除确认框把「⋯」触发器传回去还焦点——B3-16；「复制一份」的对话框同样还到
+ *   「⋯」触发器——DR 批4 Task 9，裁定 B4-22）；在途时触发器「看着禁用、打不开
  *   菜单、仍可聚焦」，指针与键盘两条路径都核（守卫在 case-table/busy-menu-trigger，
  *   与行菜单共用一份——评审修复轮 1 I-1）；
  * - 四态：读取中 / 读取失败（重试）/ 查无此用例（页内空态，不再 toast 后跳转——
@@ -78,6 +79,7 @@ import type {
 import { parseStepsError } from "../../src-react/domains/ai/uitest/lib/display";
 import { SPEC_HEADER_NOTE } from "../../src-react/domains/ai/uitest/lib/spec-export";
 import {
+  cancelDialogExpectFocusBack,
   deferred,
   folder,
   installRadixStubs,
@@ -245,7 +247,7 @@ const CREDENTIALS: UitestCredentialRow[] = [
     byteSize: 512,
     updatedAt: ISO,
     lastUsedAt: null,
-    refCount: 0,
+    usedBy: [],
   },
   {
     id: 11,
@@ -255,7 +257,7 @@ const CREDENTIALS: UitestCredentialRow[] = [
     byteSize: 256,
     updatedAt: ISO,
     lastUsedAt: null,
-    refCount: 1,
+    usedBy: [],
   },
 ];
 
@@ -783,6 +785,47 @@ describe("CaseDetailView 标签页、计数与步骤叠加（DR39 / DR42 / B3-14
     expect(screen.queryAllByTestId("step-row")).toHaveLength(0);
   });
 
+  // DR 批4 Task 13（P3-104）：标签栏换共用基件 components/tab-bar——键盘走位
+  // （roving tabindex / 方向键）与面板关联。基件自身由 tab-bar.test 核，这里核
+  // 接进详情页之后的行为
+  it("标签页内容是面板，名字指向选中的标签（P3-104）：恰好一个 tabpanel，aria-labelledby 是 case-tab-steps，id 等于它的 aria-controls", async () => {
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    const panels = screen.getAllByRole("tabpanel");
+    expect(panels).toHaveLength(1);
+    const stepsTab = screen.getByTestId("case-tab-steps");
+    expect(panels[0]!.getAttribute("aria-labelledby")).toBe("case-tab-steps");
+    expect(panels[0]!.id).toBe(stepsTab.getAttribute("aria-controls"));
+  });
+
+  it("方向键切标签页写回地址（P3-104）：聚焦「步骤」按 → → 地址 ?tab=runs（replace，不堆历史），焦点落在「运行记录」，面板的可访问名跟着换成它（DR 批4 修复波 C1-11）", async () => {
+    const { router } = renderCaseView();
+    await screen.findByText("登录冒烟");
+    const stepsTab = screen.getByTestId("case-tab-steps");
+    stepsTab.focus();
+    fireEvent.keyDown(stepsTab, { key: "ArrowRight" });
+    await waitFor(() => expect(router.state.location.search).toBe("?tab=runs"));
+    expect(router.state.historyAction).toBe("REPLACE");
+    expect(document.activeElement).toBe(screen.getByTestId("case-tab-runs"));
+    expect(screen.getByRole("tabpanel").getAttribute("aria-labelledby")).toBe(
+      "case-tab-runs",
+    );
+  });
+
+  // 规格 DR43（补充）：「四个标签页在编辑态都还在」——编辑态没有的是标题行的
+  // 运行入口，不是标签栏；面板跟着标签栏在
+  it("编辑态标签栏照常在（DR43：四个标签页在编辑态都还在），面板也照常指向选中的标签（P3-104）", async () => {
+    renderCaseView("/module/ai/uitest/case/12?edit=1");
+    await screen.findByLabelText("用例名称");
+    expect(screen.getByRole("tablist", { name: "用例详情" })).toBeTruthy();
+    const panels = screen.getAllByRole("tabpanel");
+    expect(panels).toHaveLength(1);
+    expect(panels[0]!.getAttribute("aria-labelledby")).toBe("case-tab-steps");
+    expect(panels[0]!.id).toBe(
+      screen.getByTestId("case-tab-steps").getAttribute("aria-controls"),
+    );
+  });
+
   it("步骤叠加：有 lastRunId → 开关默认开、runGet 被调；点第 2 行 → /runs/<id>?step=1；关掉开关 → 行里没有 button", async () => {
     vi.mocked(UitestApi.caseGet).mockResolvedValue(
       caseRow({
@@ -1005,13 +1048,15 @@ describe("CaseDetailView 四态（读取中 / 读取失败 / 查无此用例 / �
     await screen.findByText("登录冒烟");
     loading.unmount();
 
-    // 读取失败：带原因与重试；重试成功进就绪态
+    // 读取失败：标题 + 一行原因 + 重试（基件 load-states，DR 批4 修复波 S-1）；
+    // 重试成功进就绪态
     vi.mocked(UitestApi.caseGet)
       .mockRejectedValueOnce(new Error("库文件被占用"))
       .mockResolvedValue(caseRow());
     const failed = renderCaseView();
     const error = await screen.findByTestId("case-detail-error");
-    expect(error.textContent).toContain("用例加载失败：库文件被占用");
+    expect(error.textContent).toContain("用例加载失败");
+    expect(within(error).getByText("库文件被占用")).toBeTruthy();
     expect(screen.queryByTestId("case-header")).toBeNull();
     fireEvent.click(screen.getByTestId("case-detail-retry"));
     await screen.findByText("登录冒烟");
@@ -1156,21 +1201,25 @@ describe("CaseDetailView 标题行（DR38 / DR46 / DR70 / B3-9 / B3-16）", () =
     expect(await screen.findByRole("menuitem", { name: "启用" })).toBeTruthy();
   });
 
+  // 还焦点的四步样板（等框出来 → 等焦点进框 → 点「取消」→ 等框卸掉且焦点回到 target）
+  // 收在 case-table-test-utils 的 cancelDialogExpectFocusBack（DR 批4 修复波 C2-8）
   it("确认框还焦点（B3-16）：「⋯ → 删除用例」后点取消 → 焦点回到「⋯」触发器", async () => {
     renderCaseView();
     await screen.findByText("登录冒烟");
     const trigger = moreTrigger();
     openMenu(trigger);
     fireEvent.click(await screen.findByRole("menuitem", { name: "删除用例" }));
-    const dialog = await screen.findByRole("alertdialog");
-    await waitFor(() =>
-      expect(dialog.contains(document.activeElement)).toBe(true),
-    );
-    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
-    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await cancelDialogExpectFocusBack(trigger, "alertdialog");
     expect(UitestApi.caseDelete).not.toHaveBeenCalled();
-    // 关框后回到「⋯」触发器（Radix 在 setTimeout(0) 里派发关闭事件，等一拍）
-    await waitFor(() => expect(document.activeElement).toBe(trigger));
+  });
+
+  it("对话框还焦点（DR 批4 Task 9，裁定 B4-22 / 台账 P3-90）：「⋯ → 复制一份」打开复制用例对话框，点取消 → 焦点回到「⋯」触发器（CaseHeader 把 triggerRef 随 onDuplicate 的入参传给页面，页面随对话框的开合存着）", async () => {
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    const trigger = moreTrigger();
+    openMenu(trigger);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "复制一份" }));
+    await cancelDialogExpectFocusBack(trigger);
   });
 });
 

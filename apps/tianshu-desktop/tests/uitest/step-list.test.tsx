@@ -30,6 +30,7 @@ import {
 } from "../../src-react/domains/ai/uitest/lib/run-viewer";
 import { StepList } from "../../src-react/domains/ai/uitest/components/step-list";
 import "../../src-react/i18n";
+import { makeStepRow } from "./run-test-utils";
 
 let nextId = 1;
 
@@ -38,20 +39,12 @@ function stepRow(
   stepIndex: number,
   overrides: Partial<UitestStepRow> = {},
 ): UitestStepRow {
-  return {
+  return makeStepRow(stepIndex, {
     id: nextId++,
     runId: 5,
-    stepIndex,
-    stepKind: "act",
-    action: null,
-    status: "passed",
-    detail: null,
-    durationMs: 120,
-    screenshotPath: null,
-    diffImageRelPath: null,
     startedAt: "2026-12-21T03:04:05.000Z",
     ...overrides,
-  };
+  });
 }
 
 const SNAPSHOT = [

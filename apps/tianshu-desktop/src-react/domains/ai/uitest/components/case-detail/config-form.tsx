@@ -61,7 +61,7 @@ import {
   type ConfigVarRow,
 } from "../../lib/case-config";
 import { FormField } from "../case-table/selects";
-import { HOVER_CLASS, POPOVER_CLASS } from "../runs-classes";
+import { HOVER_CLASS, POPOVER_CLASS } from "../ui-classes";
 
 /** 五个分组共用的入参：整份草稿、只读、回写、校验项与字段 id 的前缀（标签与
  *  控件经 id / htmlFor 关联；页面同时挂多份也不撞） */

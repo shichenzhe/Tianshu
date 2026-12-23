@@ -2,6 +2,8 @@
  * 运行记录页查询纯函数库（DR 批2 Task 4，lib/run-list.ts；规格 DR35、DR36，
  * 裁定 R-22）：筛选放 URL 查询参数（status / trigger / range / q / page），
  * 等于缺省值的键不写；非法取值回落缺省；服务端分页每页 50。
+ * runLocation（DR 批4 修复波 C2-5）：进运行结果页的单份地址构造器，state 恒带
+ * caseId。
  * 真实 i18n（zh-CN）据文案断言统计条五格的标签（batch-run-store.test 同款）。
  */
 import type { TFunction } from "i18next";
@@ -11,9 +13,11 @@ import i18n from "../../src-react/i18n";
 import {
   DEFAULT_RUN_LIST_QUERY,
   RUNS_PAGE_SIZE,
+  RUNS_PATH,
   parseRunListQuery,
   rangeStart,
   runChips,
+  runLocation,
   toRunListInput,
   toRunListSearchParams,
   totalPages,
@@ -202,5 +206,20 @@ describe("runChips / totalPages", () => {
     expect(totalPages(0)).toBe(1);
     expect(totalPages(50)).toBe(1);
     expect(totalPages(51)).toBe(2);
+  });
+});
+
+describe("runLocation（DR 批4 修复波 C2-5：进结果页的单份构造器）", () => {
+  it("pathname 是 RUNS_PATH/<runId>，state 恒带 caseId——形状能直接交给 navigate 或 Link", () => {
+    expect(runLocation(42, 7)).toEqual({
+      pathname: `${RUNS_PATH}/42`,
+      state: { caseId: 7 },
+    });
+    expect(Object.keys(runLocation(42, 7).state)).toEqual(["caseId"]);
+  });
+
+  it("每次调用给新的 state 对象（两个入口不会共用同一个引用）", () => {
+    expect(runLocation(1, 2).state).not.toBe(runLocation(1, 2).state);
+    expect(runLocation(1, 2).state).toEqual({ caseId: 2 });
   });
 });

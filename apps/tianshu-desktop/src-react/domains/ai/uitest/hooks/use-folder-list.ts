@@ -9,6 +9,8 @@
  * - useFolderList(workspaceId, { enabled })：启用条件各处不同（对话框开着才
  *   取、目录树恒取），由调用方给；workspaceId 还没解析出来时不取——键里带
  *   undefined，不拿 0 去建键。
+ * - folderNamesOf(folders)：目录 id → 名称的表——用例表格、运行记录页、概览的
+ *   「最近运行」三处同一份拼法（DR 批4 修复波 B-8，此前三处各写一份）。
  */
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { UitestApi, type UitestFolderRow } from "../api/uitest.api";
@@ -30,4 +32,12 @@ export function useFolderList(
     ...folderListQueryOptions(workspaceId),
     enabled: enabled && workspaceId !== undefined,
   });
+}
+
+/** 目录 id → 名称的表（调用方拿到的是目录查询的 data；还没到时 undefined，
+ *  回空表） */
+export function folderNamesOf(
+  folders: readonly UitestFolderRow[] | undefined,
+): ReadonlyMap<number, string> {
+  return new Map((folders ?? []).map((folder) => [folder.id, folder.name]));
 }

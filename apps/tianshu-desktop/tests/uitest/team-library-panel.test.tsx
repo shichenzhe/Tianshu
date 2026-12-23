@@ -28,6 +28,9 @@
  *   的——保存先过一遍 parseSteps，被拒时 toast 带原因、不发 update、保持
  *   编辑态；改合法后照常落库；两道闸的先后（完整度门先于 schema 校验）
  *   （文件末尾 describe）
+ * - 「在团队区打开」焦点（?focus= 透传，DR 批4 Task 11 / 台账 P3-78）：列表到手后
+ *   命中就开详情并消费参数；没命中也消费参数并 toast 说明找不到、不开详情；
+ *   没命中而列表正在重取（挂载时拿到的是过期缓存）时等重取落地再判
  * mock：ServerApi.listConnections / TeamApi.teamInfo / CaseLibraryApi /
  * UitestApi.casePullFromTeam / WorkspaceApi.list / sonner——真实 i18n
  * （zh-CN）据文案断言。
@@ -42,6 +45,7 @@ import {
   within,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { StrictMode } from "react";
 import {
   afterAll,
   afterEach,
@@ -64,6 +68,7 @@ import CaseLibraryApi, {
   CaseVersionConflictError,
 } from "../../src-react/domains/ai/uitest/api/case-library.api";
 import { UitestApi } from "../../src-react/domains/ai/uitest/api/uitest.api";
+import UitestRunApi from "../../src-react/domains/ai/uitest/api/uitest-run.api";
 import {
   WorkspaceApi,
   type WorkspaceRecord,
@@ -71,6 +76,7 @@ import {
 import { toast } from "sonner";
 import TeamLibraryPanel from "../../src-react/domains/ai/uitest/components/TeamLibraryPanel";
 import { parseStepsError } from "../../src-react/domains/ai/uitest/lib/display";
+import { deferred } from "./case-table-test-utils";
 
 // Radix Select 交互桩（team-panel.test / create-task-project.test 先例）
 beforeAll(() => {
@@ -139,6 +145,27 @@ vi.mock(
 vi.mock("../../src-react/domains/ai/uitest/api/uitest.api", () => ({
   UitestApi: { casePullFromTeam: vi.fn() },
 }));
+
+// 团队运行面（uitest-run.api）：抖动徽标的聚合 flakeSummary 与关注铃铛的
+// followList 换成替身（DR 批4 修复波 B-1——不稳定徽标的悬停提示用例要给
+// flaky 行）；其余方法保持原样
+vi.mock(
+  "../../src-react/domains/ai/uitest/api/uitest-run.api",
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import("../../src-react/domains/ai/uitest/api/uitest-run.api")
+      >();
+    return {
+      ...actual,
+      default: {
+        ...actual.default,
+        flakeSummary: vi.fn(),
+        followList: vi.fn(),
+      },
+    };
+  },
+);
 
 vi.mock("../../src-react/domains/ai/api/workspace.api", () => ({
   WorkspaceApi: { list: vi.fn() },
@@ -268,6 +295,8 @@ beforeEach(() => {
   vi.mocked(UitestApi.casePullFromTeam)
     .mockReset()
     .mockResolvedValue({ caseId: 9, created: true });
+  vi.mocked(UitestRunApi.flakeSummary).mockReset().mockResolvedValue([]);
+  vi.mocked(UitestRunApi.followList).mockReset().mockResolvedValue([]);
   vi.mocked(CaseLibraryApi.list)
     .mockReset()
     .mockResolvedValue([centralCase({ id: "cc-1", name: "登录冒烟" })]);
@@ -642,6 +671,120 @@ describe("TeamLibraryPanel 连接选择器滞留（P2-7）", () => {
   });
 });
 
+// DR 批4 Task 11（裁定 B4-28 / 台账 P3-78）：地址里的 ?focus= 指向的中心用例
+// 不在列表里时，原来参数一直留着、没有任何提示
+describe("TeamLibraryPanel 「在团队区打开」焦点（?focus=）", () => {
+  it("焦点命中：列表到手后开详情并消费参数，不提示", async () => {
+    const consumed = vi.fn();
+    renderPanel({ focusCaseId: "cc-1", onFocusConsumed: consumed });
+    expect(await screen.findByTestId("team-case-detail")).toBeTruthy();
+    expect(consumed).toHaveBeenCalledTimes(1);
+    expect(toast.info).not.toHaveBeenCalled();
+    expect(toast.warning).not.toHaveBeenCalled();
+  });
+
+  it("焦点未命中（P3-78）：也消费参数并说明找不到，不开详情", async () => {
+    const consumed = vi.fn();
+    renderPanel({ focusCaseId: "cc-missing", onFocusConsumed: consumed });
+    await waitFor(() => expect(consumed).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(toast.info).mock.calls[0]?.[0]).toBe(
+      "团队用例库里没有找到这个用例（可能已被删除）",
+    );
+    expect(screen.queryByTestId("team-case-detail")).toBeNull();
+  });
+
+  it("焦点未命中而列表正在重取（挂载时拿到的是过期缓存）：等重取落地再判——新列表里有它就开详情，不提示", async () => {
+    const consumed = vi.fn();
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    // 过期缓存里没有这个用例（刚发布、缓存还是发布前那份）；staleTime 缺省 0
+    // → 注册相位一开即重取
+    client.setQueryData(["uitest", "centralCases", "c1"], []);
+    const refetch = deferred<CentralCaseSummary[]>();
+    vi.mocked(CaseLibraryApi.list).mockReturnValue(refetch.promise);
+    render(
+      <QueryClientProvider client={client}>
+        <TeamLibraryPanel focusCaseId="cc-1" onFocusConsumed={consumed} />
+      </QueryClientProvider>,
+    );
+    // 重取在途：缓存里没有它，但不急着说找不到、也不消费
+    await waitFor(() => expect(CaseLibraryApi.list).toHaveBeenCalled());
+    expect(consumed).not.toHaveBeenCalled();
+    expect(toast.info).not.toHaveBeenCalled();
+    await act(async () => {
+      refetch.resolve([centralCase({ id: "cc-1", name: "登录冒烟" })]);
+    });
+    expect(await screen.findByTestId("team-case-detail")).toBeTruthy();
+    expect(consumed).toHaveBeenCalledTimes(1);
+    expect(toast.info).not.toHaveBeenCalled();
+  });
+
+  it("焦点未命中而列表正在重取：重取落地仍没有才提示并消费（重取落地前不提示）", async () => {
+    const consumed = vi.fn();
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    client.setQueryData(["uitest", "centralCases", "c1"], []);
+    const refetch = deferred<CentralCaseSummary[]>();
+    vi.mocked(CaseLibraryApi.list).mockReturnValue(refetch.promise);
+    render(
+      <QueryClientProvider client={client}>
+        <TeamLibraryPanel focusCaseId="cc-missing" onFocusConsumed={consumed} />
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(CaseLibraryApi.list).toHaveBeenCalled());
+    expect(consumed).not.toHaveBeenCalled();
+    expect(toast.info).not.toHaveBeenCalled();
+    await act(async () => {
+      refetch.resolve([centralCase({ id: "cc-1", name: "登录冒烟" })]);
+    });
+    await waitFor(() => expect(consumed).toHaveBeenCalledTimes(1));
+    expect(toast.info).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("team-case-detail")).toBeNull();
+  });
+
+  it("严格模式（dev）下挂载期的 effect 双调用：提示与消费各只一次", async () => {
+    // 热缓存（应用缺省 staleTime 30 秒内取过的连接 / 团队信息 / 团队列表都
+    // 新鲜、挂载时不重取）+ StrictMode：钉住「同一个焦点 id 只处理一次」。改前
+    // 这条也是绿的——selectedConnId 在 effect 里才选上，焦点 effect 从不在挂载
+    // 期起作用，StrictMode 的双调用实际落不到它上面；ref 守卫是防御性的
+    const consumed = vi.fn();
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: 30_000 } },
+    });
+    client.setQueryData(["server", "connections"], {
+      activeConnId: "c1",
+      connections: [conn()],
+    });
+    client.setQueryData(["uitest", "teamInfo", "c1"], {
+      claimed: true,
+      role: "member",
+    });
+    client.setQueryData(
+      ["uitest", "centralCases", "c1"],
+      [centralCase({ id: "cc-1", name: "登录冒烟" })],
+    );
+    render(
+      <StrictMode>
+        <QueryClientProvider client={client}>
+          <TeamLibraryPanel
+            focusCaseId="cc-missing"
+            onFocusConsumed={consumed}
+          />
+        </QueryClientProvider>
+      </StrictMode>,
+    );
+    await waitFor(() => expect(consumed).toHaveBeenCalled());
+    await act(async () => {
+      await flush();
+    });
+    expect(CaseLibraryApi.list).not.toHaveBeenCalled();
+    expect(toast.info).toHaveBeenCalledTimes(1);
+    expect(consumed).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("TeamLibraryPanel 回滚与编辑器竞争（P2-7）", () => {
   it("回滚成功时编辑态激活 → 丢弃草稿复位只读时间线 + toast 提示", async () => {
     renderPanel();
@@ -815,6 +958,90 @@ describe("TeamLibraryPanel 拉取到本地（R68 UI 入口，终审 I1）", () =
   });
 });
 
+// DR 批4 修复波 B-1（终审 B 座 Important 1）：徽标本体换成 StatusPill 后悬停提示
+// 整条失效——StatusPill 不转发 rest props 与 ref，IconTooltip（TooltipTrigger
+// asChild）合并到子元素上的处理器、data-state 与 ref 全被丢掉。这几条钉住修法：
+// 事件与 ref 落到徽标的 DOM 上，悬停与键盘聚焦都出提示，两句文案按 retryCount 分流。
+describe("TeamLibraryPanel 不稳定徽标的悬停提示（DR 批4 Task 11 / B4-26；修复波 B-1）", () => {
+  const TOOLTIP = "近 10 次运行中 3 次失败——通过/失败交替，属不稳定用例";
+  const RETRY_HINT = "该用例未配置失败重试，建议在用例配置中开启重试";
+  /** 抖动聚合行（近窗 10 次 3 次失败；retryCount 决定提不提重试建议） */
+  const flakeRow = (retryCount: number) => ({
+    centralCaseId: "cc-1",
+    flaky: true,
+    failedCount: 3,
+    passedCount: 7,
+    total: 10,
+    flakeRate: 0.3,
+    retryCount,
+  });
+
+  // 徽标聚合的能力门随 uitestRun：缺省夹具的连接不带它，这里换成带的。带上
+  // 之后 TeamRunPanel 也跟着挂载（订阅 server:event 走 window.ipcRenderer.on）
+  // ——给个空桩，取数照旧走各 API 的替身 / 原样失败
+  beforeEach(() => {
+    vi.stubGlobal("ipcRenderer", {
+      on: () => () => undefined,
+      invoke: () => Promise.reject(new Error("ipc 未接")),
+    });
+    vi.mocked(ServerApi.listConnections).mockResolvedValue({
+      activeConnId: "c1",
+      connections: [
+        conn({ capabilities: ["chat", "team", "caseLibrary", "uitestRun"] }),
+      ],
+    });
+  });
+  afterEach(() => {
+    vi.stubGlobal("ipcRenderer", undefined);
+  });
+
+  it("flaky=true 的行出「不稳定」徽标；pointerMove 后提示文字出现——触发器的 data-state 与 ref 落在徽标的 DOM 上", async () => {
+    vi.mocked(UitestRunApi.flakeSummary).mockResolvedValue([flakeRow(1)]);
+    renderPanel();
+    expect(await screen.findByText("登录冒烟")).toBeTruthy();
+    const pill = await screen.findByText("不稳定");
+    // Radix asChild 的合并落到了 DOM：触发器带 data-state、可键盘聚焦
+    expect(pill.getAttribute("data-state")).toBe("closed");
+    expect(pill.getAttribute("tabindex")).toBe("0");
+    expect(UitestRunApi.flakeSummary).toHaveBeenCalledWith(["cc-1"], "c1");
+    vi.useFakeTimers();
+    fireEvent.pointerMove(pill, { pointerType: "mouse" });
+    await act(async () => {
+      vi.advanceTimersByTime(1500);
+    });
+    expect(pill.getAttribute("data-state")).toBe("delayed-open");
+    // 整句精确匹配 = 只有近窗那句：retryCount 非 0 不追加重试建议
+    expect(screen.getByText(TOOLTIP)).toBeTruthy();
+  });
+
+  it("retryCount 为 0：提示追加「建议开启重试」；键盘聚焦徽标也出提示（tabIndex=0）", async () => {
+    vi.mocked(UitestRunApi.flakeSummary).mockResolvedValue([flakeRow(0)]);
+    renderPanel();
+    expect(await screen.findByText("登录冒烟")).toBeTruthy();
+    const pill = await screen.findByText("不稳定");
+    expect(pill.getAttribute("data-state")).toBe("closed");
+    // 真实聚焦（jsdom 只对带 tabindex 的元素派发 focus / focusin——这里也钉住了
+    // tabIndex=0；fireEvent.focus 只派发 focus，React 的 onFocus 听不到）
+    act(() => {
+      pill.focus();
+    });
+    expect(document.activeElement).toBe(pill);
+    // 提示是一个文本节点：近窗那句 + 空格 + 重试建议（整句精确匹配）
+    expect(await screen.findByText(`${TOOLTIP} ${RETRY_HINT}`)).toBeTruthy();
+    expect(pill.getAttribute("data-state")).toBe("instant-open");
+  });
+
+  it("flaky=false：零渲染（稳定失败 / 全通过不打扰）", async () => {
+    vi.mocked(UitestRunApi.flakeSummary).mockResolvedValue([
+      { ...flakeRow(1), flaky: false },
+    ]);
+    renderPanel();
+    expect(await screen.findByText("登录冒烟")).toBeTruthy();
+    await waitFor(() => expect(UitestRunApi.flakeSummary).toHaveBeenCalled());
+    expect(screen.queryByText("不稳定")).toBeNull();
+  });
+});
+
 // PA 批 4b 终审修复波（终审 I-1）：自己解析不了的中心用例转只读。旧端
 // 桌面打开含它不认识的步骤（本批的 upload 等）的中心用例时，草稿来源
 // parseSteps 失败——此前被 parseStepsOrEmpty 吞成空草稿：编辑器显示零步、
@@ -844,8 +1071,21 @@ describe("TeamLibraryPanel 解析不了的中心用例转只读（PA 批 4b 终�
     expect(screen.getByTestId("steps-readonly-note").textContent).toBe(
       READ_ONLY_NOTE,
     );
-    // 只读时间线照常（它自己的错误态不在本用例范围）
+    // 解析失败时不画步骤清单（DR 批4 Task 11 裁定 24）：清单的位置只剩只读说明
+    // 那一句（下一条用例钉）；这里再看 update 没被调
     expect(CaseLibraryApi.update).not.toHaveBeenCalled();
+  });
+
+  // 控制器对 Task 11 的改 2：解析失败时不画步骤清单——有步骤却解析不了的用例
+  // 不该显示「用例暂无步骤」的空态；说明只有面板自己那一句
+  it("解析不了时不画步骤清单：没有 step-list-empty、没有 step-row，说明只有只读说明那一句", async () => {
+    vi.mocked(CaseLibraryApi.get).mockResolvedValue(warpedDetail());
+    renderPanel();
+    fireEvent.click(await screen.findByText("登录冒烟"));
+    await screen.findByTestId("steps-readonly-note");
+    expect(screen.queryByTestId("step-list-empty")).toBeNull();
+    expect(screen.queryByText("用例暂无步骤")).toBeNull();
+    expect(screen.queryAllByTestId("step-row")).toHaveLength(0);
   });
 
   it("编辑中详情刷新成解析不了的步骤（保存撞 409 冲突刷新）→ 再点保存被拒：toast 带原因，不再发 update", async () => {

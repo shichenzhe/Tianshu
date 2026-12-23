@@ -12,13 +12,18 @@
  *   未分组；priority=0 是 P0，所以判的是给没给。
  * - 提交成功：成功提示 → 失效 ["uitest","cases"]（不带 workspaceId 的前缀键，
  *   新旧列表查询都命中）→ 关对话框 → 跳详情页的编辑态
- *   （/module/ai/uitest/case/<id>?edit=1，详情页接这个参数）。
+ *   （toCasePath(id, { edit: true })——/module/ai/uitest/case/<id>?edit=1，详情页
+ *   接这个参数）。
  * - 失败在对话框内统一 toast.error(mapIpcError(e)) 且不关——目录不存在这类
  *   原因是主进程给的中文原文，改一下就能重试，不必重填。提交进行中两个按钮
  *   都禁用，防重复提交、防提交到一半关掉。名称 / 入口地址 / 标签框里按回车
  *   即「确定」（描述框的回车是换行，不提交）。
  * - 表单状态放在内层组件里，它随对话框内容一起挂载、一起卸载：每次打开都是
  *   空表单加调用方当时给的 defaultFolderId，上一次输入不会带进来。
+ * - 关框后焦点还给打开它的入口（DR 批4 Task 9，裁定 B4-22 / 台账 P3-90）：经
+ *   hooks/use-return-focus 接 onCloseAutoFocus；工具条「新建用例 ▾」的菜单项打开
+ *   时入口马上卸载，页面把下拉触发器经 returnFocusTo 传进来，空态的「新建用例」
+ *   是普通按钮、走缺省。
  */
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -40,8 +45,14 @@ import {
   type UitestFolderRow,
   type UitestPriority,
 } from "../../api/uitest.api";
+import { toCasePath } from "../../lib/case-detail-route";
 import { tagsToJson } from "../../lib/display";
 import { useFolderList } from "../../hooks/use-folder-list";
+import {
+  useReturnFocus,
+  type ReturnFocusTarget,
+} from "../../hooks/use-return-focus";
+import { POPOVER_CLASS } from "../ui-classes";
 import {
   enterToSubmit,
   FormField,
@@ -53,6 +64,9 @@ import {
 export interface CreateCaseDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** 关框后焦点还给谁；不给就还给 open 变真的那一拍聚焦的元素（经菜单项打开时
+   *  调用方要把触发器传进来——hooks/use-return-focus） */
+  returnFocusTo?: ReturnFocusTarget;
   /** 落库归属空间（用例页解析的当前工作空间） */
   workspaceId: number;
   /** 目录下拉的初值：用例页当前选中的目录；null = 未分组 */
@@ -62,14 +76,21 @@ export interface CreateCaseDialogProps {
 export function CreateCaseDialog({
   open,
   onOpenChange,
+  returnFocusTo,
   workspaceId,
   defaultFolderId,
 }: CreateCaseDialogProps) {
   const { t } = useTranslation(["uitest"]);
   const { data: folders = [] } = useFolderList(workspaceId, { enabled: open });
+  const onCloseAutoFocus = useReturnFocus(open, {
+    returnFocusTo: () => returnFocusTo,
+  });
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-xl max-h-[85vh] overflow-y-auto border border-border/50 rounded-lg shadow-lg">
+      <DialogContent
+        className={`max-w-xl max-h-[85vh] overflow-y-auto ${POPOVER_CLASS}`}
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
         <DialogHeader>
           <DialogTitle>{t("uitest:create.title")}</DialogTitle>
         </DialogHeader>
@@ -160,7 +181,8 @@ function CreateCaseForm({
         queryKey: ["uitest", "cases"],
       });
       onDone();
-      navigate(`/module/ai/uitest/case/${row.id}?edit=1`);
+      // 跳详情页的编辑态（地址经 toCasePath 拼）
+      navigate(toCasePath(row.id, { edit: true }));
     } catch (e) {
       toast.error(mapIpcError(e));
     } finally {

@@ -46,8 +46,9 @@ import {
 } from "@/domains/ai/automation/lib/run-display";
 import { useCopyText } from "@/domains/ai/chat/hooks/use-copy-text";
 import type { UitestRunRow } from "../../api/uitest.api";
+import { toCasePath } from "../../lib/case-detail-route";
 import { triggerTypeKey } from "../../lib/display";
-import { HOVER_CLASS, POPOVER_CLASS } from "../runs-classes";
+import { HOVER_CLASS, POPOVER_CLASS } from "../ui-classes";
 import { StatusPill } from "../status-pill";
 
 export interface RunHeaderProps {
@@ -82,7 +83,7 @@ function RunTitle({
     caseName !== null && caseId !== null ? (
       <Link
         data-testid="run-view-case-link"
-        to={`/module/ai/uitest/case/${caseId}`}
+        to={toCasePath(caseId)}
         className="truncate text-primary hover:underline"
         title={caseName}
       >
@@ -212,10 +213,7 @@ function OpenCaseItem({ caseId }: { caseId: number }): JSX.Element {
   const { t } = useTranslation(["uitest"]);
   return (
     <DropdownMenuItem asChild>
-      <Link
-        data-testid="run-view-open-case"
-        to={`/module/ai/uitest/case/${caseId}`}
-      >
+      <Link data-testid="run-view-open-case" to={toCasePath(caseId)}>
         <FolderOpen aria-hidden="true" />
         {t("uitest:runView.openCase")}
       </Link>

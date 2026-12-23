@@ -12,9 +12,10 @@
  *   终审 I1：调 uitest:casePullFromTeam 编排通道，workspaceId=workspaces
  *   首个；幂等双用途——本地无该 centralId 行新建缓存行 / 有则刷新五字段，
  *   created 分流两文案）
- * - 详情=复用既有展示件（StepTimeline 只读时间线；编辑器第三批 Task 2
- *   换装 StepsEditor 表单⇄JSON 双模式——CaseDetailView 同款内核组件，
- *   保存 patch { stepsJson: serializeSteps(草稿) } 形状不变）对中心行
+ * - 详情=复用既有展示件（只读步骤清单 StepList——DR 批4 Task 11 换装，解析
+ *   不了时不画清单、说明由面板自己出；编辑器第三批 Task 2 换装
+ *   StepsEditor 表单⇄JSON 双模式——CaseDetailView 同款内核组件，保存
+ *   patch { stepsJson: serializeSteps(草稿) } 形状不变）对中心行
  *   CRUD：保存走 update {id, expectedVersion: 当前 version}，409
  *   （CaseVersionConflictError）→ toast「已被 <lastModifiedBy> 更新为
  *   v<version>」+ 失效详情刷新重试（乐观锁 R63/R71）；版本历史=列表+
@@ -62,6 +63,7 @@ import {
   Undo2,
   Users,
 } from "lucide-react";
+import IconTooltip from "@/components/common/icon-tooltip";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -91,8 +93,6 @@ import CaseLibraryApi, {
 } from "../api/case-library.api";
 import { invalidateAfterCaseWrite } from "../hooks/invalidate-after-case-write";
 import { countSteps, parseStepsOrEmpty } from "../lib/display";
-import { FlakeBadge } from "./FlakeBadge";
-import StepTimeline from "./StepTimeline";
 import StepsEditor from "./editor/steps-editor";
 import {
   firstIncompleteStep,
@@ -100,15 +100,23 @@ import {
   stepsReadOnlyNote,
   stepsSourceError,
 } from "./editor/step-forms";
+import { HOVER_CLASS, LIST_FRAME_CLASS } from "./ui-classes";
+import { StatusPill } from "./status-pill";
+import { StepList } from "./step-list";
 import TeamRunPanel from "./TeamRunPanel";
 import TeamVaultPanel from "./TeamVaultPanel";
 
 /** 心跳间隔（≤60s 规则上限内取 45s——被控端租约 TTL 90s，一次丢拍不断租） */
 const LEASE_HEARTBEAT_MS = 45_000;
 
+/** 近窗宽度常量复刻（工程版批 6 EN15 的批内裁定：不跨层 import 运行面——同源
+ * @tianshu/core/uitest/flake-summary FLAKE_WINDOW=10，窗口变更须双改） */
+const FLAKE_WINDOW = 10;
+
 export interface TeamLibraryPanelProps {
   /** 「在团队区打开」跳转焦点（CaseListView 发布行携带）：列表到手后命中
-   *  即自动开详情并回调消费，避免往返残留重复触发 */
+   *  即自动开详情并回调消费，避免往返残留重复触发；没命中也回调消费并
+   *  toast 说明找不到（DR 批4 Task 11，裁定 B4-28） */
   focusCaseId?: string | null;
   /** 焦点消费回调（TeamView 删掉 URL 的 focus 参数） */
   onFocusConsumed?: () => void;
@@ -199,6 +207,27 @@ function useFollowBell(
   return { following, toggle };
 }
 
+/** 用例抖动徽标（工程版批 6 EN15；DR 批4 Task 11 起徽标本体是 StatusPill 的
+ *  「不稳定」，裁定 B4-26）：flaky=false 零渲染（稳定失败/全通过不打扰）；
+ *  tooltip 两句——近窗失败统计，retryCount===0（未配置重试）时追加「建议
+ *  配置重试」联动提示（retryCount 由 flake-summary 端点随行附带）。徽标直接做
+ *  IconTooltip（TooltipTrigger asChild）的子元素：Slot 把处理器、data-state 与
+ *  ref 合并到它上面，StatusPill 透传到 DOM；tabIndex=0 让键盘聚焦也出提示
+ *  （旧的 FlakeBadge 只有悬停能出——DR 批4 修复波 B-1 顺带的改进） */
+function FlakePill({ row }: { row: TeamFlakeSummaryRow }) {
+  const { t } = useTranslation(["uitest"]);
+  if (!row.flaky) return null;
+  const label = `${t("uitest:flakeTooltip", {
+    failed: row.failedCount,
+    window: FLAKE_WINDOW,
+  })}${row.retryCount === 0 ? ` ${t("uitest:flakeRetryHint")}` : ""}`;
+  return (
+    <IconTooltip label={label} side="top">
+      <StatusPill status="flaky" tabIndex={0} />
+    </IconTooltip>
+  );
+}
+
 /** 已注册团队用例行（名/版本/修改人/软锁徽标；行点击开详情）。行内
  *  「拉取到本地」（R68 UI 入口，终审 I1）：调 uitest:casePullFromTeam
  *  编排通道——workspaceId 取 workspaces 首个（CaseListView 同款口径）；
@@ -285,11 +314,13 @@ function CentralCaseRow({
   return (
     <div
       data-testid={`team-case-row-${row.id}`}
-      className="flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2.5 hover:bg-primary-subtle"
+      className="flex cursor-pointer items-center gap-3 px-3 py-2.5 hover:bg-primary-subtle"
       onClick={onOpen}
     >
       <div className="min-w-0 flex-1">
-        <p className="flex flex-wrap items-center gap-1.5 truncate text-sm font-medium text-foreground">
+        {/* 徽标渲染的是 div：这里不能再是 <p>（div 不能嵌在 p 里——React 开发态
+            告警，DR 批4 修复波 B-5） */}
+        <div className="flex flex-wrap items-center gap-1.5 truncate text-sm font-medium text-foreground">
           {row.name}
           {row.editing !== null && (
             <Badge
@@ -302,11 +333,9 @@ function CentralCaseRow({
               })}
             </Badge>
           )}
-          {/* 抖动徽章（EN15）：retryCount 由 flake-summary 端点随行附带 */}
-          {flake !== undefined && (
-            <FlakeBadge summary={flake} retryCount={flake.retryCount} />
-          )}
-        </p>
+          {/* 抖动徽标（EN15）：近窗统计与重试建议在 tooltip 里 */}
+          {flake !== undefined && <FlakePill row={flake} />}
+        </div>
         <p className="flex flex-wrap items-center gap-x-1.5 truncate text-xs text-muted-foreground">
           <span>{t("uitest:team.versionLabel", { version: row.version })}</span>
           <span>
@@ -344,7 +373,7 @@ function CentralCaseRow({
         <Button
           variant="outline"
           size="sm"
-          className="h-7 shrink-0 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+          className={`h-7 shrink-0 ${HOVER_CLASS}`}
           disabled={running}
           aria-label={t("uitest:team.caseRunButton")}
           onClick={(e) => {
@@ -363,7 +392,7 @@ function CentralCaseRow({
       <Button
         variant="outline"
         size="sm"
-        className="h-7 shrink-0 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+        className={`h-7 shrink-0 ${HOVER_CLASS}`}
         disabled={pulling || workspaceId === undefined}
         aria-label={t("uitest:team.pullButton")}
         onClick={(e) => {
@@ -498,7 +527,7 @@ function CentralCaseEditor({
   }
 
   return (
-    <div data-testid="team-case-editor" className="space-y-2">
+    <div data-testid="team-case-editor" className="flex flex-col gap-3">
       {occupant !== null && (
         <Badge
           data-testid="team-editor-lease-badge"
@@ -632,7 +661,7 @@ function VersionHistorySection({
             <Button
               variant="outline"
               size="sm"
-              className="h-7 shrink-0 px-2 text-xs hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+              className={`h-7 shrink-0 px-2 text-xs ${HOVER_CLASS}`}
               aria-label={t("uitest:team.rollbackButton")}
               disabled={rolling !== null}
               onClick={() => void handleRollback(row.version)}
@@ -651,7 +680,7 @@ function VersionHistorySection({
   );
 }
 
-/** 中心用例详情（复用只读 StepTimeline + 编辑器切换）：信息行
+/** 中心用例详情（复用只读步骤清单 StepList + 编辑器切换）：信息行
  *  （baseUrl/版本/最近修改人）+ 步骤区 + 版本历史 */
 function CentralCaseDetailSection({
   connId,
@@ -699,7 +728,7 @@ function CentralCaseDetailSection({
 
   if (detailQuery.isError) {
     return (
-      <div className="flex flex-col items-center gap-2 py-6">
+      <div className="flex flex-col items-center gap-3 py-6">
         <p className="text-sm text-destructive">
           {t("uitest:team.listLoadFailed", {
             message: mapIpcError(detailQuery.error),
@@ -708,7 +737,7 @@ function CentralCaseDetailSection({
         <Button
           variant="outline"
           size="sm"
-          className="hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+          className={HOVER_CLASS}
           onClick={() => void detailQuery.refetch()}
         >
           <RefreshCw className="mr-1 h-3.5 w-3.5" />
@@ -731,7 +760,7 @@ function CentralCaseDetailSection({
         <Button
           variant="ghost"
           size="sm"
-          className="h-7 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+          className={`h-7 ${HOVER_CLASS}`}
           aria-label={t("uitest:detail.back")}
           onClick={onBack}
         >
@@ -767,7 +796,7 @@ function CentralCaseDetailSection({
           <span>{formatDateTime(detail.lastModifiedAt)}</span>
         </p>
       </div>
-      <div className="space-y-2">
+      <div className="flex flex-col gap-3">
         <div className="flex items-center justify-between">
           <h3 className="text-sm font-medium text-foreground">
             {t("uitest:detail.stepsTitle")}
@@ -781,7 +810,7 @@ function CentralCaseDetailSection({
             <Button
               variant="ghost"
               size="sm"
-              className="h-7 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+              className={`h-7 ${HOVER_CLASS}`}
               onClick={() => setEditing(true)}
             >
               <Pencil className="h-4 w-4" />
@@ -809,7 +838,16 @@ function CentralCaseDetailSection({
             onCancel={() => setEditing(false)}
           />
         ) : (
-          <StepTimeline stepsJson={detail.stepsJson} />
+          // 解析不了时不画清单（裁定 B4-27 以正文为准）：说明已经在上面那一句，
+          // 有步骤却解析不了的用例不该显示清单的「暂无步骤」空态
+          stepsError === null && (
+            <StepList
+              steps={parseStepsOrEmpty(detail.stepsJson)}
+              groups={null}
+              onSelect={null}
+              emptyText={t("uitest:timeline.empty")}
+            />
+          )
         )}
       </div>
       <VersionHistorySection
@@ -942,7 +980,7 @@ export default function TeamLibraryPanel({
   // （capability 沿 uitestRun 不新开），未注册相位查询禁用零请求。
   // >200 行整体跳过（批 7 散点收尾裁定：跳过查询比静默 catch 更诚实——
   // 大列表徽章整体缺席优于部分徽章误导；200 与 server flake-summary
-  // zod max(200) 同源，FLAKE_WINDOW=10 双源标注见 FlakeBadge）
+  // zod max(200) 同源，FLAKE_WINDOW 的双源标注见文件头常量处）
   const centralIds = useMemo(
     () => (listQuery.data ?? []).map((row) => row.id).sort(),
     [listQuery.data],
@@ -973,25 +1011,53 @@ export default function TeamLibraryPanel({
   });
   const workspaceId = workspacesQuery.data?.[0]?.id;
 
-  // 「在团队区打开」焦点消费：列表到手且命中即开详情（回调由 TeamView
-  // 删掉 URL 的 focus 参数，往返不残留）
+  // 「在团队区打开」焦点消费（DR 批4 Task 11，裁定 B4-28 / 台账 P3-78）：注册
+  // 相位、列表在手、没在重取、没出错时判一次——命中就开详情；没命中也消费
+  // 掉参数（地址不再留着）并 toast 说明找不到（回调由 TeamView 删掉 URL 的
+  // focus 参数，往返不残留）。列表还没到、读取失败（等用户点刷新）时不动；
+  // 没命中而列表正在重取也不动——挂载时拿到的可能是过期缓存（刚发布、缓存
+  // 里还没有的用例；发布那一侧已连带失效本列表，DR 批4 修复波 B-7），等重取
+  // 落地再判。命中不等重取：详情另取，列表旧一点无妨。同一个焦点 id 只处理
+  // 一次（focusConsumedRef）：参数被回调摘掉后 ref 清空，同一个 id 下次再来
+  // 照常处理；参数没被摘掉时列表重取不会再提示第二遍
+  const focusConsumedRef = useRef<string | null>(null);
   useEffect(() => {
-    if (
-      typeof focusCaseId === "string" &&
-      focusCaseId.length > 0 &&
-      listQuery.data?.some((c) => c.id === focusCaseId)
-    ) {
-      setOpenCaseId(focusCaseId);
-      onFocusConsumed?.();
+    if (typeof focusCaseId !== "string" || focusCaseId.length === 0) {
+      focusConsumedRef.current = null;
+      return;
     }
-  }, [focusCaseId, listQuery.data, onFocusConsumed]);
+    if (
+      phase !== "registered" ||
+      listQuery.data === undefined ||
+      listQuery.isError ||
+      focusConsumedRef.current === focusCaseId
+    ) {
+      return;
+    }
+    if (listQuery.data.some((c) => c.id === focusCaseId)) {
+      setOpenCaseId(focusCaseId);
+    } else {
+      if (listQuery.isFetching) return;
+      toast.info(t("uitest:team.focusMissing"));
+    }
+    focusConsumedRef.current = focusCaseId;
+    onFocusConsumed?.();
+  }, [
+    focusCaseId,
+    phase,
+    listQuery.data,
+    listQuery.isError,
+    listQuery.isFetching,
+    onFocusConsumed,
+    t,
+  ]);
 
   const backToList = useCallback(() => setOpenCaseId(null), []);
 
   return (
     <section
       data-testid="team-library-panel"
-      className="flex flex-1 flex-col gap-2 overflow-y-auto p-3"
+      className="flex flex-1 flex-col gap-3 overflow-y-auto p-3"
     >
       {/* 连接选择器（R72）：多条 memberAk 连接才现身；恰一条自动选中全隐 */}
       {teamConns.length > 1 && (
@@ -1045,7 +1111,7 @@ export default function TeamLibraryPanel({
         </div>
       )}
       {phase === "load-error" && (
-        <div className="flex flex-col items-center gap-2 py-6">
+        <div className="flex flex-col items-center gap-3 py-6">
           <CircleAlert className="h-8 w-8 text-destructive/60" />
           <p className="text-sm text-destructive">
             {t("uitest:team.loadFailed", {
@@ -1055,7 +1121,7 @@ export default function TeamLibraryPanel({
           <Button
             variant="outline"
             size="sm"
-            className="hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+            className={HOVER_CLASS}
             onClick={() => void infoQuery.refetch()}
           >
             <RefreshCw className="mr-1 h-3.5 w-3.5" />
@@ -1082,12 +1148,12 @@ export default function TeamLibraryPanel({
         </p>
       )}
       {phase === "registered" && selectedConnId !== null && (
-        <div className="flex flex-1 flex-col gap-2">
+        <div className="flex flex-1 flex-col gap-3">
           <div className="flex items-center justify-end">
             <Button
               variant="outline"
               size="sm"
-              className="h-7 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+              className={`h-7 ${HOVER_CLASS}`}
               onClick={() => void listQuery.refetch()}
             >
               <RefreshCw
@@ -1103,7 +1169,7 @@ export default function TeamLibraryPanel({
               onBack={backToList}
             />
           ) : listQuery.isError ? (
-            <div className="flex flex-col items-center gap-2 py-6">
+            <div className="flex flex-col items-center gap-3 py-6">
               <CircleAlert className="h-8 w-8 text-destructive/60" />
               <p className="text-sm text-destructive">
                 {t("uitest:team.listLoadFailed", {
@@ -1113,7 +1179,7 @@ export default function TeamLibraryPanel({
               <Button
                 variant="outline"
                 size="sm"
-                className="hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+                className={HOVER_CLASS}
                 onClick={() => void listQuery.refetch()}
               >
                 {t("uitest:list.retry")}
@@ -1127,23 +1193,25 @@ export default function TeamLibraryPanel({
               {t("uitest:team.empty")}
             </p>
           ) : (
-            (listQuery.data ?? []).map((row) => (
-              <CentralCaseRow
-                key={row.id}
-                row={row}
-                flake={flakeByCase.get(row.id)}
-                connId={selectedConnId}
-                workspaceId={workspaceId}
-                runCapable={runCapable}
-                following={followBell.following("case", row.id)}
-                onToggleFollow={
-                  runCapable
-                    ? () => followBell.toggle("case", row.id)
-                    : undefined
-                }
-                onOpen={() => setOpenCaseId(row.id)}
-              />
-            ))
+            <div className={LIST_FRAME_CLASS}>
+              {(listQuery.data ?? []).map((row) => (
+                <CentralCaseRow
+                  key={row.id}
+                  row={row}
+                  flake={flakeByCase.get(row.id)}
+                  connId={selectedConnId}
+                  workspaceId={workspaceId}
+                  runCapable={runCapable}
+                  following={followBell.following("case", row.id)}
+                  onToggleFollow={
+                    runCapable
+                      ? () => followBell.toggle("case", row.id)
+                      : undefined
+                  }
+                  onOpen={() => setOpenCaseId(row.id)}
+                />
+              ))}
+            </div>
           )}
           {/* 调度/运行两区（四期三线 T5，spec §6）：uitestRun 能力门在
               能力判定处——无键整区隐藏零报错，团队用例面照旧；role 为

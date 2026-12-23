@@ -11,6 +11,9 @@
  *   主进程给的中文原文，用户改个名字就能重试，不必重开对话框重填。
  * - 名称状态放在内层表单组件里，它随对话框内容一起挂载、一起卸载：每次
  *   打开都是调用方给的初始名称（新建是空的），上一次输入的名字不会带进来。
+ * - 关框后焦点还给目录树里的入口按钮（DR 批4 Task 9，裁定 B4-22 / 台账 P3-90）：
+ *   经 hooks/use-return-focus 接 onCloseAutoFocus。调用方是条件挂载（open 恒真），
+ *   记的是首次渲染那一拍的焦点——那时聚焦的还是入口按钮。
  */
 import { useId, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
@@ -26,6 +29,8 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
+import { useReturnFocus } from "../../hooks/use-return-focus";
+import { HOVER_CLASS, POPOVER_CLASS } from "../ui-classes";
 
 export interface FolderFormDialogProps {
   open: boolean;
@@ -45,9 +50,13 @@ export function FolderFormDialog({
   initialName,
   onSubmit,
 }: FolderFormDialogProps) {
+  const onCloseAutoFocus = useReturnFocus(open);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="border border-border/50 rounded-lg shadow-lg">
+      <DialogContent
+        className={POPOVER_CLASS}
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
@@ -110,7 +119,7 @@ function FolderNameForm({
           type="button"
           variant="outline"
           disabled={submitting}
-          className="hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+          className={HOVER_CLASS}
           onClick={onDone}
         >
           {t("common:cancel")}

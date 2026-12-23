@@ -3,10 +3,12 @@
  * 手攥的 Promise、目录行夹具与行菜单的打开。此前 Radix 桩 / selectOption /
  * deferred / folder() 在 create-case-dialog.test 与 duplicate-case-dialog.test
  * 各有一份逐字相同的副本；用例页两个测试文件再要用，就收在这一份里。
+ * DR 批4 Task 10 起另收「对话框点取消关框后焦点回到某处」的样板（见
+ * cancelDialogExpectFocusBack）。
  * 仓库未装 jest-dom，断言一律直读 DOM。
  */
-import { fireEvent, screen, within } from "@testing-library/react";
-import { vi } from "vitest";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { expect, vi } from "vitest";
 import type { UitestFolderRow } from "../../src-react/domains/ai/uitest/api/uitest.api";
 
 /** 夹具里的时间戳（目录行、用例行的日期字段） */
@@ -90,4 +92,25 @@ export function openRowMenu(rowId: number): void {
   );
   fireEvent.pointerDown(trigger, { button: 0 });
   fireEvent.click(trigger);
+}
+
+/** 对话框点「取消」关框后焦点回到 target（DR 批4 Task 9，裁定 B4-22 / 台账 P3-90 的
+ *  页面测试样板；此前在 case-list / case-detail-view / runs-view / team-run-panel
+ *  的页面测试里逐字出现多处）。前提：对话框已经被打开（调用方点过入口）。四步——
+ *  等对话框出来；等焦点进了框（Radix 的焦点作用域把焦点移进来——经菜单打开时，
+ *  菜单关下想把焦点还给触发器，被对话框的焦点陷阱拦回）；点框里的「取消」；等它
+ *  从文档里卸掉，再等焦点回到 target（Radix 在 setTimeout(0) 里派发关闭事件，关框
+ *  后的断言要等一拍）。role 是对话框的角色：Dialog 是 "dialog"（缺省），确认框是
+ *  "alertdialog" */
+export async function cancelDialogExpectFocusBack(
+  target: HTMLElement,
+  role: "dialog" | "alertdialog" = "dialog",
+): Promise<void> {
+  const dialog = await screen.findByRole(role);
+  await waitFor(() =>
+    expect(dialog.contains(document.activeElement)).toBe(true),
+  );
+  fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+  await waitFor(() => expect(screen.queryByRole(role)).toBeNull());
+  await waitFor(() => expect(document.activeElement).toBe(target));
 }

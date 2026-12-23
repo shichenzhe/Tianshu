@@ -49,6 +49,14 @@
  * （先验用例归属、按 version 升序的全列行）、getCaseVersion（归属在 where
  * 里）、rollbackCase（把某一版的六个内容字段经 updateCase 写回，来源
  * rollback——只读强制、乐观锁、落新版都在 updateCase 里）。
+ * DR 批4 Task 2（DR48–DR51）：overviewRunsSince / caseHealthRows——概览通道
+ * （uitest:overview）的前两条取数：恒一条原生查询（当前周期与上一周期的
+ * 运行一次取全，只取分桶要的五列，进行中的不取，归属经用例行按 userId +
+ * workspaceId 过滤、起点只绑 Date）与一次 findMany（全部用例的六列、按 id
+ * 升序）；整数结果归一 number，健康类怎么算在纯计算模块 overview.ts。
+ * DR 批4 Task 4（DR54）：listCredentials 的返回行多一个 usedBy——引用这条
+ * 凭据的用例（id 与名称，按用例 id 升序），仍是一次引用查询取全、按
+ * credentialId 归并。DR 批4 Task 10：refCount 退役（旧凭据面板是它唯一的读者，随面板删除）。
  * 纯 repo 无 IPC（通道在 T9 注册，automation.repo 先例的分壳位）；
  * prisma 单例直引，测试经 vi.mock commons/prisma-client stub。
  * 截图证据落数据根 uitest/ 子树（R9：不复用 artifact 表）——落盘根经
@@ -73,7 +81,12 @@ import {
 } from "../../../commons/paths";
 import { openSecret } from "../../security/secret-field";
 import { CREDENTIAL_FIELD } from "./uitest-storage-state";
-import { describeCause, type RunListStatus } from "./ipc-args";
+import {
+  describeCause,
+  type RunListStatus,
+  type RunListTriggerType,
+} from "./ipc-args";
+import type { OverviewCaseRow, OverviewRunRow } from "./overview";
 import { nodeRunArtifacts, type RunArtifacts } from "./run-artifacts";
 
 export type TestCaseRow = NonNullable<
@@ -95,8 +108,10 @@ export type TestFolderRow = NonNullable<
 export type TestCaseVersionRow = NonNullable<
   Awaited<ReturnType<typeof prisma.testCaseVersion.findFirst>>
 >;
-/** 运行状态值集（testRun.status 列；与渲染层 uitest.api.ts 的同名类型同值） */
-export type UitestRunStatus = "running" | "passed" | "failed" | "error";
+/** 运行状态值集（testRun.status 列）——与运行记录页筛选的 RunListStatus
+ *  （ipc-args 的 RUN_LIST_STATUSES）是同一组值，改引不手抄第二份；渲染层
+ *  uitest.api.ts 的同名类型与之同值 */
+export type UitestRunStatus = RunListStatus;
 /** 用例近窗统计（DR 批1 Task 7，DR28——列表每行「最近 10 次」小格子与
  *  「不稳定」徽标的数据源）：statuses 新到旧、只含跑完的运行、最多
  *  FLAKE_WINDOW 个（core 的常量，现值 10——窗口大小只有这一个来源，与
@@ -115,7 +130,7 @@ export interface CaseRunStat {
 export interface RunListFilter {
   caseId?: number;
   status?: RunListStatus;
-  triggerType?: "replay" | "ai" | "heal" | "schedule";
+  triggerType?: RunListTriggerType;
   failureCategory?: UitestFailureHint;
   /** 开始时间下界（含） */
   from?: Date;
@@ -303,6 +318,20 @@ function runStatOf(
  *  两个键恒是每条语句的前两个绑定参数 */
 const RUN_LIST_FROM =
   "FROM testRun r JOIN testCase c ON c.id = r.caseId WHERE c.userId = ? AND c.workspaceId = ?";
+
+/** 概览活动面（DR 批4 Task 2，DR48–DR50）：当前周期与上一周期一次取全——
+ *  调用方传上一周期的起点；只取分桶要的五列，进行中的运行不取；归属经
+ *  用例行（RUN_LIST_FROM 同款），起点只绑 Date 对象（见本节头注） */
+const OVERVIEW_RUNS_SQL =
+  "SELECT r.caseId AS caseId, r.status AS status, r.triggerType AS triggerType, " +
+  "r.startedAt AS startedAt, r.failureCategory AS failureCategory " +
+  `${RUN_LIST_FROM} AND r.status <> 'running' AND r.startedAt >= ? ORDER BY r.id`;
+
+/** 概览活动面的原始行：caseId 放宽到 bigint（RunWindowRow 同款——没有声明
+ *  类型的整数结果回 bigint），出参前归一 number；其余四列即出参的形状 */
+interface OverviewRunRawRow extends Omit<OverviewRunRow, "caseId"> {
+  caseId: number | bigint;
+}
 
 /** 用例名的字面包含（R-3）：LIKE 的通配符与转义符一律转义（SQLite 的
  *  ESCAPE '\'）——搜 % 不会把所有运行都列出来 */
@@ -611,6 +640,14 @@ function removeRunDirs(
       });
     }
   }
+}
+
+/** 引用一条凭据的用例（DR54）：listCredentials 返回行 usedBy 的元素——凭据页
+ *  「被这些用例使用」列的数据。与渲染层 uitest.api.ts 的 UitestCredentialUse
+ *  同形，两边各自声明（渲染层不从主进程 import 类型） */
+interface UitestCredentialUse {
+  caseId: number;
+  name: string;
 }
 
 export default class UitestRepo {
@@ -1083,8 +1120,8 @@ export default class UitestRepo {
   static async createRun(input: {
     caseId: number;
     /** schedule 为二期定时回归（automation 挂接）新增触发来源（列本身
-     *  String，无 DB 枚举约束） */
-    triggerType: "replay" | "ai" | "heal" | "schedule";
+     *  String，无 DB 枚举约束）；值集与类型同运行列表的筛选（ipc-args） */
+    triggerType: RunListTriggerType;
     stepsSnapshotJson: string;
     sessionId?: number;
     datasetIndex?: number;
@@ -1302,6 +1339,57 @@ export default class UitestRepo {
       stats: [...byCase].map(([caseId, rows]) => runStatOf(caseId, rows)),
       runningCaseIds: running.map((row) => Number(row.caseId)),
     };
+  }
+
+  /** 概览活动面的原始行（DR 批4 Task 2，DR48–DR50——通道 uitest:overview 的
+   *  第一条语句）：恒一条原生查询（OVERVIEW_RUNS_SQL），当前周期与上一周期
+   *  的运行一次取全——调用方传上一周期的起点 since（只绑 Date 对象，Prisma
+   *  序列化成与列相同的存储格式；绑字符串会在同一天的边界上比错）。归属
+   *  在 SQL 里按 userId + workspaceId 过滤（RUN_LIST_FROM 同款）：别人的
+   *  运行不出现。只取分桶要的五列；进行中的运行不取（B4-3）。整数结果归一
+   *  number（caseId），其余三列由查询的泛型断言回各自的联合（列本身是
+   *  String，不在值集里的失败类别由纯计算归 unknown） */
+  static async overviewRunsSince(
+    userId: number,
+    workspaceId: number,
+    since: Date,
+  ): Promise<OverviewRunRow[]> {
+    const rows = await prisma.$queryRawUnsafe<OverviewRunRawRow[]>(
+      OVERVIEW_RUNS_SQL,
+      userId,
+      workspaceId,
+      since,
+    );
+    return rows.map((row) => ({
+      caseId: Number(row.caseId),
+      status: row.status,
+      triggerType: row.triggerType,
+      startedAt: row.startedAt,
+      failureCategory: row.failureCategory,
+    }));
+  }
+
+  /** 概览健康面的用例属性（DR 批4 Task 2，DR49/DR51——通道 uitest:overview 的
+   *  第二条语句）：本工作空间全部用例的六列、按 id 升序——含已停用、含团队
+   *  只读行（启用与否、稳定与否都是纯计算 overview.ts 的事）。一次
+   *  findMany，查询次数不随用例数增长（归属两键在 where 里，与 caseRunStats
+   *  同一对键） */
+  static async caseHealthRows(
+    userId: number,
+    workspaceId: number,
+  ): Promise<OverviewCaseRow[]> {
+    return prisma.testCase.findMany({
+      where: { userId, workspaceId },
+      select: {
+        id: true,
+        name: true,
+        enabled: true,
+        priority: true,
+        lastRunId: true,
+        lastRunAt: true,
+      },
+      orderBy: { id: "asc" },
+    });
   }
 
   /** 跨用例的运行查询（DR 批2 Task 1，DR35/DR36/DR66——运行记录页的数据
@@ -1781,9 +1869,9 @@ export default class UitestRepo {
   }
 
   /** 凭据列表（R35 面板数据源）：updatedAt 倒序（listCases 先例）；
-   *  refCount 按本用户用例的 credentialId 引用计数；encrypted 按
-   *  sealedBlob 信封前缀判定（safeStorage 不可用的明文兜底行 false），
-   *  byteSize 为 UTF-8 字节长（内容不回显）；teamCredentialId 非空=
+   *  usedBy 按 credentialId 归并引用它的用例、按用例 id 升序（DR54）；
+   *  encrypted 按 sealedBlob 信封前缀判定（safeStorage 不可用的明文兜底行
+   *  false），byteSize 为 UTF-8 字节长（内容不回显）；teamCredentialId 非空=
    *  团队派生行（四期四线——面板展示/上传对话框按名回传的出处） */
   static async listCredentials(userId: number): Promise<
     Array<{
@@ -1794,8 +1882,8 @@ export default class UitestRepo {
       byteSize: number;
       updatedAt: Date;
       lastUsedAt: Date | null;
-      refCount: number;
       teamCredentialId: string | null;
+      usedBy: UitestCredentialUse[];
     }>
   > {
     const rows = await prisma.credentialRecord.findMany({
@@ -1804,28 +1892,32 @@ export default class UitestRepo {
     });
     const refRows = await prisma.testCase.findMany({
       where: { userId, credentialId: { not: null } },
-      select: { credentialId: true },
+      select: { credentialId: true, id: true, name: true },
+      // DR54 的次序契约：usedBy 按用例 id 升序——不排的话靠的是 SQLite 的
+      // 返回序，查询计划一旦走 (userId, workspaceId) 索引就按工作空间分组
+      orderBy: { id: "asc" },
     });
-    const refCount = new Map<number, number>();
+    const usedByOf = new Map<number, UitestCredentialUse[]>();
     for (const row of refRows) {
-      if (row.credentialId !== null) {
-        refCount.set(
-          row.credentialId,
-          (refCount.get(row.credentialId) ?? 0) + 1,
-        );
-      }
+      if (row.credentialId === null) continue;
+      const usedBy = usedByOf.get(row.credentialId) ?? [];
+      usedBy.push({ caseId: row.id, name: row.name });
+      usedByOf.set(row.credentialId, usedBy);
     }
-    return rows.map((row) => ({
-      id: row.id,
-      name: row.name,
-      kind: row.kind,
-      encrypted: isEncryptedField(row.sealedBlob),
-      byteSize: Buffer.byteLength(row.sealedBlob, "utf8"),
-      updatedAt: row.updatedAt,
-      lastUsedAt: row.lastUsedAt,
-      refCount: refCount.get(row.id) ?? 0,
-      teamCredentialId: row.teamCredentialId,
-    }));
+    return rows.map((row) => {
+      const usedBy = usedByOf.get(row.id) ?? [];
+      return {
+        id: row.id,
+        name: row.name,
+        kind: row.kind,
+        encrypted: isEncryptedField(row.sealedBlob),
+        byteSize: Buffer.byteLength(row.sealedBlob, "utf8"),
+        updatedAt: row.updatedAt,
+        lastUsedAt: row.lastUsedAt,
+        usedBy,
+        teamCredentialId: row.teamCredentialId,
+      };
+    });
   }
 
   /** 重放读侧命中时更新 lastUsedAt（T4 replayCase 接线）：裸 UPDATE 只写

@@ -40,6 +40,14 @@
  * 的归属在 where 三键里；rollbackCase 把某一版的六个内容字段经 updateCase
  * 写回（spyOn 替身钉转调实参：来源 rollback、expectedUpdatedAt 透传），版本
  * 行不在抛「版本不存在或已被清理」。
+ * DR 批4 Task 2（DR48–DR51）：overviewRunsSince / caseHealthRows——概览通道
+ * （uitest:overview）的前两条取数，钉「恒一条原生查询：JOIN、归属两键、排除
+ * 运行中、起点绑 Date、只取五列、整数归一 number」与「一次 findMany 取六列、
+ * 按 id 升序、不逐用例取数」。
+ * DR 批4 Task 4（DR54）：listCredentials 的返回行多一个 usedBy（引用它的用例
+ * id 与名称，按用例 id 升序——orderBy 进查询，桩照 orderBy 排序来证明次序来自
+ * 查询）；没被引用的凭据是空数组、引用查询仍只有一次（不逐条
+ * 凭据查）。DR 批4 Task 10：refCount 退役（旧凭据面板是它唯一的读者）。
  */
 import {
   existsSync,
@@ -841,6 +849,80 @@ describe("运行查询", () => {
     expect(out.runningCaseIds).toEqual([3]);
     expect(typeof out.runningCaseIds[0]).toBe("number");
   });
+
+  // —— 概览的两条取数（DR 批4 Task 2，DR48–DR51；通道 uitest:overview 的前两条语句）
+
+  it("overviewRunsSince：恒一条原生查询——带 JOIN、归属两键、排除运行中、startedAt 下界绑 Date；caseId 归一 number", async () => {
+    const since = new Date("2026-12-09T00:00:00.000Z");
+    // 真 Prisma 的 $queryRawUnsafe 对没有声明类型的整数结果回 bigint
+    // （caseRunStats 的归一用例同款），出参契约是 number
+    prismaStub.$queryRawUnsafe.mockResolvedValueOnce([
+      {
+        caseId: BigInt(1),
+        status: "passed",
+        triggerType: "replay",
+        startedAt: since,
+        failureCategory: null,
+      },
+    ]);
+    const rows = await UitestRepo.overviewRunsSince(UID, 7, since);
+    expect(prismaStub.$queryRawUnsafe).toHaveBeenCalledTimes(1);
+    const [sql, ...params] = prismaStub.$queryRawUnsafe.mock.calls[0]!;
+    // 归属经用例行按 userId + workspaceId 过滤（RUN_LIST_FROM 同款）
+    expect(sql).toContain("JOIN testCase c ON c.id = r.caseId");
+    expect(sql).toContain("WHERE c.userId = ? AND c.workspaceId = ?");
+    // 进行中的运行不取（B4-3）；当前周期与上一周期一次取全，起点走绑定参数
+    expect(sql).toContain("AND r.status <> 'running'");
+    expect(sql).toContain("AND r.startedAt >= ?");
+    // 只取分桶要的五列——整份步骤快照、会话与耗时都不取
+    expect(sql).not.toContain("stepsSnapshotJson");
+    expect(sql).not.toContain("sessionId");
+    expect(sql).not.toContain("durationMs");
+    // 绑定参数：归属两键在前，起点是调用方给的同一个 Date 实例（绑字符串
+    // 会在同一天的边界上比错）
+    expect(params).toEqual([UID, 7, since]);
+    expect(params[2]).toBe(since);
+    expect(rows).toEqual([
+      {
+        caseId: 1,
+        status: "passed",
+        triggerType: "replay",
+        startedAt: since,
+        failureCategory: null,
+      },
+    ]);
+    expect(typeof rows[0]!.caseId).toBe("number");
+  });
+
+  it("caseHealthRows：一次 findMany——按 userId + workspaceId 取六列、按 id 升序", async () => {
+    const row = makeCaseRow({ lastRunId: null, lastRunAt: null });
+    prismaStub.testCase.findMany.mockResolvedValueOnce([row]);
+    const rows = await UitestRepo.caseHealthRows(UID, 7);
+    expect(prismaStub.testCase.findMany).toHaveBeenCalledTimes(1);
+    expect(prismaStub.testCase.findMany).toHaveBeenCalledWith({
+      where: { userId: UID, workspaceId: 7 },
+      select: {
+        id: true,
+        name: true,
+        enabled: true,
+        priority: true,
+        lastRunId: true,
+        lastRunAt: true,
+      },
+      orderBy: { id: "asc" },
+    });
+    expect(rows).toEqual([row]);
+    expect(rows[0]).toBe(row);
+  });
+
+  it("caseHealthRows：逐用例取数的模型查询不发生", async () => {
+    prismaStub.testCase.findMany.mockResolvedValueOnce([
+      makeCaseRow({ lastRunId: null, lastRunAt: null }),
+    ]);
+    await UitestRepo.caseHealthRows(UID, 7);
+    expect(prismaStub.testCase.findFirst).not.toHaveBeenCalled();
+    expect(prismaStub.testRun.findMany).not.toHaveBeenCalled();
+  });
 });
 
 describe("截图落盘（rootDir 注入）", () => {
@@ -1240,7 +1322,7 @@ describe("凭据 vault CRUD（三期 §4.1，均带 userId 隔离）", () => {
     expect(prismaStub.credentialRecord.deleteMany).not.toHaveBeenCalled();
   });
 
-  it("listCredentials：encrypted 按信封前缀判定、byteSize 字节长、refCount 按 credentialId 计数", async () => {
+  it("listCredentials：encrypted 按信封前缀判定、byteSize 字节长；usedBy 带用例 id 与名称、按用例 id 升序（DR54）", async () => {
     const d0 = new Date("2026-11-21T00:00:00Z");
     const d1 = new Date("2026-11-22T08:00:00Z");
     prismaStub.credentialRecord.findMany.mockResolvedValue([
@@ -1254,15 +1336,31 @@ describe("凭据 vault CRUD（三期 §4.1，均带 userId 隔离）", () => {
         teamCredentialId: "tv-6",
       }),
     ]);
-    prismaStub.testCase.findMany.mockResolvedValue([
-      { credentialId: 5 },
-      { credentialId: 6 },
-      { credentialId: 5 },
-    ]);
+    // 引用查询的桩照 orderBy 排序（真库会照 orderBy 返回）；夹具故意把 103
+    // 放在 101 前——仓储不带 orderBy 时 usedBy 就是桩的次序 [103, 101]
+    prismaStub.testCase.findMany.mockImplementationOnce(
+      async (args: { orderBy?: { id?: "asc" | "desc" } }) => {
+        const rows = [
+          { credentialId: 5, id: 103, name: "对账" },
+          { credentialId: 6, id: 102, name: "下单流" },
+          { credentialId: 5, id: 101, name: "登录冒烟" },
+        ];
+        const order = args.orderBy?.id;
+        if (order !== "asc" && order !== "desc") return rows;
+        return [...rows].sort((a, b) =>
+          order === "asc" ? a.id - b.id : b.id - a.id,
+        );
+      },
+    );
     const rows = await UitestRepo.listCredentials(UID);
     expect(prismaStub.credentialRecord.findMany).toHaveBeenCalledWith({
       where: { userId: UID },
       orderBy: { updatedAt: "desc" },
+    });
+    expect(prismaStub.testCase.findMany).toHaveBeenCalledWith({
+      where: { userId: UID, credentialId: { not: null } },
+      select: { credentialId: true, id: true, name: true },
+      orderBy: { id: "asc" },
     });
     expect(rows).toEqual([
       {
@@ -1273,7 +1371,10 @@ describe("凭据 vault CRUD（三期 §4.1，均带 userId 隔离）", () => {
         byteSize: Buffer.byteLength("enc:v1:AAAA"),
         updatedAt: d0,
         lastUsedAt: d1,
-        refCount: 2,
+        usedBy: [
+          { caseId: 101, name: "登录冒烟" },
+          { caseId: 103, name: "对账" },
+        ],
         teamCredentialId: null,
       },
       {
@@ -1284,14 +1385,24 @@ describe("凭据 vault CRUD（三期 §4.1，均带 userId 隔离）", () => {
         byteSize: Buffer.byteLength("plain-secret"),
         updatedAt: d1,
         lastUsedAt: null,
-        refCount: 1,
+        usedBy: [{ caseId: 102, name: "下单流" }],
         teamCredentialId: "tv-6",
       },
     ]);
-    expect(prismaStub.testCase.findMany).toHaveBeenCalledWith({
-      where: { userId: UID, credentialId: { not: null } },
-      select: { credentialId: true },
-    });
+  });
+
+  it("listCredentials：没有被引用的凭据 usedBy 是空数组；引用查询仍只有一次（不逐条凭据查）", async () => {
+    prismaStub.credentialRecord.findMany.mockResolvedValue([
+      makeCredentialRow({ id: 5 }),
+      makeCredentialRow({ id: 6, name: "备用登录态" }),
+    ]);
+    prismaStub.testCase.findMany.mockResolvedValue([
+      { credentialId: 5, id: 1, name: "甲" },
+    ]);
+    const rows = await UitestRepo.listCredentials(UID);
+    expect(rows).toHaveLength(2);
+    expect(rows[1]).toMatchObject({ id: 6, usedBy: [] });
+    expect(prismaStub.testCase.findMany).toHaveBeenCalledTimes(1);
   });
 
   it("touchCredentialUsed：裸 UPDATE 只写 lastUsedAt（userId 归属），不连带翻新 updatedAt", async () => {

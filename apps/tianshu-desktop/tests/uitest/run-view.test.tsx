@@ -65,6 +65,7 @@ import {
   installRadixStubs,
   removeRadixStubs,
 } from "./case-table-test-utils";
+import { makeStepRow } from "./run-test-utils";
 
 vi.mock("../../src-react/domains/ai/uitest/api/uitest.api", () => ({
   UitestApi: {
@@ -157,18 +158,10 @@ const CASE_ROW: UitestCaseRow = {
 function stepRow(
   p: Partial<UitestStepRow> & Pick<UitestStepRow, "stepIndex" | "status">,
 ): UitestStepRow {
-  return {
-    id: p.stepIndex + 1,
-    runId: 1,
-    stepKind: "act",
-    action: null,
-    detail: null,
-    durationMs: 120,
-    screenshotPath: null,
-    diffImageRelPath: null,
+  return makeStepRow(p.stepIndex, {
     startedAt: "2026-11-26T00:00:00.000Z",
     ...p,
-  };
+  });
 }
 
 /** failed run 三态步骤：passed / failed（带截图）/ skipped */

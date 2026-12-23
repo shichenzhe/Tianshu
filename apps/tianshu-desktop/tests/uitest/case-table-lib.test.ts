@@ -12,8 +12,11 @@ import type {
   UitestFolderRow,
 } from "../../src-react/domains/ai/uitest/api/uitest.api";
 import {
+  DEFAULT_CASE_LIST_QUERY,
+  toCaseFilter,
+} from "../../src-react/domains/ai/uitest/lib/case-list-route";
+import {
   DEFAULT_CASE_SORT,
-  EMPTY_CASE_FILTER,
   PRIORITY_OPTIONS,
   allTags,
   buildFolderTree,
@@ -26,7 +29,12 @@ import {
   sortCases,
   summarizeCases,
   toPriority,
+  type CaseFilter,
 } from "../../src-react/domains/ai/uitest/lib/case-table";
+
+// 空筛选夹具（DR 批4 修复波 C1-3：源码里的 EMPTY_CASE_FILTER 已删，筛选随地址走，
+// 空筛选 = 缺省视图折算出来的那一份；使用方展开后覆盖，不要就地改它的数组）
+const NO_FILTER: CaseFilter = toCaseFilter(DEFAULT_CASE_LIST_QUERY);
 
 // 纯 .ts 测试不引 case-table-test-utils（那边带 Radix 交互桩与 DOM 工具）：
 // 这里自带一份 folder() 夹具，与它的同名导出逐字相同
@@ -112,17 +120,17 @@ describe("filterCases", () => {
       row(2, null, { name: "表单", baseUrl: "https://b.test" }),
     ];
     expect(
-      ids(filterCases(rows, { ...EMPTY_CASE_FILTER, search: "  login " })),
+      ids(filterCases(rows, { ...NO_FILTER, search: "  login " })),
     ).toEqual([1]);
-    expect(
-      ids(filterCases(rows, { ...EMPTY_CASE_FILTER, search: "A.TEST" })),
-    ).toEqual([1]);
-    expect(
-      ids(filterCases(rows, { ...EMPTY_CASE_FILTER, search: "smoke" })),
-    ).toEqual([1]);
-    expect(
-      ids(filterCases(rows, { ...EMPTY_CASE_FILTER, search: "检查" })),
-    ).toEqual([1]);
+    expect(ids(filterCases(rows, { ...NO_FILTER, search: "A.TEST" }))).toEqual([
+      1,
+    ]);
+    expect(ids(filterCases(rows, { ...NO_FILTER, search: "smoke" }))).toEqual([
+      1,
+    ]);
+    expect(ids(filterCases(rows, { ...NO_FILTER, search: "检查" }))).toEqual([
+      1,
+    ]);
   });
 
   it("filterCases：优先级、标签、仅团队只读、仅私有四个条件", () => {
@@ -132,25 +140,25 @@ describe("filterCases", () => {
       row(3, null, { priority: 2 }),
     ];
     expect(
-      ids(filterCases(rows, { ...EMPTY_CASE_FILTER, priorities: [0, 2] })),
+      ids(filterCases(rows, { ...NO_FILTER, priorities: [0, 2] })),
     ).toEqual([1, 3]);
-    expect(
-      ids(filterCases(rows, { ...EMPTY_CASE_FILTER, tags: ["回归"] })),
-    ).toEqual([2]);
-    expect(
-      ids(filterCases(rows, { ...EMPTY_CASE_FILTER, onlyTeam: true })),
-    ).toEqual([2]);
-    expect(
-      ids(filterCases(rows, { ...EMPTY_CASE_FILTER, onlyPrivate: true })),
-    ).toEqual([1, 3]);
+    expect(ids(filterCases(rows, { ...NO_FILTER, tags: ["回归"] }))).toEqual([
+      2,
+    ]);
+    expect(ids(filterCases(rows, { ...NO_FILTER, onlyTeam: true }))).toEqual([
+      2,
+    ]);
+    expect(ids(filterCases(rows, { ...NO_FILTER, onlyPrivate: true }))).toEqual(
+      [1, 3],
+    );
   });
 
   it("空筛选放过全部行；空搜索串匹配一切（含字段全空的行）", () => {
     const rows = [row(1, null), row(2, 3, { priority: 1 })];
-    expect(ids(filterCases(rows, EMPTY_CASE_FILTER))).toEqual([1, 2]);
-    expect(
-      ids(filterCases(rows, { ...EMPTY_CASE_FILTER, search: "   " })),
-    ).toEqual([1, 2]);
+    expect(ids(filterCases(rows, NO_FILTER))).toEqual([1, 2]);
+    expect(ids(filterCases(rows, { ...NO_FILTER, search: "   " }))).toEqual([
+      1, 2,
+    ]);
   });
 
   it("多个条件同时给时取交集", () => {
@@ -162,7 +170,7 @@ describe("filterCases", () => {
     expect(
       ids(
         filterCases(rows, {
-          ...EMPTY_CASE_FILTER,
+          ...NO_FILTER,
           search: "登录",
           priorities: [0],
         }),
@@ -180,14 +188,14 @@ describe("filterCases", () => {
     ];
     // 与同页的优先级多选同为「命中任一」：勾了「冒烟」「回归」，带其中任何一个的都留
     expect(
-      ids(filterCases(rows, { ...EMPTY_CASE_FILTER, tags: ["冒烟", "回归"] })),
+      ids(filterCases(rows, { ...NO_FILTER, tags: ["冒烟", "回归"] })),
     ).toEqual([1, 2, 3]);
-    expect(
-      ids(filterCases(rows, { ...EMPTY_CASE_FILTER, tags: ["回归"] })),
-    ).toEqual([1, 2, 3]);
-    expect(
-      ids(filterCases(rows, { ...EMPTY_CASE_FILTER, tags: ["冒烟"] })),
-    ).toEqual([1]);
+    expect(ids(filterCases(rows, { ...NO_FILTER, tags: ["回归"] }))).toEqual([
+      1, 2, 3,
+    ]);
+    expect(ids(filterCases(rows, { ...NO_FILTER, tags: ["冒烟"] }))).toEqual([
+      1,
+    ]);
   });
 });
 
@@ -451,12 +459,12 @@ describe("isPublished / toPriority / caseTags（表格徽标、两个「仅」�
       row(3, null, { centralId: null }),
     ];
     expect(rows.map((r) => isPublished(r))).toEqual([true, false, false]);
-    expect(
-      ids(filterCases(rows, { ...EMPTY_CASE_FILTER, onlyTeam: true })),
-    ).toEqual([1]);
-    expect(
-      ids(filterCases(rows, { ...EMPTY_CASE_FILTER, onlyPrivate: true })),
-    ).toEqual([2, 3]);
+    expect(ids(filterCases(rows, { ...NO_FILTER, onlyTeam: true }))).toEqual([
+      1,
+    ]);
+    expect(ids(filterCases(rows, { ...NO_FILTER, onlyPrivate: true }))).toEqual(
+      [2, 3],
+    );
   });
 
   it("toPriority：行上的优先级列（number | null）→ 下拉取值；0–3 之外（未设置、异常值）都当未设置", () => {

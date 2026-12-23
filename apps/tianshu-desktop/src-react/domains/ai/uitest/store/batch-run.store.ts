@@ -8,8 +8,10 @@
  *   done 清进度并给出结果摘要。进度与「没跑完的记 skipped」都靠数 finished
  *   事件——done 的 index 恒等于 total（取消时被跳过的用例也算在内），不能
  *   当进度用。
- * - index === 1 的 started 是新的一批：计数从头算、stopping 复位、上一批的
- *   结果摘要作废。之后几个用例的 started 只是推进度，计数与 stopping 沿用。
+ * - index === 1 的 started 是新的一批：计数从头算、stopping 复位。之后几个用例
+ *   的 started 只是推进度，计数与 stopping 沿用。结果摘要只从 onBatchProgress
+ *   的返回值出，不落在 state 里（DR 批4 Task 16 起删掉了无读者的 result）——
+ *   新的一批开始时回 null。
  * - markStopping 只改 progress.stopping 一个标志（「跑完手里这个再停」）；
  *   没有进度时什么都不做。resetStopping 把它拨回去：「停止」没能记到主进程
  *   （runManyCancel 报错，或主进程已没有批量在跑、回 { cancelled: false }）时
@@ -193,31 +195,22 @@ export function notifyBatchResult(
 interface BatchRunState {
   /** 当前批量跑到哪儿了；null = 没有批量在跑 */
   progress: BatchProgressState | null;
-  /** 最近一批结束的结果摘要；null = 还没有，或新的一批已经开始 */
-  result: BatchResultSummary | null;
   counts: BatchCounts;
-  /** 收到一条进度事件：落 state，返回这批的摘要（done 之前一律 null） */
+  /** 收到一条进度事件：落进度与计数，返回这批的摘要（done 之前一律 null） */
   onBatchProgress: (event: UitestBatchProgress) => BatchResultSummary | null;
   /** 点了「停止」：跑完手里这个再停（主进程的 runManyCancel 负责真的停） */
   markStopping: () => void;
   /** 「停止」没记到主进程（runManyCancel 报错 / 主进程已无批量）：把 stopping
    *  拨回去，按钮回到「停止」可重试；没有进度时什么都不做 */
   resetStopping: () => void;
-  clearResult: () => void;
 }
 
 export const useBatchRunStore = create<BatchRunState>((set, get) => ({
   progress: null,
-  result: null,
   counts: EMPTY_BATCH_COUNTS,
   onBatchProgress: (event) => {
     const next = reduceBatchProgress(get().progress, get().counts, event);
-    set({
-      progress: next.progress,
-      counts: next.counts,
-      // 新的一批开始：上一批的结果摘要一并作废
-      result: next.summary ?? (startsNewBatch(event) ? null : get().result),
-    });
+    set({ progress: next.progress, counts: next.counts });
     return next.summary;
   },
   markStopping: () =>
@@ -232,7 +225,6 @@ export const useBatchRunStore = create<BatchRunState>((set, get) => ({
         ? state
         : { progress: { ...state.progress, stopping: false } },
     ),
-  clearResult: () => set({ result: null }),
 }));
 
 /** 主进程广播批量进度的事件名（uitest-ipc.ts 的 sendScreencastFrame 面） */

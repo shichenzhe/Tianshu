@@ -58,6 +58,8 @@
  * 内存表顶替）。
  * DR 批3 Task 15（DR72）：删 uitest:runList——详情页重建后失去调用方（运行
  * 记录标签页用带 caseId 的 uitest:runListAll）；通道总数四十。
+ * DR 批4 Task 3（DR66）：+uitest:overview（注册在 uitest-ipc-overview.ts，
+ * 这里用真仓储钉「300 个用例也还是四条语句」）；通道总数四十一。
  */
 import {
   existsSync,
@@ -449,7 +451,7 @@ afterEach(() => {
 });
 
 describe("registerUitestIpc 通道注册", () => {
-  it("四十通道全注册（handleUser 捕获；三期 Task 5 起含凭据三通道 + Task 6 setBaseline + Task 8 exportSpec；四期 T4 +中心库编排三通道；四期四线 T3 +团队凭据上传编排；第二批 Task 4 +录制四通道；工程版批 5 +traceRead；DR 批1 Task 7 +caseRunStats 取代批 6 flakeSummary；PA 批 4b +pickUploadFiles；DR 批1 Task 4 +目录与本地字段七通道；DR 批1 Task 5 +caseDuplicate；DR 批1 Task 8 +runMany/runManyCancel；DR 批2 Task 1 +runListAll；DR 批2 Task 2 +runPrune；DR 批3 Task 5 +详情页四通道 caseVersions/caseVersionGet/caseRollback/harList）", () => {
+  it("四十一通道全注册（handleUser 捕获；三期 Task 5 起含凭据三通道 + Task 6 setBaseline + Task 8 exportSpec；四期 T4 +中心库编排三通道；四期四线 T3 +团队凭据上传编排；第二批 Task 4 +录制四通道；工程版批 5 +traceRead；DR 批1 Task 7 +caseRunStats 取代批 6 flakeSummary；PA 批 4b +pickUploadFiles；DR 批1 Task 4 +目录与本地字段七通道；DR 批1 Task 5 +caseDuplicate；DR 批1 Task 8 +runMany/runManyCancel；DR 批2 Task 1 +runListAll；DR 批2 Task 2 +runPrune；DR 批3 Task 5 +详情页四通道 caseVersions/caseVersionGet/caseRollback/harList；DR 批4 Task 3 +概览通道 overview）", () => {
     const channels = vi
       .mocked(handleUserMock)
       .mock.calls.map(([ch]) => ch as string);
@@ -495,9 +497,10 @@ describe("registerUitestIpc 通道注册", () => {
         "uitest:caseVersionGet",
         "uitest:caseRollback",
         "uitest:harList",
+        "uitest:overview",
       ]),
     );
-    expect(channels).toHaveLength(40);
+    expect(channels).toHaveLength(41);
   });
 
   it("caseGet 透传 getCase（userId 归属）", async () => {
@@ -551,7 +554,7 @@ describe("registerUitestIpc 通道注册", () => {
 /** 凭据 vault 三通道（三期 Task 5，R35/R36）：列表只给字节数/加密标记
  *  不回显内容；重命名校验非空；删除带引用拦截（{ok:false, caseNames}） */
 describe("uitest:credential 三通道（三期 Task 5，R35/R36）", () => {
-  it("credentialList 透传 listCredentials（userId 隔离；encrypted/byteSize/refCount 装配）", async () => {
+  it("credentialList 透传 listCredentials（userId 隔离；encrypted/byteSize/usedBy 装配）", async () => {
     prismaStub.credentialRecord.findMany.mockResolvedValue([
       {
         id: 66,
@@ -563,9 +566,9 @@ describe("uitest:credential 三通道（三期 Task 5，R35/R36）", () => {
       },
     ]);
     prismaStub.testCase.findMany.mockResolvedValue([
-      { credentialId: 66 },
-      { credentialId: 66 },
-      { credentialId: 77 },
+      { credentialId: 66, id: 7, name: "登录冒烟" },
+      { credentialId: 66, id: 8, name: "下单流" },
+      { credentialId: 77, id: 9, name: "库存预警" },
     ]);
     const rows = (await handler("uitest:credentialList")(
       undefined,
@@ -574,7 +577,7 @@ describe("uitest:credential 三通道（三期 Task 5，R35/R36）", () => {
       id: number;
       encrypted: boolean;
       byteSize: number;
-      refCount: number;
+      usedBy: Array<{ caseId: number; name: string }>;
     }>;
     expect(prismaStub.credentialRecord.findMany).toHaveBeenCalledWith({
       where: { userId: UID },
@@ -585,7 +588,10 @@ describe("uitest:credential 三通道（三期 Task 5，R35/R36）", () => {
       id: 66,
       encrypted: true,
       byteSize: expect.any(Number),
-      refCount: 2,
+      usedBy: [
+        { caseId: 7, name: "登录冒烟" },
+        { caseId: 8, name: "下单流" },
+      ],
     });
   });
 
@@ -3586,6 +3592,45 @@ describe("uitest:caseRunStats 用例运行统计（DR 批1 Task 7）", () => {
     ).rejects.toThrow("workspaceId 必须为整数");
     // 坏入参在查库之前就被拒
     expect(prismaStub.$queryRawUnsafe).toHaveBeenCalledTimes(2);
+  });
+});
+
+/** DR 批4 Task 3（DR66）：uitest:overview 概览通道（注册在
+ *  uitest-ipc-overview.ts，registerUitestIpc 末尾转调）——这里用真仓储 +
+ *  prisma 替身钉查询次数：恒四条语句（活动 1 + 用例属性 1 + caseRunStats
+ *  的 2），不随用例数增长；入参校验与透传在 uitest-ipc-overview.test，SQL
+ *  与绑定参数在 uitest-repo.test */
+describe("uitest:overview 概览通道（DR 批4 Task 3）", () => {
+  it("overview：300 个用例也还是四条语句（活动 1 + 用例属性 1 + caseRunStats 的 2），起点绑 Date", async () => {
+    prismaStub.$queryRawUnsafe.mockResolvedValue([]);
+    prismaStub.testCase.findMany.mockResolvedValue(
+      Array.from({ length: 300 }, (_, i) => ({
+        id: i + 1,
+        name: `用例${i + 1}`,
+        enabled: true,
+        priority: null,
+        lastRunId: null,
+        lastRunAt: null,
+      })),
+    );
+    const out = (await handler("uitest:overview")(undefined, UID, {
+      workspaceId: 7,
+      days: 7,
+    })) as { activity: { runs: number }; health: { caseCount: number } };
+    expect(out.health.caseCount).toBe(300);
+    expect(out.activity.runs).toBe(0);
+    // 四条语句：三条原生查询（活动 1 + caseRunStats 的 2）+ 一次 findMany
+    // （用例属性 1）——查询次数不随用例数增长
+    expect(prismaStub.$queryRawUnsafe).toHaveBeenCalledTimes(3);
+    expect(prismaStub.testCase.findMany).toHaveBeenCalledTimes(1);
+    // 第一条语句的绑定参数（SQL 之后）：归属两键在前，起点是 Date 实例
+    // （绑字符串会在同一天的边界上比错）。registerUitestIpc 的转调不带
+    // deps，「现在」取真实时钟——所以只钉类型不钉值
+    const params = prismaStub.$queryRawUnsafe.mock.calls[0]!.slice(1);
+    expect(params).toEqual([UID, 7, expect.any(Date)]);
+    expect(params[2]).toBeInstanceOf(Date);
+    // 逐用例取数的模型查询不发生
+    expect(prismaStub.testRun.findMany).not.toHaveBeenCalled();
   });
 });
 

@@ -46,7 +46,7 @@ import {
   screenshotRowOf,
   type StepGroup,
 } from "../../lib/run-viewer";
-import { HOVER_CLASS } from "../runs-classes";
+import { HOVER_CLASS } from "../ui-classes";
 import { RunImage } from "./run-image";
 import { ToggleButton } from "./toggle-button";
 

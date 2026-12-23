@@ -16,7 +16,7 @@ import {
   formatDuration,
 } from "@/domains/ai/automation/lib/run-display";
 import type { UitestStepRow } from "../../api/uitest.api";
-import { HOVER_CLASS } from "../runs-classes";
+import { HOVER_CLASS } from "../ui-classes";
 
 export interface StepDetailTabProps {
   /** 这次运行的步骤快照里这一步；快照解析失败或越界时 undefined */
@@ -48,7 +48,9 @@ function Fact({
   );
 }
 
-/** 步骤快照 JSON + 复制按钮；快照里没有这一步给占位 */
+/** 步骤快照 JSON + 复制按钮；快照里没有这一步给占位。pre 是滚动容器（max-h 32rem、
+ *  overflow-auto）而里面没有可聚焦元素：tabIndex 0，只读键盘的用户才滚得到
+ *  （DR 批4 修复波 C2-1，与 dom-tab 的 pre 同款） */
 function StepJson({ step }: { step: UitestStep | undefined }) {
   const { t } = useTranslation(["uitest", "common"]);
   const { copied, copyText } = useCopyText();
@@ -75,6 +77,7 @@ function StepJson({ step }: { step: UitestStep | undefined }) {
       </div>
       <pre
         data-testid="run-view-step-json"
+        tabIndex={0}
         className="max-h-[32rem] overflow-auto whitespace-pre-wrap break-all rounded-md border border-border/50 bg-muted/30 p-2 font-mono text-xs"
       >
         {json}

@@ -10,6 +10,9 @@
  * 批2 终审修复 V-M2），不再保留 size 开关——免得新调用方漏传就静默得到缩略图。
  * 查询键 ["uitest","screenshot",runId,relPath]——「设为新基线」成功后失效的
  * 就是它（screenshot-tab）。
+ * 放大框关框后焦点还给图片按钮（DR 批4 Task 9，裁定 B4-22 / 台账 P3-90）：经
+ * hooks/use-return-focus 接 onCloseAutoFocus（没有 trigger 的受控对话框，Radix
+ * 关框时不还焦点）。
  */
 import { useState, type JSX } from "react";
 import { useTranslation } from "react-i18next";
@@ -17,7 +20,8 @@ import { useQuery } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { UitestApi } from "../../api/uitest.api";
-import { POPOVER_CLASS } from "../runs-classes";
+import { useReturnFocus } from "../../hooks/use-return-focus";
+import { POPOVER_CLASS } from "../ui-classes";
 
 export interface RunImageProps {
   runId: number;
@@ -41,10 +45,12 @@ function ImageZoomDialog({
   src: string;
   label: string;
 }): JSX.Element {
+  const onCloseAutoFocus = useReturnFocus(open);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         className={`flex h-[90vh] w-[90vw] max-w-[90vw] flex-col gap-2 overflow-hidden ${POPOVER_CLASS} p-4`}
+        onCloseAutoFocus={onCloseAutoFocus}
       >
         <DialogTitle className="text-sm font-medium">{label}</DialogTitle>
         <div className="flex min-h-0 flex-1 items-center justify-center">

@@ -15,6 +15,9 @@
  *   切行重置缺省名）+ 团队名输入缺省本地凭据名 + 同名已存在提示「将更新
  *   既有团队凭据（v N→N+1）」（名字即身份追版语义可发现）；确认走
  *   uitest:vaultUploadFromLocal 编排通道——blob 明文只在主进程内存（R77）
+ * - 对话框关框后焦点还给打开它的按钮（DR 批4 Task 9，裁定 B4-22 / 台账 P3-90）：
+ *   上传对话框、行内改名对话框与软删确认经 hooks/use-return-focus 接
+ *   onCloseAutoFocus（没有 trigger 的受控对话框，Radix 关框时不还焦点）
  */
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -64,6 +67,8 @@ import { formatDateTime } from "@/domains/ai/automation/lib/run-display";
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import { UitestApi, type UitestCredentialRow } from "../api/uitest.api";
 import VaultApi, { type VaultSummary } from "../api/vault.api";
+import { useReturnFocus } from "../hooks/use-return-focus";
+import { HOVER_CLASS, LIST_FRAME_CLASS, POPOVER_CLASS } from "./ui-classes";
 
 /** 版本历史（versions 倒序快照链，R82 列表随 summary 下发零额外请求）：
  *  版本/修改人/时间/大小 + 行内回滚（rollback connId 末位——软删行 404
@@ -132,7 +137,7 @@ function VaultVersionHistory({
             <Button
               variant="outline"
               size="sm"
-              className="h-6 shrink-0 px-2 text-xs hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+              className={`h-6 shrink-0 px-2 text-xs ${HOVER_CLASS}`}
               aria-label={t("uitest:team.rollbackButton")}
               disabled={rolling !== null}
               onClick={() => void handleRollback(v.version)}
@@ -167,6 +172,7 @@ function UploadDialog({
 }) {
   const { t } = useTranslation(["uitest", "common"]);
   const queryClient = useQueryClient();
+  const onCloseAutoFocus = useReturnFocus(open);
   const [localId, setLocalId] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [saving, setSaving] = useState(false);
@@ -229,7 +235,10 @@ function UploadDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md border border-border/50 rounded-lg shadow-lg">
+      <DialogContent
+        className={`max-w-md ${POPOVER_CLASS}`}
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
         <DialogHeader>
           <DialogTitle>{t("uitest:team.vaultUploadTitle")}</DialogTitle>
         </DialogHeader>
@@ -311,6 +320,10 @@ function VaultRow({ row, connId }: { row: VaultSummary; connId: string }) {
   const [renameDraft, setRenameDraft] = useState(row.name);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const onRenameCloseAutoFocus = useReturnFocus(renameOpen);
+  // 软删确认后这一行转灰显、删除按钮随之卸载——记下的它还不回焦点（focus() 无效，
+  // 落回 body）；取消时还给它
+  const onDeleteCloseAutoFocus = useReturnFocus(deleteOpen);
   const deleted = row.deletedAt !== null;
 
   /** 通用写动作（restore/rename/delete）：成功 toast+失效列表，失败 toast
@@ -339,13 +352,14 @@ function VaultRow({ row, connId }: { row: VaultSummary; connId: string }) {
     <div>
       <div
         data-testid={`team-vault-row-${row.id}`}
-        className={`flex items-center gap-3 rounded-lg px-3 py-2.5 ${
+        className={`flex items-center gap-3 px-3 py-2.5 ${
           deleted ? "opacity-60" : "cursor-pointer hover:bg-primary-subtle"
         }`}
         onClick={deleted ? undefined : () => setExpanded((v) => !v)}
       >
         <div className="min-w-0 flex-1">
-          <p className="flex flex-wrap items-center gap-1.5 truncate text-sm font-medium text-foreground">
+          {/* 徽标渲染的是 div：这里不能是 <p>（React 开发态告警，DR 批4 修复波 B-5） */}
+          <div className="flex flex-wrap items-center gap-1.5 truncate text-sm font-medium text-foreground">
             {row.name}
             {row.stale && (
               // 陈旧为状态警示色（非主题色——HostSwitcher/context-usage-button
@@ -363,7 +377,7 @@ function VaultRow({ row, connId }: { row: VaultSummary; connId: string }) {
                 {t("uitest:team.vaultDeletedBadge")}
               </Badge>
             )}
-          </p>
+          </div>
           <p className="flex flex-wrap items-center gap-x-1.5 truncate text-xs text-muted-foreground">
             <span>
               {t("uitest:team.versionLabel", { version: row.version })}
@@ -389,7 +403,7 @@ function VaultRow({ row, connId }: { row: VaultSummary; connId: string }) {
           <Button
             variant="outline"
             size="sm"
-            className="h-7 shrink-0 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+            className={`h-7 shrink-0 ${HOVER_CLASS}`}
             disabled={busy}
             aria-label={t("uitest:team.vaultRestoreButton")}
             onClick={() =>
@@ -412,7 +426,7 @@ function VaultRow({ row, connId }: { row: VaultSummary; connId: string }) {
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-7 w-7 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+                className={`h-7 w-7 ${HOVER_CLASS}`}
                 aria-label={t("uitest:credentials.renameButton")}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -427,7 +441,7 @@ function VaultRow({ row, connId }: { row: VaultSummary; connId: string }) {
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-7 w-7 text-muted-foreground hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+                className={`h-7 w-7 text-muted-foreground ${HOVER_CLASS}`}
                 aria-label={t("uitest:credentials.deleteButton")}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -444,7 +458,10 @@ function VaultRow({ row, connId }: { row: VaultSummary; connId: string }) {
 
       {/* 改名弹层（预填当前名；空名禁存——主进程同样校验） */}
       <Dialog open={renameOpen} onOpenChange={setRenameOpen}>
-        <DialogContent className="max-w-sm border border-border/50 rounded-lg shadow-lg">
+        <DialogContent
+          className={`max-w-sm ${POPOVER_CLASS}`}
+          onCloseAutoFocus={onRenameCloseAutoFocus}
+        >
           <DialogHeader>
             <DialogTitle>{t("uitest:team.vaultRenameTitle")}</DialogTitle>
           </DialogHeader>
@@ -480,7 +497,10 @@ function VaultRow({ row, connId }: { row: VaultSummary; connId: string }) {
 
       {/* 软删确认弹层（幂等软删；恢复入口随失效列表出现） */}
       <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
-        <AlertDialogContent className="border border-border/50 rounded-lg shadow-lg">
+        <AlertDialogContent
+          className={POPOVER_CLASS}
+          onCloseAutoFocus={onDeleteCloseAutoFocus}
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>
               {t("uitest:team.vaultDeleteTitle")}
@@ -512,8 +532,9 @@ function VaultRow({ row, connId }: { row: VaultSummary; connId: string }) {
 }
 
 /** 团队凭据管理区主体（父面已过 teamVault 能力门 + registered 相位）：
- *  错误态/加载态/空态/列表 + 上传对话框，CaseListView/CredentialPanel
- *  同款分支形态 */
+ *  错误态/加载态/空态/列表 + 上传对话框，CaseListView/CredentialsView
+ *  同款分支形态；列表套 LIST_FRAME_CLASS 外框、纵向间距 gap-3（DR 批4 Task 11，
+ *  裁定 B4-25） */
 export default function TeamVaultPanel({ connId }: { connId: string }) {
   const { t } = useTranslation(["uitest"]);
   const [uploadOpen, setUploadOpen] = useState(false);
@@ -525,7 +546,7 @@ export default function TeamVaultPanel({ connId }: { connId: string }) {
   return (
     <section
       data-testid="team-vault-section"
-      className="space-y-1.5 border-t border-border/50 pt-3"
+      className="flex flex-col gap-3 border-t border-border/50 pt-3"
     >
       <div className="flex items-center justify-between">
         <h3 className="flex items-center gap-1.5 text-sm font-medium text-foreground">
@@ -536,7 +557,7 @@ export default function TeamVaultPanel({ connId }: { connId: string }) {
           <Button
             variant="outline"
             size="sm"
-            className="h-7 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+            className={`h-7 ${HOVER_CLASS}`}
             aria-label={t("uitest:credentials.refreshButton")}
             onClick={() => void listQuery.refetch()}
           >
@@ -548,7 +569,7 @@ export default function TeamVaultPanel({ connId }: { connId: string }) {
           <Button
             variant="outline"
             size="sm"
-            className="h-7 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+            className={`h-7 ${HOVER_CLASS}`}
             onClick={() => setUploadOpen(true)}
           >
             <CloudUpload className="mr-1 h-4 w-4" />
@@ -558,7 +579,7 @@ export default function TeamVaultPanel({ connId }: { connId: string }) {
       </div>
 
       {listQuery.isError ? (
-        <div className="flex flex-col items-center gap-2 py-4">
+        <div className="flex flex-col items-center gap-3 py-4">
           <CircleAlert className="h-8 w-8 text-destructive/60" />
           <p className="text-sm text-destructive">
             {t("uitest:team.vaultLoadFailed", {
@@ -568,7 +589,7 @@ export default function TeamVaultPanel({ connId }: { connId: string }) {
           <Button
             variant="outline"
             size="sm"
-            className="hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+            className={HOVER_CLASS}
             onClick={() => void listQuery.refetch()}
           >
             {t("uitest:credentials.retry")}
@@ -587,9 +608,11 @@ export default function TeamVaultPanel({ connId }: { connId: string }) {
           {t("uitest:team.vaultEmpty")}
         </p>
       ) : (
-        (listQuery.data ?? []).map((row) => (
-          <VaultRow key={row.id} row={row} connId={connId} />
-        ))
+        <div className={LIST_FRAME_CLASS}>
+          {(listQuery.data ?? []).map((row) => (
+            <VaultRow key={row.id} row={row} connId={connId} />
+          ))}
+        </div>
       )}
 
       <UploadDialog

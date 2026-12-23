@@ -58,6 +58,7 @@ import {
   type FolderScope,
 } from "../../lib/case-table";
 import { useConfirm } from "../confirm-dialog";
+import { HOVER_CLASS } from "../ui-classes";
 import { FolderFormDialog } from "./folder-form-dialog";
 
 export interface FolderTreeProps {
@@ -251,8 +252,6 @@ const ROW_STATE_CLASS = (active: boolean) =>
   active
     ? "border-primary bg-primary-subtle font-medium text-primary"
     : "border-transparent hover:bg-primary-subtle hover:text-primary";
-const ROW_ACTION_HOVER =
-  "hover:bg-primary-subtle hover:text-primary hover:border-primary/30";
 const SELECT_BUTTON_CLASS =
   "flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary";
 const COUNT_CLASS = "ml-auto pl-2 text-xs tabular-nums text-muted-foreground";
@@ -345,7 +344,7 @@ function ToggleButton({
       aria-label={label}
       title={label}
       onClick={onToggle}
-      className={cn("h-6 w-6 text-muted-foreground", ROW_ACTION_HOVER)}
+      className={cn("h-6 w-6 text-muted-foreground", HOVER_CLASS)}
     >
       {icon}
     </Button>
@@ -606,9 +605,9 @@ interface RowAction {
   run: () => void;
   /** 在途：按钮显示禁用态——渲染成 aria-disabled，不用原生 disabled（与行
    *  菜单触发器同一口径，P3-87）；点击仍会走到 run，由 requestDelete 入口的
-   *  ref 守卫挡。这条路径的焦点落在确认框关闭上（useConfirm 的 AlertDialog
-   *  没有 trigger，Radix 关框时不还焦点），与是否原生禁用无关——记复杂度
-   *  台账 P3-90 */
+   *  ref 守卫挡。不用原生 disabled 的另一个理由：确认框关框时焦点还给打开那一刻
+   *  聚焦的元素（useConfirm 经 useReturnFocus，DR 批4 Task 9；台账 P3-90 清账），
+   *  通常就是这个删除按钮——原生 disabled 的按钮 focus() 无效，焦点会掉到 body */
   disabled?: boolean;
   /** 在途：图标换成转圈，按钮带 aria-busy */
   busy?: boolean;
@@ -634,7 +633,7 @@ function RowActions({ actions }: { actions: RowAction[] }) {
           onClick={action.run}
           className={cn(
             "pointer-events-auto h-6 w-6 text-muted-foreground",
-            ROW_ACTION_HOVER,
+            HOVER_CLASS,
             "aria-disabled:pointer-events-none aria-disabled:opacity-50",
           )}
         >

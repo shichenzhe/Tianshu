@@ -5,6 +5,10 @@
  * - 批量条（DR22）：选中不少于 1 行才出，「已选 N 项」；「取消选择」后消失。
  *   运行 / 移动到… / 优先级… / 启用 / 停用 / 删除各自的调用形状；改动用例
  *   的操作成功后失效 ["uitest","cases"] 并清空已选
+ * - 「运行」被禁用要有说明（DR 批4 Task 16，台账 P3-86 (4)；修复波 C1-1）：已有批量在跑
+ *   时批量条上出一行内联文字「已有批量运行在进行中」（不靠 title——原生 disabled 的
+ *   按钮鼠标悬停不出、键盘也到不了），「运行」改用 aria-disabled + 入口守卫（发起那一刻
+ *   焦点不丢）；没有批量在跑时不出这行
  * - 团队只读行（DR22、Review Focus 4）：启用、停用、删除跳过它们并提示
  *   「已跳过 M 个团队只读用例」；移动与优先级照常生效、不出跳过提示
  * - 500 上限（Review Focus 2）：一次选中超过 500 行时按钮全部禁用并写明
@@ -228,7 +232,6 @@ function renderList() {
 beforeEach(() => {
   useBatchRunStore.setState({
     progress: null,
-    result: null,
     counts: EMPTY_BATCH_COUNTS,
   });
   queryClient = new QueryClient({
@@ -355,6 +358,56 @@ describe("CaseListView 批量条（DR21 / DR22）", () => {
       within(screen.getByTestId("batch-bar")).getByText("团队只读"),
     ).toBeTruthy();
   });
+
+  it("已有批量在跑时「运行」改用 aria-disabled、原因写成批量条上的一行内联文字（不是 title）；没有批量在跑时不出这行（DR 批4 Task 16，台账 P3-86 (4)；修复波 C1-1）", async () => {
+    renderList();
+    await screen.findByText("登录冒烟");
+    selectRows(1, 2);
+    // 没有批量在跑：可点、没有说明那一行
+    expect(barButton("batch-run").hasAttribute("aria-disabled")).toBe(false);
+    expect(screen.queryByTestId("batch-run-hint")).toBeNull();
+    // 别处已在批量运行中（本页没发起）：照「进度条不依赖批量条」那条的做法进「批量运行中」
+    act(() =>
+      useBatchRunStore.getState().onBatchProgress({
+        phase: "started",
+        index: 3,
+        total: 5,
+        caseId: 999,
+      }),
+    );
+    await waitFor(() =>
+      expect(barButton("batch-run").getAttribute("aria-disabled")).toBe("true"),
+    );
+    // 说明出在批量条上（与超过上限的 batch.limit 同一先例），按钮不带 title、不是原生 disabled
+    expect(
+      within(screen.getByTestId("batch-bar")).getByTestId("batch-run-hint")
+        .textContent,
+    ).toBe("已有批量运行在进行中");
+    expect(barButton("batch-run").hasAttribute("title")).toBe(false);
+    expect(barButton("batch-run").hasAttribute("disabled")).toBe(false);
+    // 入口守卫：点它不发 runMany
+    fireEvent.click(barButton("batch-run"));
+    expect(UitestApi.runMany).not.toHaveBeenCalled();
+  });
+
+  it("键盘聚焦「运行」发起批量：发起那一刻按钮不是原生 disabled，焦点仍在它身上（与行内「运行」同口径）", async () => {
+    vi.mocked(UitestApi.runMany).mockReturnValue(
+      deferred<UitestBatchRunItem[]>().promise,
+    );
+    renderList();
+    await screen.findByText("登录冒烟");
+    selectRows(1, 2);
+    const run = barButton("batch-run");
+    act(() => {
+      run.focus();
+    });
+    expect(document.activeElement).toBe(run);
+    fireEvent.click(run);
+    await waitFor(() => expect(UitestApi.runMany).toHaveBeenCalledWith([1, 2]));
+    expect(run.getAttribute("aria-disabled")).toBe("true");
+    expect(run.hasAttribute("disabled")).toBe(false);
+    expect(document.activeElement).toBe(run);
+  });
 });
 
 describe("CaseListView 批量运行（DR23 / DR69）", () => {
@@ -372,6 +425,10 @@ describe("CaseListView 批量运行（DR23 / DR69）", () => {
     // 进度只走事件：没来事件时没有进度条；发起运行不清空选择
     expect(screen.queryByTestId("batch-progress")).toBeNull();
     expect(screen.getByText("已选 2 项")).toBeTruthy();
+    // 正在发起（runMany 没落定、还没来事件）：「运行」aria-disabled，但不带说明——
+    // 那一行只说「已有批量在跑」这一种原因（DR 批4 Task 16，台账 P3-86 (4)）
+    expect(barButton("batch-run").getAttribute("aria-disabled")).toBe("true");
+    expect(screen.queryByTestId("batch-run-hint")).toBeNull();
 
     act(() =>
       useBatchRunStore.getState().onBatchProgress({
@@ -385,8 +442,14 @@ describe("CaseListView 批量运行（DR23 / DR69）", () => {
       "1 / 2：登录冒烟",
     );
     expect(screen.getByRole("button", { name: "停止" })).toBeTruthy();
-    // 已有批量在跑：「运行」禁用（主进程同一时间也只许一个手动批量）
-    await waitFor(() => expect(barButton("batch-run").disabled).toBe(true));
+    // 已有批量在跑：「运行」aria-disabled（主进程同一时间也只许一个手动批量），
+    // 说明出在批量条上
+    await waitFor(() =>
+      expect(barButton("batch-run").getAttribute("aria-disabled")).toBe("true"),
+    );
+    expect(screen.getByTestId("batch-run-hint").textContent).toBe(
+      "已有批量运行在进行中",
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "停止" }));
     await waitFor(() =>
@@ -481,7 +544,7 @@ describe("CaseListView 批量运行（DR23 / DR69）", () => {
     expect(toast.error).not.toHaveBeenCalled();
   });
 
-  it("已有批量在跑时再点运行：主进程报错，原样 toast", async () => {
+  it("已有批量在跑时再点运行：主进程报错，toast 带原因（list.actionFailed 的「操作失败：」前缀，与其它批量操作同口径；修复波 C1-5）", async () => {
     vi.mocked(UitestApi.runMany).mockRejectedValue(
       new Error("已有批量运行在进行中"),
     );
@@ -490,11 +553,15 @@ describe("CaseListView 批量运行（DR23 / DR69）", () => {
     selectRows(1, 2);
     fireEvent.click(screen.getByTestId("batch-run"));
     await waitFor(() =>
-      expect(toast.error).toHaveBeenCalledWith("已有批量运行在进行中"),
+      expect(toast.error).toHaveBeenCalledWith(
+        "操作失败：已有批量运行在进行中",
+      ),
     );
     // 没能发起：没有进度条；「运行」恢复可点，选择还在
     expect(screen.queryByTestId("batch-progress")).toBeNull();
-    await waitFor(() => expect(barButton("batch-run").disabled).toBe(false));
+    await waitFor(() =>
+      expect(barButton("batch-run").hasAttribute("aria-disabled")).toBe(false),
+    );
     expect(screen.getByText("已选 2 项")).toBeTruthy();
   });
 
@@ -731,7 +798,10 @@ describe("CaseListView 批量操作与团队只读行（DR22、Review Focus 4）
     // 移动到…：页面层那个对话框，三个 id 原样交给 caseSetFolder
     fireEvent.click(screen.getByTestId("batch-move"));
     const dialog = await screen.findByRole("dialog");
-    expect(dialog.textContent).toContain("移动 3 个用例到");
+    // 标题是「移动 N 个用例」——不带「到」（目标目录是下一行的选择器；DR 批4 Task 16，台账 P3-86 (3)）
+    expect(
+      within(dialog).getByRole("heading", { name: "移动 3 个用例" }),
+    ).toBeTruthy();
     await selectOption(screen.getByLabelText("目录"), "支付");
     fireEvent.click(confirmButton());
     await waitFor(() =>
@@ -1002,7 +1072,10 @@ describe("CaseListView 加载态 / 出错态下的批量进度条", () => {
     vi.mocked(UitestApi.caseList).mockRejectedValue(new Error("磁盘坏了"));
     vi.mocked(UitestApi.runManyCancel).mockResolvedValue({ cancelled: true });
     renderList();
-    expect(await screen.findByText("用例加载失败：磁盘坏了")).toBeTruthy();
+    // 出错态是基件 load-states（DR 批4 修复波 S-1）：标题「用例加载失败」+ 一行原因
+    const error = await screen.findByTestId("cases-error");
+    expect(error.textContent).toContain("用例加载失败");
+    expect(within(error).getByText("磁盘坏了")).toBeTruthy();
     act(() =>
       useBatchRunStore.getState().onBatchProgress({
         phase: "started",

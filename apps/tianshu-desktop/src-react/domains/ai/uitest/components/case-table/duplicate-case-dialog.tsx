@@ -21,6 +21,10 @@
  *   按回车即「确定」。
  * - 表单状态放在内层组件里，它随对话框内容一起挂载、一起卸载：每次打开都
  *   以调用方当时给的源用例为准，上一次的输入不会带进来。
+ * - 关框后焦点还给打开它的入口（DR 批4 Task 9，裁定 B4-22 / 台账 P3-90）：经
+ *   hooks/use-return-focus 接 onCloseAutoFocus。三个入口都是菜单项（工具条
+ *   「新建用例 ▾ → 复制用例…」、行菜单「复制一份」、详情页标题行「⋯ → 复制一份」）
+ *   ——菜单项选中后马上卸载，调用方把各自的触发器经 returnFocusTo 传进来。
  */
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { TFunction } from "i18next";
@@ -48,11 +52,19 @@ import {
   type UitestFolderRow,
 } from "../../api/uitest.api";
 import { useFolderList } from "../../hooks/use-folder-list";
+import {
+  useReturnFocus,
+  type ReturnFocusTarget,
+} from "../../hooks/use-return-focus";
+import { POPOVER_CLASS } from "../ui-classes";
 import { enterToSubmit, FormField, FormFooter, FolderSelect } from "./selects";
 
 export interface DuplicateCaseDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** 关框后焦点还给谁；不给就还给 open 变真的那一拍聚焦的元素（经菜单项打开时
+   *  调用方要把触发器传进来——hooks/use-return-focus） */
+  returnFocusTo?: ReturnFocusTarget;
   /** 打开时选中的源用例（用例页的当前行）；null = 没有当前行，由用户在
    *  下拉里选 */
   source: UitestCaseRow | null;
@@ -65,6 +77,7 @@ export interface DuplicateCaseDialogProps {
 export function DuplicateCaseDialog({
   open,
   onOpenChange,
+  returnFocusTo,
   source,
   cases,
   workspaceId,
@@ -73,9 +86,15 @@ export function DuplicateCaseDialog({
   // 目录列表没到手时是 undefined（与「到手了但是空的」分开：源目录在不在列表
   // 里要等列表到了才判）
   const { data: folders } = useFolderList(workspaceId, { enabled: open });
+  const onCloseAutoFocus = useReturnFocus(open, {
+    returnFocusTo: () => returnFocusTo,
+  });
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="border border-border/50 rounded-lg shadow-lg">
+      <DialogContent
+        className={POPOVER_CLASS}
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
         <DialogHeader>
           <DialogTitle>{t("uitest:duplicate.title")}</DialogTitle>
         </DialogHeader>
@@ -275,7 +294,7 @@ function SourceSelect({ id, options, active, onChange }: SourceSelectProps) {
           {active?.name}
         </SelectValue>
       </SelectTrigger>
-      <SelectContent className="border border-border/50 rounded-lg shadow-lg">
+      <SelectContent className={POPOVER_CLASS}>
         {options.map((row) => (
           <SelectItem key={row.id} value={String(row.id)}>
             {row.name}

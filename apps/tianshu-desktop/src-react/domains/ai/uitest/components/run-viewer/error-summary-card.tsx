@@ -23,7 +23,8 @@ import { Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useCopyText } from "@/domains/ai/chat/hooks/use-copy-text";
 import type { UitestRunRow, UitestStepRow } from "../../api/uitest.api";
-import { HOVER_CLASS } from "../runs-classes";
+import { toCasePath } from "../../lib/case-detail-route";
+import { HOVER_CLASS } from "../ui-classes";
 import type { SentenceT } from "../../lib/step-sentence";
 
 export interface ErrorSummaryCardProps {
@@ -79,14 +80,15 @@ function errorText(
   return [...new Set([title, reason, runError].filter(hasText))].join("\n");
 }
 
-/** 「在编辑器里看这一步」的目标：用例编辑器落在这一步（?edit=1&step=N，
- *  step 是顶层序号）；没有失败步或用例查不到为 null（按钮不出） */
+/** 「在编辑器里看这一步」的目标：用例编辑器落在这一步（toCasePath 带 edit 与
+ *  step——?edit=1&step=N，step 是顶层序号）；没有失败步或用例查不到为 null
+ *  （按钮不出） */
 function editorPath(
   caseId: number | null,
   firstFailed: ErrorSummaryCardProps["firstFailed"],
 ): string | null {
   if (caseId === null || firstFailed === null) return null;
-  return `/module/ai/uitest/case/${caseId}?edit=1&step=${firstFailed.index}`;
+  return toCasePath(caseId, { edit: true, step: firstFailed.index });
 }
 
 export function ErrorSummaryCard(

@@ -24,8 +24,15 @@
  *   true）离开详情页去用例页——不走来路（来路可能是这次运行的结果页，那条运行已随
  *   用例级联删除）。删除在途期间外层停掉详情查询：删除成功后的 ["uitest","cases"]
  *   前缀失效不会把还挂着的本页重拉成「查无此用例」的空态（旧页同一道考虑）。
+ * - 「⋯」菜单项打开的对话框关框后焦点回到「⋯」触发器（DR 批4 Task 9，裁定
+ *   B4-22 / 台账 P3-90）：CaseHeader 把 triggerRef 随 onDuplicate / publish 的入参
+ *   传进来，随对话框的开合状态存着，再交给对话框的 useReturnFocus。
  * - 「返回」（B3-18）：判据是 lib/history-entry 的 hasPreviousEntry——站内历史里有前
  *   一项就后退，没有（直接落在页面上）去用例页。
+ * - 标签栏是共用基件 components/tab-bar 的 TabBar（DR 批4 Task 13；P3-104 清账主体：
+ *   roving tabindex、方向键、aria-controls 都在基件里——方向键切标签页同样写回
+ *   地址）；内容区那层是它的面板（id case-tabpanel，aria-labelledby 指向选中的
+ *   标签）。编辑态标签栏照常在（DR43：四个标签页在编辑态都还在），面板也照常。
  * 编辑态（DR43；裁定 B3-6 至 B3-8、B3-12、B3-21、B3-22）：
  * - 进入编辑态的五个入口——标题行「编辑」「录制」、信息条「编辑信息」、?edit=1、
  *   「恢复草稿」——都经 enterEdit：先记乐观锁基准（B3-7：进入那一刻的 updatedAt，
@@ -74,10 +81,10 @@ import {
   type UseQueryResult,
 } from "@tanstack/react-query";
 import { toast } from "sonner";
+import type { TFunction } from "i18next";
 import { serializeSteps } from "@tianshu/core/uitest/schema";
-import { CircleAlert, FileX, Loader2 } from "lucide-react";
+import { FileX, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import { useConfirm } from "../components/confirm-dialog";
 import {
@@ -100,6 +107,8 @@ import { VersionsTab } from "../components/case-detail/versions-tab";
 import { DuplicateCaseDialog } from "../components/case-table/duplicate-case-dialog";
 import { PublishCarryDialog } from "../components/case-table/publish-carry-dialog";
 import { EmptyState } from "../components/empty-state";
+import { LoadErrorState, LoadingState } from "../components/load-states";
+import { TabBar, type TabItem } from "../components/tab-bar";
 import {
   firstIncompleteStep,
   stepsDraftError,
@@ -111,12 +120,13 @@ import {
   useCaseDraft,
   type CaseEditDraft,
 } from "../components/editor/use-case-draft";
-import { HOVER_CLASS } from "../components/runs-classes";
+import { HOVER_CLASS } from "../components/ui-classes";
 import { folderListQueryOptions } from "../hooks/use-folder-list";
 import { invalidateAfterCaseWrite } from "../hooks/invalidate-after-case-write";
 import { useCaseActions, type CaseActions } from "../hooks/use-case-actions";
 import { useCaseRecorder, type CaseRecorder } from "../hooks/use-case-recorder";
 import { useRunStartedFollow } from "../hooks/use-run-observe";
+import type { ReturnFocusTarget } from "../hooks/use-return-focus";
 import { useTeamConnId } from "../hooks/use-team-conn-id";
 import {
   configJsonToWire,
@@ -138,7 +148,7 @@ import {
 import { isPublished } from "../lib/case-table";
 import { countSteps, tagsToArray } from "../lib/display";
 import { hasPreviousEntry } from "../lib/history-entry";
-import { RUNS_PATH, RUNS_PAGE_SIZE } from "../lib/run-list";
+import { RUNS_PAGE_SIZE, runLocation } from "../lib/run-list";
 
 // —— 保存链的本地字段 ——
 
@@ -281,56 +291,10 @@ function useBack(): () => void {
 /** 空操作占位：查看态下 ConfigTab 的 onChange（控件禁用，不会被调） */
 const notWired = (): void => {};
 
-// —— 三态里的两态 ——
-
-function CaseLoading(): JSX.Element {
-  const { t } = useTranslation(["uitest"]);
-  return (
-    <div
-      data-testid="case-detail-loading"
-      className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground"
-    >
-      <Loader2
-        className="h-4 w-4 animate-spin text-primary"
-        aria-hidden="true"
-      />
-      {t("uitest:detail.loading")}
-    </div>
-  );
-}
-
-function CaseLoadError({
-  error,
-  onRetry,
-}: {
-  error: Error | null;
-  onRetry: () => void;
-}): JSX.Element {
-  const { t } = useTranslation(["uitest", "common"]);
-  return (
-    <div
-      data-testid="case-detail-error"
-      className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center"
-    >
-      <CircleAlert
-        className="h-10 w-10 text-destructive/60"
-        aria-hidden="true"
-      />
-      <p className="text-sm text-destructive">
-        {t("uitest:detail.loadFailed", { message: mapIpcError(error) })}
-      </p>
-      <Button
-        type="button"
-        data-testid="case-detail-retry"
-        variant="outline"
-        className={HOVER_CLASS}
-        onClick={onRetry}
-      >
-        {t("common:retry")}
-      </Button>
-    </div>
-  );
-}
+// —— 三态里的读取中 / 读取失败直接用基件 components/load-states（DR 批4 修复波
+// S-1：此前这里私有的 CaseLoading / CaseLoadError 与基件同形，只差 testid、文案键与
+// 「原因拼在标题里」——原因改由基件的原因行出，标题键 detail.loadFailed 去掉
+// {{message}}）；查无此用例在下面 ——
 
 /** 查无此用例（B3-24）：页内空态——标题行只剩「返回」，正文是说明与「返回用例」；
  *  不 toast、不跳转（地址不变，用户看到的是为什么停在原地） */
@@ -369,52 +333,27 @@ function CaseMissing({ onBack }: { onBack: () => void }): JSX.Element {
 /** 四个标签页各自的计数；null = 还取不到（不显示数字） */
 type TabCounts = Record<CaseDetailTab, number | null>;
 
-/** 标签栏（DR39）：四个标签页带计数，点哪个把 tab 写回地址；当前项高亮 */
-function TabBar({
-  tab,
-  counts,
-  onSelect,
-}: {
-  tab: CaseDetailTab;
-  counts: TabCounts;
-  onSelect: (tab: CaseDetailTab) => void;
-}): JSX.Element {
-  const { t } = useTranslation(["uitest"]);
-  return (
-    <div
-      role="tablist"
-      aria-label={t("uitest:detail.tabs.label")}
-      className="flex shrink-0 items-center gap-1 border-b border-border/50 px-3"
-    >
-      {CASE_DETAIL_TABS.map((key) => {
-        const count = counts[key];
-        const active = tab === key;
-        const label = t(`uitest:detail.tabs.${key}`);
-        // 标签与计数写在同一个文本节点里：可访问名才是「运行记录 12」（可访问名的
-        // 计算会丢掉只含空白的文本节点、并裁掉每个文本节点两端的空白——拆成两个
-        // 节点就成了「运行记录12」）
-        const text = count === null ? label : `${label} ${count}`;
-        return (
-          <button
-            key={key}
-            type="button"
-            role="tab"
-            data-testid={`case-tab-${key}`}
-            aria-selected={active}
-            className={cn(
-              "flex items-center border-b-2 px-3 py-2 text-sm tabular-nums transition-colors",
-              active
-                ? "border-primary text-primary"
-                : "border-transparent text-muted-foreground hover:text-primary",
-            )}
-            onClick={() => onSelect(key)}
-          >
-            {text}
-          </button>
-        );
-      })}
-    </div>
-  );
+/** 内容区（标签页内容）的 id：标签栏每个标签的 aria-controls 都指它 */
+const CASE_TABPANEL_ID = "case-tabpanel";
+
+/** 标签栏的四个标签（DR39），计数拼进 label——null = 还取不到，不显示数字。
+ *  标签与计数写在同一个文字里：可访问名才是「运行记录 12」（可访问名的计算会
+ *  丢掉只含空白的文本节点、并裁掉每个文本节点两端的空白——拆成两个节点就成了
+ *  「运行记录12」） */
+function caseTabItems(
+  t: TFunction,
+  counts: TabCounts,
+): ReadonlyArray<TabItem<CaseDetailTab>> {
+  return CASE_DETAIL_TABS.map((key) => {
+    const label = t(`uitest:detail.tabs.${key}`);
+    const count = counts[key];
+    return {
+      key,
+      label: count === null ? label : `${label} ${count}`,
+      id: `case-tab-${key}`,
+      testId: `case-tab-${key}`,
+    };
+  });
 }
 
 /** 草稿提示条（R6 消费方契约）：persisted 且未在编辑才显示——restorePersisted 后
@@ -467,6 +406,11 @@ interface EditorSelect {
 
 // —— 就绪态 ——
 
+/** 复制用例对话框的开合：null = 关着；开着时带着关框后焦点还给谁——标题行
+ *  「⋯ → 复制一份」是菜单项，CaseHeader 把触发器随 onDuplicate 的入参传进来
+ *  （裁定 B4-22） */
+type DuplicateRequest = { returnFocusTo?: ReturnFocusTarget };
+
 /** 就绪态的页面：标题行 + 标签栏 + 信息条 / 信息表单 + 当前标签页（+ 编辑态的底部
  *  操作条）。以 row.id 为 key——换用例时标签页选择、叠加开关、编辑草稿等页面内状态
  *  随之复位 */
@@ -492,7 +436,7 @@ function CasePage({
   const published = isPublished(row);
   const teamConnId = useTeamConnId();
   const actions = useCaseActions({ row, teamConnId });
-  const [duplicateOpen, setDuplicateOpen] = useState(false);
+  const [duplicate, setDuplicate] = useState<DuplicateRequest | null>(null);
   const [saving, setSaving] = useState(false);
   // 配置校验没过时交给 ConfigTab 标红出问题的行（B3-12；保存被拦后才有内容）
   const [configIssues, setConfigIssues] = useState<ConfigIssue[]>([]);
@@ -615,9 +559,12 @@ function CasePage({
     );
   }
 
-  /** 进某次运行的结果页：压栈，来路 state 带用例 id（运行页的返回判据读它） */
-  const openRun = (runId: number) =>
-    navigate(`${RUNS_PATH}/${runId}`, { state: { caseId: row.id } });
+  /** 进某次运行的结果页：压栈，来路 state 带用例 id（运行页的返回判据读它；
+   *  地址经 runLocation 拼） */
+  const openRun = (runId: number) => {
+    const target = runLocation(runId, row.id);
+    navigate(target.pathname, { state: target.state });
+  };
 
   // 乐观锁基准（B3-7）：进入编辑态那一刻用例行的 updatedAt——保存时用它，不用保存
   // 那一拍的行值。五个入口都经 enterEdit 记它；盘上恢复的草稿不存基准，取恢复那一刻
@@ -915,7 +862,9 @@ function CasePage({
         onReplayHar={(name) => void run(name)}
         onRecord={() => enterEdit({ record: true })}
         onEdit={() => enterEdit()}
-        onDuplicate={() => setDuplicateOpen(true)}
+        onDuplicate={(options) =>
+          setDuplicate({ returnFocusTo: options?.returnFocusTo })
+        }
         actions={headerActions}
       />
       {persisted && !editing && (
@@ -925,9 +874,13 @@ function CasePage({
         />
       )}
       <TabBar
-        tab={query.tab}
-        counts={counts}
+        items={caseTabItems(t, counts)}
+        active={query.tab}
         onSelect={(tab) => writeQuery({ tab })}
+        variant="underline"
+        listClassName="flex shrink-0 items-center gap-1 border-b border-border/50 px-3"
+        label={t("uitest:detail.tabs.label")}
+        panelId={CASE_TABPANEL_ID}
       />
       <div className="shrink-0 border-b border-border/50 px-3 py-2">
         {editing && draft !== null ? (
@@ -952,7 +905,13 @@ function CasePage({
           />
         )}
       </div>
-      <div className="flex min-h-0 flex-1 flex-col gap-3 p-3">
+      {/* 标签页内容的面板：可访问名指向选中的标签（标签栏在编辑态照常在，面板也照常） */}
+      <div
+        id={CASE_TABPANEL_ID}
+        role="tabpanel"
+        aria-labelledby={`case-tab-${query.tab}`}
+        className="flex min-h-0 flex-1 flex-col gap-3 p-3"
+      >
         {query.tab === "steps" && (
           <StepsTab
             row={row}
@@ -1047,19 +1006,25 @@ function CasePage({
       {actions.confirmDialog}
       {/* 离开守卫的确认框 */}
       {leaveDialog}
-      {/* 登录态用例发布携带对话框：团队只读行没有发布入口，对话框也不挂 */}
+      {/* 登录态用例发布携带对话框：团队只读行没有发布入口，对话框也不挂；
+          关框后焦点还到标题行「⋯」触发器（publish 传进来的） */}
       {published ? null : (
         <PublishCarryDialog
           row={row}
           open={actions.carryOpen}
           onOpenChange={actions.setCarryOpen}
+          returnFocusTo={actions.carryReturnFocusTo}
           onPublish={(opts) => void actions.doPublish(opts)}
         />
       )}
-      {/* 复制用例对话框：源就是本用例，源下拉不给别的候选（cases=[]） */}
+      {/* 复制用例对话框：源就是本用例，源下拉不给别的候选（cases=[]）；关框后
+          焦点还到标题行「⋯」触发器 */}
       <DuplicateCaseDialog
-        open={duplicateOpen}
-        onOpenChange={setDuplicateOpen}
+        open={duplicate !== null}
+        onOpenChange={(open) => {
+          if (!open) setDuplicate(null);
+        }}
+        returnFocusTo={duplicate?.returnFocusTo}
         source={row}
         cases={[]}
         workspaceId={row.workspaceId}
@@ -1072,9 +1037,10 @@ export default function CaseDetailView(): JSX.Element {
   const { id } = useParams<{ id: string }>();
   const caseId = Number(id);
   const navigate = useNavigate();
-  const { starting, run } = useRunCase(caseId, (runId) =>
-    navigate(`${RUNS_PATH}/${runId}`, { state: { caseId } }),
-  );
+  const { starting, run } = useRunCase(caseId, (runId) => {
+    const target = runLocation(runId, caseId);
+    navigate(target.pathname, { state: target.state });
+  });
   // 删除进行中停掉详情查询（停用中的查询不算活动，前缀失效不重拉它）；取消或失败
   // 后恢复——恢复时数据已过期会重取一次
   const [detailHeld, setDetailHeld] = useState(false);
@@ -1088,13 +1054,21 @@ export default function CaseDetailView(): JSX.Element {
   if (row === undefined) {
     if (caseQuery.isError) {
       return (
-        <CaseLoadError
+        <LoadErrorState
+          testId="case-detail-error"
+          retryTestId="case-detail-retry"
+          titleKey="uitest:detail.loadFailed"
           error={caseQuery.error}
           onRetry={() => void caseQuery.refetch()}
         />
       );
     }
-    return <CaseLoading />;
+    return (
+      <LoadingState
+        testId="case-detail-loading"
+        messageKey="uitest:detail.loading"
+      />
+    );
   }
   if (row === null) return <CaseMissing onBack={back} />;
   return (

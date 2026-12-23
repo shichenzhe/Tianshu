@@ -3,14 +3,16 @@
  * 用例页的数据与视图状态（DR 批1 Task 13，规格 2026-12-19 DR14–DR17、DR21、
  * DR28）：四个查询并行——用例、目录、运行统计、工作空间列表（当前工作空间
  * 照旧取列表首个；还没解析出来时前三个查询不启用）。目录范围、筛选、统计条、
- * 排序、多选都收在这里，页面与表格只读结果。
+ * 排序、多选都收在这里，页面与表格只读结果；前四者的状态源由调用方给（DR 批4
+ * Task 12 起）——页面给地址（hooks/use-case-list-view），不还给组件状态，这里只
+ * 做派生（回落的生效值）与透传。
  * - rows 是经目录范围 → 筛选 → 统计条 → 排序之后的行；summary 只按目录范围内
  *   的全部行算，不受搜索、筛选和统计条影响（统计条要一直显示「一共多少」）。
  * - 运行统计查询失败不当成空集：空集会被读成「没有运行」。首次加载就失败的
- *   查询（没有数据可显示）进出错态（error 是它的原因），由页面显示「加载
- *   失败 + 重试」；已有数据时后台重拉失败不压掉页面（backgroundError，页面
- *   留着数据并提示原因——运行结束后的失效重拉失败一次，不能把可用的表格翻
- *   成出错页，DR 批1 Task 14）。
+ *   查询（没有数据可显示）进出错态（error 是它的原始 Error，页面交给基件
+ *   load-states 出「加载失败 + 原因 + 重试」）；已有数据时后台重拉失败不压掉页面
+ *   （backgroundError，页面留着数据并提示原因——运行结束后的失效重拉失败一次，
+ *   不能把可用的表格翻成出错页，DR 批1 Task 14）。
  * - 目录范围、筛选、统计条任一变化就清空已选——避免「选了却看不见」（DR21）。
  * - 统计条点的是「运行中」而这一格已经不在统计条上（它计数为 0 就不显示：
  *   运行结束了，或切到一个没有运行中用例的目录）时，生效的格回落到「全部」
@@ -24,12 +26,14 @@
  * - 用例行集变了（选中的用例在别处被删、重拉后不在列表里）时把已选收敛为
  *   与当前行集的交集（selection.retain）——批量条的计数与发给批量通道的
  *   caseIds 都不含看不见的 id。
- * - 选中的目录已经不在目录列表里（别处删了）时回到「全部用例」，目录范围不
- *   悬在一个不存在的目录上。
- * - 换一列排序时的起始方向：名称 A→Z；其余是各自的「要紧的在前」（P0 在前、
- *   步骤多的在前、失败在前、新的在前）。再点同一列就在升降序之间切换。
+ * - 选中的目录已经不在目录列表里（别处删了，或地址里写着一个不存在的目录）时
+ *   生效的范围回到「全部用例」——与统计条的回落同一做法（DR 批4 Task 12，台账
+ *   P3-86 (6)）：派生的生效范围保证数据到手那一帧不出空态，effect 负责把地址
+ *   改干净（看的是地址上的原值——看派生值的话永远不触发）。
+ * - 排序的三态循环（换列取起始方向；同一列起始方向 → 另一个方向 → 回缺省）在
+ *   lib/case-list-route 的 nextSort，这里只转调。
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo } from "react";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import {
@@ -40,8 +44,6 @@ import {
   type UitestFolderRow,
 } from "../api/uitest.api";
 import {
-  DEFAULT_CASE_SORT,
-  EMPTY_CASE_FILTER,
   allTags,
   filterCases,
   matchesChip,
@@ -58,14 +60,12 @@ import {
 import { useRowSelection, type RowSelection } from "./use-row-selection";
 import { useFolderList } from "./use-folder-list";
 import { useWorkspaceList } from "./use-uitest-workspace";
+import type { CaseViewState } from "./use-case-list-view";
+import type { BackgroundFailure } from "./use-background-failure-notice";
 
-/** 已有数据时的后台重拉失败（不进出错态）：原因与这是该查询第几次失败——
- *  页面按它提示，同一原因连着失败两次也各提示一次（点「刷新」失败不能像
- *  没反应） */
-export interface BackgroundFailure {
-  message: string;
-  attempt: number;
-}
+// 类型单份在 use-background-failure-notice（共用 hook 不反向依赖页面 hook 的类型，
+// DR 批4 修复波 C2-4）；这里原样再导出，持有者与调用方不动
+export type { BackgroundFailure } from "./use-background-failure-notice";
 
 export interface UseCaseTableResult {
   /** 当前工作空间（工作空间列表首个）；一个工作空间都没有时 undefined */
@@ -78,14 +78,17 @@ export interface UseCaseTableResult {
   statsById: ReadonlyMap<number, UitestCaseRunStat>;
   /** 首次加载中（还没有可显示的数据） */
   loading: boolean;
-  /** 第一个「没有数据可显示」的查询失败的原因（首次加载失败）；没有则 null */
-  error: string | null;
+  /** 第一个「没有数据可显示」的查询的失败（首次加载失败）；原始 Error 原样给——
+   *  页面交给基件 load-states，原因那一行由基件经 mapIpcError 出；没有则 null */
+  error: Error | null;
   /** 已有数据时后台重拉失败（页面留着数据并提示原因）；没有这样的失败则 null */
   backgroundError: BackgroundFailure | null;
   /** 有查询在途（刷新按钮转圈） */
   fetching: boolean;
   /** 启用中的查询一起重拉（刷新、重试）；没启用的不动 */
   refetch: () => Promise<void>;
+  /** 生效的目录范围：地址上的目录已不在列表里时是 "all"（派生回落；随后 effect
+   *  把地址改干净） */
   scope: FolderScope;
   setScope: (scope: FolderScope) => void;
   filter: CaseFilter;
@@ -112,31 +115,13 @@ const NO_FOLDERS: UitestFolderRow[] = [];
 const NO_IDS: number[] = [];
 const NO_STATS: UitestCaseRunStat[] = [];
 
-/** 换到一列时的起始方向 */
-const FIRST_CLICK_DIR: Record<CaseSortKey, CaseSort["dir"]> = {
-  default: "desc",
-  name: "asc",
-  priority: "desc",
-  steps: "desc",
-  lastStatus: "desc",
-  lastRunAt: "desc",
-};
-
-/** 点一次可排序表头之后的排序：当前列切换升降序，其它列从头开始 */
-function nextSort(prev: CaseSort, key: CaseSortKey): CaseSort {
-  if (prev.key === key) {
-    return { key, dir: prev.dir === "desc" ? "asc" : "desc" };
-  }
-  return { key, dir: FIRST_CLICK_DIR[key] };
-}
-
 interface CaseQueries {
   workspaceId: number | undefined;
   casesQuery: UseQueryResult<UitestCaseRow[]>;
   foldersQuery: UseQueryResult<UitestFolderRow[]>;
   statsQuery: UseQueryResult<UitestCaseRunStats>;
   loading: boolean;
-  error: string | null;
+  error: Error | null;
   backgroundError: BackgroundFailure | null;
   fetching: boolean;
   refetch: () => Promise<void>;
@@ -200,7 +185,7 @@ function useCaseQueries(): CaseQueries {
         (casesQuery.isPending ||
           foldersQuery.isPending ||
           statsQuery.isPending)),
-    error: failed === undefined ? null : mapIpcError(failed.error),
+    error: failed === undefined ? null : failed.error,
     // attempt 是该查询第几次失败：同一原因连着失败两次，页面也各提示一次
     backgroundError:
       stale === undefined
@@ -216,8 +201,8 @@ function useCaseQueries(): CaseQueries {
   };
 }
 
-/** 选中的目录已经不在目录列表里（别处删了）→ 回到「全部用例」。目录还没
- *  加载到时不动 */
+/** 选中的目录已经不在目录列表里（别处删了，或地址里写着一个不存在的目录）→ 把
+ *  地址上的那个目录改回「全部用例」。看的是地址上的原值：目录还没加载到时不动 */
 function useScopeFallback(
   scope: FolderScope,
   setScope: (scope: FolderScope) => void,
@@ -232,6 +217,17 @@ function useScopeFallback(
       setScope("all");
     }
   }, [folders, scope, setScope]);
+}
+
+/** 同一个回落的派生一半：目录列表已到、而选中的目录不在其中 → 生效的范围按
+ *  「全部用例」算（rows / summary / 清已选的键 / 返回给页面的都是它）——useScopeFallback
+ *  落地前的那一帧不出现空表 */
+function effectiveScope(
+  scope: FolderScope,
+  folders: UitestFolderRow[] | undefined,
+): FolderScope {
+  if (folders === undefined || typeof scope !== "number") return scope;
+  return folders.some((folder) => folder.id === scope) ? scope : "all";
 }
 
 /** 目录范围、筛选、生效的统计条格、工作空间任一变化（四者合起来的键变了）
@@ -270,14 +266,15 @@ function useChipFallback(
   }, [pickedChip, running, setChip]);
 }
 
-export function useCaseTable(): UseCaseTableResult {
+/** @param view 视图状态（目录范围、筛选、统计条、排序）——页面给地址
+ *  （useCaseListView）；这里不持有它们 */
+export function useCaseTable(view: CaseViewState): UseCaseTableResult {
   const queries = useCaseQueries();
-  const [scope, setScope] = useState<FolderScope>("all");
-  const [filter, setFilter] = useState<CaseFilter>(EMPTY_CASE_FILTER);
-  const [pickedChip, setChip] = useState<HealthChip>("all");
-  const [sort, setSort] = useState<CaseSort>(DEFAULT_CASE_SORT);
   const selection = useRowSelection();
   const { clear, retain } = selection;
+  // 点中的统计条格（地址上的值）；生效的格经 effectiveChip 派生
+  const pickedChip = view.chip;
+  const { filter } = view;
 
   const cases = queries.casesQuery.data ?? NO_ROWS;
   const folders = queries.foldersQuery.data ?? NO_FOLDERS;
@@ -291,7 +288,8 @@ export function useCaseTable(): UseCaseTableResult {
     [stats],
   );
 
-  useScopeFallback(scope, setScope, queries.foldersQuery.data);
+  useScopeFallback(view.scope, view.setScope, queries.foldersQuery.data);
+  const scope = effectiveScope(view.scope, queries.foldersQuery.data);
   useRetainSelection(retain, cases);
 
   const scoped = useMemo(
@@ -303,7 +301,7 @@ export function useCaseTable(): UseCaseTableResult {
     [scoped, statsById, runningCaseIds],
   );
   const chip = effectiveChip(pickedChip, summary);
-  useChipFallback(pickedChip, summary.running, setChip);
+  useChipFallback(pickedChip, summary.running, view.setChip);
   useClearSelectionOnChange(
     clear,
     JSON.stringify([queries.workspaceId, scope, filter, chip]),
@@ -316,14 +314,10 @@ export function useCaseTable(): UseCaseTableResult {
         filterCases(scoped, filter).filter((row) =>
           matchesChip(row, chip, statsById, runningCaseIds),
         ),
-        sort,
+        view.sort,
         statsById,
       ),
-    [scoped, filter, chip, sort, statsById, runningCaseIds],
-  );
-  const toggleSort = useCallback(
-    (key: CaseSortKey) => setSort((prev) => nextSort(prev, key)),
-    [],
+    [scoped, filter, chip, view.sort, statsById, runningCaseIds],
   );
 
   return {
@@ -339,13 +333,13 @@ export function useCaseTable(): UseCaseTableResult {
     fetching: queries.fetching,
     refetch: queries.refetch,
     scope,
-    setScope,
+    setScope: view.setScope,
     filter,
-    setFilter,
+    setFilter: view.setFilter,
     chip,
-    setChip,
-    sort,
-    toggleSort,
+    setChip: view.setChip,
+    sort: view.sort,
+    toggleSort: view.toggleSort,
     rows,
     summary,
     tagOptions,

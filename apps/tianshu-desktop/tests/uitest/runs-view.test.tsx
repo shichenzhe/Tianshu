@@ -3,9 +3,12 @@
  * 运行记录页 RunsView（DR 批2 Task 8；路由 /module/ai/uitest/runs；规格 DR2、DR35、
  * DR36、DR68、DR78，裁定 R-22 至 R-24；Review Focus 5 的后一半；终审修复 R-b1 /
  * R-b2 / R-b4 / R-b6）：
- * - 四态：读取中 / 出错且没有数据（重试重新取数；有数据时后台重取失败——运行列表
- *   不惊动用户，目录列表 toast，见下）/ 空两种（没有筛选、有筛选 + 清除筛选）/
- *   就绪；一个工作空间都没有时不算加载中
+ * - 四态：读取中 / 出错且没有数据（重试重新取数；换键——翻页 / 换筛选——后的取数
+ *   失败同样进出错态；同键的后台重取失败——运行列表不惊动用户，目录列表 toast，
+ *   见下）/ 空两种（没有筛选、有筛选 + 清除筛选）/ 就绪；一个工作空间都没有时不算
+ *   加载中
+ * - 加载判据含目录列表（DR 批4 Task 16，台账 P3-140）：运行列表先到、目录列表还没到
+ *   时停在读取态，不出一帧第二行全是「未分组」的表格
  * - 出错判定含目录列表的首次读取失败（否则所有行的第二行都静默显示「未分组」）；
  *   目录列表有数据之后的重取失败 toast 一次原因（批 1 用例页的口径）
  * - 表格八列（DR36）：状态、用例（第二行目录名，folderId 为 null 或目录已不在列表里
@@ -26,7 +29,8 @@
  * - 工作空间从有到无：占位的旧列表不留在页面上（落空态），「清理旧记录…」禁用
  * - 查询键里放语义筛选、不放算出来的时间下界（R-24）：停在「今天」上连续渲染不重取
  * - 清理对话框由工具条打开，真删成功后页面失效 ["uitest","runs"] 与预览
- *   ["uitest","prunePreview"]
+ *   ["uitest","prunePreview"]；关框后焦点回到入口按钮（DR 批4 Task 9，裁定 B4-22 /
+ *   台账 P3-90——没有触发器的对话框经 useReturnFocus 还焦点）
  * 路由壳照 run-view.test：createMemoryRouter + RouterProvider，运行结果页的落点是
  * 显示 pathname + search 的探针；useNavigate 部分替身（行点击断言调用参数，Link
  * 走真路由）；UitestApi / WorkspaceApi / sonner 替身；真实 i18n（zh-CN）据成品文案
@@ -64,18 +68,21 @@ import {
 } from "vitest";
 import "../../src-react/i18n";
 import type {
+  UitestFolderRow,
   UitestRunListPage,
   UitestRunListRow,
 } from "../../src-react/domains/ai/uitest/api/uitest.api";
 import type { WorkspaceRecord } from "../../src-react/domains/ai/api/workspace.api";
 import { formatDateTime } from "../../src-react/domains/ai/automation/lib/run-display";
 import {
+  cancelDialogExpectFocusBack,
   deferred,
   folder,
   installRadixStubs,
   removeRadixStubs,
   selectOption,
 } from "./case-table-test-utils";
+import { makeRunListRow } from "./run-test-utils";
 
 vi.mock("../../src-react/domains/ai/uitest/api/uitest.api", () => ({
   UitestApi: {
@@ -114,24 +121,7 @@ const STARTED_AT = "2026-12-19T08:05:00.000Z";
 function runRow(
   p: Partial<UitestRunListRow> & Pick<UitestRunListRow, "id">,
 ): UitestRunListRow {
-  return {
-    caseId: 12,
-    triggerType: "replay",
-    status: "passed",
-    passedSteps: 3,
-    failedSteps: 0,
-    totalSteps: 3,
-    durationMs: 1500,
-    error: null,
-    startedAt: STARTED_AT,
-    finishedAt: "2026-12-19T08:05:01.500Z",
-    failureCategory: null,
-    datasetIndex: null,
-    attempt: null,
-    caseName: "登录冒烟",
-    folderId: 3,
-    ...p,
-  };
+  return makeRunListRow({ caseId: 12, ...p });
 }
 
 /** 缺省五行：1 通过（目录「登录流程」）、2 失败（未分组、AI 触发、带 error）、
@@ -309,6 +299,39 @@ describe("RunsView 四态（DR35；Review Focus 5）", () => {
     );
   });
 
+  it("目录列表还没到：停在读取态，不出一帧「未分组」；目录列表到了那一行才显示目录名（P3-140）", async () => {
+    const folders = deferred<UitestFolderRow[]>();
+    vi.mocked(UitestApi.folderList).mockReturnValue(folders.promise);
+    renderRuns();
+    // 工作空间到了 → 运行列表（已落定）与目录列表（攥在手里）两个查询都发出。
+    // 查缓存要钉到工作空间 7 的那份（find 缺省精确匹配）：首帧还建过一份
+    // workspaceId 未解析、永不启用的同前缀查询
+    await waitFor(() => expect(UitestApi.folderList).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(
+        queryClient.getQueryCache().find({
+          queryKey: ["uitest", "runs", "list", 7],
+          exact: false,
+        })?.state.data,
+      ).toBe(PAGE),
+    );
+    await act(async () => {});
+    expect(UitestApi.folderList).toHaveBeenCalledWith(7);
+    // 运行列表有数据、目录列表未决：仍是读取态，表格不出（第 1 行带目录 3）
+    expect(screen.getByTestId("runs-loading").textContent).toContain(
+      "正在读取运行记录…",
+    );
+    expect(screen.queryByTestId("run-row-1")).toBeNull();
+    await act(async () => {
+      folders.resolve(FOLDERS);
+    });
+    expect(await screen.findByTestId("run-row-1")).toBeTruthy();
+    expect(
+      within(screen.getByTestId("run-row-1")).getByText("登录流程"),
+    ).toBeTruthy();
+    expect(screen.queryByTestId("runs-loading")).toBeNull();
+  });
+
   it("出错且没有数据：runs-error 出「运行记录读取失败」与原因、「重试」重新取数；有数据时后台重取失败不进出错态", async () => {
     vi.mocked(UitestApi.runListAll).mockRejectedValue(
       new Error("数据库已关闭"),
@@ -333,6 +356,20 @@ describe("RunsView 四态（DR35；Review Focus 5）", () => {
     });
     expect(screen.getByTestId("run-row-1")).toBeTruthy();
     expect(screen.queryByTestId("runs-error")).toBeNull();
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("换键（翻页 / 换筛选）后的取数失败同样进出错态——占位数据只在新键 pending 期间顶着，失败即落空；静默的只有同键的后台重取失败（DR 批4 修复波：RunsView 头注释改准的依据）", async () => {
+    const { router } = renderRuns();
+    await screen.findByTestId("run-row-1");
+    vi.mocked(UitestApi.runListAll).mockRejectedValue(
+      new Error("数据库已关闭"),
+    );
+    fireEvent.click(screen.getByTestId("runs-next"));
+    await waitFor(() => expect(searchOf(router)).toBe("?page=2"));
+    const error = await screen.findByTestId("runs-error");
+    expect(error.textContent).toContain("数据库已关闭");
+    expect(screen.queryByTestId("run-row-1")).toBeNull();
     expect(toast.error).not.toHaveBeenCalled();
   });
 
@@ -885,6 +922,49 @@ describe("RunsView 筛选写进 URL（R-22）", () => {
     });
   });
 
+  it("合成没等到 compositionend 输入框就失焦（兜底，DR 批4 修复波——与用例页 useSearchInput 的 C1-7 对称）：失焦那一刻清掉合成标记、以输入框此刻的值补排，到点写回；之后的输入照常排", async () => {
+    const { router } = renderRuns();
+    await screen.findByTestId("run-row-1");
+    const callsBefore = vi.mocked(UitestApi.runListAll).mock.calls.length;
+    vi.useFakeTimers();
+    const input = searchInput();
+    fireEvent.compositionStart(input);
+    fireEvent.change(input, { target: { value: "ni" } });
+    await advance(400);
+    // 合成里：不排，过了窗口也不写
+    expect(searchOf(router)).toBe("");
+    // 窗口失焦 / 切页之类没把合成收尾：失焦兜底
+    fireEvent.blur(input);
+    await advance(299);
+    expect(searchOf(router)).toBe("");
+    await advance(1);
+    expect(searchOf(router)).toBe("?q=ni");
+    expect(UitestApi.runListAll).toHaveBeenCalledTimes(callsBefore + 1);
+    // 标记已清：之后的输入照常排（不必等一个永远不会来的 compositionend）
+    fireEvent.change(input, { target: { value: "你好" } });
+    await advance(300);
+    expect(searchOf(router)).toBe("?q=%E4%BD%A0%E5%A5%BD");
+    expect(UitestApi.runListAll).toHaveBeenCalledTimes(callsBefore + 2);
+  });
+
+  it("不在合成中时失焦不做事：不打断到点中的防抖（击键 150 毫秒后才失焦，仍在 300 毫秒处写回——若被重排要到 450；修复波尾声 T4）、不额外排", async () => {
+    const { router } = renderRuns();
+    await screen.findByTestId("run-row-1");
+    vi.useFakeTimers();
+    const input = searchInput();
+    fireEvent.change(input, { target: { value: "ab" } });
+    await advance(150);
+    fireEvent.blur(input);
+    await advance(149);
+    // 第 299 毫秒：还没到点
+    expect(searchOf(router)).toBe("");
+    await advance(1);
+    // 第 300 毫秒：写了——失焦没有把计时器重新起算（重排的话这一拍还是空的）
+    expect(searchOf(router)).toBe("?q=ab");
+    await advance(400);
+    expect(searchOf(router)).toBe("?q=ab");
+  });
+
   it("URL 的 q 外来地变了（后退、深链接）：输入框跟着变；落地带 q 时输入框初值就是它", async () => {
     const { router } = renderRuns(
       "/module/ai/uitest/runs?q=%E8%A1%A8%E5%8D%95",
@@ -1162,5 +1242,22 @@ describe("RunsView 清理旧记录入口（DR37）", () => {
       offset: 0,
       limit: 50,
     });
+  });
+
+  it("「清理旧记录…」对话框点「取消」关框后焦点回到入口按钮（DR 批4 Task 9，裁定 B4-22 / 台账 P3-90：没有触发器的对话框经 useReturnFocus 记打开那一拍聚焦的元素）；没有真删", async () => {
+    vi.mocked(UitestApi.runPrune).mockResolvedValue({ count: 3, bytes: 4096 });
+    renderRuns();
+    await screen.findByTestId("run-row-1");
+    const entry = pruneButton();
+    act(() => {
+      entry.focus();
+    });
+    fireEvent.click(entry);
+    await cancelDialogExpectFocusBack(entry);
+    expect(
+      vi
+        .mocked(UitestApi.runPrune)
+        .mock.calls.filter(([input]) => input.dryRun === false),
+    ).toEqual([]);
   });
 });

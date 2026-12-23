@@ -14,8 +14,9 @@
  *   一个在 uitest-ipc-organize.ts，批量运行两个在 uitest-ipc-batch.ts，跨
  *   用例的运行查询（uitest:runListAll）与清理旧记录（uitest:runPrune）两个
  *   在 uitest-ipc-runs.ts，详情页四个（uitest:caseVersions / caseVersionGet
- *   / caseRollback / harList，DR 批3 Task 5）在 uitest-ipc-case-detail.ts，都
- *   由本文件末尾转调注册；
+ *   / caseRollback / harList，DR 批3 Task 5）在 uitest-ipc-case-detail.ts，
+ *   概览一个（uitest:overview，DR 批4 Task 3）在 uitest-ipc-overview.ts，
+ *   都由本文件末尾转调注册；
  *   handleUser userId）：
  *   CRUD 直通
  *   repo（caseCreate 多收目录与优先级两个可选键，DR 批1 Task 5 / DR67——目录
@@ -136,6 +137,7 @@ import { registerUitestOrganizeIpc } from "./uitest-ipc-organize";
 import { registerUitestBatchIpc } from "./uitest-ipc-batch";
 import { registerUitestRunsIpc } from "./uitest-ipc-runs";
 import { registerUitestCaseDetailIpc } from "./uitest-ipc-case-detail";
+import { registerUitestOverviewIpc } from "./uitest-ipc-overview";
 import type { BatchProgressEvent } from "./case-batch-run";
 import {
   resolveStorageState,
@@ -1088,8 +1090,9 @@ export async function replayCase(
  *  的运行查询通道 runListAll（Task 1）与清理旧记录通道 runPrune（Task 2）
  *  在 uitest-ipc-runs；DR 批3 Task 5 起末尾另调
  *  registerUitestCaseDetailIpc——详情页四通道 caseVersions / caseVersionGet
- *  / caseRollback / harList 在 uitest-ipc-case-detail；通道计数照实况数，
- *  见裁定 9） */
+ *  / caseRollback / harList 在 uitest-ipc-case-detail；DR 批4 Task 3 起末尾
+ *  另调 registerUitestOverviewIpc——概览通道 uitest:overview 在
+ *  uitest-ipc-overview；通道计数照实况数，见裁定 9） */
 export function registerUitestIpc(
   registry: ConnectionRegistry = serverConnections,
 ): void {
@@ -1973,4 +1976,10 @@ export function registerUitestIpc(
   // 读取 / 回滚，与已录 HAR 文件清单——归属校验与入参校验在
   // uitest-ipc-case-detail，版本差异摘要在那里现算（core 的 version-diff）
   registerUitestCaseDetailIpc();
+
+  // 概览通道（DR 批4 Task 3，DR66）：概览页的数据源——入参 { workspaceId,
+  // days }，时间窗 / 活动面 / 健康面 / 「需要关注」在主进程算好；恒四条
+  // 语句依次执行，归属过滤在 repo 的 SQL 里，入参校验与取数在
+  // uitest-ipc-overview。不带 deps：「现在」取真实时钟
+  registerUitestOverviewIpc();
 }

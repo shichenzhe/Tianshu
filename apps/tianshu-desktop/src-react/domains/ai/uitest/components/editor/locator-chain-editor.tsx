@@ -23,6 +23,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { HOVER_CLASS } from "../ui-classes";
 
 /** 六 by 枚举（Select 选项序，与 schema 判别联合一致） */
 const BY_VALUES: LocatorHint["by"][] = [
@@ -243,7 +244,7 @@ export function LocatorChainEditor({
           type="button"
           variant="outline"
           size="sm"
-          className="hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+          className={HOVER_CLASS}
           onClick={() => onChange([...chain, emptyHintOf("css")])}
         >
           <Plus className="h-3.5 w-3.5" />

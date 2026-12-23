@@ -11,6 +11,8 @@
  * - 只有残留目录（0 条、bytes > 0）：预览「没有早于 N 天的运行记录；将清理约 X 的
  *   残留目录」、「删除」可点，点了发 dryRun: false，成功 toast 是只清目录的变体
  *   （C-I1：主进程对「没有候选、只有孤儿目录」照删目录，界面上要走得到）
+ * - 真删结果 0 条且 0 字节（DR 批4 Task 16，台账 P3-140）：成功 toast 复用预览的
+ *   「这个范围之内没有可清理的记录」，不说「已清理约 0 B 的残留目录」
  * - 「删除」只在预览此刻可信时可点：预览成功后后台重取失败（同键失败保留上次的
  *   data）→ 禁用；真删成功之后到关框之间（退出动画期间）不可再点（C-M1）
  * - 确认：runPrune({ …, dryRun: false }) → 成功 toast、onPruned、关框；进行中按钮
@@ -240,6 +242,28 @@ describe("PruneRunsDialog（DR 批2 Task 8，DR37）", () => {
     );
     expect(onPruned).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("真删结果 0 条且 0 字节：成功 toast 是「这个范围之内没有可清理的记录」，不说「已清理约 0 B 的残留目录」（P3-140）", async () => {
+    // 预览 0 条 / 4096 字节（「删除」可点）；真删落定时 0 条 / 0 字节——预览之后残留目录已被别处清掉
+    stubPrune({ 30: { count: 0, bytes: 4096 } }, { count: 0, bytes: 0 });
+    const { onPruned } = renderDialog();
+    await screen.findByText(
+      "没有早于 30 天的运行记录；将清理约 4.0 KB 的残留目录",
+    );
+    expect(confirmButton().disabled).toBe(false);
+    fireEvent.click(confirmButton());
+    await waitFor(() =>
+      expect(UitestApi.runPrune).toHaveBeenCalledWith({
+        workspaceId: 7,
+        beforeDays: 30,
+        dryRun: false,
+      }),
+    );
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+    expect(toast.success).toHaveBeenCalledWith("这个范围之内没有可清理的记录");
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(onPruned).toHaveBeenCalledTimes(1);
   });
 
   it('预览键不在 ["uitest","runs"] 下：runStarted 对那个前缀的失效不再让开着的对话框重算预览（A-M7）', async () => {

@@ -302,6 +302,10 @@ export const IPC_INVOKE_ALLOWLIST = [
   // harList 该用例已录的 HAR 文件（名 / 字节数 / 修改时间，新到旧）——
   // 「运行 ▾」菜单挑一份录制回放的数据源
   "uitest:harList",
+  // overview（uitest DR 批4 Task 3，DR66）：概览页的数据源——入参 { workspaceId,
+  // days: 7|30 }，出参整份概览（时间窗 / 活动面 / 健康面 / 需要关注，主进程
+  // 算好，日期字段是 Date）；注册在 uitest-ipc-overview.ts
+  "uitest:overview",
   // 监控模块（token/工具监控）
   "monitor:stats",
   // 编排域（LangGraph）

@@ -65,7 +65,7 @@ import {
 } from "../../lib/version-diff-view";
 import { useConfirm } from "../confirm-dialog";
 import { EmptyState } from "../empty-state";
-import { HOVER_CLASS } from "../runs-classes";
+import { HOVER_CLASS } from "../ui-classes";
 import { VersionDiffPane } from "./version-diff-pane";
 
 export interface VersionsTabProps {

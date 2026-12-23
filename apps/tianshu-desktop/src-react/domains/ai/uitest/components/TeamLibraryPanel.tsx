@@ -210,7 +210,10 @@ function useFollowBell(
 /** 用例抖动徽标（工程版批 6 EN15；DR 批4 Task 11 起徽标本体是 StatusPill 的
  *  「不稳定」，裁定 B4-26）：flaky=false 零渲染（稳定失败/全通过不打扰）；
  *  tooltip 两句——近窗失败统计，retryCount===0（未配置重试）时追加「建议
- *  配置重试」联动提示（retryCount 由 flake-summary 端点随行附带） */
+ *  配置重试」联动提示（retryCount 由 flake-summary 端点随行附带）。徽标直接做
+ *  IconTooltip（TooltipTrigger asChild）的子元素：Slot 把处理器、data-state 与
+ *  ref 合并到它上面，StatusPill 透传到 DOM；tabIndex=0 让键盘聚焦也出提示
+ *  （旧的 FlakeBadge 只有悬停能出——DR 批4 修复波 B-1 顺带的改进） */
 function FlakePill({ row }: { row: TeamFlakeSummaryRow }) {
   const { t } = useTranslation(["uitest"]);
   if (!row.flaky) return null;
@@ -220,7 +223,7 @@ function FlakePill({ row }: { row: TeamFlakeSummaryRow }) {
   })}${row.retryCount === 0 ? ` ${t("uitest:flakeRetryHint")}` : ""}`;
   return (
     <IconTooltip label={label} side="top">
-      <StatusPill status="flaky" />
+      <StatusPill status="flaky" tabIndex={0} />
     </IconTooltip>
   );
 }

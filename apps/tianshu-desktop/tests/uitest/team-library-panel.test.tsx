@@ -67,6 +67,7 @@ import CaseLibraryApi, {
   CaseVersionConflictError,
 } from "../../src-react/domains/ai/uitest/api/case-library.api";
 import { UitestApi } from "../../src-react/domains/ai/uitest/api/uitest.api";
+import UitestRunApi from "../../src-react/domains/ai/uitest/api/uitest-run.api";
 import {
   WorkspaceApi,
   type WorkspaceRecord,
@@ -143,6 +144,27 @@ vi.mock(
 vi.mock("../../src-react/domains/ai/uitest/api/uitest.api", () => ({
   UitestApi: { casePullFromTeam: vi.fn() },
 }));
+
+// 团队运行面（uitest-run.api）：抖动徽标的聚合 flakeSummary 与关注铃铛的
+// followList 换成替身（DR 批4 修复波 B-1——不稳定徽标的悬停提示用例要给
+// flaky 行）；其余方法保持原样
+vi.mock(
+  "../../src-react/domains/ai/uitest/api/uitest-run.api",
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import("../../src-react/domains/ai/uitest/api/uitest-run.api")
+      >();
+    return {
+      ...actual,
+      default: {
+        ...actual.default,
+        flakeSummary: vi.fn(),
+        followList: vi.fn(),
+      },
+    };
+  },
+);
 
 vi.mock("../../src-react/domains/ai/api/workspace.api", () => ({
   WorkspaceApi: { list: vi.fn() },
@@ -272,6 +294,8 @@ beforeEach(() => {
   vi.mocked(UitestApi.casePullFromTeam)
     .mockReset()
     .mockResolvedValue({ caseId: 9, created: true });
+  vi.mocked(UitestRunApi.flakeSummary).mockReset().mockResolvedValue([]);
+  vi.mocked(UitestRunApi.followList).mockReset().mockResolvedValue([]);
   vi.mocked(CaseLibraryApi.list)
     .mockReset()
     .mockResolvedValue([centralCase({ id: "cc-1", name: "登录冒烟" })]);
@@ -866,6 +890,90 @@ describe("TeamLibraryPanel 拉取到本地（R68 UI 入口，终审 I1）", () =
     }
     // 对照：失效按前缀点名，不是把整个 uitest 域一并标脏
     expect(client.getQueryState(untouchedKey)?.isInvalidated).toBe(false);
+  });
+});
+
+// DR 批4 修复波 B-1（终审 B 座 Important 1）：徽标本体换成 StatusPill 后悬停提示
+// 整条失效——StatusPill 不转发 rest props 与 ref，IconTooltip（TooltipTrigger
+// asChild）合并到子元素上的处理器、data-state 与 ref 全被丢掉。这几条钉住修法：
+// 事件与 ref 落到徽标的 DOM 上，悬停与键盘聚焦都出提示，两句文案按 retryCount 分流。
+describe("TeamLibraryPanel 不稳定徽标的悬停提示（DR 批4 Task 11 / B4-26；修复波 B-1）", () => {
+  const TOOLTIP = "近 10 次运行中 3 次失败——通过/失败交替，属不稳定用例";
+  const RETRY_HINT = "该用例未配置失败重试，建议在用例配置中开启重试";
+  /** 抖动聚合行（近窗 10 次 3 次失败；retryCount 决定提不提重试建议） */
+  const flakeRow = (retryCount: number) => ({
+    centralCaseId: "cc-1",
+    flaky: true,
+    failedCount: 3,
+    passedCount: 7,
+    total: 10,
+    flakeRate: 0.3,
+    retryCount,
+  });
+
+  // 徽标聚合的能力门随 uitestRun：缺省夹具的连接不带它，这里换成带的。带上
+  // 之后 TeamRunPanel 也跟着挂载（订阅 server:event 走 window.ipcRenderer.on）
+  // ——给个空桩，取数照旧走各 API 的替身 / 原样失败
+  beforeEach(() => {
+    vi.stubGlobal("ipcRenderer", {
+      on: () => () => undefined,
+      invoke: () => Promise.reject(new Error("ipc 未接")),
+    });
+    vi.mocked(ServerApi.listConnections).mockResolvedValue({
+      activeConnId: "c1",
+      connections: [
+        conn({ capabilities: ["chat", "team", "caseLibrary", "uitestRun"] }),
+      ],
+    });
+  });
+  afterEach(() => {
+    vi.stubGlobal("ipcRenderer", undefined);
+  });
+
+  it("flaky=true 的行出「不稳定」徽标；pointerMove 后提示文字出现——触发器的 data-state 与 ref 落在徽标的 DOM 上", async () => {
+    vi.mocked(UitestRunApi.flakeSummary).mockResolvedValue([flakeRow(1)]);
+    renderPanel();
+    expect(await screen.findByText("登录冒烟")).toBeTruthy();
+    const pill = await screen.findByText("不稳定");
+    // Radix asChild 的合并落到了 DOM：触发器带 data-state、可键盘聚焦
+    expect(pill.getAttribute("data-state")).toBe("closed");
+    expect(pill.getAttribute("tabindex")).toBe("0");
+    expect(UitestRunApi.flakeSummary).toHaveBeenCalledWith(["cc-1"], "c1");
+    vi.useFakeTimers();
+    fireEvent.pointerMove(pill, { pointerType: "mouse" });
+    await act(async () => {
+      vi.advanceTimersByTime(1500);
+    });
+    expect(pill.getAttribute("data-state")).toBe("delayed-open");
+    // 整句精确匹配 = 只有近窗那句：retryCount 非 0 不追加重试建议
+    expect(screen.getByText(TOOLTIP)).toBeTruthy();
+  });
+
+  it("retryCount 为 0：提示追加「建议开启重试」；键盘聚焦徽标也出提示（tabIndex=0）", async () => {
+    vi.mocked(UitestRunApi.flakeSummary).mockResolvedValue([flakeRow(0)]);
+    renderPanel();
+    expect(await screen.findByText("登录冒烟")).toBeTruthy();
+    const pill = await screen.findByText("不稳定");
+    expect(pill.getAttribute("data-state")).toBe("closed");
+    // 真实聚焦（jsdom 只对带 tabindex 的元素派发 focus / focusin——这里也钉住了
+    // tabIndex=0；fireEvent.focus 只派发 focus，React 的 onFocus 听不到）
+    act(() => {
+      pill.focus();
+    });
+    expect(document.activeElement).toBe(pill);
+    // 提示是一个文本节点：近窗那句 + 空格 + 重试建议（整句精确匹配）
+    expect(await screen.findByText(`${TOOLTIP} ${RETRY_HINT}`)).toBeTruthy();
+    expect(pill.getAttribute("data-state")).toBe("instant-open");
+  });
+
+  it("flaky=false：零渲染（稳定失败 / 全通过不打扰）", async () => {
+    vi.mocked(UitestRunApi.flakeSummary).mockResolvedValue([
+      { ...flakeRow(1), flaky: false },
+    ]);
+    renderPanel();
+    expect(await screen.findByText("登录冒烟")).toBeTruthy();
+    await waitFor(() => expect(UitestRunApi.flakeSummary).toHaveBeenCalled());
+    expect(screen.queryByText("不稳定")).toBeNull();
   });
 });
 

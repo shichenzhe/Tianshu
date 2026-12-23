@@ -39,7 +39,7 @@ import {
 } from "@/domains/ai/automation/lib/run-display";
 import type { UitestRunListRow } from "../api/uitest.api";
 import { folderName, triggerTypeKey } from "../lib/display";
-import { RUNS_PATH } from "../lib/run-list";
+import { runLocation } from "../lib/run-list";
 import {
   BARE_TABLE_CLASS,
   HOVER_CLASS,
@@ -132,7 +132,8 @@ interface RowLinkProps {
 }
 
 /** 行内链接：做与点行同一件事。throughOwner 时拦掉路由的缺省导航、改调 onOpen——
- *  持有者经 onOpen 决定去哪（用例详情的 onOpenRun）；否则照常由路由导航 */
+ *  持有者经 onOpen 决定去哪（用例详情的 onOpenRun）；否则照常由路由导航（地址与
+ *  来路 state 经 runLocation 拼——state.caseId 是契约） */
 function RowLink({
   row,
   className,
@@ -140,11 +141,12 @@ function RowLink({
   onOpen,
   children,
 }: RowLinkProps): JSX.Element {
+  const target = runLocation(row.id, row.caseId);
   return (
     <Link
       data-testid={`run-row-link-${row.id}`}
-      to={`${RUNS_PATH}/${row.id}`}
-      state={{ caseId: row.caseId }}
+      to={target.pathname}
+      state={target.state}
       className={className}
       onClick={
         throughOwner

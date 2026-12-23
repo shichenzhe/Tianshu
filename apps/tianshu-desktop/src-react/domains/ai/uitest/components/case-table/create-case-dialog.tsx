@@ -12,7 +12,8 @@
  *   未分组；priority=0 是 P0，所以判的是给没给。
  * - 提交成功：成功提示 → 失效 ["uitest","cases"]（不带 workspaceId 的前缀键，
  *   新旧列表查询都命中）→ 关对话框 → 跳详情页的编辑态
- *   （/module/ai/uitest/case/<id>?edit=1，详情页接这个参数）。
+ *   （toCasePath(id, { edit: true })——/module/ai/uitest/case/<id>?edit=1，详情页
+ *   接这个参数）。
  * - 失败在对话框内统一 toast.error(mapIpcError(e)) 且不关——目录不存在这类
  *   原因是主进程给的中文原文，改一下就能重试，不必重填。提交进行中两个按钮
  *   都禁用，防重复提交、防提交到一半关掉。名称 / 入口地址 / 标签框里按回车
@@ -44,6 +45,7 @@ import {
   type UitestFolderRow,
   type UitestPriority,
 } from "../../api/uitest.api";
+import { toCasePath } from "../../lib/case-detail-route";
 import { tagsToJson } from "../../lib/display";
 import { useFolderList } from "../../hooks/use-folder-list";
 import {
@@ -179,7 +181,8 @@ function CreateCaseForm({
         queryKey: ["uitest", "cases"],
       });
       onDone();
-      navigate(`/module/ai/uitest/case/${row.id}?edit=1`);
+      // 跳详情页的编辑态（地址经 toCasePath 拼）
+      navigate(toCasePath(row.id, { edit: true }));
     } catch (e) {
       toast.error(mapIpcError(e));
     } finally {

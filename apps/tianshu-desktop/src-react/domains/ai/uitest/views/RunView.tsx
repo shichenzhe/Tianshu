@@ -86,11 +86,11 @@ import {
 import { useHealLaunch } from "../hooks/use-heal";
 import { useRunFrames, useRunStartedFollow } from "../hooks/use-run-observe";
 import { stepScreenshotsEnabled } from "../lib/case-config";
-import { caseDetailKey } from "../lib/case-detail-route";
+import { caseDetailKey, toCasePath } from "../lib/case-detail-route";
 import { isPublished } from "../lib/case-table";
 import { parseStepsOrEmpty } from "../lib/display";
 import { hasPreviousEntry } from "../lib/history-entry";
-import { RUNS_PATH } from "../lib/run-list";
+import { RUNS_PATH, runLocation } from "../lib/run-list";
 import {
   defaultStepIndex,
   effectiveStepSelection,
@@ -276,12 +276,13 @@ function useBack(): () => void {
  *  未到、来路也没带用例 id）时不订阅 */
 function useFollowNewRun(caseId: number | null): void {
   const navigate = useNavigate();
-  useRunStartedFollow(caseId, (id) =>
-    navigate(`/module/ai/uitest/runs/${id}`, {
-      replace: true,
-      state: { caseId },
-    }),
-  );
+  useRunStartedFollow(caseId, (id) => {
+    // 订阅只在 caseId 非 null 时挂（见 useRunStartedFollow），回调里它必非 null；
+    // runLocation 的 caseId 是数字（state.caseId 是契约），这里收一次类型
+    if (caseId === null) return;
+    const target = runLocation(id, caseId);
+    navigate(target.pathname, { replace: true, state: target.state });
+  });
 }
 
 /** 来路带来的用例 id（location.state.caseId）：是数字才有 */
@@ -362,7 +363,7 @@ function RunMissing({ caseId }: { caseId: number | null }): JSX.Element {
               <Button asChild>
                 <Link
                   data-testid="run-view-open-case-missing"
-                  to={`/module/ai/uitest/case/${caseId}`}
+                  to={toCasePath(caseId)}
                 >
                   {t("uitest:runView.openCase")}
                 </Link>

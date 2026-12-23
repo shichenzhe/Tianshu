@@ -85,6 +85,7 @@ import type {
   UitestFolderRow,
   UitestRunStatus,
 } from "../../api/uitest.api";
+import { toCasePath } from "../../lib/case-detail-route";
 import {
   caseTags,
   isPublished,
@@ -93,7 +94,7 @@ import {
   type CaseSortKey,
 } from "../../lib/case-table";
 import { countSteps, folderName } from "../../lib/display";
-import { RUNS_PATH } from "../../lib/run-list";
+import { runLocation } from "../../lib/run-list";
 import { folderNamesOf } from "../../hooks/use-folder-list";
 import type { RowSelection } from "../../hooks/use-row-selection";
 import type { RunLauncher } from "../../hooks/use-run-launcher";
@@ -360,7 +361,7 @@ const CaseTableRow = memo(function CaseTableRow({
     <TableRow
       data-testid={`case-row-${row.id}`}
       className={cn("group cursor-pointer", TABLE_BODY_ROW_BORDER_CLASS)}
-      onClick={() => navigate(`/module/ai/uitest/case/${row.id}`)}
+      onClick={() => navigate(toCasePath(row.id))}
     >
       <TableCell className="w-10" onClick={stopRowClick}>
         <Checkbox
@@ -410,7 +411,7 @@ function NameCell({ row, flaky }: { row: UitestCaseRow; flaky: boolean }) {
   return (
     <TableCell className="max-w-[280px]">
       <Link
-        to={`/module/ai/uitest/case/${row.id}`}
+        to={toCasePath(row.id)}
         data-testid={`case-name-link-${row.id}`}
         className={cn(
           "block truncate font-medium text-foreground hover:text-primary hover:underline",
@@ -491,7 +492,8 @@ function LastRunLink({
       className="cursor-pointer rounded hover:text-primary focus-visible:ring-1 focus-visible:ring-primary"
       onClick={(event) => {
         stopRowClick(event);
-        navigate(`${RUNS_PATH}/${runId}`, { state: { caseId: row.id } });
+        const target = runLocation(runId, row.id);
+        navigate(target.pathname, { state: target.state });
       }}
     >
       {children}

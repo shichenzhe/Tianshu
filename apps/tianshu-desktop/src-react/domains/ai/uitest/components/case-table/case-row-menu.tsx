@@ -58,6 +58,7 @@ import { cn } from "@/lib/utils";
 import type { UitestCaseRow } from "../../api/uitest.api";
 import { useCaseActions, type CaseActions } from "../../hooks/use-case-actions";
 import type { ReturnFocusTarget } from "../../hooks/use-return-focus";
+import { toCasePath } from "../../lib/case-detail-route";
 import { isPublished, toPriority } from "../../lib/case-table";
 import { POPOVER_CLASS } from "../ui-classes";
 import { BusyMenuTrigger } from "./busy-menu-trigger";
@@ -121,7 +122,8 @@ function useRowMenuActions({
   const actions = useCaseActions({ row, teamConnId });
 
   return {
-    openDetail: () => navigate(`/module/ai/uitest/case/${row.id}`),
+    // 查看（不带 edit）：详情页落在查看态
+    openDetail: () => navigate(toCasePath(row.id)),
     // 中心 id 编码后再拼进查询串：含 & / # / 空格时参数不会被截
     openInTeam: () =>
       navigate(

@@ -147,7 +147,7 @@ import {
 import { isPublished } from "../lib/case-table";
 import { countSteps, tagsToArray } from "../lib/display";
 import { hasPreviousEntry } from "../lib/history-entry";
-import { RUNS_PATH, RUNS_PAGE_SIZE } from "../lib/run-list";
+import { RUNS_PAGE_SIZE, runLocation } from "../lib/run-list";
 
 // —— 保存链的本地字段 ——
 
@@ -604,9 +604,12 @@ function CasePage({
     );
   }
 
-  /** 进某次运行的结果页：压栈，来路 state 带用例 id（运行页的返回判据读它） */
-  const openRun = (runId: number) =>
-    navigate(`${RUNS_PATH}/${runId}`, { state: { caseId: row.id } });
+  /** 进某次运行的结果页：压栈，来路 state 带用例 id（运行页的返回判据读它；
+   *  地址经 runLocation 拼） */
+  const openRun = (runId: number) => {
+    const target = runLocation(runId, row.id);
+    navigate(target.pathname, { state: target.state });
+  };
 
   // 乐观锁基准（B3-7）：进入编辑态那一刻用例行的 updatedAt——保存时用它，不用保存
   // 那一拍的行值。五个入口都经 enterEdit 记它；盘上恢复的草稿不存基准，取恢复那一刻
@@ -1079,9 +1082,10 @@ export default function CaseDetailView(): JSX.Element {
   const { id } = useParams<{ id: string }>();
   const caseId = Number(id);
   const navigate = useNavigate();
-  const { starting, run } = useRunCase(caseId, (runId) =>
-    navigate(`${RUNS_PATH}/${runId}`, { state: { caseId } }),
-  );
+  const { starting, run } = useRunCase(caseId, (runId) => {
+    const target = runLocation(runId, caseId);
+    navigate(target.pathname, { state: target.state });
+  });
   // 删除进行中停掉详情查询（停用中的查询不算活动，前缀失效不重拉它）；取消或失败
   // 后恢复——恢复时数据已过期会重取一次
   const [detailHeld, setDetailHeld] = useState(false);

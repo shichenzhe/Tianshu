@@ -42,7 +42,7 @@ import {
 } from "../../api/uitest.api";
 import type { CaseRecorder } from "../../hooks/use-case-recorder";
 import { parseStepsOrError } from "../../lib/display";
-import { RUNS_PATH } from "../../lib/run-list";
+import { runLocation } from "../../lib/run-list";
 import { groupRunSteps, snapshotMatchesSteps } from "../../lib/run-viewer";
 import StepsEditor from "../editor/steps-editor";
 import type { CaseEditDraft } from "../editor/use-case-draft";
@@ -237,10 +237,14 @@ function StepPane({
     () => (detail === null ? null : groupRunSteps(detail.steps, steps)),
     [detail, steps],
   );
-  const openStep = (index: number) =>
-    navigate(`${RUNS_PATH}/${lastRunId}?step=${index}`, {
-      state: { caseId: row.id },
-    });
+  // 进结果页并选中这一步（?step=N）：地址与来路 state 经 runLocation 拼——
+  // state.caseId 是契约（运行被清理时结果页据此给「打开用例」）。清单只在有最近
+  // 运行时渲染（lastRunId 非 null），这里再收一次类型
+  const openStep = (index: number) => {
+    if (lastRunId === null) return;
+    const target = runLocation(lastRunId, row.id);
+    navigate(`${target.pathname}?step=${index}`, { state: target.state });
+  };
   return (
     <div
       data-testid="case-steps-tab"

@@ -81,9 +81,9 @@ import {
   DEFAULT_RUN_LIST_QUERY,
   RUNS_LIST_KEY_PREFIX,
   RUN_CHIPS,
-  RUNS_PATH,
   parseRunListQuery,
   runChips,
+  runLocation,
   toRunListInput,
   toRunListSearchParams,
   totalPages,
@@ -462,9 +462,12 @@ function RunsPane({ state }: { state: RunsPageState }): JSX.Element {
   // 列表留在页面上
   const page =
     state.workspaceId === undefined ? EMPTY_PAGE : (state.data ?? EMPTY_PAGE);
-  // 行点击：进这次运行的结果页，来路带上用例 id（运行被清理时结果页据此给「打开用例」）
-  const openRun = (row: UitestRunListRow) =>
-    navigate(`${RUNS_PATH}/${row.id}`, { state: { caseId: row.caseId } });
+  // 行点击：进这次运行的结果页，来路带上用例 id（运行被清理时结果页据此给「打开
+  // 用例」——地址经 runLocation 拼，state.caseId 是契约）
+  const openRun = (row: UitestRunListRow) => {
+    const target = runLocation(row.id, row.caseId);
+    navigate(target.pathname, { state: target.state });
+  };
   const noWorkspace = state.workspaceId === undefined;
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 p-3">

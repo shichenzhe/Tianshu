@@ -4,7 +4,8 @@
  * 一列行，每行三块——
  * - 状态徽标（lib/overview-view 的 attentionPill：不稳定一律 flaky、从未运行一律 never、
  *   其余取最新一次运行的状态）；
- * - 两行文字：用例名是进详情页的链接（CASE_PATH/<id>）；下面一句说明（attentionNote：
+ * - 两行文字：用例名是进详情页的链接（地址经 lib/case-detail-route 的 toCasePath
+ *   拼）；下面一句说明（attentionNote：
  *   连续失败 N 次 / 近 10 次 N 次失败 / 优先级 P，没有运行记录——「没有运行记录」
  *   的行里有运行被清理光的用例，文案因此不说「从未」），最近运行时间非空时接
  *   「 · 」和相对时间（lib/relative-time，详情页信息条同一把尺）；
@@ -26,7 +27,7 @@ import { Link } from "react-router-dom";
 import { Loader2, Play, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { OverviewAttentionItem } from "../../api/uitest-overview.api";
-import { CASE_PATH } from "../../lib/case-detail-route";
+import { toCasePath } from "../../lib/case-detail-route";
 import { attentionNote, attentionPill } from "../../lib/overview-view";
 import { relativeTimeKey } from "../../lib/relative-time";
 import { HOVER_CLASS } from "../ui-classes";
@@ -75,7 +76,7 @@ function AttentionRow({
       <StatusPill status={attentionPill(item)} />
       <div className="min-w-0 flex-1">
         <Link
-          to={`${CASE_PATH}/${item.caseId}`}
+          to={toCasePath(item.caseId)}
           className="block truncate text-sm font-medium text-foreground hover:text-primary hover:underline"
         >
           {item.name}

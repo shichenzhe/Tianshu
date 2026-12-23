@@ -6,7 +6,7 @@
  *   ——不是运行状态，不用 StatusPill。kind 不显示（取值只有 storageState 一种）。
  * - 大小只给字节数（credentials.byteSize）：凭据内容不回显（spec §4.3）。
  * - 被这些用例使用（UsedByCell，B4-23）：没有引用显示「—」；引用一个或两个直接列
- *   用例名，各自是进详情页的 Link（title 是全名）；超过两个先列前两个、其余折叠成
+ *   用例名，各自是进详情页的 Link（地址经 toCasePath 拼；title 是全名）；超过两个先列前两个、其余折叠成
  *   「+N」按钮，点一下展开这一行——展开是行内状态，不进地址，别的行不受影响。
  *   按钮的可访问名说「再显示 N 个用例」（可见文字只有「+N」）；展开后按钮自己
  *   卸载，焦点移到新露出的第一个链接上（DR 批4 修复波 B-3）。
@@ -48,7 +48,7 @@ import { formatDateTime } from "@/domains/ai/automation/lib/run-display";
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import { UitestApi, type UitestCredentialRow } from "../../api/uitest.api";
 import type { ReturnFocusTarget } from "../../hooks/use-return-focus";
-import { CASE_PATH } from "../../lib/case-detail-route";
+import { toCasePath } from "../../lib/case-detail-route";
 import { useConfirm } from "../confirm-dialog";
 import {
   BARE_TABLE_CLASS,
@@ -197,7 +197,7 @@ function UsedByCell({ row }: { row: UitestCredentialRow }): JSX.Element {
             key={use.caseId}
             ref={index === USED_BY_VISIBLE ? firstRevealedRef : undefined}
             data-testid={`credential-use-${use.caseId}`}
-            to={`${CASE_PATH}/${use.caseId}`}
+            to={toCasePath(use.caseId)}
             title={use.name}
             className={USE_LINK_CLASS}
           >

@@ -16,6 +16,12 @@
  *   此前工具条与页面各抄一份）。
  * - RUNS_PATH 是运行记录页的路由路径：表格里行链接、运行结果页的「返回」、页面
  *   自己的回写都从这里取（Task 8 修复轮 2：此前三个文件各抄一份）。
+ * - runLocation 是进运行结果页的单份地址构造器（DR 批4 修复波 C2-5；与
+ *   lib/case-detail-route 的 toCasePath 对称）：契约——渲染层进结果页的每个入口
+ *   都经它、都带 state.caseId。结果页的「运行已被清理」态靠 state.caseId 才给得出
+ *   「打开用例」（地址上只有 runId，那次运行没了就查不到它是哪个用例的）；手拼
+ *   `{ pathname, state }` 漏了 state 时那里不出路。要选步（?step=N）的入口在
+ *   pathname 后自己接查询串，state 照旧取它给的。
  * 零 React 依赖；一律不改入参。
  */
 import type { TFunction } from "i18next";
@@ -34,6 +40,21 @@ export type RunRange = "today" | "7d" | "30d" | "all";
 
 /** 运行记录页的路由路径（在 uitest 模块壳下） */
 export const RUNS_PATH = "/module/ai/uitest/runs";
+
+/** 进运行结果页的地址：pathname 给 navigate 的第一个参数或 Link 的 to，state 给
+ *  navigate 的选项 / Link 的 state 属性（react-router 不从 to 里读 state——不能把
+ *  整个对象当 to 传） */
+export interface RunLocation {
+  pathname: string;
+  state: { caseId: number };
+}
+
+/** 运行结果页（某一次运行）的地址 + 来路 state：进结果页的每个入口都经它、都带
+ *  state.caseId——结果页「运行已被清理」态的「打开用例」靠它（DR 批4 修复波
+ *  C2-5）。每次调用给新的 state 对象 */
+export function runLocation(runId: number, caseId: number): RunLocation {
+  return { pathname: `${RUNS_PATH}/${runId}`, state: { caseId } };
+}
 
 /** 服务端分页的页大小（DR36） */
 export const RUNS_PAGE_SIZE = 50;

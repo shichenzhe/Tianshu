@@ -26,7 +26,7 @@ import {
   type UitestRunListRow,
 } from "../../api/uitest.api";
 import { folderNamesOf, useFolderList } from "../../hooks/use-folder-list";
-import { RUNS_PATH } from "../../lib/run-list";
+import { RUNS_PATH, runLocation } from "../../lib/run-list";
 import { RunTable } from "../runs-table";
 import { RunsLoadError, RunsLoading } from "../runs-states";
 import { SectionCard } from "./section-card";
@@ -91,9 +91,12 @@ export function RecentRunsCard({
     () => folderNamesOf(folders.data),
     [folders.data],
   );
-  // 行点击：进这次运行的结果页，来路带上用例 id（运行记录页的 openRun 同一款）
-  const openRun = (row: UitestRunListRow) =>
-    navigate(`${RUNS_PATH}/${row.id}`, { state: { caseId: row.caseId } });
+  // 行点击：进这次运行的结果页，来路带上用例 id（运行记录页的 openRun 同一款——
+  // 地址经 runLocation 拼，state.caseId 是契约）
+  const openRun = (row: UitestRunListRow) => {
+    const target = runLocation(row.id, row.caseId);
+    navigate(target.pathname, { state: target.state });
+  };
   return (
     <SectionCard
       title={t("uitest:overview.recentTitle")}

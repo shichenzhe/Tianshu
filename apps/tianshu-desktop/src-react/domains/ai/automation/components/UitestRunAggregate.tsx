@@ -7,7 +7,9 @@
  * 「查看用例」：条目带 runId 进那次运行的结果页 /module/ai/uitest/runs/:runId，
  * 带 state.caseId——结果页的「这次运行不存在或已被清理」态靠它出「打开用例」
  * （运行已被清理时不用另兜底）；没有 runId（case_missing / skipped）才跳用例
- * /module/ai/uitest/case/:id（DR 批4 Task 16，裁定 B4-41）。防御性解析（T3 known
+ * /module/ai/uitest/case/:id（DR 批4 Task 16，裁定 B4-41）。两个地址都经 uitest
+ * 渲染层的单份构造器拼（runLocation / toCasePath，DR 批4 修复波 C1-13、C2-5）。
+ * 防御性解析（T3 known
  * boundary：64KB 截断可致非法 JSON）——失败显示降级文案不崩；空数组
  * （executeUitestTask 批前异常路径恒写 "[]"）显错误文案不渲染空盒。
  * 工程版批 6 扩（EN16）：failed 项带 failureHint 时状态徽标旁追加
@@ -18,6 +20,8 @@ import { useNavigate, type NavigateFunction } from "react-router-dom";
 import { ChevronRight } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { toCasePath } from "@/domains/ai/uitest/lib/case-detail-route";
+import { runLocation } from "@/domains/ai/uitest/lib/run-list";
 import { formatDuration, localizeRunError } from "../lib/run-display";
 import type { RunRecord, UitestResultItem } from "../api/automation.api";
 
@@ -94,12 +98,11 @@ function parseAggregate(
  *  才直接跳用例，不带 state（目标就是用例页） */
 function viewCase(navigate: NavigateFunction, item: UitestResultItem): void {
   if (item.runId === undefined) {
-    navigate(`/module/ai/uitest/case/${item.caseId}`);
+    navigate(toCasePath(item.caseId));
     return;
   }
-  navigate(`/module/ai/uitest/runs/${item.runId}`, {
-    state: { caseId: item.caseId },
-  });
+  const target = runLocation(item.runId, item.caseId);
+  navigate(target.pathname, { state: target.state });
 }
 
 export function UitestRunAggregate({ run }: { run: RunRecord }) {

@@ -50,6 +50,7 @@
     "viewAll": "View all",
     "loading": "Loading overview…",
     "loadFailed": "Failed to load the overview",
+    "refetchFailed": "Failed to refresh the overview: {{message}}",
     "healUnavailable": "Couldn't load this run. Try again from its result page"
   },
   "credentials": {

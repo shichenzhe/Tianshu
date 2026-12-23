@@ -50,6 +50,7 @@
     "viewAll": "查看全部",
     "loading": "正在读取概览…",
     "loadFailed": "概览读取失败",
+    "refetchFailed": "概览刷新失败：{{message}}",
     "healUnavailable": "拿不到这次运行的详情，请到运行结果页里再试"
   },
   "credentials": {

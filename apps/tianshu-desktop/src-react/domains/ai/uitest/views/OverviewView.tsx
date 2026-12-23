@@ -47,12 +47,19 @@ import { ReasonChart } from "../components/overview/reason-chart";
 import { RecentRunsCard } from "../components/overview/recent-runs-card";
 import { SectionCard } from "../components/overview/section-card";
 import { useHealLaunch } from "../hooks/use-heal";
+import { useBackgroundFailureNotice } from "../hooks/use-background-failure-notice";
 import { useOverviewPage, type OverviewPageState } from "../hooks/use-overview";
 import { useRunLauncher, type RunLauncher } from "../hooks/use-run-launcher";
 import { overviewCards, type CardValue } from "../lib/overview-view";
 
 export default function OverviewView(): JSX.Element {
   const state = useOverviewPage();
+  // 有数据之后的重取失败（空态「刷新」、失效后的重取）：提示一次原因，页面照旧
+  // ——与用例页 / 运行记录页共用 hooks/use-background-failure-notice
+  useBackgroundFailureNotice(
+    state.backgroundError,
+    "uitest:overview.refetchFailed",
+  );
   if (state.loading) return <OverviewLoading />;
   if (state.error !== null) {
     return (

@@ -327,6 +327,29 @@ describe("OverviewView 四态（DR3；Review Focus）", () => {
       expect(UitestOverviewApi.overview).toHaveBeenCalledTimes(2),
     );
   });
+
+  it("用例空态点「刷新」失败：提示一次原因，空态留着（不能像没反应）", async () => {
+    vi.mocked(UitestOverviewApi.overview)
+      .mockResolvedValueOnce(
+        makeOverview({
+          health: {
+            caseCount: 0,
+            failing: 0,
+            failingStreak3: 0,
+            flaky: 0,
+            attention: [],
+          },
+        }),
+      )
+      .mockRejectedValueOnce(new Error("数据库已关闭"));
+    renderOverview();
+    expect(await screen.findByText("还没有用例")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "刷新" }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+    expect(firstErrorToast()).toBe("概览刷新失败：数据库已关闭");
+    expect(screen.getByText("还没有用例")).toBeTruthy();
+    expect(screen.queryByTestId("overview-error")).toBeNull();
+  });
 });
 
 /** 有用例、但整个时间窗口一次运行都没有（Review Focus 2 的边界）：用例总数仍是 10；
@@ -468,6 +491,48 @@ describe("OverviewView 指标卡与时间范围（DR48、DR49）", () => {
     expect(screen.getByTestId("overview-card-runs").textContent).toContain(
       "较前 30 天多 6 次",
     );
+  });
+
+  it("切到近 30 天后新键取数失败：进出错态（概览读取失败 + 原因 + 重试），不是静默留着旧范围的数字；重试取到后回来", async () => {
+    // 占位数据只在新键 pending 期间顶着：新键失败时查询是 error 态、data 为空
+    // ——按「出错且没有数据」处理，出错态本身就是反馈（不另弹 toast）
+    vi.mocked(UitestOverviewApi.overview)
+      .mockResolvedValueOnce(makeOverview())
+      .mockRejectedValueOnce(new Error("数据库已关闭"));
+    renderOverview();
+    await ready();
+    await selectOption(screen.getByTestId("overview-range"), "近 30 天");
+    const error = await screen.findByTestId("overview-error");
+    expect(error.textContent).toContain("概览读取失败");
+    expect(error.textContent).toContain("数据库已关闭");
+    expect(screen.queryByTestId("overview-cards")).toBeNull();
+    expect(toast.error).not.toHaveBeenCalled();
+    vi.mocked(UitestOverviewApi.overview).mockResolvedValueOnce(
+      makeOverview({ days: 30 }),
+    );
+    fireEvent.click(screen.getByTestId("overview-retry"));
+    expect(await screen.findByTestId("overview-cards")).toBeTruthy();
+    expect(screen.queryByTestId("overview-error")).toBeNull();
+  });
+
+  it("有数据之后的后台重取失败（runFinished 的整体失效）：toast 一次原因，仪表盘照旧；同一原因再失败一次再提示一次", async () => {
+    const { queryClient } = renderOverview();
+    await ready();
+    expect(toast.error).not.toHaveBeenCalled();
+    vi.mocked(UitestOverviewApi.overview).mockRejectedValue(
+      new Error("数据库已关闭"),
+    );
+    const refail = () =>
+      act(async () => {
+        await queryClient.invalidateQueries({ queryKey: ["uitest"] });
+      });
+    await refail();
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+    expect(firstErrorToast()).toBe("概览刷新失败：数据库已关闭");
+    expect(screen.getByTestId("overview-cards")).toBeTruthy();
+    expect(screen.queryByTestId("overview-error")).toBeNull();
+    await refail();
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(2));
   });
 
   it("切范围是 replace：后退一步离开概览，不在两个范围之间倒", async () => {

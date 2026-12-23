@@ -21,14 +21,18 @@
  *   会短暂保留旧空间的数字（本地查询，通常几十毫秒）。noWorkspace 只看工作空间列表
  *   （workspaceId 解析得出来没有），不看占位数据——一个工作空间都没有时即便概览
  *   查询手里还有上一份数据，页面也落空态（views/OverviewView 的分流同样不看它）。
- *   换键后新键取数失败而手里有占位数据时，按「有数据之后的重取失败」处理：页面照旧、
- *   不进出错态（运行记录页换筛选失败同款）。
+ *   占位数据只在新键 pending 期间顶着：换键后新键取数失败时查询是 error 态、
+ *   data 为空，按「出错且没有数据」进出错态（重试）——出错态本身就是反馈。
+ *   有数据之后的同键重取失败（空态点「刷新」、runFinished 失效后的重取）才是
+ *   backgroundError：页面照旧、经 useBackgroundFailureNotice 提示一次原因
+ *   （DR 批4 修复波 B-4；此前空态点「刷新」失败像没反应）。
  * - refetch 重拉启用中的查询：没启用的查询不参与（refetch 对禁用的查询照样发请求，
  *   RunsView 同理）——出错态的「重试」与空态的「刷新」都走它。
  */
 import { useCallback } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import {
   UitestOverviewApi,
   type OverviewDays,
@@ -39,6 +43,7 @@ import {
   parseOverviewDays,
   toOverviewSearch,
 } from "../lib/overview-view";
+import type { BackgroundFailure } from "./use-case-table";
 import { useWorkspaceList } from "./use-uitest-workspace";
 
 export interface OverviewPageState {
@@ -52,6 +57,10 @@ export interface OverviewPageState {
   loading: boolean;
   /** 首次读取就失败的那一个查询的原因（工作空间或概览） */
   error: Error | null;
+  /** 有数据时的重取失败（换键失败不在此列——那是出错态）：原因与这是该查询
+   *  第几次失败——页面按它提示一次，同一原因连着失败两次也各提示一次（用例页 /
+   *  运行记录页同口径）；没有这样的失败为 null */
+  backgroundError: BackgroundFailure | null;
   /** 工作空间列表到了且是空的（只看工作空间列表，不看概览的占位数据） */
   noWorkspace: boolean;
   /** 概览查询取数中：已有数据后的后台重取，或换键期间占位数据顶着的新键取数
@@ -76,7 +85,7 @@ function useOverviewQuery(
 }
 
 /** 跨用例的概览；出错只算首次读取就失败的（没有数据可显示）。有数据之后的重取
- *  失败：页面照旧，这里不报 */
+ *  失败：页面照旧，这里给 backgroundError 让页面提示 */
 export function useOverviewPage(): OverviewPageState {
   const [searchParams, setSearchParams] = useSearchParams();
   const days = parseOverviewDays(searchParams);
@@ -86,6 +95,11 @@ export function useOverviewPage(): OverviewPageState {
   const overview = useOverviewQuery(workspaceId, days);
   const failed = [workspaces, overview].find(
     (item) => item.error !== null && item.data === undefined,
+  );
+  // 有数据而出了错的那一个（换键失败时 data 为空，不在此列——走上面的 failed）：
+  // attempt 是该查询第几次失败
+  const stale = [workspaces, overview].find(
+    (item) => item.error !== null && item.data !== undefined,
   );
   // 没启用的查询不参与重拉：refetch 对禁用的查询照样发请求（RunsView 同理）
   const refetchable = enabled ? [workspaces, overview] : [workspaces];
@@ -101,6 +115,13 @@ export function useOverviewPage(): OverviewPageState {
     data: overview.data,
     loading: workspaces.isPending || (enabled && overview.isPending),
     error: failed === undefined ? null : failed.error,
+    backgroundError:
+      stale === undefined
+        ? null
+        : {
+            message: mapIpcError(stale.error),
+            attempt: stale.errorUpdateCount,
+          },
     noWorkspace: workspaces.isSuccess && !enabled,
     fetching: overview.isFetching,
     refetch: async () => {

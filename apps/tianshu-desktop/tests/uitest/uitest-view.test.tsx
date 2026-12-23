@@ -162,6 +162,10 @@ describe("UitestView 模块壳与路由", () => {
       expect(tabs.map((a) => a.getAttribute("aria-selected"))).toEqual(
         selected,
       );
+      // 选中的 tabIndex 0、其余 -1（roving tabindex；DR 批4 修复波 C1-11）
+      expect(tabs.map((a) => a.tabIndex)).toEqual(
+        selected.map((value) => (value === "true" ? 0 : -1)),
+      );
       // 面板的 aria-labelledby 跟着选中的那个标签走
       const active = tabs.find(
         (a) => a.getAttribute("aria-selected") === "true",
@@ -213,6 +217,14 @@ describe("UitestView 模块壳与路由", () => {
         `${UITEST_PATH}/runs`,
       ),
     );
+    // 跟过去之后「运行」是选中的那个：tabIndex 0、其余 -1（DR 批4 修复波 C1-11）。
+    // 顶栏槽位里的标签是壳按选中项造的元素，上面点的是标签自己那层路由器里的
+    // 链接——壳在自己的路由器下换到「运行」之后重新注册的那一份才是选中后的样子
+    cleanup();
+    renderShell(`${UITEST_PATH}/runs`);
+    expect(headerTabs().map((tab) => tab.tabIndex)).toEqual([
+      -1, -1, 0, -1, -1,
+    ]);
   });
 
   it("TeamView：URL 带 focus 时把它交给团队面板，消费后清掉这个参数（replace：后退回用例页不带回焦点）", async () => {

@@ -797,7 +797,7 @@ describe("CaseDetailView 标签页、计数与步骤叠加（DR39 / DR42 / B3-14
     expect(panels[0]!.id).toBe(stepsTab.getAttribute("aria-controls"));
   });
 
-  it("方向键切标签页写回地址（P3-104）：聚焦「步骤」按 → → 地址 ?tab=runs（replace，不堆历史），焦点落在「运行记录」", async () => {
+  it("方向键切标签页写回地址（P3-104）：聚焦「步骤」按 → → 地址 ?tab=runs（replace，不堆历史），焦点落在「运行记录」，面板的可访问名跟着换成它（DR 批4 修复波 C1-11）", async () => {
     const { router } = renderCaseView();
     await screen.findByText("登录冒烟");
     const stepsTab = screen.getByTestId("case-tab-steps");
@@ -806,6 +806,9 @@ describe("CaseDetailView 标签页、计数与步骤叠加（DR39 / DR42 / B3-14
     await waitFor(() => expect(router.state.location.search).toBe("?tab=runs"));
     expect(router.state.historyAction).toBe("REPLACE");
     expect(document.activeElement).toBe(screen.getByTestId("case-tab-runs"));
+    expect(screen.getByRole("tabpanel").getAttribute("aria-labelledby")).toBe(
+      "case-tab-runs",
+    );
   });
 
   // 规格 DR43（补充）：「四个标签页在编辑态都还在」——编辑态没有的是标题行的

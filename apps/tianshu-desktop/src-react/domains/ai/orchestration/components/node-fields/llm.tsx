@@ -92,6 +92,20 @@ export function LlmNodeFields({
     }
   }
 
+  /** 输出 token 预算（GLM 等 thinking 模型的思考计入预算——SDK 缺省
+   * ChatAnthropic 4096 易被吃满致正文空串；空串清除回落 SDK 缺省） */
+  function patchMaxTokens(raw: string) {
+    const trimmed = raw.trim();
+    if (trimmed === "") {
+      onPatch({ maxTokens: undefined });
+      return;
+    }
+    const value = Number(trimmed);
+    if (Number.isInteger(value) && value >= 1) {
+      onPatch({ maxTokens: value });
+    }
+  }
+
   return (
     <>
       <Field label={t("chat:orchestration.editor.model")}>
@@ -194,6 +208,19 @@ export function LlmNodeFields({
           step={0.1}
           value={node.temperature ?? ""}
           onChange={(e) => patchTemperature(e.target.value)}
+        />
+      </Field>
+      <Field
+        label={t("chat:orchestration.editor.maxTokens")}
+        hint={t("chat:orchestration.editor.maxTokensHint")}
+      >
+        <Input
+          className="h-8"
+          type="number"
+          min={1}
+          step={1}
+          value={node.maxTokens ?? ""}
+          onChange={(e) => patchMaxTokens(e.target.value)}
         />
       </Field>
       <div className="flex flex-col gap-1">

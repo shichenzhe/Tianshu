@@ -1439,6 +1439,8 @@
       "prompt": "提示词",
       "promptHint": "支持模板变量：input.输入名 / nodes.节点ID.output / date / weekday / time（双花括号包裹）",
       "temperature": "温度 0-2（可选）",
+      "maxTokens": "最大输出 Token（可选）",
+      "maxTokensHint": "留空用模型缺省（anthropic 族缺省 4096；GLM 等思考型模型的思考计入预算，建议调大）",
       "tools": "启用工具",
       "toolsHint": "开启后该节点按 agent 步骤执行，可设工具白名单",
       "whitelist": "工具白名单",

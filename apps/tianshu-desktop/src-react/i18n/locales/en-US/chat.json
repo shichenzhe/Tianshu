@@ -1375,6 +1375,8 @@
       "prompt": "Prompt",
       "promptHint": "Template variables: input.<name> / nodes.<id>.output / date / weekday / time (wrapped in double braces)",
       "temperature": "Temperature 0-2 (optional)",
+      "maxTokens": "Max output tokens (optional)",
+      "maxTokensHint": "Leave empty for the model default (Anthropic family defaults to 4096; raise it for thinking models like GLM whose reasoning counts against the budget)",
       "tools": "Enable tools",
       "toolsHint": "Run this node as an agent step with an optional tool whitelist",
       "whitelist": "Tool whitelist",

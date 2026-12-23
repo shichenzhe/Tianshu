@@ -317,42 +317,58 @@ describe("自动化任务页远程主机（适配器映射）", () => {
   });
 
   it("stats：远程态拉原始行集 → computeStats 客户端聚合（挂账收口）", async () => {
-    const now = Date.now();
-    remoteGraphApi.automationStatsRaw.mockResolvedValue({
-      runs: [
-        {
-          id: 11,
-          status: "success",
-          startedAt: new Date(now - 600_000).toISOString(),
-          taskName: "远程任务GUI验证",
-        },
-        {
-          id: 12,
-          status: "failed",
-          error: "boom",
-          startedAt: new Date(now - 3600_000).toISOString(),
-          taskName: "远程任务GUI验证",
-        },
-      ],
-      errorTasks: [{ id: 3, name: "异常任务", statusNote: "执行失败" }],
-    });
-    const stats = await AutomationApi.stats();
-    expect(remoteGraphApi.automationStatsRaw).toHaveBeenCalledWith(
-      expect.any(String),
-      "conn-x",
-    );
-    expect(stats.today.total).toBe(2);
-    expect(stats.today.success).toBe(1);
-    expect(stats.today.failed).toBe(1);
-    expect(stats.attention).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ kind: "taskError", name: "异常任务" }),
-        expect.objectContaining({ kind: "failedRun", runId: 12 }),
-      ]),
-    );
-    expect(stats.errorTaskCount).toBe(1);
-    // trend 7 天、今日桶非空
-    expect(stats.trend).toHaveLength(7);
-    expect(invoke).not.toHaveBeenCalled();
+    // 钉在本地时间午夜后半小时：统计按本地日历日算「今天」，昨天的不算。
+    // 用真实时钟的话，这条用例在 00:00–01:00 之间跑会失败——夹具里的
+    // 「一小时前」落到了昨天
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 24, 0, 30, 0));
+    try {
+      const now = Date.now();
+      remoteGraphApi.automationStatsRaw.mockResolvedValue({
+        runs: [
+          {
+            id: 10,
+            status: "success",
+            startedAt: new Date(now - 2_400_000).toISOString(), // 昨天 23:50
+            taskName: "远程任务GUI验证",
+          },
+          {
+            id: 11,
+            status: "success",
+            startedAt: new Date(now - 600_000).toISOString(), // 今天 00:20
+            taskName: "远程任务GUI验证",
+          },
+          {
+            id: 12,
+            status: "failed",
+            error: "boom",
+            startedAt: new Date(now - 1_200_000).toISOString(), // 今天 00:10
+            taskName: "远程任务GUI验证",
+          },
+        ],
+        errorTasks: [{ id: 3, name: "异常任务", statusNote: "执行失败" }],
+      });
+      const stats = await AutomationApi.stats();
+      expect(remoteGraphApi.automationStatsRaw).toHaveBeenCalledWith(
+        expect.any(String),
+        "conn-x",
+      );
+      // 昨天那条不计入今天
+      expect(stats.today.total).toBe(2);
+      expect(stats.today.success).toBe(1);
+      expect(stats.today.failed).toBe(1);
+      expect(stats.attention).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ kind: "taskError", name: "异常任务" }),
+          expect.objectContaining({ kind: "failedRun", runId: 12 }),
+        ]),
+      );
+      expect(stats.errorTaskCount).toBe(1);
+      // trend 7 天、今日桶非空
+      expect(stats.trend).toHaveLength(7);
+      expect(invoke).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -17,7 +17,14 @@
  * 先例 tests/ai/file-window/module-route-guard.test.tsx（同一套装配）。
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 
 // 模块级 router 单例 import 期即读初始 hash：hoisted 先行设为模块根
 vi.hoisted(() => {
@@ -113,6 +120,17 @@ function headerTabs(): HTMLElement[] {
   return within(header.container).getAllByRole("tab");
 }
 
+/** 顶栏各标签的选中态。壳在 useEffect 里往 store 写槽位——懒加载视图第一
+ *  次解析发生在 act 之外时，DOM 提交与被动 effect 之间有一个窗口，findByTestId
+ *  一落定就同步取会读到还没注册的槽位（空数组）；这里等它注册上再比 */
+async function expectHeaderSelected(selected: string[]): Promise<void> {
+  await waitFor(() =>
+    expect(
+      headerTabs().map((tab) => tab.getAttribute("aria-selected")),
+    ).toEqual(selected),
+  );
+}
+
 describe("uitest 模块路由表（routes/index.tsx，真实 router）", () => {
   // 第二行是任务 8 留下的用例（DR 批4 Task 13 补）：模块根带尾斜杠——路由照常匹配
   // index 渲染概览、地址原样不重定向；壳的选中判定归一尾斜杠，「概览」照样选中
@@ -131,9 +149,7 @@ describe("uitest 模块路由表（routes/index.tsx，真实 router）", () => {
       );
       expect(router.state.location.pathname).toBe(pathname);
       expect(screen.queryByTestId("cases-view")).toBeNull();
-      expect(
-        headerTabs().map((tab) => tab.getAttribute("aria-selected")),
-      ).toEqual(["true", "false", "false", "false", "false"]);
+      await expectHeaderSelected(["true", "false", "false", "false", "false"]);
     },
   );
 
@@ -155,9 +171,7 @@ describe("uitest 模块路由表（routes/index.tsx，真实 router）", () => {
       const shell = view.parentElement;
       expect(shell?.classList.contains("flex-col")).toBe(true);
       expect(shell?.parentElement).toBe(screen.getByTestId("ai-layout"));
-      expect(
-        headerTabs().map((tab) => tab.getAttribute("aria-selected")),
-      ).toEqual(selected);
+      await expectHeaderSelected(selected);
     },
   );
 
@@ -169,9 +183,7 @@ describe("uitest 模块路由表（routes/index.tsx，真实 router）", () => {
     expect(router.state.location.pathname).toBe("/module/ai/uitest/runs");
     expect(screen.queryByTestId("run-view")).toBeNull();
     expect(screen.queryByTestId("cases-view")).toBeNull();
-    expect(
-      headerTabs().map((tab) => tab.getAttribute("aria-selected")),
-    ).toEqual(["false", "false", "true", "false", "false"]);
+    await expectHeaderSelected(["false", "false", "true", "false", "false"]);
   });
 
   it("用例详情 /module/ai/uitest/case/:id 渲染在模块壳下（DR 批3 Task 13-A）：壳是它的父节点，顶栏槽位注册着分段标签、「用例」选中（路径不命中分区，壳回落 cases——DR1）", async () => {
@@ -182,9 +194,7 @@ describe("uitest 模块路由表（routes/index.tsx，真实 router）", () => {
     expect(shell?.classList.contains("flex-col")).toBe(true);
     expect(shell?.parentElement).toBe(screen.getByTestId("ai-layout"));
     expect(router.state.location.pathname).toBe("/module/ai/uitest/case/9");
-    expect(
-      headerTabs().map((tab) => tab.getAttribute("aria-selected")),
-    ).toEqual(["false", "true", "false", "false", "false"]);
+    await expectHeaderSelected(["false", "true", "false", "false", "false"]);
   });
 
   it("/module/ai/uitest/runs/:id 渲染在模块壳下（DR 批2 Task 7）", async () => {
@@ -198,6 +208,6 @@ describe("uitest 模块路由表（routes/index.tsx，真实 router）", () => {
     expect(router.state.location.pathname).toBe("/module/ai/uitest/runs/12");
     // 用例列表是另一个子路由，不同时挂
     expect(screen.queryByTestId("cases-view")).toBeNull();
-    expect(headerTabs().length).toBeGreaterThan(0);
+    await waitFor(() => expect(headerTabs().length).toBeGreaterThan(0));
   });
 });

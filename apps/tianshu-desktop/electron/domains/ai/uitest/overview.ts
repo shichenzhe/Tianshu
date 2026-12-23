@@ -393,7 +393,8 @@ type ItemComparer = (
   b: OverviewAttentionItem,
 ) => number;
 
-/** 最近运行时间降序——没有的（从未有过运行）排在有的之后 */
+/** 最近运行时间降序——没有的（`lastRunAt` 为空：没有已收口的运行——从未运行，
+ *  或运行被「清理旧记录」删光）排在有的之后 */
 function compareLatestDesc(a: Date | null, b: Date | null): number {
   if (a === b) return 0;
   if (a === null) return 1;

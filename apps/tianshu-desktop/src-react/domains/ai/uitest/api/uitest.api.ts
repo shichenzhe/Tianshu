@@ -86,7 +86,9 @@ export interface UitestCaseRow {
   createdBySessionId: number | null;
   createdAt: string;
   updatedAt: string;
-  /** 最近一次完成运行时间（finishRun 同步，null=从未跑过） */
+  /** 最近一次完成运行时间（finishRun 同步；null=没有已收口的运行——从未运行，
+   *  或运行被「清理旧记录」删光：主进程 recomputeLastRun 会把三个「最近」字段
+   *  一起清空，两种情形在数据上不可区分） */
   lastRunAt: string | null;
   /** 所在目录（testFolder 行 id；DR 批1 Task 4，DR10）：null=未分组。本地
    *  字段，不随团队同步（DR58） */
@@ -94,9 +96,10 @@ export interface UitestCaseRow {
   /** 0–3 对应 P0–P3（DR67）；null=未设置。本地字段，不随团队同步 */
   priority: number | null;
   /** 最近一次跑完的运行 id（DR59 冗余列，主进程裸 SQL 写、不刷新
-   *  updatedAt；null=从未跑完过） */
+   *  updatedAt；null=没有已收口的运行——从未运行，或运行被清理光） */
   lastRunId: number | null;
-  /** 最近一次跑完的运行状态（DR59 冗余列；null=从未跑完过） */
+  /** 最近一次跑完的运行状态（DR59 冗余列；null=没有已收口的运行——从未运行，
+   *  或运行被清理光） */
   lastRunStatus: UitestRunStatus | null;
   /** 当前版本号（DR61：testCaseVersion 里最大的 version；建行即第 1 版） */
   version: number;

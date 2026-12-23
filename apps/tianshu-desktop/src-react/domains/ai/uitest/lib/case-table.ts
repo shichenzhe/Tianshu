@@ -214,8 +214,8 @@ const DESC_COMPARATORS: Record<
   lastRunAt: (a, b) => Date.parse(b.lastRunAt!) - Date.parse(a.lastRunAt!),
 };
 
-/** 该键下这一行算不算空值（未设置优先级 / 未运行 / 从未运行）。名称与步骤数
- *  恒有值 */
+/** 该键下这一行算不算空值（未设置优先级 / 没有最近结果 / 没有最近运行时间——后
+ *  两者都是没有已收口的运行：从未运行，或运行被清理光）。名称与步骤数恒有值 */
 function isEmptyFor(key: SortableKey, row: UitestCaseRow): boolean {
   if (key === "priority") return row.priority === null;
   if (key === "lastStatus") return row.lastRunStatus === null;

@@ -21,13 +21,13 @@
 - **B4-3 只算已收口的运行。** `running` 不进任何数字（SQL 排除，纯函数也跳过）；「失败」= `failed` + `error`。理由：进行中的运行结局未定，计进通过率会先拉低再回升。代价：刚开跑的那一次在四个数字里都看不到，跑完后 `uitest:runFinished` 的整体失效让概览重取。
 - **B4-4 健康类只看已启用的用例**；团队只读行照常参与。停用 = 暂不参与。
 - **B4-5 连续失败的窗口就是 `caseRunStats` 的 10。** 从最新一次已收口的运行往前数 `failed` / `error`，遇到 `passed` 停；最多 10，渲染层显示成「10 次以上」。一次运行记录算一次（数据集每组、重试每轮各算一条，与用例页「近 10 次」同口径）。代价：清理旧运行会让连续次数变短——历史不在了，这是清理的本意。
-- **B4-6 「需要关注」三段依次拼接，一个用例只出现一次。** ① `failing`：最新一次已收口的运行是 failed / error 且连续失败 ≥ 2，按连续次数降序、再按最近运行时间降序、再按 id 升序；② `flaky`：`CaseRunStat.flaky` 为真且没中 ①，按近窗里失败的次数降序、再按最近运行时间降序、再按 id 升序；③ `neverRun`：已启用、`statuses` 为空且 `lastRunId` 为空（运行被清理光的不算），按优先级 P0 → P3 → 未设置、再按 id 升序。行上带 `lastStatus`（① ② 取 `statuses[0]`，③ 恒 `null`）——渲染层据此决定给不给「让 AI 修复」。运行被清理光的用例 `lastRunId` 仍有值，不会掉进 ③。
+- **B4-6 「需要关注」三段依次拼接，一个用例只出现一次。** ① `failing`：最新一次已收口的运行是 failed / error 且连续失败 ≥ 2，按连续次数降序、再按最近运行时间降序、再按 id 升序；② `flaky`：`CaseRunStat.flaky` 为真且没中 ①，按近窗里失败的次数降序、再按最近运行时间降序、再按 id 升序；③ `neverRun`：已启用、`statuses` 为空且 `lastRunId` 为空（运行被清理光的不算），按优先级 P0 → P3 → 未设置、再按 id 升序。行上带 `lastStatus`（① ② 取 `statuses[0]`，③ 恒 `null`）——渲染层据此决定给不给「让 AI 修复」。运行被清理光的用例 `lastRunId` 仍有值，不会掉进 ③。（执行期订正（终审，2026-12-23）：这句前提不成立——`recomputeLastRun` 在用例没有已收口的运行时把三个「最近」字段清空，清理光之后与从未运行在数据上不可区分；③ 的文案改说「没有运行记录」，单测改成部分清理 / 全部清理各一条。见文末执行期勘误。）
 - **B4-7 触发方式的四个值归三格。** 手动 = `replay`（行运行与批量运行都落这个值）、定时 = `schedule`、AI = `ai + heal`。
 - **B4-8 纯计算放主进程 `overview.ts`，通道恒四条语句。** 时间窗、活动面、健康面、「需要关注」是零依赖的纯函数，在主进程算好整份 `UitestOverview` 再过 IPC——渲染层拿到的就是能直接显示的数字，单测直接打纯函数。通道入参是一个对象 `{ workspaceId, days }`（两个入参，照 `uitest:runListAll` 的入参对象写法；DR66 的「纯查询传 `workspaceId` 数字」说的是只有一个入参的通道）。四条语句依次执行：`overviewRunsSince`（1）→ `caseHealthRows`（1）→ `caseRunStats`（2），不并行（与 `listAllRuns` 同一口径）；当前周期与上一周期的运行行一次取全（`since` 传 `prevFrom`），不按天查。查询失败原样上抛——不吞成一份全零的概览（全零会被读成一切正常）。
 - **B4-14 P3-129 顺手收。** 动到触发方式的值集时，`ipc-args.ts` 的 `TRIGGER_TYPES` / `FAILURE_HINT_VALUES` 加 `export`、加 `RunListTriggerType`，`RunListFilter.triggerType` 与 `createRun` 入参的触发方式字面量联合改引它（`ipc-args.ts` 不反向依赖 repo）。
 - **B4-15 白名单测试的清单补全到 41，并改成双向断言。** `tests/commons/ipc-channels.test.ts` 的 `UITEST_INVOKE` 现在只列了 33 项（P3-40：批 1–3 加的通道没进去）。补到白名单的全部条目，并反过来断言「白名单里的 uitest invoke 通道恰是这份清单」——多登记、少登记都现形。
 - **B4-16 `credentialList` 先加 `usedBy`，`refCount` 留到旧面板删除。** Task 4 只加键不删键（DR67：老调用方不受影响）；`refCount` 的唯一读者是旧的 `CredentialPanel`，Task 10 删面板时一并退役。
-- **B4-43 真库证据的落点。** 台账 P3-65 写的「路径 M 加一条 `runMany`」不成立——E2E 的路径 M 是工程版批 6 的并发与抖动聚合，走自动化的 `executeTask`，`uitest:runMany` 那三个名字在文件里零命中。所以：手动批量运行（两例、中途停止、`batchProgress` 的事件序列）落在新的路径 W；改名撞名落在路径 T 场景①（它现在只碰 `folderCreate`）。
+- **B4-43 真库证据的落点。** 台账 P3-65 写的「路径 M 加一条 `runMany`」不成立——E2E 的路径 M 是工程版批 6 的并发与抖动聚合，走自动化的 `executeTask`，`uitest:runMany` 那三个名字在 E2E 文件里（路径 M 段）零命中——路径 W 就是用它们的（执行期订正）。所以：手动批量运行（两例、中途停止、`batchProgress` 的事件序列）落在新的路径 W；改名撞名落在路径 T 场景①（它现在只碰 `folderCreate`）。
 
 **概览渲染层**
 
@@ -60,14 +60,14 @@
 - **B4-23 「被这些用例使用」超过两个折叠成「+N」。** 没有引用显示「—」；一或两个直接列用例名（各自是进详情页的链接）；超过两个先列前两个，其余折叠，点一下展开这一行（行内状态，不进地址）。
 - **B4-24 凭据页七列；重命名从行内编辑改成对话框；删除走 `useConfirm`。** `kind` 不显示（取值只有 `storageState` 一种）；状态不是运行状态，不用 `StatusPill`。删除照现状：被引用时主进程回 `{ ok: false, caseNames }`，提示里列出是谁在用、列表不重查。
 - **B4-25 团队页：间距与列表外框，不改造成带列头的真表格。** 三个面板的纵向间距统一 `gap-3`；四个行列表外面各包一层 `rounded-lg border border-border/50 divide-y divide-border/50`，行自己的圆角去掉。规格 DR55 的「表格样式」按此落地——面板里的行是两行的卡片式信息，规格同时要求功能不动。要不要进一步做成真表格，留给用户目视后定。
-- **B4-26 徽标换 `StatusPill`。** 运行状态两处直接换；抖动一处换成 `<StatusPill status="flaky" />` 外面包 tooltip——徽标文案从「抖动 N/M」变成「不稳定」，原来 tooltip 里的两句（近窗失败统计、未配重试的建议）保留在 tooltip 文案里。运行中的样式会从「灰底无图标」变成「主题色带转圈」，与模块其余地方一致。
+- **B4-26 徽标换 `StatusPill`。** 运行状态两处直接换；抖动一处换成 `<StatusPill status="flaky" />` 外面包 tooltip——徽标文案从「抖动 N/M」变成「不稳定」，原来 tooltip 里的两句（近窗失败统计、未配重试的建议）保留在 tooltip 文案里。（执行期订正（终审，2026-12-23）：`StatusPill` 当时只解构 `{ status }`、不转发 rest props 与 ref，Radix `asChild` 的合并落空——照这句做提示整条失效；修复波让 `StatusPill` 透传，徽标另收 `tabIndex={0}`，键盘聚焦也出提示。另：`flaky=true` 的行要有一条悬停出提示的用例。）运行中的样式会从「灰底无图标」变成「主题色带转圈」，与模块其余地方一致。
 - **B4-27 只读步骤清单换 `StepList`。** `stepsJson` 解析失败时不画清单——面板已经为这件事出了自己的说明，旧件在同一屏上还会再出一条。行仍是 `li[data-testid="step-row"]`，四个面板测试里的选择器不用改。
 - **B4-28 `?focus=` 未命中也消费参数并提示。** 中心用例不在已加载的列表里时：地址不再留着这个参数，`toast.info`「团队用例库里没有找到这个用例（可能已被删除）」。列表还没到、或读取失败时不动（等用户点刷新）。
 
 **收尾**
 
 - **B4-39 类名字面量全域只留一份定义。** 写计划时悬停串在 16 个文件 44 处、弹出层串在 14 个文件 19 处（都含 `runs-classes.ts` 的定义本身，另有七处是各文件私有的同值常量）——全部换成常量，私有常量删掉；`components/runs-classes.ts` 改名 `components/ui-classes.ts`（现在全域都引它，名字要如实）。带修饰的写成 `cn("h-7", HOVER_CLASS)`——修饰在前，DOM 上的类名次序与改前逐字相同。加守护测试：悬停串、弹出层串、粘性表头串在域内各只出现一次。
-- **B4-40 三处文案。** en-US 的「1 steps」「1 runs」改句式避开单复数（仓库没用过 i18next 的复数键，两份语言的键集要对称）；移动对话框的标题去掉悬空的「到」（执行期订正：en-US 用本文件惯例 "Move {{count}} case(s)"；用例表「步骤」格的 `table.stepsCount` 英文只写 `{{count}}`——表头已经是 Steps；`detail.stepsCount` 独立成句，才是 "Steps: {{count}}"）；批量条的「运行」在已有批量运行时带 `title` 说明原因。
+- **B4-40 三处文案。** en-US 的「1 steps」「1 runs」改句式避开单复数（仓库没用过 i18next 的复数键，两份语言的键集要对称；执行期订正（终审，2026-12-23）：批 4 自己新加的 `overview.reasonCount` / `attentionFailing` / `attentionFlaky` / `failingStreak` / `dailySummary` 与 `prune.preview` / `prune.done` 同病，修复波一并改了）；移动对话框的标题去掉悬空的「到」（执行期订正：en-US 用本文件惯例 "Move {{count}} case(s)"；用例表「步骤」格的 `table.stepsCount` 英文只写 `{{count}}`——表头已经是 Steps；`detail.stepsCount` 独立成句，才是 "Steps: {{count}}"）；批量条的「运行」在已有批量运行时带 `title` 说明原因。
 - **B4-41 自动化运行聚合的「查看用例」：有 `runId` 就进那次运行的结果页。** 没有（`case_missing` / `skipped`）才跳用例。规格 §11 那一行写的「路径不变，不动」被台账 P3-118 取代；运行已被清理时结果页有现成的「这次运行不存在或已被清理」态，不用另兜底——但那个态里的「打开用例」靠来路的 `location.state.caseId` 出（执行期订正：Task 16 评审的 Important，计划漏看了这一层），所以进结果页时带 `navigate(path, { state: { caseId: item.caseId } })`，与运行记录页行点击的 `openRun` 同一形状；跳用例的那一岔不带。按钮的文案不动（`chat` 命名空间的键）。
 - **B4-42 孤儿文案键做一次不入库的扫描。** 带阳性对照的一次性脚本（动态键的前缀不判），候选逐个 grep 确认才删；脚本体与清单写进实现报告。不做成常驻测试——动态键的白名单口径还没定（P3-86 (7)）。
 
@@ -114,7 +114,7 @@
 |---|---|---|---|
 | 1 | 概览通道失败，或一个工作空间都没有 | 失败出「概览读取失败」带重试——不能显示成一屏 0（会被读成一切正常）；没有工作空间落用例页的引导空态，「新建用例」禁用 | Task 3（`uitest-ipc-overview.test.ts`「仓储抛错原样上抛」）、Task 7（四态的后两条） |
 | 2 | 时间窗口的边界：跨月、跨年、今天还没有运行、整个窗口零运行、上一周期零运行 | 没有 NaN 或 Infinity；通过率显示「—」；卡片的说明句到位；图不出空坐标、不出除零的柱高 | Task 2（`overviewWindow` 跨年一条、`summarizeActivity`「一条运行都没有」、`passRateOf`）、Task 6（`formatPercent(null)`、`dailyPeak` 全 0、`stackHeights` 全 0 的一天、通过率的五种边界）、Task 7（两张图） |
-| 3 | 带着过期的地址进来：`?days=abc`、用例页 `?folder=999`、`?tag=` 指向已不存在的标签、`?sort=nope.asc`、`?priority=9`、团队的 `?focus=` 指向已删除的中心用例 | 回落缺省、把地址改干净、不出「还没有用例」的空态；筛选仍生效且取消得掉；找不到时有提示 | Task 6（`parseOverviewDays`）、Task 7（「带着地址进来」）、Task 11（焦点命中 / 未命中两条）、Task 12（坏值回落、`folder=999`）、Task 14（勾着的标签不在选项里） |
+| 3 | 带着过期的地址进来：`?days=abc`、用例页 `?folder=999`、`?tag=` 指向已不存在的标签、`?sort=nope.asc`、`?priority=9`、团队的 `?focus=` 指向已删除的中心用例 | 回落缺省、不出「还没有用例」的空态（执行期订正：「把地址改干净」措辞过宽——概览的 `?days=` 坏值与用例页的 `?sort=nope.asc` 一类都留在地址上直到下一次写回，两页都不替用户改写地址；只有 `folder=999` 进场即改写）；筛选仍生效且取消得掉；找不到时有提示 | Task 6（`parseOverviewDays`）、Task 7（「带着地址进来」）、Task 11（焦点命中 / 未命中两条）、Task 12（坏值回落、`folder=999`）、Task 14（勾着的标签不在选项里） |
 | 4 | 运行进行中与刚结束：进行中的运行不进任何数字；页面开着没动，数字也要变 | 概览的计数与两张图不含 running；运行结束的整体失效让概览与「最近运行」重取，开跑只重取「最近运行」；清理旧记录之后概览也重取 | Task 2（`status === "running"` 的行跳过、SQL 排除运行中）、Task 7（查询键三条） |
 | 5 | 键盘与读屏走全程：Tab 到标签按方向键、打开对话框再关掉、聚焦行内「运行」按回车 | 方向键移焦点（链接式不选中、按钮式即选中），标签与面板互相关联；关框后焦点回到打开它的元素；运行开始不失焦、连点只发一次、结束的提示按结局分级 | Task 13（基件九条 + 三处接入）、Task 9（hook 五条 + 集成四条）、Task 14（「行内运行在途」等四条） |
 
@@ -454,7 +454,7 @@ static async caseHealthRows(userId: number, workspaceId: number): Promise<Overvi
   | 行上的字段 | 1 号那一行等于 `{ caseId: 1, name: "用例1", reason: "failing", streak: 2, failCount: null, priority: null, lastRunId: 101, lastRunAt: null, lastStatus: "failed" }`；4 号那一行 `lastStatus` 是 `"error"`（最新一次是异常，照样进「需要关注」——修不修由渲染层定）；5 号那一行 `failCount` 是 1；6 号那一行等于 `{ caseId: 6, name: "用例6", reason: "neverRun", streak: null, failCount: null, priority: 0, lastRunId: null, lastRunAt: null, lastStatus: null }` |
   | 停用的用例不进健康类 | 3 号（连续失败 3 次）与 8 号（从未运行）都不在 `attention` 里，也不进 `failing` / `flaky` |
   | 只失败一次不进「需要关注」 | 2 号在 `failing` 里、不在 `attention` 里 |
-  | 运行被清理光的不算「从未运行」 | 另加 `caseRow(11, { lastRunId: 1100 })` 配 `stat(11, [])`：11 号不在 `attention` 里 |
+  | 运行被清理光的不算「从未运行」 | 另加 `caseRow(11, { lastRunId: 1100 })` 配 `stat(11, [])`：11 号不在 `attention` 里（执行期订正（终审）：这个夹具在真库上产生不出来——`lastRunId` 有值时 `statuses` 也非空。改成两条：部分清理（`lastRunId` 有值、`statuses` 非空）不算；全部清理（`lastRunId` 为 null、`statuses` 空）按 neverRun 列出。） |
   | 既连续失败又不稳定只列一次 | 另加 `caseRow(99)` 配 `stat(99, ["failed", "failed", "passed"])`：`attention` 里 99 恰一条、`reason` 是 `"failing"` |
 
   另起一条排序单测——夹具与期望次序（`caseRow` 的 id 即下表的名字）：
@@ -2184,7 +2184,7 @@ export interface CaseTableProps {
 - **三处文案**（B4-40）：
   - en-US 单复数（P3-86 (2)）：仓库没有用过 i18next 的复数键（两份语言的键集要对称，`uitest-i18n-keys.test.ts` 守着），改句式避开——`detail.stepsCount` 的 "{{count}} steps" 改 "Steps: {{count}}"，`table.stepsCount` 的改 "{{count}}"（表头已经是 Steps；执行期订正）；`runs.pageInfo` 的 "Page {{page}} / {{pages}} · {{total}} runs" 改 "Page {{page}} / {{pages}} · Runs: {{total}}"。zh-CN 不动。
   - 移动对话框的标题（P3-86 (3)）：「移动 {{count}} 个用例到」悬空——改成「移动 {{count}} 个用例」/ "Move {{count}} case(s)"（目标目录是下一行的选择器；en-US 照本文件惯例，执行期订正）。
-  - 批量条「运行」被禁用的原因（P3-86 (4)）：`BatchBarProps` 加可选的 `runHint?: string | null`——给了就作为「运行」按钮的 `title`；`CaseListView` 的 `useBatchActions` 在 `batchRunning`（不是自己正在发起）时给 `t("uitest:batch.runningHint")`「已有批量运行在进行中」/ "A batch run is already in progress"。
+  - 批量条「运行」被禁用的原因（P3-86 (4)）：`BatchBarProps` 加可选的 `runHint?: string | null`——给了就作为「运行」按钮的 `title`；（执行期订正（终审，2026-12-23）：原生禁用的 `Button` 带 `disabled:pointer-events-none`，`title` 在真浏览器里到不了鼠标与键盘——改成批量条上的一行内联文字，按钮在已有批量在跑 / 正在发起时用 `aria-disabled` 加入口守卫，`locked` 仍是原生禁用；见文末执行期勘误。）`CaseListView` 的 `useBatchActions` 在 `batchRunning`（不是自己正在发起）时给 `t("uitest:batch.runningHint")`「已有批量运行在进行中」/ "A batch run is already in progress"。
 - **聚合「查看用例」的落点**（B4-41，P3-118）：条目带 `runId` 跳那次运行的结果页 `/module/ai/uitest/runs/<runId>`，没有（`case_missing` / `skipped`）才跳用例 `/module/ai/uitest/case/<caseId>`。运行已被清理时结果页有现成的「这次运行不存在或已被清理」态（`runView.missing`），不用另兜底；进结果页时带 `state.caseId`（`navigate(path, { state: { caseId } })`）——那个态里的「打开用例」靠它出（执行期订正），跳用例的那一岔不带。
 - **孤儿文案键**（B4-42）：Task 10、Task 11 删组件时各自删过；这里再做一次全域扫描，把三批积累的死键清掉。
 
@@ -2232,7 +2232,7 @@ export interface CaseTableProps {
 - [ ] **Step 4: 实现，提交**
 
   - 两份 `uitest.json`：`folder.moveToTitle` 改文案；`batch` 段加 `runningHint`；en-US 的 `detail.stepsCount`、`runs.pageInfo` 改句式，`table.stepsCount` 改成只写 `{{count}}`；`folder.moveToTitle` 的 en-US 是 "Move {{count}} case(s)"。
-  - `components/case-table/batch-bar.tsx`：`BatchBarProps` 加 `runHint?: string | null`；`batchActions` 给「运行」那一项带 `title: runHint ?? undefined`（`ActionSpec` 加 `title?: string`，渲染在 `Button` 上）。
+  - `components/case-table/batch-bar.tsx`：`BatchBarProps` 加 `runHint?: string | null`；`batchActions` 给「运行」那一项带 `title: runHint ?? undefined`（`ActionSpec` 加 `title?: string`，渲染在 `Button` 上）。（执行期订正：见上文口径的订正——现在是 `aria-disabled` 加入口守卫，`runHint` 渲染成批量条上的内联文字，`ActionSpec.title` 删掉。）
   - `views/CaseListView.tsx` 的 `useBatchActions`：算 `runHint` 并交给批量条。
 
   Run（`apps/tianshu-desktop`）: `npx vitest run tests/uitest/case-list-batch.test.tsx tests/uitest/case-list.test.tsx tests/uitest/case-list-central.test.tsx tests/uitest/uitest-i18n-keys.test.ts`
@@ -2305,7 +2305,7 @@ export interface CaseTableProps {
 
   `docs/update-log.md` 的 `## Unreleased` 标题正下方加批 4 的条目（英文；只写用户看得见的变化；照前几批条目的体例，一条一个主题）：
 
-  - 概览页（模块根与顶栏第一个标签）：近 7 天 / 30 天切换；通过率（与前一个同样长的窗口比）、运行次数（手动 / 定时 / AI）、失败的用例、不稳定的用例四张卡；每日运行（通过 / 失败 / 异常分色）与失败原因两张图；「需要关注」列出连续失败、不稳定、按优先级排的从未运行的用例——可就地「运行」，最近一次是失败的给「让 AI 修复」；最近 10 次运行与「查看全部」。一个用例都没有时显示用例页的引导空态。
+  - 概览页（模块根与顶栏第一个标签）：近 7 天 / 30 天切换；通过率（与前一个同样长的窗口比）、运行次数（手动 / 定时 / AI）、失败的用例、不稳定的用例四张卡；每日运行（通过 / 失败 / 异常分色；执行期订正：实现是两段——通过在下，失败与异常合成一段在上，三个数在悬停提示与读屏汇总里分开）与失败原因两张图；「需要关注」列出连续失败、不稳定、按优先级排的从未运行的用例——可就地「运行」，最近一次是失败的给「让 AI 修复」；最近 10 次运行与「查看全部」。一个用例都没有时显示用例页的引导空态。
   - 用例页：目录范围、统计条、筛选、排序都记在地址里——刷新、从详情页返回都保持；同一列表头点第三次回到「最近编辑在前」；输入法打拼音时表格不再被筛空又恢复；用例名可以点、键盘可达。
   - 凭据页改成表格（名称、状态、大小、被哪些用例使用、最后使用、更新时间），重命名改成对话框；被用例引用的凭据仍然删不掉，提示里列出是谁在用。
   - 团队页与模块其余页面对齐（间距、带外框的列表、状态徽标、步骤清单）。
@@ -2316,7 +2316,7 @@ export interface CaseTableProps {
 
   `docs/architecture/glossary.md` §八：
 
-  - 加「概览」：模块根与顶栏第一个标签（`OverviewView`，路由 `/module/ai/uitest`，`?days=7|30`）；数据面是桌面主进程通道 `uitest:overview`（纯计算在 `electron/domains/ai/uitest/overview.ts`，四条恒定的 SQL 语句）；两类数字的口径（运行类统计一次运行、健康类统计用例）与「需要关注」的排序见批 4 计划的裁定一览（B4-1 至 B4-8）。
+  - 加「概览」：模块根与顶栏第一个标签（`OverviewView`，路由 `/module/ai/uitest`，`?days=7|30`）；数据面是桌面主进程通道 `uitest:overview`（纯计算在 `electron/domains/ai/uitest/overview.ts`，四条恒定的 SQL 语句）；两类数字的口径（活动类统计一次运行、健康类统计用例；执行期订正：原文写「运行类」，以代码为准）与「需要关注」的排序见批 4 计划的裁定一览（B4-1 至 B4-21；执行期订正：B4-14 / B4-16 属主进程与数据节）。
   - 加「诊断数据」：一次 uitest 运行落盘的网络请求、失败步的 DOM 快照与步骤诊断（代码里叫 `trace`——类型 `UitestTrace`、加载状态 `TraceLoadState`）；用户可见的文案一律说「诊断数据」，`trace` 只作代码标识符。与上表 `trace`（图运行的执行轨迹 `graphTrace`）不是一回事——在那一行末尾补一句指过来。
   - 加「`ui-classes`」（一物多名，放 §七「历史与代号」或 §八）：uitest 域共用的类名常量模块 `src-react/domains/ai/uitest/components/ui-classes.ts`——批 2 起叫 `runs-classes.ts`（那时只有运行记录页一侧引它），DR 批4 Task 15 改名；文档与旧计划里的旧名都指它（`docs/` 下的历史记录不改）。
 
@@ -2369,7 +2369,154 @@ jsdom 不应用 CSS，下面这些只有代码依据。整分支终审过了之�
 5. 用例页搜索框在输入法合成期间的不闪（P3-80）；行内「运行」在途的半透明外观。
 6. 标签栏方向键走位时焦点环在胶囊式、下划线式两种样式下的可见性。
 7. 对话框关框后焦点归还，逐个点一遍（任务 9 的 14 处 + 凭据页 3 处）。
+8. 批量条「运行」在已有批量运行时的那一行内联说明，在窄窗口下会不会挤断（终审修复波把 `title` 改成了内联文字）。
+9. 运行结果页的面板与 DOM 快照、步骤 JSON 两个滚动区加了 `tabIndex 0` 之后，键盘走位时焦点环的外观（走浏览器缺省）。
+10. 团队页「不稳定」徽标的悬停提示——鼠标悬停与键盘聚焦各看一次（终审修复波恢复了它）。
+11. 用例页与用例详情页出错时的原因行——并进共用基件之后，原因从标题句里挪到了下面一行小字。
 
 ## 执行期勘误
 
-（执行期回写，留空。体例照批 3 计划末尾：〇 裁定一览的回写；一 计划正文与实现不一致的订正；二 派单简报的出入；三 终审修复波改掉的接口形状；四 执行期裁定全文。）
+执行期回写：计划正文与派单简报分开记——标「（简报）」的是计划正文没写、派单时写错或写漏的；标「订正」的是原文与实现不一致、以实现为准的；标「补充」的是原文没写、实现时才定下来的。读者是写下一个计划的人。规格条文层面的勘正见规格 §15 的「批 4」小节。
+
+### 〇、裁定一览的回写
+
+文件头「裁定一览」的 B4-1 至 B4-43 里，被执行期的裁定推翻或细化、读原文时要连着看的有这几条（全文见下面第四节；多数在正文处留了「执行期订正」括注）：
+
+- **B4-1**（订正）：两类数字的第一类叫「活动类」（`OverviewActivity` / `summarizeActivity`）；Task 17 的词条底稿写成了「运行类」，以代码为准。
+- **B4-6**（订正）：「运行被清理光的用例 `lastRunId` 仍有值，不会掉进 ③」不成立——`recomputeLastRun` 在用例没有已收口的运行时把三个「最近」字段清空，清理光之后与从未运行在数据上不可区分。③ 的文案改说「没有运行记录」（整分支终审的修复波）。
+- **B4-22 / B4-37**：`returnFocusTo` 的类型补 `| undefined`；hook 关框时读的是「开着时最后一次拿到的 options」（照字面写显式目标整条丢掉）；`null` 一律「不还」——`useConfirm` 原先保留 `??`、落到记下的元素，修复波对齐。
+- **B4-25**：团队页不做带列头的真表格，落成带外框的行列表；列表外框常量加 `overflow-hidden`（否则首尾行的悬停底色压在外框的圆角上）。
+- **B4-26**（订正）：「换成 `<StatusPill status="flaky" />` 外面包 tooltip」照做即坏——`StatusPill` 不转发 rest props 与 ref，Radix `asChild` 的合并落空、提示整条失效（整分支终审发现的功能回退；`FlakePill` 当时没有任何用例渲染到 `flaky=true`）。修复波让 `StatusPill` 透传，徽标另收 `tabIndex={0}`，键盘聚焦也出提示。
+- **B4-28**：`?focus=` 未命中即消费并提示；带着焦点进来时等列表重取落地再判；发布成功后一并失效 `["uitest","centralCases"]`（执行期留下的残余缺口，修复波补上）。
+- **B4-30 / B4-31**：排序三态循环按「当前在哪一态」走——深链接落在第二态时，再点同一列回缺省。两页只共用 `SearchBox`、各有一份输入法门控（`useSearchInput` 与 `useRunSearch`），语义不完全一样；两份都在失焦时清合成标记（修复波补）。
+- **B4-40**：en-US 避开单复数——除正文点名的几个键外，批 4 自己新加的 `overview.reasonCount` / `attentionFailing` / `attentionFlaky` / `failingStreak` / `dailySummary` 与清理对话框的 `prune.preview` / `prune.done` 也在修复波里改了句式（P3-157 其余在册的键不动）。
+- **B4-43**（订正）：「`uitest:runMany` 那三个名字在文件里零命中」只在 E2E 的路径 M 段里成立——路径 W 就是用它们的。
+- **Task 16 的 P3-86 (4) 做法**（订正，属任务正文、不在 B4 条文里）：见第一节第 13 条。
+- 保留的两个冗余接口（计划 Interfaces 定的，终审确认不动）：`RunLauncher.isRunning` 没有消费者；`CaseToolbarProps.createMenuRef` / `duplicateMenuRef` 指向同一个按钮。
+
+### 一、计划正文的勘误
+
+1. **Task 1（订正）**：夹具薄包装的表格漏列三个「与共用缺省不同」的字段（`error-summary-card` 的 `stepRow.action`、`runRow.startedAt`，`step-list` 的 `stepRow.startedAt`）——以代码为准做等价收口。
+2. **Task 2（订正；派生数已改进正文）**：测试表两处派生数算错——`failing` 应是 6、「一条 passed、两条 error」的通过率是 1 / 3。「运行被清理光的不算「从未运行」」那一行的夹具（`lastRunId: 1100` + `statuses: []`）是真库上产生不出来的组合——改成两条：部分清理（`lastRunId` 有值）不算，全部清理（`lastRunId` 为空）按 neverRun 列出（修复波）。
+3. **Task 5（订正；已改进正文）**：九处——`runPathW` / `pathWBatchRun` 去掉 `pageUrl` 形参、B 的两条运行要带 `triggerType: "replay"`、停用用例的运行仍进活动面、凭据清单不断言总数、F 恰一条 G 零条、现成助手清单等；Step 2 两处——路径 T 的夹具是单链、没有同级目录，「改名撞同级被拒」要多建一个同级目录。
+4. **Task 6（订正）**：Interfaces 块的 `makeAttention(p: { caseId, …patch })` 单参写法是笔误，测试表都是两参；`showDayLabel` 落成 `index % 5 === 0` 加末根；图里的比例取整用 `Math.round` 加最小像素。
+5. **Task 7（订正 + 补充）**：「非就绪态照 `runs-states` 写」造出了逐字重复——抽共用基件 `components/load-states.tsx`（修复轮 1）；终审修复波把用例页、详情页、运行结果页的私有件也并了进去。切时间范围用 `placeholderData` 保留上一份数据（规格 DR48 没规定，执行期裁定）；`?days=` 坏值回落 7、不替用户改写地址。**Review Focus 第 3 行的「把地址改干净」措辞过宽**——对概览不成立，对用例页只在 `folder=999` 上进场即成立；硬要求是「回落缺省、不出错误的空态」，两页都不替用户改写地址。
+6. **Task 8（订正）**：模块根带尾斜杠时也高亮「概览」——选中判定先去掉路径末尾的斜杠再比（派单裁定 3 的「精确相等」写窄了）。
+7. **Task 9（订正）**：`ReturnFocusOptions.returnFocusTo` 的返回类型补 `| undefined`；口径表里的「复制 ▾」菜单不存在（工具条只有一个「新建用例 ▾」下拉，两个菜单 ref 落在同一个按钮）；头注释里「为什么不放副作用」的理由以实现者探针查到的为准。
+8. **Task 11（订正）**：列表外框常量加 `overflow-hidden`；正文写「解析失败时不画清单」而它给的 JSX 会显示「用例暂无步骤」——以正文为准；多加一条「未命中而列表正在重取时等重取落地再判」。
+9. **Task 12（订正 + 补充）**：`pick` 是第二份逐字重复的逻辑块（计划只把 `run-list.ts` 列为「镜像先例」）——`run-list.ts` 导出、用例页地址库改引；`useCaseTable(view)` 参数必填、不做内存回退；`useCaseListView()` 的返回类型是「视图状态 + 搜索输入状态」；读、写两侧都规范化地址参数；`?tag=` 靠读取时规范化解决；深链接落在第二态时再点同一列回缺省。
+10. **Task 13（订正；编辑态标签栏已改进正文）**：简报写「编辑态没有标签栏」，规格与代码都是编辑态标签栏照常在、面板两态都带 `role` / `aria-labelledby` / `id`。提交信息里的「P3-104 清账」实为「清账主体」——tablist 的可访问名与面板 / 两个滚动区的 `tabIndex` 是修复波补的；带修饰键的方向键不接管也是。
+11. **Task 14（订正）**：凭据表「⋯」触发器的可访问名保持「更多操作」，只有列头改成「操作」（订正计划时写错的「两处断言跟着改」）；性能夹具的 launcher 替身要用模块级稳定常量（缺省参数每次渲染都是新数组，会让全部行重渲染）。
+12. **Task 15（订正；已改进正文）**：「25 个文件里 21 个新增 import」数错——去重后 21 个文件、17 个新增 import。
+13. **Task 16（订正）**：P3-86 (4)「给了就作为「运行」按钮的 `title`」在真浏览器里到不了用户眼前——原生禁用的 `Button` 带 `disabled:pointer-events-none`，鼠标悬停不出、键盘也到不了（jsdom 不应用 CSS，测试只断言了属性在）。修复波改成批量条上的一行内联文字（与超过上限的提示同一做法），按钮在已有批量在跑或正在发起时用 `aria-disabled` 加入口守卫（`locked` 仍是原生禁用），`ActionSpec.title` 删掉。P3-118 的「查看用例」进结果页时带 `state.caseId`（已改进正文）。
+14. **Task 17（订正）**：更新日志底稿的「每日运行（通过 / 失败 / 异常分色）」与代码不符——每根柱是两段（通过在下，失败与异常合成一段在上）；术语表词条底稿的「运行类」应为「活动类」、裁定指针是 B4-1 至 B4-21；P3-152 的清单按判据数出十个文件（不是四个）；P3-81 原条目有五件事，第五件（表头复选框列的可访问名）入册时就与代码不符。
+15. **「镜像先例」的计数**：计划把 `folderNamesOf` 列为镜像先例时漏算了 `case-table.tsx`——实际三份同逻辑，修复波收成 `hooks/use-folder-list.ts` 的 `folderNamesOf(folders)`。派单时「镜像先例」要先数一遍已有几份。
+
+### 二、派单简报的勘误（计划正文没写、派单时写错或写漏的）
+
+- **Task 3**：评审项「第三个实参是 `Date`」按 SQL 之后的第三个绑定参数读（两种读法都钉了测试）。
+- **Task 4**：「夹具也补上 `usedBy`」只补类型要求的必填键；`usedBy` 的次序当时没定——修复波在仓储的引用查询上补了 `orderBy: { id: "asc" }`（E2E 早已按这个次序断言，此前靠的是数据库的返回次序）。
+- **Task 7**：回归网命令里写着一个不存在的测试文件名（已改进正文）。
+- **Task 10**：非就绪态用基件 `load-states.tsx`，`credentials.loadFailed` 去掉 `{{message}}`。
+- **Task 12**：实现者按自己的读法落了六处（参数必填、三态循环、合成期间不覆盖输入框、读取时规范化、返回类型、写回规范化）——都以规格与任务测试为准接受。
+- **Task 15**：`sed -i` 在本机的命令包装层下不生效，机械替换改用落盘的 node 脚本。
+- **Task 16**：`case-list-batch.test.tsx` 的 `beforeEach` 里也有一句 `result: null`（计划没点到）；「移动 N 个用例到」的断言改成对标题可访问名的精确断言；孤儿键扫描脚本落 SDD 工作区、不入库。
+- **Task 17**：「概览」词条放术语表 §八（易混词——聊天域右栏的产物面板另有两处同词），不放 §九。
+
+### 三、整分支终审与唯一一次修复波（2026-12-23）
+
+终审按领域拆四座并行（主进程 / 通道 / E2E；概览 / 模块壳 / 凭据 / 团队；用例页；详情页 / 运行页 / 还焦点 / 类名 / 文案），结论都是「修几处即可合并」：Critical 0、Important 6。四座对 81 条延后项逐条分诊（MUST FIX 4、SHOULD 41、其余 DEFER）。修复波由一个修复者分四组做（主进程 / E2E / 语言文件 → 概览 / 壳 / 凭据 / 团队 → 用例页 / 标签栏 / 路径构造器 → 详情页 / 运行页 / 还焦点 / 非就绪态），33 个提交；之后一次范围化复审（分两座）——清单全部「已解决」、没有新的 Critical / Important。复审留下七条很小的小项（都是这一波自己的 diff 带出来的：一处同款注释漏改、「+N」的可访问名不含可见文字（WCAG 2.5.3）、一条用例没有验证力、一处重复、三处注释），由同一个修复者补了一个「尾声」（两个提交），再一次只看这几个文件的复审。
+
+**六条 Important**（都是计划或执行期的缺口，没有丢数据或白屏级别的）：
+
+1. 概览「需要关注」把运行被清理光的用例说成「从未运行过」（B4-6 的前提错）——文案改「没有运行记录」，单测改成部分清理 / 全部清理各一条，E2E 路径 W 补一段真库证据。
+2. 团队页「不稳定」徽标的悬停提示整条失效（B4-26 的写法照做即坏）——`StatusPill` 透传 rest props 与 ref。
+3. `tests/uitest/uitest-routes.test.tsx` 的顶栏断言不等槽位注册（全量并发下偶发失败）——改 `waitFor`。
+4. 凭据页「+N」展开后焦点落到 body、可访问名只有「+2」——焦点移到新露出的第一个用例链接，补 `credentials.usedByMoreLabel`。
+5. 批量条「运行」的禁用原因挂在 `title` 上、真浏览器里看不到——改成内联文字加 `aria-disabled`。
+6. 运行查看器的滚动容器键盘滚不了——两个 `<pre>` 与面板加 `tabIndex={0}`，tablist 补 `viewer.tabsLabel`。
+
+**修复波改掉的接口形状**（后面的人照新的写）：
+
+- `components/status-pill.tsx`：`StatusPillProps` 是 `Omit<ComponentProps<typeof Badge>, "variant" | "children">` 加 `status` 与 `ref`——rest props 与 ref 透传到徽标的 DOM，`className` 合并在状态类名之后。任何 `asChild` 的触发器都可以直接包它。
+- `components/case-table/batch-bar.tsx`：`runHint` 渲染成批量条上的一行内联文字；`ActionSpec.title` 删掉；单项不可用（`action.disabled`）是 `aria-disabled` 加入口守卫，`locked`（超过上限 / 有批量操作在途）仍是原生禁用。
+- `lib/run-list.ts`：新增 `RunLocation` 与 `runLocation(runId, caseId)`——进结果页的每个入口都经它、都带 `state.caseId`（运行被清理时结果页的「打开用例」靠它）；导航写 `navigate(loc.pathname, { state: loc.state })`。
+- `hooks/use-folder-list.ts`：新增纯函数 `folderNamesOf(folders)`（目录 id → 名称的表），用例表格、运行记录页、概览「最近运行」卡三处共用。
+- `hooks/use-search-input.ts`：多回一个 `reset()`；合成期间失焦会清标记并按输入框当前值写回；`components/search-box.tsx` 透传可选的 `onBlur`。`views/RunsView.tsx` 私有的 `useRunSearch` 有同款兜底（`onBlur` 一行委托给它自己的 `endComposition`）。
+- `hooks/use-case-actions.ts`：`doPublish` 成功后一并失效 `["uitest","centralCases"]`。
+- `hooks/use-case-table.ts`：`error` 是原始的 `Error | null`（原先是 `mapIpcError` 之后的字符串）。
+- `components/confirm-dialog.tsx`：`returnFocusTo` 显式传 `null` 一律「不还」，与 `hooks/use-return-focus.ts` 一致；`useReturnFocus` 回的处理器是稳定引用。
+- `hooks/use-background-failure-notice.ts`：`BackgroundFailure` 类型定义在这里，`use-case-table.ts` 再导出。
+- `hooks/use-overview.ts`：有数据之后的同键后台重取失败提示一次（`overview.refetchFailed`）；切时间范围后新键取数失败是进出错态（与运行记录页同一口径）。
+- `components/load-states.tsx`：三个页面（用例页 `cases-loading` / `cases-error` / `cases-retry`、详情页、运行结果页）直接用基件；`detail.loadFailed` / `list.loadFailed` 去掉 `{{message}}`，带原因的 toast 用新键 `list.loadFailedWithReason`。
+- `components/tab-bar.tsx`：带修饰键的方向键不接管。
+- `components/run-viewer/`：面板与 DOM 快照、步骤 JSON 两个 `<pre>` 都是 `tabIndex={0}`。
+- 主进程：`listCredentials` 的 `usedBy` 按用例 id 升序（契约）；`UitestRunStatus` 改引 `RunListStatus`；`overview.ts` 的 neverRun 注释改成实话。
+- 渲染层概览接口 `api/uitest-overview.api.ts`：镜像类型与主进程类型之间加了一条编译期的 tie。
+- 语言文件：改值 `overview.attentionNeverRun` / `attentionNeverRunPlain`（「没有运行记录」）；新增 `overview.refetchFailed`、`credentials.usedByMoreLabel`（可访问名以可见的「+N」开头——「+{{count}}：再显示 {{count}} 个用例」）、`viewer.tabsLabel`、`list.loadFailedWithReason`；en-US 改句式 `overview.reasonCount` / `attentionFailing` / `attentionFlaky` / `failingStreak` / `dailySummary`、`prune.preview` / `prune.done`。
+- 删掉没有读者的 `lib/case-table.ts` 的 `EMPTY_CASE_FILTER`；手写的用例详情地址一律 `toCasePath`。
+- E2E：路径 W 多一个断言组「运行被清理光的用例（真库）」，批量段补库内分布断言——桌面 E2E 现在是 80 个断言组。
+
+**评审前提被修复者的探针推翻的一处**：概览切时间范围后新键取数失败，不是「静默留着旧范围的数字」——占位数据只在新键取数期间顶着，失败即进出错态。钉成守卫用例、改正了注释，没有照评审的建议另加提示。
+
+### 四、裁定全文（台账摘录，按时间顺序；每条带依据与「错了的代价」）
+
+执行期的裁定共 55 条（开工前的冲突扫描没有需要裁定的）。下表是穷尽的：含流程层面的（Minor 进不进修复轮、评审降级）与文档用词的裁定——留着它们，是因为其中有几条改变了用户看得见的行为，读的人可以据此回退。
+
+| # | 任务 | 我定了什么 | 依据 | 错了的代价 |
+|---|---|---|---|---|
+| 1 | 1 | 三个测试夹具的薄包装保留计划表格漏列的三个字段 | 与原字面量逐字段相等的等价收口，优先于按表格收薄 | 多三行夹具，无行为影响 |
+| 2 | 2 | 计划测试表两处派生数订正：`failing` 是 6 不是 5；通过率是 1/3 不是 0.25 | 口径优先于表格里的派生数 | 无 |
+| 3 | 2 | 任务 2 的六条 Minor 攒到终审分诊；「上一周期零运行没有测试钉住」列为修复波必做 | 行为都对，问题是注释与覆盖；单开修复轮比攒着贵 | 无（E2E 路径 W 的真库数字会先暴露） |
+| 4 | 3 | 保留实现者多补的两处文件头注释 | 不补则文件头与实况不符 | 无 |
+| 5 | 3 | 「第三个实参是 Date」按 SQL 之后的第三个绑定参数读 | 两种读法都钉了测试，以绑定参数为准 | 无 |
+| 6 | 4 | 保留 `uitest.repo.ts` 及其测试文件头的变更记录（台账两条并一行） | 与仓库逐批记变更的写法一致 | 无 |
+| 7 | 4 | 「夹具补 `usedBy`」只补类型要求的必填键 | `refCount > 0` 的夹具配相称的 `usedBy` 留到任务 10（那里退役 `refCount`） | 任务 10 之前四处夹具 `refCount > 0` 而 `usedBy` 为空——当时没有代码读它 |
+| 8 | 4（派单） | 凭据的 `usedBy` 按引用查询的返回次序给，不排序不去重 | 当时没有界面读它；任务 10 表格化后是显示次序 | 「被这些用例使用」一栏的次序不固定（终审分诊里有一条建议加 `orderBy`） |
+| 9 | 5 | 派单前订正计划任务 5 九处（E2E 路径 W 的夹具与期望数字） | 以实现为准；派单前核比让实现者在真库上撞回来省一轮 | 无（订正后的数字逐项对着 `overview.ts` 与 SQL 推过） |
+| 10 | 5 | 路径 T 多建一个同级目录来钉「改名撞同级被拒」 | 夹具是单链、没有同级；另两个方案要多绕一个通道或只清一半欠账 | 夹具多一个空目录（后续场景已逐个核过） |
+| 11 | 5 | 两处小出入接受：`seeded` 多一个字段；A 的四条运行按时间先后插入 | 简报的列举次序是叙事次序，不是插入次序 | 无 |
+| 12 | 6 | `makeAttention(caseId, patch)` 两参 | 计划 Interfaces 那一行是笔误，测试表全是两参 | 无 |
+| 13 | 6 | 每日运行图的日期标签「每 5 根 1 个」落成 `index % 5 === 0` 加末根 | 与测试表一致 | 无 |
+| 14 | 6 | 接受三处为正确性加的类名（每列恒留一行标签位、填充条加 `block`、指标卡外框逐字照串） | 不加就是渲染缺陷（柱区不齐平、填充条不生效） | 无（观感留给目视） |
+| 15 | 6（派单） | 图里的比例取整用 `Math.round` 加最小像素 | 不取整会出亚像素的缝；最小像素让很小的非零值看得见 | 柱高差一个像素 |
+| 16 | 7 | 切时间范围时保留上一份数据（`placeholderData`），不整页闪回读取态 | 与运行记录页的先例一致；规格 DR48 没规定切换过程 | 切换后的几十毫秒里卡片还是旧范围的数字（本地查询）；一行可撤 |
+| 17 | 7 | 其余三条顾虑接受：`runningIds` 用读 ref 的取值器；「最近运行」卡的目录读取失败落「未分组」；「运行」在途只转圈加 `aria-disabled`、不变淡 | 都不伤行为；目录名是次要信息 | 最近运行卡在目录列表读取失败时显示「未分组」 |
+| 18 | 7 | 概览与运行记录页的非就绪态抽成共用基件 `components/load-states.tsx`（计划造出了逐字重复） | 项目的「重复两次及以上就抽函数」 | 多一个文件 |
+| 19 | 7 | 「零运行边界」补一条页面用例 | Review Focus 那一行没有测试钉住，是真缺口 | 无 |
+| 20 | 7 | `?days=` 坏值回落 7 天、不替用户改写地址 | 以任务测试为准；Review Focus「把地址改干净」不是硬要求 | 地址上留一个无效参数，用户一切范围就自愈 |
+| 21 | 8 | 模块根带尾斜杠（`/module/ai/uitest/`）时也高亮「概览」 | 同一地址的两种写法高亮不同标签是明显的不一致 | 无 |
+| 22 | 8 | 测试侧的几处「多做」接受（表驱动多一行、每行核 `aria-labelledby`、`renderShell` 补 index 路由、`setPageHeader(null)`） | 都在测试侧，且比简报更强 | 无 |
+| 23 | 9 | 四处出入接受：`returnFocusTo` 的类型补 `\| undefined`；关框时读「开着时最后一次拿到的 options」；头注释的理由以实现者探针查到的为准；两个菜单 ref 落在同一个按钮 | 照计划字面写，显式目标整条丢掉（有红证据）；工具条只有一个「新建用例 ▾」 | 多一个指向同一按钮的 ref |
+| 24 | 9（派单） | `returnFocusTo` 的三种返回分清：没给或 `undefined` → 还给开着时记下的触发器；`null` → 显式不还 | 计划里的 `?? captured` 与类型注释「null = 不还」互相矛盾 | `useConfirm` 与 `useReturnFocus` 对 `null` 的语义相反（终审分诊里有一条） |
+| 25 | 10（派单） | 凭据页读取失败的文案不再带出错信息（`credentials.loadFailed` 去掉 `{{message}}`） | 共用基件只给一句话；旧文案只有被替换掉的旧面板在用 | 用户看不到读取失败的原因，只能重试 |
+| 26 | 11 | 列表外框常量加 `overflow-hidden` | 不加则首尾行的悬停底色压在外框圆角上 | 无 |
+| 27 | 11 | 团队页的用例详情解析失败时不画步骤清单 | 简报自相矛盾；有步骤却解析不了时显示「暂无步骤」是误导 | 无 |
+| 28 | 11 | 三条：多加的「等重取落地再判」用例保留；`?focus=` 的残余缺口不补、留给终审；简报之外的视觉判断进目视清单 | 朴素实现会误弹「找不到」；补缺口超出那个任务 | 访问团队页 30 秒内发布再点「在团队区打开」会误弹「找不到」 |
+| 29 | 12 | `useCaseTable(view)` 参数必填、不做内存回退 | 只有一个调用方，回退分支没人走也没测 | 加回一个可选参数与四个 useState，十分钟 |
+| 30 | 12 | 排序三态循环「起始方向 → 另一个方向 → 回缺省」，`default` 列不写特例 | 计划口径句与它自己的用例表矛盾，以用例表为准 | 改 `nextSort` 一个分支与一条用例 |
+| 31 | 12 | 用户正在打字时外来的搜索词不覆盖输入框，合成结束以输入框的值补写 | 两种读法取对用户友好的那种 | 改 `useSearchInput` 的一个 effect 与一条用例 |
+| 32 | 12 | 读地址时规范化：`tag` / `q` 去首尾空格、`tag` 丢空项；`folder` 严格按正整数 | 否则 `?tag=` 让筛选生效却无处取消 | 无 |
+| 33 | 12 | `useCaseListView()` 的返回类型是「视图状态 + 搜索输入状态」 | 计划写窄了 | 改一个类型别名 |
+| 34 | 12 | 写回地址时也规范化 | 与读侧对称，地址恒为规范形式 | 无 |
+| 35 | 12 | 深链接落在第二态时，再点同一列回缺省、不翻到第三态 | 循环按「当前在哪一态」走 | `nextSort` 一个分支 |
+| 36 | 12 | `pick` 只留一份：`run-list.ts` 导出，用例页地址库改引（计划缺口） | 逐字重复的逻辑块；现在修最便宜 | 无（纯去重） |
+| 37 | 13 | 编辑态下标签栏照常在，面板两态都带 `role` / `aria-labelledby` / `id`（计划缺陷） | 规格为准（§15 DR43 补充：四个标签页在编辑态都还在） | 无（就是现状） |
+| 38 | 14 | 凭据表行里「⋯」触发器的可访问名保持「更多操作」，只有列头改成「操作」 | P3-70 的本意是「列头说的是这一列是什么」；计划订正时写错了 | 无 |
+| 39 | 14 | 性能夹具的 launcher 替身用模块级稳定常量（计划缺陷，实现者发现） | 缺省参数每次渲染都是新数组，会让全部行重渲染 | 无 |
+| 40 | 15 | 订正我自己写错的数字（21 / 17 而不是 25 / 21） | 两份清单有 4 个文件重叠 | 只是说明文字不准 |
+| 41 | 16 | 自动化运行聚合的「查看用例」进结果页时带 `state.caseId`（计划漏看） | 「运行已被清理」态里的「打开用例」依赖它 | 多传一个实参 |
+| 42 | 16 | 两条 en-US 文案："Move N case(s)"；用例表「步骤」格只写数字 | 计划钉死的文案不合语法 / 与表头重复 | 无 |
+| 43 | 17 | 更新日志照代码写「每日运行」是两段（通过在下，失败与异常合成一段在上） | 底稿写的「三色」与实现不符；规格 DR50 的措辞两样都容得下 | 无 |
+| 44 | 终审 | 终审的三个座在任务 17 评审闭环前先派 | 任务 17 只动文档，不会触及代码座的路径；并发上限是 4 | 若任务 17 的修复改到代码，受影响的座在修复波复审里补看 |
+| 45 | 17 | 术语表「概览」词条把两类数字的第一类叫「活动类」（计划底稿写的是「运行类」） | 代码（`OverviewActivity` / `summarizeActivity`）、计划 B4-1、`CLAUDE.md` 都是「活动类」，是计划用词不统一 | 无（一个词） |
+| 46 | 17 | 任务 17 的五条 Minor 并进修复轮 1，不攒到之后 | 都在实现者刚写的两份文档的同几行上、纯措辞，它正要为 Important 恢复 | 范围化复审多核五句 |
+| 47 | 终审 | 概览「需要关注」第三段的文案从「从未运行过」改成「没有运行记录」，逻辑不动 | 计划 B4-6 的事实前提错了：运行被清理光的用例，三个「最近」字段会被清空，与从未运行在数据上不可区分 | 真正从未运行的用例和记录被清理的用例在清单里长得一样；要区分得加列（已记台账） |
+| 48 | 终审 | 团队页「不稳定」徽标的悬停提示：从根上修——`StatusPill` 透传事件与 ref；徽标可用键盘聚焦 | 计划 B4-26 的写法照做即坏，相对改前是功能回退，规格 DR55「功能不动」是权威 | 每个「不稳定」徽标多一个 Tab 落点 |
+| 49 | 终审 | 凭据页「+N」展开后把焦点移到新露出的第一个用例链接，保持单向展开 | 不改成开关——偏离已定的交互；按钮补带数字的可访问名 | 无 |
+| 50 | 终审 | `?focus=` 的残余缺口这次补：发布成功后一并失效团队用例库列表的查询键 | 执行期留给终审；根治在发布那一侧 | 发布后下一次进团队页多重取一次（本来过期也要重取） |
+| 51 | 终审 | 批量条「运行」被禁用的原因改成批量条上的一行内联文字；按钮改用 `aria-disabled` 加入口守卫 | 计划把原因挂在 `title` 上，原生禁用的按钮在真浏览器里出不来那个提示；与同一组件里「超过上限」的提示同一做法 | 已有批量在跑时批量条多一行短文字（窄窗口下会不会挤行请目视） |
+| 52 | 终审 | 运行查看器的 DOM 快照、步骤 JSON 两个滚动区和面板都可聚焦，标签栏有可访问名 | 只读键盘的用户此前滚不到 32rem 以下；规格 DR81「完整的键盘路径」 | 运行结果页每个标签页多一个 Tab 落点（面板本身） |
+| 53 | 终审 | 用例页、详情页、运行结果页三份同形的「读取中 / 出错」状态一并不进共用基件 | 基件是本批自己造的，头注释承诺「不会改一处漏一处」；项目规则「重复两次及以上就抽函数」 | 详情页与用例页出错时，原因从标题句里挪到下面一行小字（与其余页面一致） |
+| 54 | 终审 | 英文复数：除任务 16 的两处外，把批 4 新增的几个键和清理对话框的两条也改句式 | 任务 16 定的惯例没盖到本批自己新加的键；清理对话框那两条正是让更新日志一句写宽的元凶 | 无；P3-157 其余在册的键不动 |
+| 55 | 修复波 | 修复波的范围化复审留下的七条小项让原修复者补一个「尾声」，再一次只看这几个文件的复审 | 流程说没有第二次修复波，为的是避免无休止迭代；这七条都是这一波自己的改动带出来的，其中「+N」的可访问名不含可见文字不补就是带着一个已知的可访问性缺陷合并 | 多一轮很小的修复与复审；另外三条小项（一串类名字面量的第六份、两个滚动区没有可访问名、一个分支没有用例触达）不补、记台账 |

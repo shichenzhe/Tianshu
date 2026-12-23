@@ -97,7 +97,27 @@ vi.mock("../../electron/commons/prisma-client", () => ({
     llmCallEvent: { findMany: async () => [] },
     message: {
       findMany: (args?: unknown) => prismaStub.messageFindMany(args),
-      deleteMany: async () => ({ count: 0 }),
+      // 编辑重发会就地改写目标 user 消息——桩照真库语义改
+      update: async (args?: {
+        where?: { id?: number };
+        data?: { blocks?: string };
+      }) => {
+        const row = prismaStub.messages.find((m) => m.id === args?.where?.id);
+        if (row && args?.data?.blocks !== undefined) {
+          row.blocks = args.data.blocks;
+        }
+        return row ?? null;
+      },
+      // 重新生成会先删掉保留边界之后的行——桩照真库语义删，回喂历史才
+      // 不含被重做的旧回答
+      deleteMany: async (args?: { where?: { id?: { in?: number[] } } }) => {
+        const ids = args?.where?.id?.in ?? [];
+        const before = prismaStub.messages.length;
+        prismaStub.messages = prismaStub.messages.filter(
+          (row) => !ids.includes(row.id),
+        );
+        return { count: before - prismaStub.messages.length };
+      },
     },
     toolPermission: {
       findMany: async () => [],
@@ -424,5 +444,107 @@ describe("ChatService requestContext 后移（普通会话完整性）", () => {
     expect(blocks).toHaveLength(2);
     expect(blocks[0].text).toMatch(/^当前时间：/);
     expect(blocks[1]).toEqual({ type: "text", text: "第一问" });
+  });
+});
+
+// ===========================================================================
+// C. regenerate 的请求级提示（AI 编排面板的改动没能应用 → 让模型重做）：
+//    提示只进被重做那一轮的回喂副本（末条 user 消息尾部）——system 不变、
+//    DB 行不泄漏、后续轮不残留
+// ===========================================================================
+
+const RETRY_HINT = "上一条回复没能应用：输出被截断。请重新输出完整的变更单。";
+
+describe("ChatService regenerate 请求级提示", () => {
+  it("C1 带提示重新生成：提示追加在末条 user 消息尾部，system 与 DB 行不变", async () => {
+    const sessionId = 213;
+    seedOldPair(sessionId);
+    const { model } = scriptedChatModel([
+      { steps: [{ kind: "text", delta: "重做的答复" }] },
+    ]);
+    mockFactory.current = () => model;
+    const service = new ChatService(sessionsStub(sessionId));
+
+    await service.regenerate(sessionId, 1, 2, undefined, RETRY_HINT);
+
+    expect(coreCalls.options).toHaveLength(1);
+    const o = lastRunOptions();
+    // system 字节不变（前缀稳定口径）
+    expect(o.system).toBe("助手指令");
+    // 被重做的旧回答已截掉；提示在末条 user 消息尾部
+    expect(o.history.map((m) => m.role)).toEqual(["user"]);
+    const blocks = lastUserBlocks(o.history);
+    expect(blocks[0].text).toMatch(/^当前时间：\d{4}-\d{2}-\d{2} /);
+    expect(blocks[1]).toEqual({ type: "text", text: "旧问" });
+    expect(blocks.at(-1)).toEqual({ type: "text", text: RETRY_HINT });
+    // 注入只改回喂副本：DB 行 blocks 不含提示
+    const dbUserRow = prismaStub.messages.find((m) => m.id === 1);
+    expect(dbUserRow?.blocks).toBe(
+      JSON.stringify([{ type: "text", text: "旧问" }]),
+    );
+  });
+
+  it("C2 不带提示重新生成：零注入（与改造前一致）", async () => {
+    const sessionId = 214;
+    seedOldPair(sessionId);
+    const { model } = scriptedChatModel([
+      { steps: [{ kind: "text", delta: "重做的答复" }] },
+    ]);
+    mockFactory.current = () => model;
+    const service = new ChatService(sessionsStub(sessionId));
+
+    await service.regenerate(sessionId, 1, 2, undefined, "   ");
+
+    expect(coreCalls.options).toHaveLength(1);
+    const blocks = lastUserBlocks(lastRunOptions().history);
+    expect(blocks).toHaveLength(2);
+    expect(JSON.stringify(blocks)).not.toContain("上一条回复");
+  });
+
+  it("C4 编辑重发同样带得上请求级提示：提示跟在被改写的 user 消息尾部", async () => {
+    const sessionId = 216;
+    seedOldPair(sessionId);
+    const { model } = scriptedChatModel([
+      { steps: [{ kind: "text", delta: "答" }] },
+    ]);
+    mockFactory.current = () => model;
+    const service = new ChatService(sessionsStub(sessionId));
+
+    await service.editAndResend(
+      sessionId,
+      1,
+      1,
+      "改后的问",
+      undefined,
+      RETRY_HINT,
+    );
+
+    expect(coreCalls.options).toHaveLength(1);
+    const o = lastRunOptions();
+    expect(o.system).toBe("助手指令");
+    expect(o.history.map((m) => m.role)).toEqual(["user"]);
+    const blocks = lastUserBlocks(o.history);
+    expect(blocks[0].text).toMatch(/^当前时间：\d{4}-\d{2}-\d{2} /);
+    expect(blocks[1]).toEqual({ type: "text", text: "改后的问" });
+    expect(blocks.at(-1)).toEqual({ type: "text", text: RETRY_HINT });
+  });
+
+  it("C3 提示不残留：重做之后的下一轮不再带提示", async () => {
+    const sessionId = 215;
+    seedOldPair(sessionId);
+    const { model } = scriptedChatModel([
+      { steps: [{ kind: "text", delta: "重做的答复" }] },
+      { steps: [{ kind: "text", delta: "后续答复" }] },
+    ]);
+    mockFactory.current = () => model;
+    const service = new ChatService(sessionsStub(sessionId));
+
+    await service.regenerate(sessionId, 1, 2, undefined, RETRY_HINT);
+    await service.send({ sessionId, content: "追问" }, 1);
+
+    expect(coreCalls.options).toHaveLength(2);
+    const o = lastRunOptions();
+    expect(o.system).toBe("助手指令");
+    expect(JSON.stringify(o.history)).not.toContain("上一条回复没能应用");
   });
 });

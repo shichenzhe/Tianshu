@@ -154,28 +154,45 @@ export default class ChatApi {
   }
 
   /**
-   * 重新生成最后一条回复（删除尾部消息原位重跑）
+   * 重新生成最后一条回复（删除尾部消息原位重跑）。requestSystem：只对
+   * 重跑这一轮生效的请求级上下文（本地主机专用——经主进程追加进末条
+   * user 消息尾部的回喂副本；远程主机的被控端通道没有这个参数，忽略）。
+   * 重跑从库里的消息重建上下文，而调用方每轮注入的上下文（图 AI 指令与
+   * 快照）不落库——不带的话那一轮里模型既没有规则也没有图
    */
   static async regenerate(
     sessionId: number,
     messageId?: number,
+    requestSystem?: string,
   ): Promise<void> {
+    const hint = requestSystem?.trim();
     return routeInvoke(
-      { ch: "chat:regenerate", args: [sessionId, messageId] },
+      {
+        ch: "chat:regenerate",
+        args: hint ? [sessionId, messageId, hint] : [sessionId, messageId],
+      },
       (connId) => ServerApi.sessionRegenerate(sessionId, messageId, connId),
     );
   }
 
   /**
-   * 编辑 user 消息并重发（更新内容、删除其后全部消息、重跑流）
+   * 编辑 user 消息并重发（更新内容、删除其后全部消息、重跑流）。
+   * requestSystem 同 regenerate：重发那一轮的请求级上下文，由调用方再带一次
    */
   static async editAndResend(
     sessionId: number,
     messageId: number,
     content: string,
+    requestSystem?: string,
   ): Promise<void> {
+    const hint = requestSystem?.trim();
     return routeInvoke(
-      { ch: "chat:editAndResend", args: [sessionId, messageId, content] },
+      {
+        ch: "chat:editAndResend",
+        args: hint
+          ? [sessionId, messageId, content, hint]
+          : [sessionId, messageId, content],
+      },
       (connId) =>
         ServerApi.sessionEditResend(sessionId, messageId, content, connId),
     );

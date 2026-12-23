@@ -94,6 +94,8 @@ interface CapturedListProps {
 const listProps = vi.hoisted(() => ({
   current: null as CapturedListProps | null,
 }));
+/** 「进入编辑」按钮作用在哪条消息上（缺省与生产 stub 同：第 3 条） */
+const editTarget = vi.hoisted(() => ({ current: 3 }));
 vi.mock("../../src-react/domains/ai/chat/components/MessageList", async () => {
   const { createElement } = await import("react");
   return {
@@ -107,7 +109,7 @@ vi.mock("../../src-react/domains/ai/chat/components/MessageList", async () => {
         null,
         createElement("button", {
           "data-testid": "enter-edit",
-          onClick: () => props.onEdit(3),
+          onClick: () => props.onEdit(editTarget.current),
         }),
         createElement("button", {
           "data-testid": "submit-edit",
@@ -252,6 +254,7 @@ function cachedIds(client: QueryClient): number[] {
 
 beforeEach(() => {
   invokeMock.mockImplementation((channel: string) => defaultInvoke(channel));
+  editTarget.current = 3;
 });
 
 // vitest 未开 globals，RTL 自动清理不生效，显式清理
@@ -334,5 +337,56 @@ describe("ChatView 编辑重发乐观更新", () => {
     // toast 兜底恰一次（仅 handleEditSubmit catch，不双弹）；非白名单消息原样透传
     expect(toastMock.error).toHaveBeenCalledTimes(1);
     expect(toastMock.error).toHaveBeenCalledWith("Upstream boom");
+  });
+
+  it("目标在更早的页（已向上翻页）：目标所在页截尾改写，比它新的页也清空——与后端删尾同口径", async () => {
+    const queryClient = new QueryClient({
+      // 预置两页缓存且不重取：观察者挂载后拿到的就是这两页
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+    const all = serverMessages();
+    const page = (
+      items: MessageRecord[],
+      hasMore: boolean,
+      nextBeforeId: number | null,
+    ): MessagesPageData => ({ items, hasMore, nextBeforeId });
+    queryClient.setQueryData<InfiniteData<MessagesPageData>>(MESSAGES_KEY, {
+      pages: [
+        page([all[2], all[3]], true, 3),
+        page([all[0], all[1]], false, null),
+      ],
+      pageParams: [undefined, 3],
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/?session=1"]}>
+          <MessagesObserver />
+          <ChatView />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await screen.findByTestId("enter-edit");
+    editTarget.current = 1;
+    fireEvent.click(screen.getByTestId("enter-edit"));
+    await waitFor(() =>
+      expect(listProps.current?.editing).toEqual({
+        messageId: 1,
+        text: "第一问",
+      }),
+    );
+    fireEvent.click(screen.getByTestId("submit-edit"));
+    const data =
+      queryClient.getQueryData<InfiniteData<MessagesPageData>>(MESSAGES_KEY);
+    // 最新一页（3、4）清空，更早的一页只剩改写后的第 1 条
+    expect(data?.pages.map((p) => p.items.map((m) => m.id))).toEqual([[], [1]]);
+    expect(parseBlocks(data?.pages[1].items[0].blocks ?? "[]")).toEqual([
+      { type: "text", text: "改后的第二问" },
+    ]);
+    expect(invokeMock).toHaveBeenCalledWith(
+      "chat:editAndResend",
+      1,
+      1,
+      "改后的第二问",
+    );
   });
 });

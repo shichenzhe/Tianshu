@@ -549,14 +549,41 @@ export default class ChatService {
     );
     handleUser(
       "chat:regenerate",
-      (event, userId, sessionId: number, messageId?: number) =>
-        this.regenerate(sessionId, userId, messageId, event.sender),
+      (
+        event,
+        userId,
+        sessionId: number,
+        messageId?: number,
+        requestSystem?: string,
+      ) =>
+        this.regenerate(
+          sessionId,
+          userId,
+          messageId,
+          event.sender,
+          requestSystem,
+        ),
     );
-    // 编辑重发：改写目标 user 消息并删除其后全部，重跑流
+    // 编辑重发：改写目标 user 消息并删除其后全部，重跑流。requestSystem
+    // 同 chat:regenerate——每轮请求级上下文不落库，重发要由调用方再带一次
     handleUser(
       "chat:editAndResend",
-      (event, userId, sessionId: number, messageId: number, content: string) =>
-        this.editAndResend(sessionId, userId, messageId, content, event.sender),
+      (
+        event,
+        userId,
+        sessionId: number,
+        messageId: number,
+        content: string,
+        requestSystem?: string,
+      ) =>
+        this.editAndResend(
+          sessionId,
+          userId,
+          messageId,
+          content,
+          event.sender,
+          requestSystem,
+        ),
     );
     handleUser("chat:stop", async (_, userId, sessionId: number) => {
       await this.sessions.assertSessionOwned(sessionId, userId);
@@ -1193,13 +1220,18 @@ export default class ChatService {
 
   /**
    * 重新生成(任意位置):目标 assistant 消息(缺省最后一条)→ 定位其前
-   * 最后一条 user,删除该 user 之后全部(目标及其后内容被覆盖)→ 重跑流
+   * 最后一条 user,删除该 user 之后全部(目标及其后内容被覆盖)→ 重跑流。
+   * requestSystem：只对重做这一轮生效的请求级上下文(回喂副本里追加在末条
+   * user 消息尾部,不落库、不进 UI)——调用方每轮注入的上下文(图 AI 指令与
+   * 快照)不落库,重做时要再带一次;也可以附一句告诉模型上一条回复为什么
+   * 没被采纳、要它怎么重做
    */
   async regenerate(
     sessionId: number,
     userId: number,
     messageId?: number,
     sender?: WebContents,
+    requestSystem?: string,
   ): Promise<void> {
     if (this.aborts.has(sessionId)) {
       throw new Error("CONCURRENT_REQUEST");
@@ -1257,6 +1289,7 @@ export default class ChatService {
         abort,
         sender,
         "regenerate",
+        requestSystem,
       );
     } catch (error) {
       // 只释放本流注册（收尾 I/O 窗口内并发流可能已接管槽位）
@@ -1275,6 +1308,7 @@ export default class ChatService {
     messageId: number,
     content: string,
     sender?: WebContents,
+    requestSystem?: string,
   ): Promise<void> {
     // 并发检查必须是首条语句；AbortController 在首个 await 前注册，消除 TOCTOU 窗口
     if (this.aborts.has(sessionId)) {
@@ -1334,6 +1368,7 @@ export default class ChatService {
         abort,
         sender,
         "editResend",
+        requestSystem,
       );
     } catch (error) {
       // 早期失败同样清理注册(与 send 一致)；streamAndPersist 的 finally
@@ -1346,7 +1381,10 @@ export default class ChatService {
   /**
    * 截断重跑(regenerate 与 editAndResend 共用):删除保留边界(含)之后全部
    * 消息 → 压缩点失效清理 → 重启流(AbortController 由调用方在首个 await
-   * 前注册并传入)
+   * 前注册并传入)。requestSystem：只对重跑这一轮生效的请求级上下文
+   * (回喂副本里追加在末条 user 消息尾部,不落库)——重跑从库里的消息重建
+   * 上下文,调用方每轮注入的上下文(图 AI 指令与快照等)不落库,要由调用方
+   * 再带一次
    */
   private async truncateAfterAndStream(
     sessionId: number,
@@ -1357,6 +1395,7 @@ export default class ChatService {
     abort: AbortController,
     sender?: WebContents,
     turnKind: "regenerate" | "editResend" = "regenerate",
+    requestSystem?: string,
   ): Promise<void> {
     const tailIds = rows.slice(keepUpToIndex + 1).map((row) => row.id);
     // 压缩点判定单次算定（TR 修复轮 G2）：留痕入参与清摘要行为同源一值
@@ -1385,7 +1424,7 @@ export default class ChatService {
       abort,
       sender,
       undefined,
-      undefined,
+      requestSystem,
       DEFAULT_MAX_STEPS,
       undefined,
       turnKind,

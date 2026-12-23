@@ -262,11 +262,13 @@ export function useChatSend(sessionId: number) {
     [sessionId, startStream, finishStream, queryClient],
   );
 
+  /** systemContext：重跑那一轮的请求级上下文（ChatPane 的 buildSystemContext）
+   *  ——每轮注入的上下文不落库，重新生成要从库里的消息重建，得由调用方再带 */
   const regenerate = useCallback(
-    async (messageId?: number) => {
+    async (messageId?: number, systemContext?: string) => {
       startStream(sessionId);
       try {
-        await ChatApi.regenerate(sessionId, messageId);
+        await ChatApi.regenerate(sessionId, messageId, systemContext);
       } catch (e) {
         finishStream(sessionId);
         void queryClient.invalidateQueries({
@@ -297,12 +299,18 @@ export function useChatSend(sessionId: number) {
     [sessionId, startStream, finishStream, queryClient],
   );
 
-  /** 编辑 user 消息并重发（与 regenerate 同模式：流式状态先行，失败收尾重取） */
+  /** 编辑 user 消息并重发（与 regenerate 同模式：流式状态先行，失败收尾重取；
+   *  systemContext 同上——重发那一轮的请求级上下文） */
   const editResend = useCallback(
-    async (messageId: number, content: string) => {
+    async (messageId: number, content: string, systemContext?: string) => {
       startStream(sessionId);
       try {
-        await ChatApi.editAndResend(sessionId, messageId, content);
+        await ChatApi.editAndResend(
+          sessionId,
+          messageId,
+          content,
+          systemContext,
+        );
       } catch (e) {
         finishStream(sessionId);
         void queryClient.invalidateQueries({

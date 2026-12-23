@@ -4,6 +4,9 @@
  * - 点击：目标 assistant 消息及其后立即从缓存消失（先于后端返回），
  *   chat:regenerate 走 (sessionId, messageId)
  * - 失败：toast 恰一次 + invalidate 重取恢复服务器真值
+ * - 每轮请求级上下文（buildSystemContext：图 AI 指令与快照）：重新生成与
+ *   编辑重发都把它一并带上——这两条路从库里的消息重建上下文，而请求级
+ *   上下文不落库，不带的话重做的那一轮里模型既没有指令也没有快照
  * MessageList 以捕获 props 的 stub 替代（骨架同 chat-view-edit-optimistic），
  * 消息查询由同款 useInfiniteQuery 观察者复现——乐观 setQueryData 的可见性
  * 依赖该活跃观察者
@@ -55,6 +58,8 @@ vi.mock("sonner", () => ({ toast: toastMock }));
 
 interface CapturedListProps {
   onRegenerate?: (messageId?: number) => void | Promise<void>;
+  onEdit?: (messageId: number) => void;
+  onEditSubmit?: (text: string) => void | Promise<void>;
 }
 const listProps = vi.hoisted(() => ({
   current: null as CapturedListProps | null,
@@ -67,10 +72,22 @@ vi.mock("../../src-react/domains/ai/chat/components/MessageList", async () => {
       if (typeof props.onRegenerate !== "function") {
         return createElement("div", null);
       }
-      return createElement("div", {
-        "data-testid": "regen-trigger",
-        onClick: () => void props.onRegenerate!(2),
-      });
+      return createElement(
+        "div",
+        null,
+        createElement("div", {
+          "data-testid": "regen-trigger",
+          onClick: () => void props.onRegenerate!(2),
+        }),
+        createElement("div", {
+          "data-testid": "edit-trigger",
+          onClick: () => props.onEdit?.(3),
+        }),
+        createElement("div", {
+          "data-testid": "edit-submit-trigger",
+          onClick: () => void props.onEditSubmit?.("改后的第二问"),
+        }),
+      );
     },
   };
 });
@@ -224,5 +241,61 @@ describe("重新生成乐观截断", () => {
     await waitFor(() => {
       expect(cachedIds(queryClient)).toEqual([1, 2, 3, 4]);
     });
+  });
+});
+
+describe("重新生成 / 编辑重发带上每轮请求级上下文", () => {
+  const CONTEXT = "编排指令与当前图快照";
+
+  function renderPaneWithContext(queryClient: QueryClient): void {
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MessagesObserver />
+        <ChatPane
+          session={SESSION}
+          workspace={{ id: 10 }}
+          hasModel
+          onOpenSettings={() => undefined}
+          buildSystemContext={() => CONTEXT}
+        />
+      </QueryClientProvider>,
+    );
+  }
+
+  it("重新生成：请求级上下文作 chat:regenerate 第 3 参一并带上", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    renderPaneWithContext(queryClient);
+    await waitFor(() => {
+      expect(cachedIds(queryClient)).toEqual([1, 2, 3, 4]);
+    });
+    fireEvent.click(document.querySelector('[data-testid="regen-trigger"]')!);
+    expect(invokeMock).toHaveBeenCalledWith("chat:regenerate", 1, 2, CONTEXT);
+  });
+
+  it("编辑重发：请求级上下文作 chat:editAndResend 第 4 参一并带上", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    renderPaneWithContext(queryClient);
+    await waitFor(() => {
+      expect(cachedIds(queryClient)).toEqual([1, 2, 3, 4]);
+    });
+    fireEvent.click(document.querySelector('[data-testid="edit-trigger"]')!);
+    // 进入编辑态要落一次渲染（提交回调读的是渲染时的编辑态）
+    await waitFor(() =>
+      expect(listProps.current?.onEditSubmit).toBeTypeOf("function"),
+    );
+    fireEvent.click(
+      document.querySelector('[data-testid="edit-submit-trigger"]')!,
+    );
+    expect(invokeMock).toHaveBeenCalledWith(
+      "chat:editAndResend",
+      1,
+      3,
+      "改后的第二问",
+      CONTEXT,
+    );
   });
 });

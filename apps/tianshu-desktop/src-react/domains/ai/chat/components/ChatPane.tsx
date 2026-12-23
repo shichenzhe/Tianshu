@@ -51,10 +51,11 @@ import type { AccessMode } from "./PermissionCapsule";
 import { useChatSend } from "../hooks/use-chat-send";
 import { useChatStore } from "../store/chat.store";
 import { mapIpcError } from "../lib/error-message";
+import { truncateMessagesForEdit } from "../lib/truncate-messages-for-edit";
 import {
-  truncateMessagesForEdit,
-  truncateMessagesForRegenerate,
-} from "../lib/truncate-messages-for-edit";
+  readCachedMessages,
+  truncateCachedMessages,
+} from "../lib/message-cache";
 
 /** sessionResolver 结果（T26 文件窗占位会话首条发送）：真会话 + 首条
  *  注入前缀（文件引用/全文注入）+ 会话侧图片附件（图片 tab 自身 absPath，
@@ -294,14 +295,10 @@ export default function ChatPane({
    */
   const handleEdit = useCallback(
     (messageId: number) => {
-      // H6 分页缓存形状：跨页找目标消息
-      const messages = (
-        queryClient.getQueryData<InfiniteData<MessagePage>>([
-          "messages",
-          session.id,
-        ])?.pages ?? []
-      ).flatMap((page) => page.items);
-      const target = messages.find((message) => message.id === messageId);
+      // H6 分页缓存形状：跨页找目标消息（倒页序摊平成时间升序）
+      const target = readCachedMessages(queryClient, session.id).find(
+        (message) => message.id === messageId,
+      );
       const text = target
         ? parseBlocks(target.blocks)
             .filter((block) => block.type === "text")
@@ -317,7 +314,9 @@ export default function ChatPane({
    * 重新生成：乐观截断缓存——目标 assistant 消息及其后立即消失（与后端
    * truncateAfterAndStream 删尾对齐），底部 AgentProgress 转入「准备中」；
    * 失败 toast 兜底 + invalidate 恢复服务器真值；无 id 兜底调用（最后一条
-   * assistant）不截——目标定位由后端完成，invalidate 兜底纠偏
+   * assistant）不截——目标定位由后端完成，invalidate 兜底纠偏。每轮的
+   * 请求级上下文（buildSystemContext）再带一次——重跑从库里的消息重建
+   * 上下文，而它不落库
    */
   const handleRegenerate = useCallback(
     async (messageId?: number) => {
@@ -326,26 +325,17 @@ export default function ChatPane({
         // H6 分页缓存形状（InfiniteData）：乐观截断须作用到每一页
         queryClient.setQueryData<InfiniteData<MessagePage>>(
           messagesKey,
-          (old) =>
-            old
-              ? {
-                  ...old,
-                  pages: old.pages.map((page) => ({
-                    ...page,
-                    items: truncateMessagesForRegenerate(page.items, messageId),
-                  })),
-                }
-              : old,
+          (old) => truncateCachedMessages(old, messageId),
         );
       }
       try {
-        await regenerate(messageId);
+        await regenerate(messageId, buildSystemContext?.());
       } catch (e) {
         toast.error(mapIpcError(e));
         void queryClient.invalidateQueries({ queryKey: messagesKey });
       }
     },
-    [regenerate, queryClient, session.id],
+    [regenerate, queryClient, session.id, buildSystemContext],
   );
 
   /**
@@ -371,7 +361,8 @@ export default function ChatPane({
    * 编辑重发：乐观退出编辑态并同步消息缓存（目标消息换新文本、其后历史
    * 立即截掉，与后端 editAndResend 删尾对齐；流结束 invalidate 拿回真值）；
    * 失败 toast 兜底 + invalidate 恢复服务器真值；messageId 在清空 editing
-   * 前捕获（onSubmit 仅在编辑态触发，必然存在）
+   * 前捕获（onSubmit 仅在编辑态触发，必然存在）。每轮的请求级上下文
+   * （buildSystemContext）随重发再带一次——理由同重新生成
    */
   const handleEditSubmit = useCallback(
     async (text: string) => {
@@ -381,26 +372,28 @@ export default function ChatPane({
         return;
       }
       const messagesKey = ["messages", session.id];
-      // H6 分页缓存形状（InfiniteData）：乐观截断须作用到每一页
+      // H6 分页缓存形状（InfiniteData）：目标所在的页改写并截尾，比它新的
+      // 页清空——与后端 editAndResend 的删尾同口径（与重新生成同一条助手）
       queryClient.setQueryData<InfiniteData<MessagePage>>(messagesKey, (old) =>
-        old
-          ? {
-              ...old,
-              pages: old.pages.map((page) => ({
-                ...page,
-                items: truncateMessagesForEdit(page.items, messageId, text),
-              })),
-            }
-          : old,
+        truncateCachedMessages(old, messageId, (items) =>
+          truncateMessagesForEdit(items, messageId, text),
+        ),
       );
       try {
-        await editResend(messageId, text);
+        await editResend(messageId, text, buildSystemContext?.());
       } catch (e) {
         toast.error(mapIpcError(e));
         void queryClient.invalidateQueries({ queryKey: messagesKey });
       }
     },
-    [editing, setEditing, queryClient, session.id, editResend],
+    [
+      editing,
+      setEditing,
+      queryClient,
+      session.id,
+      editResend,
+      buildSystemContext,
+    ],
   );
 
   const handleEditCancel = useCallback(() => setEditing(null), [setEditing]);

@@ -82,9 +82,32 @@ describe("ChatApi 本地主机（零行为变化）", () => {
     expect(invoke).toHaveBeenCalledWith("chat:regenerate", 7, 12);
     await ChatApi.regenerate(7);
     expect(invoke).toHaveBeenLastCalledWith("chat:regenerate", 7, undefined);
+    // regenerate：请求级提示（AI 编排面板让模型重做）作第 3 参上行；空白
+    // 提示不占位——没给提示时通道参数与既往逐字一致
+    await ChatApi.regenerate(7, 12, "请重新输出完整的变更单");
+    expect(invoke).toHaveBeenLastCalledWith(
+      "chat:regenerate",
+      7,
+      12,
+      "请重新输出完整的变更单",
+    );
+    await ChatApi.regenerate(7, 12, "   ");
+    expect(invoke).toHaveBeenLastCalledWith("chat:regenerate", 7, 12);
 
     await ChatApi.editAndResend(7, 3, "改写");
     expect(invoke).toHaveBeenCalledWith("chat:editAndResend", 7, 3, "改写");
+    // 编辑重发：请求级上下文作第 4 参上行（重发的那一轮从库里的消息重建
+    // 上下文，不带的话指令与快照就丢了）；空白不占位
+    await ChatApi.editAndResend(7, 3, "改写", "编排指令");
+    expect(invoke).toHaveBeenLastCalledWith(
+      "chat:editAndResend",
+      7,
+      3,
+      "改写",
+      "编排指令",
+    );
+    await ChatApi.editAndResend(7, 3, "改写", "  ");
+    expect(invoke).toHaveBeenLastCalledWith("chat:editAndResend", 7, 3, "改写");
 
     await ChatApi.stop(7);
     expect(invoke).toHaveBeenCalledWith("chat:stop", 7);
@@ -179,9 +202,21 @@ describe("ChatApi 远程主机（适配器映射）", () => {
       undefined,
       "c2",
     );
+    // 请求级提示不上行远程主机（被控端通道无此参——编辑器 AI 面板只在
+    // 本地主机下可用）
+    await ChatApi.regenerate(7, 12, "请重新输出完整的变更单");
+    expect(serverApi.sessionRegenerate).toHaveBeenLastCalledWith(7, 12, "c2");
 
     await ChatApi.editAndResend(7, 3, "改写");
     expect(serverApi.sessionEditResend).toHaveBeenCalledWith(
+      7,
+      3,
+      "改写",
+      "c2",
+    );
+    // 请求级上下文不上行远程主机（被控端通道无此参）
+    await ChatApi.editAndResend(7, 3, "改写", "编排指令");
+    expect(serverApi.sessionEditResend).toHaveBeenLastCalledWith(
       7,
       3,
       "改写",

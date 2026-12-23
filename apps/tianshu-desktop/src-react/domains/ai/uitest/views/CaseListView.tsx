@@ -476,7 +476,8 @@ function useBatchActions({ table, openMove }: BatchActionsDeps) {
   return {
     busy,
     running: starting || batchRunning,
-    // 「运行」被禁用的原因只在「已有批量在跑」时给；自己正在发起是另一回事
+    // 「运行」不可用的原因只在「已有批量在跑」时给（批量条渲染成一行内联
+    // 文字）；自己正在发起是另一回事
     runHint: batchRunning ? t("uitest:batch.runningHint") : null,
     count: selectedIds.length,
     hasTeamRows: selectedRows.some(isPublished),

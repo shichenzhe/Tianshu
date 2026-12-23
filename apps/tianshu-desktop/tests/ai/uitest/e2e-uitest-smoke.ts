@@ -408,7 +408,10 @@
  *   daily 30 格、runs 8 / prevRuns 0 / passRate 0.125 / prevPassRate null，
  *   health 与近 7 天逐字段相同；③凭据：X 被 A、B 引用（usedBy 按用例 id
  *   升序、共两个）、Y 没人引用、Z 只被路径 D 空间的用例引用、他人的不
- *   在清单里，删 X 被拦下（caseNames 恰 A、B）且不删行、删 Y 真删；④手动
+ *   在清单里，删 X 被拦下（caseNames 恰 A、B）且不删行、删 Y 真删；③之后
+ *   「运行被清理光」：两个新用例各带旧运行、最近结果钉到运行上，经通道清理
+ *   30 天前——删光的那条在概览里按 neverRun 列出（三个「最近」字段全空，与
+ *   从未运行不可区分），只删掉一部分的不在「需要关注」里；④手动
  *   批量：两个慢用例经 uitest:runMany 真跑，假窗口抓 batchProgress——第 1
  *   例跑着时停止（{ cancelled: true }、结果 [passed, skipped]、进度三条、
  *   库里 F 一条 G 零条）、在途再发起被拒「已有批量运行在进行中」、不停
@@ -12649,9 +12652,9 @@ async function runPathV(workspaceId: number, pageUrl: string): Promise<void> {
 }
 
 // —— 路径 W：概览与凭据 usedBy、手动批量运行（DR 批4 Task 5，DR81 / DR23；
-// 台账 P3-65）——单测的 prisma 是桩、浏览器是替身，概览四条原生 SQL 在真库上
-// 的分桶与归属、usedBy 的引用归并、删除拦截的不删行、runMany 的在途槽位与
-// batchProgress 的真序列只有这里有证据 ——
+// 台账 P3-65）——单测的 prisma 是桩、浏览器是替身，概览四条语句（三条原生查询
+// 加一次 findMany）在真库上的分桶与归属、usedBy 的引用归并、删除拦截的不删行、
+// runMany 的在途槽位与 batchProgress 的真序列只有这里有证据 ——
 
 /** 本路径五个用例的名字（健康面与 usedBy 的期望值里逐字出现） */
 const PATH_W_NAME_A = "e2e 批4-时过时不过";
@@ -12668,6 +12671,9 @@ const PATH_W_CRED_OTHER_NAME = "e2e 批4-他人的";
 /** 批量运行的两个用例名 */
 const PATH_W_BATCH_F_NAME = "e2e 批4-批量甲";
 const PATH_W_BATCH_G_NAME = "e2e 批4-批量乙";
+/** 「运行被清理光」段的两个用例名 */
+const PATH_W_NAME_H = "e2e 批4-记录被清理光";
+const PATH_W_NAME_I = "e2e 批4-清理后仍有记录";
 /** 场景④的断言锚（waitUntil 超时与 deepStrictEqual 的失败信息共用） */
 const PATH_W_BATCH_LABEL = "路径W 手动批量运行与停止";
 /** 等批量进度事件的预算：被测页 1500ms 后才就绪，第一例至少跑两秒；
@@ -13120,6 +13126,90 @@ async function pathWCredentials(
   );
 }
 
+/** 场景③之后：运行被「清理旧记录」删光的用例在概览里按 neverRun 列出（DR51 ③
+ *  的订正——全部清理后三个「最近」字段被 recomputeLastRun 清空，与从未运行不可
+ *  区分，文案因此说「没有运行记录」）；只删掉一部分的不算。两个新用例：H 一条
+ *  40 天前；I 两条（35 天前、5 天前）——都经 recomputeLastRun 把最近结果钉到各自
+ *  的运行上（真跑过的用例就是这副样子），再走通道清理 30 天前的运行 */
+async function pathWPrunedToNeverRun(deps: PathWDeps): Promise<void> {
+  const { caller, UitestRepo, workspaceId } = deps;
+  const { prisma } = caller;
+  const LABEL = "路径W 运行被清理光的用例";
+  const make = (name: string) =>
+    UitestRepo.createCase({
+      userId: PATH_D_UID,
+      workspaceId,
+      name,
+      stepsJson: PATH_T_SEED_STEPS,
+    });
+  const h = (await make(PATH_W_NAME_H)).id;
+  const i = (await make(PATH_W_NAME_I)).id;
+  const hOld = await insertRun(prisma, h, "replay", "passed", daysAgo(40));
+  await insertRun(prisma, i, "replay", "passed", daysAgo(35));
+  const iRecent = await insertRun(prisma, i, "replay", "passed", daysAgo(5));
+  await UitestRepo.recomputeLastRun([h, i]);
+  /** 用例的三个「最近」字段：[lastRunId, lastRunStatus, lastRunAt 是否为 null] */
+  const lastRunOf = async (caseId: number) => {
+    const row = await prisma.testCase.findUniqueOrThrow({
+      where: { id: caseId },
+      select: { lastRunId: true, lastRunStatus: true, lastRunAt: true },
+    });
+    return [row.lastRunId, row.lastRunStatus, row.lastRunAt === null];
+  };
+  /** 「需要关注」里某个用例的那一行在不在、长什么样（不在为 undefined） */
+  const attentionOf = async (caseId: number) => {
+    const out = await caller.call<PathWOverview>("uitest:overview", {
+      workspaceId,
+      days: 30,
+    });
+    const item = out.health.attention.find((row) => row.caseId === caseId);
+    return (
+      item && [
+        item.reason,
+        item.lastRunId,
+        item.lastRunAt,
+        item.lastStatus,
+        item.streak,
+        item.failCount,
+      ]
+    );
+  };
+  deepStrictEqual(
+    [
+      await lastRunOf(h),
+      await lastRunOf(i),
+      [await attentionOf(h), await attentionOf(i)],
+    ],
+    [
+      [hOld, "passed", false],
+      [iRecent, "passed", false],
+      [undefined, undefined],
+    ],
+    `${LABEL}：清理前 H、I 的最近结果都指向各自的运行（I 指向 5 天前那条），概览的「需要关注」里没有它们`,
+  );
+  const pruned = await caller.call<PathUPruneResult>("uitest:runPrune", {
+    workspaceId,
+    beforeDays: 30,
+    dryRun: false,
+  });
+  const [hAfter, iAfter] = [await attentionOf(h), await attentionOf(i)];
+  deepStrictEqual(
+    [pruned.count, await lastRunOf(h), await lastRunOf(i), hAfter, iAfter],
+    [
+      2,
+      [null, null, true],
+      [iRecent, "passed", false],
+      ["neverRun", null, null, null, null, null],
+      undefined,
+    ],
+    `${LABEL}：清理 30 天前应恰删 H、I 各一条旧运行；之后 H 的最近结果三个字段全空、概览里 H 在「需要关注」且 reason neverRun（与从未运行不可区分）；I 的最近结果仍指向 5 天前那条、不在「需要关注」里`,
+  );
+  pass(
+    "路径W 运行被清理光的用例（真库）",
+    `两个新用例 H ${h}「${PATH_W_NAME_H}」（一条 40 天前）、I ${i}「${PATH_W_NAME_I}」（35 天前、5 天前各一条），最近结果经 recomputeLastRun 钉到各自的运行上；uitest:overview { days: 30 } 清理前「需要关注」里没有它们；uitest:runPrune { beforeDays: 30, dryRun: false } → count ${pruned.count}；清理后 H 的最近结果三个字段全空（lastRunId null）、概览里 H 在「需要关注」且 reason ${hAfter?.[0]}（没有运行记录——与从未运行的用例长得一样），I 的最近结果仍是 5 天前那条（lastRunId ${iRecent}）、不在「需要关注」里`,
+  );
+}
+
 /** 批量两个用例的步骤：goto 被测页（1500ms 后才就绪）+ 等文本翻成 m:ready
  *  ——第一例在跑的窗口够宽，停止落在它身上 */
 const pathWBatchSteps = (wUrl: string): string =>
@@ -13334,9 +13424,15 @@ async function pathWBatchRun(deps: PathWDeps, wUrl: string): Promise<void> {
     )
       .map((row) => row.status)
       .join("/");
+  const tallies = [await tally(f), await tally(g)];
+  deepStrictEqual(
+    tallies,
+    ["passed/passed/passed", "passed"],
+    `${PATH_W_BATCH_LABEL}：三段下来库里的运行应是 F 三条 passed、G 一条 passed`,
+  );
   pass(
     "路径W 手动批量运行与停止（真浏览器真库）",
-    `两个新用例 F ${f}「${PATH_W_BATCH_F_NAME}」/ G ${g}「${PATH_W_BATCH_G_NAME}」（goto ${wUrl}/t1500 + expect 文本 m:ready，自起夹具 server）经已注册的 uitest:runMany { caseIds } 在真 Chromium 上顺序重放，假窗口抓 uitest:batchProgress：①两例、第 1 例的 started 发出后停止——{ cancelled: true }，结果 [passed, skipped]，进度恰三条 started 1 → finished 1（runId 是数字）→ done(cancelled: true)，库里 F 恰一条 passed、G 0 条；②再发起、第 1 例跑着时另起一批被拒「已有批量运行在进行中」，停掉在途的那批、第二项 skipped；③不停——结果 [passed, passed]，进度恰五条 started 1 → finished 1 → started 2 → finished 2 → done(cancelled: false)，再停止回 { cancelled: false }；三段下来库里的运行 F ${await tally(f)}、G ${await tally(g)}`,
+    `两个新用例 F ${f}「${PATH_W_BATCH_F_NAME}」/ G ${g}「${PATH_W_BATCH_G_NAME}」（goto ${wUrl}/t1500 + expect 文本 m:ready，自起夹具 server）经已注册的 uitest:runMany { caseIds } 在真 Chromium 上顺序重放，假窗口抓 uitest:batchProgress：①两例、第 1 例的 started 发出后停止——{ cancelled: true }，结果 [passed, skipped]，进度恰三条 started 1 → finished 1（runId 是数字）→ done(cancelled: true)，库里 F 恰一条 passed、G 0 条；②再发起、第 1 例跑着时另起一批被拒「已有批量运行在进行中」，停掉在途的那批、第二项 skipped；③不停——结果 [passed, passed]，进度恰五条 started 1 → finished 1 → started 2 → finished 2 → done(cancelled: false)，再停止回 { cancelled: false }；三段下来库里的运行 F ${tallies[0]}、G ${tallies[1]}`,
   );
 }
 
@@ -13344,11 +13440,12 @@ async function pathWBatchRun(deps: PathWDeps, wUrl: string): Promise<void> {
  * 路径 W 入口：真 prisma + 真 SQLite（+ 场景④的真 Chromium）上经已注册的
  * 通道 handler 走概览通道、凭据列表 / 删除与批量运行两通道（与路径 T / U /
  * V 共用一个调用器）。为什么单测不够：单测的 prisma 是桩、浏览器是替身——
- * 概览四条原生 SQL 在真库上的分桶与归属、usedBy 的引用归并、删除拦截在真库
- * 上的不删行、runMany 的在途槽位与 batchProgress 的真序列，这些只有这里有
- * 证据。为什么用自己的工作空间：概览的数字是整个工作空间的合计，落在路径
- * D 的空间里会被前面各路径留下的用例与运行搅乱。排在路径 V 之后，留下的
- * 数据没有后续路径可影响。
+ * 概览四条语句（三条原生查询加一次 findMany）在真库上的分桶与归属、usedBy
+ * 的引用归并、删除拦截在真库上的不删行、运行被清理光后在概览里的样子、
+ * runMany 的在途槽位与 batchProgress 的真序列，这些只有这里有证据。为什么
+ * 用自己的工作空间：概览的数字是整个工作空间的合计，落在路径 D 的空间里会被
+ * 前面各路径留下的用例与运行搅乱。排在路径 V 之后，留下的数据没有后续路径
+ * 可影响。
  */
 async function runPathW(pathDWorkspaceId: number): Promise<void> {
   const prisma = (await import("../../../electron/commons/prisma-client.ts"))
@@ -13380,6 +13477,7 @@ async function runPathW(pathDWorkspaceId: number): Promise<void> {
     await pathWOverview(deps);
     await pathWOverviewMonth(deps);
     await pathWCredentials(deps, PATH_W_CRED_Z_USE_NAME);
+    await pathWPrunedToNeverRun(deps);
     await pathWBatchRun(deps, wUrl);
   } finally {
     await wServer.close().catch(() => {});

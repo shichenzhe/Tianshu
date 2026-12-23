@@ -1,14 +1,17 @@
 // src-react/domains/ai/uitest/api/uitest.api.ts
 /**
- * UI 测试（uitest）域 API（IPC 封装，T10 骨架）：十二通道直通主进程
- * （T9 注册，automation.api invoke 封装先例）。本地数据面——不做主机
- * 路由化：重放/截图预览依赖本地浏览器宿主与本地数据根 uitest/ 子树，
- * 远程态语义待后续专项（host-route 接线时再评估）。
+ * UI 测试（uitest）域 API（IPC 封装；T10 骨架期起，通道随各批递增——这里不写
+ * 个数，数以 tests/commons/ipc-channels.test.ts 的清单为准）：invoke 直通主进程
+ * （automation.api 的 invoke 封装先例）。本地数据面——不做主机路由化：
+ * 重放/截图预览依赖本地浏览器宿主与本地数据根 uitest/ 子树，远程态语义待
+ * 后续专项（host-route 接线时再评估）。概览的接口（uitest:overview 的封装）
+ * 不在这个文件，在 api/uitest-overview.api.ts。
  *
  * Row 字段对齐 electron/domains/ai/uitest/uitest.repo.ts 返回行
  * （prisma testCase/testRun/testStepResult）；日期字段主进程原样透传
  * prisma Date（结构化克隆到渲染层仍是 Date 实例），api 边界统一归一
- * ISO 字符串（automation/orchestration 域同口径，视图层直接 dayjs/格式化）。
+ * ISO 字符串（automation/orchestration 域同口径，视图层直接 dayjs/格式化；
+ * WireDate 与归一函数 iso 在 api/wire-date.ts，概览封装共用）。
  */
 import { invoke } from "@/lib/ipc";
 import type { UitestTrace } from "@tianshu/core/uitest/runner";

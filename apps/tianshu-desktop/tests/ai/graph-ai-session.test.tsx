@@ -147,4 +147,67 @@ describe("useGraphAiSession", () => {
       false,
     );
   });
+
+  // ---- ask 模式（AI 编排面板改动不生效修复）----
+
+  it("新建会话后立刻切成 ask 模式——零工具零技能，改图只走「回复里给变更单」这一条路", async () => {
+    const { result } = renderHook(() => useGraphAiSession(baseParams));
+    let resolved: Awaited<
+      ReturnType<typeof result.current.prepareFirstSend>
+    > | null = null;
+    await act(async () => {
+      resolved = await result.current.prepareFirstSend();
+    });
+    expect(invokeMock).toHaveBeenCalledWith("session:setMode", 5, "ask");
+    // 先建后切：首条消息发出前模式已落库
+    const calls = invokeMock.mock.calls.map((c) => c[0]);
+    expect(calls.indexOf("session:setMode")).toBeGreaterThan(
+      calls.indexOf("session:create"),
+    );
+    // ChatPane 拿到的占位记录就是 ask（输入区的模式标记立即正确）
+    expect(resolved!.session.mode).toBe("ask");
+  });
+
+  it("切 ask 模式失败不挡路：会话照常绑定到工作流，首条照常发出", async () => {
+    const onBindingChange = vi.fn();
+    invokeMock.mockImplementation((channel: string) => {
+      if (channel === "workspace:list") {
+        return Promise.resolve([{ id: 7, name: "默认工作空间" }]);
+      }
+      if (channel === "session:create") return Promise.resolve({ id: 5 });
+      if (channel === "session:setMode") {
+        return Promise.reject(new Error("IPC_DOWN"));
+      }
+      return Promise.resolve(undefined);
+    });
+    const { result } = renderHook(() =>
+      useGraphAiSession({ ...baseParams, onBindingChange }),
+    );
+    let resolved: Awaited<
+      ReturnType<typeof result.current.prepareFirstSend>
+    > | null = null;
+    await act(async () => {
+      resolved = await result.current.prepareFirstSend();
+    });
+    // 再抛的话会话已经建了却没绑上（孤儿会话），首条消息也发不出去
+    expect(resolved!.session.id).toBe(5);
+    expect(onBindingChange).toHaveBeenCalledWith(5);
+    expect(invokeMock).toHaveBeenCalledWith(
+      "orchestration:bindAiSession",
+      1,
+      5,
+    );
+  });
+
+  it("已绑定的会话不在这里设模式（面板加载到会话记录后按需切换）", async () => {
+    const { result } = renderHook(() =>
+      useGraphAiSession({ ...baseParams, boundSessionId: 9 }),
+    );
+    await act(async () => {
+      await result.current.prepareFirstSend();
+    });
+    expect(invokeMock.mock.calls.some((c) => c[0] === "session:setMode")).toBe(
+      false,
+    );
+  });
 });

@@ -56,7 +56,12 @@ vi.mock("@tanstack/react-query", async () => {
       isFetchingNextPage: false,
       fetchNextPage: vi.fn(),
     }),
-    useQueryClient: () => ({ invalidateQueries: vi.fn(async () => {}) }),
+    // getQueryData：编辑器右栏的 AI 面板（本用例渲染真的 GraphAiPanel）
+    // 挂载时读「重做过的回合」记账——没记过，读回 undefined
+    useQueryClient: () => ({
+      invalidateQueries: vi.fn(async () => {}),
+      getQueryData: vi.fn(),
+    }),
     // ChatInput 子树（ExpertPromptChips/ExpertRecommendCard）宿主无
     // Provider 时的兜底链：默认 undefined 的 context 触发组件内置自挂
     // 隔离 client 分支；Provider 透传、QueryClient 惰性形状即可

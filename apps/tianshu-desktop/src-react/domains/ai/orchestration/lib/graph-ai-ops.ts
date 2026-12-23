@@ -157,3 +157,23 @@ export function mergeSurvivingPositions(
     ),
   };
 }
+
+/** 只落了画布、没写进工作流的原因（文案由回执卡片按原因与场景拼） */
+export type GraphUnsavedReason =
+  /** 保存出错，message 是原始原因 */
+  | "error"
+  /** 撞上版本冲突：工作流在别处改过，画布已重载最新版本 */
+  | "conflict"
+  /** 已有图但没有名称 */
+  | "unnamed"
+  /** 撤销时应用前的图过不了保存前的校验（画布上有没配置完的节点） */
+  | "draft";
+
+/** AI 改动应用结果（回执卡片据此出「已保存 / 只落画布 / 没应用」）：
+ * saved = 已落画布并保存到库；unsaved = 只落了画布（不带 reason = 新建图
+ * 没有库行；带 reason 见 GraphUnsavedReason）；rejected = 候选图没过校验，
+ * 画布与库都没动 */
+export type GraphApplyResult =
+  | { kind: "saved" }
+  | { kind: "unsaved"; reason?: GraphUnsavedReason; message?: string }
+  | { kind: "rejected" };

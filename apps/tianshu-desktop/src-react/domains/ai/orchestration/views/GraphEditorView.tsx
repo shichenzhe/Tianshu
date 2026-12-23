@@ -112,6 +112,7 @@ import {
 import {
   applyGraphOps,
   mergeSurvivingPositions,
+  type GraphApplyResult,
   type GraphOp,
 } from "../lib/graph-ai-ops";
 import {
@@ -229,6 +230,12 @@ export default function GraphEditorView() {
   );
 
   const [mode, setMode] = useState<EditorMode>("canvas");
+  // AI 面板的「本轮会话起点」：记在视图层——面板在 JSON 模式下会卸载，
+  // 记在面板里的话切回画布就重置，期间到达的 AI 回复会被当成历史消息
+  const sessionStartRef = useRef(Date.now());
+  // AI 面板的「已为这个会话切过模式」同样记在视图层：面板在 JSON 模式下
+  // 卸载重挂后，用户自己切走的模式不该被悄悄切回 ask
+  const askMigratedRef = useRef<number | null>(null);
   const [name, setName] = useState(template ? t(template.titleI18nKey) : "");
   const [description, setDescription] = useState("");
   const [graph, setGraph] = useState<GraphJson>(() =>
@@ -761,39 +768,134 @@ export default function GraphEditorView() {
   }
 
   /** 图 AI 变更单应用（GraphEditCard 已跑校验链，此处防御线再拦）：
-   *  候选图不过校验绝不落画布（spec 反目标） */
-  function handleApplyOps(ops: GraphOp[]) {
-    let candidate: GraphJson;
+   *  候选图不过校验绝不落画布（spec 反目标）；过了则落画布并保存到库 */
+  function handleApplyOps(ops: GraphOp[]): Promise<GraphApplyResult> {
     try {
-      candidate = normalizeGraph(applyGraphOps(graph, ops));
+      return applyAiCandidate(normalizeGraph(applyGraphOps(graph, ops)));
     } catch {
-      return;
+      return Promise.resolve({ kind: "rejected" });
     }
-    const validated = validateGraph(candidate);
-    if (!validated.ok) {
-      toast.error(t("chat:orchestration.editor.ai.applyBlocked"));
-      return;
-    }
-    commitGraph(() => validated.value);
-    pruneSelection(validated.value);
   }
 
   /** 图 AI 全量图应用：先按节点 id 合并存活节点坐标（spec 5b，AI 常
    *  省略未改节点 position），再过校验链落画布 */
-  function handleApplyFull(json: GraphJson) {
-    const merged = mergeSurvivingPositions(graph, json);
-    const validated = validateGraph(merged);
-    if (!validated.ok) {
-      toast.error(t("chat:orchestration.editor.ai.applyBlocked"));
-      return;
-    }
-    commitGraph(() => validated.value);
-    pruneSelection(validated.value);
+  function handleApplyFull(json: GraphJson): Promise<GraphApplyResult> {
+    return applyAiCandidate(mergeSurvivingPositions(graph, json));
   }
 
-  /** 回执卡片撤销：回退 AI 应用的那一步（撤销栈顶即最近一次 commit） */
-  function handleAiUndo() {
-    undoGraph();
+  /** AI 改动落画布（应用与撤销共用）：选中物可能已不存在（节点被删 / 边
+   *  被级联），随之清理 */
+  function commitAiGraph(next: GraphJson): void {
+    commitGraph(() => next);
+    pruneSelection(next);
+  }
+
+  /** 候选图过编辑器侧的防御线后落画布并保存（卡片已跑过同一条校验链） */
+  function applyAiCandidate(raw: GraphJson): Promise<GraphApplyResult> {
+    const validated = validateGraph(raw);
+    if (!validated.ok) {
+      toast.error(t("chat:orchestration.editor.ai.applyBlocked"));
+      return Promise.resolve({ kind: "rejected" });
+    }
+    commitAiGraph(validated.value);
+    return saveAiApplied(validated.value);
+  }
+
+  /** 回执卡片撤销：画布回到应用前的图并保存（AI 应用即落库，撤销也要
+   *  落库才算数）。应用前的图没法原样落库（画布上有没配置完的占位节点，
+   *  过不了保存前的校验）时只回退画布，回执上说明原因 */
+  async function handleAiUndo(beforeJson: string): Promise<GraphApplyResult> {
+    const before = parseOrKeep(beforeJson).parsed;
+    if (!before) {
+      undoGraph();
+      return isNew ? { kind: "unsaved" } : { kind: "unsaved", reason: "draft" };
+    }
+    // 画布先回退，再落库：新建图 / 缺名称 / 保存出错时库没动，回执如实
+    // 说明「没保存」——前提是画布确实已经回到应用前的样子
+    commitAiGraph(before);
+    return saveAiApplied(before);
+  }
+
+  /** AI 改动落库：新建图没有库行，只落画布（保存钮照旧）；既有图立即
+   *  保存——面板里让 AI 改工作流，要的是改了就生效落库，不是停在草稿上。
+   *  存的是画布上的整份草稿（连同尚未保存的手工改动） */
+  async function saveAiApplied(next: GraphJson): Promise<GraphApplyResult> {
+    if (isNew) return { kind: "unsaved" };
+    if (name.trim() === "") {
+      return { kind: "unsaved", reason: "unnamed" };
+    }
+    const version = record?.version ?? 0;
+    setSaving(true);
+    try {
+      await persistAiApplied(next, version);
+      return { kind: "saved" };
+    } catch (e) {
+      return isVersionConflict(e)
+        ? await saveAiConflict(version)
+        : { kind: "unsaved", reason: "error", message: errorMessage(e) };
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  /** 落库成功：带版本号 update → 基线更新 → 刷新列表（保存钮同口径） */
+  async function persistAiApplied(
+    next: GraphJson,
+    version: number,
+  ): Promise<void> {
+    const saved = await GraphApi.update(graphId, {
+      ...draftSaveParams(serializeGraph(next)),
+      version,
+    });
+    setBaseline({
+      name: saved.name,
+      description: saved.description ?? "",
+      graphJson: canonicalJson(saved.graphJson),
+    });
+    await queryClient.invalidateQueries({ queryKey: ["orchestration"] });
+  }
+
+  /** 撞上版本冲突：提示，并等最新版本重载到位才返回——画布随之回到库里
+   *  的最新版（AI 这次改动没有写入），回执上的「让 AI 基于最新的图重做」
+   *  以此为基准。重取失败时（失效查询不抛错）库里的版本没变化、画布不会
+   *  重载——那就按保存出错返回：画布上还是这次改动，回执不说「已是最新
+   *  版本」，撤销入口保留 */
+  async function saveAiConflict(
+    sentVersion: number,
+  ): Promise<GraphApplyResult> {
+    toast.error(t("chat:orchestration.editor.ai.conflictTitle"));
+    await queryClient.invalidateQueries({ queryKey: ["orchestration"] });
+    const latest = queryClient
+      .getQueryData<GraphRecord[]>(["orchestration", "graphs"])
+      ?.find((item) => item.id === graphId);
+    if (latest === undefined || latest.version === sentVersion) {
+      return {
+        kind: "unsaved",
+        reason: "error",
+        message: t("chat:orchestration.editor.ai.conflictReloadFailed"),
+      };
+    }
+    return { kind: "unsaved", reason: "conflict" };
+  }
+
+  /** 落库撞上版本冲突：带着旧版本号 update，工作流在别处改过 */
+  function isVersionConflict(e: unknown): boolean {
+    return errorMessage(e).includes("VERSION_CONFLICT");
+  }
+
+  /** AI 落库失败（非冲突）的原始原因：回执卡片上拼成「保存失败：…」，
+   *  不另弹 toast */
+  function errorMessage(e: unknown): string {
+    return e instanceof Error ? e.message : String(e);
+  }
+
+  /** 草稿 → 保存参数（保存钮与 AI 落库共用：名称去空白，描述空白不提交） */
+  function draftSaveParams(graphJson: string) {
+    return {
+      name: name.trim(),
+      ...(description.trim() ? { description: description.trim() } : {}),
+      graphJson,
+    };
   }
 
   function patchGraphMeta(patch: { name?: string; description?: string }) {
@@ -1003,11 +1105,7 @@ export default function GraphEditorView() {
       );
       return;
     }
-    const params = {
-      name: name.trim(),
-      ...(description.trim() ? { description: description.trim() } : {}),
-      graphJson: currentJson,
-    };
+    const params = draftSaveParams(currentJson);
     setSaving(true);
     try {
       const saved = isNew
@@ -1046,12 +1144,13 @@ export default function GraphEditorView() {
         navigate(`${GRAPHS_BASE}/${saved.id}`, { replace: true });
       }
     } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
-      if (message.includes("VERSION_CONFLICT")) {
+      if (isVersionConflict(e)) {
         toast.error(t("chat:orchestration.editor.versionConflict"));
         await queryClient.invalidateQueries({ queryKey: ["orchestration"] });
       } else {
-        toast.error(t("chat:orchestration.loadFailed", { message }));
+        toast.error(
+          t("chat:orchestration.loadFailed", { message: errorMessage(e) }),
+        );
       }
     } finally {
       setSaving(false);
@@ -1502,6 +1601,9 @@ export default function GraphEditorView() {
                   graphName={name}
                   description={description}
                   graphJson={currentJson}
+                  isNew={isNew}
+                  autoApplyAfter={sessionStartRef.current}
+                  askMigratedRef={askMigratedRef}
                   selectedNodeIds={
                     selectedId !== null &&
                     graph.nodes.some((n) => n.id === selectedId)

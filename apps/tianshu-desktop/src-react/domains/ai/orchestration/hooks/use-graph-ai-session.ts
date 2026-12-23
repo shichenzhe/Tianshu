@@ -4,7 +4,7 @@
  * 会话（graphDefinition.aiSessionId，1:1 资源侧拥有）。
  * - ensureSession：防重入；未绑定时取默认工作空间（WorkspaceApi.list 首
  *   个，空列表自动补建「默认工作空间」是既有行为）→ session:create →
- *   GraphApi.bindAiSession 回写绑定。
+ *   切 ask 模式 → GraphApi.bindAiSession 回写绑定。
  * - prepareFirstSend：ChatPane sessionResolver 实现——会话惰建。
  * - buildSystemContext：每轮隐藏注入编排指令 + 最新图快照（不进用户
  *   消息、不在会话 UI 展示）。
@@ -69,6 +69,17 @@ export function useGraphAiSession(p: {
           workspaceId: target.id,
           title: p.graphName,
         })) as { id: number };
+        // 面板会话用 ask 模式（零工具零技能，不注入工作流挂载引导）：
+        // 改图只走「回复里给变更单」一条路，模型面前不再同时摆着工作流
+        // 工具与 JSON 两条互相矛盾的路。session:create 不收 mode，建完即切
+        // ——首条消息发出前落库。尽力而为：切不过去不挡后面的绑定与首条
+        // 消息（会话已经建了，这里再抛就留下一个建了没绑的孤儿会话）；
+        // 面板加载到会话记录时还会再切一次
+        try {
+          await invoke("session:setMode", created.id, "ask");
+        } catch {
+          /* 按现状模式使用，面板加载后再切 */
+        }
         // 新建（未保存）图无 graphId 可挂：会话不绑定（用户裁定——新建期
         // 可用 AI 编排、可不存历史）；保存落地后由视图层补绑
         if (p.graphId > 0) {
@@ -94,7 +105,7 @@ export function useGraphAiSession(p: {
         id: sessionId,
         workspaceId: 0,
         title: p.graphName,
-        mode: "agent",
+        mode: "ask",
         createdAt: "",
         updatedAt: "",
       };

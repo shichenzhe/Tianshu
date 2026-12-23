@@ -17,7 +17,15 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 afterEach(cleanup);
 
@@ -25,16 +33,34 @@ const {
   invokeMock,
   navigateMock,
   invalidateMock,
+  queryDataMock,
   locationState,
   aiPanelProps,
+  routeParams,
+  graphsList,
 } = vi.hoisted(() => ({
   invokeMock: vi.fn(),
   navigateMock: vi.fn(),
   invalidateMock: vi.fn(async () => {}),
+  // 查询缓存读取替身：缺省就是列表替身当前的值（冲突后核对最新版本用）
+  queryDataMock: vi.fn(),
   locationState: { current: null as unknown },
   aiPanelProps: {
-    current: null as { onBindingChange?: (id: number) => void } | null,
+    current: null as {
+      graphJson?: string;
+      /** 本轮会话起点：编辑器视图挂载时刻（面板重挂载不重置） */
+      autoApplyAfter?: number;
+      /** 「已为面板切过模式」的记录：同样由视图持有 */
+      askMigratedRef?: { current: number | null };
+      isNew?: boolean;
+      onBindingChange?: (id: number) => void;
+      onApplyOps?: (ops: never[]) => Promise<unknown>;
+      onUndo?: (beforeJson: string) => Promise<unknown>;
+    } | null,
   },
+  // 路由参数与图列表可按用例覆写（缺省 = 新建图 + 空列表，既有用例零变化）
+  routeParams: { current: "new" as string },
+  graphsList: { current: [] as unknown[] },
 }));
 
 vi.mock("react-i18next", () => ({
@@ -53,14 +79,20 @@ vi.mock("@/components/layout/page-header.store", () => ({
   usePageHeader: () => {},
 }));
 vi.mock("@/domains/ai/orchestration/views/GraphListView", () => ({
-  useGraphs: () => ({ data: [], isLoading: false }),
+  useGraphs: () => ({ data: graphsList.current, isLoading: false }),
 }));
 // GraphAiPanel 桩：视图测试只验证编辑器接线（tabs/挂载/传参），面板
 // 行为有组件级单测（graph-ai-panel.test.tsx）与冒烟覆盖
 vi.mock("@/domains/ai/orchestration/components/GraphAiPanel", async () => {
   const { createElement } = await import("react");
   return {
-    default: (props: { onBindingChange?: (id: number) => void }) => {
+    default: (props: {
+      graphJson?: string;
+      askMigratedRef?: { current: number | null };
+      onBindingChange?: (id: number) => void;
+      onApplyOps?: (ops: never[]) => Promise<unknown>;
+      onUndo?: (beforeJson: string) => Promise<unknown>;
+    }) => {
       aiPanelProps.current = props;
       return createElement(
         "div",
@@ -76,7 +108,7 @@ vi.mock("react-router-dom", () => ({
     state: locationState.current,
     pathname: "/module/ai/graphs/new",
   }),
-  useParams: () => ({ id: "new" }),
+  useParams: () => ({ id: routeParams.current }),
 }));
 vi.mock("@tanstack/react-query", () => ({
   useQuery: ({ queryKey }: { queryKey: readonly unknown[] }) => {
@@ -92,11 +124,22 @@ vi.mock("@tanstack/react-query", () => ({
     }
     return { data: [] };
   },
-  useQueryClient: () => ({ invalidateQueries: invalidateMock }),
+  useQueryClient: () => ({
+    invalidateQueries: invalidateMock,
+    getQueryData: queryDataMock,
+  }),
 }));
 
 import GraphEditorView from "@/domains/ai/orchestration/views/GraphEditorView";
-import { clearGraphClipboard } from "@/domains/ai/orchestration/lib/graph-editor-model";
+import {
+  clearGraphClipboard,
+  serializeGraph,
+} from "@/domains/ai/orchestration/lib/graph-editor-model";
+import { applyGraphOps } from "@/domains/ai/orchestration/lib/graph-ai-ops";
+import {
+  normalizeGraph,
+  validateGraph,
+} from "@/domains/ai/orchestration/api/graph.schema";
 import { toast } from "sonner";
 
 /** 合法双节点模板（modelId 为真实可用值，模板预填后即可直接保存） */
@@ -162,6 +205,8 @@ beforeAll(() => {
 afterEach(() => {
   locationState.current = null;
   aiPanelProps.current = null;
+  routeParams.current = "new";
+  graphsList.current = [];
   // 模板预填快照跨测试清空（readTemplatePrefill 命中即删，防串场）
   sessionStorage.removeItem("tianshu:graph-template-prefill");
   // 模块级节点剪贴板同防串场（上个用例的 Cmd+C 残留会喂给下个用例的 Cmd+V）
@@ -174,6 +219,8 @@ afterEach(() => {
   navigateMock.mockReset();
   invalidateMock.mockReset();
   invalidateMock.mockImplementation(async () => {});
+  queryDataMock.mockReset();
+  queryDataMock.mockImplementation(() => graphsList.current);
 });
 
 describe("GraphEditorView 静态冒烟（画布主模式）", () => {
@@ -637,5 +684,428 @@ describe("GraphEditorView start 节点编辑", () => {
     expect(
       saved.nodes.find((node: { id: string }) => node.id === "start").variables,
     ).toEqual(["topic", "lang"]);
+  });
+});
+
+describe("GraphEditorView AI 改动应用与落库", () => {
+  const renamePrompt = {
+    op: "updateNode",
+    id: "collect",
+    patch: { prompt: "改后的提示词" },
+  };
+
+  function updateCalls() {
+    return invokeMock.mock.calls.filter(
+      ([channel]) => channel === "orchestration:update",
+    );
+  }
+
+  /** 既有图（id=42，version=1）+ 面板接线就位 */
+  async function renderSavedGraph() {
+    routeParams.current = "42";
+    graphsList.current = [savedRecord];
+    const view = render(<GraphEditorView />);
+    await waitFor(() => expect(aiPanelProps.current?.onApplyOps).toBeTruthy());
+    return view;
+  }
+
+  beforeEach(() => {
+    invokeMock.mockImplementation(
+      (channel: string, _id: number, params: { graphJson?: string }) => {
+        if (channel === "orchestration:webhookStatus") {
+          return Promise.resolve({ enabled: false, url: "" });
+        }
+        if (channel === "orchestration:update") {
+          return Promise.resolve({
+            ...savedRecord,
+            version: 2,
+            graphJson: params.graphJson,
+          });
+        }
+        return Promise.resolve(undefined);
+      },
+    );
+  });
+
+  it("已有图：AI 变更单应用后自动保存——带版本号的 update", async () => {
+    await renderSavedGraph();
+    let result: unknown;
+    await act(async () => {
+      result = await aiPanelProps.current!.onApplyOps!([
+        renamePrompt,
+      ] as never[]);
+    });
+    expect(result).toEqual({ kind: "saved" });
+    const [channel, id, params] = updateCalls()[0] ?? [];
+    expect(channel).toBe("orchestration:update");
+    expect(id).toBe(42);
+    expect(params.version).toBe(1);
+    const saved = JSON.parse(params.graphJson as string);
+    expect(
+      saved.nodes.find((node: { id: string }) => node.id === "collect").prompt,
+    ).toBe("改后的提示词");
+    // 保存后刷新列表（编辑器按 id:version 重载新基线）
+    expect(invalidateMock).toHaveBeenCalledWith({
+      queryKey: ["orchestration"],
+    });
+  });
+
+  it("新建图：AI 变更单只落画布，不落库", async () => {
+    locationState.current = {
+      graphTemplate: {
+        slug: "tpl",
+        icon: "workflow",
+        titleI18nKey: "tpl.title",
+        descI18nKey: "tpl.desc",
+        graphJson: validTemplateGraph,
+      },
+    };
+    render(<GraphEditorView />);
+    await waitFor(() => expect(aiPanelProps.current?.onApplyOps).toBeTruthy());
+    let result: unknown;
+    await act(async () => {
+      result = await aiPanelProps.current!.onApplyOps!([
+        renamePrompt,
+      ] as never[]);
+    });
+    expect(result).toEqual({ kind: "unsaved" });
+    expect(updateCalls()).toHaveLength(0);
+  });
+
+  it("保存撞上版本冲突：结果标明是冲突、不谎报已保存；最新版本重载到位后才返回（回执上的「让 AI 重做」要以最新的图为基准）", async () => {
+    invokeMock.mockImplementation((channel: string) => {
+      if (channel === "orchestration:webhookStatus") {
+        return Promise.resolve({ enabled: false, url: "" });
+      }
+      if (channel === "orchestration:update") {
+        return Promise.reject(new Error("VERSION_CONFLICT"));
+      }
+      return Promise.resolve(undefined);
+    });
+    let finishReload: () => void = () => {};
+    invalidateMock.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          finishReload = resolve;
+        }),
+    );
+    await renderSavedGraph();
+    let settled = false;
+    const applying = aiPanelProps.current!.onApplyOps!([
+      renamePrompt,
+    ] as never[]).then((result) => {
+      settled = true;
+      return result;
+    });
+    await waitFor(() => expect(invalidateMock).toHaveBeenCalled());
+    expect(settled).toBe(false);
+    await act(async () => {
+      // 重取成功：列表拿到别处改过的新版本
+      graphsList.current = [{ ...savedRecord, version: 2 }];
+      finishReload();
+    });
+    await expect(applying).resolves.toEqual({
+      kind: "unsaved",
+      // 冲突单独成一种原因：回执不说「画布已改、请再次保存」——画布上已经
+      // 没有可保存的东西了
+      reason: "conflict",
+    });
+    expect(toast.error).toHaveBeenCalledWith(
+      "chat:orchestration.editor.ai.conflictTitle",
+    );
+  });
+
+  it("撞上版本冲突但最新版本没取回：按保存出错返回——画布上还是这次改动，不说「已是最新版本」", async () => {
+    invokeMock.mockImplementation((channel: string) => {
+      if (channel === "orchestration:webhookStatus") {
+        return Promise.resolve({ enabled: false, url: "" });
+      }
+      if (channel === "orchestration:update") {
+        return Promise.reject(new Error("VERSION_CONFLICT"));
+      }
+      return Promise.resolve(undefined);
+    });
+    await renderSavedGraph();
+    // 重取失败（失效查询不抛错）：列表里的版本没有变化，画布不会重载
+    queryDataMock.mockImplementation(() => [savedRecord]);
+    let result: unknown;
+    await act(async () => {
+      result = await aiPanelProps.current!.onApplyOps!([
+        renamePrompt,
+      ] as never[]);
+    });
+    expect(result).toEqual({
+      kind: "unsaved",
+      reason: "error",
+      message: "chat:orchestration.editor.ai.conflictReloadFailed",
+    });
+    expect(promptOnCanvas()).toBe("改后的提示词");
+  });
+  it("保存因为别的原因失败：带回原始原因（回执卡片上拼「保存失败：…」），不弹 toast", async () => {
+    invokeMock.mockImplementation((channel: string) => {
+      if (channel === "orchestration:webhookStatus") {
+        return Promise.resolve({ enabled: false, url: "" });
+      }
+      if (channel === "orchestration:update") {
+        return Promise.reject(new Error("disk full"));
+      }
+      return Promise.resolve(undefined);
+    });
+    await renderSavedGraph();
+    let result: unknown;
+    await act(async () => {
+      result = await aiPanelProps.current!.onApplyOps!([
+        renamePrompt,
+      ] as never[]);
+    });
+    expect(result).toEqual({
+      kind: "unsaved",
+      reason: "error",
+      message: "disk full",
+    });
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("保存钮保存失败（非冲突）：提示带原始原因，保存钮恢复可点", async () => {
+    invokeMock.mockImplementation((channel: string) => {
+      if (channel === "orchestration:webhookStatus") {
+        return Promise.resolve({ enabled: false, url: "" });
+      }
+      if (channel === "orchestration:update") {
+        return Promise.reject(new Error("disk full"));
+      }
+      return Promise.resolve(undefined);
+    });
+    vi.mocked(toast.error).mockClear();
+    await renderSavedGraph();
+    fireEvent.change(
+      screen.getByPlaceholderText("chat:orchestration.editor.namePlaceholder"),
+      { target: { value: "改个名" } },
+    );
+    fireEvent.click(saveButton());
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith("chat:orchestration.loadFailed"),
+    );
+    await waitFor(() => expect(saveButton().disabled).toBe(false));
+  });
+
+  it("已有图但名称被清空：回执说明缺名称，不说「工作流还没保存过」", async () => {
+    await renderSavedGraph();
+    fireEvent.change(
+      screen.getByPlaceholderText("chat:orchestration.editor.namePlaceholder"),
+      { target: { value: "" } },
+    );
+    let result: unknown;
+    await act(async () => {
+      result = await aiPanelProps.current!.onApplyOps!([
+        renamePrompt,
+      ] as never[]);
+    });
+    expect(result).toEqual({ kind: "unsaved", reason: "unnamed" });
+    expect(updateCalls()).toHaveLength(0);
+  });
+
+  it("撤销时应用前的图没法落库（画布上有没配置完的节点）：画布回退但不再保存，回执说明原因", async () => {
+    await renderSavedGraph();
+    await act(async () => {
+      await aiPanelProps.current!.onApplyOps!([renamePrompt] as never[]);
+    });
+    let result: unknown;
+    await act(async () => {
+      result = await aiPanelProps.current!.onUndo!("not json");
+    });
+    expect(result).toEqual({ kind: "unsaved", reason: "draft" });
+    expect(updateCalls()).toHaveLength(1);
+  });
+
+  it("面板拿到的「本轮起点」在画布 ⇄ JSON 往返后不变（面板重挂载不重置，期间到达的回复回来仍算本轮）", async () => {
+    await renderSavedGraph();
+    const sessionStart = aiPanelProps.current?.autoApplyAfter;
+    const migratedRef = aiPanelProps.current?.askMigratedRef;
+    expect(typeof sessionStart).toBe("number");
+    fireEvent.click(screen.getByText("chat:orchestration.editor.modeJson"));
+    expect(screen.queryByTestId("graph-ai-panel")).toBeNull();
+    fireEvent.click(screen.getByText("chat:orchestration.editor.modeCanvas"));
+    expect(aiPanelProps.current?.autoApplyAfter).toBe(sessionStart);
+    // 用户在面板里切走的模式同理：记录不能随面板重挂载清零
+    expect(aiPanelProps.current?.askMigratedRef).toBe(migratedRef);
+  });
+
+  it("面板拿到的 isNew：新建图为 true，已有图为 false", async () => {
+    render(<GraphEditorView />);
+    await waitFor(() => expect(aiPanelProps.current).toBeTruthy());
+    expect(aiPanelProps.current?.isNew).toBe(true);
+    cleanup();
+    await renderSavedGraph();
+    expect(aiPanelProps.current?.isNew).toBe(false);
+  });
+
+  /** 画布上 collect 节点的提示词（经面板属性拿到的当前画布） */
+  function promptOnCanvas(): string | undefined {
+    const current = JSON.parse(aiPanelProps.current?.graphJson ?? "{}");
+    return current.nodes?.find((node: { id: string }) => node.id === "collect")
+      ?.prompt;
+  }
+
+  it("新建图上撤销：画布回退到应用前的图，不落库", async () => {
+    locationState.current = {
+      graphTemplate: {
+        slug: "tpl",
+        icon: "workflow",
+        titleI18nKey: "tpl.title",
+        descI18nKey: "tpl.desc",
+        graphJson: validTemplateGraph,
+      },
+    };
+    render(<GraphEditorView />);
+    await waitFor(() => expect(aiPanelProps.current?.onApplyOps).toBeTruthy());
+    await act(async () => {
+      await aiPanelProps.current!.onApplyOps!([renamePrompt] as never[]);
+    });
+    expect(promptOnCanvas()).toBe("改后的提示词");
+    let result: unknown;
+    await act(async () => {
+      result = await aiPanelProps.current!.onUndo!(
+        JSON.stringify(validTemplateGraph),
+      );
+    });
+    // 库里没有这一行，没什么可保存的——但画布必须是已经回退的
+    expect(result).toEqual({ kind: "unsaved" });
+    expect(promptOnCanvas()).toBe("收集 {{input.topic}}");
+    expect(updateCalls()).toHaveLength(0);
+  });
+
+  it("撤销时工作流没有名称：画布照样回退，不落库", async () => {
+    await renderSavedGraph();
+    await act(async () => {
+      await aiPanelProps.current!.onApplyOps!([renamePrompt] as never[]);
+    });
+    expect(promptOnCanvas()).toBe("改后的提示词");
+    fireEvent.change(
+      screen.getByPlaceholderText("chat:orchestration.editor.namePlaceholder"),
+      { target: { value: "" } },
+    );
+    let result: unknown;
+    await act(async () => {
+      result = await aiPanelProps.current!.onUndo!(
+        JSON.stringify(validTemplateGraph),
+      );
+    });
+    expect(result).toEqual({ kind: "unsaved", reason: "unnamed" });
+    expect(promptOnCanvas()).toBe("收集 {{input.topic}}");
+    expect(updateCalls()).toHaveLength(1);
+  });
+
+  it("撤销时保存出错：画布照样回退，回执带原因", async () => {
+    let updates = 0;
+    invokeMock.mockImplementation(
+      (channel: string, _id: number, params: { graphJson?: string }) => {
+        if (channel === "orchestration:webhookStatus") {
+          return Promise.resolve({ enabled: false, url: "" });
+        }
+        if (channel === "orchestration:update") {
+          updates += 1;
+          return updates === 1
+            ? Promise.resolve({
+                ...savedRecord,
+                version: 2,
+                graphJson: params.graphJson,
+              })
+            : Promise.reject(new Error("disk full"));
+        }
+        return Promise.resolve(undefined);
+      },
+    );
+    await renderSavedGraph();
+    await act(async () => {
+      await aiPanelProps.current!.onApplyOps!([renamePrompt] as never[]);
+    });
+    expect(promptOnCanvas()).toBe("改后的提示词");
+    let result: unknown;
+    await act(async () => {
+      result = await aiPanelProps.current!.onUndo!(
+        JSON.stringify(validTemplateGraph),
+      );
+    });
+    expect(result).toEqual({
+      kind: "unsaved",
+      reason: "error",
+      message: "disk full",
+    });
+    expect(promptOnCanvas()).toBe("收集 {{input.topic}}");
+  });
+  it("撤销：画布回退到应用前的图并再次保存", async () => {
+    await renderSavedGraph();
+    await act(async () => {
+      await aiPanelProps.current!.onApplyOps!([renamePrompt] as never[]);
+    });
+    await act(async () => {
+      await aiPanelProps.current!.onUndo!(JSON.stringify(validTemplateGraph));
+    });
+    const calls = updateCalls();
+    expect(calls).toHaveLength(2);
+    const undone = JSON.parse(calls[1][2].graphJson as string);
+    expect(
+      undone.nodes.find((node: { id: string }) => node.id === "collect").prompt,
+    ).toBe("收集 {{input.topic}}");
+    // 库里回退了，画布也要回退（不靠「保存后重载」间接回退）
+    expect(promptOnCanvas()).toBe("收集 {{input.topic}}");
+  });
+
+  it("应用并保存后列表刷新、画布按新版本重载：面板拿到的仍是应用后的图——回执卡片的撤销基准不失效", async () => {
+    const view = await renderSavedGraph();
+    const undoButton = () =>
+      screen.getByRole("button", {
+        name: "chat:orchestration.editor.undo",
+      }) as HTMLButtonElement;
+    await act(async () => {
+      await aiPanelProps.current!.onApplyOps!([renamePrompt] as never[]);
+    });
+    expect(undoButton().disabled).toBe(false);
+    // 列表失效重取拿到新版本记录 → 编辑器按 id:version 重载画布
+    graphsList.current = [
+      {
+        ...savedRecord,
+        version: 2,
+        graphJson: updateCalls()[0][2].graphJson as string,
+      },
+    ];
+    view.rerender(<GraphEditorView />);
+    // 重载确实发生：撤销栈随之清空
+    await waitFor(() => expect(undoButton().disabled).toBe(true));
+    await waitFor(() =>
+      expect(aiPanelProps.current!.graphJson).toContain("改后的提示词"),
+    );
+    // 与回执卡片记下的「应用后的图」走同一条管线：须逐字节一致，卡片上的
+    // 撤销才可用
+    const expected = validateGraph(
+      normalizeGraph(
+        applyGraphOps(validTemplateGraph, [renamePrompt] as never[]),
+      ),
+    );
+    expect(expected.ok).toBe(true);
+    if (expected.ok) {
+      expect(aiPanelProps.current!.graphJson).toBe(
+        serializeGraph(expected.value),
+      );
+    }
+  });
+
+  it("候选图不过校验：不落画布不落库，返回 rejected", async () => {
+    await renderSavedGraph();
+    let result: unknown;
+    await act(async () => {
+      result = await aiPanelProps.current!.onApplyOps!([
+        {
+          op: "addNode",
+          node: { ...validTemplateGraph.nodes[1], id: "orphan" },
+        },
+      ] as never[]);
+    });
+    expect(result).toEqual({ kind: "rejected" });
+    expect(updateCalls()).toHaveLength(0);
+    expect(toast.error).toHaveBeenCalledWith(
+      "chat:orchestration.editor.ai.applyBlocked",
+    );
   });
 });

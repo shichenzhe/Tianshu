@@ -6,7 +6,8 @@
  * - roving tabindex：选中的 0、其余 -1；
  * - → 下一个、← 上一个（首尾环绕）、Home 第一个、End 最后一个——只移焦点，
  *   给了 onActivate 才选中（自动激活）；不给只移焦点（手动激活）；
- * - 只处理这四个键：别的键（Tab）不拦——defaultPrevented 为 false、焦点不动；
+ * - 只处理这四个键：别的键（Tab）不拦——defaultPrevented 为 false、焦点不动；带
+ *   修饰键的方向键（Alt+→ 之类）同样不拦；
  * - 与面板关联（panelId → 每个 tab 的 aria-controls）、tablist 的可访问名（label）；
  * - 两种样式（胶囊 / 下划线）的类名逐字照两处现款；
  * - 计数由调用方拼进 label：可访问名是「运行记录 12」整串。
@@ -139,6 +140,29 @@ describe("useRovingTabs / TabBar", () => {
     const right = createEvent.keyDown(tab("a"), { key: "ArrowRight" });
     fireEvent(tab("a"), right);
     expect(right.defaultPrevented).toBe(true);
+  });
+
+  it("带修饰键的方向键不拦（DR 批4 修复波 C1-9）：Alt+→ 的 defaultPrevented 为 false、焦点不动、不选中；Ctrl / Meta 同理", () => {
+    const { onSelect } = harness();
+    tab("a").focus();
+    const altRight = createEvent.keyDown(tab("a"), {
+      key: "ArrowRight",
+      altKey: true,
+    });
+    fireEvent(tab("a"), altRight);
+    expect(altRight.defaultPrevented).toBe(false);
+    expect(focusOf()).toBe(tab("a"));
+    expect(onSelect).not.toHaveBeenCalled();
+    for (const modifier of ["ctrlKey", "metaKey"] as const) {
+      const event = createEvent.keyDown(tab("a"), {
+        key: "Home",
+        [modifier]: true,
+      });
+      fireEvent(tab("a"), event);
+      expect(event.defaultPrevented, modifier).toBe(false);
+      expect(focusOf(), modifier).toBe(tab("a"));
+    }
+    expect(onSelect).not.toHaveBeenCalled();
   });
 
   it("手动激活（不给 onActivate）：方向键只移焦点，不选中", () => {

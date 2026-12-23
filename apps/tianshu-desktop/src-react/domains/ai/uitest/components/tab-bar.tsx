@@ -13,7 +13,8 @@
  *   沿用运行查看器与用例详情页的现款；tablist 自己的类名（尺寸、圆角、底色）由
  *   调用方给。带计数的标签由调用方把计数拼进 label（可访问名才是「运行记录 12」
  *   整串）。
- * - 只处理 → ← Home End 四个键，别的不拦（不 preventDefault，Tab 照常移出标签栏）。
+ * - 只处理 → ← Home End 四个键，别的不拦（不 preventDefault，Tab 照常移出标签栏；
+ *   带修饰键的——Alt+→、Ctrl+Home 之类是浏览器 / 系统的快捷键——同样不拦）。
  */
 import type { JSX, KeyboardEvent } from "react";
 import { cn } from "@/lib/utils";
@@ -69,6 +70,8 @@ export function useRovingTabs<K extends string>(
     const target = event.target;
     // 事件从这组标签里的哪一个上来（焦点所在的那个）；不是从元素上来的不处理
     if (!(target instanceof HTMLElement)) return;
+    // 带修饰键的方向键不是给标签栏的（Alt+→ 之类是浏览器 / 系统的快捷键）：不拦
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
     const from = items.findIndex(({ id }) => id === target.id);
     const to = from < 0 ? null : keyedIndex(event.key, from, items.length - 1);
     if (to === null) return;

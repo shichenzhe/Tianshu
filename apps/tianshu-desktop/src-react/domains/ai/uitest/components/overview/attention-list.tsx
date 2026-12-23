@@ -10,9 +10,11 @@
  *   「 · 」和相对时间（lib/relative-time，详情页信息条同一把尺）；
  * - 操作区：「让 AI 修复」（只给 reason=failing 且最近一次是 failed 的行，与运行结果页
  *   的门一致——异常是环境类中断，没有可修的步骤；不稳定的行最近一次多半是通过的。
- *   取数期间原生 disabled 并转圈——这次取数很快、不该连点）与「运行」（每行都有；在途
- *   转圈 + aria-disabled，不用原生 disabled——聚焦它的键盘用户不在运行开始时失焦，
- *   台账 P3-90 的做法；连点由 launcher 的入口守卫挡）。
+ *   取数期间转圈 + aria-busy / aria-disabled，不用原生 disabled——取不到时落回原页，
+ *   原生 disabled 会让聚焦它的键盘用户失焦；连点由入口守卫挡，DR 批4 修复波 B-10）
+ *   与「运行」（每行都有；在途转圈 + aria-busy / aria-disabled，不用原生 disabled
+ *   ——聚焦它的键盘用户不在运行开始时失焦，台账 P3-90 的做法；连点由 launcher 的
+ *   入口守卫挡）。
  * 不持状态：在途集合、取数中的用例与两个回调由页面给（hooks/use-run-launcher 与
  * views/OverviewView 的 useAttentionActions）。一行都没有 → 一句 attentionEmpty。
  * 行间分隔线 border-border/50，末行不留。
@@ -89,8 +91,15 @@ function AttentionRow({
             size="sm"
             className={`h-7 ${HOVER_CLASS}`}
             data-testid={`overview-heal-${item.caseId}`}
-            disabled={healing}
-            onClick={() => onHeal(item)}
+            // 在途不用原生 disabled：取不到这次运行时落回原页，原生 disabled 会让
+            // 聚焦它的键盘用户失焦（DR 批4 修复波 B-10）——与行内「运行」同款，
+            // 入口守卫挡连点
+            aria-busy={healing ? true : undefined}
+            aria-disabled={healing ? true : undefined}
+            onClick={() => {
+              if (healing) return;
+              onHeal(item);
+            }}
           >
             {healing ? (
               <Loader2 className="animate-spin" aria-hidden="true" />
@@ -105,6 +114,7 @@ function AttentionRow({
           size="sm"
           className={`h-7 ${HOVER_CLASS}`}
           data-testid={`overview-run-${item.caseId}`}
+          aria-busy={running ? true : undefined}
           aria-disabled={running ? true : undefined}
           onClick={() => onRun(item)}
         >

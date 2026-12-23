@@ -328,6 +328,25 @@ describe("OverviewView 四态（DR3；Review Focus）", () => {
     );
   });
 
+  it("用例空态点「新建用例」打开新建对话框（DR81：本页交互有用例）", async () => {
+    vi.mocked(UitestOverviewApi.overview).mockResolvedValue(
+      makeOverview({
+        health: {
+          caseCount: 0,
+          failing: 0,
+          failingStreak3: 0,
+          flaky: 0,
+          attention: [],
+        },
+      }),
+    );
+    renderOverview();
+    expect(await screen.findByText("还没有用例")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "新建用例" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toBeTruthy();
+  });
+
   it("用例空态点「刷新」失败：提示一次原因，空态留着（不能像没反应）", async () => {
     vi.mocked(UitestOverviewApi.overview)
       .mockResolvedValueOnce(
@@ -673,6 +692,8 @@ describe("OverviewView 行上的运行（DR23、DR51）", () => {
     fireEvent.click(button);
     expect(UitestApi.runCase).toHaveBeenCalledWith(10, { observe: false });
     expect(button.getAttribute("aria-disabled")).toBe("true");
+    // 在途带 aria-busy（域内其它在途按钮同款）
+    expect(button.getAttribute("aria-busy")).toBe("true");
     fireEvent.click(button);
     fireEvent.click(button);
     expect(UitestApi.runCase).toHaveBeenCalledTimes(1);
@@ -683,6 +704,7 @@ describe("OverviewView 行上的运行（DR23、DR51）", () => {
     expect(toast.success).toHaveBeenCalledTimes(1);
     expect(toast.error).not.toHaveBeenCalled();
     expect(button.hasAttribute("aria-disabled")).toBe(false);
+    expect(button.hasAttribute("aria-busy")).toBe(false);
   });
 
   it("结局是失败：给错误级别的提示，不弹绿色", async () => {
@@ -734,6 +756,36 @@ describe("OverviewView 行上的运行（DR23、DR51）", () => {
 });
 
 describe("OverviewView 让 AI 修复（DR51）", () => {
+  it("在途：aria-busy + aria-disabled，不用原生 disabled——聚焦它的键盘用户不失焦；连点只取一次；落回原页后按钮恢复、焦点还在", async () => {
+    const pending = deferred<UitestRunDetail | null>();
+    vi.mocked(UitestApi.runGet).mockReturnValueOnce(pending.promise);
+    vi.mocked(UitestApi.caseGet).mockResolvedValueOnce(CASE_TEN);
+    renderOverview();
+    await ready();
+    const button = (await screen.findByTestId(
+      "overview-heal-10",
+    )) as HTMLElement;
+    act(() => {
+      button.focus();
+    });
+    fireEvent.click(button);
+    expect(button.getAttribute("aria-busy")).toBe("true");
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    expect(button.hasAttribute("disabled")).toBe(false);
+    expect(document.activeElement).toBe(button);
+    fireEvent.click(button);
+    expect(UitestApi.runGet).toHaveBeenCalledTimes(1);
+    // 取不到这次运行：提示、留在原页——按钮恢复，焦点一直在它身上
+    await act(async () => {
+      pending.resolve(null);
+    });
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId("probe-new")).toBeNull();
+    expect(button.hasAttribute("aria-busy")).toBe(false);
+    expect(button.hasAttribute("aria-disabled")).toBe(false);
+    expect(document.activeElement).toBe(button);
+  });
+
   it("点了：取这次运行与用例，prompt 落 sessionStorage，跳新建任务页", async () => {
     vi.mocked(UitestApi.runGet).mockResolvedValueOnce(failedDetail());
     vi.mocked(UitestApi.caseGet).mockResolvedValueOnce(CASE_TEN);
@@ -791,8 +843,8 @@ describe("OverviewView 最近运行（DR52）", () => {
     ).toBeTruthy();
   });
 
-  it("「查看全部」跳运行记录页；点一行进运行结果页", async () => {
-    renderOverview();
+  it("「查看全部」跳运行记录页；点一行进运行结果页（来路带 state.caseId——运行被清理时结果页的「打开用例」靠它）", async () => {
+    const { router } = renderOverview();
     await ready();
     await recentReady();
     expect(screen.getByTestId("overview-view-all").getAttribute("href")).toBe(
@@ -800,6 +852,7 @@ describe("OverviewView 最近运行（DR52）", () => {
     );
     fireEvent.click(screen.getByTestId("run-row-link-501"));
     await screen.findByTestId("probe-run");
+    expect(router.state.location.state).toEqual({ caseId: 10 });
   });
 
   it("一条都没有", async () => {

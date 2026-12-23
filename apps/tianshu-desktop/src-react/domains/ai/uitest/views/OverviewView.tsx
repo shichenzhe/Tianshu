@@ -122,7 +122,8 @@ function useAttentionActions(): AttentionActions {
   const launcher = useRunLauncher();
   const [healingCaseId, setHealingCaseId] = useState<number | null>(null);
   const heal = async (item: OverviewAttentionItem): Promise<void> => {
-    // 按钮在取数期间已原生禁用；这里再守一道（另一行的「修复」也不叠着取）
+    // 按钮在取数期间 aria-disabled 且入口已守一道；这里再守一道（另一行的
+    // 「修复」也不叠着取）
     if (item.lastRunId === null || healingCaseId !== null) return;
     setHealingCaseId(item.caseId);
     try {

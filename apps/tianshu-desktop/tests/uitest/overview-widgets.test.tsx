@@ -54,6 +54,9 @@ describe("DailyChart：每天运行（DR50）", () => {
     expect(within(bars[2]).getAllByTestId("overview-day-empty")).toHaveLength(
       1,
     );
+    expect(within(bars[2]).getByTestId("overview-day-empty").style.height).toBe(
+      "2px",
+    );
     expect(within(bars[2]).queryByTestId("overview-seg-passed")).toBeNull();
     expect(within(bars[2]).queryByTestId("overview-seg-failed")).toBeNull();
     const labels = screen.getAllByTestId("overview-day-label");

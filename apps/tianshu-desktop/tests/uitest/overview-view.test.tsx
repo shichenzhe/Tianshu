@@ -392,7 +392,7 @@ describe("OverviewView 有用例但一次都没跑过（DR3、B4-21；Review Foc
     );
     expect(screen.getAllByTestId(/^overview-attention-/)).toHaveLength(1);
     const row = screen.getByTestId("overview-attention-6");
-    expect(within(row).getByText("优先级 P0，从未运行过")).toBeTruthy();
+    expect(within(row).getByText("优先级 P0，没有运行记录")).toBeTruthy();
     expect(screen.getByTestId("overview").textContent).not.toMatch(
       /NaN|Infinity/,
     );
@@ -566,7 +566,7 @@ describe("OverviewView 需要关注（DR51）", () => {
     expect(link.getAttribute("href")).toBe("/module/ai/uitest/case/10");
     expect(within(rows[0]!).getByText(/^连续失败 3 次/)).toBeTruthy();
     expect(within(rows[1]!).getByText(/^近 10 次 1 次失败/)).toBeTruthy();
-    expect(within(rows[2]!).getByText("优先级 P0，从未运行过")).toBeTruthy();
+    expect(within(rows[2]!).getByText("优先级 P0，没有运行记录")).toBeTruthy();
     expect(within(rows[2]!).getByText("未运行")).toBeTruthy();
   });
 

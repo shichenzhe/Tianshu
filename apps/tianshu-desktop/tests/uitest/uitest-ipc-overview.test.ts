@@ -34,6 +34,14 @@ const repoStub = vi.hoisted(() => ({
   caseRunStats: vi.fn(),
 }));
 
+/** 三个仓储方法的执行次序（恒四条语句、依次执行——抛错后「其后的不再
+ *  执行」按这个序列断） */
+const QUERY_SEQUENCE = [
+  "overviewRunsSince",
+  "caseHealthRows",
+  "caseRunStats",
+] as const;
+
 vi.mock("../../electron/commons/ipc-user", () => ({
   handleUser: handleUserMock,
 }));
@@ -199,14 +207,19 @@ describe("uitest:overview（DR 批4 Task 3，DR66）", () => {
     expectNoQuery();
   });
 
-  it.each(["overviewRunsSince", "caseHealthRows", "caseRunStats"] as const)(
-    "仓储抛错原样上抛：%s",
+  it.each(QUERY_SEQUENCE)(
+    "仓储抛错原样上抛：%s（其后的语句不再执行）",
     async (method) => {
       stubRepo();
       repoStub[method].mockRejectedValueOnce(new Error("库锁"));
       await expect(
         handler("uitest:overview")(null, UID, { workspaceId: 7, days: 7 }),
       ).rejects.toThrow("库锁");
+      // 顺序 await：抛错的那条之后排在序列里的替身一次都不许被调
+      const after = QUERY_SEQUENCE.slice(QUERY_SEQUENCE.indexOf(method) + 1);
+      for (const later of after) {
+        expect(repoStub[later]).not.toHaveBeenCalled();
+      }
     },
   );
 });

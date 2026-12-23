@@ -3,11 +3,12 @@
  * 规格 DR48–DR51，裁定 B4-1 至 B4-6）：时间窗（含今天、本地日历日、跨年）、
  * 连续失败、活动面（两个周期分开数、通过率只除已收口的运行、每天一桶、
  * 失败原因的排序与归并）、健康面（四个计数、「需要关注」三段的成员、次序
- * 与行上的字段、停用不参与、运行被清理光不算从未运行）与 computeOverview
- * 的装配。`.ts` 单测不在类型门内——夹具照样写全类型。
+ * 与行上的字段、停用不参与、运行被清理的两种情形——部分清理的不算「没有运行
+ * 记录」、全部清理的按 neverRun 列出）与 computeOverview 的装配。`.ts` 单测
+ * 不在类型门内——夹具照样写全类型。
  * 口径备忘：`failing` 与 `flaky` 两张卡不是互斥集合——最新一次失败、近窗里
  * 又时过时不过的用例两边都计（接口注释「已启用、最近一次已收口的运行是
- * failed 或 error」），只在「需要关注」里归 ② 段出现一次。
+ * failed 或 error」）；「需要关注」按门槛归段——连续 ≥ 2 归 ①，否则归 ②。
  */
 import { flakeSummaryOf } from "@tianshu/core";
 import { describe, expect, it } from "vitest";
@@ -222,6 +223,13 @@ describe("summarizeActivity（DR49、DR50）", () => {
     expect(out.reasons).toEqual([]);
   });
 
+  it("上一周期零运行：prevRuns 0、prevPassRate null", () => {
+    const rows = [run(at(11, 20), "passed"), run(at(11, 21), "failed")];
+    const out = summarizeActivity(rows, WINDOW);
+    expect(out.runs).toBe(2);
+    expect([out.prevRuns, out.prevPassRate]).toEqual([0, null]);
+  });
+
   it("近 30 天是三十格", () => {
     const { daily } = summarizeActivity(ROWS, overviewWindow(30, NOW));
     expect(daily).toHaveLength(30);
@@ -328,18 +336,27 @@ describe("buildHealth（DR49、DR51）", () => {
     });
   });
 
-  it("停用的用例不进健康类", () => {
-    const out = buildHealth(CASES, STATS);
+  it("停用的用例不进健康类（连续失败、不稳定、从未运行三种都不进）", () => {
+    // 12 号停用且近窗时过时不过——不稳定的计数不许带上它
+    const cases = [...CASES, caseRow(12, { enabled: false })];
+    const stats = [...STATS, stat(12, ["failed", "passed"])];
+    const out = buildHealth(cases, stats);
     const ids = out.attention.map((item) => item.caseId);
-    // 3 号连续失败 3 次、8 号从未运行——停用后都不在「需要关注」里
+    // 3 号连续失败 3 次、8 号从未运行、12 号不稳定——停用后都不在「需要关注」里
     expect(ids).not.toContain(3);
     expect(ids).not.toContain(8);
-    // 3 号启用即计入 failing（停用的不计）；flaky 仍只有 5 号
-    const enabled = CASES.map((row) =>
+    expect(ids).not.toContain(12);
+    expect(out.flaky).toBe(1); // 只有 5 号
+    // 12 号启用即计入 flaky（停用的不计）——夹具本身够得上不稳定
+    const enabled12 = cases.map((row) =>
+      row.id === 12 ? { ...row, enabled: true } : row,
+    );
+    expect(buildHealth(enabled12, stats).flaky).toBe(2);
+    // 3 号启用即计入 failing（停用的不计）
+    const enabled3 = cases.map((row) =>
       row.id === 3 ? { ...row, enabled: true } : row,
     );
-    expect(buildHealth(enabled, STATS).failing).toBe(out.failing + 1);
-    expect(out.flaky).toBe(1);
+    expect(buildHealth(enabled3, stats).failing).toBe(out.failing + 1);
   });
 
   it("只失败一次不进「需要关注」", () => {
@@ -349,13 +366,33 @@ describe("buildHealth（DR49、DR51）", () => {
     expect(only.attention).toEqual([]);
   });
 
-  it("运行被清理光的不算「从未运行」", () => {
+  it("运行只清理掉一部分的不算「没有运行记录」：lastRunId 仍有值、近窗非空", () => {
+    // 真库上 pruneRuns 删掉一部分运行后 recomputeLastRun 让 lastRunId 指向
+    // 留下的那条——与从未运行的用例（三个字段全空）分得开
     const out = buildHealth(
       [...CASES, caseRow(11, { lastRunId: 1100 })],
-      [...STATS, stat(11, [])],
+      [...STATS, stat(11, ["passed", "passed"])],
     );
     expect(out.caseCount).toBe(11);
     expect(out.attention.map((item) => item.caseId)).not.toContain(11);
+  });
+
+  it("运行被清理光：lastRunId 与近窗都被清空，与从未运行不可区分——按 neverRun 列出", () => {
+    // recomputeLastRun 对没有已收口运行的用例把三个「最近」字段清成 NULL，
+    // 真库上产生不出「lastRunId 有值 + 近窗空」；文案因此说「没有运行记录」
+    const out = buildHealth([...CASES, caseRow(11)], [...STATS, stat(11, [])]);
+    expect(out.caseCount).toBe(11);
+    expect(itemOf(out.attention, 11)).toEqual({
+      caseId: 11,
+      name: "用例11",
+      reason: "neverRun",
+      streak: null,
+      failCount: null,
+      priority: null,
+      lastRunId: null,
+      lastRunAt: null,
+      lastStatus: null,
+    });
   });
 
   it("既连续失败又不稳定只列一次", () => {
@@ -368,13 +405,15 @@ describe("buildHealth（DR49、DR51）", () => {
     expect(mine[0]?.reason).toBe("failing");
   });
 
-  it("三段各自的次序：连续次数降序、近窗失败次数降序、优先级 P0 在前；同段再按最近运行时间降序、id 升序", () => {
+  it("三段各自的次序：连续次数降序、近窗失败次数降序、优先级 P0 在前；同段再按最近运行时间降序（没有的排在其后）、id 升序", () => {
     const cases: OverviewCaseRow[] = [
       // ① 1 号连续 3 次；2、3 号都连续 2 次——2 号最近运行时间更晚
       caseRow(1),
       caseRow(2, { lastRunAt: at(11, 20, 8) }),
       caseRow(3, { lastRunAt: at(11, 10, 8) }),
-      // ② 4 号近窗里 5 次失败、5 号 3 次（最新一次都是通过）
+      // ② 9 号与 4 号近窗里都是 5 次失败（9 号有最近运行时间、4 号没有）、
+      //    5 号 3 次（最新一次都是通过）
+      caseRow(9, { lastRunAt: at(11, 20, 8) }),
       caseRow(4),
       caseRow(5),
       // ③ 7 号 P0、6 号 P1、8 号未设置
@@ -386,6 +425,7 @@ describe("buildHealth（DR49、DR51）", () => {
       stat(1, times("failed", 3)),
       stat(2, times("failed", 2)),
       stat(3, times("failed", 2)),
+      stat(9, ["passed", ...times("failed", 5), ...times("passed", 4)]),
       stat(4, ["passed", ...times("failed", 5), ...times("passed", 4)]),
       stat(5, ["passed", ...times("failed", 3), ...times("passed", 3)]),
       stat(6, []),
@@ -394,7 +434,7 @@ describe("buildHealth（DR49、DR51）", () => {
     ];
     expect(
       buildHealth(cases, stats).attention.map((item) => item.caseId),
-    ).toEqual([1, 2, 3, 4, 5, 7, 6, 8]);
+    ).toEqual([1, 2, 3, 9, 4, 5, 7, 6, 8]);
   });
 });
 

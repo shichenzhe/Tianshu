@@ -36,10 +36,11 @@
  *   - ③ `neverRun`：已启用、`statuses` 为空且 `lastRunId` 为空。按优先级
  *     P0 → P3 → 未设置，再按 id 升序。
  *   - 三段依次拼接；一个用例只出现一次。`failing` / `flaky` 两段的行
- *     `lastStatus` 取 `statuses[0]`，`neverRun` 恒 `null`。
+ *     `lastStatus` 取 `statuses[0]`，`neverRun` 恒 `null`。③ 段的「已启用、
+ *     没有运行记录」里也有运行被清理光的用例（见 neverRunItemOf）。
  *   - 两张指标卡不互斥：`failing` 数的是「已启用、最新一次已收口的运行是
  *     failed / error」的用例——不稳定的用例最新一次失败时两张卡里都有它
- *     （「需要关注」里只出现一次，归 ①）。
+ *     （「需要关注」里只出现一次：连续 ≥ 2 归 ①，否则归 ②）。
  * - **失败原因**：当前周期里 failed / error 的运行按 `failureCategory`
  *   计数；`null` 与不在值集里的值都归 `unknown`；同数按
  *   `FAILURE_HINT_VALUES` 的顺序。
@@ -371,8 +372,11 @@ function flakyItemOf(entry: EnabledCase): OverviewAttentionItem | null {
   });
 }
 
-/** ③ neverRun：已启用、近窗里没有已收口的运行、且从没有过运行记录
- *  （lastRunId 为空）——运行被清理光的用例 lastRunId 仍有值，不算从未运行 */
+/** ③ neverRun：已启用、近窗里没有已收口的运行、且 lastRunId 为空。两种
+ *  用例落到这里分不开：真从没跑过的，和运行被「清理旧记录」全部删掉的
+ *  （recomputeLastRun 对没有已收口运行的用例把三个「最近」字段清空，与从未
+ *  运行不可区分——没有别的列可依据），所以文案说「没有运行记录」而不说
+ *  「从未运行」。只清理掉一部分时 lastRunId 仍有值、近窗非空，走不到这里 */
 function neverRunItemOf(entry: EnabledCase): OverviewAttentionItem | null {
   const ran =
     entry.row.lastRunId !== null || (entry.stat?.statuses.length ?? 0) > 0;

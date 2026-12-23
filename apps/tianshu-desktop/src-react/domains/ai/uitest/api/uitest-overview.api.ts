@@ -2,13 +2,16 @@
 /**
  * 概览通道 uitest:overview 的封装（DR 批4 Task 6；规格 DR66、DR78）。
  * 主进程类型（electron/domains/ai/uitest/overview.ts 的 UitestOverview 一组）的
- * 镜像，不从 electron/ import：日期列在渲染层是 ISO 字符串，其余同形。主进程在
- * 整份结果算好再过 IPC（时间窗、活动面、健康面、「需要关注」），这里拿到的就是
- * 能直接显示的数字——本地数据面、不做主机路由化（同 uitest.api）。
+ * 镜像：日期列在渲染层是 ISO 字符串，其余同形。镜像不靠手抄对齐——文件末尾
+ * 一条类型相等别名（import type，编译期擦除，不把主进程模块拉进渲染层——
+ * uitest.api.ts 的 re-export 先例）让主进程改字段名而这里没跟上时 typecheck
+ * 变红。主进程在整份结果算好再过 IPC（时间窗、活动面、健康面、「需要关注」），
+ * 这里拿到的就是能直接显示的数字——本地数据面、不做主机路由化（同 uitest.api）。
  * - 入参 `{ workspaceId, days }`：days 只认 7 / 30（主进程校验，坏值中文文案抛回）。
  * - 日期归一：窗口三个时刻（from / to / prevFrom）与「需要关注」每行的 lastRunAt
  *   过 wire-date 的 iso()（结构化克隆到达为 Date 实例，JSON 中转是字符串；null
- *   保持 null）。
+ *   保持 null）。窗口三个时刻随响应携带、渲染层目前不读（说明句里的「上一个
+ *   N 天」按 days 算），留给调试与将来的说明句——所以这里照常归一，不删。
  * - 其余字段原样透传；通道失败原样上抛（调用方决定降级）。
  * 本地数据面：概览只统计本机的用例与运行，团队只读行照常参与。
  */
@@ -16,6 +19,8 @@ import { invoke } from "@/lib/ipc";
 import type { UitestFailureHint } from "@tianshu/core/uitest/failure-classify";
 import type { UitestRunStatus, UitestTriggerType } from "./uitest.api";
 import { iso, type WireDate } from "./wire-date";
+// 编译期 tie 用（见文件末尾）：export type 编译期擦除，不引入主进程运行时
+import type { UitestOverview as MainOverview } from "../../../../../electron/domains/ai/uitest/overview";
 
 /** 时间范围（天）：近 7 天 / 近 30 天 */
 export type OverviewDays = 7 | 30;
@@ -146,3 +151,29 @@ export class UitestOverviewApi {
     );
   }
 }
+
+// —— 编译期的 tie ————————————————————————————————————————————————
+
+/** 把类型里的 Date 换成线上形状 WireDate：嵌套的数组与对象逐层换，其余原样 */
+type WithWireDates<T> = T extends Date
+  ? WireDate
+  : T extends readonly (infer E)[]
+    ? WithWireDates<E>[]
+    : T extends object
+      ? { [K in keyof T]: WithWireDates<T[K]> }
+      : T;
+
+/** 两个类型互可赋值才是 true（单向 extends 只钉得住一边） */
+type MutuallyAssignable<A, B> = [A] extends [B]
+  ? [B] extends [A]
+    ? true
+    : never
+  : never;
+
+/** 主进程的出参（日期列换成 WireDate）与本文件的线上类型 OverviewWire 逐字段
+ *  对齐：主进程改字段名、增删字段而这里没跟上（或反过来）时，`true` 赋不进
+ *  `never`，typecheck 变红——不必等 E2E 才发现两头的形状分叉 */
+const _wireTie: MutuallyAssignable<
+  WithWireDates<MainOverview>,
+  OverviewWire
+> = true;

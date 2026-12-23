@@ -37,7 +37,8 @@
  * - **失败原因**（DR50）：只画主进程给的非零类别（已排好序）；条长
  *   `reasonPercent(count, max)`；一个都没有 → 「这段时间没有失败的运行」。
  * - **需要关注的说明**（DR51）：连续失败到窗口上限（10）显示「连续失败 10 次
- *   以上」；未设优先级的「从未运行」行不出「优先级」三个字。
+ *   以上」；没有运行记录的行（reason `neverRun`——含运行被清理光的用例，文案因此
+ *   不说「从未」）未设优先级时不出「优先级」三个字。
  */
 import type { TFunction } from "i18next";
 import type {
@@ -257,8 +258,8 @@ export function reasonPercent(count: number, max: number): number {
   return Math.max(4, Math.round((count / max) * 100));
 }
 
-/** 「需要关注」每行的状态徽标：不稳定一律 flaky、从未运行一律 never，其余取最新
- *  一次运行的状态 */
+/** 「需要关注」每行的状态徽标：不稳定一律 flaky、没有运行记录的行（reason
+ *  `neverRun`，或最近结果三个字段已空）一律 never，其余取最新一次运行的状态 */
 export function attentionPill(item: OverviewAttentionItem): StatusPillStatus {
   if (item.reason === "flaky") return "flaky";
   if (item.reason === "neverRun" || item.lastStatus === null) return "never";

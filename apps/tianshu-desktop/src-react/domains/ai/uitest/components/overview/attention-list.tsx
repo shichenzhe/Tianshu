@@ -2,8 +2,8 @@
 /**
  * 「需要关注」清单（DR 批4 Task 7；规格 DR51；裁定 B4-12、B4-19）：概览页一张区块卡里的
  * 一列行，每行三块——
- * - 状态徽标（lib/overview-view 的 attentionPill：不稳定一律 flaky、从未运行一律 never、
- *   其余取最新一次运行的状态）；
+ * - 状态徽标（lib/overview-view 的 attentionPill：不稳定一律 flaky、没有运行记录的行
+ *   （reason `neverRun`）一律 never、其余取最新一次运行的状态）；
  * - 两行文字：用例名是进详情页的链接（地址经 lib/case-detail-route 的 toCasePath
  *   拼）；下面一句说明（attentionNote：
  *   连续失败 N 次 / 近 10 次 N 次失败 / 优先级 P，没有运行记录——「没有运行记录」
@@ -33,7 +33,7 @@ import { relativeTimeKey } from "../../lib/relative-time";
 import { HOVER_CLASS } from "../ui-classes";
 import { StatusPill } from "../status-pill";
 
-/** 「让 AI 修复」只给最近一次是失败的行（B4-19）；没有 lastRunId（从未运行）无从修 */
+/** 「让 AI 修复」只给最近一次是失败的行（B4-19）；没有 lastRunId（没有运行记录）无从修 */
 function canHeal(item: OverviewAttentionItem): boolean {
   return (
     item.reason === "failing" &&

@@ -14092,9 +14092,10 @@ async function main(): Promise<number> {
     // prisma + 真 SQLite + 真 Chromium 上经已注册的通道 handler 走
     // uitest:overview、uitest:credentialList / credentialDelete 与
     // uitest:runMany / runManyCancel）。为什么单测不够：单测的 prisma 是桩、
-    // 浏览器是替身——概览四条原生 SQL 在真库上的分桶与归属、usedBy 的引用
-    // 归并、删除拦截在真库上的不删行、runMany 的在途槽位与 batchProgress 的
-    // 真序列只有这里有证据。排最后：留下的数据没有后续路径可影响
+    // 浏览器是替身——概览四条语句（三条原生查询加一次 findMany）在真库上的
+    // 分桶与归属、usedBy 的引用归并、删除拦截在真库上的不删行、runMany 的在途
+    // 槽位与 batchProgress 的真序列只有这里有证据。排最后：留下的数据没有后续
+    // 路径可影响
     await runPathW(pathD.workspaceId);
   } finally {
     if (host) await host.dispose().catch(() => {});

@@ -8,6 +8,8 @@
  * - 被这些用例使用（UsedByCell，B4-23）：没有引用显示「—」；引用一个或两个直接列
  *   用例名，各自是进详情页的 Link（title 是全名）；超过两个先列前两个、其余折叠成
  *   「+N」按钮，点一下展开这一行——展开是行内状态，不进地址，别的行不受影响。
+ *   按钮的可访问名说「再显示 N 个用例」（可见文字只有「+N」）；展开后按钮自己
+ *   卸载，焦点移到新露出的第一个链接上（DR 批4 修复波 B-3）。
  * - 行 <tr data-testid="credential-row-<id>">；行尾「⋯」（CredentialRowActions）的两项
  *   都打开对话框，关框后焦点要还到这一行的触发器：菜单项选中那一刻聚焦的是即将
  *   卸载的菜单项，缺省记下的那个还不回去——触发器的 ref 经 returnFocusTo 交给重命名
@@ -20,7 +22,7 @@
  *   要配分离边框模型（基件的边框挂在 tr 上，粘住的 thead 的下边框会随滚动走掉），边框
  *   挪到单元格。表头类串与表格骨架四串引 ui-classes 的常量。
  */
-import { useRef, useState, type JSX, type ReactNode } from "react";
+import { useEffect, useRef, useState, type JSX, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
@@ -173,6 +175,12 @@ const USE_LINK_CLASS =
 function UsedByCell({ row }: { row: UitestCredentialRow }): JSX.Element {
   const { t } = useTranslation(["uitest"]);
   const [expanded, setExpanded] = useState(false);
+  // 展开后「+N」按钮自己卸载（单向展开，B4-23）：回车展开的键盘用户焦点会随
+  // 元素移除落到 body——移到新露出的第一个用例链接上
+  const firstRevealedRef = useRef<HTMLAnchorElement>(null);
+  useEffect(() => {
+    if (expanded) firstRevealedRef.current?.focus();
+  }, [expanded]);
   const uses = row.usedBy;
   if (uses.length === 0) {
     return (
@@ -184,9 +192,10 @@ function UsedByCell({ row }: { row: UitestCredentialRow }): JSX.Element {
   return (
     <TableCell className="max-w-[360px]">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-        {shown.map((use) => (
+        {shown.map((use, index) => (
           <Link
             key={use.caseId}
+            ref={index === USED_BY_VISIBLE ? firstRevealedRef : undefined}
             data-testid={`credential-use-${use.caseId}`}
             to={`${CASE_PATH}/${use.caseId}`}
             title={use.name}
@@ -205,6 +214,9 @@ function UsedByCell({ row }: { row: UitestCredentialRow }): JSX.Element {
               "h-6 px-1.5 text-xs text-muted-foreground",
               HOVER_CLASS,
             )}
+            aria-label={t("uitest:credentials.usedByMoreLabel", {
+              count: uses.length - USED_BY_VISIBLE,
+            })}
             onClick={() => setExpanded(true)}
           >
             {t("uitest:credentials.usedByMore", {

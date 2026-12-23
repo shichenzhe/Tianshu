@@ -61,6 +61,7 @@
     "colUsedBy": "被这些用例使用",
     "statusEncrypted": "已加密",
     "usedByMore": "+{{count}}",
+    "usedByMoreLabel": "再显示 {{count}} 个用例",
     "empty": "暂无凭据，会话内用例保存登录态时自动归集",
     "refreshButton": "刷新",
     "loadFailed": "凭据加载失败",

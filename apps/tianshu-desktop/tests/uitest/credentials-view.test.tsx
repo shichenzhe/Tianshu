@@ -337,6 +337,24 @@ describe("CredentialsView 表格（DR53）", () => {
       within(screen.getByTestId("credential-row-11")).getAllByRole("link"),
     ).toHaveLength(2);
   });
+
+  it("「+N」的可访问名带个数；展开后焦点落到新露出的第一个用例链接（按钮自己卸载，键盘用户不掉到 body）", async () => {
+    renderCredentials();
+    await screen.findByTestId("credential-row-11");
+    // 可访问名不是按钮上那两个字的「+2」，读屏念得出还剩几个
+    const more = screen.getByRole("button", { name: "再显示 2 个用例" });
+    more.focus();
+    expect(document.activeElement).toBe(more);
+    // 回车在原生按钮上就是一次 click
+    fireEvent.click(more);
+    expect(screen.queryByTestId("credential-use-more-13")).toBeNull();
+    expect(
+      within(screen.getByTestId("credential-row-13")).getAllByRole("link"),
+    ).toHaveLength(4);
+    expect(document.activeElement).toBe(
+      screen.getByTestId("credential-use-105"),
+    );
+  });
 });
 
 describe("CredentialsView 重命名（B4-24）", () => {

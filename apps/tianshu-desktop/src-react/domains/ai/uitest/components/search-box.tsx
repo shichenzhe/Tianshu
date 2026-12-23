@@ -6,8 +6,9 @@
  * 页面（compositionend 带上元素此刻的值）——合成期间页面不写回地址（拼音中间态不进
  * URL），上屏的词由 compositionend 自己补写：原样提交时 React 对值未变的 input 不发
  * onChange，不能指望「compositionend 之后那个 input」去写。失焦同样带上元素此刻的
- * 值转给页面（合成没等到 compositionend 就失焦的兜底）。三个回调都可选：合成回调
- * 两页都传，失焦回调只有用例页传（那个兜底只接在 useSearchInput 上）。
+ * 值转给页面（合成没等到 compositionend 就失焦的兜底）。三个回调都可选：两页都传
+ * 合成与失焦回调（各自的兜底接在各自的 hook 上——用例页 useSearchInput、运行记录页
+ * 私有的 useRunSearch）。
  */
 import type { JSX } from "react";
 import { Search } from "lucide-react";

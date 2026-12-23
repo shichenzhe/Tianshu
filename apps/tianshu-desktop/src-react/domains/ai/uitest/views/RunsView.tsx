@@ -15,8 +15,9 @@
  *   标记也一并清掉（浏览器可能因此不再发 compositionend，标记不能留成 true）；输入法
  *   合成期间不排计时器（拼音中间态不进 URL、不触发取数），compositionend 时以元素此刻
  *   的值补排——上屏的词到点写回，不依赖 input 与 compositionend 的先后（原样提交时
- *   React 对值未变的 input 不发 onChange，补排只能走 compositionend 这条路）；卸载时清
- *   定时器。
+ *   React 对值未变的 input 不发 onChange，补排只能走 compositionend 这条路）；合成没等
+ *   到 compositionend 输入框就失焦时由 blur 兜底（清标记、按输入框此刻的值补排，与
+ *   用例页 useSearchInput 的 C1-7 对称）；卸载时清定时器。
  * - 取数：workspaceId 取工作空间列表第一条；键 ["uitest","runs","list",workspaceId,
  *   chip,triggerType,range,search,page]——放语义筛选、不放算出来的时间下界（R-24：
  *   相对时间每次渲染都会变，放进键会不停重取）；placeholderData 保留上一份（翻页不闪
@@ -28,11 +29,13 @@
  *   （lib/query-invalidate-events：runStarted 失效
  *   ["uitest","runs"]、runFinished 失效 ["uitest"]），页面不订阅事件。
  * - 四态：读取中 / 出错且没有数据（重试）/ 空（没有筛选：「还没有运行记录」；有筛选：
- *   「没有符合筛选条件的运行记录」+ 清除筛选）/ 就绪。出错只算首次读取就失败的查询
- *   （工作空间、运行列表、目录列表任一——目录列表首次失败时运行列表有数据也进出错
- *   态，见上）；有数据之后的重取失败：运行列表静默，目录列表 toast 一次原因。数据
- *   到手后的三种形态里统计条与工具条都在——空态也要能改筛选、能清理。占位数据本身
- *   是空的、或页码已超出总页数（回退在途）时，表格区显示读取态而不是空态。
+ *   「没有符合筛选条件的运行记录」+ 清除筛选）/ 就绪。出错 = 有查询失败且手上没有
+ *   数据：首次读取就失败的查询（工作空间、运行列表、目录列表任一——目录列表首次
+ *   失败时运行列表有数据也进出错态，见上），以及换键（翻页 / 换筛选）后的取数失败
+ *   ——占位数据只在新键 pending 期间顶着，失败即落空、同样进出错态（DR 批4 修复波
+ *   B-4 的探针结论）。同键的后台重取失败手上还有数据：运行列表静默，目录列表 toast
+ *   一次原因。数据到手后的三种形态里统计条与工具条都在——空态也要能改筛选、能清理。
+ *   占位数据本身是空的、或页码已超出总页数（回退在途）时，表格区显示读取态而不是空态。
  * - 统计条：runChips(counts)；点亮的格再点一次、点「全部」都回「全部」。
  * - 回到最后一页（R-23）：数据到手后这一页空了、页码却超出总页数 → 把页码写成总页数
  *   （清理把记录全删光时回第 1 页——totalPages 至少 1）。
@@ -114,8 +117,9 @@ interface RunListState {
   loading: boolean;
   /** 这一页空着但还没落定（占位数据是空的、或回退在途）：表格区显示读取态 */
   pagePending: boolean;
-  /** 首次读取就失败的查询的原因——工作空间、运行列表、目录列表里有一个还没拿到
-   *  数据就失败了；null = 没有这种失败。有数据之后的失败不在这里 */
+  /** 手上没有数据时失败的查询的原因——首次读取就失败、或换键（翻页 / 换筛选）后
+   *  取数失败的（工作空间、运行列表、目录列表里有一个）；null = 没有这种失败。同键
+   *  的后台重取失败（手上还有数据）不在这里 */
   error: Error | null;
   /** 目录列表（表格第二行的目录名）；有数据之后的重取失败由页面提示 */
   folders: UseQueryResult<UitestFolderRow[]>;
@@ -160,10 +164,11 @@ function isEmptyPending(
 /** 跨用例的运行查询；一个工作空间都没有时列表与目录查询不启用、永远 pending——不算
  *  加载中。加载判据含目录列表（DR 批4 Task 16，台账 P3-140；与用例页 useCaseTable
  *  同一判据）：目录还没到时不出页面——否则运行列表先到的那一帧，所有行的第二行
- *  都先显示「未分组」。出错只算首次读取就失败的（没有数据可显示）：工作空间、
- *  运行列表、目录列表任一首次读取失败都进出错态——工作空间失败不出加载态，目录
- *  列表首次失败时运行列表有数据也进出错态（否则所有行的第二行都静默显示
- *  「未分组」）。有数据之后的重取失败：运行列表静默，目录列表 toast 一次原因
+ *  都先显示「未分组」。出错 = 有查询失败且手上没有数据：首次读取就失败的（工作空间、
+ *  运行列表、目录列表任一都进出错态——工作空间失败不出加载态，目录列表首次失败时
+ *  运行列表有数据也进出错态，否则所有行的第二行都静默显示「未分组」），以及换键
+ *  （翻页 / 换筛选）后的取数失败——占位数据只在新键 pending 期间顶着，失败即落空。
+ *  同键的后台重取失败（手上还有数据）：运行列表静默，目录列表 toast 一次原因
  *  （useFolderFailureNotice） */
 function useRunList(query: RunListQuery): RunListState {
   const workspaces = useWorkspaceList();
@@ -300,6 +305,8 @@ interface SearchInput {
   onCompositionStart: () => void;
   /** 输入法合成结束（带输入框此刻的值）：据此补排——上屏的词到点写回 */
   onCompositionEnd: (value: string) => void;
+  /** 失焦兜底（带输入框此刻的值）：合成标记还挂着时清标记并补排；否则不做事 */
+  onBlur: (value: string) => void;
   /** 清筛选：输入框清空、还没到点的防抖作废（URL 上本来就没有这个 q，靠 q 变化
    *  跟随的那条路盖不到它） */
   reset: () => void;
@@ -331,6 +338,7 @@ function useRunSearch(query: RunListQuery, write: WriteQuery): SearchInput {
     onCompositionStart: () => startComposition(pending),
     onCompositionEnd: (value) =>
       endComposition(value, pending, setText, latest),
+    onBlur: (value) => blurFallback(value, pending, setText, latest),
     reset: () => resetSearch(pending, setText),
   };
 }
@@ -351,6 +359,22 @@ function endComposition(
   setText: (text: string) => void,
   latest: { current: SearchLatest },
 ): void {
+  pending.composing = false;
+  scheduleSearch(value, pending, setText, latest);
+}
+
+/** 合成标记的失焦兜底（DR 批4 修复波，与用例页 useSearchInput 的 C1-7 对称）：合成
+ *  没等到 compositionend 输入框就失焦（窗口失焦、切页等没把合成收尾的情形）时标记
+ *  会一直挂着，之后的输入全不排、地址再也不更新。标记还挂着时清掉并按输入框此刻的
+ *  值补排；没挂着时什么都不做（不打断到点中的防抖）。Chromium 失焦时 compositionend
+ *  先到、blur 后到——那种情况下补排仍是 compositionend 那一次，blur 不重复排 */
+function blurFallback(
+  value: string,
+  pending: PendingSearch,
+  setText: (text: string) => void,
+  latest: { current: SearchLatest },
+): void {
+  if (!pending.composing) return;
   pending.composing = false;
   scheduleSearch(value, pending, setText, latest);
 }
@@ -511,6 +535,7 @@ function RunsControls({
         onSearchChange={search.onChange}
         onSearchCompositionStart={search.onCompositionStart}
         onSearchCompositionEnd={search.onCompositionEnd}
+        onSearchBlur={search.onBlur}
         triggerType={query.triggerType}
         onTriggerTypeChange={(triggerType) => update({ triggerType, page: 1 })}
         range={query.range}

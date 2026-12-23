@@ -8,7 +8,8 @@
  *   compositionstart / compositionend 也原样转给页面（compositionend 带上元素此刻
  *   的值）——合成期间页面不排防抖计时器（拼音中间态不进 URL），上屏的词由
  *   compositionend 自己补排：原样提交时 React 对值未变的 input 不发 onChange，不能
- *   指望「compositionend 之后那个 input」去排。
+ *   指望「compositionend 之后那个 input」去排。失焦也原样转给页面（带元素此刻的值）
+ *   ——合成没等到 compositionend 就失焦的兜底由页面做。
  * - 两个下拉都是 Radix Select：value 是字符串、不许空串项——「全部触发方式」用哨兵
  *   值 any，在 onValueChange 里翻回 null；时间范围的四个值就是 RunRange 本身。选项
  *   全集取 lib/run-list 导出的 TRIGGER_TYPES / RUN_RANGES（解析 URL 的白名单是同一份）。
@@ -42,6 +43,8 @@ export interface RunsToolbarProps {
   onSearchCompositionStart: () => void;
   /** 输入法合成结束（带元素此刻的值）：页面据此补排——上屏的词到点写回 */
   onSearchCompositionEnd: (value: string) => void;
+  /** 搜索框失焦（带元素此刻的值）：页面据此兜合成标记的底 */
+  onSearchBlur?: (value: string) => void;
   triggerType: UitestTriggerType | null;
   onTriggerTypeChange: (value: UitestTriggerType | null) => void;
   range: RunRange;
@@ -76,6 +79,7 @@ export function RunsToolbar({
   onSearchChange,
   onSearchCompositionStart,
   onSearchCompositionEnd,
+  onSearchBlur,
   triggerType,
   onTriggerTypeChange,
   range,
@@ -94,6 +98,7 @@ export function RunsToolbar({
         testId="runs-search"
         onCompositionStart={onSearchCompositionStart}
         onCompositionEnd={onSearchCompositionEnd}
+        onBlur={onSearchBlur}
       />
       <Select
         value={triggerType ?? ANY_TRIGGER}

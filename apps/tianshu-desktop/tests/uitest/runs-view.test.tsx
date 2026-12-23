@@ -3,9 +3,10 @@
  * 运行记录页 RunsView（DR 批2 Task 8；路由 /module/ai/uitest/runs；规格 DR2、DR35、
  * DR36、DR68、DR78，裁定 R-22 至 R-24；Review Focus 5 的后一半；终审修复 R-b1 /
  * R-b2 / R-b4 / R-b6）：
- * - 四态：读取中 / 出错且没有数据（重试重新取数；有数据时后台重取失败——运行列表
- *   不惊动用户，目录列表 toast，见下）/ 空两种（没有筛选、有筛选 + 清除筛选）/
- *   就绪；一个工作空间都没有时不算加载中
+ * - 四态：读取中 / 出错且没有数据（重试重新取数；换键——翻页 / 换筛选——后的取数
+ *   失败同样进出错态；同键的后台重取失败——运行列表不惊动用户，目录列表 toast，
+ *   见下）/ 空两种（没有筛选、有筛选 + 清除筛选）/ 就绪；一个工作空间都没有时不算
+ *   加载中
  * - 加载判据含目录列表（DR 批4 Task 16，台账 P3-140）：运行列表先到、目录列表还没到
  *   时停在读取态，不出一帧第二行全是「未分组」的表格
  * - 出错判定含目录列表的首次读取失败（否则所有行的第二行都静默显示「未分组」）；
@@ -355,6 +356,20 @@ describe("RunsView 四态（DR35；Review Focus 5）", () => {
     });
     expect(screen.getByTestId("run-row-1")).toBeTruthy();
     expect(screen.queryByTestId("runs-error")).toBeNull();
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("换键（翻页 / 换筛选）后的取数失败同样进出错态——占位数据只在新键 pending 期间顶着，失败即落空；静默的只有同键的后台重取失败（DR 批4 修复波：RunsView 头注释改准的依据）", async () => {
+    const { router } = renderRuns();
+    await screen.findByTestId("run-row-1");
+    vi.mocked(UitestApi.runListAll).mockRejectedValue(
+      new Error("数据库已关闭"),
+    );
+    fireEvent.click(screen.getByTestId("runs-next"));
+    await waitFor(() => expect(searchOf(router)).toBe("?page=2"));
+    const error = await screen.findByTestId("runs-error");
+    expect(error.textContent).toContain("数据库已关闭");
+    expect(screen.queryByTestId("run-row-1")).toBeNull();
     expect(toast.error).not.toHaveBeenCalled();
   });
 
@@ -905,6 +920,46 @@ describe("RunsView 筛选写进 URL（R-22）", () => {
       offset: 0,
       limit: 50,
     });
+  });
+
+  it("合成没等到 compositionend 输入框就失焦（兜底，DR 批4 修复波——与用例页 useSearchInput 的 C1-7 对称）：失焦那一刻清掉合成标记、以输入框此刻的值补排，到点写回；之后的输入照常排", async () => {
+    const { router } = renderRuns();
+    await screen.findByTestId("run-row-1");
+    const callsBefore = vi.mocked(UitestApi.runListAll).mock.calls.length;
+    vi.useFakeTimers();
+    const input = searchInput();
+    fireEvent.compositionStart(input);
+    fireEvent.change(input, { target: { value: "ni" } });
+    await advance(400);
+    // 合成里：不排，过了窗口也不写
+    expect(searchOf(router)).toBe("");
+    // 窗口失焦 / 切页之类没把合成收尾：失焦兜底
+    fireEvent.blur(input);
+    await advance(299);
+    expect(searchOf(router)).toBe("");
+    await advance(1);
+    expect(searchOf(router)).toBe("?q=ni");
+    expect(UitestApi.runListAll).toHaveBeenCalledTimes(callsBefore + 1);
+    // 标记已清：之后的输入照常排（不必等一个永远不会来的 compositionend）
+    fireEvent.change(input, { target: { value: "你好" } });
+    await advance(300);
+    expect(searchOf(router)).toBe("?q=%E4%BD%A0%E5%A5%BD");
+    expect(UitestApi.runListAll).toHaveBeenCalledTimes(callsBefore + 2);
+  });
+
+  it("不在合成中时失焦不做事：不打断到点中的防抖、不额外排", async () => {
+    const { router } = renderRuns();
+    await screen.findByTestId("run-row-1");
+    vi.useFakeTimers();
+    const input = searchInput();
+    fireEvent.change(input, { target: { value: "ab" } });
+    fireEvent.blur(input);
+    await advance(299);
+    expect(searchOf(router)).toBe("");
+    await advance(1);
+    expect(searchOf(router)).toBe("?q=ab");
+    await advance(400);
+    expect(searchOf(router)).toBe("?q=ab");
   });
 
   it("URL 的 q 外来地变了（后退、深链接）：输入框跟着变；落地带 q 时输入框初值就是它", async () => {

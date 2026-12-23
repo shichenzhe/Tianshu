@@ -605,9 +605,9 @@ interface RowAction {
   run: () => void;
   /** 在途：按钮显示禁用态——渲染成 aria-disabled，不用原生 disabled（与行
    *  菜单触发器同一口径，P3-87）；点击仍会走到 run，由 requestDelete 入口的
-   *  ref 守卫挡。这条路径的焦点落在确认框关闭上（useConfirm 的 AlertDialog
-   *  没有 trigger，Radix 关框时不还焦点），与是否原生禁用无关——记复杂度
-   *  台账 P3-90 */
+   *  ref 守卫挡。不用原生 disabled 的另一个理由：确认框关框时焦点还给打开那一刻
+   *  聚焦的元素（useConfirm 经 useReturnFocus，DR 批4 Task 9；台账 P3-90 清账），
+   *  通常就是这个删除按钮——原生 disabled 的按钮 focus() 无效，焦点会掉到 body */
   disabled?: boolean;
   /** 在途：图标换成转圈，按钮带 aria-busy */
   busy?: boolean;

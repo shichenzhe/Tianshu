@@ -4,7 +4,7 @@
  * 概览「需要关注」每行的「运行」与用例页行内「运行」（Task 14 换过来——台账 P3-86 (1)
  * 同一处）共用的一份。此前用例页的 useRunCase 没有入口守卫、任何结局都弹成功。
  * - observe 显式 false——列表类页面没有实时画面的消费者，缺省 true 会让主进程对
- *   ephemeral page 空转产帧（R18 省流，照 case-row-menu.tsx 里那句）；runStarted 事件
+ *   ephemeral page 空转产帧（R18 省流；缘由写在 launch 里那一句）；runStarted 事件
  *   恒发，「最近运行」与运行统计照常刷新。runCase 的 invoke 挂到整次运行结束才返回。
  * - 入口守卫：在途集合放 ref（Set<number>），同一拍连点两次只发起一次；另有一份
  *   state（runningIds，渲染用）。按钮在途用 aria-disabled 而不是原生 disabled——聚焦

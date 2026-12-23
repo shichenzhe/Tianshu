@@ -3,10 +3,12 @@
  * 运行查看器（DR 批2 Task 5；规格 DR31，裁定 R-13、R-15）：运行结果页右栏
  * ——标签壳 + 四个标签：截图（screenshot-tab）/ 网络（network-tab）/ DOM
  * 快照（dom-tab）/ 步骤详情（step-detail-tab）。
- * - 标签栏是共用基件 components/tab-bar 的 TabBar（DR 批4 Task 13；P3-104 清账：
- *   roving tabindex、方向键、aria-controls 都在基件里）：id / testid 都是
- *   run-view-tab-<key> + aria-selected；面板 role="tabpanel"（id run-view-panel）
- *   经 aria-labelledby 指向选中的标签；
+ * - 标签栏是共用基件 components/tab-bar 的 TabBar（DR 批4 Task 13；P3-104 清账主体：
+ *   roving tabindex、方向键、aria-controls 都在基件里；留到修复波的两件——tablist
+ *   的可访问名 viewer.tabsLabel 与面板 tabIndex 0——DR 批4 修复波 C1-10 补上）：id /
+ *   testid 都是 run-view-tab-<key> + aria-selected；面板 role="tabpanel"（id
+ *   run-view-panel）经 aria-labelledby 指向选中的标签、tabIndex 0（滚动容器可聚焦，
+ *   只读键盘的用户才看得到 32rem 以下的部分）；
  * - 标签出哪几个（R-15；P3-111 订正）：运行中只留「截图」+「结束后可看」的说明；
  *   旧运行 / 验证运行没有 trace（absent）、trace 还在读（pending，终态）留
  *   「截图」+「步骤详情」——步骤详情取步骤快照与结果行，不碰 trace——缺档另出
@@ -208,16 +210,20 @@ export function RunViewer({
         onSelect={setPicked}
         variant="pill"
         listClassName="inline-flex items-start self-start rounded-lg border border-border/50 bg-primary-subtle/30 p-0.5 text-xs"
+        label={t("uitest:viewer.tabsLabel")}
         panelId={PANEL_ID}
       />
       {note !== null && (
         <p className="text-xs text-muted-foreground">{t(NOTE_KEY[note])}</p>
       )}
-      {/* 面板的可访问名指向选中的那个标签 */}
+      {/* 面板的可访问名指向选中的那个标签。tabIndex 0：面板是滚动容器（overflow-auto），
+          里面未必有可聚焦元素——焦点从标签 Tab 进来落在面板上，方向键才滚的是它而不是
+          页面外层（axe 的 scrollable-region-focusable） */}
       <div
         id={PANEL_ID}
         role="tabpanel"
         aria-labelledby={`run-view-tab-${active}`}
+        tabIndex={0}
         className="min-h-0 flex-1 overflow-auto"
       >
         {active === "screenshot" ? (

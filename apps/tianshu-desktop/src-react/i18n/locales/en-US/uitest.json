@@ -690,6 +690,7 @@
     "tabNetwork": "Network",
     "tabDom": "DOM snapshot",
     "tabDetail": "Step details",
+    "tabsLabel": "Run viewer",
     "noDiagnostics": "This run has no diagnostic data",
     "pendingDiagnostics": "Network requests and DOM snapshots will be available after the run finishes",
     "noScreenshot": "No screenshot for this step",

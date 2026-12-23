@@ -690,6 +690,7 @@
     "tabNetwork": "网络",
     "tabDom": "DOM 快照",
     "tabDetail": "步骤详情",
+    "tabsLabel": "运行查看器",
     "noDiagnostics": "这次运行没有诊断数据",
     "pendingDiagnostics": "运行结束后可以查看网络请求与 DOM 快照",
     "noScreenshot": "这一步没有截图",

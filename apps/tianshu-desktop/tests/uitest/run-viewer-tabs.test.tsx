@@ -460,6 +460,17 @@ describe("RunViewer 标签（DR31）", () => {
     expect(tabs.map((tab) => tab.tabIndex)).toEqual([0, -1, -1, -1]);
   });
 
+  it("键盘可达（DR 批4 修复波 C1-10；P3-104 留到修复波的两件）：tablist 有可访问名「运行查看器」；面板 tabIndex 0——每个标签的下一站是面板本身，方向键能滚它", () => {
+    renderViewer({
+      group: GROUPS[1]!,
+      trace: TRACE,
+      traceState: "ready",
+      runStatus: "failed",
+    });
+    expect(screen.getByRole("tablist", { name: "运行查看器" })).toBeTruthy();
+    expect(screen.getByRole("tabpanel").tabIndex).toBe(0);
+  });
+
   it("缺档时「步骤详情」照常可看（P3-111）：步骤快照与结果行不依赖 trace", () => {
     renderViewer({
       group: GROUPS[1]!,

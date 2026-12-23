@@ -318,7 +318,9 @@ function CentralCaseRow({
       onClick={onOpen}
     >
       <div className="min-w-0 flex-1">
-        <p className="flex flex-wrap items-center gap-1.5 truncate text-sm font-medium text-foreground">
+        {/* 徽标渲染的是 div：这里不能再是 <p>（div 不能嵌在 p 里——React 开发态
+            告警，DR 批4 修复波 B-5） */}
+        <div className="flex flex-wrap items-center gap-1.5 truncate text-sm font-medium text-foreground">
           {row.name}
           {row.editing !== null && (
             <Badge
@@ -333,7 +335,7 @@ function CentralCaseRow({
           )}
           {/* 抖动徽标（EN15）：近窗统计与重试建议在 tooltip 里 */}
           {flake !== undefined && <FlakePill row={flake} />}
-        </p>
+        </div>
         <p className="flex flex-wrap items-center gap-x-1.5 truncate text-xs text-muted-foreground">
           <span>{t("uitest:team.versionLabel", { version: row.version })}</span>
           <span>
@@ -525,7 +527,7 @@ function CentralCaseEditor({
   }
 
   return (
-    <div data-testid="team-case-editor" className="space-y-2">
+    <div data-testid="team-case-editor" className="flex flex-col gap-3">
       {occupant !== null && (
         <Badge
           data-testid="team-editor-lease-badge"
@@ -794,7 +796,7 @@ function CentralCaseDetailSection({
           <span>{formatDateTime(detail.lastModifiedAt)}</span>
         </p>
       </div>
-      <div className="space-y-2">
+      <div className="flex flex-col gap-3">
         <div className="flex items-center justify-between">
           <h3 className="text-sm font-medium text-foreground">
             {t("uitest:detail.stepsTitle")}
@@ -1014,14 +1016,21 @@ export default function TeamLibraryPanel({
   // 掉参数（地址不再留着）并 toast 说明找不到（回调由 TeamView 删掉 URL 的
   // focus 参数，往返不残留）。列表还没到、读取失败（等用户点刷新）时不动；
   // 没命中而列表正在重取也不动——挂载时拿到的可能是过期缓存（刚发布、缓存
-  // 里还没有的用例），等重取落地再判。命中不等重取：详情另取，列表旧一点无妨
+  // 里还没有的用例；发布那一侧已连带失效本列表，DR 批4 修复波 B-7），等重取
+  // 落地再判。命中不等重取：详情另取，列表旧一点无妨。同一个焦点 id 只处理
+  // 一次（focusConsumedRef）：参数被回调摘掉后 ref 清空，同一个 id 下次再来
+  // 照常处理；参数没被摘掉时列表重取不会再提示第二遍
+  const focusConsumedRef = useRef<string | null>(null);
   useEffect(() => {
+    if (typeof focusCaseId !== "string" || focusCaseId.length === 0) {
+      focusConsumedRef.current = null;
+      return;
+    }
     if (
-      typeof focusCaseId !== "string" ||
-      focusCaseId.length === 0 ||
       phase !== "registered" ||
       listQuery.data === undefined ||
-      listQuery.isError
+      listQuery.isError ||
+      focusConsumedRef.current === focusCaseId
     ) {
       return;
     }
@@ -1031,6 +1040,7 @@ export default function TeamLibraryPanel({
       if (listQuery.isFetching) return;
       toast.info(t("uitest:team.focusMissing"));
     }
+    focusConsumedRef.current = focusCaseId;
     onFocusConsumed?.();
   }, [
     focusCaseId,

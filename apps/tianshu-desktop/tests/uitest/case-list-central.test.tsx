@@ -430,6 +430,41 @@ describe("CaseListView 发布成功三件套（徽标 / 编辑删除入口移除
     }
   });
 
+  it('发布成功后连带失效团队用例库的列表（["uitest","centralCases"] 前缀键）——刚发布的用例要出现在团队页，带着 ?focus= 过去时不是发布前那份缓存（DR 批4 修复波 B-7）', async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    // 预置缓存后直读缓存状态的 isInvalidated（它只被 invalidateQueries 置位）
+    // 与一条不在任何前缀下的对照
+    const teamKey = ["uitest", "centralCases", "c1"];
+    const untouchedKey = ["uitest", "untouched"];
+    client.setQueryData(teamKey, []);
+    client.setQueryData(untouchedKey, []);
+    vi.mocked(UitestApi.casePublishToTeam).mockResolvedValue({
+      centralId: "cc-9",
+      version: 1,
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <CaseListView />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await screen.findByText("登录冒烟");
+    openRowMenu(1);
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: COPY.publishButton }),
+    );
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(COPY.publishOk),
+    );
+    await waitFor(() =>
+      expect(client.getQueryState(teamKey)?.isInvalidated).toBe(true),
+    );
+    expect(client.getQueryState(untouchedKey)?.isInvalidated).toBe(false);
+  });
+
   it("已发布行初始渲染：只读徽标；菜单只有只读项，无启停/删除/发布入口", async () => {
     vi.mocked(UitestApi.caseList).mockResolvedValue([
       caseRow({

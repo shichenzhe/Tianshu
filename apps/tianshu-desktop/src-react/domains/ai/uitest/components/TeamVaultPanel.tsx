@@ -358,7 +358,8 @@ function VaultRow({ row, connId }: { row: VaultSummary; connId: string }) {
         onClick={deleted ? undefined : () => setExpanded((v) => !v)}
       >
         <div className="min-w-0 flex-1">
-          <p className="flex flex-wrap items-center gap-1.5 truncate text-sm font-medium text-foreground">
+          {/* 徽标渲染的是 div：这里不能是 <p>（React 开发态告警，DR 批4 修复波 B-5） */}
+          <div className="flex flex-wrap items-center gap-1.5 truncate text-sm font-medium text-foreground">
             {row.name}
             {row.stale && (
               // 陈旧为状态警示色（非主题色——HostSwitcher/context-usage-button
@@ -376,7 +377,7 @@ function VaultRow({ row, connId }: { row: VaultSummary; connId: string }) {
                 {t("uitest:team.vaultDeletedBadge")}
               </Badge>
             )}
-          </p>
+          </div>
           <p className="flex flex-wrap items-center gap-x-1.5 truncate text-xs text-muted-foreground">
             <span>
               {t("uitest:team.versionLabel", { version: row.version })}

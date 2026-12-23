@@ -45,6 +45,7 @@ import {
   within,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { StrictMode } from "react";
 import {
   afterAll,
   afterEach,
@@ -718,6 +719,70 @@ describe("TeamLibraryPanel 「在团队区打开」焦点（?focus=）", () => {
     expect(consumed).toHaveBeenCalledTimes(1);
     expect(toast.info).not.toHaveBeenCalled();
   });
+
+  it("焦点未命中而列表正在重取：重取落地仍没有才提示并消费（重取落地前不提示）", async () => {
+    const consumed = vi.fn();
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    client.setQueryData(["uitest", "centralCases", "c1"], []);
+    const refetch = deferred<CentralCaseSummary[]>();
+    vi.mocked(CaseLibraryApi.list).mockReturnValue(refetch.promise);
+    render(
+      <QueryClientProvider client={client}>
+        <TeamLibraryPanel focusCaseId="cc-missing" onFocusConsumed={consumed} />
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(CaseLibraryApi.list).toHaveBeenCalled());
+    expect(consumed).not.toHaveBeenCalled();
+    expect(toast.info).not.toHaveBeenCalled();
+    await act(async () => {
+      refetch.resolve([centralCase({ id: "cc-1", name: "登录冒烟" })]);
+    });
+    await waitFor(() => expect(consumed).toHaveBeenCalledTimes(1));
+    expect(toast.info).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("team-case-detail")).toBeNull();
+  });
+
+  it("严格模式（dev）下挂载期的 effect 双调用：提示与消费各只一次", async () => {
+    // 热缓存（应用缺省 staleTime 30 秒内取过的连接 / 团队信息 / 团队列表都
+    // 新鲜、挂载时不重取）+ StrictMode：钉住「同一个焦点 id 只处理一次」。改前
+    // 这条也是绿的——selectedConnId 在 effect 里才选上，焦点 effect 从不在挂载
+    // 期起作用，StrictMode 的双调用实际落不到它上面；ref 守卫是防御性的
+    const consumed = vi.fn();
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: 30_000 } },
+    });
+    client.setQueryData(["server", "connections"], {
+      activeConnId: "c1",
+      connections: [conn()],
+    });
+    client.setQueryData(["uitest", "teamInfo", "c1"], {
+      claimed: true,
+      role: "member",
+    });
+    client.setQueryData(
+      ["uitest", "centralCases", "c1"],
+      [centralCase({ id: "cc-1", name: "登录冒烟" })],
+    );
+    render(
+      <StrictMode>
+        <QueryClientProvider client={client}>
+          <TeamLibraryPanel
+            focusCaseId="cc-missing"
+            onFocusConsumed={consumed}
+          />
+        </QueryClientProvider>
+      </StrictMode>,
+    );
+    await waitFor(() => expect(consumed).toHaveBeenCalled());
+    await act(async () => {
+      await flush();
+    });
+    expect(CaseLibraryApi.list).not.toHaveBeenCalled();
+    expect(toast.info).toHaveBeenCalledTimes(1);
+    expect(consumed).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("TeamLibraryPanel 回滚与编辑器竞争（P2-7）", () => {
@@ -1006,7 +1071,8 @@ describe("TeamLibraryPanel 解析不了的中心用例转只读（PA 批 4b 终�
     expect(screen.getByTestId("steps-readonly-note").textContent).toBe(
       READ_ONLY_NOTE,
     );
-    // 只读时间线照常（它自己的错误态不在本用例范围）
+    // 解析失败时不画步骤清单（DR 批4 Task 11 裁定 24）：清单的位置只剩只读说明
+    // 那一句（下一条用例钉）；这里再看 update 没被调
     expect(CaseLibraryApi.update).not.toHaveBeenCalled();
   });
 

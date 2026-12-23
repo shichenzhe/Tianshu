@@ -66,7 +66,7 @@ const OverviewView = lazy(
 const CaseListView = lazy(
   () => import("@/domains/ai/uitest/views/CaseListView"),
 );
-// 凭据面板（uitest 模块 credentials 子路由；视觉统一在批 4）
+// 凭据页（uitest 模块 credentials 子路由；DR 批4 Task 10 起是七列表格，在模块壳下）
 const CredentialsView = lazy(
   () => import("@/domains/ai/uitest/views/CredentialsView"),
 );

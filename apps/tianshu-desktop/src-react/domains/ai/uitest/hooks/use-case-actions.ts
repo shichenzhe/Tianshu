@@ -11,7 +11,8 @@
  *   渲染，这里只持有开合状态）而不是裸拒发；无团队连接前置提示不开对话框
  *   （评审 M1）；同步 detached=true=中心已删（已恢复私有可编辑）、
  *   credentialSkipped=团队凭据软删跳过对齐、否则已同步。发布成功后失效列表即得
- *   只读行（centralId 由主进程回填）。
+ *   只读行（centralId 由主进程回填），并连带失效团队用例库的列表（刚发布的用例
+ *   立刻出现在团队页，DR 批4 修复波 B-7）。
  * - 改动了用例数据之后失效 ["uitest","cases"] 前缀键——同时命中带与不带
  *   workspaceId 的列表查询。删除与从团队同步另外走 invalidateAfterCaseWrite
  *   （删用例级联删运行行；同步把团队侧的用例名写回本地，运行列表行跟着变）。
@@ -129,6 +130,18 @@ export function useCaseActions({
     await queryClient.invalidateQueries({ queryKey: ["uitest", "cases"] });
   }
 
+  /** 发布成功后的失效（DR 批4 修复波 B-7）：用例列表之外连带团队用例库的列表
+   *  （["uitest","centralCases"] 前缀键，团队页 TeamLibraryPanel 的查询键）——
+   *  只失效用例列表的话，团队页手里还是发布前那份缓存（全局 staleTime 30 秒
+   *  内不重拉），刚发布的用例要等缓存过期才出现在团队页；带着「在团队区打开」
+   *  的 ?focus= 过去时会误报「没有找到这个用例（可能已被删除）」 */
+  async function invalidateAfterPublish(): Promise<void> {
+    await Promise.all([
+      invalidateCases(),
+      queryClient.invalidateQueries({ queryKey: ["uitest", "centralCases"] }),
+    ]);
+  }
+
   async function handleToggle(next: boolean) {
     await exclusive(async () => {
       try {
@@ -205,7 +218,7 @@ export function useCaseActions({
           ? UitestApi.casePublishToTeam(row.id, teamConnId)
           : UitestApi.casePublishToTeam(row.id, teamConnId, opts));
         toast.success(t("uitest:list.publishOk"));
-        await invalidateCases();
+        await invalidateAfterPublish();
       } catch (e) {
         reportFailure(e);
       }

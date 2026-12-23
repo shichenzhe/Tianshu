@@ -723,7 +723,8 @@ function RunRow({
         className="cursor-pointer px-3 py-2.5 hover:bg-primary-subtle"
         onClick={onToggle}
       >
-        <p className="flex flex-wrap items-center gap-1.5 text-sm">
+        {/* 徽标渲染的是 div：这里不能是 <p>（React 开发态告警，DR 批4 修复波 B-5） */}
+        <div className="flex flex-wrap items-center gap-1.5 text-sm">
           <span className="min-w-0 flex-1 truncate font-medium text-foreground">
             {caseName}
           </span>
@@ -734,7 +735,7 @@ function RunRow({
           >
             {t(`uitest:run.trigger${upperFirst(row.triggerType)}`)}
           </Badge>
-        </p>
+        </div>
         <p className="mt-0.5 flex flex-wrap gap-x-1.5 truncate text-xs text-muted-foreground">
           <span>{formatDateTime(row.startedAt)}</span>
           <span>

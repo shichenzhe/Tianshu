@@ -2055,6 +2055,18 @@ describe("用例页筛选写进地址（DR2；P3-92）", () => {
     expect(await screen.findByText("登录冒烟")).toBeTruthy();
   });
 
+  it("同一拍里两个回落（目录不存在 + 「运行中」格不在统计条上）：自愈各落一次，地址回到干净的、不落在空表（DR 批4 修复波 C1-8）", async () => {
+    renderList(`${CASES_PATH}${encodedSearch("folder=999&status=running")}`);
+    // 目录列表到了之后：选中的目录不在其中 → 回「全部用例」；「运行中」计数为 0 → 回「全部」
+    await screen.findByText("登录冒烟");
+    await waitFor(() => expect(locationSearch()).toBe(""));
+    expect(screen.queryByText("没有符合条件的用例")).toBeNull();
+    expect(screen.getByTestId("chip-all").getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    expect(rowIds()).toEqual([1, 2, 3]);
+  });
+
   /** 记下渲染过程中每次提交进 DOM 的文字（MutationObserver）：数据到手的那一拍里
    *  两次提交挤在同一个任务中，同步断言看不见中间那一帧。返回的函数断开观察器
    *  并给出记下的全部文字 */

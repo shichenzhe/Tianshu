@@ -55,8 +55,8 @@
  * workspaceId 过滤、起点只绑 Date）与一次 findMany（全部用例的六列、按 id
  * 升序）；整数结果归一 number，健康类怎么算在纯计算模块 overview.ts。
  * DR 批4 Task 4（DR54）：listCredentials 的返回行多一个 usedBy——引用这条
- * 凭据的用例（id 与名称，查询序），仍是一次引用查询取全、按 credentialId
- * 归并。DR 批4 Task 10：refCount 退役（旧凭据面板是它唯一的读者，随面板删除）。
+ * 凭据的用例（id 与名称，按用例 id 升序），仍是一次引用查询取全、按
+ * credentialId 归并。DR 批4 Task 10：refCount 退役（旧凭据面板是它唯一的读者，随面板删除）。
  * 纯 repo 无 IPC（通道在 T9 注册，automation.repo 先例的分壳位）；
  * prisma 单例直引，测试经 vi.mock commons/prisma-client stub。
  * 截图证据落数据根 uitest/ 子树（R9：不复用 artifact 表）——落盘根经
@@ -108,8 +108,10 @@ export type TestFolderRow = NonNullable<
 export type TestCaseVersionRow = NonNullable<
   Awaited<ReturnType<typeof prisma.testCaseVersion.findFirst>>
 >;
-/** 运行状态值集（testRun.status 列；与渲染层 uitest.api.ts 的同名类型同值） */
-export type UitestRunStatus = "running" | "passed" | "failed" | "error";
+/** 运行状态值集（testRun.status 列）——与运行记录页筛选的 RunListStatus
+ *  （ipc-args 的 RUN_LIST_STATUSES）是同一组值，改引不手抄第二份；渲染层
+ *  uitest.api.ts 的同名类型与之同值 */
+export type UitestRunStatus = RunListStatus;
 /** 用例近窗统计（DR 批1 Task 7，DR28——列表每行「最近 10 次」小格子与
  *  「不稳定」徽标的数据源）：statuses 新到旧、只含跑完的运行、最多
  *  FLAKE_WINDOW 个（core 的常量，现值 10——窗口大小只有这一个来源，与
@@ -1867,7 +1869,7 @@ export default class UitestRepo {
   }
 
   /** 凭据列表（R35 面板数据源）：updatedAt 倒序（listCases 先例）；
-   *  usedBy 按 credentialId 归并引用它的用例（DR54）；
+   *  usedBy 按 credentialId 归并引用它的用例、按用例 id 升序（DR54）；
    *  encrypted 按 sealedBlob 信封前缀判定（safeStorage 不可用的明文兜底行
    *  false），byteSize 为 UTF-8 字节长（内容不回显）；teamCredentialId 非空=
    *  团队派生行（四期四线——面板展示/上传对话框按名回传的出处） */
@@ -1891,6 +1893,9 @@ export default class UitestRepo {
     const refRows = await prisma.testCase.findMany({
       where: { userId, credentialId: { not: null } },
       select: { credentialId: true, id: true, name: true },
+      // DR54 的次序契约：usedBy 按用例 id 升序——不排的话靠的是 SQLite 的
+      // 返回序，查询计划一旦走 (userId, workspaceId) 索引就按工作空间分组
+      orderBy: { id: "asc" },
     });
     const usedByOf = new Map<number, UitestCredentialUse[]>();
     for (const row of refRows) {

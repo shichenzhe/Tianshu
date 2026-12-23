@@ -45,7 +45,8 @@
  * 运行中、起点绑 Date、只取五列、整数归一 number」与「一次 findMany 取六列、
  * 按 id 升序、不逐用例取数」。
  * DR 批4 Task 4（DR54）：listCredentials 的返回行多一个 usedBy（引用它的用例
- * id 与名称，查询序）；没被引用的凭据是空数组、引用查询仍只有一次（不逐条
+ * id 与名称，按用例 id 升序——orderBy 进查询，桩照 orderBy 排序来证明次序来自
+ * 查询）；没被引用的凭据是空数组、引用查询仍只有一次（不逐条
  * 凭据查）。DR 批4 Task 10：refCount 退役（旧凭据面板是它唯一的读者）。
  */
 import {
@@ -1321,7 +1322,7 @@ describe("凭据 vault CRUD（三期 §4.1，均带 userId 隔离）", () => {
     expect(prismaStub.credentialRecord.deleteMany).not.toHaveBeenCalled();
   });
 
-  it("listCredentials：encrypted 按信封前缀判定、byteSize 字节长；usedBy 带用例 id 与名称（DR54）", async () => {
+  it("listCredentials：encrypted 按信封前缀判定、byteSize 字节长；usedBy 带用例 id 与名称、按用例 id 升序（DR54）", async () => {
     const d0 = new Date("2026-11-21T00:00:00Z");
     const d1 = new Date("2026-11-22T08:00:00Z");
     prismaStub.credentialRecord.findMany.mockResolvedValue([
@@ -1335,15 +1336,31 @@ describe("凭据 vault CRUD（三期 §4.1，均带 userId 隔离）", () => {
         teamCredentialId: "tv-6",
       }),
     ]);
-    prismaStub.testCase.findMany.mockResolvedValue([
-      { credentialId: 5, id: 101, name: "登录冒烟" },
-      { credentialId: 6, id: 102, name: "下单流" },
-      { credentialId: 5, id: 103, name: "对账" },
-    ]);
+    // 引用查询的桩照 orderBy 排序（真库会照 orderBy 返回）；夹具故意把 103
+    // 放在 101 前——仓储不带 orderBy 时 usedBy 就是桩的次序 [103, 101]
+    prismaStub.testCase.findMany.mockImplementationOnce(
+      async (args: { orderBy?: { id?: "asc" | "desc" } }) => {
+        const rows = [
+          { credentialId: 5, id: 103, name: "对账" },
+          { credentialId: 6, id: 102, name: "下单流" },
+          { credentialId: 5, id: 101, name: "登录冒烟" },
+        ];
+        const order = args.orderBy?.id;
+        if (order !== "asc" && order !== "desc") return rows;
+        return [...rows].sort((a, b) =>
+          order === "asc" ? a.id - b.id : b.id - a.id,
+        );
+      },
+    );
     const rows = await UitestRepo.listCredentials(UID);
     expect(prismaStub.credentialRecord.findMany).toHaveBeenCalledWith({
       where: { userId: UID },
       orderBy: { updatedAt: "desc" },
+    });
+    expect(prismaStub.testCase.findMany).toHaveBeenCalledWith({
+      where: { userId: UID, credentialId: { not: null } },
+      select: { credentialId: true, id: true, name: true },
+      orderBy: { id: "asc" },
     });
     expect(rows).toEqual([
       {
@@ -1372,10 +1389,6 @@ describe("凭据 vault CRUD（三期 §4.1，均带 userId 隔离）", () => {
         teamCredentialId: "tv-6",
       },
     ]);
-    expect(prismaStub.testCase.findMany).toHaveBeenCalledWith({
-      where: { userId: UID, credentialId: { not: null } },
-      select: { credentialId: true, id: true, name: true },
-    });
   });
 
   it("listCredentials：没有被引用的凭据 usedBy 是空数组；引用查询仍只有一次（不逐条凭据查）", async () => {

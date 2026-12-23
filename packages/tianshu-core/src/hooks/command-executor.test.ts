@@ -1,6 +1,7 @@
 /**
  * hook 命令执行器单测（HK 批，spec §5.7）：真 /bin/sh 跑临时命令——退出码
  * 0 / 2 / 9、stdin 收到载荷、超时杀进程组、外部中止、输出超 1 MB、shell 缺失。
+ * 起真 shell 的一组不在 win32 跑，注入假 spawn 的三条各平台都跑。
  */
 import { EventEmitter } from "node:events";
 import os from "node:os";
@@ -42,7 +43,12 @@ function input(
   };
 }
 
-describe("createCommandExecutor", () => {
+// 起 /bin/sh 跑真进程的用例：命令是 POSIX shell 写法（`;` 串命令、单引号、
+// `>&2`、exit、后台进程与进程组）。Windows 上执行器走 cmd.exe，这些命令
+// 不可满足——整组不在 win32 跑（同桌面端 Test 步；2026-11-02 裁定 Windows
+// 测试适配不做）。注入假 spawn 的用例在下一组，各平台都跑。HK 批合入后 CI
+// 的 Windows job 自 c40e7966 起红在本文件
+describe.runIf(process.platform !== "win32")("createCommandExecutor", () => {
   it("退出码 0：stdout 原样回传、exitCode 0", async () => {
     const result = await executor(input("printf 'hello\\nworld'"));
     expect(result).toMatchObject({
@@ -186,7 +192,9 @@ describe("createCommandExecutor", () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(() => process.kill(-groupPids[0]!, 0)).toThrow();
   });
+});
 
+describe("createCommandExecutor：注入假 spawn", () => {
   it("缺省杀组：进程组已不在（ESRCH）时回退 child.kill（不发真信号）", async () => {
     // process.kill 打桩对负 pid 抛 ESRCH——不拿真 pid 发 SIGKILL（pid 回填成
     // 别的组长会误杀无关进程组，修复轮二）；假 spawn 观察 child.kill 回退

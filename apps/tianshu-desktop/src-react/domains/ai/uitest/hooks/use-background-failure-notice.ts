@@ -1,16 +1,26 @@
 // src-react/domains/ai/uitest/hooks/use-background-failure-notice.ts
 /**
  * 已有数据时后台重拉失败的提示（DR 批4 Task 12 收成一份，台账 P3-92）：用例页
- * （useCaseTable 的 backgroundError，文案 uitest:list.loadFailed）与运行记录页
- * （目录列表的重取失败，文案 uitest:runs.folderLoadFailed）共用——首次加载就失败
- * 的查询进出错态由页面自己管，不在这里。
+ * （useCaseTable 的 backgroundError，文案 uitest:list.loadFailed）、概览页
+ * （useOverview 的 backgroundError，文案 uitest:overview.refetchFailed）与运行
+ * 记录页（目录列表的重取失败，文案 uitest:runs.folderLoadFailed）共用——首次加载
+ * 就失败的查询进出错态由页面自己管，不在这里。
  * 依赖取「原因 + 该查询第几次失败」：同一原因连着失败两次也各提示一次（点「刷新」
- * 失败不能像没反应）。
+ * 失败不能像没反应）。这个形状（BackgroundFailure）定义在这里：产出它的 hook
+ * （useCaseTable / useOverview）与消费它的这里是同一份，共用 hook 不反过来依赖
+ * 页面 hook 的类型（DR 批4 修复波 C2-4）。
  */
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import type { BackgroundFailure } from "./use-case-table";
+
+/** 已有数据时的后台重拉失败（不进出错态）：原因与这是该查询第几次失败——
+ *  页面按它提示，同一原因连着失败两次也各提示一次（点「刷新」失败不能像
+ *  没反应） */
+export interface BackgroundFailure {
+  message: string;
+  attempt: number;
+}
 
 /** @param notice 后台重拉失败的原因与次数；没有这样的失败则 null
  *  @param messageKey 文案键（带 {{message}} 插值） */

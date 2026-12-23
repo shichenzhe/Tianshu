@@ -43,7 +43,7 @@ import {
   parseOverviewDays,
   toOverviewSearch,
 } from "../lib/overview-view";
-import type { BackgroundFailure } from "./use-case-table";
+import type { BackgroundFailure } from "./use-background-failure-notice";
 import { useWorkspaceList } from "./use-uitest-workspace";
 
 export interface OverviewPageState {

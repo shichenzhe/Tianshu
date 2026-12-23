@@ -61,14 +61,11 @@ import { useRowSelection, type RowSelection } from "./use-row-selection";
 import { useFolderList } from "./use-folder-list";
 import { useWorkspaceList } from "./use-uitest-workspace";
 import type { CaseViewState } from "./use-case-list-view";
+import type { BackgroundFailure } from "./use-background-failure-notice";
 
-/** 已有数据时的后台重拉失败（不进出错态）：原因与这是该查询第几次失败——
- *  页面按它提示，同一原因连着失败两次也各提示一次（点「刷新」失败不能像
- *  没反应） */
-export interface BackgroundFailure {
-  message: string;
-  attempt: number;
-}
+// 类型单份在 use-background-failure-notice（共用 hook 不反向依赖页面 hook 的类型，
+// DR 批4 修复波 C2-4）；这里原样再导出，持有者与调用方不动
+export type { BackgroundFailure } from "./use-background-failure-notice";
 
 export interface UseCaseTableResult {
   /** 当前工作空间（工作空间列表首个）；一个工作空间都没有时 undefined */

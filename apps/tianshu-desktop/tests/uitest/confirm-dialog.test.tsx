@@ -231,4 +231,21 @@ describe("useConfirm", () => {
     await waitFor(() => expect(outcomes).toEqual([false, false, false]));
     await waitFor(() => expect(document.activeElement).toBe(jia));
   });
+
+  it("显式 returnFocusTo: null 是「不还」（DR 批4 修复波 C2-3，与 useReturnFocus 同一语义）：甲聚焦时打开、传 null，关框后焦点落回 body，不还给甲", async () => {
+    renderProbe(<button type="button">甲</button>);
+    const jia = screen.getByRole("button", { name: "甲" });
+    act(() => {
+      jia.focus();
+    });
+    expect(document.activeElement).toBe(jia);
+    ask({ title: "删除用例", returnFocusTo: null });
+    fireEvent.click(await screen.findByRole("button", { name: "取消" }));
+    await waitFor(() => expect(outcomes).toEqual([false]));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    // 关框后的那一拍也看过：始终不回到甲
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(document.activeElement).toBe(document.body);
+    expect(document.activeElement).not.toBe(jia);
+  });
 });

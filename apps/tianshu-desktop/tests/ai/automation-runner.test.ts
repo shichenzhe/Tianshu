@@ -1265,3 +1265,45 @@ describe("executeTask B4 缓存断点与校准回写（automation parity 批 Tas
     expect(arg.create.ratio).toBeCloseTo(calibrationRatio(FAMILY_KEY), 10);
   });
 });
+
+describe("listToolCandidates（编排 LLM 节点白名单候选）", () => {
+  it("剔除 plan_*/uitest_*/专家推荐，read_skill 在座且轻量三列", async () => {
+    const { listToolCandidates } =
+      await import("../../electron/domains/ai/automation/automation-runner");
+    const { registerTools, unregisterTools } =
+      await import("../../electron/domains/ai/agent/tool-registry");
+    const mk = (name: string) =>
+      ({
+        name,
+        description: `desc-${name}`,
+        parameters: z.object({}),
+        kind: "read",
+        execute: async () => "",
+      }) as never;
+    registerTools([
+      mk("zz_cand_keep"),
+      mk("todo_read"),
+      mk("uitest_x"),
+      mk("recommend_expert"),
+    ]);
+    try {
+      const candidates = await listToolCandidates();
+      const names = candidates.map((c) => c.name);
+      expect(names).toContain("zz_cand_keep");
+      expect(names).toContain("read_skill");
+      expect(names).not.toContain("todo_read");
+      expect(names).not.toContain("uitest_x");
+      expect(names).not.toContain("recommend_expert");
+      const kept = candidates.find((c) => c.name === "zz_cand_keep");
+      expect(kept).toMatchObject({
+        description: "desc-zz_cand_keep",
+        kind: "read",
+      });
+    } finally {
+      unregisterTools("zz_cand");
+      unregisterTools("todo_read");
+      unregisterTools("uitest_x");
+      unregisterTools("recommend_expert");
+    }
+  });
+});

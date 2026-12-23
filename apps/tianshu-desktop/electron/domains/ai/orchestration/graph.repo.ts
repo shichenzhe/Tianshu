@@ -264,6 +264,16 @@ export default class GraphRepository {
     ipcMain.handle("orchestration:templates", (): GraphTemplate[] =>
       listGraphTemplates(),
     );
+    // LLM 节点工具白名单候选（渲染层勾选清单；与图运行注入面同源——
+    // plan_ 与 uitest_ 前缀、专家推荐组已剔除）。动态 import：
+    // automation-runner ↔ orchestration/graph-executor 已有函数级环，
+    // 静态引入会把 chat.service 拉进 graph.repo 的载入序（ports 面同款
+    // idiom）
+    handleUser("orchestration:toolCandidates", async () => {
+      const { listToolCandidates } =
+        await import("../automation/automation-runner");
+      return listToolCandidates();
+    });
     handleUser(
       "orchestration:runTest",
       (

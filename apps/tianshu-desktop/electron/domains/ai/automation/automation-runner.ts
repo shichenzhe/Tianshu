@@ -27,6 +27,7 @@ import { serializeBlocks, type MessageBlock } from "../chat/blocks";
 import { createChatModel } from "../orchestration/langchain-model-factory";
 import { registry, filterDisabledTools } from "../agent/tool-registry";
 import { EXPERT_RECOMMEND_TOOL_NAMES } from "../agent/recommend-expert-tool";
+import { PLAN_TOOL_NAMES } from "../agent/plan-tools";
 import type { SkillInfo } from "../agent/skill-loader";
 import { buildSystemPrompt } from "../agent/skill-prompt";
 import { makeReadSkillTool } from "../agent/read-skill";
@@ -112,7 +113,11 @@ export async function collectTools(
       (def) =>
         !def.name.startsWith("plan_") &&
         !def.name.startsWith("uitest_") &&
-        !EXPERT_RECOMMEND_TOOL_NAMES.has(def.name),
+        !EXPERT_RECOMMEND_TOOL_NAMES.has(def.name) &&
+        // 2026-10-29 改名批遗留：plan 组现名 todo_*（PLAN_TOOL_NAMES
+        // 显式名集，chat-toolset 同源）——plan_ 前缀过滤失效后未剔即进
+        // 无人值守模型上下文（项目专属工具在无 projectId 语境只会拒绝）
+        !PLAN_TOOL_NAMES.includes(def.name),
     );
   const injected = workspacePath
     ? registered
@@ -126,6 +131,22 @@ export async function collectTools(
     [makeReadSkillTool(skills), ...injected],
     disabled(),
   );
+}
+
+/** 编排 LLM 节点工具白名单候选清单（graph.repo `orchestration:toolCandidates`
+ * 通道消费）：与图运行「工作空间在座」注入分支同源——collectTools 以探针
+ * 真值路径走全量注册表分支（探针路径不参与任何执行），剔除面（plan_ 与
+ * uitest_ 前缀、专家推荐组）与运行期完全一致；skills 传 []（read_skill
+ * 仍在座）。返回轻量三列，渲染层勾选清单只展示 name/description/kind */
+export async function listToolCandidates(): Promise<
+  Array<{ name: string; description: string; kind: "read" | "write" }>
+> {
+  const defs = await collectTools("candidates-probe", [], () => []);
+  return defs.map((def) => ({
+    name: def.name,
+    description: def.description,
+    kind: def.kind,
+  }));
 }
 
 export interface AutomationPermissions {

@@ -4,10 +4,10 @@
  * + 输入法合成门控，不防抖——每击一键即写地址。合成期间不写，合成结束以输入框此刻
  * 的值补写；地址上的搜索词外来的变化（清除筛选、后退、深链接）输入框跟过去，合成
  * 中途来的不覆盖输入框、不打断合成。
- * 夹具 Harness 照 SearchBox 的结构：hook 的四个处理器交给一个 <input>，
- * compositionend 带元素此刻的值；另渲染写回次数（write 每被调一次加一）。write 是
- * 替身、地址不跟着变——合成结束那一拍「拿外来的旧值去比」的话，刚上屏的词会被它
- * 盖掉，在这里看得见。仓库未装 jest-dom，断言直读 DOM。
+ * 夹具 Harness 照 SearchBox 的结构：hook 的处理器交给一个 <input>，
+ * compositionend / blur 带元素此刻的值，reset 挂在一个按钮上；另渲染写回次数
+ * （write 每被调一次加一）。write 是替身、地址不跟着变——合成结束那一拍「拿外来的
+ * 旧值去比」的话，刚上屏的词会被它盖掉，在这里看得见。仓库未装 jest-dom，断言直读 DOM。
  */
 import { useState } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -38,7 +38,11 @@ function Harness({ search }: { search: string }) {
         onCompositionEnd={(event) =>
           state.onCompositionEnd(event.currentTarget.value)
         }
+        onBlur={(event) => state.onBlur(event.currentTarget.value)}
       />
+      <button type="button" onClick={state.reset}>
+        reset
+      </button>
       <output data-testid="writes">{writes}</output>
     </>
   );
@@ -112,5 +116,55 @@ describe("useSearchInput（DR 批4 Task 12，裁定 B4-31 / 台账 P3-80）", ()
     rerender(<Harness search="订单" />);
     expect(input().value).toBe("你好");
     expect(writeCount()).toBe(1);
+  });
+
+  it("合成没等到 compositionend 就失焦（兜底，DR 批4 修复波 C1-7）：blur 清掉合成标记、按输入框此刻的值补写；之后的击键照常立刻写", () => {
+    render(<Harness search="" />);
+    fireEvent.compositionStart(input());
+    fireEvent.change(input(), { target: { value: "ni" } });
+    expect(writeCount()).toBe(0);
+    fireEvent.blur(input());
+    expect(write).toHaveBeenCalledExactlyOnceWith("ni");
+    expect(input().value).toBe("ni");
+    // 标记已清：之后的击键立刻写（不必再等一次 compositionend）
+    fireEvent.change(input(), { target: { value: "你好" } });
+    expect(write).toHaveBeenLastCalledWith("你好");
+    expect(writeCount()).toBe(2);
+  });
+
+  it("不在合成中时 blur 不写", () => {
+    render(<Harness search="" />);
+    fireEvent.change(input(), { target: { value: "登" } });
+    fireEvent.blur(input());
+    expect(write).toHaveBeenCalledExactlyOnceWith("登");
+  });
+
+  it("blur 兜底不动「合成结束以输入框的值补写」那条：先 compositionend 再 blur（Chromium 失焦时 compositionend 先到）只写一次、写的是输入框的值", () => {
+    render(<Harness search="" />);
+    fireEvent.compositionStart(input());
+    fireEvent.change(input(), { target: { value: "你好" } });
+    fireEvent.compositionEnd(input());
+    fireEvent.blur(input());
+    expect(write).toHaveBeenCalledExactlyOnceWith("你好");
+    expect(input().value).toBe("你好");
+  });
+
+  it("reset（DR 批4 修复波 C1-4）：输入框清空、合成标记清掉——合成中途 reset 之后再击键照常立刻写", () => {
+    render(<Harness search="" />);
+    // 只有空白：地址上去空格后仍是空串，输入框跟着地址的效应不会动它
+    fireEvent.change(input(), { target: { value: "   " } });
+    expect(write).toHaveBeenCalledExactlyOnceWith("   ");
+    fireEvent.click(screen.getByRole("button", { name: "reset" }));
+    expect(input().value).toBe("");
+    fireEvent.compositionStart(input());
+    fireEvent.change(input(), { target: { value: "n" } });
+    expect(writeCount()).toBe(1);
+    fireEvent.click(screen.getByRole("button", { name: "reset" }));
+    expect(input().value).toBe("");
+    expect(writeCount()).toBe(1);
+    // 合成标记已清：这一击不在合成里了，立刻写
+    fireEvent.change(input(), { target: { value: "你" } });
+    expect(write).toHaveBeenLastCalledWith("你");
+    expect(writeCount()).toBe(2);
   });
 });

@@ -2025,6 +2025,36 @@ describe("用例页筛选写进地址（DR2；P3-92）", () => {
     await expectAddress(encodedSearch("q=你"));
   });
 
+  it("合成没等到 compositionend 输入框就失焦（兜底，DR 批4 修复波 C1-7）：失焦那一刻按输入框的值补写，之后的击键照常立刻写", async () => {
+    renderList();
+    await screen.findByText("登录冒烟");
+    const input = searchInput();
+    fireEvent.compositionStart(input);
+    fireEvent.change(input, { target: { value: "ni" } });
+    expect(locationParams().has("q")).toBe(false);
+    fireEvent.blur(input);
+    await expectAddress(encodedSearch("q=ni"));
+    expect(input.value).toBe("ni");
+    // 标记已清：之后的击键立刻写
+    fireEvent.change(input, { target: { value: "你好" } });
+    await expectAddress(encodedSearch("q=你好"));
+  });
+
+  it("输入框里只有空白时「清除筛选」把输入框也清掉（DR 批4 修复波 C1-4）", async () => {
+    renderList(`${CASES_PATH}${encodedSearch("status=flaky")}`);
+    // 没有不稳定的行：「不稳定」格筛空
+    await screen.findByText("没有符合条件的用例");
+    const input = searchInput();
+    fireEvent.change(input, { target: { value: "   " } });
+    // 地址上的 q 去了首尾空格是空串：输入框里的空白靠「跟着地址」的效应清不掉
+    expect(input.value).toBe("   ");
+    expect(locationParams().has("q")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "清除筛选" }));
+    await expectAddress("");
+    expect(input.value).toBe("");
+    expect(await screen.findByText("登录冒烟")).toBeTruthy();
+  });
+
   /** 记下渲染过程中每次提交进 DOM 的文字（MutationObserver）：数据到手的那一拍里
    *  两次提交挤在同一个任务中，同步断言看不见中间那一帧。返回的函数断开观察器
    *  并给出记下的全部文字 */

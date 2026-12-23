@@ -12,6 +12,8 @@
  *   searchParams 在地址不变时引用稳定；不记的话每次重渲染都是新对象，下游 rows 的
  *   useMemo 每帧重筛重排。
  * - clearFilter：清掉搜索与四个筛选条件、统计条回「全部」；目录范围与排序不动。
+ *   先把搜索框 reset（输入框清空）再写地址——输入框里只有空白时地址上的搜索词本来
+ *   就是空串，单靠「输入框跟着地址」清不掉它（DR 批4 修复波 C1-4）。
  */
 import { useCallback, useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -46,8 +48,8 @@ export interface CaseViewState {
   clearFilter: () => void;
 }
 
-/** 视图状态 + 搜索框的受控输入（工具条接线用） */
-export type CaseListViewState = CaseViewState & SearchInputState;
+/** 视图状态 + 搜索框的受控输入（工具条接线用；reset 只在 clearFilter 里用，不外露） */
+export type CaseListViewState = CaseViewState & Omit<SearchInputState, "reset">;
 
 /** 清筛选的补丁：搜索、四个筛选条件、统计条回缺省（目录范围与排序不在内） */
 const {
@@ -91,7 +93,10 @@ export function useCaseListView(): CaseListViewState {
     (key: CaseSortKey) => update({ sort: nextSort(query.sort, key) }),
     [update, query.sort],
   );
-  const clearFilter = useCallback(() => update(CLEAR_FILTER_PATCH), [update]);
+  const clearFilter = useCallback(() => {
+    search.reset();
+    update(CLEAR_FILTER_PATCH);
+  }, [search.reset, update]);
 
   return {
     scope: query.scope,
@@ -107,5 +112,6 @@ export function useCaseListView(): CaseListViewState {
     onChange: search.onChange,
     onCompositionStart: search.onCompositionStart,
     onCompositionEnd: search.onCompositionEnd,
+    onBlur: search.onBlur,
   };
 }

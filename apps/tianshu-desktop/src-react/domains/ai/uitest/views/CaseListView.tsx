@@ -575,6 +575,7 @@ function CaseListPane({
             onSearchChange={view.onChange}
             onSearchCompositionStart={view.onCompositionStart}
             onSearchCompositionEnd={view.onCompositionEnd}
+            onSearchBlur={view.onBlur}
             tagOptions={table.tagOptions}
             count={table.rows.length}
             fetching={table.fetching}

@@ -56,6 +56,8 @@ export interface CaseToolbarProps {
   onSearchCompositionStart: () => void;
   /** 输入法合成结束（带输入框此刻的值）：页面据此补写 */
   onSearchCompositionEnd: (value: string) => void;
+  /** 搜索框失焦（带输入框此刻的值）：页面据此兜合成标记的底 */
+  onSearchBlur?: (value: string) => void;
   /** 标签筛选的选项：全部用例标签的并集（不随目录范围变） */
   tagOptions: string[];
   /** 当前过滤结果的行数 */
@@ -182,6 +184,7 @@ export function CaseToolbar({
   onSearchChange,
   onSearchCompositionStart,
   onSearchCompositionEnd,
+  onSearchBlur,
   tagOptions,
   count,
   fetching,
@@ -235,6 +238,7 @@ export function CaseToolbar({
         label={searchPlaceholder}
         onCompositionStart={onSearchCompositionStart}
         onCompositionEnd={onSearchCompositionEnd}
+        onBlur={onSearchBlur}
       />
       <FilterMenu<UitestPriority>
         testId="filter-priority"

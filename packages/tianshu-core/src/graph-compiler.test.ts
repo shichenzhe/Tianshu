@@ -6,11 +6,7 @@
 // ——真 MemorySaver 挂上后带 thread_id invoke 全程跑通直证。
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemorySaver, StateGraph } from "@langchain/langgraph";
-import {
-  normalizeGraph,
-  validateGraph,
-  type GraphJson,
-} from "./graph-schema";
+import { normalizeGraph, validateGraph, type GraphJson } from "./graph-schema";
 import { compileStateGraph, type NodeHandler } from "./graph-compiler";
 
 /** 测试图经生产路径构造（parseGraphJson 同款 validateGraph）：z.infer
@@ -153,10 +149,14 @@ describe("llm 节点 maxTokens（GLM thinking 吃满 SDK 缺省 4096 的显式�
     };
     expect(llm.maxTokens).toBe(8192);
     expect(llm.temperature).toBe(0.7);
-    const normalized = validateGraph(JSON.parse(JSON.stringify(normalizeGraph(validated.value))));
+    const normalized = validateGraph(
+      JSON.parse(JSON.stringify(normalizeGraph(validated.value))),
+    );
     expect(normalized.ok).toBe(true);
     if (!normalized.ok) return;
-    const normalizedLlm = normalized.value.nodes.find((n) => n.id === "llm") as {
+    const normalizedLlm = normalized.value.nodes.find(
+      (n) => n.id === "llm",
+    ) as {
       maxTokens?: number;
     };
     expect(normalizedLlm.maxTokens).toBe(8192);

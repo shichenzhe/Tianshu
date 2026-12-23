@@ -116,9 +116,8 @@ describe("LlmNodeFields 工具白名单候选勾选", () => {
       { name: "workflow_write", description: "创建/修改工作流" },
     ]);
     const patches: unknown[] = [];
-    const { findByRole } = renderFields(
-      { ...baseNode, tools: ["bash"] },
-      (p) => patches.push(p),
+    const { findByRole } = renderFields({ ...baseNode, tools: ["bash"] }, (p) =>
+      patches.push(p),
     );
     const workflowBox = await findByRole("checkbox", {
       name: "workflow_write",

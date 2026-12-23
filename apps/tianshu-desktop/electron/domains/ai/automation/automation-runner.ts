@@ -107,18 +107,16 @@ export async function collectTools(
   // uitest_* 同剔(T9,R8):会话门禁工具(ctx.sessionId 强依赖),无人值守
   // 语境统一 fail——本函数被 graph-executor 复用,单点剔除即覆盖
   // automation+graph 两链
-  const registered = registry
-    .getDefinitions()
-    .filter(
-      (def) =>
-        !def.name.startsWith("plan_") &&
-        !def.name.startsWith("uitest_") &&
-        !EXPERT_RECOMMEND_TOOL_NAMES.has(def.name) &&
-        // 2026-10-29 改名批遗留：plan 组现名 todo_*（PLAN_TOOL_NAMES
-        // 显式名集，chat-toolset 同源）——plan_ 前缀过滤失效后未剔即进
-        // 无人值守模型上下文（项目专属工具在无 projectId 语境只会拒绝）
-        !PLAN_TOOL_NAMES.includes(def.name),
-    );
+  const registered = registry.getDefinitions().filter(
+    (def) =>
+      !def.name.startsWith("plan_") &&
+      !def.name.startsWith("uitest_") &&
+      !EXPERT_RECOMMEND_TOOL_NAMES.has(def.name) &&
+      // 2026-10-29 改名批遗留：plan 组现名 todo_*（PLAN_TOOL_NAMES
+      // 显式名集，chat-toolset 同源）——plan_ 前缀过滤失效后未剔即进
+      // 无人值守模型上下文（项目专属工具在无 projectId 语境只会拒绝）
+      !PLAN_TOOL_NAMES.includes(def.name),
+  );
   const injected = workspacePath
     ? registered
     : registered.filter(

@@ -316,6 +316,10 @@ export const IPC_INVOKE_ALLOWLIST = [
   "orchestration:toggle",
   "orchestration:bindAiSession",
   "orchestration:templates",
+  // LLM 节点工具白名单候选（maxTokens 候选勾选批）：与图运行注入面同源，
+  // 出参轻量三列 { name, description, kind }；注册在 graph.repo.ts（动态
+  // import automation-runner 的 listToolCandidates）
+  "orchestration:toolCandidates",
   "orchestration:runTest",
   "orchestration:cancelTestRun",
   "orchestration:runs",

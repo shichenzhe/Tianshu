@@ -700,6 +700,9 @@ describe("DomTab", () => {
     const { unmount } = render(<DomTab traceStep={TRACE.steps[1]} />);
     const pre = screen.getByTestId("run-view-dom");
     expect(pre.tagName).toBe("PRE");
+    // 滚动容器可聚焦（DR 批4 修复波 C2-1）：纯文本、里面没有可聚焦元素，只读键盘的
+    // 用户要靠它自己的焦点才滚得到 32rem 以下的部分
+    expect(pre.tabIndex).toBe(0);
     expect(pre.textContent).toBe(ARIA);
     expect(screen.queryByText("只有失败的步骤会保存 DOM 快照")).toBeNull();
     unmount();
@@ -723,6 +726,8 @@ describe("StepDetailTab", () => {
     const stepJson = JSON.stringify(step, null, 2);
     render(<StepDetailTab step={step} row={failedRow} />);
     expect(screen.getByTestId("run-view-step-json").textContent).toBe(stepJson);
+    // 滚动容器可聚焦（DR 批4 修复波 C2-1），与 DOM 快照的 pre 同款
+    expect(screen.getByTestId("run-view-step-json").tabIndex).toBe(0);
     const copy = screen.getByTestId("run-view-copy-json");
     expect(copy.textContent).toContain("复制 JSON");
     fireEvent.click(copy);

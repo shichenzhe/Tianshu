@@ -29,7 +29,7 @@
  *   传进来，随对话框的开合状态存着，再交给对话框的 useReturnFocus。
  * - 「返回」（B3-18）：判据是 lib/history-entry 的 hasPreviousEntry——站内历史里有前
  *   一项就后退，没有（直接落在页面上）去用例页。
- * - 标签栏是共用基件 components/tab-bar 的 TabBar（DR 批4 Task 13；P3-104 清账：
+ * - 标签栏是共用基件 components/tab-bar 的 TabBar（DR 批4 Task 13；P3-104 清账主体：
  *   roving tabindex、方向键、aria-controls 都在基件里——方向键切标签页同样写回
  *   地址）；内容区那层是它的面板（id case-tabpanel，aria-labelledby 指向选中的
  *   标签）。编辑态标签栏照常在（DR43：四个标签页在编辑态都还在），面板也照常。

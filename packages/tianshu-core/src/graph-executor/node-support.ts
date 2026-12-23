@@ -404,12 +404,15 @@ export function withQueryParams(url: string, query: HttpKV[]): string {
 
 export async function modelFor(
   ctx: NodeContext,
-  node: { modelId: number; temperature?: number },
+  node: { modelId: number; temperature?: number; maxTokens?: number },
 ): Promise<{ model: BaseChatModel; anthropicCache: boolean; sdkId: string }> {
   const runtime = await resolveModelRuntime(ctx, node.modelId);
   return {
     model: ctx.deps.createChatModel(runtime.provider, runtime.sdkId, {
       temperature: node.temperature,
+      // 输出 token 预算（llm 节点显式配置；缺席 undefined 由工厂
+      // definedFields 省略——各 SDK 缺省生效，ChatAnthropic 4096）
+      maxTokens: node.maxTokens,
     }),
     // 严格 provider.type 门控（builder check 七问裁定 1）：仅 type=
     // "anthropic" 注 cache_control（openai-compatible 网关跑 claude 不标

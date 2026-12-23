@@ -740,3 +740,53 @@ describe("C4 tools 路由（B2 批 Task 3）：tools:false 模型图面零注入
     clearCatalogOverlay();
   });
 });
+
+describe("llm 节点采样参数透传（modelFor → createChatModel options）", () => {
+  it("maxTokens/temperature 随构造第三参下发（GLM thinking 预算出口）", async () => {
+    const { ports } = makePorts();
+    const optionsSeen: Array<Record<string, unknown> | undefined> = [];
+    ports.createChatModel = (_provider, _sdkId, options) => {
+      optionsSeen.push(options as Record<string, unknown> | undefined);
+      return fakeModel as unknown as BaseChatModel;
+    };
+    installGraphExecutor(ports);
+    const graphRow: GraphRow = {
+      id: 6,
+      userId: 1,
+      graphJson: JSON.stringify({
+        version: 1,
+        inputSchema: {},
+        nodes: [
+          { id: "start", name: "开始", kind: "start", variables: [] },
+          {
+            id: "llm",
+            name: "生成",
+            kind: "llm",
+            modelId: 1,
+            prompt: "写一句问候",
+            temperature: 0.7,
+            maxTokens: 8192,
+            tools: false,
+            outputMode: "text",
+          },
+        ],
+        edges: [
+          { from: "start", to: "llm" },
+          { from: "llm", to: "END" },
+        ],
+      }),
+    };
+    const status = await executeGraphRun({
+      graph: graphRow,
+      task: null,
+      inputs: {},
+      triggerType: "manual",
+      attempt: 1,
+      abort: new AbortController().signal,
+      workspace: { id: 9, directoryPath: null },
+    });
+    expect(status).toBe("success");
+    expect(optionsSeen).toHaveLength(1);
+    expect(optionsSeen[0]).toEqual({ temperature: 0.7, maxTokens: 8192 });
+  });
+});

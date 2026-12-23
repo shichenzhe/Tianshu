@@ -142,6 +142,9 @@ const llmNodeSchema = z
     systemPrompt: z.string().optional(),
     prompt: z.string().min(1),
     temperature: z.number().min(0).max(2).optional(),
+    // 输出 token 预算（GLM 等 hybrid thinking 模型的思考计入预算——
+    // 缺省走 SDK 缺省（ChatAnthropic 4096），长思考易吃满致正文空串）
+    maxTokens: z.number().int().min(1).max(1_000_000).optional(),
     tools: z.union([z.boolean(), z.array(z.string().min(1))]).default(false),
     maxSteps: z.number().int().min(1).max(50).optional(),
     outputMode: z.enum(["text", "branch"]).default("text"),

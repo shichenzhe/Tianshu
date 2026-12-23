@@ -6,7 +6,11 @@
 // ——真 MemorySaver 挂上后带 thread_id invoke 全程跑通直证。
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemorySaver, StateGraph } from "@langchain/langgraph";
-import { validateGraph, type GraphJson } from "./graph-schema";
+import {
+  normalizeGraph,
+  validateGraph,
+  type GraphJson,
+} from "./graph-schema";
 import { compileStateGraph, type NodeHandler } from "./graph-compiler";
 
 /** 测试图经生产路径构造（parseGraphJson 同款 validateGraph）：z.infer
@@ -111,5 +115,67 @@ describe("compileStateGraph 编译口透传（A1 批 Task 1）", () => {
 
     expect(compileSpy).toHaveBeenCalledTimes(1);
     expect(compileSpy).toHaveBeenCalledWith({ interruptAfter: ["llm"] });
+  });
+});
+
+describe("llm 节点 maxTokens（GLM thinking 吃满 SDK 缺省 4096 的显式出口）", () => {
+  const buildGraph = (maxTokens: number | undefined) =>
+    validateGraph({
+      version: 1,
+      inputSchema: {},
+      nodes: [
+        { id: "start", name: "开始", kind: "start", variables: [] },
+        {
+          id: "llm",
+          name: "生成",
+          kind: "llm",
+          modelId: 1,
+          prompt: "写一句问候",
+          temperature: 0.7,
+          ...(maxTokens !== undefined ? { maxTokens } : {}),
+          tools: false,
+          outputMode: "text",
+        },
+      ],
+      edges: [
+        { from: "start", to: "llm" },
+        { from: "llm", to: "END" },
+      ],
+    });
+
+  it("合法值过校验且 normalizeGraph 保真", () => {
+    const validated = buildGraph(8192);
+    expect(validated.ok).toBe(true);
+    if (!validated.ok) return;
+    const llm = validated.value.nodes.find((n) => n.id === "llm") as {
+      maxTokens?: number;
+      temperature?: number;
+    };
+    expect(llm.maxTokens).toBe(8192);
+    expect(llm.temperature).toBe(0.7);
+    const normalized = validateGraph(JSON.parse(JSON.stringify(normalizeGraph(validated.value))));
+    expect(normalized.ok).toBe(true);
+    if (!normalized.ok) return;
+    const normalizedLlm = normalized.value.nodes.find((n) => n.id === "llm") as {
+      maxTokens?: number;
+    };
+    expect(normalizedLlm.maxTokens).toBe(8192);
+  });
+
+  it("缺席合法（optional——存量图零迁移）", () => {
+    const validated = buildGraph(undefined);
+    expect(validated.ok).toBe(true);
+    if (!validated.ok) return;
+    const llm = validated.value.nodes.find((n) => n.id === "llm") as {
+      maxTokens?: number;
+    };
+    expect(llm.maxTokens).toBeUndefined();
+  });
+
+  it("非法值拒绝：0 / 负数 / 非整数 / 超上限", () => {
+    for (const bad of [0, -1, 1.5, 1_000_001]) {
+      const validated = buildGraph(bad);
+      expect(validated.ok).toBe(false);
+    }
   });
 });

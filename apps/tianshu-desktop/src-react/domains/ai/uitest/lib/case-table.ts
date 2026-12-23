@@ -25,7 +25,9 @@ export type HealthChip =
   "all" | "passed" | "failed" | "running" | "never" | "flaky";
 
 /** 工具条筛选条件（DR15）；空数组 / false / 空串表示该条件不生效。
- *  priorities 与 tags 都是多选、都是命中任一 */
+ *  priorities 与 tags 都是多选、都是命中任一。空筛选的初值是
+ *  toCaseFilter(DEFAULT_CASE_LIST_QUERY)（lib/case-list-route.ts）——筛选随
+ *  地址走之后不再单设一份常量 */
 export interface CaseFilter {
   search: string;
   priorities: UitestPriority[];
@@ -33,15 +35,6 @@ export interface CaseFilter {
   onlyTeam: boolean;
   onlyPrivate: boolean;
 }
-
-/** 空筛选（工具条初值；使用方展开后覆盖，不要就地改它的数组） */
-export const EMPTY_CASE_FILTER: CaseFilter = {
-  search: "",
-  priorities: [],
-  tags: [],
-  onlyTeam: false,
-  onlyPrivate: false,
-};
 
 /** 排序键；default = 沿用主进程给的顺序（最近编辑在前，DR17） */
 export type CaseSortKey =

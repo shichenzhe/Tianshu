@@ -84,6 +84,7 @@ import { formatDateTime } from "../../src-react/domains/ai/automation/lib/run-di
 import { toast } from "sonner";
 import {
   ISO,
+  cancelDialogExpectFocusBack,
   deferred,
   folder,
   installRadixStubs,
@@ -305,6 +306,9 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   invalidateSpy.mockRestore();
+  // 目录树的收起状态存在 localStorage、跨用例留着（有用例靠前面的用例收起过目录
+  // 树）；每条用例后清掉，用例之间不串（DR 批4 修复波 C1-15）
+  window.localStorage.clear();
 });
 
 // —— 查询助手 ——
@@ -1641,6 +1645,8 @@ describe("CaseListView 目录树收起时的范围标签", () => {
  *  触发器显式传回去，普通按钮打开的走缺省（hook 记打开那一拍聚焦的元素）。真实
  *  Radix 菜单与对话框跑，不走替身 */
 describe("CaseListView 对话框关框后还焦点（DR 批4 Task 9）", () => {
+  // 四步样板（等框出来 → 等焦点进框 → 点「取消」→ 等框卸掉且焦点回到 target）收在
+  // case-table-test-utils 的 cancelDialogExpectFocusBack 里（DR 批4 修复波 C1-14）
   it("经行菜单打开的对话框关框后焦点回到这一行的「⋯」触发器（以「复制一份」为例——菜单项选中那一刻聚焦的是即将卸载的菜单项，行菜单把 triggerRef 传回去）", async () => {
     renderList();
     await screen.findByText("登录冒烟");
@@ -1652,15 +1658,7 @@ describe("CaseListView 对话框关框后还焦点（DR 批4 Task 9）", () => {
     );
     openRowMenu(1);
     fireEvent.click(await screen.findByRole("menuitem", { name: "复制一份" }));
-    const dialog = await screen.findByRole("dialog");
-    // 框开着时焦点在框里（菜单关下时想还给触发器，被对话框的焦点陷阱拦回）
-    await waitFor(() =>
-      expect(dialog.contains(document.activeElement)).toBe(true),
-    );
-    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    // 关框后回到「⋯」触发器（Radix 在 setTimeout(0) 里派发关闭事件，等一拍）
-    await waitFor(() => expect(document.activeElement).toBe(trigger));
+    await cancelDialogExpectFocusBack(trigger);
   });
 
   it("从空态的「新建用例」按钮打开的对话框关框后焦点回到那个按钮（普通按钮打开的不传触发器，走缺省）", async () => {
@@ -1673,13 +1671,7 @@ describe("CaseListView 对话框关框后还焦点（DR 批4 Task 9）", () => {
       createButton.focus();
     });
     fireEvent.click(createButton);
-    const dialog = await screen.findByRole("dialog");
-    await waitFor(() =>
-      expect(dialog.contains(document.activeElement)).toBe(true),
-    );
-    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    await waitFor(() => expect(document.activeElement).toBe(createButton));
+    await cancelDialogExpectFocusBack(createButton);
   });
 
   it("经工具条「新建用例 ▾」菜单项打开的对话框关框后焦点回到下拉的触发器（页面持有的 createMenuRef / duplicateMenuRef 经工具条落在同一个触发器按钮上）", async () => {
@@ -1693,13 +1685,7 @@ describe("CaseListView 对话框关框后还焦点（DR 批4 Task 9）", () => {
     });
     await openCreateMenu();
     fireEvent.click(await screen.findByRole("menuitem", { name: "空白用例" }));
-    const dialog = await screen.findByRole("dialog");
-    await waitFor(() =>
-      expect(dialog.contains(document.activeElement)).toBe(true),
-    );
-    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    await waitFor(() => expect(document.activeElement).toBe(trigger));
+    await cancelDialogExpectFocusBack(trigger);
   });
 });
 
@@ -1741,8 +1727,9 @@ describe("用例页筛选写进地址（DR2；P3-92）", () => {
     return select === null ? null : select.getAttribute("aria-pressed");
   }
 
-  /** 目录树的收起状态存在 localStorage 里、跨用例留着（前面的用例有收起目录树
-   *  收尾的）：要用目录树的用例在页面就绪后先把它展开 */
+  /** 目录树的收起状态存在 localStorage 里。afterEach 每条用例后清掉它（DR 批4 修复波
+   *  C1-15），用例之间不串；要用目录树的用例在页面就绪后仍先调它——树已展开时
+   *  是空操作 */
   function expandFolderTree(): void {
     const expand = screen.queryByRole("button", { name: "展开目录" });
     if (expand !== null) fireEvent.click(expand);

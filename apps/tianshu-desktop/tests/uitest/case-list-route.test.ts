@@ -83,6 +83,16 @@ describe("parseCaseListQuery（B4-29：地址 → 视图状态，坏值一律回
     expect(parse("sort=name").sort).toEqual(DEFAULT_CASE_SORT);
   });
 
+  it("排序值里没有点一律回落缺省（DR 批4 修复波 C1-6）：不靠「截掉末字符后恰好不是合法键」的巧合——空串、只有键、只有方向都一样", () => {
+    expect(parse("sort=").sort).toEqual(DEFAULT_CASE_SORT);
+    expect(parse("sort=name").sort).toEqual(DEFAULT_CASE_SORT);
+    expect(parse("sort=default").sort).toEqual(DEFAULT_CASE_SORT);
+    expect(parse("sort=desc").sort).toEqual(DEFAULT_CASE_SORT);
+    // 点在开头 / 结尾的同样不是 <key>.<dir>
+    expect(parse("sort=.asc").sort).toEqual(DEFAULT_CASE_SORT);
+    expect(parse("sort=name.").sort).toEqual(DEFAULT_CASE_SORT);
+  });
+
   it("空的与带空格的标签（Review Focus 3 的 ?tag=）：空串丢掉——留着的话筛选在生效、按钮带着选中数、下拉里却没有可取消的那一项", () => {
     expect(parse("tag=&tag=%20a%20&tag=a").tags).toEqual(["a"]);
   });

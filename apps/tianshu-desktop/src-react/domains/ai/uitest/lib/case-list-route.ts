@@ -112,10 +112,12 @@ function normalizeTags(tags: Iterable<string>): string[] {
   return result;
 }
 
-/** 排序：<key>.<dir>；键或方向不合法的回落缺省 */
+/** 排序：<key>.<dir>；缺的、没有点的、键或方向不合法的回落缺省（没有点的值
+ *  显式回落——否则 slice(0, -1) 截掉末字符后恰好不是合法键才回落，靠的是巧合） */
 function parseSort(raw: string | null): CaseSort {
   if (raw === null) return DEFAULT_CASE_SORT;
   const dot = raw.indexOf(".");
+  if (dot === -1) return DEFAULT_CASE_SORT;
   const key = pick(raw.slice(0, dot), SORT_KEYS, null);
   const dir = pick(raw.slice(dot + 1), SORT_DIRS, null);
   return key !== null && dir !== null ? { key, dir } : DEFAULT_CASE_SORT;

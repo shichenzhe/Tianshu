@@ -1,5 +1,7 @@
 /** GraphJson → LangGraph StateGraph（spec §3）：nodes reducer merge、
- * route 驱动条件边；recursionLimit 兜底环。
+ * nodeRoutes（按节点记）驱动条件边；recursionLimit 兜底环。同一步多个
+ * 条件节点各写各的路由（nodeRoutes 按来源节点 id 记表、reducer merge），
+ * 互不覆盖。
  * GA-T2 自 electron/domains/ai/orchestration/graph-compiler.ts 物理搬入
  * @tianshu/core，原位改 re-export，老 import 链不变。
  * API 以 @langchain/langgraph@1.4.18 d.ts 为准：
@@ -31,7 +33,12 @@ export interface NodeResult {
 export interface GraphRunState {
   inputs: Record<string, GraphInputValue>;
   nodes: Record<string, NodeResult>;
+  /** 停写（2026-12-24 并行批 1）：路由值改记 nodeRoutes；定义保留给升级前
+   *  挂起的检查点续跑，加载不报错后可删 */
   route?: string;
+  /** 按节点记的路由表（来源节点 id → 路由值）：同一步多个节点各写各的，
+   *  执行了却没写路由的节点也读不到别人留下的值 */
+  nodeRoutes?: Record<string, string>;
 }
 
 export type NodeHandler = (
@@ -71,7 +78,23 @@ const GraphState = Annotation.Root({
     default: () => ({}),
   }),
   route: Annotation<string | undefined>(),
+  nodeRoutes: Annotation<Record<string, string>>({
+    reducer: (prev, next) => ({ ...prev, ...next }),
+    default: () => ({}),
+  }),
 });
+
+/** handler 返回的 route（单个分支值）→ 按节点记的路由表更新；没有 route
+ *  时原样返回（去掉 route 键——那个通道已停写） */
+export function withNodeRoute(
+  nodeId: string,
+  update: Partial<GraphRunState>,
+): Partial<GraphRunState> {
+  const { route, ...rest } = update;
+  return route === undefined
+    ? rest
+    : { ...rest, nodeRoutes: { [nodeId]: route } };
+}
 
 /** 纯函数：直连边原样保留；条件边按 from 聚合成 route 值 → 目标映射 */
 export function buildEdgePlan(json: GraphJson): EdgePlan {
@@ -113,6 +136,8 @@ function findEntryNode(json: GraphJson) {
   return noIncoming[0];
 }
 
+/** 按节点登记 handler；handler 返回的 route 在这里挪进 nodeRoutes（并行
+ * 批 1）——`route` 通道停写 */
 function buildNodeActions(
   json: GraphJson,
   handlers: Record<string, NodeHandler>,
@@ -123,7 +148,8 @@ function buildNodeActions(
     if (!handler) {
       throw new Error(`graph_invalid: 节点缺执行器: ${node.id}`);
     }
-    nodeActions[node.id] = handler;
+    nodeActions[node.id] = async (state) =>
+      withNodeRoute(node.id, await handler(state));
   }
   return nodeActions;
 }
@@ -164,10 +190,11 @@ function assembleGraph(
     }
     graph.addConditionalEdges(
       from,
-      // route 未映射（含运行期脏值）回落 __fallback__→END：LangGraph 对
-      // pathMap 查不到的返回值按「不存在节点名」报错会炸整图，兜底走 END
+      // `nodeRoutes` 里没有或未映射（含运行期脏值）回落 __fallback__→END：
+      // LangGraph 对 pathMap 查不到的返回值按「不存在节点名」报错会炸整图，
+      // 兜底走 END
       (state: GraphRunState) => {
-        const route = state.route ?? ROUTE_FALLBACK;
+        const route = state.nodeRoutes?.[from] ?? ROUTE_FALLBACK;
         return pathMap[route] !== undefined ? route : ROUTE_FALLBACK;
       },
       pathMap,

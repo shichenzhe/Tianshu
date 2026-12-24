@@ -2172,7 +2172,7 @@ Expected: 16 + 2 = 18 条全过——这两条守的是前面的任务已经做�
 
 - [ ] **步骤 7：验证**
 
-Run: `npm --prefix packages/tianshu-core run build`；根 `npm run typecheck`；`npx tsc --noEmit -p apps/tianshu-server/tsconfig.json`；`npx vitest run --config vitest.packages.config.ts packages/tianshu-core/src/graph-executor` 全过；`node C:/Users/38099/AppData/Local/Temp/tianshu-graph-ai/fn-lines-all.cjs packages/tianshu-core/src/graph-executor/executor.ts` 里 `traceStarved`（19 行）/ `finishStarvedJoins`（恰 20 行，上限）不超过 20——函数体里的注释与多行对象字面量都计行；prettier + eslint。
+Run: `npm --prefix packages/tianshu-core run build`；根 `npm run typecheck`；`npx tsc --noEmit -p apps/tianshu-server/tsconfig.json`；`npx vitest run --config vitest.packages.config.ts packages/tianshu-core/src/graph-executor` 全过；`node C:/Users/38099/AppData/Local/Temp/tianshu-graph-ai/fn-lines-all.cjs packages/tianshu-core/src/graph-executor/executor.ts` 里 `traceStarved` / `finishStarvedJoins` 都是恰 20 行（上限，已用探针预编译并量过）不超过 20——函数体里的注释与多行对象字面量都计行；prettier + eslint。
 
 - [ ] **步骤 8：提交**
 

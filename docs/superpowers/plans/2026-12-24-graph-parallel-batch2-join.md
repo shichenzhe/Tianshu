@@ -1743,7 +1743,10 @@ describe("汇合等齐：唤醒（设计 §5.5）", () => {
       inputs: { choice: "x" },
       graph: lateDecision(41, join("j", "汇总 {{nodes.a2.output}}")),
     });
-    expect(result).toMatchObject({ status: "success", output: "汇总 A" });
+    expect(result.status).toBe("success");
+    // 整次运行的 output 取轨迹里最后一个成功节点；这里「另一边」的 x 与被唤醒的 j
+    // 同一步执行，谁后落轨迹看时序——断言汇合节点自己的输出
+    expect(result.nodeOutputs.j).toBe("汇总 A");
     expect(rowsOf(fixture, "j")).toMatchObject([{ round: 1 }]);
     expect(pushesOf(fixture, "j")).toEqual(["running", "success"]);
     const trace = traceOf(fixture.finishedRuns);
@@ -1785,6 +1788,7 @@ describe("汇合等齐：唤醒（设计 §5.5）", () => {
     installGraphExecutor(fixture.ports);
     const result = await runGraphToResult({
       ...baseParams,
+      inputs: { choice: "b" },
       graph: lateDecision(
         44,
         join("j", "汇总 {{nodes.a2.output}}"),
@@ -1819,7 +1823,8 @@ describe("汇合等齐：唤醒（设计 §5.5）", () => {
       inputs: { choice: "x" },
       graph: directToJoin(46, join("j", "{{nodes.a2.output}}")),
     });
-    expect(result).toMatchObject({ status: "success", output: "A" });
+    expect(result.status).toBe("success");
+    expect(result.nodeOutputs.j).toBe("A");
     expect(rowsOf(fixture, "j")).toMatchObject([{ round: 1 }]);
   });
 
@@ -1860,7 +1865,8 @@ describe("汇合等齐：唤醒（设计 §5.5）", () => {
       inputs: { choice: "x" },
       graph: twoDeciders(49, join("j", "{{nodes.a.output}}")),
     });
-    expect(result).toMatchObject({ status: "success", output: "A" });
+    expect(result.status).toBe("success");
+    expect(result.nodeOutputs.j).toBe("A");
     expect(rowsOf(fixture, "j")).toMatchObject([{ round: 1 }]);
   });
 
@@ -1895,10 +1901,12 @@ describe("汇合等齐：唤醒（设计 §5.5）", () => {
 });
 ```
 
+断言写的是汇合节点自己的输出（`result.nodeOutputs.j`），不是 `result.output`：整次运行的 `output` 取轨迹里最后一个成功节点，而「另一边」的节点（x / z）与被唤醒的汇合节点在同一步并行执行，谁后落轨迹看时序——控制器预跑时 `result.output` 是 `"X"` / `"Z"`。
+
 - [ ] **步骤 2：跑它，确认红**
 
 Run: `npx vitest run --config vitest.packages.config.ts packages/tianshu-core/src/graph-executor/executor-parallel.test.ts`
-Expected: 11 条新用例里 6 条红——用例 6、Review Focus 1、用例 12、用例 7（走了另一边）、用例 9、用例 10：汇合节点被跳过后没人唤醒，运行按成功收尾（兜底在任务 6），红在 `result` 的 `output` 或 `rowsOf(…, "j")` 的长度上（Review Focus 1 红在 `result.status`，实际是 `"success"`）。其余 5 条（用例 6b、用例 7 走汇合点那边、用例 7 两个决定者都走别的边、用例 8、「一个照走一个判死」）不依赖唤醒，闸门在座就绿——它们守的是「不该唤醒的地方别多执行」。
+Expected: 11 条新用例里 6 条红——用例 6、Review Focus 1、用例 12、用例 7（走了另一边）、用例 9、用例 10：汇合节点被跳过后没人唤醒，运行按成功收尾（饿死的兜底在任务 7），红在汇合节点没执行上——用例 6 / 用例 7（走了另一边）/ 用例 9：`result.nodeOutputs.j` 是 `undefined`；用例 12 / 用例 10：`result.output` 是别的节点的输出（`""` / `"X"`）；Review Focus 1 红在 `result.status`，实际是 `"success"`。（控制器在实现前的代码上预跑过：恰好这 6 条红；套上步骤 3 的代码后 43 条全过。）其余 5 条（用例 6b、用例 7 走汇合点那边、用例 7 两个决定者都走别的边、用例 8、「一个照走一个判死」）不依赖唤醒，闸门在座就绿——它们守的是「不该唤醒的地方别多执行」。
 
 - [ ] **步骤 3：实现**
 
@@ -2623,7 +2631,7 @@ git commit -m "test(graph): 清第一批留下的测试欠账——环里两轮�
 执行核改完要订正过时的注释与设计笔记，补用户面的更新日志，跑整批的验证。
 
 **Files:**
-- Modify: `packages/tianshu-core/src/graph-executor/node-handlers/llm.ts`、`packages/tianshu-core/src/graph-executor/node-support.ts`、`packages/tianshu-core/src/graph-compiler.ts`（注释与空行）
+- Modify: `packages/tianshu-core/src/graph-executor/node-handlers/llm.ts`、`packages/tianshu-core/src/graph-executor/node-support.ts`、`packages/tianshu-core/src/graph-compiler.ts`（注释与空行）、`packages/tianshu-core/src/graph-join.ts`（`hasRun` 的注释）
 - Modify: `docs/design/workflow-graphs.md`、`docs/superpowers/specs/2026-12-24-graph-parallel-join-error-isolation-design.md`、`docs/update-log.md`、`docs/architecture/complexity-budget.md`
 
 - [ ] **步骤 1：过时注释**
@@ -2637,10 +2645,15 @@ git commit -m "test(graph): 清第一批留下的测试欠账——环里两轮�
 - 文件头注释里的「API 以 @langchain/langgraph@1.4.18 d.ts 为准」改成「@langchain/langgraph@1.6.0 d.ts 为准」（现在装的就是 1.6.0，出边设防与 `graphBuilderOf` 的注释都按它写的）。
 - `graphBuilderOf`、`type GraphBuilder`、`outKey`、`waitsForAll` 四个顶层声明之间补空行（现在挤在一起）。
 
+任务 5 修复轮的复审留下的（`packages/tianshu-core/src/graph-join.ts`）：
+
+- `hasRun` 上方的注释「编译层据此决定等齐节点的出边放行与否（任务 5）」已过期：出边放行与条件边路由改成先过 `ranOnLastTrigger`（它先判执行过没有）。改成「出边放行与条件边路由不直接用它——先过 `ranOnLastTrigger`（它先判执行过没有）」。
+
 - [ ] **步骤 2：设计笔记与设计文档**
 
 1. `docs/design/workflow-graphs.md`：
    - 控制流清单里 `merge` 一行括号内的「依赖 LangGraph 多入边天然同步等待：state.nodes 已含各上游结果」改成「多入边并不自动等齐——引擎按步推进，支路跳数不同时汇合节点会被触发多次；2026-12-24 并行汇合批 2 起节点可勾 `waitForAll`「等所有上游分支完成」，闸门 + 唤醒 + 饿死兜底见 `graph-join.ts` 与 `graph-compiler.ts`」。
+   - 第 1 条那一句之后补一句：「环（循环）下游的汇合节点不分轮次：上一轮到过的分支，后面各轮都算到达、沿用上一轮的输出。」
    - 「校验与自愈」一段的校验问题码清单末尾（`conditionValueOutOfRange` 之后）加 `waitForAllOnCycle`（勾了「等所有上游分支完成」的节点在环上）。
    - 3.2 的 `GraphState` 那一行改成带 `nodeRoutes`（合并 reducer、缺省 `{}`；按来源节点记路由值，`route` 通道停写、只留给升级前的检查点）与 `joinWait` / `joinHandled`（按键取最大值、缺省 `{}`）的写法，行尾补一句「勾了等齐的节点出边一律是条件边」。
 2. 设计文档（`docs/superpowers/specs/2026-12-24-graph-parallel-join-error-isolation-design.md`）——§5 的订正与状态行已随计划提交，这里只清行号：
@@ -2648,10 +2661,17 @@ git commit -m "test(graph): 清第一批留下的测试欠账——环里两轮�
    - §6.2 实现要点里「转换函数紧接着取用；不是本节点的记录就不取」改成「转换函数紧接着取用（取走即删）」。
    - §5.2 与 §9 裁定 2 里任务 1 写进去的「2026-12-24 批次 2」是笔误（那天做的是批次 1）——两处都改成「2026-12-25 批次 2」。
    - §2 里描述改动前状态的行号不动。
+   - §9 裁定 3（「环上的汇合点不支持等齐……环上要按轮次重新定义「到达」，这次不做」）之后补一句执行期实测（2026-12-25）：环下游的等齐节点（自身不在环上）同样不分轮次——到达与判死只看记录：上一轮执行过的必等入边，后面各轮都算到达（沿用上一轮的输出），汇合节点每被环侧节点触发一次就执行一次。
 3. `docs/architecture/complexity-budget.md` 的 P3 表末尾（`P3-185` 那一行之后）加一行（四栏，照 `P3-185` 的写法；编号用 P3-187——P3-186 这个号在 P2-19 的来源栏里出现过，不重复用）：
 
 ```
 | P3-187 | 真库 E2E 缺两条路径：并行支路里的条件节点、失败行改写（`errorJson` 置 NULL）——现有桌面图冒烟 `tests/ai/console/e2e-graph-smoke.ts` 的图都是串行链，降级行改写只经内存行夹具验证过 | 并行汇合批 1 整分支终审的 Minor（2026-12-24 提出；批 2 计划期裁定转欠账） | 跟着工作流优化战线最后的「清欠」计划做，或由用户裁定不做：给 `e2e-graph-smoke.ts` 加两段（并行支路条件节点；配默认值的节点失败后节点行恰有一行、`errorJson` 为 NULL），要真模型与整个 server 进程 |
+```
+
+同一处再加一行（P3-188；与 P3-187 同样四栏，照 `P3-185` 的写法）：
+
+```
+| P3-188 | 环下游的等齐节点不分轮次：必等入边的到达 / 判死只看记录——上一轮执行过的入边，后面各轮都算到达（沿用上一轮的输出），汇合节点被环侧节点触发就执行。有必等入边在某一轮没再执行的图，那一轮汇合节点带着旧输出照常执行 | 并行汇合批 2 任务 5 修复轮复审的范围外观察（2026-12-25 入册；控制器在套上任务 6 代码的预跑里实测确认：两轮的图里 s 只在第一轮执行，j 两轮各执行一次、第二轮带着 s 第一轮的输出）；设计 §9 裁定 3 已写明按轮次重新定义「到达」这次不做 | 有用户反馈再立项——先定语义（那一轮沿用上一轮的值，还是那一轮不执行），再给节点记执行次数并理顺每轮里判死与触发的先后 |
 ```
 
 - [ ] **步骤 3：更新日志**
@@ -2679,7 +2699,7 @@ git commit -m "test(graph): 清第一批留下的测试欠账——环里两轮�
 - [ ] **步骤 5：提交**
 
 ```bash
-git add packages/tianshu-core/src/graph-executor/node-handlers/llm.ts packages/tianshu-core/src/graph-executor/node-support.ts packages/tianshu-core/src/graph-compiler.ts docs/design/workflow-graphs.md docs/superpowers/specs/2026-12-24-graph-parallel-join-error-isolation-design.md docs/update-log.md docs/architecture/complexity-budget.md
+git add packages/tianshu-core/src/graph-executor/node-handlers/llm.ts packages/tianshu-core/src/graph-executor/node-support.ts packages/tianshu-core/src/graph-compiler.ts packages/tianshu-core/src/graph-join.ts docs/design/workflow-graphs.md docs/superpowers/specs/2026-12-24-graph-parallel-join-error-isolation-design.md docs/update-log.md docs/architecture/complexity-budget.md
 git commit -m "docs(graph): 汇合等齐的用户面条目与设计笔记订正——出边条件边、等齐通道、两处过时注释"
 ```
 

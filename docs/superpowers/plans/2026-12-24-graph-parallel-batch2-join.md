@@ -2102,7 +2102,7 @@ describe("汇合等齐：兜底（设计 §5.6）", () => {
 - [ ] **步骤 2：跑它，确认红**
 
 Run: `npx vitest run --config vitest.packages.config.ts packages/tianshu-core/src/graph-executor/executor-parallel.test.ts`
-Expected: 用例 13 红在 `result.status`（实际 `"success"`）。Review Focus 4 走的是失败收尾那条路，兜底还没加就绿——它守的是「节点失败中止的运行不被兜底改写」。
+Expected: 用例 13 红在 `result.status`（实际 `"success"`）。Review Focus 4 走的是失败收尾那条路，兜底还没加就绿——它守的是「节点失败中止的运行不被兜底改写」。（控制器在实现前的代码上预跑过：只有用例 13 红；套上步骤 3 的代码后 45 条全过。）
 
 - [ ] **步骤 3：实现**
 
@@ -2339,11 +2339,11 @@ describe("汇合等齐 × 挂起续跑（用例 17）", () => {
 - [ ] **步骤 6：跑它，确认绿；做一次变异检查**
 
 Run: `npx vitest run --config vitest.packages.config.ts packages/tianshu-core/src/graph-executor/executor-interrupt.test.ts`
-Expected: 16 + 2 = 18 条全过——这两条守的是前面的任务已经做出来的行为（闸门、审批条件边直连汇合点、旧检查点的缺省值），加进来就绿。变异检查：临时把 `gateUpdate` 里跳过那一支的返回值改成 `{}`，用例 17 必须红在 `joinWait: { j: 1 }`（证明它看得到闸门）；改回来再跑一遍确认绿，报告里写明两次的结果。
+Expected: 16 + 2 = 18 条全过——这两条守的是前面的任务已经做出来的行为（闸门、审批条件边直连汇合点、旧检查点的缺省值），加进来就绿（控制器预跑过：当前代码上就是 18 条全过）。变异检查：临时把 `gateUpdate` 里跳过那一支的返回值改成 `{}`，用例 17 必须红在 `joinWait: { j: 1 }`（证明它看得到闸门）；改回来再跑一遍确认绿，报告里写明两次的结果。
 
 - [ ] **步骤 7：验证**
 
-Run: `npm --prefix packages/tianshu-core run build`；根 `npm run typecheck`；`npx tsc --noEmit -p apps/tianshu-server/tsconfig.json`；`npx vitest run --config vitest.packages.config.ts packages/tianshu-core/src/graph-executor` 全过；`node C:/Users/38099/AppData/Local/Temp/tianshu-graph-ai/fn-lines-all.cjs packages/tianshu-core/src/graph-executor/executor.ts` 里 `traceStarved` / `finishStarvedJoins` 都是恰 20 行（上限，已用探针预编译并量过）不超过 20——函数体里的注释与多行对象字面量都计行；prettier + eslint。
+Run: `npm --prefix packages/tianshu-core run build`；根 `npm run typecheck`；`npx tsc --noEmit -p apps/tianshu-server/tsconfig.json`；`npx vitest run --config vitest.packages.config.ts packages/tianshu-core/src/graph-executor` 全过；`node C:/Users/38099/AppData/Local/Temp/tianshu-graph-ai/fn-lines-all.cjs packages/tianshu-core/src/graph-executor/executor.ts` 里 `traceStarved` / `finishStarvedJoins` 都是恰 20 行——正好压在上限上（已用探针预编译并量过），不要再长；函数体里的注释与多行对象字面量都计行；prettier + eslint。
 
 - [ ] **步骤 8：提交**
 

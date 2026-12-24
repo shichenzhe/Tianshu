@@ -167,11 +167,6 @@ export default function GraphRunHistoryDialog({
                             {formatDuration(run.durationMs)}
                           </td>
                           <td className="px-2 py-1.5">
-                            {run.status === "failed" && run.error && (
-                              <p className="mb-1 break-all text-xs text-destructive/80">
-                                {localizeRunError(run.error, t)}
-                              </p>
-                            )}
                             {run.status === "success" && (
                               <Badge className="bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300 border-0">
                                 {t("chat:automation.runs.statusSuccess")}
@@ -207,6 +202,11 @@ export default function GraphRunHistoryDialog({
                                   </Button>
                                 </IconTooltip>
                               </span>
+                            )}
+                            {run.status === "failed" && run.error && (
+                              <p className="mt-1 break-all text-xs text-destructive/80">
+                                {localizeRunError(run.error, t)}
+                              </p>
                             )}
                             {run.status === "skipped" && (
                               <Badge variant="secondary">

@@ -119,4 +119,24 @@ describe("运行历史中断", () => {
     const reason = await screen.findByText(/node 退出异常/);
     expect(reason.tagName).toBe("P");
   });
+
+  it("原因在徽标下方，徽标的悬停提示保留", async () => {
+    runs.mockResolvedValue({
+      total: 1,
+      items: [
+        run({
+          id: 13,
+          status: "failed",
+          durationMs: 100,
+          error: "node:a code_exit_nonzero: node 退出异常",
+        }),
+      ],
+    });
+    renderDialog();
+    const reason = await screen.findByText(/node 退出异常/);
+    const badge = screen.getByTitle("node:a code_exit_nonzero: node 退出异常");
+    expect(
+      badge.compareDocumentPosition(reason) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
 });

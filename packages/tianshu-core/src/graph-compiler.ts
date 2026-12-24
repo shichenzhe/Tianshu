@@ -16,7 +16,7 @@
  * - 勾了等齐的节点（`waitForAll`，并行汇合批 2）出边一律是条件边：跳过 / 空转不触发下游，真执行了才放行 */
 import { END, START, StateGraph, Annotation } from "@langchain/langgraph";
 import type { BaseCheckpointSaver } from "@langchain/langgraph-checkpoint";
-import { hasRun, waitingJoinIds } from "./graph-join";
+import { ranOnLastTrigger, waitingJoinIds } from "./graph-join";
 import type { GraphJson } from "./graph-schema";
 import type { FusedHit } from "./retrieval";
 import type { GraphInputValue } from "./graph-inputs";
@@ -231,8 +231,8 @@ function addDirectEdges(graph: GraphBuilder, json: GraphJson): void {
   }
 }
 
-/** 勾了等齐的节点的直连出边：改成条件边，真执行了（状态里有它的输出）才把
- *  每条出边的目标一并放行——跳过 / 空转时不往下走 */
+/** 勾了等齐的节点的直连出边：改成条件边，这次触发真执行了才把每条出边的
+ *  目标一并放行——跳过 / 空转时不往下走（判定见 ranOnLastTrigger） */
 function addJoinOutEdges(graph: GraphBuilder, json: GraphJson): void {
   for (const joinId of waitingJoinIds(json)) {
     const outs = json.edges.filter(
@@ -246,7 +246,7 @@ function addJoinOutEdges(graph: GraphBuilder, json: GraphJson): void {
     graph.addConditionalEdges(
       joinId,
       (state: GraphRunState) =>
-        hasRun(state, joinId) ? Object.keys(pathMap) : [],
+        ranOnLastTrigger(state, joinId) ? Object.keys(pathMap) : [],
       pathMap,
     );
   }
@@ -264,8 +264,9 @@ function addBranchEdges(graph: GraphBuilder, json: GraphJson): void {
     graph.addConditionalEdges(
       from,
       (state: GraphRunState): string | string[] => {
-        // 来源勾了等齐：这次是跳过 / 空转（还没它的输出）就不往下走
-        if (waitsForAll(json, from) && !hasRun(state, from)) return [];
+        // 来源勾了等齐：这次是跳过 / 空转就不往下走（跳过的那次执行也清掉了自己的路由，本会回落 END）
+        if (waitsForAll(json, from) && !ranOnLastTrigger(state, from))
+          return [];
         const route = state.nodeRoutes?.[from] ?? ROUTE_FALLBACK;
         return pathMap[route] !== undefined ? route : ROUTE_FALLBACK;
       },

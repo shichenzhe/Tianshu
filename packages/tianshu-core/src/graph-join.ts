@@ -44,6 +44,17 @@ export function hasRun(state: GraphRunState, id: string): boolean {
   return id in state.nodes;
 }
 
+/** 这次触发真的执行了（设计 §5.4，出边放行的条件）：执行过，且最近一次
+ *  触发没有被闸门跳过——跳过会让「在等」比「已处理」多一次，执行把「已处理」
+ *  记到与「在等」相同。只看「执行过」不够：环下游的等齐节点每轮重新触发，
+ *  跳过的那一轮它上一轮的输出还在 */
+export function ranOnLastTrigger(state: GraphRunState, id: string): boolean {
+  return (
+    hasRun(state, id) &&
+    (state.joinWait?.[id] ?? 0) === (state.joinHandled?.[id] ?? 0)
+  );
+}
+
 /** 条件边被来源的决定堵死：来源执行过，且没走这条边——走了另一边，或
  *  执行了却没写路由（分支类节点降级；条件节点没命中又没配兜底） */
 function edgeClosed(

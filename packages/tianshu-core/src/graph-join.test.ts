@@ -8,6 +8,7 @@ import {
   joinInbound,
   joinVerdict,
   liveNodes,
+  ranOnLastTrigger,
   starvedJoins,
   wakesJoin,
 } from "./graph-join";
@@ -200,5 +201,28 @@ describe("starvedJoins：跳过过、却没被处理的等齐节点", () => {
     expect(
       starvedJoins(diamond, { ...state, joinHandled: { j: 2, c: 3 } }),
     ).toEqual([]);
+  });
+});
+
+describe("ranOnLastTrigger：这次触发真的执行了没有（出边放行的条件）", () => {
+  const counted = (ran: string[], joinWait: number, joinHandled: number) => ({
+    ...stateOf(ran),
+    joinWait: { j: joinWait },
+    joinHandled: { j: joinHandled },
+  });
+
+  it("没执行过 → 不算；执行过、且最近一次没被跳过（两个计数相等）→ 算", () => {
+    expect(ranOnLastTrigger(counted([], 0, 0), "j")).toBe(false);
+    expect(ranOnLastTrigger(counted(["j"], 0, 0), "j")).toBe(true);
+    expect(ranOnLastTrigger(counted(["j"], 2, 2), "j")).toBe(true);
+  });
+
+  it("执行过、但这次被闸门跳过（在等比已处理多一次）→ 不算", () => {
+    expect(ranOnLastTrigger(counted(["j"], 2, 1), "j")).toBe(false);
+  });
+
+  it("升级前的检查点没有计数 → 按相等处理，只看执行过没有", () => {
+    expect(ranOnLastTrigger(stateOf(["j"]), "j")).toBe(true);
+    expect(ranOnLastTrigger(stateOf([]), "j")).toBe(false);
   });
 });

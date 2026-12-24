@@ -214,6 +214,39 @@ const condition = (id: string, source: string, value: string) => ({
     },
   ],
 });
+/** 两个分支的条件节点：{{nodes.<source>.output}} 等于第一个值走 yes、等于第二个值走 no */
+const twoWay = (
+  id: string,
+  source: string,
+  yesValue: string,
+  noValue: string,
+) => ({
+  id,
+  name: id,
+  kind: "condition",
+  branches: [
+    {
+      name: "yes",
+      conditions: [
+        {
+          source: `{{nodes.${source}.output}}`,
+          operator: "eq",
+          value: yesValue,
+        },
+      ],
+    },
+    {
+      name: "no",
+      conditions: [
+        {
+          source: `{{nodes.${source}.output}}`,
+          operator: "eq",
+          value: noValue,
+        },
+      ],
+    },
+  ],
+});
 /** 配了「输出默认值继续」的 llm 分支节点 */
 const degradedBranch = (id: string) => ({
   id,
@@ -1128,6 +1161,79 @@ describe("汇合等齐：跳过的节点不触发下游（设计 §5.4）", () =
     expect(result).toMatchObject({ status: "success", output: "Y" });
     expect(rowsOf(fixture, "cj")).toMatchObject([{ round: 1 }]);
     expect(rowsOf(fixture, "y")).toMatchObject([{ round: 1 }]);
+  });
+
+  it("环下游的等齐节点：第二轮被提前触发而跳过 → 下游不跟着多跑，等它真执行了才带下游走第二轮", async () => {
+    vi.stubGlobal("fetch", flakyFetch());
+    const fixture = makeParallelPorts();
+    installGraphExecutor(fixture.ports);
+    const result = await runGraphToResult({
+      ...baseParams,
+      graph: graphOf(
+        56,
+        [
+          http("work", { onError: "defaultValue", errorOutput: "兜底" }),
+          twoWay("check", "work", "兜底", "ok"),
+          echo("fix", "X"),
+          join("j", "汇总 {{nodes.work.output}}"),
+          echo("k", "之后 {{nodes.j.output}}"),
+        ],
+        [
+          edge("start", "work"),
+          edge("work", "check"),
+          edge("check", "j"),
+          branchEdge("check", "yes", "work"),
+          branchEdge("check", "no", "fix"),
+          edge("fix", "j"),
+          edge("j", "k"),
+          edge("k", "END"),
+        ],
+      ),
+    });
+    expect(result.status).toBe("success");
+    expect(rowsOf(fixture, "j").map((row) => row.round)).toEqual([1, 2]);
+    expect(rowsOf(fixture, "k").map((row) => row.round)).toEqual([1, 2]);
+    expect(
+      traceOf(fixture.finishedRuns)
+        .filter((e) => e.id === "k")
+        .map((e) => e.outputPreview),
+    ).toEqual(["之后 汇总 兜底", "之后 汇总 ok"]);
+  });
+
+  it("环上游的等齐条件节点：第二轮被跳过时不沿上一轮的路由往下走（守现状——跳过的那次执行也清掉了自己的路由）", async () => {
+    vi.stubGlobal("fetch", flakyFetch());
+    const fixture = makeParallelPorts();
+    installGraphExecutor(fixture.ports);
+    const result = await runGraphToResult({
+      ...baseParams,
+      graph: graphOf(
+        57,
+        [
+          http("work", { onError: "defaultValue", errorOutput: "兜底" }),
+          twoWay("check", "work", "兜底", "ok"),
+          echo("fix", "X"),
+          { ...twoWay("cj", "work", "兜底", "ok"), waitForAll: true },
+          echo("a", "A"),
+          echo("b", "B"),
+        ],
+        [
+          edge("start", "work"),
+          edge("work", "check"),
+          edge("check", "cj"),
+          branchEdge("check", "yes", "work"),
+          branchEdge("check", "no", "fix"),
+          edge("fix", "cj"),
+          branchEdge("cj", "yes", "a"),
+          branchEdge("cj", "no", "b"),
+          edge("a", "END"),
+          edge("b", "END"),
+        ],
+      ),
+    });
+    expect(result.status).toBe("success");
+    expect(rowsOf(fixture, "cj").map((row) => row.round)).toEqual([1, 2]);
+    expect(rowsOf(fixture, "a").map((row) => row.round)).toEqual([1]);
+    expect(rowsOf(fixture, "b").map((row) => row.round)).toEqual([1]);
   });
 });
 

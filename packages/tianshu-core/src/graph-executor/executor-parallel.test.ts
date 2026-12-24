@@ -295,6 +295,15 @@ const failingFetch = () =>
   vi.fn(async () => {
     throw new Error("ECONNREFUSED");
   });
+/** 按路径分流的 fetch：/bad 恒失败；/tick 每调一次返回递增的序号 */
+const countingFetch = () => {
+  let ticks = 0;
+  return vi.fn(async (url: string) => {
+    if (String(url).includes("/bad")) throw new Error("ECONNREFUSED");
+    ticks += 1;
+    return { ok: true, text: async () => String(ticks) } as Response;
+  });
+};
 /** 第一次请求失败、之后成功的 fetch：环图第一轮降级、第二轮正常 */
 const flakyFetch = () =>
   vi
@@ -329,7 +338,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 function deferred() {
   let resolve!: () => void;
   let reject!: (e: unknown) => void;
-  const promise = new Promise<never>((res, rej) => {
+  const promise = new Promise<void>((res, rej) => {
     resolve = () => res();
     reject = rej;
   });
@@ -753,6 +762,7 @@ describe("失败转降级（设计 §6.2 / §6.3）", () => {
       output: "兜底",
       round: 1,
       errorJson: null,
+      input: "GET https://93.184.216.1/x",
     });
     expect(JSON.parse(reqRows[0].fallbackJson as string)).toMatchObject({
       code: "http_request_failed",
@@ -892,6 +902,54 @@ describe("失败转降级（设计 §6.2 / §6.3）", () => {
     });
   });
 
+  /** 环：bad → tick → check（tick 的输出是 "2" 才出口，否则经兜底回 bad）——
+   *  bad 两轮都失败、都降级 */
+  it("环图：同一个节点两轮都降级 → 两轮各一行、都是带 fallback 的成功行，trace 两条都带 fallback", async () => {
+    vi.stubGlobal("fetch", countingFetch());
+    const { ports, finishedRuns, rows } = makeParallelPorts();
+    installGraphExecutor(ports);
+    const status = await executeGraphRun({
+      ...baseParams,
+      graph: graphOf(
+        55,
+        [
+          http("bad", {
+            url: "https://93.184.216.1/bad",
+            onError: "defaultValue",
+            errorOutput: "兜底",
+          }),
+          http("tick", { url: "https://93.184.216.1/tick" }),
+          { ...condition("check", "tick", "2"), fallback: "bad" },
+        ],
+        [
+          edge("start", "bad"),
+          edge("bad", "tick"),
+          edge("tick", "check"),
+          branchEdge("check", "yes", "END"),
+          branchEdge("check", "bad", "bad"),
+        ],
+      ),
+    });
+    expect(status).toBe("success");
+    const badEntries = traceOf(finishedRuns).filter((e) => e.id === "bad");
+    expect(badEntries.map((e) => e.status)).toEqual(["success", "success"]);
+    expect(badEntries.map((e) => e.fallback?.code)).toEqual([
+      "http_request_failed",
+      "http_request_failed",
+    ]);
+    const badRows = rows().filter((row) => row.nodeId === "bad");
+    expect(badRows.map((row) => row.round)).toEqual([1, 2]);
+    expect(badRows.map((row) => [row.status, row.errorJson])).toEqual([
+      ["success", null],
+      ["success", null],
+    ]);
+    expect(
+      badRows.every((row) =>
+        String(row.fallbackJson).includes("http_request_failed"),
+      ),
+    ).toBe(true);
+  });
+
   it("配了默认值但默认值留空 → 输出空串照常继续", async () => {
     vi.stubGlobal("fetch", failingFetch());
     const { ports, finishedRuns } = makeParallelPorts();
@@ -911,6 +969,7 @@ describe("失败转降级（设计 §6.2 / §6.3）", () => {
   });
 
   it("配置类错误同样降级：模板变量未定义 → 输出默认值，fallback 是 template_ref_missing", async () => {
+    vi.stubGlobal("fetch", failingFetch());
     const { ports, finishedRuns } = makeParallelPorts();
     installGraphExecutor(ports);
     const status = await executeGraphRun({
@@ -1017,6 +1076,40 @@ describe("失败转降级（设计 §6.2 / §6.3）", () => {
         ),
       ),
     ).toHaveLength(1);
+  });
+
+  /** 改写沿用失败那一刻的开始时间与输入（定位标记是来源），不是改写时的 */
+  it("失败行改写成成功行：沿用失败那一刻的开始时间与输入，不是改写时的", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        await sleep(15);
+        throw new Error("ECONNREFUSED");
+      }),
+    );
+    const { ports } = makeParallelPorts();
+    const written: Array<Record<string, unknown>> = [];
+    const upsert = ports.upsertNodeRecord;
+    ports.upsertNodeRecord = async (data) => {
+      written.push({ ...data });
+      return upsert(data);
+    };
+    installGraphExecutor(ports);
+    const status = await executeGraphRun({
+      ...baseParams,
+      graph: chain(
+        28,
+        http("req", { onError: "defaultValue", errorOutput: "兜底" }),
+      ),
+    });
+    expect(status).toBe("success");
+    expect(written.map((row) => row.status)).toEqual(["failed", "success"]);
+    expect(written[1]).toMatchObject({
+      startedAt: written[0].startedAt,
+      round: 1,
+      input: written[0].input,
+    });
+    expect(written[1].durationMs as number).toBeGreaterThanOrEqual(15);
   });
 });
 
@@ -1695,6 +1788,9 @@ describe("汇合等齐：兜底（设计 §5.6）", () => {
     expect(fixture.finishEvents[0].error?.code).toBe("http_request_failed");
     expect(rowsOf(fixture, "j")).toEqual([]);
     expect(pushesOf(fixture, "j")).toEqual([]);
+    const trace = traceOf(fixture.finishedRuns);
+    expect(trace.some((e) => e.error?.code === "join_starved")).toBe(false);
+    expect(statusOf(trace, "j")).toBe("skipped");
   });
 });
 

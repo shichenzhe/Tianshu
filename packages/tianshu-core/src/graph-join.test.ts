@@ -9,7 +9,10 @@ import {
   joinVerdict,
   liveNodes,
   ranOnLastTrigger,
+  reachableFrom,
   starvedJoins,
+  wakeKey,
+  waitingJoinIds,
   wakesJoin,
 } from "./graph-join";
 import { graphJsonSchema, type GraphJson } from "./graph-schema";
@@ -66,6 +69,33 @@ const fan: GraphJson = graphJsonSchema.parse({
     { from: "start", to: "j" },
     { from: "a1", to: "a2" },
     { from: "a2", to: "j" },
+    { from: "j", to: "END" },
+  ],
+});
+
+/** 条件边直连汇合点：c 的两条分支 b / x 都连到等齐的 j（来源是同一个） */
+const direct: GraphJson = graphJsonSchema.parse({
+  version: 1,
+  inputSchema: {},
+  nodes: [
+    start,
+    {
+      id: "c",
+      name: "c",
+      kind: "condition",
+      branches: ["b", "x"].map((name) => ({
+        name,
+        conditions: [
+          { source: "{{input.choice}}", operator: "eq", value: name },
+        ],
+      })),
+    },
+    llm("j", { waitForAll: true }),
+  ],
+  edges: [
+    { from: "start", to: "c" },
+    { from: "c", to: "j", condition: { type: "branch", value: "b" } },
+    { from: "c", to: "j", condition: { type: "branch", value: "x" } },
     { from: "j", to: "END" },
   ],
 });
@@ -155,7 +185,22 @@ describe("joinInbound / joinVerdict：入边的三种状态与闸门判定", () 
     });
   });
 
-  it("deciding 指定时，正在决定的节点自己也算必等（决定前的比较）", () => {
+  it("条件边直连汇合点：来源没跑时算必等（同一个来源只算一次）；跑了之后走了哪条边，哪条算到达", () => {
+    expect(joinInbound(direct, stateOf([]), "j")).toEqual({
+      pending: ["c"],
+      arrived: 0,
+    });
+    expect(joinInbound(direct, stateOf(["c"], "b"), "j")).toEqual({
+      pending: [],
+      arrived: 1,
+    });
+    expect(joinInbound(direct, stateOf(["c"], "x"), "j")).toEqual({
+      pending: [],
+      arrived: 1,
+    });
+  });
+
+  it("deciding 指定时，它的条件边全算通、两边都是必等（决定前的比较；c 不是 j 的入边来源，不在必等里）", () => {
     expect(joinInbound(diamond, stateOf(["c"], "b"), "j", "c")).toEqual({
       pending: ["b", "x"],
       arrived: 0,
@@ -181,12 +226,17 @@ describe("wakesJoin：这次决定是否判死了汇合节点的必等入边", (
   it("决定动不了汇合节点的必等入边 → 不唤醒", () => {
     expect(wakesJoin(fan, stateOf([]), "a1", "j")).toBe(false);
   });
+
+  it("决定者自己就是汇合点的直接上游 → 决定前把它算作未执行，判死的是它那条", () => {
+    expect(wakesJoin(fan, stateOf(["a2"]), "a2", "j")).toBe(true);
+  });
 });
 
 describe("hasRun：节点执行过没有", () => {
   it("状态里有这个节点的记录才算执行过", () => {
     expect(hasRun(stateOf(["c"]), "c")).toBe(true);
     expect(hasRun(stateOf(["c"]), "b")).toBe(false);
+    expect(hasRun(stateOf([]), "constructor")).toBe(false);
   });
 });
 
@@ -201,6 +251,23 @@ describe("starvedJoins：跳过过、却没被处理的等齐节点", () => {
     expect(
       starvedJoins(diamond, { ...state, joinHandled: { j: 2, c: 3 } }),
     ).toEqual([]);
+  });
+
+  it("没有等齐计数时不列", () => {
+    expect(starvedJoins(diamond, stateOf([]))).toEqual([]);
+  });
+});
+
+describe("reachableFrom / wakeKey / waitingJoinIds", () => {
+  it("可达集沿条件边也算通、不含起点自身", () => {
+    expect(reachableFrom(diamond, "c")).toEqual(new Set(["b", "x", "j"]));
+    expect(reachableFrom(diamond, "j")).toEqual(new Set());
+  });
+
+  it("唤醒键带保留前缀；只列勾了等齐的节点", () => {
+    expect(wakeKey("j")).toBe("__wake__:j");
+    expect(waitingJoinIds(diamond)).toEqual(["j"]);
+    expect(waitingJoinIds(fan)).toEqual(["j"]);
   });
 });
 

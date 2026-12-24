@@ -22,14 +22,22 @@ export function wakeKey(joinId: string): string {
   return `__wake__:${joinId}`;
 }
 
-/** 从 from 沿边可达的节点（条件边一律算通——登记唤醒时要覆盖所有可能） */
-export function reachableFrom(json: GraphJson, from: string): Set<string> {
+/** 沿边做闭包的深度优先遍历（reachableFrom / liveNodes 共用）：边正是从
+ *  当前节点出发、不去 END、目标还没进集合，且 open 说这条边通，就把目标
+ *  加进集合、再从它往下走。start 自己不进集合——有边绕回它时才经那条边
+ *  进来 */
+function closureFrom(
+  json: GraphJson,
+  start: string,
+  open: (edge: Edge) => boolean,
+): Set<string> {
   const seen = new Set<string>();
-  const stack = [from];
+  const stack = [start];
   while (stack.length > 0) {
     const current = stack.pop() as string;
     for (const edge of json.edges) {
-      if (edge.from === current && edge.to !== "END" && !seen.has(edge.to)) {
+      if (edge.from !== current || edge.to === "END") continue;
+      if (!seen.has(edge.to) && open(edge)) {
         seen.add(edge.to);
         stack.push(edge.to);
       }
@@ -38,10 +46,18 @@ export function reachableFrom(json: GraphJson, from: string): Set<string> {
   return seen;
 }
 
+/** 从 from 沿边可达的节点（条件边一律算通——登记唤醒时要覆盖所有可能）。
+ *  返回集不含起点自身——除非有边绕回它（起点在环上时会经回边进集合；
+ *  消费方只拿它判汇合节点在不在集合里，而汇合节点不会在环上） */
+export function reachableFrom(json: GraphJson, from: string): Set<string> {
+  return closureFrom(json, from, () => true);
+}
+
 /** 节点是否执行过（状态里有它的记录）。编译层据此决定等齐节点的出边放行
- *  与否（任务 5） */
+ *  与否（任务 5）。只认自有属性——节点 id 的正则放行 constructor 这类
+ *  原型键名，`in` 会把它误判成执行过 */
 export function hasRun(state: GraphRunState, id: string): boolean {
-  return id in state.nodes;
+  return Object.prototype.hasOwnProperty.call(state.nodes, id);
 }
 
 /** 这次触发真的执行了（设计 §5.4，出边放行的条件）：执行过，且最近一次
@@ -67,18 +83,14 @@ function edgeClosed(
   return state.nodeRoutes?.[from] !== value;
 }
 
-/** 这条边现在走得过去：正是从 from 出发、不是去 END、目标还没算进活集，
- *  且（条件边）没被来源的决定堵死 */
+/** 这条边通不通（liveNodes 的判定，交给 closureFrom）：无条件边恒算通；
+ *  条件边被来源的决定堵死才不算（见 edgeClosed）。是不是从当前节点出发、
+ *  去不去 END、目标进没进集合，由 closureFrom 管 */
 function edgeOpen(
   state: GraphRunState,
   edge: Edge,
-  from: string,
   deciding: string | undefined,
-  live: Set<string>,
 ): boolean {
-  if (edge.from !== from || edge.to === "END" || live.has(edge.to)) {
-    return false;
-  }
   return (
     edge.condition === undefined ||
     !edgeClosed(state, edge.from, edge.condition.value, deciding)
@@ -92,23 +104,20 @@ const entryId = (json: GraphJson): string | undefined =>
 
 /** 还可能运行的节点：从入口沿边做闭包。无条件边恒算通；条件边被来源的
  *  决定堵死才不算（见 edgeClosed）。deciding 指定时假装它还没执行——
- *  用于「决定前」的比较 */
+ *  用于「决定前」的比较。返回集含入口节点（它是闭包的种子），消费方判
+ *  必等时 start 的入边先按到达处理——设计说「start 不参与还可能运行的
+ *  判定」指的是这一层 */
 export function liveNodes(
   json: GraphJson,
   state: GraphRunState,
   deciding?: string,
 ): Set<string> {
   const entry = entryId(json);
-  const live = new Set<string>(entry === undefined ? [] : [entry]);
-  const queue = [...live];
-  while (queue.length > 0) {
-    const from = queue.pop() as string;
-    for (const edge of json.edges) {
-      if (!edgeOpen(state, edge, from, deciding, live)) continue;
-      live.add(edge.to);
-      queue.push(edge.to);
-    }
-  }
+  if (entry === undefined) return new Set<string>();
+  const live = closureFrom(json, entry, (edge) =>
+    edgeOpen(state, edge, deciding),
+  );
+  live.add(entry);
   return live;
 }
 
@@ -130,7 +139,8 @@ const walked = (state: GraphRunState, edge: Edge): boolean =>
   state.nodeRoutes?.[edge.from] === edge.condition.value;
 
 export interface JoinInbound {
-  /** 必等：来源没跑完、且还可能运行 */
+  /** 必等：来源没跑完、且还可能运行。按来源计——同一个来源以两个分支值
+   *  连到汇合点只算一次 */
   pending: string[];
   /** 到达：来源跑完了，且（条件边）走了这条边 */
   arrived: number;
@@ -151,7 +161,9 @@ export function joinInbound(
     if (edge.to !== joinId) continue;
     if (starts.has(edge.from)) inbound.arrived += 1;
     else if (!sourceDone(state, edge.from, deciding)) {
-      if (live.has(edge.from)) inbound.pending.push(edge.from);
+      if (live.has(edge.from) && !inbound.pending.includes(edge.from)) {
+        inbound.pending.push(edge.from);
+      }
     } else if (walked(state, edge)) inbound.arrived += 1;
   }
   return inbound;

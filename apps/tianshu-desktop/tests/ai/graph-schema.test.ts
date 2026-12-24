@@ -821,4 +821,14 @@ describe("waitForAll（等所有上游分支完成）", () => {
     );
     expect(acyclic.ok).toBe(true);
   });
+
+  it("自环也算在环上", () => {
+    const selfLoop = validateGraph(
+      base([startNode, joinNode("a")], [{ from: "a", to: "a" }]),
+    );
+    expect(selfLoop).toEqual({
+      ok: false,
+      issues: [{ code: "waitForAllOnCycle", params: { nodeId: "a" } }],
+    });
+  });
 });

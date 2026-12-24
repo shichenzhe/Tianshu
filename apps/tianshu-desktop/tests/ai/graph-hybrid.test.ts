@@ -203,6 +203,8 @@ describe("hybridSearch 节点 handler（三模式）", () => {
     abort: new AbortController().signal,
     workspace: { id: 9, directoryPath: null },
     userId: 1,
+    graphId: 0,
+    monitorUserId: null,
     codeAuthorized: false,
     subflowStack: [],
     skills: [],
@@ -211,6 +213,9 @@ describe("hybridSearch 节点 handler（三模式）", () => {
     trace: [],
     modelCache: new Map(),
     deps: {} as NodeContext["deps"],
+    failureMarks: new Map(),
+    inflight: new Set(),
+    nodeOutputs: {},
   });
 
   /** 直调 handler 工厂（导出供测试）取节点状态更新本体——hits 旁路
@@ -451,6 +456,8 @@ describe("rerank 节点", () => {
       abort: new AbortController().signal,
       workspace: { id: 9, directoryPath: null },
       userId: 1,
+      graphId: 0,
+      monitorUserId: null,
       codeAuthorized: false,
       subflowStack: [],
       skills: [],
@@ -459,6 +466,9 @@ describe("rerank 节点", () => {
       trace,
       modelCache: new Map(),
       deps: {} as NodeContext["deps"],
+      failureMarks: new Map(),
+      inflight: new Set(),
+      nodeOutputs: {},
     });
     const update = await handler({ inputs: {}, nodes });
     return update.nodes![node.id];

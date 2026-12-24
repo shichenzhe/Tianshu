@@ -13,8 +13,8 @@ import { z } from "zod";
 
 /** 共有节点字段：id / name / position，以及出错策略（2026-12-24 并行批 1
  * 从 llm 专属上提，全部节点类型同款）——onError=defaultValue 时节点失败以
- * errorOutput 作为输出继续下游，终止流程 abort 为缺省；kind 分流见
- * graphNodeSchema */
+ * errorOutput 作为输出继续下游，终止流程 abort 为缺省；另有等所有上游
+ * 分支完成的 waitForAll（并行批 2）；kind 分流见 graphNodeSchema */
 const nodeBase = {
   id: z.string().regex(/^[a-z][a-z0-9-]*$/, "节点 id 须为 kebab-case"),
   name: z.string().min(1),
@@ -25,8 +25,8 @@ const nodeBase = {
   onError: z.enum(["abort", "defaultValue"]).default("abort"),
   errorOutput: z.string().optional(),
   /** 等所有上游分支完成（2026-12-24 并行汇合与出错隔离设计，批次 2，
-   *  §5）：缺省关闭、按节点打开——所以用 optional 不用 default，没勾的
-   *  节点解析后不带这个键，规范形态不变 */
+   *  §6.1；缺省关闭、按节点打开见 §9 裁定 1）——所以用 optional 不用
+   *  default，没勾的节点解析后不带这个键，规范形态不变 */
   waitForAll: z.boolean().optional(),
 };
 
@@ -1063,6 +1063,20 @@ function onCycle(edges: GraphJson["edges"], nodeId: string): boolean {
   return false;
 }
 
+/** 环上的汇合点不支持等齐（设计 §9 裁定 3）：闸门按「每个节点至多执行
+ *  一次」判定到达，环上要按轮次重新定义——这次不做，保存期拦下 */
+function pushJoinOnCycleIssues(
+  nodes: GraphJson["nodes"],
+  edges: GraphJson["edges"],
+  issues: GraphIssue[],
+): void {
+  for (const n of nodes) {
+    if (n.waitForAll === true && onCycle(edges, n.id)) {
+      issues.push({ code: "waitForAllOnCycle", params: { nodeId: n.id } });
+    }
+  }
+}
+
 export function validateGraph(
   json: unknown,
 ): { ok: true; value: GraphJson } | { ok: false; issues: GraphIssue[] } {
@@ -1195,13 +1209,7 @@ export function validateGraph(
       });
     }
   }
-  // 环上的汇合点不支持等齐（设计 §9 裁定 3）：闸门按「每个节点至多执行
-  // 一次」判定到达，环上要按轮次重新定义——这次不做，保存期拦下
-  for (const n of nodes) {
-    if (n.waitForAll === true && onCycle(edges, n.id)) {
-      issues.push({ code: "waitForAllOnCycle", params: { nodeId: n.id } });
-    }
-  }
+  pushJoinOnCycleIssues(nodes, edges, issues);
   return issues.length
     ? { ok: false, issues }
     : { ok: true, value: parsed.data };

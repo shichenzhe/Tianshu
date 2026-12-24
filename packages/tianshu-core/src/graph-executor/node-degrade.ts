@@ -77,15 +77,14 @@ function ownFailureAt(
   return -1;
 }
 
-/** 摘掉本节点的失败条目并返回（找法见 ownFailureAt）；找不到返回
- *  undefined */
+/** 摘掉本节点的失败条目（找法见 ownFailureAt）；找不到就不摘 */
 function popOwnFailure(
   ctx: NodeContext,
   nodeId: string,
   traceFrom: number,
-): TraceEntry | undefined {
+): void {
   const at = ownFailureAt(ctx, nodeId, traceFrom);
-  return at < 0 ? undefined : ctx.trace.splice(at, 1)[0];
+  if (at >= 0) ctx.trace.splice(at, 1);
 }
 
 /** 失败行原地改写成成功行：有定位标记（ctx.failureMarks，取走即删）就

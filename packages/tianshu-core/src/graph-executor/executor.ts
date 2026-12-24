@@ -705,7 +705,10 @@ async function handleNodeFailure(
   return update;
 }
 
-/** 正常返回（含降级）的节点把完整输出记在 ctx 上——失败收尾时带回 */
+/** 正常返回（含降级）的节点把完整输出记在 ctx 上——失败收尾时带回。
+ *  失败路径的 nodeOutputs 与成功路径不对称：只收正常返回（含降级）的节点、
+ *  只记字符串输出、同一节点再次返回时后一次覆盖前一次、从不清除；成功
+ *  路径取的是终态 state 的全量。保持这样——失败路径拿不到终态，够用 */
 function recordOutput(
   ctx: NodeContext,
   nodeId: string,
@@ -714,6 +717,9 @@ function recordOutput(
   const output = update.nodes?.[nodeId]?.output;
   if (typeof output === "string") ctx.nodeOutputs[nodeId] = output;
 }
+
+/** 饿死兜底的错误码：trace 条目与运行错误共用这一处，不会漂 */
+const JOIN_STARVED = "join_starved";
 
 /** 饿死的汇合节点在 trace 上记 failed；返回运行错误的正文（点名列出全部节点） */
 function traceStarved(
@@ -724,15 +730,14 @@ function traceStarved(
   const message = `汇合节点等不到上游、也没有被触发执行: ${starved.join(", ")}`;
   for (const id of starved) {
     const node = json.nodes.find((candidate) => candidate.id === id);
-    if (node) {
-      ctx.trace.push(
-        traceFailure(
-          node,
-          Date.now(),
-          new GraphNodeFailure(id, "join_starved", message),
-        ),
-      );
-    }
+    if (node === undefined) continue;
+    ctx.trace.push(
+      traceFailure(
+        node,
+        Date.now(),
+        new GraphNodeFailure(id, JOIN_STARVED, message),
+      ),
+    );
   }
   return message;
 }
@@ -751,7 +756,7 @@ async function finishStarvedJoins(
   if (starved.length === 0) return null;
   const message = traceStarved(json, ctx, starved);
   appendSkippedEntries(json, ctx.trace);
-  const error = { code: "join_starved", message };
+  const error = { code: JOIN_STARVED, message };
   await finishRun({ ...base, status: "failed", error });
   return {
     status: "failed",

@@ -945,25 +945,27 @@ export async function polishNodePrompt(
   return extractText(raw).trim();
 }
 
+/** GraphInterrupt 逃逸 invoke 时的 run 级错误——防御映射（A1 批 Task 4）。
+ *  GraphInterrupt 逃逸 invoke 仅发生在无 checkpointer 环境（在座时 pregel
+ *  接住转 __interrupt__ 返回）；正常路径已被 runGraph 前置的
+ *  approve_requires_checkpointer 拦截——toRunError 里只是兜底注入式逃逸
+ *  （runGraph catch 面穿透守卫） */
+const APPROVE_REQUIRES_CHECKPOINTER_ERROR: RunError = {
+  code: "approve_requires_checkpointer",
+  message: "图挂起（interrupt）在无 checkpointer 环境不可持久化，执行被拒绝",
+};
+
 /** invoke 逃逸异常 → run 级错误（LangGraph 包 NodeError 时解包还原） */
 function toRunError(e: unknown): RunError {
   if (isGraphInterrupt(e)) {
-    // 防御映射（A1 批 Task 4）：GraphInterrupt 逃逸 invoke 仅发生在无
-    // checkpointer 环境（在座时 pregel 接住转 __interrupt__ 返回）——
-    // 正常路径已被 runGraph 前置 approve_requires_checkpointer 拦截，
-    // 此处兜底注入式逃逸（runGraph catch 面穿透守卫）
-    return {
-      code: "approve_requires_checkpointer",
-      message:
-        "图挂起（interrupt）在无 checkpointer 环境不可持久化，执行被拒绝",
-    };
+    // 防御映射（来由见常量 APPROVE_REQUIRES_CHECKPOINTER_ERROR）
+    return APPROVE_REQUIRES_CHECKPOINTER_ERROR;
   }
   if (e instanceof GraphRecursionError) {
     return { code: "graph_recursion_limit", message: errorMessage(e) };
   }
   const inner = isNodeError(e) ? e.error : e;
-  // 同一步多个节点都失败时 invoke 抛 AggregateError——errors 是各节点抛出
-  // 的原样，顺序是引擎观察到失败的先后：归因到其中第一个
+  // 同一步多节点失败的 AggregateError：errors 按引擎观察到失败的先后，取第一个
   const aggregated = aggregateErrorsOf(inner);
   if (aggregated !== null) return toRunError(aggregated[0]);
   if (inner instanceof GraphNodeFailure) {

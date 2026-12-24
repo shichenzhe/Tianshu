@@ -183,13 +183,19 @@ export class GraphNodeFailure extends Error {
 }
 
 /** 失败详情上限：trace 落库与消息正文的 detail 防失控截断（stderr/
- * 响应体收集上限 64KB，透出取前 4KB） */
+ * 响应体收集上限 64KB，透出取 4KB；超限留首尾各半——报错通常在末尾） */
 export const ERROR_DETAIL_LIMIT = 4096;
 
-export function clipDetail(text: string): string {
-  return text.length > ERROR_DETAIL_LIMIT
-    ? `${text.slice(0, ERROR_DETAIL_LIMIT)}…（已截断，共 ${text.length} 字符）`
-    : text;
+export function clipDetail(
+  text: string,
+  limit: number = ERROR_DETAIL_LIMIT,
+): string {
+  if (text.length <= limit) {
+    return text;
+  }
+  const head = Math.ceil(limit / 2);
+  const tail = Math.floor(limit / 2);
+  return `${text.slice(0, head)}…（已省略 ${text.length - limit} 字符）…${text.slice(text.length - tail)}`;
 }
 
 /** 未知异常 → detail（Error 取堆栈；GraphNodeFailure 自带 detail 优先） */

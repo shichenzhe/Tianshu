@@ -19,6 +19,7 @@ import {
   type GraphExecutorPorts,
   type GraphRow,
 } from "./index";
+import { clipDetail, ERROR_DETAIL_LIMIT } from "./node-support";
 import { clearCatalogOverlay, registerCatalogOverlay } from "../model-catalog";
 import { DynamicStructuredTool } from "@langchain/core/tools";
 import { z } from "zod";
@@ -788,5 +789,21 @@ describe("llm 节点采样参数透传（modelFor → createChatModel options）
     expect(status).toBe("success");
     expect(optionsSeen).toHaveLength(1);
     expect(optionsSeen[0]).toEqual({ temperature: 0.7, maxTokens: 8192 });
+  });
+});
+
+describe("clipDetail 留首尾", () => {
+  it("不超限原样返回", () => {
+    expect(clipDetail("abc")).toBe("abc");
+    expect(clipDetail("x".repeat(ERROR_DETAIL_LIMIT))).toHaveLength(
+      ERROR_DETAIL_LIMIT,
+    );
+  });
+
+  it("超限：首尾各留一半，中间标注省略的字符数", () => {
+    const out = clipDetail(`${"头".repeat(3000)}尾行`, 1000);
+    expect(out.startsWith("头".repeat(500))).toBe(true);
+    expect(out.endsWith("尾行")).toBe(true);
+    expect(out).toContain("…（已省略 2002 字符）…");
   });
 });

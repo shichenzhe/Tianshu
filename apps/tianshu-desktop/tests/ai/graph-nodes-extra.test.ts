@@ -90,6 +90,18 @@ const lastUpdate = () =>
   vi.mocked(prisma.automationRun.update).mock.calls.at(-1)![0];
 const traceOf = () => JSON.parse(lastUpdate().data.graphTrace as string);
 
+/** 往 stderr 写 6000+ 字符再以退出码 2 结束的代码节点（stderr 报错在末尾） */
+const loudScript =
+  'console.error("HEAD" + "x".repeat(6000));\nconsole.error("TAIL-LINE");\nprocess.exitCode = 2;';
+const loudNode = {
+  id: "solo",
+  name: "单测",
+  kind: "code",
+  language: "nodejs",
+  script: loudScript,
+  outputMode: "text",
+};
+
 describe("splitIterateItems（纯函数）", () => {
   it("JSON 字符串数组按项；非法 JSON 按非空行；空行为零项", () => {
     expect(splitIterateItems('["a","b"]')).toEqual(["a", "b"]);
@@ -1586,5 +1598,28 @@ describe("subflow 异步任务（fire-and-forget）", () => {
     expect(
       vi.mocked(prisma.automationRun.create).mock.calls.length,
     ).toBeGreaterThan(before);
+  });
+});
+
+describe("代码节点 stderr 超限时的失败详情", () => {
+  it("整图运行：留首尾并标注省略的字符数", async () => {
+    expect(
+      await run(
+        [
+          { id: "start", name: "开始", kind: "start", variables: [] },
+          loudNode,
+        ],
+        [
+          { from: "start", to: "solo" },
+          { from: "solo", to: "END" },
+        ],
+      ),
+    ).toBe("failed");
+    const entry = traceOf().find(
+      (item: { id: string }) => item.id === "solo",
+    );
+    expect(entry.error.detail).toContain("HEAD");
+    expect(entry.error.detail).toContain("TAIL-LINE");
+    expect(entry.error.detail).toContain("…（已省略 ");
   });
 });

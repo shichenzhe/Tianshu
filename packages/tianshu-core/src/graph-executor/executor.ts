@@ -26,7 +26,7 @@ import {
   parseInputSchema,
 } from "../graph-inputs";
 import { validateGraph, type GraphJson, type GraphNode } from "../graph-schema";
-import { joinVerdict, starvedJoins } from "../graph-join";
+import { joinVerdict, starvedJoins, waitsForAll } from "../graph-join";
 import { clipNodeIo } from "./node-overflow";
 import { AgentStreamOptions, GraphExecutorPorts, SkillInfo } from "./ports";
 import { HumanMessage, SystemMessage } from "@langchain/core/messages";
@@ -612,13 +612,14 @@ async function runGraph(
 
 /** 闸门（设计 §5.4）：勾了等齐的节点被提前触发（还有必等的入边）就跳过
  *  并记一次「在等」；被唤醒却没有任何上游到达就空转。两种都不执行
- *  handler、不推状态、不留痕。其余情况返回 null（照常执行） */
+ *  handler、不推状态、不留痕。其余情况返回 null（照常执行）。谁算等齐
+ *  节点见 waitsForAll——没有入边的节点带了 waitForAll 也不设闸门 */
 function gateUpdate(
   node: GraphNode,
   json: GraphJson,
   state: GraphRunState,
 ): Partial<GraphRunState> | null {
-  if (node.waitForAll !== true) return null;
+  if (!waitsForAll(json, node.id)) return null;
   const verdict = joinVerdict(json, state, node.id);
   if (verdict === "run") return null;
   const waited = state.joinWait?.[node.id] ?? 0;
@@ -630,10 +631,11 @@ function gateUpdate(
 /** 执行过的等齐节点把「已处理」记到与「在等」相同——收尾据此判饿死 */
 function withJoinHandled(
   node: GraphNode,
+  json: GraphJson,
   state: GraphRunState,
   update: Partial<GraphRunState>,
 ): Partial<GraphRunState> {
-  if (node.waitForAll !== true) return update;
+  if (!waitsForAll(json, node.id)) return update;
   const waited = state.joinWait?.[node.id] ?? 0;
   return { ...update, joinHandled: { [node.id]: waited } };
 }
@@ -654,7 +656,7 @@ function wrapNodeHandler(
     const run = runWrapped(node, inner, ctx, runId, graphId, state);
     ctx.inflight.add(run);
     try {
-      return withJoinHandled(node, state, await run);
+      return withJoinHandled(node, json, state, await run);
     } finally {
       ctx.inflight.delete(run);
     }

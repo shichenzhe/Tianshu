@@ -121,12 +121,12 @@ schema 单源 `apps/tianshu-desktop/prisma/schema.prisma`；server 侧 `apps/tia
 
 ### 3.2 执行引擎：LangGraph StateGraph（确认使用 LangGraph，非自研）
 
-**编译器单源 `packages/tianshu-core/src/graph-compiler.ts`**（152 行；桌面 `electron/domains/ai/orchestration/graph-compiler.ts` 为 re-export）：
+**编译器单源 `packages/tianshu-core/src/graph-compiler.ts`**（约 350 行；桌面 `electron/domains/ai/orchestration/graph-compiler.ts` 为 re-export）：
 
 - `GraphState = Annotation.Root({ inputs, nodes: Annotation<Record<string,NodeResult>>({reducer:(prev,next)=>({...prev,...next}), default:()=>({})}), route, nodeRoutes: Annotation<Record<string,string|undefined>>({reducer:(prev,next)=>({...prev,...next}), default:()=>({})}), joinWait: Annotation<Record<string,number>>({reducer:maxByKey, default:()=>({})}), joinHandled: Annotation<Record<string,number>>({reducer:maxByKey, default:()=>({})}) })`——`nodeRoutes`（合并 reducer、缺省 `{}`；按来源节点记路由值，`route` 通道停写、只留给升级前的检查点），`joinWait` / `joinHandled`（按键取最大值、缺省 `{}`）；节点输出经 reducer merge 进共享 state；merge 节点多上游聚合、iterate carryVariable、`{{nodes.<id>.output}}` 模板引用都靠这个语义。勾了等齐的节点出边一律是条件边
 - `buildEdgePlan(json)` 纯函数：edges 拆 `direct`（无条件）与 `conditional`（按 from 聚合 route 值→目标映射）
-- `toDestination()` 把 `"END"` 哨兵翻译为 LangGraph END（"__end__"）；`addEdge(START, entry.id)` 直连（API 以 @langchain/langgraph@1.4.18 d.ts 为准，setEntryPoint 已废弃）
-- `addConditionalEdges(from, state=>state.nodeRoutes?.[from] ?? "__fallback__", pathMap)`：路由值按来源节点记（`nodeRoutes`，2026-12-24 并行批 1；`route` 通道停写）；route 未映射（含运行期脏值）回落 `__fallback__→END`——LangGraph 对 pathMap 查不到的返回值按「不存在节点名」报错会炸整图，兜底走 END
+- `toDestination()` 把 `"END"` 哨兵翻译为 LangGraph END（"__end__"）；`addEdge(START, entry.id)` 直连（API 以 @langchain/langgraph@1.6.0 d.ts 为准，setEntryPoint 已废弃）
+- `addConditionalEdges(from, state=>state.nodeRoutes?.[from] ?? "__fallback__", pathMap)`：路由值按来源节点记（`nodeRoutes`，2026-12-24 并行批 1；`route` 通道停写）；route 未映射（含运行期脏值）回落 `__fallback__→END`——LangGraph 对 pathMap 查不到的返回值按「不存在节点名」报错会炸整图，兜底走 END。勾了等齐（`waitForAll`）的节点，直连出边也改成条件边——这次触发真执行了才放行；条件边的 `pathMap` 另登记它可达的等齐汇合节点的唤醒键，决定判死必等入边时路由函数把唤醒键一并返回（2026-12-25 并行汇合批 2，判定见 `graph-join.ts`）
 - `GRAPH_RECURSION_LIMIT = 25`；recursionLimit 属 invoke 的 RunnableConfig 而非 compile 选项，故 `compileStateGraph()` 返回 `{ graph, config }`
 - **checkpointer 未接**（executor 头注释原文：JS MemorySaver 只能挂 compile() 期，compileStateGraph（T7 冻结）不透出该口；v1 无 resume/interrupt 消费方，invoke 仍带 thread_id 供未来接入即换）
 

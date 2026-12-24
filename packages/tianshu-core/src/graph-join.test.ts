@@ -13,6 +13,7 @@ import {
   starvedJoins,
   wakeKey,
   waitingJoinIds,
+  waitsForAll,
   wakesJoin,
 } from "./graph-join";
 import { graphJsonSchema, type GraphJson } from "./graph-schema";
@@ -96,6 +97,39 @@ const direct: GraphJson = graphJsonSchema.parse({
     { from: "start", to: "c" },
     { from: "c", to: "j", condition: { type: "branch", value: "b" } },
     { from: "c", to: "j", condition: { type: "branch", value: "x" } },
+    { from: "j", to: "END" },
+  ],
+});
+
+/** 环下游的等齐 j（手搭的状态模拟「j 第一轮执行过、c 后一轮才决定」）：
+ *  s 连到 j；条件节点 c 走 b 经 u 到 j、走 x 去结束 */
+const downstream: GraphJson = graphJsonSchema.parse({
+  version: 1,
+  inputSchema: {},
+  nodes: [
+    start,
+    llm("s"),
+    {
+      id: "c",
+      name: "c",
+      kind: "condition",
+      branches: ["b", "x"].map((name) => ({
+        name,
+        conditions: [
+          { source: "{{input.choice}}", operator: "eq", value: name },
+        ],
+      })),
+    },
+    llm("u"),
+    llm("j", { waitForAll: true }),
+  ],
+  edges: [
+    { from: "start", to: "s" },
+    { from: "start", to: "c" },
+    { from: "s", to: "j" },
+    { from: "c", to: "u", condition: { type: "branch", value: "b" } },
+    { from: "c", to: "END", condition: { type: "branch", value: "x" } },
+    { from: "u", to: "j" },
     { from: "j", to: "END" },
   ],
 });
@@ -208,7 +242,7 @@ describe("joinInbound / joinVerdict：入边的三种状态与闸门判定", () 
   });
 });
 
-describe("wakesJoin：这次决定是否判死了汇合节点的必等入边", () => {
+describe("wakesJoin：这次决定是否让汇合节点的必等入边变少", () => {
   it("c 走 x → 判死了 b 那条 → 唤醒", () => {
     expect(wakesJoin(diamond, stateOf(["c"], "x"), "c", "j")).toBe(true);
   });
@@ -217,9 +251,15 @@ describe("wakesJoin：这次决定是否判死了汇合节点的必等入边", (
     expect(wakesJoin(diamond, stateOf(["c"], "b"), "c", "j")).toBe(true);
   });
 
-  it("汇合节点执行过 → 不唤醒", () => {
-    expect(wakesJoin(diamond, stateOf(["c", "b", "j"], "b"), "c", "j")).toBe(
-      false,
+  it("入边都已落定的汇合节点 → 不唤醒（执行过不是免唤醒的理由，见下一条）", () => {
+    expect(
+      wakesJoin(diamond, stateOf(["c", "b", "x", "j"], "b"), "c", "j"),
+    ).toBe(false);
+  });
+
+  it("环下游的等齐节点执行过、新通向的决定者第一次就判死了它刚等上的那条入边 → 再唤醒（每轮重新进入「在等」）", () => {
+    expect(wakesJoin(downstream, stateOf(["s", "c", "j"], "x"), "c", "j")).toBe(
+      true,
     );
   });
 
@@ -229,6 +269,21 @@ describe("wakesJoin：这次决定是否判死了汇合节点的必等入边", (
 
   it("决定者自己就是汇合点的直接上游 → 决定前把它算作未执行，判死的是它那条", () => {
     expect(wakesJoin(fan, stateOf(["a2"]), "a2", "j")).toBe(true);
+  });
+
+  /** c 这一次走 x（u 没跑过）；它上一次走哪边由各条用例给 */
+  const decidedX = stateOf(["s", "c"], "x");
+
+  it("第一次决定（没有上一次的路由）相对「还没决定」比较 → 判死了必等的入边就唤醒", () => {
+    expect(wakesJoin(downstream, decidedX, "c", "j")).toBe(true);
+  });
+
+  it("再次决定、与上一次相同 → 相对上一次没有变少 → 不唤醒（环里陈旧的重复决定不多唤醒）", () => {
+    expect(wakesJoin(downstream, decidedX, "c", "j", "x")).toBe(false);
+  });
+
+  it("再次决定、与上一次不同且新判死了一条 → 唤醒（上一次走 b，u 那时还活着）", () => {
+    expect(wakesJoin(downstream, decidedX, "c", "j", "b")).toBe(true);
   });
 });
 
@@ -268,6 +323,32 @@ describe("reachableFrom / wakeKey / waitingJoinIds", () => {
     expect(wakeKey("j")).toBe("__wake__:j");
     expect(waitingJoinIds(diamond)).toEqual(["j"]);
     expect(waitingJoinIds(fan)).toEqual(["j"]);
+  });
+});
+
+/** 入口自己带了 waitForAll（JSON 模式、导入、AI 编排面板都可能写出）；
+ *  j 照常勾了等齐 */
+const entryTicked: GraphJson = graphJsonSchema.parse({
+  version: 1,
+  inputSchema: {},
+  nodes: [
+    { ...start, waitForAll: true },
+    llm("a"),
+    llm("j", { waitForAll: true }),
+  ],
+  edges: [
+    { from: "start", to: "a" },
+    { from: "a", to: "j" },
+    { from: "j", to: "END" },
+  ],
+});
+
+describe("waitsForAll / waitingJoinIds：谁算等齐节点", () => {
+  it("勾了 waitForAll 且有入边才算——没有入边的节点（入口）带了它也按普通节点处理", () => {
+    expect(waitingJoinIds(entryTicked)).toEqual(["j"]);
+    expect(waitsForAll(entryTicked, "j")).toBe(true);
+    expect(waitsForAll(entryTicked, "start")).toBe(false);
+    expect(waitsForAll(entryTicked, "a")).toBe(false);
   });
 });
 

@@ -15,7 +15,7 @@
  *   仅已定义键透传，缺席/全空即无参调用（透传前行为逐字节一致）
  * - 勾了等齐的节点（`waitForAll`，并行汇合批 2）出边一律是条件边：跳过 / 空转不触发下游，真执行了才放行
  * - 条件边登记唤醒键（设计 §5.5，同批）：从这个节点可达的等齐汇合点，它的
- *   决定判死必等入边时由这条条件边一并触发 */
+ *   必等入边因这个节点的决定（相对上一次的决定）变少时，由这条条件边一并触发 */
 import { END, START, StateGraph, Annotation } from "@langchain/langgraph";
 import type { BaseCheckpointSaver } from "@langchain/langgraph-checkpoint";
 import {
@@ -24,6 +24,7 @@ import {
   wakeKey,
   wakesJoin,
   waitingJoinIds,
+  waitsForAll,
 } from "./graph-join";
 import type { GraphJson } from "./graph-schema";
 import type { FusedHit } from "./retrieval";
@@ -228,10 +229,6 @@ type GraphBuilder = ReturnType<typeof graphBuilderOf>;
 
 const outKey = (at: number) => `out:${at}`;
 
-/** 节点是否勾了「等所有上游分支完成」 */
-const waitsForAll = (json: GraphJson, nodeId: string): boolean =>
-  waitingJoinIds(json).includes(nodeId);
-
 /** 直连边原样加；勾了等齐的节点的直连出边不在这里加（见 addJoinOutEdges） */
 function addDirectEdges(graph: GraphBuilder, json: GraphJson): void {
   for (const edge of buildEdgePlan(json).direct) {
@@ -297,8 +294,10 @@ function branchTargetsOf(
   return { pathMap, wakeable };
 }
 
-/** 条件边的路由函数：返回路由值对应的键；这次决定判死了某个等齐汇合点
- *  的必等入边时，连同它的唤醒键一起返回（同一条条件边走向多个目标）。
+/** 条件边的路由函数：返回路由值对应的键；这次决定让某个等齐汇合点的必等
+ *  入边相对这个节点上一次的决定变少了，就连同它的唤醒键一起返回（同一条
+ *  条件边走向多个目标，判定见 wakesJoin）。闭包里记着这个节点上一次返回的
+ *  键：编译产物每次运行现编译、不跨运行，它只活在一次运行里。
  *  `nodeRoutes` 里没有或未映射（含运行期脏值）回落 __fallback__→END：
  *  LangGraph 对 pathMap 查不到的返回值按「不存在节点名」报错会炸整图。
  *  没有可唤醒的汇合节点时照旧只返回单个值 */
@@ -309,14 +308,16 @@ function branchRouter(
   wakeable: string[],
 ) {
   const gated = waitsForAll(json, from);
+  let last: string | undefined; // 这个节点上一次返回的键（本次运行内）
   return (state: GraphRunState): string | string[] => {
     if (gated && !ranOnLastTrigger(state, from)) return [];
     const route = state.nodeRoutes?.[from] ?? ROUTE_FALLBACK;
     const key = pathMap[route] !== undefined ? route : ROUTE_FALLBACK;
     // 这次决定本来就走向那个汇合节点时不必再带唤醒键（同一个目标只列一次）
     const wakes = wakeable.filter(
-      (id) => id !== pathMap[key] && wakesJoin(json, state, from, id),
+      (id) => id !== pathMap[key] && wakesJoin(json, state, from, id, last),
     );
+    last = key;
     return wakes.length === 0 ? key : [key, ...wakes.map(wakeKey)];
   };
 }

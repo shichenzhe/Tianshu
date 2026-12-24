@@ -2,17 +2,29 @@
  * 汇合等齐的判定（2026-12-24 并行汇合与出错隔离设计，批次 2，§5.3）：
  * 纯函数，只读图与状态——编译层据此登记唤醒（§5.5），执行核的包装层据此
  * 设闸门（§5.4），收尾据此判饿死（§5.6）。约定每个节点至多执行一次：环上
- * 的等齐节点保存期由 validateGraph 拦下。不进 index.ts 的导出面。
+ * 的等齐节点保存期由 validateGraph 拦下；环下游（自身不在环上）的等齐节点
+ * 例外——它每轮重新触发，到达与判死只看记录、不分轮次（台账 P3-188）。
+ * 不进 index.ts 的导出面。
  */
 import type { GraphRunState } from "./graph-compiler";
 import type { GraphJson } from "./graph-schema";
 
 type Edge = GraphJson["edges"][number];
 
-/** 勾了「等所有上游分支完成」的节点 id */
+/** 等齐节点：勾了「等所有上游分支完成」，且至少有一条入边。等齐只对有
+ *  入边的节点有意义——没有入边的节点（入口）带了 waitForAll 也按普通节点
+ *  处理，闸门、出边设防、唤醒目标、饿死判定都不介入 */
+export function waitsForAll(json: GraphJson, nodeId: string): boolean {
+  return (
+    json.nodes.some((node) => node.id === nodeId && node.waitForAll === true) &&
+    json.edges.some((edge) => edge.to === nodeId)
+  );
+}
+
+/** 勾了「等所有上游分支完成」的节点 id（见 waitsForAll） */
 export function waitingJoinIds(json: GraphJson): string[] {
   return json.nodes
-    .filter((node) => node.waitForAll === true)
+    .filter((node) => waitsForAll(json, node.id))
     .map((node) => node.id);
 }
 
@@ -73,14 +85,19 @@ export function ranOnLastTrigger(state: GraphRunState, id: string): boolean {
 }
 
 /** 条件边被来源的决定堵死：来源执行过，且没走这条边——走了另一边，或
- *  执行了却没写路由（分支类节点降级；条件节点没命中又没配兜底） */
+ *  执行了却没写路由（分支类节点降级；条件节点没命中又没配兜底）。
+ *  undecidedAway（决定后的比较用，见 wakesJoin）：还没执行的条件节点一律
+ *  按走了另一边算——同一步里别的决定者写的路由看不见，不这样的话谁都
+ *  以为对方那一侧还活着 */
 function edgeClosed(
   state: GraphRunState,
   from: string,
   value: string,
   deciding: string | undefined,
+  undecidedAway: boolean,
 ): boolean {
-  if (from === deciding || !hasRun(state, from)) return false;
+  if (from === deciding) return false;
+  if (!hasRun(state, from)) return undecidedAway;
   return state.nodeRoutes?.[from] !== value;
 }
 
@@ -91,10 +108,11 @@ function edgeOpen(
   state: GraphRunState,
   edge: Edge,
   deciding: string | undefined,
+  undecidedAway: boolean,
 ): boolean {
   return (
     edge.condition === undefined ||
-    !edgeClosed(state, edge.from, edge.condition.value, deciding)
+    !edgeClosed(state, edge.from, edge.condition.value, deciding, undecidedAway)
   );
 }
 
@@ -105,18 +123,20 @@ const entryId = (json: GraphJson): string | undefined =>
 
 /** 还可能运行的节点：从入口沿边做闭包。无条件边恒算通；条件边被来源的
  *  决定堵死才不算（见 edgeClosed）。deciding 指定时假装它还没执行——
- *  用于「决定前」的比较。返回集含入口节点（它是闭包的种子），消费方判
- *  必等时 start 的入边先按到达处理——设计说「start 不参与还可能运行的
- *  判定」指的是这一层 */
+ *  用于「决定前」的比较；undecidedAway 指定时还没执行的条件节点按走了
+ *  另一边算——用于「决定后」的比较。返回集含入口节点（它是闭包的种子），
+ *  消费方判必等时 start 的入边先按到达处理——设计说「start 不参与还可能
+ *  运行的判定」指的是这一层 */
 export function liveNodes(
   json: GraphJson,
   state: GraphRunState,
   deciding?: string,
+  undecidedAway = false,
 ): Set<string> {
   const entry = entryId(json);
   if (entry === undefined) return new Set<string>();
   const live = closureFrom(json, entry, (edge) =>
-    edgeOpen(state, edge, deciding),
+    edgeOpen(state, edge, deciding, undecidedAway),
   );
   live.add(entry);
   return live;
@@ -147,25 +167,50 @@ export interface JoinInbound {
   arrived: number;
 }
 
+/** 入边计数的口径（joinInbound 与逐边计数共用）：还可能运行的节点、哪些
+ *  来源是 start、正在决定的节点 */
+interface InboundView {
+  live: Set<string>;
+  starts: Set<string>;
+  deciding: string | undefined;
+}
+
+/** 一条入边怎么计：start 的入边恒算到达；来源没跑完时，还可能运行才算
+ *  必等（按来源计，同一个来源只算一次）；跑完了且（条件边）走了这条边算
+ *  到达；其余豁免 */
+function countInbound(
+  state: GraphRunState,
+  view: InboundView,
+  inbound: JoinInbound,
+  edge: Edge,
+): void {
+  if (view.starts.has(edge.from)) inbound.arrived += 1;
+  else if (!sourceDone(state, edge.from, view.deciding)) {
+    if (view.live.has(edge.from) && !inbound.pending.includes(edge.from)) {
+      inbound.pending.push(edge.from);
+    }
+  } else if (walked(state, edge)) inbound.arrived += 1;
+}
+
 /** 汇合节点入边的三种状态（设计 §5.3）：到达 / 必等 / 豁免（其余情况）。
- *  start 的入边恒算到达 */
+ *  start 的入边恒算到达。deciding / undecidedAway 是观察口径，见
+ *  liveNodes——闸门用真实状态（都不传）；wakesJoin 决定后传 undecidedAway，
+ *  决定前第一次决定传 deciding、再决定把路由换回上一次的（见 pendingBefore） */
 export function joinInbound(
   json: GraphJson,
   state: GraphRunState,
   joinId: string,
   deciding?: string,
+  undecidedAway = false,
 ): JoinInbound {
-  const live = liveNodes(json, state, deciding);
-  const starts = startIds(json);
+  const view: InboundView = {
+    live: liveNodes(json, state, deciding, undecidedAway),
+    starts: startIds(json),
+    deciding,
+  };
   const inbound: JoinInbound = { pending: [], arrived: 0 };
   for (const edge of json.edges) {
-    if (edge.to !== joinId) continue;
-    if (starts.has(edge.from)) inbound.arrived += 1;
-    else if (!sourceDone(state, edge.from, deciding)) {
-      if (live.has(edge.from) && !inbound.pending.includes(edge.from)) {
-        inbound.pending.push(edge.from);
-      }
-    } else if (walked(state, edge)) inbound.arrived += 1;
+    if (edge.to === joinId) countInbound(state, view, inbound, edge);
   }
   return inbound;
 }
@@ -182,18 +227,49 @@ export function joinVerdict(
   return arrived > 0 ? "run" : "idle";
 }
 
-/** 唤醒判定（设计 §5.5）：decider 的这次决定判死了 join 的至少一条必等
- *  入边（决定前后比较，决定前把 decider 算作未执行）。join 执行过就不
- *  唤醒——它的入边都落定了 */
+/** 「决定前」那一侧的必等数（见 wakesJoin）：第一次决定（没有上一次的路由）
+ *  把 decider 算作还没执行；之后再决定，把它的路由换回上一次的再算——环里
+ *  它每轮重新执行，上一次的路由在状态里早被这一次的覆盖了 */
+function pendingBefore(
+  json: GraphJson,
+  state: GraphRunState,
+  deciderId: string,
+  joinId: string,
+  previousRoute: string | undefined,
+): number {
+  if (previousRoute === undefined) {
+    return joinInbound(json, state, joinId, deciderId).pending.length;
+  }
+  const before: GraphRunState = {
+    ...state,
+    nodeRoutes: { ...state.nodeRoutes, [deciderId]: previousRoute },
+  };
+  return joinInbound(json, before, joinId).pending.length;
+}
+
+/** 唤醒判定（设计 §5.5）：decider 的这次决定，相对它上一次的决定，让 join
+ *  的必等入边变少了。第一次决定（previousRoute 未传）相对「还没决定」。决定
+ *  后还没执行的条件节点一律按走了另一边算（同一步里别的决定者写的路由看不
+ *  见，见 edgeClosed）。join 执行过也可以再被唤醒——环下游的等齐节点每轮重新
+ *  进入「在等」，新通向的决定者判死了它刚等上的入边；陈旧的重复决定（与上
+ *  一次相同）相对上一次没有变少，不多唤醒。无环图里决定者只决定一次，与
+ *  「相对还没决定」逐例相同。
+ *  别改成按 joinWait / joinHandled 的计数判汇合节点「在不在等」：路由函数看
+ *  不到同一步里别的节点的写入，汇合节点第一次被跳过与决定者同一步时会漏
+ *  唤醒。已知边界：审批挂起后从检查点续跑是一次新编译，路由函数闭包里记的
+ *  「上一次」从头算——决定者续跑后的第一次决定按「还没决定」来比，只会多
+ *  唤醒一次（环里多一次带旧输出的执行），不会漏（2026-12-25 终审后订正） */
 export function wakesJoin(
   json: GraphJson,
   state: GraphRunState,
   deciderId: string,
   joinId: string,
+  previousRoute?: string,
 ): boolean {
-  if (hasRun(state, joinId)) return false;
-  const before = joinInbound(json, state, joinId, deciderId).pending.length;
-  return joinInbound(json, state, joinId).pending.length < before;
+  const before = pendingBefore(json, state, deciderId, joinId, previousRoute);
+  return (
+    joinInbound(json, state, joinId, undefined, true).pending.length < before
+  );
 }
 
 /** 饿死的等齐节点（设计 §5.6）：跳过过（joinWait）、却没被处理（没有

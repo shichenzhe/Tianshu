@@ -11,7 +11,10 @@
 import type { GraphIssue } from "@tianshu/protocol";
 import { z } from "zod";
 
-/** 共有节点字段（id/name/position）；kind 分流 llm|code，见 graphNodeSchema */
+/** 共有节点字段：id / name / position，以及出错策略（2026-12-24 并行批 1
+ * 从 llm 专属上提，全部节点类型同款）——onError=defaultValue 时节点失败以
+ * errorOutput 作为输出继续下游，终止流程 abort 为缺省；kind 分流见
+ * graphNodeSchema */
 const nodeBase = {
   id: z.string().regex(/^[a-z][a-z0-9-]*$/, "节点 id 须为 kebab-case"),
   name: z.string().min(1),
@@ -19,6 +22,8 @@ const nodeBase = {
   position: z
     .object({ x: z.number().finite(), y: z.number().finite() })
     .optional(),
+  onError: z.enum(["abort", "defaultValue"]).default("abort"),
+  errorOutput: z.string().optional(),
 };
 
 /** 开始节点（kind:start）：图输入变量定义载体（编辑回写
@@ -151,12 +156,9 @@ const llmNodeSchema = z
     branchOptions: z.array(z.string().min(1)).optional(),
     /** 异常处理（对照 Coze）：整体执行超时（默认 180s 上限 1h，含重试
      * 全程）；重试次数（调用/超时/解析失败，配置类错误不重试）；
-     * onError=defaultValue 时节点失败以 errorOutput 作为输出继续下游
-     * （中断流程 abort 为默认） */
+     * `onError` / `errorOutput` 是节点公共字段，见 `nodeBase` */
     timeoutMs: z.number().int().min(1_000).max(3_600_000).default(180_000),
     retries: z.number().int().min(0).max(5).default(0),
-    onError: z.enum(["abort", "defaultValue"]).default("abort"),
-    errorOutput: z.string().optional(),
   })
   // branch 节点必带分支选项（条件边路由/执行器标签判定都依赖它）；
   // message 即结构化 GraphIssue code，validateGraph 映射还原 params
@@ -1203,7 +1205,13 @@ export function ensureStartNode(json: GraphJson): GraphJson {
   return {
     ...json,
     nodes: [
-      { id: "start", name: "开始", kind: "start", variables: [] },
+      {
+        id: "start",
+        name: "开始",
+        onError: "abort",
+        kind: "start",
+        variables: [],
+      },
       ...json.nodes,
     ],
     edges: [{ from: "start", to: noIncoming[0].id }, ...json.edges],

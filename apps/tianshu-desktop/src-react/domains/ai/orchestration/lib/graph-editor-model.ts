@@ -102,6 +102,9 @@ export type GraphNodePatch = {
 
 export const NODE_ID_PATTERN = /^[a-z][a-z0-9-]*$/;
 
+/** 各工厂的 `onError` 紧跟 `name`：zod 输出里基础字段在前，工厂同序，
+ * 新建节点序列化出来就是规范形态 */
+
 /** 新节点默认：modelId 0 占位（zod 拦保存，引导先选模型）；异常处理
  * 缺省：180s 超时/不重试/中断（与 schema default 同口径，编辑器态
  * 未过 zod 也须完整） */
@@ -109,6 +112,7 @@ export function newNode(id: string): GraphNode {
   return {
     id,
     name: "",
+    onError: "abort",
     kind: "llm",
     modelId: 0,
     prompt: "",
@@ -116,14 +120,19 @@ export function newNode(id: string): GraphNode {
     outputMode: "text",
     timeoutMs: 180_000,
     retries: 0,
-    onError: "abort",
   };
 }
 
 /** 开始节点默认：固定中文名「开始」（i18n 无关常量，画布展示由 name
  * 承载）、空输入变量表 */
 export function newStartNode(id: string): StartNode {
-  return { id, name: "开始", kind: "start", variables: [] };
+  return {
+    id,
+    name: "开始",
+    onError: "abort",
+    kind: "start",
+    variables: [],
+  };
 }
 
 /** 代码节点默认：bash 起步、空脚本、30s 超时、text 输出（python 语言
@@ -132,6 +141,7 @@ export function newCodeNode(id: string): CodeNode {
   return {
     id,
     name: "",
+    onError: "abort",
     kind: "code",
     language: "bash",
     pythonCommand: "python",
@@ -237,6 +247,7 @@ export function newHttpNode(id: string): HttpNode {
   return {
     id,
     name: "",
+    onError: "abort",
     kind: "http",
     method: "GET",
     url: "",
@@ -263,7 +274,13 @@ export function suggestHttpBodyType(
 
 /** 文件读取节点默认：空路径（工作空间内相对/绝对皆可） */
 export function newFileReadNode(id: string): FileReadNode {
-  return { id, name: "", kind: "fileRead", path: "" };
+  return {
+    id,
+    name: "",
+    onError: "abort",
+    kind: "fileRead",
+    path: "",
+  };
 }
 
 /** 通知节点默认：空标题、仅桌面通知（webhook 关） */
@@ -271,6 +288,7 @@ export function newNotifyNode(id: string): NotifyNode {
   return {
     id,
     name: "",
+    onError: "abort",
     kind: "notify",
     title: "",
     body: "",
@@ -284,6 +302,7 @@ export function newSubflowNode(id: string): SubflowNode {
   return {
     id,
     name: "",
+    onError: "abort",
     kind: "subflow",
     graphId: 0,
     inputs: [],
@@ -297,6 +316,7 @@ export function newIterateNode(id: string): IterateNode {
   return {
     id,
     name: "",
+    onError: "abort",
     kind: "iterate",
     loopMode: "array",
     itemsSource: "",
@@ -311,7 +331,14 @@ export function newIterateNode(id: string): IterateNode {
 
 /** 资料库检索节点默认：空关键词、最多 5 段命中 */
 export function newLibrarySearchNode(id: string): LibrarySearchNode {
-  return { id, name: "", kind: "librarySearch", keywords: "", maxResults: 5 };
+  return {
+    id,
+    name: "",
+    onError: "abort",
+    kind: "librarySearch",
+    keywords: "",
+    maxResults: 5,
+  };
 }
 
 /** 节点类型切换：id/name/分支配置保留、其余专属字段按目标类型重建/
@@ -646,6 +673,7 @@ export function newJsonParseNode(id: string): JsonParseNode {
   return {
     id,
     name: "",
+    onError: "abort",
     kind: "jsonParse",
     source: "",
     path: "",
@@ -655,7 +683,13 @@ export function newJsonParseNode(id: string): JsonParseNode {
 
 /** JSON 序列化节点默认：空来源 */
 export function newJsonStringifyNode(id: string): JsonStringifyNode {
-  return { id, name: "", kind: "jsonStringify", source: "" };
+  return {
+    id,
+    name: "",
+    onError: "abort",
+    kind: "jsonStringify",
+    source: "",
+  };
 }
 
 /** 条件分支节点默认：单分支空条件（引导配置） */
@@ -663,6 +697,7 @@ export function newConditionNode(id: string): ConditionNode {
   return {
     id,
     name: "",
+    onError: "abort",
     kind: "condition",
     branches: [{ name: "分支一", conditions: [] }],
   };
@@ -673,6 +708,7 @@ export function newIntentNode(id: string): IntentNode {
   return {
     id,
     name: "",
+    onError: "abort",
     kind: "intent",
     modelId: 0,
     querySource: "{{input.query}}",
@@ -689,6 +725,7 @@ export function newFileWriteNode(id: string): FileWriteNode {
   return {
     id,
     name: "",
+    onError: "abort",
     kind: "fileWrite",
     path: "",
     mode: "append",
@@ -698,7 +735,14 @@ export function newFileWriteNode(id: string): FileWriteNode {
 
 /** 文档提取节点默认：64KB 截断 */
 export function newDocExtractNode(id: string): DocExtractNode {
-  return { id, name: "", kind: "docExtract", path: "", maxChars: 64_000 };
+  return {
+    id,
+    name: "",
+    onError: "abort",
+    kind: "docExtract",
+    path: "",
+    maxChars: 64_000,
+  };
 }
 
 /** 图像生成节点默认：openai 协议、modelId 0 占位（zod 拦保存引导先选
@@ -707,6 +751,7 @@ export function newImageGenNode(id: string): ImageGenNode {
   return {
     id,
     name: "",
+    onError: "abort",
     kind: "imageGen",
     protocol: "openai",
     modelId: 0,
@@ -719,7 +764,13 @@ export function newImageGenNode(id: string): ImageGenNode {
 
 /** 延时节点默认：60s */
 export function newDelayNode(id: string): DelayNode {
-  return { id, name: "", kind: "delay", seconds: 60 };
+  return {
+    id,
+    name: "",
+    onError: "abort",
+    kind: "delay",
+    seconds: 60,
+  };
 }
 
 /** 向量化入库节点默认：空集合/条目/文本，模型 0 占位（选 Embedding 模型），
@@ -728,6 +779,7 @@ export function newVectorizeNode(id: string): VectorizeNode {
   return {
     id,
     name: "",
+    onError: "abort",
     kind: "vectorize",
     collection: "",
     sourceName: "",
@@ -744,6 +796,7 @@ export function newVectorSearchNode(id: string): VectorSearchNode {
   return {
     id,
     name: "",
+    onError: "abort",
     kind: "vectorSearch",
     collection: "",
     searchQuery: "",
@@ -761,6 +814,7 @@ export function newHybridSearchNode(id: string): HybridSearchNode {
   return {
     id,
     name: "",
+    onError: "abort",
     kind: "hybridSearch",
     searchQuery: "",
     collection: "",
@@ -777,6 +831,7 @@ export function newRerankNode(id: string): RerankNode {
   return {
     id,
     name: "",
+    onError: "abort",
     kind: "rerank",
     query: "",
     sourceNodeId: "",
@@ -790,6 +845,7 @@ export function newDatabaseNode(id: string): DatabaseNode {
   return {
     id,
     name: "",
+    onError: "abort",
     kind: "database",
     engine: "sqlite",
     sqlitePath: "",
@@ -811,6 +867,7 @@ export function newExcelReadNode(id: string): ExcelReadNode {
   return {
     id,
     name: "",
+    onError: "abort",
     kind: "excelRead",
     path: "",
     sheet: "",
@@ -823,6 +880,7 @@ export function newExcelWriteNode(id: string): ExcelWriteNode {
   return {
     id,
     name: "",
+    onError: "abort",
     kind: "excelWrite",
     path: "",
     sheet: "Sheet1",
@@ -835,6 +893,7 @@ export function newCsvReadNode(id: string): CsvReadNode {
   return {
     id,
     name: "",
+    onError: "abort",
     kind: "csvRead",
     path: "",
     delimiter: "comma",
@@ -844,7 +903,14 @@ export function newCsvReadNode(id: string): CsvReadNode {
 
 /** CSV 写入节点默认：空行数据 */
 export function newCsvWriteNode(id: string): CsvWriteNode {
-  return { id, name: "", kind: "csvWrite", path: "", rowsSource: "" };
+  return {
+    id,
+    name: "",
+    onError: "abort",
+    kind: "csvWrite",
+    path: "",
+    rowsSource: "",
+  };
 }
 
 /** 变量节点默认：单变量空赋值 */
@@ -852,6 +918,7 @@ export function newVariableNode(id: string): VariableNode {
   return {
     id,
     name: "",
+    onError: "abort",
     kind: "variable",
     assignments: [{ name: "value", source: "", ops: [] }],
   };
@@ -862,6 +929,7 @@ export function newAggregateNode(id: string): AggregateNode {
   return {
     id,
     name: "",
+    onError: "abort",
     kind: "aggregate",
     source: "",
     ops: [{ type: "count" }],
@@ -873,6 +941,7 @@ export function newEmailNode(id: string): EmailNode {
   return {
     id,
     name: "",
+    onError: "abort",
     kind: "email",
     host: "",
     port: 465,
@@ -889,13 +958,25 @@ export function newEmailNode(id: string): EmailNode {
 
 /** 聚合节点默认：空模板 */
 export function newMergeNode(id: string): MergeNode {
-  return { id, name: "", kind: "merge", template: "" };
+  return {
+    id,
+    name: "",
+    onError: "abort",
+    kind: "merge",
+    template: "",
+  };
 }
 
 /** 审批挂起节点默认（A1 批 Task 4）：空说明（interrupt payload 的
  * summary 模板） */
 export function newApproveNode(id: string): ApproveNode {
-  return { id, name: "", kind: "approve", summary: "" };
+  return {
+    id,
+    name: "",
+    onError: "abort",
+    kind: "approve",
+    summary: "",
+  };
 }
 
 /** kind → 默认节点工厂注册表（switchNodeKind 类型切换 / 加节点 / 空图

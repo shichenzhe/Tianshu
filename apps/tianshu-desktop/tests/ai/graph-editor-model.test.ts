@@ -54,20 +54,21 @@ const validJson: GraphJson = {
     {
       id: "collect",
       name: "收集",
+      onError: "abort",
       kind: "llm",
       modelId: 3,
       prompt: "收集 {{input.topic}}",
       tools: false,
       outputMode: "text",
       // 异常处理默认与 schema 同口径（draftChanged 比对串，缺字段会被
-      // zod default 补齐导致往返不一致）
+      // zod default 补齐导致往返不一致）；键序也要同 zod 输出：基础字段在前
       timeoutMs: 180_000,
       retries: 0,
-      onError: "abort",
     },
     {
       id: "report",
       name: "成文",
+      onError: "abort",
       kind: "llm",
       modelId: 3,
       prompt: "基于 {{nodes.collect.output}} 成文",
@@ -75,7 +76,6 @@ const validJson: GraphJson = {
       outputMode: "text",
       timeoutMs: 180_000,
       retries: 0,
-      onError: "abort",
     },
   ],
   edges: [
@@ -293,6 +293,7 @@ describe("节点结构化编辑", () => {
     expect(FACTORY.start("s1")).toEqual({
       id: "s1",
       name: "开始",
+      onError: "abort",
       kind: "start",
       variables: [],
     });
@@ -304,6 +305,7 @@ describe("节点结构化编辑", () => {
     expect(FACTORY.hybridSearch("h1")).toEqual({
       id: "h1",
       name: "",
+      onError: "abort",
       kind: "hybridSearch",
       searchQuery: "",
       collection: "",
@@ -321,6 +323,7 @@ describe("节点结构化编辑", () => {
     expect(FACTORY.rerank("r1")).toEqual({
       id: "r1",
       name: "",
+      onError: "abort",
       kind: "rerank",
       query: "",
       sourceNodeId: "",

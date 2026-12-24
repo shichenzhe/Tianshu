@@ -605,6 +605,7 @@ describe("ensureStartNode（无 start 图自动补齐：AI 技能落库与存量
     expect(next.nodes).toContainEqual({
       id: "start",
       name: "开始",
+      onError: "abort",
       kind: "start",
       variables: [],
     });

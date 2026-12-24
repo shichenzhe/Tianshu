@@ -291,6 +291,27 @@ const forkGraph = (id: number) =>
       edge("slow", "END"),
     ],
   );
+/** 一分二的慢支路配上默认值：它失败时转降级，以 errorOutput 作为输出 */
+const forkGraphWithSlowDefault = (
+  id: number,
+  errorOutput: string,
+): GraphRow => {
+  const fork = forkGraph(id);
+  const json = JSON.parse(fork.graphJson) as {
+    nodes: Array<Record<string, unknown>>;
+  };
+  return {
+    ...fork,
+    graphJson: JSON.stringify({
+      ...json,
+      nodes: json.nodes.map((node) =>
+        node.id === "slow"
+          ? { ...node, onError: "defaultValue", errorOutput }
+          : node,
+      ),
+    }),
+  };
+};
 /** 让资料库检索的端口挂在闸上 */
 const behindGate = (gate: ReturnType<typeof deferred>) => () =>
   gate.promise.then(() => []);
@@ -727,6 +748,34 @@ describe("失败收尾（设计 §6.4）", () => {
     expect(entryOf(trace, "slow")).toMatchObject({ status: "failed" });
   });
 
+  /** 慢的那支是在「一支已失败、等在途节点」期间降级的：它的默认值要进
+   *  失败收尾带回的 nodeOutputs */
+  it("并行两支，一支先失败、另一支降级 → 运行失败，nodeOutputs 带降级那支的默认值", async () => {
+    vi.stubGlobal("fetch", failingFetch());
+    const gate = deferred();
+    const { ports, finishedRuns, pushes } = makeParallelPorts(
+      fakeModel,
+      behindGate(gate),
+    );
+    installGraphExecutor(ports);
+    const run = runGraphToResult({
+      ...baseParams,
+      graph: forkGraphWithSlowDefault(27, "慢的默认值"),
+    });
+    await pushedWith(pushes, "fast", "failed");
+    gate.reject(new Error("disk down"));
+    const result = await run;
+    expect(result.status).toBe("failed");
+    expect(result.nodeOutputs).toEqual({ a: "A", slow: "慢的默认值" });
+    expect(entryOf(traceOf(finishedRuns), "slow")).toMatchObject({
+      status: "success",
+      fallback: { code: expect.any(String) },
+    });
+    expect(
+      pushes.filter((p) => p.nodeId === "slow").map((p) => p.status),
+    ).toEqual(["running", "degraded"]);
+  });
+
   it("等在途节点期间用户中断 → 立刻收尾为 user_aborted；之后才结束的节点不改写这次运行", async () => {
     vi.stubGlobal("fetch", failingFetch());
     const gate = deferred();
@@ -743,11 +792,11 @@ describe("失败收尾（设计 §6.4）", () => {
     });
     await pushedWith(pushes, "fast", "failed");
     controller.abort(new Error("USER_CANCELLED"));
-    const outcome = await Promise.race([
-      run.then(() => "已收尾"),
-      sleep(1500).then(() => "还在等"),
-    ]);
-    expect(outcome).toBe("已收尾");
+    // 放行前就收尾 → 拿到结果对象；1500ms 还没收尾 → null
+    const outcome = await Promise.race([run, sleep(1500).then(() => null)]);
+    expect(outcome).not.toBeNull();
+    // 收尾时只有 a 正常返回过
+    expect(outcome?.nodeOutputs).toEqual({ a: "A" });
     expect(finishEvents[0]).toMatchObject({
       status: "failed",
       error: { code: "user_aborted" },
@@ -758,6 +807,8 @@ describe("失败收尾（设计 §6.4）", () => {
     await pushedWith(pushes, "slow", "success");
     expect(finishedRuns).toHaveLength(1);
     expect(finishedRuns[0].graphTrace).toBe(finalized);
+    // 迟到的节点不改写已经交出去的结果
+    expect(outcome?.nodeOutputs).toEqual({ a: "A" });
   });
 
   it("同一步两个节点都失败 → 运行错误归到第一个失败的节点", async () => {

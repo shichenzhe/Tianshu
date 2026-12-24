@@ -15,6 +15,7 @@ import {
   graphExecutor,
   installGraphExecutor,
   resetGraphExecutor,
+  testSingleNode,
   type GraphExecutorDeps,
   type GraphExecutorPorts,
   type GraphRow,
@@ -805,5 +806,41 @@ describe("clipDetail 留首尾", () => {
     expect(out.startsWith("头".repeat(500))).toBe(true);
     expect(out.endsWith("尾行")).toBe(true);
     expect(out).toContain("…（已省略 2002 字符）…");
+  });
+});
+
+describe("testSingleNode", () => {
+  const failingModel = {
+    invoke: vi.fn(async () => {
+      throw new Error("boom");
+    }),
+  };
+  const soloLlm = (over: object = {}) => ({
+    id: "solo",
+    name: "单测",
+    kind: "llm",
+    modelId: 1,
+    prompt: "就 {{input.a}} 写一句",
+    tools: false,
+    outputMode: "text",
+    ...over,
+  });
+  const paramsOf = (node: object) =>
+    ({
+      node,
+      inputs: { a: "A" },
+      nodes: {},
+      workspace: { id: 9, directoryPath: null },
+      userId: 1,
+    }) as never;
+
+  it("失败分支带回 detail", async () => {
+    const { ports } = makePorts(failingModel);
+    installGraphExecutor(ports);
+    const result = await testSingleNode(paramsOf(soloLlm()));
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.detail).toContain("boom");
+    }
   });
 });

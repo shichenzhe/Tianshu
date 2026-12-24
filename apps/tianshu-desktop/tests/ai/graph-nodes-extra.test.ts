@@ -1131,6 +1131,25 @@ describe("testSingleNode（单节点测试）", () => {
       expect(result.code).toBe("file_missing");
     }
   });
+
+  it("代码节点非零退出：详情带回收集到的全部 stderr", async () => {
+    const { testSingleNode } =
+      await import("../../electron/domains/ai/orchestration/graph-executor");
+    const result = await testSingleNode({
+      node: loudNode,
+      inputs: {},
+      nodes: {},
+      workspace: { id: 9, directoryPath: workspaceDir },
+      userId: 1,
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.code).toBe("code_exit_nonzero");
+      expect(result.detail).toContain("HEAD");
+      expect(result.detail).toContain("TAIL-LINE");
+      expect(result.detail).not.toContain("已省略");
+    }
+  });
 });
 
 /** better-sqlite3 探测：动态 import 经 vitest alias 命中 .native-node 的

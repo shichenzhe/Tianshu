@@ -16,6 +16,7 @@ import {
   classifyCodeFailure,
   clipDetail,
   codeBranchOutcome,
+  ERROR_DETAIL_LIMIT,
   retryAsync,
   toNodeFailure,
   toNodeUpdate,
@@ -144,8 +145,16 @@ export async function runCodeScript(
         node.id,
         code,
         message,
-        // 完整 stderr 进 detail（trace/消息可查全貌；收集上限 64KB）
-        outcome.stderr !== "" ? clipDetail(outcome.stderr) : undefined,
+        // 完整 stderr 进 detail（trace/消息可查全貌）：图运行里留 4096
+        // 字符；即席执行（单节点测试，runId 为空）取满收集上限 64KB
+        outcome.stderr !== ""
+          ? clipDetail(
+              outcome.stderr,
+              ctx.runId === null
+                ? CODE_OUTPUT_LIMIT
+                : ERROR_DETAIL_LIMIT,
+            )
+          : undefined,
       );
     }
     return outcome.stdout;

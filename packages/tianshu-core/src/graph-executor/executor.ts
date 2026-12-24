@@ -926,6 +926,13 @@ function notifyNodeStatus(
   }
 }
 
+/** 单节点测试的结果：失败分支的 detail 是失败详情（代码节点 stderr / 模型
+ *  报错堆栈 / HTTP 响应体），有才带；成功分支带 fallback = 节点失败后按
+ *  出错策略用了默认值 */
+export type TestSingleNodeResult =
+  | { ok: true; output: string; fallback?: { code: string; message: string } }
+  | { ok: false; code: string; message: string; detail?: string };
+
 /** 单节点测试（Coze 式）：轻量构造 ctx 单跑该节点 handler——不落 run
  * 记录；即席执行不留痕（Coze 式，节点详情行 runId=null 不落）；nodeStatus
  * 不推（无图运行态）。inputs/nodes 由前端从占位符表单构造 */
@@ -935,9 +942,7 @@ export async function testSingleNode(params: {
   nodes: Record<string, { output: string }>;
   workspace: { id: number; directoryPath: string | null };
   userId: number;
-}): Promise<
-  { ok: true; output: string } | { ok: false; code: string; message: string }
-> {
+}): Promise<TestSingleNodeResult> {
   const abort = new AbortController().signal;
   // approve 节点前置拒绝（A1 批 Task 4）：即席执行无 checkpointer/无挂起
   // 恢复语义（interrupt() 无 saver 抛错、吞掉即静默直通）——显式可读
@@ -986,7 +991,12 @@ export async function testSingleNode(params: {
     return { ok: true, output };
   } catch (e) {
     const failure = toNodeFailure(params.node, e);
-    return { ok: false, code: failure.code, message: failure.message };
+    return {
+      ok: false,
+      code: failure.code,
+      message: failure.message,
+      ...(failure.detail ? { detail: failure.detail } : {}),
+    };
   }
 }
 

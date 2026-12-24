@@ -8,7 +8,8 @@
  * - addEdge(START, 入口) 直连合法（setEntryPoint 已废弃并推荐此法），无需 __entry__ 空节点
  * - recursionLimit 属 invoke 的 RunnableConfig，非 compile 选项——故返回 { graph, config }
  * - 图内 END 常量为 "__end__"，GraphJson 的 to 哨兵是 "END"，挂边时须翻译
- * - 未写入的 LastValue 通道读取得 undefined（不抛错），route 缺省或未映射均走 __fallback__
+ * - `nodeRoutes` 里没有或未映射（含运行期脏值）回落 __fallback__→END；
+ *   `route` 通道停写、只留给升级前的检查点
  * - compile 口透出（A1 批 Task 1）：checkpointer/interruptBefore/
  *   interruptAfter 经 GraphCompileOptions 直落 StateGraph.compile()——
  *   仅已定义键透传，缺席/全空即无参调用（透传前行为逐字节一致） */
@@ -37,8 +38,9 @@ export interface GraphRunState {
    *  挂起的检查点续跑，加载不报错后可删 */
   route?: string;
   /** 按节点记的路由表（来源节点 id → 路由值）：同一步多个节点各写各的，
-   *  执行了却没写路由的节点也读不到别人留下的值 */
-  nodeRoutes?: Record<string, string>;
+   *  执行了却没写路由的节点也读不到别人留下的值。有条件出边的节点没写
+   *  路由时自己的键记成 undefined——不留上一轮的路由值（P2-19） */
+  nodeRoutes?: Record<string, string | undefined>;
 }
 
 export type NodeHandler = (
@@ -84,16 +86,19 @@ const GraphState = Annotation.Root({
   }),
 });
 
-/** handler 返回的 route（单个分支值）→ 按节点记的路由表更新；没有 route
- *  时原样返回（去掉 route 键——那个通道已停写） */
+/** handler 返回的 route（单个分支值）→ 按节点记的路由表更新。没写 route
+ * 时：有条件出边的节点（branched）把自己的键写成 undefined——条件节点没
+ * 命中又没配兜底、分支类节点降级都会执行了却没写路由，上一轮的路由值
+ * 留着的话，环里不命中的那一轮会走回边直到递归上限（P2-19）；其余节点
+ * 原样返回。`route` 通道已停写，它的键一律去掉 */
 export function withNodeRoute(
   nodeId: string,
   update: Partial<GraphRunState>,
+  branched = false,
 ): Partial<GraphRunState> {
   const { route, ...rest } = update;
-  return route === undefined
-    ? rest
-    : { ...rest, nodeRoutes: { [nodeId]: route } };
+  if (route !== undefined) return { ...rest, nodeRoutes: { [nodeId]: route } };
+  return branched ? { ...rest, nodeRoutes: { [nodeId]: undefined } } : rest;
 }
 
 /** 纯函数：直连边原样保留；条件边按 from 聚合成 route 值 → 目标映射 */
@@ -141,6 +146,7 @@ function findEntryNode(json: GraphJson) {
 function buildNodeActions(
   json: GraphJson,
   handlers: Record<string, NodeHandler>,
+  branched: Set<string>,
 ) {
   const nodeActions: Record<string, NodeHandler> = {};
   for (const node of json.nodes) {
@@ -149,7 +155,7 @@ function buildNodeActions(
       throw new Error(`graph_invalid: 节点缺执行器: ${node.id}`);
     }
     nodeActions[node.id] = async (state) =>
-      withNodeRoute(node.id, await handler(state));
+      withNodeRoute(node.id, await handler(state), branched.has(node.id));
   }
   return nodeActions;
 }
@@ -178,7 +184,9 @@ function assembleGraph(
   const entry = findEntryNode(json);
   const { direct, conditional } = buildEdgePlan(json);
   const graph = new StateGraph(GraphState)
-    .addNode(buildNodeActions(json, handlers))
+    .addNode(
+      buildNodeActions(json, handlers, new Set(conditional.map((c) => c.from))),
+    )
     .addEdge(START, entry.id);
   for (const edge of direct) {
     graph.addEdge(edge.from, toDestination(edge.to));

@@ -394,17 +394,19 @@ describe("approve 挂起面（真 MemorySaver）", () => {
     ).toEqual(["running"]);
   });
 
-  it("用例 4：升级前挂起的检查点缺 nodeRoutes → 续跑仍按决议路由；路由值记在 nodeRoutes、不再写 route 通道", async () => {
+  it("用例 4：升级前挂起的检查点缺 nodeRoutes → 续跑仍按决议路由；路由值记在 nodeRoutes、不再写 route 通道；旧通道里陈旧的路由值不被读", async () => {
     const first = await runToInterrupted([{ ok: true, content: "周报草稿" }]);
     const config = {
       configurable: {
         thread_id: `graph-${approveGraph.id}-run-${first.interruptedRunId}`,
       },
     };
-    // 模拟升级前落盘的检查点：那时还没有 nodeRoutes 通道
+    // 模拟升级前落盘的检查点：那时还没有 nodeRoutes 通道，路由值写在
+    // 旧通道里——留一个与决议相反的陈旧值，续跑不得读它
     const tuple = await first.saver.getTuple(config);
-    delete (tuple!.checkpoint.channel_values as Record<string, unknown>)
-      .nodeRoutes;
+    const values = tuple!.checkpoint.channel_values as Record<string, unknown>;
+    delete values.nodeRoutes;
+    values.route = "false";
     await first.saver.put(config, tuple!.checkpoint, tuple!.metadata);
     const { model } = scriptedModel([{ ok: true, content: "已发布" }]);
     installGraphExecutor({
@@ -432,7 +434,7 @@ describe("approve 挂起面（真 MemorySaver）", () => {
     const after = (await first.saver.getTuple(config))!.checkpoint
       .channel_values as Record<string, unknown>;
     expect(after.nodeRoutes).toEqual({ gate: "true" });
-    expect(after.route).toBeUndefined();
+    expect(after.route).toBe("false");
   });
 });
 

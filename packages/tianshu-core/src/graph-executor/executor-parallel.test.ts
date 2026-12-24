@@ -247,6 +247,15 @@ const failingFetch = () =>
   vi.fn(async () => {
     throw new Error("ECONNREFUSED");
   });
+/** 第一次请求失败、之后成功的 fetch：环图第一轮降级、第二轮正常 */
+const flakyFetch = () =>
+  vi
+    .fn()
+    .mockRejectedValueOnce(new Error("ECONNREFUSED"))
+    .mockResolvedValue({
+      ok: true,
+      text: async () => "ok",
+    } as Response);
 /** 慢节点：卡在资料库检索的端口上，由用例放行 */
 const slowNode = (id: string) => ({
   id,
@@ -516,20 +525,43 @@ describe("失败转降级（设计 §6.2 / §6.3）", () => {
     }
   });
 
-  /** 环的收口走条件节点的 fallback，不靠「不命中」：节点上一轮的路由值会
-   *  留在 state 里，不命中的那一轮照样走回边、直到递归上限（存量限制，
-   *  引擎未改）——所以这里每轮都写路由：命中走回边，其余落 fallback */
+  it("环里靠「不命中」收口：条件节点第二轮没命中又没配兜底 → 落到结束，不再沿上一轮的路由转到递归上限", async () => {
+    vi.stubGlobal("fetch", flakyFetch());
+    const { ports, finishedRuns, rows } = makeParallelPorts();
+    installGraphExecutor(ports);
+    const status = await executeGraphRun({
+      ...baseParams,
+      graph: graphOf(
+        30,
+        [
+          http("work", { onError: "defaultValue", errorOutput: "兜底" }),
+          condition("check", "work", "兜底"),
+        ],
+        [
+          edge("start", "work"),
+          edge("work", "check"),
+          branchEdge("check", "yes", "work"),
+        ],
+      ),
+    });
+    expect(status).toBe("success");
+    expect(traceOf(finishedRuns).map((e) => [e.id, e.status])).toEqual([
+      ["work", "success"],
+      ["check", "success"],
+      ["work", "success"],
+      ["check", "success"],
+    ]);
+    expect(
+      rows()
+        .filter((row) => row.nodeId === "work")
+        .map((row) => row.round),
+    ).toEqual([1, 2]);
+  });
+
+  /** 这里钉的是 fallback 收口：每轮都写路由，不靠「不命中」落到结束
+   *  （那条路由由上面一条用例钉） */
   it("环图：同一个节点第一轮降级、第二轮正常 → 第二轮不沿用第一轮的失败记录，两轮各一行", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi
-        .fn()
-        .mockRejectedValueOnce(new Error("ECONNREFUSED"))
-        .mockResolvedValue({
-          ok: true,
-          text: async () => "ok",
-        } as Response),
-    );
+    vi.stubGlobal("fetch", flakyFetch());
     const { ports, finishedRuns, rows } = makeParallelPorts();
     installGraphExecutor(ports);
     const status = await executeGraphRun({

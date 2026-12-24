@@ -762,20 +762,33 @@ async function finishStarvedJoins(
 }
 
 /** 等在途节点结束（设计 §6.4）：不设等待上限——每个节点有自己的超时；
- *  运行被中止时不再等，用户随时可以中断 */
+ *  运行被中止时不再等，用户随时可以中断。等完把中止信号的监听摘掉 */
 async function settleInflight(ctx: NodeContext): Promise<void> {
   if (ctx.inflight.size === 0) return;
-  await Promise.race([
-    Promise.allSettled([...ctx.inflight]),
-    aborted(ctx.abort),
-  ]);
+  const wait = aborted(ctx.abort);
+  try {
+    await Promise.race([Promise.allSettled([...ctx.inflight]), wait.promise]);
+  } finally {
+    wait.dispose();
+  }
 }
 
-function aborted(signal: AbortSignal): Promise<void> {
-  if (signal.aborted) return Promise.resolve();
-  return new Promise((resolve) => {
-    signal.addEventListener("abort", () => resolve(), { once: true });
+/** 等信号的中止。dispose 摘掉监听——用完即摘，不在信号上留监听器 */
+function aborted(signal: AbortSignal): {
+  promise: Promise<void>;
+  dispose: () => void;
+} {
+  let dispose = () => {};
+  const promise = new Promise<void>((resolve) => {
+    if (signal.aborted) {
+      resolve();
+      return;
+    }
+    const onAbort = () => resolve();
+    signal.addEventListener("abort", onAbort, { once: true });
+    dispose = () => signal.removeEventListener("abort", onAbort);
   });
+  return { promise, dispose };
 }
 
 /** 终点 output：trace 最后一个 success 节点在终态 state 的完整值

@@ -2,6 +2,7 @@
 // 用例 1–3（用例 4 在 executor-interrupt.test.ts）。不起真模型：llm 走
 // createChatModel 端口。后面两个任务的用例（失败转降级、失败收尾）也进
 // 本文件，用到的东西到时再加——共享包的 ESLint 把没用到的变量当错误。
+import { getEventListeners } from "node:events";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import type { GraphRunState } from "../graph-compiler";
@@ -53,6 +54,9 @@ function makeParallelPorts(
     nodeId: string;
     status: string;
   }> = [];
+  /** 推送面的先后次序：节点状态与运行收尾各记一笔（收尾在慢支路之后这类
+   *  断言不再靠 sleep 猜时序） */
+  const timeline: string[] = [];
   const finishEvents: Array<{
     runId: number;
     graphId: number;
@@ -102,11 +106,13 @@ function makeParallelPorts(
     // 推送面：no-op 记录
     pushNodeStatus: (payload) => {
       pushes.push(payload);
+      timeline.push(`node:${payload.nodeId}:${payload.status}`);
     },
     notify: () => "shown",
     emitAutomationChanged: () => {},
     publishRunFinished: (payload) => {
       finishEvents.push(payload);
+      timeline.push(`run:${payload.status}`);
     },
     // 路径面
     skillsDir: () => "/tmp/tianshu-core-parallel/skills",
@@ -150,6 +156,7 @@ function makeParallelPorts(
     finishedRuns,
     finishEvents,
     pushes,
+    timeline,
     rows: () => [...rows.values()],
   };
 }
@@ -1030,18 +1037,20 @@ describe("失败收尾（设计 §6.4）", () => {
   it("用例 24：并行两支，一支先失败、另一支慢 → 慢的那支结束后才收尾；它的 trace 是 success、节点行在、输出在 nodeOutputs 里", async () => {
     vi.stubGlobal("fetch", failingFetch());
     const gate = deferred();
-    const { ports, finishedRuns, pushes, rows } = makeParallelPorts(
+    const { ports, finishedRuns, pushes, rows, timeline } = makeParallelPorts(
       fakeModel,
       behindGate(gate),
     );
     installGraphExecutor(ports);
     const run = runGraphToResult({ ...baseParams, graph: forkGraph(21) });
     await pushedWith(pushes, "fast", "failed");
-    await sleep(20);
-    expect(finishedRuns).toHaveLength(0);
     gate.resolve();
     const result = await run;
     expect(result.status).toBe("failed");
+    // 收尾在慢支路之后：时间线上它的 success 先于运行的 failed
+    expect(timeline.indexOf("node:slow:success")).toBeLessThan(
+      timeline.indexOf("run:failed"),
+    );
     expect(statusOf(traceOf(finishedRuns), "slow")).toBe("success");
     expect(rows().filter((row) => row.nodeId === "slow")).toMatchObject([
       { status: "success" },
@@ -1154,6 +1163,23 @@ describe("失败收尾（设计 §6.4）", () => {
       code: "http_request_failed",
       formatted: expect.stringMatching(/^node:f1 /),
     });
+  });
+
+  it("等在途节点结束后，运行的中止信号上不留监听器", async () => {
+    vi.stubGlobal("fetch", failingFetch());
+    const gate = deferred();
+    const { ports, pushes } = makeParallelPorts(fakeModel, behindGate(gate));
+    installGraphExecutor(ports);
+    const controller = new AbortController();
+    const run = runGraphToResult({
+      ...baseParams,
+      abort: controller.signal,
+      graph: forkGraph(54),
+    });
+    await pushedWith(pushes, "fast", "failed");
+    gate.resolve();
+    expect((await run).status).toBe("failed");
+    expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
   });
 });
 

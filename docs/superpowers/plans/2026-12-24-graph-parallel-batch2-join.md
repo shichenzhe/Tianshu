@@ -945,13 +945,49 @@ describe("汇合等齐：闸门（设计 §5.4）", () => {
     expect(await checkRounds(plain)).toEqual([1, 2]);
     expect(await checkRounds({ ...plain, waitForAll: true })).toEqual([1, 2]);
   });
+
+  it("环下游的等齐节点（自身不在环上）→ 不提前执行，每轮被环侧的节点再触发一次、照常执行，不判饿死", async () => {
+    vi.stubGlobal("fetch", flakyFetch());
+    const fixture = makeParallelPorts();
+    installGraphExecutor(fixture.ports);
+    const status = await executeGraphRun({
+      ...baseParams,
+      graph: graphOf(
+        39,
+        [
+          echo("seed", "S"),
+          http("work", { onError: "defaultValue", errorOutput: "兜底" }),
+          condition("check", "work", "兜底"),
+          join("j", "{{nodes.seed.output}}+{{nodes.check.output}}"),
+        ],
+        [
+          edge("start", "seed"),
+          edge("start", "work"),
+          edge("seed", "j"),
+          edge("work", "check"),
+          edge("check", "j"),
+          branchEdge("check", "yes", "work"),
+          edge("j", "END"),
+        ],
+      ),
+    });
+    expect(status).toBe("success");
+    const trace = traceOf(fixture.finishedRuns);
+    const joins = trace.filter((e) => e.id === "j");
+    expect(joins.map((e) => e.status)).toEqual(["success", "success"]);
+    // 第一次执行在环侧的 check 第一轮之后——没有因为 seed 到了就提前跑
+    expect(trace.indexOf(entryOf(trace, "check")!)).toBeLessThan(
+      trace.indexOf(joins[0]),
+    );
+    expect(rowsOf(fixture, "j").map((row) => row.round)).toEqual([1, 2]);
+  });
 });
 ```
 
 - [ ] **步骤 2：跑它，确认红**
 
 Run: `npx vitest run --config vitest.packages.config.ts packages/tianshu-core/src/graph-executor/executor-parallel.test.ts`
-Expected: 5 条新用例里 2 条红——用例 5 与用例 11 红在 `result.status`（实际 `"failed"`：汇合节点被提前触发，模板里的上游输出还不存在，报 `template_ref_missing`）。用例 15 与 Review Focus 2 / 3 守的是现状，实现前就绿（在报告里写明哪几条是守现状的）。
+Expected: 6 条新用例里 3 条红——用例 5、用例 11 与「环下游的等齐节点」红在 `result.status`（实际 `"failed"`：汇合节点被提前触发，模板里的上游输出还不存在，报 `template_ref_missing`）。用例 15 与 Review Focus 2 / 3 守的是现状，实现前就绿（在报告里写明哪几条是守现状的）。
 
 - [ ] **步骤 3：实现**
 
@@ -1058,7 +1094,7 @@ function wrapNodeHandler(
 - [ ] **步骤 4：跑它，确认绿**
 
 Run: 同步骤 2
-Expected: 全部通过（任务 1 之后 21 条 + 5 = 26）。
+Expected: 全部通过（任务 1 之后 21 条 + 6 = 27）。
 
 - [ ] **步骤 5：验证**
 
@@ -1277,7 +1313,7 @@ function assembleGraph(
 - [ ] **步骤 4：跑它，确认绿**
 
 Run: 同步骤 2
-Expected: 全部通过（任务 4 之后 26 条 + 3 = 29）。
+Expected: 全部通过（任务 4 之后 27 条 + 3 = 30）。
 
 - [ ] **步骤 5：验证**
 
@@ -1744,7 +1780,7 @@ function branchRouter(
 - [ ] **步骤 4：跑它，确认绿**
 
 Run: 同步骤 2
-Expected: 全部通过（任务 5 之后 29 条 + 11 = 40）。
+Expected: 全部通过（任务 5 之后 30 条 + 11 = 41）。
 
 - [ ] **步骤 5：验证**
 
@@ -1932,7 +1968,7 @@ async function finishStarvedJoins(
 - [ ] **步骤 4：跑它，确认绿**
 
 Run: 同步骤 2
-Expected: 全部通过（任务 6 之后 40 条 + 2 = 42）。
+Expected: 全部通过（任务 6 之后 41 条 + 2 = 43）。
 
 - [ ] **步骤 5：写挂起续跑的用例（守现状）**
 
@@ -2214,7 +2250,7 @@ function aborted(signal: AbortSignal): {
 - [ ] **步骤 4：跑它，确认绿**
 
 Run: 同步骤 2
-Expected: 全部通过（42 + 1 = 43）。
+Expected: 全部通过（43 + 1 = 44）。
 
 - [ ] **步骤 5：提交监听器这一处**
 
@@ -2342,7 +2378,7 @@ const countingFetch = () => {
 - [ ] **步骤 7：跑这两个文件**
 
 Run: `npx vitest run --config vitest.packages.config.ts packages/tianshu-core/src/graph-executor/executor-parallel.test.ts`；`cd /d/workspace/Tianshu/apps/tianshu-desktop && npx vitest run tests/ai/graph-hybrid.test.ts`
-Expected: 43 + 2（沿用开始时间、两轮都降级）= 45 条全过；hybrid 全过。**「两轮都降级」如果红，先别改用例**——按实现里的根因查（定位标记 `failureMarks` 按节点 id 存，第二轮的失败行要覆盖到第 2 轮那一行），在报告里写明。
+Expected: 44 + 2（沿用开始时间、两轮都降级）= 46 条全过；hybrid 全过。**「两轮都降级」如果红，先别改用例**——按实现里的根因查（定位标记 `failureMarks` 按节点 id 存，第二轮的失败行要覆盖到第 2 轮那一行），在报告里写明。
 
 - [ ] **步骤 8：验证**
 
@@ -2402,7 +2438,7 @@ git commit -m "test(graph): 清第一批留下的测试欠账——环里两轮�
 2. `npm run typecheck` → 退出码 0；`npx tsc --noEmit -p apps/tianshu-server/tsconfig.json` → 退出码 0；`npm run typecheck -w apps/tianshu-mobile` → 退出码 0。
 3. `npm run lint` → 退出码 0。
 4. `npm run check:drift` → 0 条告警。
-5. `npm run test:packages` → 全过（批 1 终树 1126 过 / 24 跳过；本批新增 43 条——`graph-join.test.ts` 16、执行核两份测试文件 25 + 2——预期 1169 过 / 24 跳过）。
+5. `npm run test:packages` → 全过（批 1 终树 1126 过 / 24 跳过；本批新增 44 条——`graph-join.test.ts` 16、执行核两份测试文件 26 + 2——预期 1170 过 / 24 跳过）。
 6. 服务端图相关的 jest：`npm test -w apps/tianshu-server -- graph workflow` → 全过。服务端全量 jest 有本机环境基线失败，不在这里跑。
 7. 桌面相关文件单跑：`cd /d/workspace/Tianshu/apps/tianshu-desktop && npx vitest run tests/ai/graph-compiler.test.ts tests/ai/graph-executor.test.ts tests/ai/graph-schema.test.ts tests/ai/graph-node-error-policy.test.ts tests/ai/graph-hybrid.test.ts` → 全过。
 8. 桌面全量（跑的时候不要改源码）：在 `apps/tianshu-desktop` 下 `npx vitest run --reporter=json --outputFile=C:/Users/38099/AppData/Local/Temp/tianshu-graph-ai/full-parallel-batch2.json > C:/Users/38099/AppData/Local/Temp/tianshu-graph-ai/full-parallel-batch2.out 2>&1`，然后 `node C:/Users/38099/AppData/Local/Temp/tianshu-graph-ai/probe-vs-baseline.cjs C:/Users/38099/AppData/Local/Temp/tianshu-graph-ai/full-parallel-batch2.json C:/Users/38099/AppData/Local/Temp/tianshu-graph-ai/full-parallel-batch1-final2.json` → 与基线逐文件对照，没有基线外的失败文件。
@@ -2440,7 +2476,7 @@ git commit -m "docs(graph): 汇合等齐的用户面条目与设计笔记订正�
 | 环里靠「不命中」收口（P2-19） | 任务 1：环图新用例、用例 4 补陈旧 `route` 值 |
 | `waitForAll` 不改规范形态、环上保存期拦下（用例 14） | 任务 2：`graph-schema.test.ts` 两条 |
 | 入边三种状态、唤醒判定、饿死判定 | 任务 3：`graph-join.test.ts` 16 条 |
-| 闸门：只执行一次、跳过不留痕（用例 5 / 11 / 15 / 16） | 任务 4：5 条（含 Review Focus 2 / 3） |
+| 闸门：只执行一次、跳过不留痕（用例 5 / 11 / 15 / 16）；环上的等齐节点与环下游的等齐节点 | 任务 4：6 条（含 Review Focus 2 / 3） |
 | 跳过 / 空转不触发下游 | 任务 5：3 条；任务 6 的空转用例带下游 k |
 | 唤醒（用例 6 / 7 / 8 / 9 / 10 / 12；Review Focus 1） | 任务 6：11 条 |
 | 饿死判失败（用例 13；Review Focus 4）、挂起续跑（用例 17；Review Focus 5） | 任务 7：3 条 |

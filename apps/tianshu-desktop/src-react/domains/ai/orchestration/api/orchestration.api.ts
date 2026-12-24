@@ -134,6 +134,11 @@ export interface GraphTemplate {
  * 出引用清单展示（提示先解除任务引用再删） */
 export const GRAPH_IN_USE_ERROR = "GRAPH_IN_USE:";
 
+/** 与执行核 `TestSingleNodeResult` 同形（手写镜像，两处一起改） */
+export type TestNodeOutcome =
+  | { ok: true; output: string; fallback?: { code: string; message: string } }
+  | { ok: false; code: string; message: string; detail?: string };
+
 export class GraphApi {
   static async list(): Promise<GraphRecord[]> {
     return routeInvoke({ ch: "orchestration:list", args: [] }, (connId) =>
@@ -395,9 +400,7 @@ export class GraphApi {
     inputs: Record<string, string>,
     nodes: Record<string, { output: string }>,
     workspaceId: number,
-  ): Promise<
-    { ok: true; output: string } | { ok: false; code: string; message: string }
-  > {
+  ): Promise<TestNodeOutcome> {
     rejectOnRemote("单节点测试");
     return invoke("orchestration:testNode", node, inputs, nodes, workspaceId);
   }

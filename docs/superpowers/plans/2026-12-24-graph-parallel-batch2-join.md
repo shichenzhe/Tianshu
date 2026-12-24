@@ -17,7 +17,7 @@
 - `route` 通道的定义留在 `GraphState` 里不再写（升级前挂起的检查点续跑要用）。
 - 没勾 `waitForAll` 的节点闸门不介入：包装层对它的处理与改动前一致，汇合节点的触发次数不变。
 - 跳过与空转：不执行 handler、不推节点状态、不写 trace、不写节点行。
-- 勾了 `waitForAll` 的节点，出边一律走条件边：跳过 / 空转不触发下游，真执行了（状态里有它的输出）才放行（LangGraph 的节点只要执行过就激活出边，与写了什么无关——计划期实验 `join-spike7.cjs` 实测）。
+- 勾了 `waitForAll` 的节点，出边一律走条件边：跳过 / 空转不触发下游，真执行了才放行——执行过、且最近一次触发没有被闸门跳过（`ranOnLastTrigger`；执行期订正，见「与设计的出入」第 1 条）（LangGraph 的节点只要执行过就激活出边，与写了什么无关——计划期实验 `join-spike7.cjs` 实测）。
 - 唤醒键形如 `__wake__:<汇合节点 id>`；**没有可唤醒的汇合节点时，路由函数照旧只返回单个值**。
 - 等待计数 `joinWait` / `joinHandled`：`Record<汇合节点 id, 次数>`，按键取最大值，带缺省值 `{}`。
 - 挂起路径（等审批）不做饿死检查：那时汇合点在等是正常的。
@@ -1114,15 +1114,16 @@ git commit -m "feat(graph): 等齐节点的闸门——有必等的入边就跳�
 
 LangGraph 的节点只要执行过就激活它的出边，与它写了什么无关——闸门的跳过与空转也是一次「执行」。不设防的话，等齐节点每跳过一次，下游就被提前触发一次：第一次下游拿不到它的输出（引用了就报模板变量未定义），整次运行失败。计划期的一次性实验（汇合点后面挂一个普通节点）：不设防时下游被执行 3 次、前 2 次都拿不到输出；出边设防后只在汇合之后执行 1 次。设计 §5.1 的十六个场景里汇合点都直连 END，没测到这一条，已作为执行期订正补进设计 §5.4。
 
-做法：勾了 `waitForAll` 的节点，出边一律走条件边——直连出边改成一组条件边（目标全放行或全不放行）；条件出边的路由函数开头先判「来源这次真执行了没有」。放行条件是状态里有这个节点的输出。
+做法：勾了 `waitForAll` 的节点，出边一律走条件边——直连出边改成一组条件边（目标全放行或全不放行）；条件出边的路由函数开头先判「来源这次真执行了没有」。放行条件是「这次触发真执行了」（`ranOnLastTrigger`——任务评审后订正：只看状态里有没有它的输出不够，环下游的等齐节点第二轮被跳过时照旧放行）。
 
 **Files:**
 - Modify: `packages/tianshu-core/src/graph-compiler.ts`（`assembleGraph` 拆成三段连边；文件头注释补一条；`buildNodeActions` 的头注释补上 `branched` 与清键）
-- Test: `packages/tianshu-core/src/graph-executor/executor-parallel.test.ts`、`packages/tianshu-core/src/graph-compiler.test.ts`（`withNodeRoute` 的两条单测——任务 1 评审留下的小账）
+- Modify: `packages/tianshu-core/src/graph-join.ts`（`ranOnLastTrigger`——评审后订正的放行条件）
+- Test: `packages/tianshu-core/src/graph-executor/executor-parallel.test.ts`、`packages/tianshu-core/src/graph-compiler.test.ts`（`withNodeRoute` 的两条单测——任务 1 评审留下的小账）、`packages/tianshu-core/src/graph-join.test.ts`（`ranOnLastTrigger` 三条）
 
 **Interfaces:**
 - Consumes: 任务 3 的 `waitingJoinIds` / `hasRun`；任务 4 的闸门。
-- Produces: 编译层内部判定 `waitsForAll(json: GraphJson, nodeId: string): boolean`（任务 6 的路由函数也用）。
+- Produces: 编译层内部判定 `waitsForAll(json: GraphJson, nodeId: string): boolean`（任务 6 的路由函数也用）；`ranOnLastTrigger(state: GraphRunState, id: string): boolean`（`graph-join.ts` 导出，出边放行的条件——任务 6 的路由函数也用）。
 
 - [ ] **步骤 1：写失败的测试**
 
@@ -1212,6 +1213,151 @@ describe("汇合等齐：跳过的节点不触发下游（设计 §5.4）", () =
 });
 ```
 
+评审后补的（任务 5 的修复轮——放行条件订正成「这次触发真执行了」，见步骤 3 的 `ranOnLastTrigger`；控制器已在原判定的代码上预跑过）：
+
+`condition` 之后加一个文件级的节点构造函数：
+
+```ts
+/** 两个分支的条件节点：{{nodes.<source>.output}} 等于第一个值走 yes、等于第二个值走 no */
+const twoWay = (
+  id: string,
+  source: string,
+  yesValue: string,
+  noValue: string,
+) => ({
+  id,
+  name: id,
+  kind: "condition",
+  branches: [
+    {
+      name: "yes",
+      conditions: [
+        {
+          source: `{{nodes.${source}.output}}`,
+          operator: "eq",
+          value: yesValue,
+        },
+      ],
+    },
+    {
+      name: "no",
+      conditions: [
+        {
+          source: `{{nodes.${source}.output}}`,
+          operator: "eq",
+          value: noValue,
+        },
+      ],
+    },
+  ],
+});
+```
+
+上面那个 describe 的末尾（第三条用例之后）加两条：
+
+```ts
+  it("环下游的等齐节点：第二轮被提前触发而跳过 → 下游不跟着多跑，等它真执行了才带下游走第二轮", async () => {
+    vi.stubGlobal("fetch", flakyFetch());
+    const fixture = makeParallelPorts();
+    installGraphExecutor(fixture.ports);
+    const result = await runGraphToResult({
+      ...baseParams,
+      graph: graphOf(
+        56,
+        [
+          http("work", { onError: "defaultValue", errorOutput: "兜底" }),
+          twoWay("check", "work", "兜底", "ok"),
+          echo("fix", "X"),
+          join("j", "汇总 {{nodes.work.output}}"),
+          echo("k", "之后 {{nodes.j.output}}"),
+        ],
+        [
+          edge("start", "work"),
+          edge("work", "check"),
+          edge("check", "j"),
+          branchEdge("check", "yes", "work"),
+          branchEdge("check", "no", "fix"),
+          edge("fix", "j"),
+          edge("j", "k"),
+          edge("k", "END"),
+        ],
+      ),
+    });
+    expect(result.status).toBe("success");
+    expect(rowsOf(fixture, "j").map((row) => row.round)).toEqual([1, 2]);
+    expect(rowsOf(fixture, "k").map((row) => row.round)).toEqual([1, 2]);
+    expect(
+      traceOf(fixture.finishedRuns)
+        .filter((e) => e.id === "k")
+        .map((e) => e.outputPreview),
+    ).toEqual(["之后 汇总 兜底", "之后 汇总 ok"]);
+  });
+
+  it("环上游的等齐条件节点：第二轮被跳过时不沿上一轮的路由往下走（守现状——跳过的那次执行也清掉了自己的路由）", async () => {
+    vi.stubGlobal("fetch", flakyFetch());
+    const fixture = makeParallelPorts();
+    installGraphExecutor(fixture.ports);
+    const result = await runGraphToResult({
+      ...baseParams,
+      graph: graphOf(
+        57,
+        [
+          http("work", { onError: "defaultValue", errorOutput: "兜底" }),
+          twoWay("check", "work", "兜底", "ok"),
+          echo("fix", "X"),
+          { ...twoWay("cj", "work", "兜底", "ok"), waitForAll: true },
+          echo("a", "A"),
+          echo("b", "B"),
+        ],
+        [
+          edge("start", "work"),
+          edge("work", "check"),
+          edge("check", "cj"),
+          branchEdge("check", "yes", "work"),
+          branchEdge("check", "no", "fix"),
+          edge("fix", "cj"),
+          branchEdge("cj", "yes", "a"),
+          branchEdge("cj", "no", "b"),
+          edge("a", "END"),
+          edge("b", "END"),
+        ],
+      ),
+    });
+    expect(result.status).toBe("success");
+    expect(rowsOf(fixture, "cj").map((row) => row.round)).toEqual([1, 2]);
+    expect(rowsOf(fixture, "a").map((row) => row.round)).toEqual([1]);
+    expect(rowsOf(fixture, "b").map((row) => row.round)).toEqual([1]);
+  });
+```
+
+第一条在原判定下红在 k 的轮次（实际 `[1, 2, 3]`：第二轮 j 被闸门跳过时，它上一轮的输出还在，出边照旧放行，k 带着旧输出多跑一次）；第二条守现状、原本就绿（闸门跳过的那次执行同样经过 `withNodeRoute`，上一轮的路由被清掉、路由函数回落 END）。
+
+`packages/tianshu-core/src/graph-join.test.ts` 的 import 里补 `ranOnLastTrigger`，文件末尾加：
+
+```ts
+describe("ranOnLastTrigger：这次触发真的执行了没有（出边放行的条件）", () => {
+  const counted = (ran: string[], joinWait: number, joinHandled: number) => ({
+    ...stateOf(ran),
+    joinWait: { j: joinWait },
+    joinHandled: { j: joinHandled },
+  });
+
+  it("没执行过 → 不算；执行过、且最近一次没被跳过（两个计数相等）→ 算", () => {
+    expect(ranOnLastTrigger(counted([], 0, 0), "j")).toBe(false);
+    expect(ranOnLastTrigger(counted(["j"], 0, 0), "j")).toBe(true);
+    expect(ranOnLastTrigger(counted(["j"], 2, 2), "j")).toBe(true);
+  });
+
+  it("执行过、但这次被闸门跳过（在等比已处理多一次）→ 不算", () => {
+    expect(ranOnLastTrigger(counted(["j"], 2, 1), "j")).toBe(false);
+  });
+
+  it("升级前的检查点没有计数 → 按相等处理，只看执行过没有", () => {
+    expect(ranOnLastTrigger(stateOf(["j"]), "j")).toBe(true);
+    expect(ranOnLastTrigger(stateOf([]), "j")).toBe(false);
+  });
+});
+```
 顺手一处（任务 4 评审留下的小账）：「汇合等齐：闸门（设计 §5.4）」describe 里 Review Focus 2 那条用例开头的 `vi.stubGlobal("fetch", flakyFetch());` 删掉——这条用例一个节点都不执行，桩是多余的（`afterEach` 照旧解除打桩）。
 
 另外，`packages/tianshu-core/src/graph-compiler.test.ts` 末尾追加（import 里补上 `withNodeRoute`）——任务 1 评审留下的小账：「只对有条件出边的节点清键」原先没有断言钉住。`toStrictEqual` 认 `undefined` 键，钉的正是「清成 undefined」与「不写这个键」的区别：
@@ -1235,13 +1381,28 @@ describe("withNodeRoute（并行汇合批 2）", () => {
 - [ ] **步骤 2：跑它，确认红**
 
 Run: `npx vitest run --config vitest.packages.config.ts packages/tianshu-core/src/graph-executor/executor-parallel.test.ts`
-Expected: 3 条新用例里 2 条红——前两条红在 `result.status`（实际 `"failed"`：下游被跳过的汇合节点带起来，第一次执行时 `{{nodes.j.output}}` 还不存在，报 `template_ref_missing`）。第三条守的是条件出边那一路，实现前就绿（来源没写路由时本来就回落到 END）。`npx vitest run --config vitest.packages.config.ts packages/tianshu-core/src/graph-compiler.test.ts` → 10 条全过（8 + 2，守现状）。
+Expected: 3 条新用例里 2 条红——前两条红在 `result.status`（实际 `"failed"`：下游被跳过的汇合节点带起来，第一次执行时 `{{nodes.j.output}}` 还不存在，报 `template_ref_missing`）。第三条守的是条件出边那一路，实现前就绿（来源没写路由时本来就回落到 END）。评审后补的两条：「环下游的等齐节点：第二轮被提前触发而跳过」在原判定下红在 k 的轮次（实际 `[1, 2, 3]`），「环上游的等齐条件节点」守现状、原本就绿；`graph-join.test.ts` 的三条单测在 `ranOnLastTrigger` 加进去之前红在「不是函数」。`npx vitest run --config vitest.packages.config.ts packages/tianshu-core/src/graph-compiler.test.ts` → 10 条全过（8 + 2，守现状）。
 
 - [ ] **步骤 3：实现**
 
 `graph-compiler.ts`：
 
-1. import：`import { hasRun, waitingJoinIds } from "./graph-join";`
+1. import：`import { ranOnLastTrigger, waitingJoinIds } from "./graph-join";`
+
+   `graph-join.ts` 里 `hasRun` 之后加（放行条件，评审后订正）：
+
+```ts
+/** 这次触发真的执行了（设计 §5.4，出边放行的条件）：执行过，且最近一次
+ *  触发没有被闸门跳过——跳过会让「在等」比「已处理」多一次，执行把「已处理」
+ *  记到与「在等」相同。只看「执行过」不够：环下游的等齐节点每轮重新触发，
+ *  跳过的那一轮它上一轮的输出还在 */
+export function ranOnLastTrigger(state: GraphRunState, id: string): boolean {
+  return (
+    hasRun(state, id) &&
+    (state.joinWait?.[id] ?? 0) === (state.joinHandled?.[id] ?? 0)
+  );
+}
+```
 2. `assembleGraph` 拆成三段连边，新函数放在它上方：
 
 ```ts
@@ -1272,8 +1433,8 @@ function addDirectEdges(graph: GraphBuilder, json: GraphJson): void {
   }
 }
 
-/** 勾了等齐的节点的直连出边：改成条件边，真执行了（状态里有它的输出）才把
- *  每条出边的目标一并放行——跳过 / 空转时不往下走 */
+/** 勾了等齐的节点的直连出边：改成条件边，这次触发真执行了才把每条出边的
+ *  目标一并放行——跳过 / 空转时不往下走（判定见 ranOnLastTrigger） */
 function addJoinOutEdges(graph: GraphBuilder, json: GraphJson): void {
   for (const joinId of waitingJoinIds(json)) {
     const outs = json.edges.filter(
@@ -1287,7 +1448,7 @@ function addJoinOutEdges(graph: GraphBuilder, json: GraphJson): void {
     graph.addConditionalEdges(
       joinId,
       (state: GraphRunState) =>
-        hasRun(state, joinId) ? Object.keys(pathMap) : [],
+        ranOnLastTrigger(state, joinId) ? Object.keys(pathMap) : [],
       pathMap,
     );
   }
@@ -1305,8 +1466,9 @@ function addBranchEdges(graph: GraphBuilder, json: GraphJson): void {
     graph.addConditionalEdges(
       from,
       (state: GraphRunState): string | string[] => {
-        // 来源勾了等齐：这次是跳过 / 空转（还没它的输出）就不往下走
-        if (waitsForAll(json, from) && !hasRun(state, from)) return [];
+        // 来源勾了等齐：这次是跳过 / 空转就不往下走（跳过的那次执行也清掉了自己的路由，本会回落 END）
+        if (waitsForAll(json, from) && !ranOnLastTrigger(state, from))
+          return [];
         const route = state.nodeRoutes?.[from] ?? ROUTE_FALLBACK;
         return pathMap[route] !== undefined ? route : ROUTE_FALLBACK;
       },
@@ -1343,7 +1505,7 @@ function assembleGraph(
 - [ ] **步骤 4：跑它，确认绿**
 
 Run: 同步骤 2
-Expected: 全部通过（任务 4 之后 27 条 + 3 = 30）；`graph-compiler.test.ts` 10 条全过。
+Expected: 全部通过（任务 4 之后 27 条 + 3 + 2 = 32）；`graph-compiler.test.ts` 10 条全过；`graph-join.test.ts` 19 条全过（16 + 3）。
 
 - [ ] **步骤 5：验证**
 
@@ -1352,7 +1514,7 @@ Run: `npm --prefix packages/tianshu-core run build`；根 `npm run typecheck`；
 - [ ] **步骤 6：提交**
 
 ```bash
-git add packages/tianshu-core/src/graph-compiler.ts packages/tianshu-core/src/graph-compiler.test.ts packages/tianshu-core/src/graph-executor/executor-parallel.test.ts
+git add packages/tianshu-core/src/graph-compiler.ts packages/tianshu-core/src/graph-compiler.test.ts packages/tianshu-core/src/graph-executor/executor-parallel.test.ts packages/tianshu-core/src/graph-join.ts packages/tianshu-core/src/graph-join.test.ts
 git commit -m "fix(graph): 跳过或空转的等齐节点不触发下游——它的出边改成条件边，真执行了才放行"
 ```
 
@@ -1742,8 +1904,8 @@ Expected: 11 条新用例里 6 条红——用例 6、Review Focus 1、用例 12
 
 `graph-compiler.ts`：
 
-1. import：`import { hasRun, reachableFrom, wakeKey, wakesJoin, waitingJoinIds } from "./graph-join";`
-2. `assembleGraph` 上方加两个函数，把 `addBranchEdges` 里条件边的 `pathMap` 拼装与路由函数挪进去（路由函数开头那两行「来源没执行就不往下走」原样带过来）：
+1. import（prettier 会折成多行）：`import { ranOnLastTrigger, reachableFrom, wakeKey, wakesJoin, waitingJoinIds } from "./graph-join";`
+2. `assembleGraph` 上方加两个函数，把 `addBranchEdges` 里条件边的 `pathMap` 拼装与路由函数挪进去（路由函数开头那行「来源这次没真执行就不往下走」带过来，判定用 `ranOnLastTrigger`；`waitsForAll` 是编译期的常量，提到路由函数外面算一次——任务 5 评审留下的小账）：
 
 ```ts
 /** 条件边的 pathMap：路由值 → 目标，外加从这个节点可达的等齐汇合点的
@@ -1779,8 +1941,9 @@ function branchRouter(
   pathMap: Record<string, string>,
   wakeable: string[],
 ) {
+  const gated = waitsForAll(json, from);
   return (state: GraphRunState): string | string[] => {
-    if (waitsForAll(json, from) && !hasRun(state, from)) return [];
+    if (gated && !ranOnLastTrigger(state, from)) return [];
     const route = state.nodeRoutes?.[from] ?? ROUTE_FALLBACK;
     const key = pathMap[route] !== undefined ? route : ROUTE_FALLBACK;
     // 这次决定本来就走向那个汇合节点时不必再带唤醒键（同一个目标只列一次）
@@ -1810,7 +1973,7 @@ function branchRouter(
 - [ ] **步骤 4：跑它，确认绿**
 
 Run: 同步骤 2
-Expected: 全部通过（任务 5 之后 30 条 + 11 = 41）。
+Expected: 全部通过（任务 5 之后 32 条 + 11 = 43）。
 
 - [ ] **步骤 5：验证**
 
@@ -1996,7 +2159,7 @@ async function finishStarvedJoins(
 - [ ] **步骤 4：跑它，确认绿**
 
 Run: 同步骤 2
-Expected: 全部通过（任务 6 之后 41 条 + 2 = 43）。
+Expected: 全部通过（任务 6 之后 43 条 + 2 = 45）。
 
 - [ ] **步骤 5：写挂起续跑的用例（守现状）**
 
@@ -2281,7 +2444,7 @@ function aborted(signal: AbortSignal): {
 - [ ] **步骤 4：跑它，确认绿**
 
 Run: 同步骤 2
-Expected: 全部通过（43 + 1 = 44）。
+Expected: 全部通过（45 + 1 = 46）。
 
 - [ ] **步骤 5：提交监听器这一处**
 
@@ -2440,7 +2603,7 @@ const countingFetch = () => {
 - [ ] **步骤 7：跑这三个文件**
 
 Run: `npx vitest run --config vitest.packages.config.ts packages/tianshu-core/src/graph-executor/executor-parallel.test.ts`；`cd /d/workspace/Tianshu/apps/tianshu-desktop && npx vitest run tests/ai/graph-hybrid.test.ts`
-Expected: 44 + 2（沿用开始时间、两轮都降级）= 46 条全过；hybrid 全过；`npx vitest run tests/ai/graph-schema.test.ts` → 52 条全过（51 + 自环）；`npx vitest run --config vitest.packages.config.ts packages/tianshu-core/src/graph-join.test.ts` → 21 条全过（16 + 5）。**「两轮都降级」如果红，先别改用例**——按实现里的根因查（定位标记 `failureMarks` 按节点 id 存，第二轮的失败行要覆盖到第 2 轮那一行），在报告里写明。
+Expected: 46 + 2（沿用开始时间、两轮都降级）= 48 条全过；hybrid 全过；`npx vitest run tests/ai/graph-schema.test.ts` → 52 条全过（51 + 自环）；`npx vitest run --config vitest.packages.config.ts packages/tianshu-core/src/graph-join.test.ts` → 24 条全过（16 + 3 + 5）。**「两轮都降级」如果红，先别改用例**——按实现里的根因查（定位标记 `failureMarks` 按节点 id 存，第二轮的失败行要覆盖到第 2 轮那一行），在报告里写明。
 
 - [ ] **步骤 8：验证**
 
@@ -2501,7 +2664,7 @@ git commit -m "test(graph): 清第一批留下的测试欠账——环里两轮�
 2. `npm run typecheck` → 退出码 0；`npx tsc --noEmit -p apps/tianshu-server/tsconfig.json` → 退出码 0；`npm run typecheck -w apps/tianshu-mobile` → 退出码 0。
 3. `npm run lint` → 退出码 0。
 4. `npm run check:drift` → 0 条告警。
-5. `npm run test:packages` → 全过（批 1 终树 1126 过 / 24 跳过；本批新增 51 条——`graph-join.test.ts` 21、`graph-compiler.test.ts` 2、执行核两份测试文件 26 + 2——预期 1177 过 / 24 跳过）。
+5. `npm run test:packages` → 全过（批 1 终树 1126 过 / 24 跳过；本批新增 56 条——`graph-join.test.ts` 24、`graph-compiler.test.ts` 2、执行核两份测试文件 28 + 2——预期 1182 过 / 24 跳过）。
 6. 服务端图相关的 jest：`npm test -w apps/tianshu-server -- graph workflow` → 全过。服务端全量 jest 有本机环境基线失败，不在这里跑。
 7. 桌面相关文件单跑：`cd /d/workspace/Tianshu/apps/tianshu-desktop && npx vitest run tests/ai/graph-compiler.test.ts tests/ai/graph-executor.test.ts tests/ai/graph-schema.test.ts tests/ai/graph-node-error-policy.test.ts tests/ai/graph-hybrid.test.ts` → 全过。
 8. 桌面全量（跑的时候不要改源码）：在 `apps/tianshu-desktop` 下 `npx vitest run --reporter=json --outputFile=C:/Users/38099/AppData/Local/Temp/tianshu-graph-ai/full-parallel-batch2.json > C:/Users/38099/AppData/Local/Temp/tianshu-graph-ai/full-parallel-batch2.out 2>&1`，然后 `node C:/Users/38099/AppData/Local/Temp/tianshu-graph-ai/probe-vs-baseline.cjs C:/Users/38099/AppData/Local/Temp/tianshu-graph-ai/full-parallel-batch2.json C:/Users/38099/AppData/Local/Temp/tianshu-graph-ai/full-parallel-batch1-final2.json` → 与基线逐文件对照，没有基线外的失败文件。
@@ -2520,7 +2683,7 @@ git commit -m "docs(graph): 汇合等齐的用户面条目与设计笔记订正�
 
 写计划时对着代码与实验定下的，执行时按这里为准：
 
-1. **出边设防（设计没写，实验补的）**。LangGraph 的节点只要执行过就激活它的出边，与写了什么无关；闸门的跳过 / 空转也是一次执行。设计 §5.1 的十六个场景里汇合点都直连 END，没测到「汇合点后面还挂普通节点」——计划期实验（`join-spike7.cjs`）里下游被执行 3 次、前 2 次拿不到输出。订正：勾了 `waitForAll` 的节点出边一律走条件边，真执行了才放行（任务 5）。已补进设计 §5.1 / §5.4 / §11。
+1. **出边设防（设计没写，实验补的）**。LangGraph 的节点只要执行过就激活它的出边，与写了什么无关；闸门的跳过 / 空转也是一次执行。设计 §5.1 的十六个场景里汇合点都直连 END，没测到「汇合点后面还挂普通节点」——计划期实验（`join-spike7.cjs`）里下游被执行 3 次、前 2 次拿不到输出。订正：勾了 `waitForAll` 的节点出边一律走条件边，真执行了才放行（任务 5）。已补进设计 §5.1 / §5.4 / §11。**执行期二次订正（任务 5 评审，2026-12-25）**：放行条件不是「状态里有它的输出」——那只说明执行过，不说明这次触发真执行了。环下游的等齐节点每轮重新触发，第二轮被闸门跳过时直连出边照旧放行，下游带着上一轮的旧输出多跑一次（控制器在原判定的代码上预跑复现：k 跑了 3 次）。改成「执行过，且最近一次触发没有被跳过」（`ranOnLastTrigger`：「在等」与「已处理」相等）。实验（`join-spike11.cjs` / `join-spike12.cjs`）：多轮场景修好，九个无环场景的执行轨迹逐字节不变。条件出边那一处的守卫在真实引擎里原本被任务 1 的清键挡着（闸门跳过的那次执行同样经过 `withNodeRoute`），一并换成同一个判定。
 2. **`waitForAll` 用 `.optional()`**，不用 `.default(false)`：zod 的 default 会改规范形态，没勾的节点解析后会多出一个 `waitForAll: false`，存量工作流一保存就多一处 diff。
 3. **P2-19 的清键只对有条件出边的节点生效**：其余节点没有路由值可清，多写一个 `nodeRoutes` 更新只会让它们每次执行都多一次通道写入。
 4. **饿死用例经 `deps.compileStateGraph` 注入**：真实图里凑不出稳定复现的饿死，兜底是给「判定有漏洞」准备的；`deps` 是现成的注入缝，不为一条用例给执行核开口子。
@@ -2538,9 +2701,9 @@ git commit -m "docs(graph): 汇合等齐的用户面条目与设计笔记订正�
 | --- | --- |
 | 环里靠「不命中」收口（P2-19） | 任务 1：环图新用例、用例 4 补陈旧 `route` 值；任务 5：`withNodeRoute` 清键的两条单测 |
 | `waitForAll` 不改规范形态、环上保存期拦下（用例 14） | 任务 2：`graph-schema.test.ts` 两条 |
-| 入边三种状态、唤醒判定、饿死判定 | 任务 3：`graph-join.test.ts` 16 条；任务 8 补钉 5 条（条件边直连汇合点、决定者是直接上游等） |
+| 入边三种状态、唤醒判定、饿死判定、出边放行条件 | 任务 3：`graph-join.test.ts` 16 条；任务 5 修复波补 `ranOnLastTrigger` 3 条；任务 8 补钉 5 条（条件边直连汇合点、决定者是直接上游等） |
 | 闸门：只执行一次、跳过不留痕（用例 5 / 11 / 15 / 16）；环上的等齐节点在运行期被拦下（Review Focus 2）与环下游的等齐节点 | 任务 4：6 条（含 Review Focus 2 / 3） |
-| 跳过 / 空转不触发下游 | 任务 5：3 条；任务 6 的空转用例带下游 k |
+| 跳过 / 空转不触发下游 | 任务 5：3 条 + 修复波的 2 条（环下游的等齐节点第二轮被跳过、环上游的等齐条件节点）；任务 6 的空转用例带下游 k |
 | 唤醒（用例 6 / 7 / 8 / 9 / 10 / 12；Review Focus 1） | 任务 6：11 条 |
 | 饿死判失败（用例 13；Review Focus 4）、挂起续跑（用例 17；Review Focus 5） | 任务 7：3 条 |
 | 第一批留下的测试欠账 | 任务 8 |

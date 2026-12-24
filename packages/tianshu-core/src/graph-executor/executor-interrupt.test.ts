@@ -264,6 +264,69 @@ const approveGraph: GraphRow = {
   }),
 };
 
+/** 汇合 × 审批：fast（1 跳）与审批节点的 true 分支都连到等齐的 j——审批
+ *  挂起期间 j 在等（用例 17） */
+const joinApproveGraph: GraphRow = {
+  id: 6,
+  userId: 1,
+  graphJson: JSON.stringify({
+    version: 1,
+    inputSchema: {},
+    nodes: [
+      { id: "start", name: "开始", kind: "start", variables: [] },
+      {
+        id: "fast",
+        name: "快",
+        kind: "llm",
+        modelId: 1,
+        prompt: "快",
+        tools: false,
+        outputMode: "text",
+      },
+      {
+        id: "p1",
+        name: "一",
+        kind: "llm",
+        modelId: 1,
+        prompt: "一",
+        tools: false,
+        outputMode: "text",
+      },
+      {
+        id: "p2",
+        name: "二",
+        kind: "llm",
+        modelId: 1,
+        prompt: "二",
+        tools: false,
+        outputMode: "text",
+      },
+      { id: "gate", name: "审批", kind: "approve", summary: "继续？" },
+      {
+        id: "j",
+        name: "汇总",
+        kind: "merge",
+        template: "{{nodes.fast.output}}+{{nodes.gate.output}}",
+        waitForAll: true,
+      },
+    ],
+    edges: [
+      { from: "start", to: "fast" },
+      { from: "start", to: "p1" },
+      { from: "p1", to: "p2" },
+      { from: "p2", to: "gate" },
+      { from: "fast", to: "j" },
+      { from: "gate", to: "j", condition: { type: "branch", value: "true" } },
+      {
+        from: "gate",
+        to: "END",
+        condition: { type: "branch", value: "false" },
+      },
+      { from: "j", to: "END" },
+    ],
+  }),
+};
+
 const baseParams = {
   task: null,
   triggerType: "manual" as const,
@@ -779,4 +842,104 @@ describe("GraphInterrupt 穿透守卫（注入式逐面钉）", () => {
       expect(["success", "failed", "interrupted"]).toContain(status);
     },
   );
+});
+
+describe("汇合等齐 × 挂起续跑（用例 17）", () => {
+  const threadConfig = {
+    configurable: { thread_id: `graph-${joinApproveGraph.id}-run-9` },
+  };
+  const channels = async (saver: MemorySaver) =>
+    (await saver.getTuple(threadConfig))!.checkpoint.channel_values as Record<
+      string,
+      unknown
+    >;
+  /** 续跑用的装配：同一个 saver、不调模型（审批节点不走模型） */
+  const resumeInstall = (
+    fixture: ReturnType<typeof makeInterruptPorts>,
+    saver: MemorySaver,
+  ) =>
+    installGraphExecutor({
+      ...fixture.ports,
+      graphCompileOptions: () => ({ checkpointer: saver }),
+    });
+
+  /** 跑到审批挂起：返回夹具与 saver（三个 llm 节点各调一次模型） */
+  async function runJoinToInterrupted() {
+    const fixture = makeInterruptPorts();
+    const { model } = scriptedModel([
+      { ok: true, content: "x" },
+      { ok: true, content: "x" },
+      { ok: true, content: "x" },
+    ]);
+    const saver = new MemorySaver();
+    installGraphExecutor({
+      ...fixture.ports,
+      createChatModel: () => model as unknown as BaseChatModel,
+      graphCompileOptions: () => ({ checkpointer: saver }),
+    });
+    const status = await executeGraphRun({
+      ...baseParams,
+      graph: joinApproveGraph,
+      inputs: {},
+      attempt: 1,
+    });
+    expect(status).toBe("interrupted");
+    return { fixture, saver };
+  }
+
+  it("用例 17：审批挂起期间汇合节点在等；决议通过后续跑，它执行一次、带着先到的那支，计数留在检查点里", async () => {
+    const { fixture, saver } = await runJoinToInterrupted();
+    expect(await channels(saver)).toMatchObject({ joinWait: { j: 1 } });
+    resumeInstall(fixture, saver);
+    const status = await executeGraphRun({
+      ...baseParams,
+      graph: joinApproveGraph,
+      inputs: {},
+      attempt: 1,
+      resumeFromRunId: 9,
+      resumePayload: true,
+    });
+    expect(status).toBe("success");
+    expect(fixture.finishedRuns[1]).toMatchObject({
+      runId: 10,
+      status: "success",
+    });
+    const trace = JSON.parse(
+      fixture.finishedRuns[1].graphTrace,
+    ) as TraceEntry[];
+    expect(
+      trace
+        .filter((e) => e.inheritedRunId === undefined)
+        .map((e) => [e.id, e.status, e.outputPreview]),
+    ).toEqual([
+      ["gate", "success", "true"],
+      ["j", "success", "x+true"],
+    ]);
+    expect(await channels(saver)).toMatchObject({
+      joinWait: { j: 1 },
+      joinHandled: { j: 1 },
+    });
+  });
+
+  it("Review Focus 5：升级前挂起的检查点没有等齐计数 → 续跑照常成功，汇合节点不判饿死", async () => {
+    const { fixture, saver } = await runJoinToInterrupted();
+    // 模拟升级前落盘的检查点：那时还没有这两个通道
+    const tuple = (await saver.getTuple(threadConfig))!;
+    const values = tuple.checkpoint.channel_values as Record<string, unknown>;
+    delete values.joinWait;
+    delete values.joinHandled;
+    await saver.put(threadConfig, tuple.checkpoint, tuple.metadata);
+    resumeInstall(fixture, saver);
+    const status = await executeGraphRun({
+      ...baseParams,
+      graph: joinApproveGraph,
+      inputs: {},
+      attempt: 1,
+      resumeFromRunId: 9,
+      resumePayload: true,
+    });
+    expect(status).toBe("success");
+    expect(fixture.finishedRuns[1]).toMatchObject({ status: "success" });
+    expect(await channels(saver)).toMatchObject({ joinHandled: { j: 0 } });
+  });
 });

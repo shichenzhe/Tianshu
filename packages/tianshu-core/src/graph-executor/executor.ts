@@ -26,7 +26,7 @@ import {
   parseInputSchema,
 } from "../graph-inputs";
 import { validateGraph, type GraphJson, type GraphNode } from "../graph-schema";
-import { joinVerdict } from "../graph-join";
+import { joinVerdict, starvedJoins } from "../graph-join";
 import { clipNodeIo } from "./node-overflow";
 import { AgentStreamOptions, GraphExecutorPorts, SkillInfo } from "./ports";
 import { HumanMessage, SystemMessage } from "@langchain/core/messages";
@@ -54,7 +54,9 @@ import {
   resolveJsonPath,
   splitIterateItems,
   toNodeFailure,
+  traceFailure,
   withQueryParams,
+  type FinishParams,
   type GraphExecutorDeps,
   type GraphRunParams,
   type NodeContext,
@@ -561,6 +563,9 @@ async function runGraph(
         runId,
       };
     }
+    // 饿死兜底（设计 §5.6）：只查正常跑完的运行，挂起路径上面已经返回
+    const starved = await finishStarvedJoins(json, ctx, result, base, runId);
+    if (starved !== null) return starved;
     appendSkippedEntries(json, ctx.trace);
     const output = finalOutputOf(ctx.trace, result);
     await finishRun({ ...base, status: "success", finalOutput: output });
@@ -708,6 +713,52 @@ function recordOutput(
 ): void {
   const output = update.nodes?.[nodeId]?.output;
   if (typeof output === "string") ctx.nodeOutputs[nodeId] = output;
+}
+
+/** 饿死的汇合节点在 trace 上记 failed；返回运行错误的正文（点名列出全部节点） */
+function traceStarved(
+  json: GraphJson,
+  ctx: NodeContext,
+  starved: string[],
+): string {
+  const message = `汇合节点等不到上游、也没有被触发执行: ${starved.join(", ")}`;
+  for (const id of starved) {
+    const node = json.nodes.find((candidate) => candidate.id === id);
+    if (node) {
+      ctx.trace.push(
+        traceFailure(
+          node,
+          Date.now(),
+          new GraphNodeFailure(id, "join_starved", message),
+        ),
+      );
+    }
+  }
+  return message;
+}
+
+/** 饿死兜底（设计 §5.6）：正常跑完却还有「跳过过、没被处理」的等齐节点，
+ *  说明判定有漏洞。不按成功收尾——补 skipped、这些节点记 failed、运行落
+ *  failed。没有饿死的节点返回 null（照常成功收尾） */
+async function finishStarvedJoins(
+  json: GraphJson,
+  ctx: NodeContext,
+  result: unknown,
+  base: Omit<FinishParams, "status">,
+  runId: number,
+): Promise<GraphRunResult | null> {
+  const starved = starvedJoins(json, result as GraphRunState);
+  if (starved.length === 0) return null;
+  const message = traceStarved(json, ctx, starved);
+  appendSkippedEntries(json, ctx.trace);
+  const error = { code: "join_starved", message };
+  await finishRun({ ...base, status: "failed", error });
+  return {
+    status: "failed",
+    output: "",
+    nodeOutputs: nodeOutputsOf(result),
+    runId,
+  };
 }
 
 /** 等在途节点结束（设计 §6.4）：不设等待上限——每个节点有自己的超时；

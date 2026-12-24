@@ -4,6 +4,7 @@
 // 本文件，用到的东西到时再加——共享包的 ESLint 把没用到的变量当错误。
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
+import type { GraphRunState } from "../graph-compiler";
 import { graphNodeSchema } from "../graph-schema";
 import {
   executeGraphRun,
@@ -16,6 +17,7 @@ import {
   type TraceEntry,
 } from "./index";
 import { singleNodeOutcome } from "./node-degrade";
+import { defaultDeps, type GraphExecutorDeps } from "./node-support";
 
 const fakeModel = {
   invoke: vi.fn(async () => ({ content: "你好，世界" })),
@@ -414,6 +416,27 @@ const fanIn = (id: number, sink: object, tails: Array<{ id: string }> = []) =>
         : tails.flatMap((tail) => [edge("j", tail.id), edge(tail.id, "END")])),
     ],
   );
+/** 让运行「看起来」饿死了一次：把编译产物的 invoke 包一层，在返回的终态上把
+ *  某个等齐节点的「在等」次数抬到 9。真实图里凑不出稳定复现的饿死——它是
+ *  判定有漏洞时的兜底，闸门与唤醒各自的用例在前面 */
+function starvedState(joinId: string): GraphExecutorDeps {
+  return {
+    ...defaultDeps,
+    compileStateGraph: (json, handlers, opts) => {
+      const compiled = defaultDeps.compileStateGraph(json, handlers, opts);
+      const invoke = compiled.graph.invoke.bind(compiled.graph);
+      return {
+        ...compiled,
+        graph: {
+          invoke: async (...args: Parameters<typeof invoke>) => {
+            const state = (await invoke(...args)) as GraphRunState;
+            return { ...state, joinWait: { ...state.joinWait, [joinId]: 9 } };
+          },
+        } as unknown as typeof compiled.graph,
+      };
+    },
+  };
+}
 /** a 支 2 跳到汇合点；c 支第 3 跳才决定走 b（再 1 跳到汇合点）还是 x */
 const lateDecision = (
   id: number,
@@ -1590,6 +1613,62 @@ describe("汇合等齐：唤醒（设计 §5.5）", () => {
     expect(result).toMatchObject({ status: "success", output: "J+Q+K+Q2" });
     expect(rowsOf(fixture, "k")).toMatchObject([{ round: 1 }]);
     expect(rowsOf(fixture, "j")).toMatchObject([{ round: 1 }]);
+  });
+});
+
+describe("汇合等齐：兜底（设计 §5.6）", () => {
+  it("用例 13：汇合节点跳过后一直没被处理 → 运行按失败收尾：join_starved，trace 上它是 failed，运行错误点名列出它", async () => {
+    const fixture = makeParallelPorts();
+    installGraphExecutor(fixture.ports);
+    const result = await runGraphToResult(
+      { ...baseParams, graph: fanIn(52, join("j", "J")) },
+      starvedState("j"),
+    );
+    expect(result).toMatchObject({ status: "failed", output: "" });
+    expect(fixture.finishedRuns[0]).toMatchObject({
+      status: "failed",
+      error: expect.stringMatching(/^join_starved: .*j/),
+    });
+    expect(fixture.finishEvents[0].error).toMatchObject({
+      code: "join_starved",
+      formatted: expect.stringContaining("j"),
+    });
+    const trace = traceOf(fixture.finishedRuns);
+    expect(trace[trace.length - 1]).toMatchObject({
+      id: "j",
+      status: "failed",
+      error: { code: "join_starved" },
+    });
+    expect(result.nodeOutputs).toMatchObject({ p: "P", r3: "R" });
+  });
+
+  it("Review Focus 4：一条支路失败中止了运行 → 没执行的汇合节点不判饿死，运行错误仍是那个节点的", async () => {
+    vi.stubGlobal("fetch", failingFetch());
+    const gate = deferred();
+    const fixture = makeParallelPorts(fakeModel, behindGate(gate));
+    installGraphExecutor(fixture.ports);
+    const run = runGraphToResult({
+      ...baseParams,
+      graph: graphOf(
+        53,
+        [echo("a", "A"), http("fast"), slowNode("slow"), join("j", "汇总")],
+        [
+          edge("start", "a"),
+          edge("a", "fast"),
+          edge("a", "slow"),
+          edge("fast", "j"),
+          edge("slow", "j"),
+          edge("j", "END"),
+        ],
+      ),
+    });
+    await pushedWith(fixture.pushes, "fast", "failed");
+    gate.resolve();
+    const result = await run;
+    expect(result.status).toBe("failed");
+    expect(fixture.finishEvents[0].error?.code).toBe("http_request_failed");
+    expect(rowsOf(fixture, "j")).toEqual([]);
+    expect(pushesOf(fixture, "j")).toEqual([]);
   });
 });
 

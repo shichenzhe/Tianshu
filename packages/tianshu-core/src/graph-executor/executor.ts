@@ -990,7 +990,7 @@ export async function testSingleNode(params: {
       ]?.output ?? "";
     // 降级标记取轨迹末条：handler 按出错策略用默认值时正常返回，只在
     // ctx.trace 里留 fallback（与整图运行同一处）
-    const last = ctx.trace.at(-1);
+    const last = ctx.trace[ctx.trace.length - 1];
     const fallback = last?.id === params.node.id ? last.fallback : undefined;
     return { ok: true, output, ...(fallback ? { fallback } : {}) };
   } catch (e) {

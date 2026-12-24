@@ -962,6 +962,10 @@ function toRunError(e: unknown): RunError {
     return { code: "graph_recursion_limit", message: errorMessage(e) };
   }
   const inner = isNodeError(e) ? e.error : e;
+  // 同一步多个节点都失败时 invoke 抛 AggregateError——errors 是各节点抛出
+  // 的原样，顺序是引擎观察到失败的先后：归因到其中第一个
+  const aggregated = aggregateErrorsOf(inner);
+  if (aggregated !== null) return toRunError(aggregated[0]);
   if (inner instanceof GraphNodeFailure) {
     return { code: inner.code, message: inner.message, nodeId: inner.nodeId };
   }
@@ -969,6 +973,14 @@ function toRunError(e: unknown): RunError {
     return { code: inner.code, message: inner.message };
   }
   return { code: classifyError(inner), message: errorMessage(inner) };
+}
+
+/** AggregateError 里的各个错误；不是这种形状返回 null */
+function aggregateErrorsOf(e: unknown): unknown[] | null {
+  const errors = (e as { errors?: unknown } | null)?.errors;
+  return e instanceof Error && Array.isArray(errors) && errors.length > 0
+    ? errors
+    : null;
 }
 
 /** 未执行节点补 skipped（spec §4：失败截断后剩余节点显式落 skipped；

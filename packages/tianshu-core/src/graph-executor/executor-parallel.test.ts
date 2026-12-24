@@ -710,4 +710,29 @@ describe("失败收尾（设计 §6.4）", () => {
     expect(finishedRuns).toHaveLength(1);
     expect(finishedRuns[0].graphTrace).toBe(finalized);
   });
+
+  it("同一步两个节点都失败 → 运行错误归到第一个失败的节点", async () => {
+    vi.stubGlobal("fetch", failingFetch());
+    const { ports, finishEvents } = makeParallelPorts();
+    installGraphExecutor(ports);
+    const status = await executeGraphRun({
+      ...baseParams,
+      graph: graphOf(
+        24,
+        [echo("a", "A"), http("f1"), http("f2")],
+        [
+          edge("start", "a"),
+          edge("a", "f1"),
+          edge("a", "f2"),
+          edge("f1", "END"),
+          edge("f2", "END"),
+        ],
+      ),
+    });
+    expect(status).toBe("failed");
+    expect(finishEvents[0].error).toMatchObject({
+      code: "http_request_failed",
+      formatted: expect.stringMatching(/^node:f1 /),
+    });
+  });
 });

@@ -220,8 +220,9 @@ export function nodeMessages(
 /** tools 节点（spec §4 失败语义）：工具软失败经 onToolCall 记摘要，
  * 节点失败仅限 LLM 调用失败/达 maxSteps（recursionLimit 兜底）。
  * outputMode=branch 与无工具节点同款：提示词追加选项约束，终局
- * AIMessage 经 extractBranchLabel 解标签写 state.route（工具步产出
- * 不参与分支判定）；不合选项 → branch_parse_error 节点失败 */
+ * AIMessage 经 extractBranchLabel 解标签、返回 `route`，由编译层记进
+ * `nodeRoutes`（工具步产出不参与分支判定）；不合选项 →
+ * branch_parse_error 节点失败 */
 export async function runToolNode(
   node: LlmNode,
   ctx: NodeContext,

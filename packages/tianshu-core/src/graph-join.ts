@@ -53,9 +53,10 @@ export function reachableFrom(json: GraphJson, from: string): Set<string> {
   return closureFrom(json, from, () => true);
 }
 
-/** 节点是否执行过（状态里有它的记录）。编译层据此决定等齐节点的出边放行
- *  与否（任务 5）。只认自有属性——节点 id 的正则放行 constructor 这类
- *  原型键名，`in` 会把它误判成执行过 */
+/** 节点是否执行过（状态里有它的自有记录——只认自有属性：节点 id 的正则
+ *  放行 `constructor` 这类原型键名，`in` 会把它误判成执行过）。编译层不
+ *  直接用它：出边放行与条件边路由先过 `ranOnLastTrigger`（它先判执行过
+ *  没有） */
 export function hasRun(state: GraphRunState, id: string): boolean {
   return Object.prototype.hasOwnProperty.call(state.nodes, id);
 }

@@ -1141,6 +1141,7 @@ describe("失败收尾（设计 §6.4）", () => {
     const result = await run;
     expect(result.status).toBe("failed");
     // 收尾在慢支路之后：时间线上它的 success 先于运行的 failed
+    expect(timeline.indexOf("node:slow:success")).not.toBe(-1);
     expect(timeline.indexOf("node:slow:success")).toBeLessThan(
       timeline.indexOf("run:failed"),
     );

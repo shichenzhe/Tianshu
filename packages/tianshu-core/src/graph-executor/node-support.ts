@@ -3,7 +3,10 @@
  * 执行上下文类型（TraceEntry/NodeContext/GraphRunResult 等）+ 跨节点
  * 复用设施（节点详情落库 writeNodeRecord/trace 追加/模型装载/重试/
  * token 用量提取/分支判定等）。被 ≥2 个节点域或编排层共用——单份于此，
- * node-handlers/* 与 executor.ts 单向引用（无环）。
+ * node-handlers/* 与 executor.ts 都从这里取。引用是双向的：本文件取
+ * executor.ts 的 `graphExecutor` / `runGraphToResult`，executor.ts 取
+ * 这里的一切，中间还有 node-degrade.ts——靠函数声明提升与晚调用化解，
+ * 不在模块顶层调用对方。
  */
 import { classifyError } from "../error-classify";
 import {

@@ -393,6 +393,47 @@ describe("approve 挂起面（真 MemorySaver）", () => {
       fixture.pushes.filter((p) => p.nodeId === "gate").map((p) => p.status),
     ).toEqual(["running"]);
   });
+
+  it("用例 4：升级前挂起的检查点缺 nodeRoutes → 续跑仍按决议路由；路由值记在 nodeRoutes、不再写 route 通道", async () => {
+    const first = await runToInterrupted([{ ok: true, content: "周报草稿" }]);
+    const config = {
+      configurable: {
+        thread_id: `graph-${approveGraph.id}-run-${first.interruptedRunId}`,
+      },
+    };
+    // 模拟升级前落盘的检查点：那时还没有 nodeRoutes 通道
+    const tuple = await first.saver.getTuple(config);
+    delete (tuple!.checkpoint.channel_values as Record<string, unknown>)
+      .nodeRoutes;
+    await first.saver.put(config, tuple!.checkpoint, tuple!.metadata);
+    const { model } = scriptedModel([{ ok: true, content: "已发布" }]);
+    installGraphExecutor({
+      ...first.fixture.ports,
+      createChatModel: () => model as unknown as BaseChatModel,
+      graphCompileOptions: () => ({ checkpointer: first.saver }),
+    });
+
+    const status = await executeGraphRun({
+      ...baseParams,
+      graph: approveGraph,
+      inputs: {},
+      attempt: 1,
+      resumeFromRunId: first.interruptedRunId,
+      resumePayload: true,
+    });
+
+    expect(status).toBe("success");
+    const trace = JSON.parse(
+      first.fixture.finishedRuns[1].graphTrace,
+    ) as TraceEntry[];
+    const statuses = trace.map((e) => [e.id, e.status]);
+    expect(statuses).toContainEqual(["pass-branch", "success"]);
+    expect(statuses).toContainEqual(["reject-branch", "skipped"]);
+    const after = (await first.saver.getTuple(config))!.checkpoint
+      .channel_values as Record<string, unknown>;
+    expect(after.nodeRoutes).toEqual({ gate: "true" });
+    expect(after.route).toBeUndefined();
+  });
 });
 
 describe("approve 恢复面（resumePayload 分支路由）", () => {

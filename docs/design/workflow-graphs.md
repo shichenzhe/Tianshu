@@ -126,7 +126,7 @@ schema 单源 `apps/tianshu-desktop/prisma/schema.prisma`；server 侧 `apps/tia
 - `GraphState = Annotation.Root({ inputs, nodes: Annotation<Record<string,NodeResult>>({reducer:(prev,next)=>({...prev,...next}), default:()=>({})}), route })`——节点输出经 reducer merge 进共享 state；merge 节点多上游聚合、iterate carryVariable、`{{nodes.<id>.output}}` 模板引用都靠这个语义
 - `buildEdgePlan(json)` 纯函数：edges 拆 `direct`（无条件）与 `conditional`（按 from 聚合 route 值→目标映射）
 - `toDestination()` 把 `"END"` 哨兵翻译为 LangGraph END（"__end__"）；`addEdge(START, entry.id)` 直连（API 以 @langchain/langgraph@1.4.18 d.ts 为准，setEntryPoint 已废弃）
-- `addConditionalEdges(from, state=>state.route ?? "__fallback__", pathMap)`：route 未映射（含运行期脏值）回落 `__fallback__→END`——LangGraph 对 pathMap 查不到的返回值按「不存在节点名」报错会炸整图，兜底走 END
+- `addConditionalEdges(from, state=>state.nodeRoutes?.[from] ?? "__fallback__", pathMap)`：路由值按来源节点记（`nodeRoutes`，2026-12-24 并行批 1；`route` 通道停写）；route 未映射（含运行期脏值）回落 `__fallback__→END`——LangGraph 对 pathMap 查不到的返回值按「不存在节点名」报错会炸整图，兜底走 END
 - `GRAPH_RECURSION_LIMIT = 25`；recursionLimit 属 invoke 的 RunnableConfig 而非 compile 选项，故 `compileStateGraph()` 返回 `{ graph, config }`
 - **checkpointer 未接**（executor 头注释原文：JS MemorySaver 只能挂 compile() 期，compileStateGraph（T7 冻结）不透出该口；v1 无 resume/interrupt 消费方，invoke 仍带 thread_id 供未来接入即换）
 

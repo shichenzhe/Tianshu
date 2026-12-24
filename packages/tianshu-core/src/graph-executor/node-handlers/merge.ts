@@ -14,8 +14,10 @@ import {
   type NodeContext,
 } from "../node-support";
 
-/** 聚合节点 handler：多上游输出按模板聚合为单 output（多入边天然
- * 等待全部上游完成——LangGraph 拓扑同步，state.nodes 已含各上游结果） */
+/** 聚合节点（kind:merge）：多上游输出按模板聚合为单 output。注意多入边
+ * 不等齐——并行支路跳数不同时，先完成的支路就会触发本节点一次，那时
+ * state.nodes 只含已完成的支路（「等所有上游分支完成」见 2026-12-24
+ * 并行汇合设计，批次 2 起支持） */
 export function makeMergeNodeHandler(
   node: MergeNode,
   ctx: NodeContext,

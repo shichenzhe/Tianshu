@@ -1245,7 +1245,18 @@ Expected: 3 条新用例里 2 条红——前两条红在 `result.status`（实�
 2. `assembleGraph` 拆成三段连边，新函数放在它上方：
 
 ```ts
-type GraphBuilder = StateGraph<typeof GraphState>;
+/** 新建图构造器并登记全部节点。节点名泛型在这一步放宽成 string——连边函数
+ *  按它的类型收参（直接写 `StateGraph<typeof GraphState>` 时泛型是缺省的
+ *  `"__start__"`，连 string 的节点名都传不进来） */
+const graphBuilderOf = (
+  json: GraphJson,
+  handlers: Record<string, NodeHandler>,
+  branched: Set<string>,
+) =>
+  new StateGraph(GraphState).addNode(
+    buildNodeActions(json, handlers, branched),
+  );
+type GraphBuilder = ReturnType<typeof graphBuilderOf>;
 const outKey = (at: number) => `out:${at}`;
 
 /** 节点是否勾了「等所有上游分支完成」 */
@@ -1315,9 +1326,7 @@ function assembleGraph(
   const branched = new Set(
     buildEdgePlan(json).conditional.map((edge) => edge.from),
   );
-  const graph = new StateGraph(GraphState)
-    .addNode(buildNodeActions(json, handlers, branched))
-    .addEdge(START, entry.id);
+  const graph = graphBuilderOf(json, handlers, branched).addEdge(START, entry.id);
   addDirectEdges(graph, json);
   addBranchEdges(graph, json);
   addJoinOutEdges(graph, json);

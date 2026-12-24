@@ -927,7 +927,6 @@ describe("汇合等齐：闸门（设计 §5.4）", () => {
   });
 
   it("Review Focus 2：环上的等齐节点绕过了保存期校验（老数据、导入的图）→ 运行入口同样拦下：报 waitForAllOnCycle，一个节点都不执行", async () => {
-    vi.stubGlobal("fetch", flakyFetch());
     const fixture = makeParallelPorts();
     installGraphExecutor(fixture.ports);
     const status = await executeGraphRun({
@@ -1212,6 +1211,8 @@ describe("汇合等齐：跳过的节点不触发下游（设计 §5.4）", () =
   });
 });
 ```
+
+顺手一处（任务 4 评审留下的小账）：「汇合等齐：闸门（设计 §5.4）」describe 里 Review Focus 2 那条用例开头的 `vi.stubGlobal("fetch", flakyFetch());` 删掉——这条用例一个节点都不执行，桩是多余的（`afterEach` 照旧解除打桩）。
 
 另外，`packages/tianshu-core/src/graph-compiler.test.ts` 末尾追加（import 里补上 `withNodeRoute`）——任务 1 评审留下的小账：「只对有条件出边的节点清键」原先没有断言钉住。`toStrictEqual` 认 `undefined` 键，钉的正是「清成 undefined」与「不写这个键」的区别：
 

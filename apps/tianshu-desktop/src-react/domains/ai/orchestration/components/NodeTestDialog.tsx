@@ -4,7 +4,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
-import { toast } from "sonner";
 import { Copy, Loader2, Play } from "lucide-react";
 
 import IconTooltip from "@/components/common/icon-tooltip";
@@ -26,6 +25,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { WorkspaceApi } from "@/domains/ai/api/workspace.api";
+import { useCopyText } from "@/domains/ai/chat/hooks/use-copy-text";
 import { type GraphNode } from "../api/graph.schema";
 import { GraphApi, type TestNodeOutcome } from "../api/orchestration.api";
 /** 从节点任意字符串字段提取占位符（{{input.x}} / {{nodes.y.output}}），
@@ -44,15 +44,8 @@ function collectNodePlaceholders(node: GraphNode): string[] {
  *  这里只归一换行、不再截断 */
 function FailureDetail({ text }: { text: string }) {
   const { t } = useTranslation(["chat", "common"]);
+  const { copyText } = useCopyText();
   const shown = text.replace(/\r\n?/g, "\n");
-  async function copyDetail(detail: string): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(detail);
-      toast.success(t("common:copied"));
-    } catch {
-      toast.error(t("common:copyFailed"));
-    }
-  }
   return (
     <div className="flex flex-col gap-1">
       <div className="flex items-center justify-between gap-2">
@@ -65,7 +58,7 @@ function FailureDetail({ text }: { text: string }) {
             size="icon"
             className="h-6 w-6 shrink-0 hover:bg-primary-subtle hover:text-primary"
             aria-label={t("common:copy")}
-            onClick={() => void copyDetail(shown)}
+            onClick={() => void copyText(shown)}
           >
             <Copy className="h-3.5 w-3.5" />
           </Button>
@@ -113,7 +106,7 @@ function FallbackNotice({
       <p className="text-xs font-medium text-muted-foreground">
         {t("chat:orchestration.editor.testNodeFallback")}
       </p>
-      <p className="text-xs text-muted-foreground">
+      <p className="text-xs break-all text-muted-foreground">
         {fallback.code}: {fallback.message}
       </p>
     </div>

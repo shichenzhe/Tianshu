@@ -31,6 +31,31 @@ vi.mock(
     GraphApi: { testNode: vi.fn() },
   }),
 );
+/** 复制走共用 hook：真实现照跑（写剪贴板 + toast），另记一笔调用——钉住
+ *  「弹窗不自带一份复制逻辑」 */
+const copyTextCalls = vi.fn();
+vi.mock(
+  "../../src-react/domains/ai/chat/hooks/use-copy-text",
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import("../../src-react/domains/ai/chat/hooks/use-copy-text")
+      >();
+    return {
+      ...actual,
+      useCopyText: () => {
+        const state = actual.useCopyText();
+        return {
+          ...state,
+          copyText: (text: string) => {
+            copyTextCalls(text);
+            return state.copyText(text);
+          },
+        };
+      },
+    };
+  },
+);
 
 import { toast } from "sonner";
 import zhChat from "../../src-react/i18n/locales/zh-CN/chat.json";
@@ -107,6 +132,16 @@ describe("NodeTestDialog 失败详情", () => {
     fireEvent.click(screen.getByRole("button", { name: "common:copy" }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(FAILED.detail));
     expect(toast.success).toHaveBeenCalledWith("common:copied");
+  });
+
+  it("复制走共用的 useCopyText，弹窗不自带一份复制逻辑", async () => {
+    await runOnce(FAILED, () =>
+      screen.findByRole("button", { name: "common:copy" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "common:copy" }));
+    await waitFor(() =>
+      expect(copyTextCalls).toHaveBeenCalledWith(FAILED.detail),
+    );
   });
 
   it.each([
@@ -196,6 +231,20 @@ describe("NodeTestDialog 降级提示", () => {
     );
     expect(screen.getByText("llm_timeout: 模型调用超时")).toBeTruthy();
     expect(screen.getByText("兜底文案")).toBeTruthy();
+  });
+
+  it("原因行可换行：没有空格的长串不横向撑开弹窗", async () => {
+    // jsdom 量不了布局，钉的是让长串断行的类名
+    const reason = `llm_timeout: ${"x".repeat(3000)}`;
+    await runOnce(
+      {
+        ok: true,
+        output: "兜底文案",
+        fallback: { code: "llm_timeout", message: "x".repeat(3000) },
+      },
+      () => screen.findByText(reason),
+    );
+    expect(screen.getByText(reason).className).toMatch(/\bbreak-all\b/);
   });
 
   it("正常成功：不出降级提示", async () => {

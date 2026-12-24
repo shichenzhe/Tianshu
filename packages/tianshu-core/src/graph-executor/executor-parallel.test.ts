@@ -622,6 +622,54 @@ describe("失败转降级（设计 §6.2 / §6.3）", () => {
     expect(req).toMatchObject({ status: "failed" });
     expect(req?.fallback).toBeUndefined();
   });
+
+  /** 用例 18 的反面：失败行写成了，改写成成功行的那一次落库抛错。改写
+   *  要先于摘条——摘了条再抛，这个节点会被补成「跳过」、画布停在 running */
+  it("用例 18 的反面：失败行写成功、改写时落库抛错 → 按节点失败收尾：推 failed、trace 留 failed、行仍是失败行、运行错误带节点归属", async () => {
+    vi.stubGlobal("fetch", failingFetch());
+    const { ports, finishedRuns, finishEvents, pushes, rows } =
+      makeParallelPorts();
+    // 只让「把 req 的失败行改写成成功行」那一次落库抛错
+    const upsert = ports.upsertNodeRecord;
+    ports.upsertNodeRecord = async (data) => {
+      if (data.nodeId === "req" && data.status === "success") {
+        throw new Error("SQLITE_FULL: database or disk is full");
+      }
+      return upsert(data);
+    };
+    const logged: unknown[][] = [];
+    ports.log = { ...ports.log, error: (...args) => logged.push(args) };
+    installGraphExecutor(ports);
+    const result = await runGraphToResult({
+      ...baseParams,
+      graph: chain(
+        26,
+        echo("a", "A"),
+        http("req", { onError: "defaultValue", errorOutput: "兜底" }),
+      ),
+    });
+    expect(result.status).toBe("failed");
+    expect(
+      pushes.filter((p) => p.nodeId === "req").map((p) => p.status),
+    ).toEqual(["running", "failed"]);
+    expect(finishEvents[0].error).toMatchObject({
+      code: "http_request_failed",
+      formatted: expect.stringMatching(/^node:req /),
+    });
+    expect(statusOf(traceOf(finishedRuns), "req")).toBe("failed");
+    expect(rows().filter((row) => row.nodeId === "req")).toMatchObject([
+      { status: "failed" },
+    ]);
+    expect(result.nodeOutputs).toEqual({ a: "A" });
+    // 落库错误不丢：改写失败那一次记了日志（恰一条），带着落库抛出的错误
+    expect(
+      logged.filter((args) =>
+        args.some(
+          (arg) => arg instanceof Error && arg.message.includes("SQLITE_FULL"),
+        ),
+      ),
+    ).toHaveLength(1);
+  });
 });
 
 describe("失败收尾（设计 §6.4）", () => {

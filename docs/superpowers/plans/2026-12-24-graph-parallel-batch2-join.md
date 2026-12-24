@@ -2598,7 +2598,7 @@ const countingFetch = () => {
 
 11. `hasRun` 改成只认自有属性：`return Object.prototype.hasOwnProperty.call(state.nodes, id);`——节点 id 的正则放行 `constructor` 这类原型键名，`in` 会把它误判成执行过。`hasRun` 那条单测补一句 `expect(hasRun(stateOf([]), "constructor")).toBe(false);`。
 12. `joinInbound` 的必等来源去重（推入前判一下不在里面）：同一个来源以两个分支值连到汇合点时，必等的是「这个来源」，不是两条边。
-13. 两份同构的深度优先遍历抽成一个带「这条边通不通」回调的模块私有闭包函数，`reachableFrom` 与 `liveNodes` 共用（CLAUDE.md：重复两次及以上要抽函数）。口径写进各自的注释：`reachableFrom` 的返回集不含起点自身；`liveNodes` 的返回集含入口节点（它是闭包的种子），消费方判必等时 `start` 的入边先按到达处理——设计说「start 不参与还可能运行的判定」指的是这一层。
+13. 两份同构的深度优先遍历抽成一个带「这条边通不通」回调的模块私有闭包函数，`reachableFrom` 与 `liveNodes` 共用（CLAUDE.md：重复两次及以上要抽函数）。口径写进各自的注释：`reachableFrom` 的返回集不含起点自身——除非有边绕回它（起点在环上时会经回边进集合；消费方只拿它判汇合节点在不在集合里，而汇合节点不会在环上）；`liveNodes` 的返回集含入口节点（它是闭包的种子），消费方判必等时 `start` 的入边先按到达处理——设计说「start 不参与还可能运行的判定」指的是这一层。
 14. 单测补钉（`graph-join.test.ts`）：
     - 文件级加一张条件边直连汇合点的图 `direct`：节点是 `start`、`c`（两个分支 b / x 的条件节点，照 `diamond` 里 c 的写法）、`llm("j", { waitForAll: true })`；边是 `start → c`、`c → j`（条件 b）、`c → j`（条件 x）、`j → END`。新用例「条件边直连汇合点：来源没跑时算必等（同一个来源只算一次）；跑了之后走了哪条边，哪条算到达」：
       - `joinInbound(direct, stateOf([]), "j")` → `{ pending: ["c"], arrived: 0 }`
@@ -2606,7 +2606,7 @@ const countingFetch = () => {
       - `joinInbound(direct, stateOf(["c"], "x"), "j")` → `{ pending: [], arrived: 1 }`
     - `wakesJoin` 加一条「决定者自己就是汇合点的直接上游 → 决定前把它算作未执行，判死的是它那条」：`expect(wakesJoin(fan, stateOf(["a2"]), "a2", "j")).toBe(true);`
     - `starvedJoins` 加一条「没有等齐计数时不列」：`expect(starvedJoins(diamond, stateOf([]))).toEqual([]);`
-    - 新 describe「`reachableFrom` / `wakeKey` / `waitingJoinIds`」两条：「可达集沿条件边也算通、不含起点自身」（`reachableFrom(diamond, "c")` 是 `new Set(["b", "x", "j"])`，`reachableFrom(diamond, "x")` 是空集）与「唤醒键带保留前缀；只列勾了等齐的节点」（`wakeKey("j")` 是 `"__wake__:j"`；`waitingJoinIds(diamond)` 与 `waitingJoinIds(fan)` 都是 `["j"]`）。
+    - 新 describe「`reachableFrom` / `wakeKey` / `waitingJoinIds`」两条：「可达集沿条件边也算通、不含起点自身」（`reachableFrom(diamond, "c")` 是 `new Set(["b", "x", "j"])`，`reachableFrom(diamond, "j")` 是空集——j 只连 END。x 不是叶子（x → j），`reachableFrom(diamond, "x")` 是 `new Set(["j"])`）与「唤醒键带保留前缀；只列勾了等齐的节点」（`wakeKey("j")` 是 `"__wake__:j"`；`waitingJoinIds(diamond)` 与 `waitingJoinIds(fan)` 都是 `["j"]`）。
 15. 用例名订正：`joinInbound` 那条「deciding 指定时，正在决定的节点自己也算必等（决定前的比较）」实际钉的是「deciding 的条件边全算通、两边都是必等」（c 不是 j 的入边来源，不在必等里）——名字改成这个意思。
 
 最后是任务 7 评审留下的（`executor.ts` 与它的测试）：

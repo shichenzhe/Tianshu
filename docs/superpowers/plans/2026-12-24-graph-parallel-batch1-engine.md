@@ -830,7 +830,7 @@ describe("失败转降级（设计 §6.2 / §6.3）", () => {
         [
           http("work", { onError: "defaultValue", errorOutput: "兜底" }),
           // 条件节点配 fallback 收口：环里靠「不命中」落到结束目前收不了口
-          // （旧路由值留着，会走回边直到递归上限）——存量限制，见 P3-186
+          // （旧路由值留着，会走回边直到递归上限）——存量限制，见 P2-19
           { ...condition("check", "work", "兜底"), fallback: "done" },
         ],
         [
@@ -1610,12 +1610,13 @@ git commit -m "docs(update-log): 并行路由与失败收尾的用户面条目"
   - 用例 2 的夹具 `{ ...newCodeNode("c1") }` 不合法：工厂缺省的 `name` / `script` 都是空串，过不了 schema 的 `min(1)`，`graphNodeSchema.parse` 直接抛 ZodError。已就地改成补 `name: "收集", script: "return 1;"`（R8）。
   - 漏列一条要跟的夹具：`tests/ai/graph-schema.test.ts` 里对 `ensureStartNode` 注入的 start 节点做 `toContainEqual` 深比对的那条，期望字面量要加 `onError: "abort"`；该文件进步骤 6 的提交（R9）。
 - **任务 3**
-  - 「环图」用例的图加了 `fallback: "done"` 与一条 `branchEdge("check", "done", "END")`（已就地改）：环里靠「不命中」落到结束目前收不了口——条件节点上一轮的路由值留在合并通道里，会走回边直到递归上限。这是改动之前就有的引擎行为，不在本设计范围，记进复杂度台账 P3-186（R11）。
+  - 「环图」用例的图加了 `fallback: "done"` 与一条 `branchEdge("check", "done", "END")`（已就地改）：环里靠「不命中」落到结束目前收不了口——条件节点上一轮的路由值留在合并通道里，会走回边直到递归上限。这是改动之前就有的引擎行为，不在本设计范围，记进复杂度台账 P3-186（R11；整分支终审改级 P2-19）。
   - `node-degrade.ts` 是五个函数而不是四个：`rewriteFailureRow` 的「有标记」一支抽成 `overwriteFailureRow`；`handleNodeFailure` 先把 `toNodeFailure` 落到局部变量。都是为了让函数不超过 20 个物理行（R2、R12）。
 - **任务 4**
   - 步骤 7 的调用处是 `toRunError(aggregated[0])`——原先写的 `toRunError(aggregated)` 把整个数组传了进去，是笔误（已就地改）。注释写「按引擎观察到失败的先后」而不是「按调度顺序」：LangGraph 的 `PregelRunner.tick` 按任务流吐出的先后收错误（R13）。
   - 步骤 4 的桌面命令里 `tests/ai/graph-resume.test.ts` 不存在，换成 `tests/ai/graph-run-history-resume.test.tsx`（已就地改）（R14）。
   - 步骤 7 让 `toRunError` 超过 20 行（它原本正好 20 行纯代码）：把 `approve_requires_checkpointer` 的字面量提成模块级常量、收短函数内注释，回到 20 个物理行，单独一个提交（R15）。
 - **任务 5**：没有勘误。
-- **任务 6**：更新日志比计划多一条（状态推送的 `degraded`）、第一条加了循环的限定（R16、R17）；另加复杂度台账 P3-185 / P3-186 两条与本节（R18、R19）。
+- **任务 6**：更新日志比计划多一条（状态推送的 `degraded`）、第一条加了循环的限定（R16、R17）；另加复杂度台账 P3-185 / P2-19 两条与本节（R18、R19）。
 - **任务 2–5**：每个动了共享包类型面的任务之后都加跑根 `npm run typecheck` 与 `npx tsc --noEmit -p apps/tianshu-server/tsconfig.json`（原计划只在任务 6 跑）（R7、R10）。
+- **整分支终审的修复波**：`degradeToDefault` 改成先改写、成功后才摘条——原先先摘条再改写，改写落库抛错时节点会被收尾补成「跳过」、不推 `failed`、运行错误丢了节点归属；现在改写落库失败按节点失败收尾（设计 §6.2 已同步订正）。另补两条断言：失败的运行带回降级兄弟的默认值；中断后迟到的节点不改写已交出的输出。环里靠「不命中」收不了口那条欠账终审改级，台账编号 P2-19（原记 P3-186）。

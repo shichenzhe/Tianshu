@@ -2649,6 +2649,11 @@ git commit -m "test(graph): 清第一批留下的测试欠账——环里两轮�
 
 - `hasRun` 上方的注释「编译层据此决定等齐节点的出边放行与否（任务 5）」已过期：出边放行与条件边路由改成先过 `ranOnLastTrigger`（它先判执行过没有）。改成「出边放行与条件边路由不直接用它——先过 `ranOnLastTrigger`（它先判执行过没有）」。
 
+任务 6 评审留下的（`packages/tianshu-core/src/graph-compiler.ts`）：
+
+- 文件头的设计注记只写了「勾了等齐的节点出边改成条件边」，没提「条件边登记唤醒键」——补一行（设计 §5.5：从这个节点可达的等齐汇合点，它的决定判死必等入边时由这条条件边一并触发）。
+- `branchTargetsOf` 里 `reachableFrom(json, from)` 写在 `filter` 回调里、每个汇合点重算一次：提到 `filter` 外面算一次（`const reachable = reachableFrom(json, from);`，回调里改成 `reachable.has(id)`）。行为不变，函数仍是 19 行；步骤 4 的全量测试覆盖。
+
 - [ ] **步骤 2：设计笔记与设计文档**
 
 1. `docs/design/workflow-graphs.md`：
@@ -2672,6 +2677,8 @@ git commit -m "test(graph): 清第一批留下的测试欠账——环里两轮�
 
 ```
 | P3-188 | 环下游的等齐节点不分轮次：必等入边的到达 / 判死只看记录——上一轮执行过的入边，后面各轮都算到达（沿用上一轮的输出），汇合节点被环侧节点触发就执行。有必等入边在某一轮没再执行的图，那一轮汇合节点带着旧输出照常执行 | 并行汇合批 2 任务 5 修复轮复审的范围外观察（2026-12-25 入册；控制器在套上任务 6 代码的预跑里实测确认：两轮的图里 s 只在第一轮执行，j 两轮各执行一次、第二轮带着 s 第一轮的输出）；设计 §9 裁定 3 已写明按轮次重新定义「到达」这次不做 | 有用户反馈再立项——先定语义（那一轮沿用上一轮的值，还是那一轮不执行），再给节点记执行次数并理顺每轮里判死与触发的先后 |
+| P3-189 | 唤醒机制（设计 §5.5）的三个覆盖缺口：唤醒与另一支到达落在同一步、汇合节点首次触发即执行；分支值撞了唤醒键名（`__wake__:<id>`）时让位；勾了等齐的条件节点自己当决定者（出边设防与唤醒叠加）——三种代码都写了、没有用例钉住（前两种 LangGraph 下结果与相邻用例同形，回归不可见） | 并行汇合批 2 任务 6 的任务评审（2026-12-25 入册；评审定为 Minor） | 补三条用例到 `executor-parallel.test.ts`；是否清偿待用户定 |
+| P3-190 | 条件边的 `pathMap` 是普通对象，路由函数按 `pathMap[route] !== undefined` 判「映射过」——用户的分支值若是 `constructor` / `toString` 这类原型属性名，会被误判成已映射、把不存在的节点名交给 LangGraph 炸整图 | 并行汇合批 2 任务 6 的任务评审指出（存量写法，改动前同一行同样写；2026-12-25 入册） | `pathMap` 改用 `Object.create(null)` 或判 `Object.prototype.hasOwnProperty.call(pathMap, route)`，在保存期校验里拒掉原型属性名作分支值；是否清偿待用户定 |
 ```
 
 - [ ] **步骤 3：更新日志**
@@ -2700,7 +2707,7 @@ git commit -m "test(graph): 清第一批留下的测试欠账——环里两轮�
 
 ```bash
 git add packages/tianshu-core/src/graph-executor/node-handlers/llm.ts packages/tianshu-core/src/graph-executor/node-support.ts packages/tianshu-core/src/graph-compiler.ts packages/tianshu-core/src/graph-join.ts docs/design/workflow-graphs.md docs/superpowers/specs/2026-12-24-graph-parallel-join-error-isolation-design.md docs/update-log.md docs/architecture/complexity-budget.md
-git commit -m "docs(graph): 汇合等齐的用户面条目与设计笔记订正——出边条件边、等齐通道、两处过时注释"
+git commit -m "docs(graph): 汇合等齐的用户面条目与设计笔记订正——出边条件边、等齐通道、过时注释；branchTargetsOf 的可达集提到循环外"
 ```
 
 ---

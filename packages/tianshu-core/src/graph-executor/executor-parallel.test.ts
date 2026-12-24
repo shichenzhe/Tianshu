@@ -368,6 +368,16 @@ const join = (id: string, template: string) => ({
   ...echo(id, template),
   waitForAll: true,
 });
+/** 按输入变量 choice 的值走同名分支的条件节点 */
+const chooser = (id: string, ...names: string[]) => ({
+  id,
+  name: id,
+  kind: "condition",
+  branches: names.map((name) => ({
+    name,
+    conditions: [{ source: "{{input.choice}}", operator: "eq", value: name }],
+  })),
+});
 type Fixture = ReturnType<typeof makeParallelPorts>;
 /** 某个节点的节点行 / 状态推送序列 */
 const rowsOf = (fixture: Fixture, id: string) =>
@@ -403,6 +413,181 @@ const fanIn = (id: number, sink: object, tails: Array<{ id: string }> = []) =>
         ? [edge("j", "END")]
         : tails.flatMap((tail) => [edge("j", tail.id), edge(tail.id, "END")])),
     ],
+  );
+/** a 支 2 跳到汇合点；c 支第 3 跳才决定走 b（再 1 跳到汇合点）还是 x */
+const lateDecision = (
+  id: number,
+  sink: object,
+  decider: object = chooser("c", "b", "x"),
+) =>
+  graphOf(
+    id,
+    [
+      echo("a1", "A1"),
+      echo("a2", "A"),
+      echo("c1", "C1"),
+      echo("c2", "C2"),
+      decider,
+      echo("b", "B"),
+      echo("x", "X"),
+      sink,
+    ],
+    [
+      edge("start", "a1"),
+      edge("a1", "a2"),
+      edge("a2", "j"),
+      edge("start", "c1"),
+      edge("c1", "c2"),
+      edge("c2", "c"),
+      branchEdge("c", "b", "b"),
+      branchEdge("c", "x", "x"),
+      edge("b", "j"),
+      edge("j", "END"),
+      edge("x", "END"),
+    ],
+    { choice: "string" },
+  );
+/** 条件边直连汇合点：c 走 b 进 j，走 x 去别处 */
+const directToJoin = (id: number, sink: object) =>
+  graphOf(
+    id,
+    [
+      echo("a1", "A1"),
+      echo("a2", "A"),
+      echo("c1", "C1"),
+      echo("c2", "C2"),
+      chooser("c", "b", "x"),
+      echo("x", "X"),
+      sink,
+    ],
+    [
+      edge("start", "a1"),
+      edge("a1", "a2"),
+      edge("a2", "j"),
+      edge("start", "c1"),
+      edge("c1", "c2"),
+      edge("c2", "c"),
+      branchEdge("c", "b", "j"),
+      branchEdge("c", "x", "x"),
+      edge("j", "END"),
+      edge("x", "END"),
+    ],
+    { choice: "string" },
+  );
+/** 两个决定者（都在第 2 跳决定）各有一条条件边直连汇合点，另一边去别处；
+ *  汇合点后面挂一个普通节点 k（它空转时不该把 k 带起来） */
+const bothDirect = (id: number, sink: object) =>
+  graphOf(
+    id,
+    [
+      echo("c1", "C1"),
+      chooser("c", "x", "b"),
+      echo("e1", "E1"),
+      chooser("e", "x", "f"),
+      echo("x", "X"),
+      echo("z", "Z"),
+      sink,
+      echo("k", "K"),
+    ],
+    [
+      edge("start", "c1"),
+      edge("c1", "c"),
+      branchEdge("c", "x", "x"),
+      branchEdge("c", "b", "j"),
+      edge("start", "e1"),
+      edge("e1", "e"),
+      branchEdge("e", "x", "z"),
+      branchEdge("e", "f", "j"),
+      edge("j", "k"),
+      edge("k", "END"),
+      edge("x", "END"),
+      edge("z", "END"),
+    ],
+    { choice: "string" },
+  );
+/** a 支 1 跳到汇合点；c、e 两个条件节点都在第 2 跳决定（同一步），各有一条经普通节点到汇合点的边。e 的两个分支名由用例给 */
+const twoDeciders = (
+  id: number,
+  sink: object,
+  eLabels: [string, string] = ["x", "f"],
+) =>
+  graphOf(
+    id,
+    [
+      echo("a", "A"),
+      echo("c1", "C1"),
+      chooser("c", "x", "b"),
+      echo("b", "B"),
+      echo("x", "X"),
+      echo("e1", "E1"),
+      chooser("e", ...eLabels),
+      echo("f", "F"),
+      echo("z", "Z"),
+      sink,
+    ],
+    [
+      edge("start", "a"),
+      edge("a", "j"),
+      edge("start", "c1"),
+      edge("c1", "c"),
+      branchEdge("c", "x", "x"),
+      branchEdge("c", "b", "b"),
+      edge("b", "j"),
+      edge("start", "e1"),
+      edge("e1", "e"),
+      branchEdge("e", eLabels[0], "z"),
+      branchEdge("e", eLabels[1], "f"),
+      edge("f", "j"),
+      edge("j", "END"),
+      edge("x", "END"),
+      edge("z", "END"),
+    ],
+    { choice: "string" },
+  );
+/** 菱形：条件节点的两条边各经一个普通节点到汇合点 */
+const diamond = (id: number, sink: object) =>
+  graphOf(
+    id,
+    [chooser("c", "b1", "b2"), echo("b1", "B1"), echo("b2", "B2"), sink],
+    [
+      edge("start", "c"),
+      branchEdge("c", "b1", "b1"),
+      branchEdge("c", "b2", "b2"),
+      edge("b1", "j"),
+      edge("b2", "j"),
+      edge("j", "END"),
+    ],
+    { choice: "string" },
+  );
+/** 两级汇合：q 支 1 跳到 j；q2 支到上游汇合点 k；c 支第 2 跳决定 p1（进 k）还是 x */
+const nested = (id: number, sink: object) =>
+  graphOf(
+    id,
+    [
+      echo("q", "Q"),
+      echo("q2", "Q2"),
+      echo("c1", "C1"),
+      chooser("c", "x", "p1"),
+      echo("p1", "P1"),
+      echo("x", "X"),
+      join("k", "K+{{nodes.q2.output}}"),
+      sink,
+    ],
+    [
+      edge("start", "q"),
+      edge("q", "j"),
+      edge("start", "q2"),
+      edge("q2", "k"),
+      edge("start", "c1"),
+      edge("c1", "c"),
+      branchEdge("c", "p1", "p1"),
+      branchEdge("c", "x", "x"),
+      edge("p1", "k"),
+      edge("k", "j"),
+      edge("j", "END"),
+      edge("x", "END"),
+    ],
+    { choice: "string" },
   );
 afterEach(() => {
   resetGraphExecutor();
@@ -1234,6 +1419,177 @@ describe("汇合等齐：跳过的节点不触发下游（设计 §5.4）", () =
     expect(rowsOf(fixture, "cj").map((row) => row.round)).toEqual([1, 2]);
     expect(rowsOf(fixture, "a").map((row) => row.round)).toEqual([1]);
     expect(rowsOf(fixture, "b").map((row) => row.round)).toEqual([1]);
+  });
+});
+
+describe("汇合等齐：唤醒（设计 §5.5）", () => {
+  it("用例 6：条件分支比另一支晚决定、走了另一边 → 汇合节点被唤醒，执行一次、带着先到的那支", async () => {
+    const fixture = makeParallelPorts();
+    installGraphExecutor(fixture.ports);
+    const result = await runGraphToResult({
+      ...baseParams,
+      inputs: { choice: "x" },
+      graph: lateDecision(41, join("j", "汇总 {{nodes.a2.output}}")),
+    });
+    expect(result.status).toBe("success");
+    // 整次运行的 output 取轨迹里最后一个成功节点；这里「另一边」的 x 与被唤醒的 j
+    // 同一步执行，谁后落轨迹看时序——断言汇合节点自己的输出
+    expect(result.nodeOutputs.j).toBe("汇总 A");
+    expect(rowsOf(fixture, "j")).toMatchObject([{ round: 1 }]);
+    expect(pushesOf(fixture, "j")).toEqual(["running", "success"]);
+    const trace = traceOf(fixture.finishedRuns);
+    expect(trace.indexOf(entryOf(trace, "c")!)).toBeLessThan(
+      trace.indexOf(entryOf(trace, "j")!),
+    );
+  });
+
+  it("用例 6b：条件分支晚决定、走了通向汇合点的那边 → 汇合节点跳过后等它跑完，带着两支执行一次", async () => {
+    const fixture = makeParallelPorts();
+    installGraphExecutor(fixture.ports);
+    const result = await runGraphToResult({
+      ...baseParams,
+      inputs: { choice: "b" },
+      graph: lateDecision(
+        42,
+        join("j", "{{nodes.a2.output}}+{{nodes.b.output}}"),
+      ),
+    });
+    expect(result).toMatchObject({ status: "success", output: "A+B" });
+    expect(rowsOf(fixture, "j")).toMatchObject([{ round: 1 }]);
+  });
+
+  it("Review Focus 1：汇合节点的模板引用了被条件跳过的那一支 → 执行时报模板变量未定义、指名节点", async () => {
+    const fixture = makeParallelPorts();
+    installGraphExecutor(fixture.ports);
+    const result = await runGraphToResult({
+      ...baseParams,
+      inputs: { choice: "x" },
+      graph: lateDecision(
+        43,
+        join("j", "{{nodes.a2.output}}+{{nodes.b.output}}"),
+      ),
+    });
+    expect(result.status).toBe("failed");
+    expect(fixture.finishEvents[0].error).toMatchObject({
+      code: "template_ref_missing",
+      formatted: expect.stringMatching(/^node:j /),
+    });
+    expect(rowsOf(fixture, "j")).toMatchObject([{ status: "failed" }]);
+  });
+
+  it("用例 12：分支类节点配了默认值并降级 → 下游汇合节点被唤醒，只按到达的入边执行一次，不误判饿死", async () => {
+    const fixture = makeParallelPorts(failingModel);
+    installGraphExecutor(fixture.ports);
+    const result = await runGraphToResult({
+      ...baseParams,
+      inputs: { choice: "b" },
+      graph: lateDecision(44, join("j", "汇总 {{nodes.a2.output}}"), {
+        ...degradedBranch("c"),
+        branchOptions: ["b", "x"],
+      }),
+    });
+    expect(result).toMatchObject({ status: "success", output: "汇总 A" });
+    expect(entryOf(traceOf(fixture.finishedRuns), "c")).toMatchObject({
+      status: "success",
+      fallback: { code: expect.any(String) },
+    });
+    expect(rowsOf(fixture, "j")).toMatchObject([{ round: 1 }]);
+  });
+
+  it("用例 7：条件边直连汇合点，走了汇合点那边 → 跳过后被这条边触发，执行一次", async () => {
+    const fixture = makeParallelPorts();
+    installGraphExecutor(fixture.ports);
+    const result = await runGraphToResult({
+      ...baseParams,
+      inputs: { choice: "b" },
+      graph: directToJoin(45, join("j", "{{nodes.a2.output}}")),
+    });
+    expect(result).toMatchObject({ status: "success", output: "A" });
+    expect(rowsOf(fixture, "j")).toMatchObject([{ round: 1 }]);
+  });
+
+  it("用例 7：条件边直连汇合点，走了另一边 → 跳过后被唤醒，带着先到的那支执行一次", async () => {
+    const fixture = makeParallelPorts();
+    installGraphExecutor(fixture.ports);
+    const result = await runGraphToResult({
+      ...baseParams,
+      inputs: { choice: "x" },
+      graph: directToJoin(46, join("j", "{{nodes.a2.output}}")),
+    });
+    expect(result.status).toBe("success");
+    expect(result.nodeOutputs.j).toBe("A");
+    expect(rowsOf(fixture, "j")).toMatchObject([{ round: 1 }]);
+  });
+
+  it("用例 7：两个决定者都走了别的边 → 汇合点只被唤醒、没有任何上游到达 → 空转：不执行、不留痕、不算饿死，也不把下游带起来", async () => {
+    const fixture = makeParallelPorts();
+    installGraphExecutor(fixture.ports);
+    const result = await runGraphToResult({
+      ...baseParams,
+      inputs: { choice: "x" },
+      graph: bothDirect(47, join("j", "J")),
+    });
+    expect(result.status).toBe("success");
+    expect(rowsOf(fixture, "j")).toEqual([]);
+    expect(pushesOf(fixture, "j")).toEqual([]);
+    expect(statusOf(traceOf(fixture.finishedRuns), "j")).toBe("skipped");
+    expect(rowsOf(fixture, "k")).toEqual([]);
+    expect(statusOf(traceOf(fixture.finishedRuns), "k")).toBe("skipped");
+  });
+
+  it("用例 8：菱形（两条条件路径互斥）→ 执行一次，只带走到的那条", async () => {
+    const fixture = makeParallelPorts();
+    installGraphExecutor(fixture.ports);
+    const result = await runGraphToResult({
+      ...baseParams,
+      inputs: { choice: "b1" },
+      graph: diamond(48, join("j", "{{nodes.b1.output}}")),
+    });
+    expect(result).toMatchObject({ status: "success", output: "B1" });
+    expect(rowsOf(fixture, "j")).toMatchObject([{ round: 1 }]);
+    expect(statusOf(traceOf(fixture.finishedRuns), "b2")).toBe("skipped");
+  });
+
+  it("用例 9：两个条件节点同一步各判死一条必等入边 → 两次唤醒，汇合节点执行一次", async () => {
+    const fixture = makeParallelPorts();
+    installGraphExecutor(fixture.ports);
+    const result = await runGraphToResult({
+      ...baseParams,
+      inputs: { choice: "x" },
+      graph: twoDeciders(49, join("j", "{{nodes.a.output}}")),
+    });
+    expect(result.status).toBe("success");
+    expect(result.nodeOutputs.j).toBe("A");
+    expect(rowsOf(fixture, "j")).toMatchObject([{ round: 1 }]);
+  });
+
+  it("两个条件节点同一步决定、一个照走一个判死 → 汇合节点先被唤醒、因还有必等的入边再跳过，照走的那支到了才执行一次", async () => {
+    const fixture = makeParallelPorts();
+    installGraphExecutor(fixture.ports);
+    const result = await runGraphToResult({
+      ...baseParams,
+      inputs: { choice: "b" },
+      graph: twoDeciders(
+        50,
+        join("j", "{{nodes.a.output}}+{{nodes.b.output}}"),
+        ["b", "f"],
+      ),
+    });
+    expect(result).toMatchObject({ status: "success", output: "A+B" });
+    expect(rowsOf(fixture, "j")).toMatchObject([{ round: 1 }]);
+  });
+
+  it("用例 10：上游汇合点的一支被豁免 → 它先跳过、被唤醒后带着到达的输入执行，下游汇合节点不死等", async () => {
+    const fixture = makeParallelPorts();
+    installGraphExecutor(fixture.ports);
+    const result = await runGraphToResult({
+      ...baseParams,
+      inputs: { choice: "x" },
+      graph: nested(51, join("j", "J+{{nodes.q.output}}+{{nodes.k.output}}")),
+    });
+    expect(result).toMatchObject({ status: "success", output: "J+Q+K+Q2" });
+    expect(rowsOf(fixture, "k")).toMatchObject([{ round: 1 }]);
+    expect(rowsOf(fixture, "j")).toMatchObject([{ round: 1 }]);
   });
 });
 

@@ -16,7 +16,13 @@
  * - 勾了等齐的节点（`waitForAll`，并行汇合批 2）出边一律是条件边：跳过 / 空转不触发下游，真执行了才放行 */
 import { END, START, StateGraph, Annotation } from "@langchain/langgraph";
 import type { BaseCheckpointSaver } from "@langchain/langgraph-checkpoint";
-import { ranOnLastTrigger, waitingJoinIds } from "./graph-join";
+import {
+  ranOnLastTrigger,
+  reachableFrom,
+  wakeKey,
+  wakesJoin,
+  waitingJoinIds,
+} from "./graph-join";
 import type { GraphJson } from "./graph-schema";
 import type { FusedHit } from "./retrieval";
 import type { GraphInputValue } from "./graph-inputs";
@@ -252,27 +258,62 @@ function addJoinOutEdges(graph: GraphBuilder, json: GraphJson): void {
   }
 }
 
-/** 条件边按来源聚合，一组一条路由函数。`nodeRoutes` 里没有或未映射（含运行期
- *  脏值）回落 __fallback__→END：LangGraph 对 pathMap 查不到的返回值按「不存在
- *  节点名」报错会炸整图，兜底走 END */
+/** 条件边按来源聚合，一组一条路由函数 */
 function addBranchEdges(graph: GraphBuilder, json: GraphJson): void {
   for (const { from, mapping } of buildEdgePlan(json).conditional) {
-    const pathMap: Record<string, string> = { [ROUTE_FALLBACK]: END };
-    for (const [value, to] of Object.entries(mapping)) {
-      pathMap[value] = toDestination(to);
-    }
+    const { pathMap, wakeable } = branchTargetsOf(json, from, mapping);
     graph.addConditionalEdges(
       from,
-      (state: GraphRunState): string | string[] => {
-        // 来源勾了等齐：这次是跳过 / 空转就不往下走（跳过的那次执行也清掉了自己的路由，本会回落 END）
-        if (waitsForAll(json, from) && !ranOnLastTrigger(state, from))
-          return [];
-        const route = state.nodeRoutes?.[from] ?? ROUTE_FALLBACK;
-        return pathMap[route] !== undefined ? route : ROUTE_FALLBACK;
-      },
+      branchRouter(json, from, pathMap, wakeable),
       pathMap,
     );
   }
+}
+
+/** 条件边的 pathMap：路由值 → 目标，外加从这个节点可达的等齐汇合点的
+ *  唤醒键（设计 §5.5）——它的决定判死了汇合点的必等入边时，路由函数把
+ *  唤醒键一并返回 */
+function branchTargetsOf(
+  json: GraphJson,
+  from: string,
+  mapping: Record<string, string>,
+) {
+  const pathMap: Record<string, string> = { [ROUTE_FALLBACK]: END };
+  for (const [value, to] of Object.entries(mapping)) {
+    pathMap[value] = toDestination(to);
+  }
+  const wakeable = waitingJoinIds(json).filter((id) => {
+    if (!reachableFrom(json, from).has(id)) return false;
+    const key = wakeKey(id);
+    // 分支值撞了唤醒键名：让位给用户的分支——这个汇合点本次不唤醒
+    if (pathMap[key] === undefined) pathMap[key] = id;
+    return pathMap[key] === id;
+  });
+  return { pathMap, wakeable };
+}
+
+/** 条件边的路由函数：返回路由值对应的键；这次决定判死了某个等齐汇合点
+ *  的必等入边时，连同它的唤醒键一起返回（同一条条件边走向多个目标）。
+ *  `nodeRoutes` 里没有或未映射（含运行期脏值）回落 __fallback__→END：
+ *  LangGraph 对 pathMap 查不到的返回值按「不存在节点名」报错会炸整图。
+ *  没有可唤醒的汇合节点时照旧只返回单个值 */
+function branchRouter(
+  json: GraphJson,
+  from: string,
+  pathMap: Record<string, string>,
+  wakeable: string[],
+) {
+  const gated = waitsForAll(json, from);
+  return (state: GraphRunState): string | string[] => {
+    if (gated && !ranOnLastTrigger(state, from)) return [];
+    const route = state.nodeRoutes?.[from] ?? ROUTE_FALLBACK;
+    const key = pathMap[route] !== undefined ? route : ROUTE_FALLBACK;
+    // 这次决定本来就走向那个汇合节点时不必再带唤醒键（同一个目标只列一次）
+    const wakes = wakeable.filter(
+      (id) => id !== pathMap[key] && wakesJoin(json, state, from, id),
+    );
+    return wakes.length === 0 ? key : [key, ...wakes.map(wakeKey)];
+  };
 }
 
 function assembleGraph(

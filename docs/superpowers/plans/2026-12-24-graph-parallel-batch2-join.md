@@ -35,7 +35,7 @@
 ## Review Focus
 
 1. 汇合节点的模板引用了被条件分支跳过的那一支的输出 → 汇合节点执行时报「模板变量未定义」并指名是它，不是静默空值（任务 6）。
-2. 环上的等齐节点绕过保存期校验直接运行（AI 生成的图、老数据）→ 每轮照常执行、与没勾时一致，不死等也不静默漏掉（任务 4）。
+2. 环上的等齐节点绕过了保存期校验（老数据、导入的图）→ 运行入口同样拦下：报 `waitForAllOnCycle`、一个节点都不执行，不会带着环上的等齐节点硬跑（任务 4）。
 3. 只有一条入边的节点勾了等齐（JSON 模式手填）→ 照常执行一次，不报错（任务 4）。
 4. 等齐汇合节点的一支上游失败（终止流程）→ 运行失败，汇合节点不执行、不推状态、不判饿死（任务 7）。
 5. 升级前挂起的检查点缺 `joinWait` / `joinHandled` 通道 → 续跑不报错（任务 7）。
@@ -926,36 +926,34 @@ describe("汇合等齐：闸门（设计 §5.4）", () => {
     expect(rowsOf(fixture, "j")).toMatchObject([{ round: 1 }]);
   });
 
-  it("Review Focus 2：环上的等齐节点绕过保存期校验直接运行 → 每轮照常执行，与没勾时一致", async () => {
-    /** 环：seed、work → check →(yes) work；返回 check 的轮次（每次跑都换一个新的 fetch 桩——flakyFetch 只让第一次请求失败） */
-    const checkRounds = async (check: object) => {
-      vi.stubGlobal("fetch", flakyFetch());
-      const fixture = makeParallelPorts();
-      installGraphExecutor(fixture.ports);
-      const status = await executeGraphRun({
-        ...baseParams,
-        graph: graphOf(
-          35,
-          [
-            echo("seed", "S"),
-            http("work", { onError: "defaultValue", errorOutput: "兜底" }),
-            check,
-          ],
-          [
-            edge("start", "seed"),
-            edge("start", "work"),
-            edge("work", "check"),
-            edge("seed", "check"),
-            branchEdge("check", "yes", "work"),
-          ],
-        ),
-      });
-      expect(status).toBe("success");
-      return rowsOf(fixture, "check").map((row) => row.round);
-    };
-    const plain = condition("check", "work", "兜底");
-    expect(await checkRounds(plain)).toEqual([1, 2]);
-    expect(await checkRounds({ ...plain, waitForAll: true })).toEqual([1, 2]);
+  it("Review Focus 2：环上的等齐节点绕过了保存期校验（老数据、导入的图）→ 运行入口同样拦下：报 waitForAllOnCycle，一个节点都不执行", async () => {
+    vi.stubGlobal("fetch", flakyFetch());
+    const fixture = makeParallelPorts();
+    installGraphExecutor(fixture.ports);
+    const status = await executeGraphRun({
+      ...baseParams,
+      graph: graphOf(
+        35,
+        [
+          echo("seed", "S"),
+          http("work", { onError: "defaultValue", errorOutput: "兜底" }),
+          { ...condition("check", "work", "兜底"), waitForAll: true },
+        ],
+        [
+          edge("start", "seed"),
+          edge("start", "work"),
+          edge("work", "check"),
+          edge("seed", "check"),
+          branchEdge("check", "yes", "work"),
+        ],
+      ),
+    });
+    expect(status).toBe("failed");
+    expect(fixture.finishEvents[0].error).toMatchObject({
+      code: "graph_invalid",
+      formatted: expect.stringContaining("waitForAllOnCycle"),
+    });
+    expect(fixture.rows()).toEqual([]);
   });
 
   it("环下游的等齐节点（自身不在环上）→ 不提前执行，每轮被环侧的节点再触发一次、照常执行，不判饿死", async () => {
@@ -2501,11 +2499,11 @@ git commit -m "docs(graph): 汇合等齐的用户面条目与设计笔记订正�
 3. **P2-19 的清键只对有条件出边的节点生效**：其余节点没有路由值可清，多写一个 `nodeRoutes` 更新只会让它们每次执行都多一次通道写入。
 4. **饿死用例经 `deps.compileStateGraph` 注入**：真实图里凑不出稳定复现的饿死，兜底是给「判定有漏洞」准备的；`deps` 是现成的注入缝，不为一条用例给执行核开口子。
 5. **用例 10 落成「上游汇合点的一支被豁免」的两级汇合**：上游汇合点先跳过、被唤醒后带着到达的输入执行，下游汇合节点不死等。
-6. **环上的等齐节点绕过保存期校验直接运行**：每轮照常执行，与没勾时一致（Review Focus 2 守现状）。出边设防的放行条件是「状态里有它的输出」，环上第一轮之后恒放行——校验已经拦住这种图，不为绕过校验的情形另设计。
+6. **环上的等齐节点在运行期同样被拦下**（执行期订正，2026-12-25）：运行入口 `parseGraphJson` 本来就过 `validateGraph`，「绕过保存期校验直接运行」这种情况不存在——闸门与出边设防只需按「每个节点至多执行一次」考虑（Review Focus 2 钉住运行期的拦截）。自身不在环上、上游在环上的等齐节点不拦：它不提前执行，每轮被环侧的节点再触发一次、照常执行，不会饿死（任务 4 的守现状用例）。
 7. **真库 E2E 的两条路径转欠账 P3-187**：并行支路条件节点、降级行改写。桌面图冒烟要真模型与整个 server 进程，验证的是宿主端口那一层（Prisma upsert 对 `errorJson: null` 落 NULL），与这一批的引擎逻辑无关；引擎侧已由内存行夹具钉住。并入战线最后的「清欠」计划，或由用户裁定不做。
 8. **`toRunError` 的 `isGraphInterrupt` 防御支保留、不补用例**：有 checkpointer 时 `GraphInterrupt` 被 LangGraph 接住，没有时含审批节点的图在执行前就被拒绝，实践中到不了这支；留着是防御，补用例要伪造引擎内部状态，不值。
 9. **「两轮都降级」可以确定性地钉住**：环的出口不靠同一个节点的输出，而是靠另一个每轮输出递增的节点（`countingFetch`），所以进任务 8，不转欠账。
-10. **Review Focus 2 的环图与任务 8 的环图都靠 P2-19 的修法收口**——任务 1 排在最前面的原因。
+10. **任务 8 的环图靠 P2-19 的修法收口**——任务 1 排在最前面的原因（Review Focus 2 原来的环图已随第 6 条改成「运行期同样拦下」的守现状用例，不依赖它）。
 11. **判定纯函数放新模块 `graph-join.ts`**（设计 §5.3 写的是 `graph-compiler.ts`）：编译层与执行核共用这一份，`graph-join.test.ts` 用手搭的图与状态直接测；`graph-compiler.ts` 只留编译。它不进 `index.ts` 的导出面，也不进桌面 E2E 自举的 `CORE_SUBPATHS`（不是子路径导出，由编译层与执行核在包内引用）。
 
 ## 验证一览
@@ -2515,7 +2513,7 @@ git commit -m "docs(graph): 汇合等齐的用户面条目与设计笔记订正�
 | 环里靠「不命中」收口（P2-19） | 任务 1：环图新用例、用例 4 补陈旧 `route` 值 |
 | `waitForAll` 不改规范形态、环上保存期拦下（用例 14） | 任务 2：`graph-schema.test.ts` 两条 |
 | 入边三种状态、唤醒判定、饿死判定 | 任务 3：`graph-join.test.ts` 16 条；任务 8 补钉 5 条（条件边直连汇合点、决定者是直接上游等） |
-| 闸门：只执行一次、跳过不留痕（用例 5 / 11 / 15 / 16）；环上的等齐节点与环下游的等齐节点 | 任务 4：6 条（含 Review Focus 2 / 3） |
+| 闸门：只执行一次、跳过不留痕（用例 5 / 11 / 15 / 16）；环上的等齐节点在运行期被拦下（Review Focus 2）与环下游的等齐节点 | 任务 4：6 条（含 Review Focus 2 / 3） |
 | 跳过 / 空转不触发下游 | 任务 5：3 条；任务 6 的空转用例带下游 k |
 | 唤醒（用例 6 / 7 / 8 / 9 / 10 / 12；Review Focus 1） | 任务 6：11 条 |
 | 饿死判失败（用例 13；Review Focus 4）、挂起续跑（用例 17；Review Focus 5） | 任务 7：3 条 |

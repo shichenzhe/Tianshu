@@ -102,4 +102,21 @@ describe("运行历史中断", () => {
       expect(toast.error).toHaveBeenCalledWith("没有正在运行的试运行"),
     );
   });
+
+  it("失败行的原因直接显示在行内", async () => {
+    runs.mockResolvedValue({
+      total: 1,
+      items: [
+        run({
+          id: 12,
+          status: "failed",
+          durationMs: 100,
+          error: "node:a code_exit_nonzero: node 退出异常",
+        }),
+      ],
+    });
+    renderDialog();
+    const reason = await screen.findByText(/node 退出异常/);
+    expect(reason.tagName).toBe("P");
+  });
 });

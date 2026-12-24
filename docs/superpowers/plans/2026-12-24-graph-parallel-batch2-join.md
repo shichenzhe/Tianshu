@@ -2162,7 +2162,8 @@ git commit -m "feat(graph): 汇合节点等不到上游也没被触发执行时�
 **Files:**
 - Modify: `packages/tianshu-core/src/graph-executor/executor.ts`（`settleInflight` / `aborted`、`recordOutput` 的注释）
 - Modify: `packages/tianshu-core/src/graph-executor/node-degrade.ts`（`popOwnFailure`）
-- Test: `packages/tianshu-core/src/graph-executor/executor-parallel.test.ts`、`apps/tianshu-desktop/tests/ai/graph-hybrid.test.ts`
+- Modify: `packages/tianshu-core/src/graph-schema.ts`（两处注释、`validateGraph` 抽出环上校验）
+- Test: `packages/tianshu-core/src/graph-executor/executor-parallel.test.ts`、`apps/tianshu-desktop/tests/ai/graph-hybrid.test.ts`、`apps/tianshu-desktop/tests/ai/graph-schema.test.ts`
 
 **Interfaces:**
 - Produces: `aborted(signal: AbortSignal): { promise: Promise<void>; dispose: () => void }`（executor.ts 内部）。
@@ -2369,16 +2370,33 @@ const countingFetch = () => {
 
 5. `deferred()`：`new Promise<never>(…)` 改成 `new Promise<void>(…)`（类型标注错了——`resolve` 不带参数，`Promise<never>` 下是 TS2794）。测试文件不过任何 tsc，这条没有可跑的门；改法是确定的。
 
-后三条：
+后五条：
 
 6. 桌面 `apps/tianshu-desktop/tests/ai/graph-hybrid.test.ts` 两处手搭的 `NodeContext`（`makeCtx` 与另一个内联的对象字面量，都带 `modelCache: new Map()`）各补五个必填字段：`graphId: 0`、`monitorUserId: null`、`failureMarks: new Map()`、`inflight: new Set()`、`nodeOutputs: {}`。
 7. `node-degrade.ts` 的 `popOwnFailure`：返回值没人读，改成不返回（`void`），注释里的「并返回」「找不到返回 undefined」去掉。
 8. `executor.ts` 的 `recordOutput` 上方注释补两句：失败路径的 `nodeOutputs` 与成功路径不对称——只收正常返回（含降级）的节点、只记字符串输出、同一节点再次返回时后一次覆盖前一次、从不清除；成功路径取的是终态 state 的全量。保持这样：失败路径拿不到终态，够用。
 
+最后两条是任务 2 评审留下的：
+
+9. `packages/tianshu-core/src/graph-schema.ts`：`nodeBase` 的头注释补上 `waitForAll`；`waitForAll` 字段注释里的指针「§5」改成「§6.1；缺省关闭、按节点打开见 §9 裁定 1」；`validateGraph` 里任务 2 加的那段环上校验循环原样抽成一个模块私有函数 `pushJoinOnCycleIssues(nodes, edges, issues)`（那个函数本来就一百三十多行，别让它再长——只搬代码，不改逻辑）。
+10. 桌面 `apps/tianshu-desktop/tests/ai/graph-schema.test.ts` 的 `waitForAll` describe 里加一条（`onCycle` 对自环的命中靠「先判再入 seen」的检查顺序，钉住它）：
+
+```ts
+  it("自环也算在环上", () => {
+    const selfLoop = validateGraph(
+      base([startNode, joinNode("a")], [{ from: "a", to: "a" }]),
+    );
+    expect(selfLoop).toEqual({
+      ok: false,
+      issues: [{ code: "waitForAllOnCycle", params: { nodeId: "a" } }],
+    });
+  });
+```
+
 - [ ] **步骤 7：跑这两个文件**
 
 Run: `npx vitest run --config vitest.packages.config.ts packages/tianshu-core/src/graph-executor/executor-parallel.test.ts`；`cd /d/workspace/Tianshu/apps/tianshu-desktop && npx vitest run tests/ai/graph-hybrid.test.ts`
-Expected: 44 + 2（沿用开始时间、两轮都降级）= 46 条全过；hybrid 全过。**「两轮都降级」如果红，先别改用例**——按实现里的根因查（定位标记 `failureMarks` 按节点 id 存，第二轮的失败行要覆盖到第 2 轮那一行），在报告里写明。
+Expected: 44 + 2（沿用开始时间、两轮都降级）= 46 条全过；hybrid 全过；`npx vitest run tests/ai/graph-schema.test.ts` → 52 条全过（51 + 自环）。**「两轮都降级」如果红，先别改用例**——按实现里的根因查（定位标记 `failureMarks` 按节点 id 存，第二轮的失败行要覆盖到第 2 轮那一行），在报告里写明。
 
 - [ ] **步骤 8：验证**
 
@@ -2387,7 +2405,7 @@ Run: `npm --prefix packages/tianshu-core run build`；根 `npm run typecheck`；
 - [ ] **步骤 9：提交其余欠账**
 
 ```bash
-git add packages/tianshu-core/src/graph-executor/executor.ts packages/tianshu-core/src/graph-executor/node-degrade.ts packages/tianshu-core/src/graph-executor/executor-parallel.test.ts apps/tianshu-desktop/tests/ai/graph-hybrid.test.ts
+git add packages/tianshu-core/src/graph-executor/executor.ts packages/tianshu-core/src/graph-executor/node-degrade.ts packages/tianshu-core/src/graph-executor/executor-parallel.test.ts packages/tianshu-core/src/graph-schema.ts apps/tianshu-desktop/tests/ai/graph-hybrid.test.ts apps/tianshu-desktop/tests/ai/graph-schema.test.ts
 git commit -m "test(graph): 清第一批留下的测试欠账——环里两轮都降级、改写沿用失败行的开始时间、桌面 hybrid 测试补齐 ctx 字段"
 ```
 
@@ -2410,6 +2428,7 @@ git commit -m "test(graph): 清第一批留下的测试欠账——环里两轮�
 
 1. `docs/design/workflow-graphs.md`：
    - 控制流清单里 `merge` 一行括号内的「依赖 LangGraph 多入边天然同步等待：state.nodes 已含各上游结果」改成「多入边并不自动等齐——引擎按步推进，支路跳数不同时汇合节点会被触发多次；2026-12-24 并行汇合批 2 起节点可勾 `waitForAll`「等所有上游分支完成」，闸门 + 唤醒 + 饿死兜底见 `graph-join.ts` 与 `graph-compiler.ts`」。
+   - 「校验与自愈」一段的校验问题码清单末尾（`conditionValueOutOfRange` 之后）加 `waitForAllOnCycle`（勾了「等所有上游分支完成」的节点在环上）。
    - 3.2 的 `GraphState` 那一行改成带 `nodeRoutes`（合并 reducer、缺省 `{}`；按来源节点记路由值，`route` 通道停写、只留给升级前的检查点）与 `joinWait` / `joinHandled`（按键取最大值、缺省 `{}`）的写法，行尾补一句「勾了等齐的节点出边一律是条件边」。
 2. 设计文档（`docs/superpowers/specs/2026-12-24-graph-parallel-join-error-isolation-design.md`）——§5 的订正与状态行已随计划提交，这里只清行号：
    - §6.2「调用它的两处」里的 `executor.ts:509-516` 换成「`executor.ts` 的 `handleNodeFailure`」；§6.3 的 `executor.ts:914-927` 换成「`executor.ts` 的 `notifyNodeStatus`」。

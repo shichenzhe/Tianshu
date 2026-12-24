@@ -41,6 +41,11 @@ export interface GraphRunState {
    *  执行了却没写路由的节点也读不到别人留下的值。有条件出边的节点没写
    *  路由时自己的键记成 undefined——不留上一轮的路由值（P2-19） */
   nodeRoutes?: Record<string, string | undefined>;
+  /** 汇合等齐（2026-12-24 并行汇合设计，批次 2，§5.2）：等齐节点被提前
+   *  触发而跳过的次数 */
+  joinWait?: Record<string, number>;
+  /** 其中已处理的次数（执行或空转）——收尾比对两者判饿死（§5.6） */
+  joinHandled?: Record<string, number>;
 }
 
 export type NodeHandler = (

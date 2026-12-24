@@ -2608,6 +2608,11 @@ const countingFetch = () => {
     - `starvedJoins` 加一条「没有等齐计数时不列」：`expect(starvedJoins(diamond, stateOf([]))).toEqual([]);`
     - 新 describe「`reachableFrom` / `wakeKey` / `waitingJoinIds`」两条：「可达集沿条件边也算通、不含起点自身」（`reachableFrom(diamond, "c")` 是 `new Set(["b", "x", "j"])`，`reachableFrom(diamond, "x")` 是空集）与「唤醒键带保留前缀；只列勾了等齐的节点」（`wakeKey("j")` 是 `"__wake__:j"`；`waitingJoinIds(diamond)` 与 `waitingJoinIds(fan)` 都是 `["j"]`）。
 15. 用例名订正：`joinInbound` 那条「deciding 指定时，正在决定的节点自己也算必等（决定前的比较）」实际钉的是「deciding 的条件边全算通、两边都是必等」（c 不是 j 的入边来源，不在必等里）——名字改成这个意思。
+
+最后是任务 7 评审留下的（`executor.ts` 与它的测试）：
+
+16. `traceStarved` 里的 `if (node)` 是死守卫——`starved` 的 id 都来自 `waitingJoinIds(json)`，`find` 必中。换成 `if (node === undefined) continue;`，把 `ctx.trace.push(…)` 从 `if` 块里提出来一层（行为不变；函数从 20 行降下来，留出余量）。错误码 `"join_starved"` 在 `traceStarved` 与 `finishStarvedJoins` 里各写了一遍——收成一个模块常量（`const JOIN_STARVED = "join_starved";`，放在这两个函数上方），两处共用，trace 条目与运行错误的码不会漂。
+17. 「汇合等齐：兜底（设计 §5.6）」describe 里 Review Focus 4 的末尾加三行（控制器预跑过，当前行为下就绿）：`const trace = traceOf(fixture.finishedRuns);`、`expect(trace.some((e) => e.error?.code === "join_starved")).toBe(false);`、`expect(statusOf(trace, "j")).toBe("skipped");`——节点失败中止的运行里没有被兜底改写出来的条目，没被触发的汇合节点是一条 skipped。
 - [ ] **步骤 7：跑这三个文件**
 
 Run: `npx vitest run --config vitest.packages.config.ts packages/tianshu-core/src/graph-executor/executor-parallel.test.ts`；`cd /d/workspace/Tianshu/apps/tianshu-desktop && npx vitest run tests/ai/graph-hybrid.test.ts`

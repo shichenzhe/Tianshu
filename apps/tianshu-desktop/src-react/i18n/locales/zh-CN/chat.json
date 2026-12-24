@@ -1238,6 +1238,7 @@
       "testNodeOutput": "输出",
       "testNodeError": "错误",
       "testNodeRun": "运行",
+      "testNodeFallback": "节点失败，以下是默认值",
       "kindVectorize": "向量化入库",
       "kindVectorSearch": "语义检索",
       "kindHybridSearch": "混合检索",

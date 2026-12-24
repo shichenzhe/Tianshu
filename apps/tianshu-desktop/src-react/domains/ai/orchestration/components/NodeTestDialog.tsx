@@ -4,8 +4,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
-import { Loader2, Play } from "lucide-react";
+import { toast } from "sonner";
+import { Copy, Loader2, Play } from "lucide-react";
 
+import IconTooltip from "@/components/common/icon-tooltip";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -36,6 +38,86 @@ function collectNodePlaceholders(node: GraphNode): string[] {
     seen.add(matched[1]);
   }
   return [...seen];
+}
+
+/** 失败详情块：标题 + 右上角复制 + 原文。执行核已按上限留过首尾，
+ *  这里只归一换行、不再截断 */
+function FailureDetail({ text }: { text: string }) {
+  const { t } = useTranslation(["chat", "common"]);
+  const shown = text.replace(/\r\n?/g, "\n");
+  async function copyDetail(detail: string): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(detail);
+      toast.success(t("common:copied"));
+    } catch {
+      toast.error(t("common:copyFailed"));
+    }
+  }
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-xs font-medium text-muted-foreground">
+          {t("chat:orchestration.trace.errorDetail")}
+        </p>
+        <IconTooltip label={t("common:copy")}>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-6 w-6 shrink-0 hover:bg-primary-subtle hover:text-primary"
+            aria-label={t("common:copy")}
+            onClick={() => void copyDetail(shown)}
+          >
+            <Copy className="h-3.5 w-3.5" />
+          </Button>
+        </IconTooltip>
+      </div>
+      <pre
+        aria-label={t("chat:orchestration.trace.errorDetail")}
+        className="max-h-64 overflow-auto whitespace-pre-wrap break-all font-mono text-xs text-destructive/90"
+      >
+        {shown}
+      </pre>
+    </div>
+  );
+}
+
+/** 失败结果：错误码一行、一句话一行；带详情再出详情块 */
+function FailureResult({
+  code,
+  message,
+  detail,
+}: {
+  code: string;
+  message: string;
+  detail?: string;
+}) {
+  return (
+    <>
+      <p className="font-mono text-xs break-all text-destructive">{code}</p>
+      <p className="text-xs break-all text-destructive">{message}</p>
+      {detail && <FailureDetail text={detail} />}
+    </>
+  );
+}
+
+/** 降级提示：节点失败后按出错策略用了默认值——出提示与原因（样式照
+ *  GraphRunTraceView 的降级块） */
+function FallbackNotice({
+  fallback,
+}: {
+  fallback: { code: string; message: string };
+}) {
+  const { t } = useTranslation("chat");
+  return (
+    <div className="flex flex-col gap-0.5 rounded-md bg-muted/60 p-1.5">
+      <p className="text-xs font-medium text-muted-foreground">
+        {t("chat:orchestration.editor.testNodeFallback")}
+      </p>
+      <p className="text-xs text-muted-foreground">
+        {fallback.code}: {fallback.message}
+      </p>
+    </div>
+  );
 }
 
 /** 单节点测试弹窗（Coze 式）：占位符表单（input.* / nodes.*.output 值由
@@ -172,13 +254,20 @@ export default function NodeTestDialog({
                   : t("chat:orchestration.editor.testNodeError")}
               </p>
               {result.ok ? (
-                <pre className="max-h-48 overflow-y-auto whitespace-pre-wrap break-all font-mono text-xs text-foreground">
-                  {result.output}
-                </pre>
+                <>
+                  {result.fallback && (
+                    <FallbackNotice fallback={result.fallback} />
+                  )}
+                  <pre className="max-h-48 overflow-y-auto whitespace-pre-wrap break-all font-mono text-xs text-foreground">
+                    {result.output}
+                  </pre>
+                </>
               ) : (
-                <p className="font-mono text-xs text-destructive">
-                  {result.code}: {result.message}
-                </p>
+                <FailureResult
+                  code={result.code}
+                  message={result.message}
+                  detail={result.detail}
+                />
               )}
             </div>
           )}

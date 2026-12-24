@@ -1238,6 +1238,7 @@
       "testNodeOutput": "Output",
       "testNodeError": "Error",
       "testNodeRun": "Run",
+      "testNodeFallback": "Node failed. The output below is the default value",
       "kindVectorize": "Vectorize",
       "kindVectorSearch": "Vector search",
       "kindHybridSearch": "Hybrid search",

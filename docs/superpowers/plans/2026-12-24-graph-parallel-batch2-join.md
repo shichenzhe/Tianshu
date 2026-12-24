@@ -1282,7 +1282,9 @@ function addJoinOutEdges(graph: GraphBuilder, json: GraphJson): void {
   }
 }
 
-/** 条件边按来源聚合，一组一条路由函数 */
+/** 条件边按来源聚合，一组一条路由函数。`nodeRoutes` 里没有或未映射（含运行期
+ *  脏值）回落 __fallback__→END：LangGraph 对 pathMap 查不到的返回值按「不存在
+ *  节点名」报错会炸整图，兜底走 END */
 function addBranchEdges(graph: GraphBuilder, json: GraphJson): void {
   for (const { from, mapping } of buildEdgePlan(json).conditional) {
     const pathMap: Record<string, string> = { [ROUTE_FALLBACK]: END };
@@ -1291,9 +1293,6 @@ function addBranchEdges(graph: GraphBuilder, json: GraphJson): void {
     }
     graph.addConditionalEdges(
       from,
-      // `nodeRoutes` 里没有或未映射（含运行期脏值）回落 __fallback__→END：
-      // LangGraph 对 pathMap 查不到的返回值按「不存在节点名」报错会炸整图，
-      // 兜底走 END
       (state: GraphRunState): string | string[] => {
         // 来源勾了等齐：这次是跳过 / 空转（还没它的输出）就不往下走
         if (waitsForAll(json, from) && !hasRun(state, from)) return [];
@@ -1797,7 +1796,7 @@ function branchRouter(
   }
 ```
 
-（原来循环里那段「`nodeRoutes` 里没有或未映射…」的注释随路由函数挪走，不留在循环里。）
+（两处注释随之挪动：`addBranchEdges` 文档注释里那段「`nodeRoutes` 里没有或未映射…」已经在 `branchRouter` 的文档注释里，原处删掉、只留第一句；路由函数里「来源勾了等齐…」那一行注释删掉，`branchRouter` 里对应的那行不加注释——函数头的文档注释不计行数，函数体里的注释计。）
 
 - [ ] **步骤 4：跑它，确认绿**
 

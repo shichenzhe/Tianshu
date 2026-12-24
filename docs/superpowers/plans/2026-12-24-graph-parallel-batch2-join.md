@@ -344,10 +344,12 @@ git commit -m "feat(graph): 节点新增 waitForAll（等所有上游分支完�
 
 **Files:**
 - Create: `packages/tianshu-core/src/graph-join.ts`
+- Modify: `packages/tianshu-core/src/graph-compiler.ts`（`GraphRunState` 多两个类型字段 `joinWait` / `joinHandled`——`starvedJoins` 要读）
 - Test: `packages/tianshu-core/src/graph-join.test.ts`
 
 **Interfaces:**
-- Consumes: `GraphRunState`（`./graph-compiler`，type-only）、`GraphJson`（`./graph-schema`）。
+- Consumes: `GraphJson`（`./graph-schema`）。
+- Produces 里另含：`GraphRunState.joinWait?: Record<string, number>`、`GraphRunState.joinHandled?: Record<string, number>`（类型字段；`graph-join.ts` 自己只 type-only 引 `GraphRunState`）。
 - Produces:
   - `waitingJoinIds(json: GraphJson): string[]`
   - `wakeKey(joinId: string): string`
@@ -580,7 +582,17 @@ Expected: 整个文件加载失败——找不到模块 `./graph-join`。
 
 - [ ] **步骤 3：实现**
 
-新建 `packages/tianshu-core/src/graph-join.ts`：
+先给 `packages/tianshu-core/src/graph-compiler.ts` 的 `GraphRunState` 加两个字段（`nodeRoutes` 之后；`starvedJoins` 要读它们，不加的话共享包构建会报 TS2339——vitest 不查类型所以步骤 2 看不出来）：
+
+```ts
+  /** 汇合等齐（2026-12-24 并行汇合设计，批次 2，§5.2）：等齐节点被提前
+   *  触发而跳过的次数 */
+  joinWait?: Record<string, number>;
+  /** 其中已处理的次数（执行或空转）——收尾比对两者判饿死（§5.6） */
+  joinHandled?: Record<string, number>;
+```
+
+再新建 `packages/tianshu-core/src/graph-join.ts`：
 
 ```ts
 /**
@@ -778,7 +790,7 @@ Run: `npm --prefix packages/tianshu-core run build` → 无报错；行数探针
 - [ ] **步骤 6：提交**
 
 ```bash
-git add packages/tianshu-core/src/graph-join.ts packages/tianshu-core/src/graph-join.test.ts
+git add packages/tianshu-core/src/graph-join.ts packages/tianshu-core/src/graph-join.test.ts packages/tianshu-core/src/graph-compiler.ts
 git commit -m "feat(graph): 汇合等齐的判定——还可能运行的节点、入边三种状态、唤醒与饿死"
 ```
 
@@ -789,13 +801,13 @@ git commit -m "feat(graph): 汇合等齐的判定——还可能运行的节点�
 `GraphState` 加 `joinWait` / `joinHandled` 两个通道；执行核的包装层对勾了 `waitForAll` 的节点先过闸门：有必等的入边就跳过并记一次「在等」，没有必等也没有到达就空转，否则执行并把「已处理」记到与「在等」相同。
 
 **Files:**
-- Modify: `packages/tianshu-core/src/graph-compiler.ts`（`GraphRunState`、`GraphState`）
+- Modify: `packages/tianshu-core/src/graph-compiler.ts`（`GraphState` 两个通道）
 - Modify: `packages/tianshu-core/src/graph-executor/executor.ts`（`runGraph` 里 `wrapNodeHandler` 的调用、`wrapNodeHandler`、新函数 `gateUpdate` / `withJoinHandled`）
 - Test: `packages/tianshu-core/src/graph-executor/executor-parallel.test.ts`
 
 **Interfaces:**
 - Consumes: 任务 3 的 `joinVerdict`；任务 2 的 `GraphNode.waitForAll`。
-- Produces: `GraphRunState.joinWait?: Record<string, number>`、`GraphRunState.joinHandled?: Record<string, number>`。
+- Produces: `GraphState` 的两个通道 `joinWait` / `joinHandled`（类型字段任务 3 已加进 `GraphRunState`）。
 
 - [ ] **步骤 1：写失败的测试**
 
@@ -993,15 +1005,7 @@ Expected: 6 条新用例里 3 条红——用例 5、用例 11 与「环下游�
 
 `graph-compiler.ts`：
 
-1. `GraphRunState` 加两个字段（`nodeRoutes` 之后）：
-
-```ts
-  /** 汇合等齐（2026-12-24 并行汇合设计，批次 2，§5.2）：等齐节点被提前
-   *  触发而跳过的次数 */
-  joinWait?: Record<string, number>;
-  /** 其中已处理的次数（执行或空转）——收尾比对两者判饿死（§5.6） */
-  joinHandled?: Record<string, number>;
-```
+1. `GraphRunState` 的 `joinWait` / `joinHandled` 两个字段任务 3 已经加过，这里只动 `GraphState`。
 
 2. `GraphState` 加两个通道（`nodeRoutes` 之后）；顺手把 `nodeRoutes` 的通道类型从 `Annotation<Record<string, string>>` 放宽成 `Annotation<Record<string, string | undefined>>`（任务 1 起运行时会往里装 `undefined`）。reducer 写在 `GraphState` 上方：
 

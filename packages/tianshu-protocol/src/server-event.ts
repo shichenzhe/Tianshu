@@ -136,8 +136,12 @@ export interface GraphRunUpdatedPayload {
   output?: string;
   /** 终态错误聚合（run 表 error 同源） */
   error?: string;
-  /** 节点级状态变化（run 级 state 恒 running） */
-  progress?: { nodeId: string; nodeStatus: "running" | "success" | "failed" };
+  /** 节点级状态变化（run 级 state 恒 running）；degraded = 节点失败后按
+   *  出错策略以默认值继续执行 */
+  progress?: {
+    nodeId: string;
+    nodeStatus: "running" | "success" | "failed" | "degraded";
+  };
 }
 
 /** automation.changed 事件载荷（GA-T6）：taskId 必带；enabled/nextRunAt 仅

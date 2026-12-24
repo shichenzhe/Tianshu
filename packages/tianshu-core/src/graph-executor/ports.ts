@@ -179,7 +179,9 @@ export interface GraphNodeStatusPayload {
   runId: number;
   graphId: number;
   nodeId: string;
-  status: "running" | "success" | "failed";
+  /** degraded = 节点失败后按出错策略（onError=defaultValue）以默认值
+   *  继续执行 */
+  status: "running" | "success" | "failed" | "degraded";
 }
 
 /** run 终态事件载荷（server graph.run.updated 终态投影源；desktop 不注入
@@ -247,7 +249,9 @@ export interface GraphRunNodeRecordData {
   outputImage?: string;
   errorOutput: string | null;
   fallbackJson: string | null;
-  errorJson?: string;
+  /** 失败转降级把失败行改写成成功行时显式置 `null`——宿主的 upsert 对
+   *  `undefined` 不落库 */
+  errorJson?: string | null;
 }
 
 /** 断点续跑原 run 行（A1 批 Task 3，core 消费面投影）：resumeFromRunId

@@ -60,6 +60,7 @@ import {
   type RunError,
   type TraceEntry,
 } from "./node-support";
+import { degradeToDefault, singleNodeOutcome } from "./node-degrade";
 import {
   makeLlmNodeHandler,
   makeCodeNodeHandler,
@@ -493,30 +494,16 @@ async function runGraph(
       ? normalizeFreshInputs(json, params.inputs)
       : params.inputs;
   const handlers = Object.fromEntries(
-    json.nodes.map((node) => {
-      const inner = makeNodeHandler(node, ctx);
-      // 包装 node-status 推送：开始 running，结束 success/failed（试运行
-      // 画布实时高亮消费；graphId 为 0 的单节点测试不推——但单节点测试
-      // 不走 runGraph，无此包装）
-      return [
-        node.id,
-        async (state: GraphRunState) => {
-          notifyNodeStatus(runId, params.graph.id, node.id, "running");
-          try {
-            const result = await inner(state);
-            notifyNodeStatus(runId, params.graph.id, node.id, "success");
-            return result;
-          } catch (e) {
-            // GraphInterrupt 穿透（A1 批 Task 4）：挂起控制流非节点失败——
-            // 原样重抛（LangGraph checkpoint 接住），不推 failed 终态
-            if (!isGraphInterrupt(e)) {
-              notifyNodeStatus(runId, params.graph.id, node.id, "failed");
-            }
-            throw e;
-          }
-        },
-      ];
-    }),
+    json.nodes.map((node) => [
+      node.id,
+      wrapNodeHandler(
+        node,
+        makeNodeHandler(node, ctx),
+        ctx,
+        runId,
+        params.graph.id,
+      ),
+    ]),
   );
   const compiled = compileOpts
     ? deps.compileStateGraph(json, handlers, compileOpts)
@@ -607,6 +594,48 @@ async function runGraph(
       runId,
     };
   }
+}
+
+/** 节点包装层：状态推送 + 失败转降级（设计 §6.2 / §6.3） */
+function wrapNodeHandler(
+  node: GraphNode,
+  inner: NodeHandler,
+  ctx: NodeContext,
+  runId: number,
+  graphId: number,
+): NodeHandler {
+  return async (state) => {
+    notifyNodeStatus(runId, graphId, node.id, "running");
+    const traceFrom = ctx.trace.length;
+    try {
+      const result = await inner(state);
+      notifyNodeStatus(runId, graphId, node.id, "success");
+      return result;
+    } catch (e) {
+      return handleNodeFailure(node, e, ctx, runId, graphId, traceFrom);
+    }
+  };
+}
+
+/** 包装层的失败分支。GraphInterrupt 是挂起控制流不是节点失败——原样
+ *  重抛（LangGraph checkpoint 接住）；配了默认值且运行没被中止 → 转降级 */
+async function handleNodeFailure(
+  node: GraphNode,
+  e: unknown,
+  ctx: NodeContext,
+  runId: number,
+  graphId: number,
+  traceFrom: number,
+): Promise<Partial<GraphRunState>> {
+  if (isGraphInterrupt(e)) throw e;
+  const failure = toNodeFailure(node, e);
+  const update = await degradeToDefault(node, failure, ctx, traceFrom);
+  if (update === null) {
+    notifyNodeStatus(runId, graphId, node.id, "failed");
+    throw e;
+  }
+  notifyNodeStatus(runId, graphId, node.id, "degraded");
+  return update;
 }
 
 /** 终点 output：trace 最后一个 success 节点在终态 state 的完整值
@@ -737,6 +766,7 @@ function buildNodeContext(
     now: new Date(),
     trace: [],
     modelCache: new Map(),
+    failureMarks: new Map(),
     deps,
   };
 }
@@ -915,7 +945,7 @@ function notifyNodeStatus(
   runId: number,
   graphId: number,
   nodeId: string,
-  status: "running" | "success" | "failed",
+  status: "running" | "success" | "failed" | "degraded",
 ): void {
   try {
     // 推送通道 port：desktop=BrowserWindow 广播 orchestration:node-status；
@@ -935,7 +965,8 @@ export type TestSingleNodeResult =
 
 /** 单节点测试（Coze 式）：轻量构造 ctx 单跑该节点 handler——不落 run
  * 记录；即席执行不留痕（Coze 式，节点详情行 runId=null 不落）；nodeStatus
- * 不推（无图运行态）。inputs/nodes 由前端从占位符表单构造 */
+ * 不推（无图运行态）；配了默认值的节点失败时转降级，与整图运行走同
+ * 一条路。inputs/nodes 由前端从占位符表单构造 */
 export async function testSingleNode(params: {
   node: GraphNode;
   inputs: Record<string, GraphInputValue>;
@@ -979,22 +1010,22 @@ export async function testSingleNode(params: {
     null, // 即席执行：无 run 归属，节点详情不落库
   );
   const handler = makeNodeHandler(params.node, ctx);
+  const traceFrom = ctx.trace.length;
   try {
     const update = await handler({
       inputs: params.inputs,
       nodes: params.nodes as Record<string, NodeResult>,
     });
-    const output =
-      (update.nodes as Record<string, { output?: string }> | undefined)?.[
-        params.node.id
-      ]?.output ?? "";
-    // 降级标记取轨迹末条：handler 按出错策略用默认值时正常返回，只在
-    // ctx.trace 里留 fallback（与整图运行同一处）
-    const last = ctx.trace[ctx.trace.length - 1];
-    const fallback = last?.id === params.node.id ? last.fallback : undefined;
-    return { ok: true, output, ...(fallback ? { fallback } : {}) };
+    return singleNodeOutcome(params.node.id, update, ctx.trace);
   } catch (e) {
     const failure = toNodeFailure(params.node, e);
+    // GraphInterrupt 是挂起控制流不是节点失败——不降级，照旧按失败返回
+    const update = isGraphInterrupt(e)
+      ? null
+      : await degradeToDefault(params.node, failure, ctx, traceFrom);
+    if (update !== null) {
+      return singleNodeOutcome(params.node.id, update, ctx.trace);
+    }
     return {
       ok: false,
       code: failure.code,

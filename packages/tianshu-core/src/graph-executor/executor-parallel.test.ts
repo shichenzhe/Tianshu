@@ -4,10 +4,12 @@
 // 本文件，用到的东西到时再加——共享包的 ESLint 把没用到的变量当错误。
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
+import { graphNodeSchema } from "../graph-schema";
 import {
   executeGraphRun,
   installGraphExecutor,
   resetGraphExecutor,
+  testSingleNode,
   type GraphExecutorPorts,
   type GraphRow,
   type TraceEntry,
@@ -223,6 +225,26 @@ const entryOf = (trace: TraceEntry[], id: string) =>
   trace.find((e) => e.id === id);
 const statusOf = (trace: TraceEntry[], id: string) =>
   entryOf(trace, id)?.status;
+/** 串成一条线：start → 第一个 → … → 最后一个 → END */
+function chain(id: number, ...nodes: Array<{ id: string }>): GraphRow {
+  const ids = ["start", ...nodes.map((node) => node.id)];
+  return graphOf(id, nodes, [
+    ...ids.slice(0, -1).map((from, at) => edge(from, ids[at + 1])),
+    edge(ids[ids.length - 1], "END"),
+  ]);
+}
+/** http 节点：URL 是公网字面 IP（不过 DNS），fetch 由用例打桩 */
+const http = (id: string, extra: object = {}) => ({
+  id,
+  name: id,
+  kind: "http",
+  url: "https://93.184.216.1/x",
+  ...extra,
+});
+const failingFetch = () =>
+  vi.fn(async () => {
+    throw new Error("ECONNREFUSED");
+  });
 afterEach(() => {
   resetGraphExecutor();
   vi.unstubAllGlobals();
@@ -320,5 +342,235 @@ describe("路由按节点记（设计 §5.2）", () => {
     });
     expect(status).toBe("success");
     expect(statusOf(traceOf(finishedRuns), "y")).toBe("skipped");
+  });
+});
+
+describe("失败转降级（设计 §6.2 / §6.3）", () => {
+  it("用例 18：http 节点配默认值、请求失败 → 输出默认值继续，trace 带 fallback，推送 degraded，节点行恰有一行且是成功行", async () => {
+    vi.stubGlobal("fetch", failingFetch());
+    const { ports, finishedRuns, pushes, rows } = makeParallelPorts();
+    installGraphExecutor(ports);
+    const status = await executeGraphRun({
+      ...baseParams,
+      graph: chain(
+        14,
+        http("req", { onError: "defaultValue", errorOutput: "兜底" }),
+        echo("sink", "拿到 {{nodes.req.output}}"),
+      ),
+    });
+    expect(status).toBe("success");
+    const trace = traceOf(finishedRuns);
+    expect(entryOf(trace, "req")).toMatchObject({
+      status: "success",
+      outputPreview: "兜底",
+      fallback: { code: "http_request_failed" },
+    });
+    expect(entryOf(trace, "sink")).toMatchObject({
+      status: "success",
+      outputPreview: "拿到 兜底",
+    });
+    expect(
+      pushes.filter((p) => p.nodeId === "req").map((p) => p.status),
+    ).toEqual(["running", "degraded"]);
+    const reqRows = rows().filter((row) => row.nodeId === "req");
+    expect(reqRows).toHaveLength(1);
+    expect(reqRows[0]).toMatchObject({
+      status: "success",
+      output: "兜底",
+      round: 1,
+      errorJson: null,
+    });
+    expect(JSON.parse(reqRows[0].fallbackJson as string)).toMatchObject({
+      code: "http_request_failed",
+    });
+  });
+
+  it("用例 22：单节点测试：http 节点配默认值、请求失败 → ok，带默认值与 fallback", async () => {
+    vi.stubGlobal("fetch", failingFetch());
+    installGraphExecutor(makeParallelPorts().ports);
+    const result = await testSingleNode({
+      node: graphNodeSchema.parse(
+        http("req", { onError: "defaultValue", errorOutput: "兜底" }),
+      ),
+      inputs: {},
+      nodes: {},
+      workspace: { id: 9, directoryPath: null },
+      userId: 1,
+    });
+    expect(result).toEqual({
+      ok: true,
+      output: "兜底",
+      fallback: {
+        code: "http_request_failed",
+        message: expect.stringContaining("请求失败"),
+      },
+    });
+  });
+
+  it("并行两个节点同一步都降级：各改各的行，trace 两条都是带 fallback 的 success", async () => {
+    vi.stubGlobal("fetch", failingFetch());
+    const { ports, finishedRuns, pushes, rows } = makeParallelPorts();
+    installGraphExecutor(ports);
+    const status = await executeGraphRun({
+      ...baseParams,
+      graph: graphOf(
+        17,
+        [
+          echo("a", "A"),
+          http("r1", { onError: "defaultValue", errorOutput: "一" }),
+          http("r2", { onError: "defaultValue", errorOutput: "二" }),
+        ],
+        [
+          edge("start", "a"),
+          edge("a", "r1"),
+          edge("a", "r2"),
+          edge("r1", "END"),
+          edge("r2", "END"),
+        ],
+      ),
+    });
+    expect(status).toBe("success");
+    const trace = traceOf(finishedRuns);
+    expect(trace.filter((e) => e.status === "failed")).toHaveLength(0);
+    for (const id of ["r1", "r2"]) {
+      expect(entryOf(trace, id)).toMatchObject({
+        status: "success",
+        fallback: { code: "http_request_failed" },
+      });
+      expect(
+        pushes.filter((p) => p.nodeId === id).map((p) => p.status),
+      ).toEqual(["running", "degraded"]);
+      const own = rows().filter((row) => row.nodeId === id);
+      expect(own).toHaveLength(1);
+      expect(own[0]).toMatchObject({ status: "success", round: 1 });
+    }
+  });
+
+  /** 环的收口走条件节点的 fallback，不靠「不命中」：节点上一轮的路由值会
+   *  留在 state 里，不命中的那一轮照样走回边、直到递归上限（存量限制，
+   *  引擎未改）——所以这里每轮都写路由：命中走回边，其余落 fallback */
+  it("环图：同一个节点第一轮降级、第二轮正常 → 第二轮不沿用第一轮的失败记录，两轮各一行", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockRejectedValueOnce(new Error("ECONNREFUSED"))
+        .mockResolvedValue({
+          ok: true,
+          text: async () => "ok",
+        } as Response),
+    );
+    const { ports, finishedRuns, rows } = makeParallelPorts();
+    installGraphExecutor(ports);
+    const status = await executeGraphRun({
+      ...baseParams,
+      graph: graphOf(
+        18,
+        [
+          http("work", { onError: "defaultValue", errorOutput: "兜底" }),
+          { ...condition("check", "work", "兜底"), fallback: "done" },
+        ],
+        [
+          edge("start", "work"),
+          edge("work", "check"),
+          branchEdge("check", "yes", "work"),
+          branchEdge("check", "done", "END"),
+        ],
+      ),
+    });
+    expect(status).toBe("success");
+    const workEntries = traceOf(finishedRuns).filter((e) => e.id === "work");
+    expect(workEntries.map((e) => e.status)).toEqual(["success", "success"]);
+    expect(workEntries[0].fallback).toBeDefined();
+    expect(workEntries[1].fallback).toBeUndefined();
+    const workRows = rows().filter((row) => row.nodeId === "work");
+    expect(workRows.map((row) => row.round)).toEqual([1, 2]);
+    expect(workRows[0]).toMatchObject({
+      status: "success",
+      fallbackJson: expect.stringContaining("http_request_failed"),
+    });
+    expect(workRows[1]).toMatchObject({
+      status: "success",
+      fallbackJson: null,
+    });
+  });
+
+  it("配了默认值但默认值留空 → 输出空串照常继续", async () => {
+    vi.stubGlobal("fetch", failingFetch());
+    const { ports, finishedRuns } = makeParallelPorts();
+    installGraphExecutor(ports);
+    const status = await executeGraphRun({
+      ...baseParams,
+      graph: chain(
+        19,
+        http("req", { onError: "defaultValue" }),
+        echo("sink", "拿到[{{nodes.req.output}}]"),
+      ),
+    });
+    expect(status).toBe("success");
+    expect(entryOf(traceOf(finishedRuns), "sink")?.outputPreview).toBe(
+      "拿到[]",
+    );
+  });
+
+  it("配置类错误同样降级：模板变量未定义 → 输出默认值，fallback 是 template_ref_missing", async () => {
+    const { ports, finishedRuns } = makeParallelPorts();
+    installGraphExecutor(ports);
+    const status = await executeGraphRun({
+      ...baseParams,
+      graph: chain(
+        25,
+        http("req", {
+          url: "https://93.184.216.1/{{nodes.nope.output}}",
+          onError: "defaultValue",
+          errorOutput: "兜底",
+        }),
+      ),
+    });
+    expect(status).toBe("success");
+    expect(entryOf(traceOf(finishedRuns), "req")?.fallback?.code).toBe(
+      "template_ref_missing",
+    );
+  });
+
+  it("用例 19：缺省 abort → 运行失败，后续节点不执行", async () => {
+    vi.stubGlobal("fetch", failingFetch());
+    const { ports, finishedRuns, pushes } = makeParallelPorts();
+    installGraphExecutor(ports);
+    const status = await executeGraphRun({
+      ...baseParams,
+      graph: chain(15, http("req"), echo("sink", "S")),
+    });
+    expect(status).toBe("failed");
+    const trace = traceOf(finishedRuns);
+    expect(entryOf(trace, "req")).toMatchObject({
+      status: "failed",
+      error: { code: "http_request_failed" },
+    });
+    expect(statusOf(trace, "sink")).toBe("skipped");
+    expect(
+      pushes.filter((p) => p.nodeId === "req").map((p) => p.status),
+    ).toEqual(["running", "failed"]);
+  });
+
+  it("用例 20：运行被中止时不降级", async () => {
+    vi.stubGlobal("fetch", failingFetch());
+    const { ports, finishedRuns, finishEvents } = makeParallelPorts();
+    installGraphExecutor(ports);
+    const controller = new AbortController();
+    controller.abort(new Error("USER_CANCELLED"));
+    const status = await executeGraphRun({
+      ...baseParams,
+      abort: controller.signal,
+      graph: chain(
+        16,
+        http("req", { onError: "defaultValue", errorOutput: "不应出现" }),
+      ),
+    });
+    expect(status).toBe("failed");
+    expect(finishEvents[0].error?.code).toBe("user_aborted");
+    const req = entryOf(traceOf(finishedRuns), "req");
+    expect(req).toMatchObject({ status: "failed" });
+    expect(req?.fallback).toBeUndefined();
   });
 });

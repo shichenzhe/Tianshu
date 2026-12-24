@@ -57,7 +57,7 @@ export interface TraceEntry {
   hitsTruncated?: string;
   /** 循环节点死信（continue 模式失败项清单）——运行历史排查用 */
   errorOutput?: string;
-  /** 降级继续标记（llm 节点 onError=defaultValue）：实际执行失败但以
+  /** 降级继续标记（节点 onError=defaultValue）：实际执行失败但以
    * 默认输出继续，此处保留失败原因供运行历史展示 */
   fallback?: { code: string; message: string };
   /** notify 节点桌面通知未送达标注（改进项 9）：no_channel 无通道
@@ -229,6 +229,14 @@ export interface NodeOutput {
   toolCalls?: TraceEntry["toolCalls"];
 }
 
+/** 节点失败行的定位标记（失败转降级据此原地改写失败行）：失败行落库
+ *  后记下这一行的输入预览、开始时间与轮次——改写成成功行时原样带回 */
+export interface NodeFailureMark {
+  input: string;
+  startedAt: number;
+  round: number;
+}
+
 export interface NodeContext {
   /** 节点详情行归属 run（去会话化 2026-10-28）：null=单节点测试即席不落 */
   runId: number | null;
@@ -260,6 +268,10 @@ export interface NodeContext {
    *  跨 run/子工作流各自独立预算；图执行 sessionId null 去会话化，会话键
    *  不可用，run 级键由此落地） */
   toolsWarned?: boolean;
+  /** 失败行的定位标记（键=节点 id，值见 NodeFailureMark）：
+   *  writeNodeFailureRecord 写完失败行后登记，失败转降级据此原地改写
+   *  失败行。按节点 id 存——并行的节点互不顶替 */
+  failureMarks: Map<string, NodeFailureMark>;
 }
 
 export interface ModelRuntime {
@@ -708,7 +720,8 @@ export async function writeNodeRecord(
 /** 节点失败落 graphRunNode：output=失败全貌（code: message + detail），
  * errorJson 同 trace error 形状（GraphNodeFailure 无 toolName 归属，
  * 该键缺省——trace error 同款可选字段）；环图重入逐轮落新行（C3-b），
- * 同 writeNodeRecord */
+ * 同 writeNodeRecord。写完在 ctx.failureMarks 记下这一行的定位标记
+ * ——失败转降级据此把它原地改写成成功行 */
 export async function writeNodeFailureRecord(
   ctx: NodeContext,
   node: GraphNode,
@@ -739,6 +752,7 @@ export async function writeNodeFailureRecord(
       detail: failure.detail,
     }),
   });
+  ctx.failureMarks.set(node.id, { input, startedAt, round });
 }
 
 export function traceSuccess(

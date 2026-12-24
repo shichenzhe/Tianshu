@@ -2580,7 +2580,7 @@ const countingFetch = () => {
 最后两条是任务 2 评审留下的：
 
 9. `packages/tianshu-core/src/graph-schema.ts`：`nodeBase` 的头注释补上 `waitForAll`；`waitForAll` 字段注释里的指针「§5」改成「§6.1；缺省关闭、按节点打开见 §9 裁定 1」；`validateGraph` 里任务 2 加的那段环上校验循环原样抽成一个模块私有函数 `pushJoinOnCycleIssues(nodes, edges, issues)`（那个函数本来就一百三十多行，别让它再长——只搬代码，不改逻辑）。
-10. 桌面 `apps/tianshu-desktop/tests/ai/graph-schema.test.ts` 的 `waitForAll` describe 里加一条（`onCycle` 对自环的命中靠「先判再入 seen」的检查顺序，钉住它）：
+10. 桌面 `apps/tianshu-desktop/tests/ai/graph-schema.test.ts` 的 `waitForAll` describe 里加一条（自环在第一次出栈时就命中；这条用例钉住的是行为——能抓到「把起点预放进 seen」这类改法。执行期订正：原写「靠先判再入 seen 的检查顺序」不准）：
 
 ```ts
   it("自环也算在环上", () => {
@@ -2636,7 +2636,7 @@ git commit -m "test(graph): 清第一批留下的测试欠账——环里两轮�
 执行核改完要订正过时的注释与设计笔记，补用户面的更新日志，跑整批的验证。
 
 **Files:**
-- Modify: `packages/tianshu-core/src/graph-executor/node-handlers/llm.ts`、`packages/tianshu-core/src/graph-executor/node-support.ts`、`packages/tianshu-core/src/graph-compiler.ts`（注释与空行）、`packages/tianshu-core/src/graph-join.ts`（`hasRun` 的注释）
+- Modify: `packages/tianshu-core/src/graph-executor/node-handlers/llm.ts`、`packages/tianshu-core/src/graph-executor/node-support.ts`、`packages/tianshu-core/src/graph-compiler.ts`（注释与空行）、`packages/tianshu-core/src/graph-join.ts`（`hasRun` 的注释）、`packages/tianshu-core/src/graph-executor/executor-parallel.test.ts`（用例 24 补一句断言）
 - Modify: `docs/design/workflow-graphs.md`、`docs/superpowers/specs/2026-12-24-graph-parallel-join-error-isolation-design.md`、`docs/update-log.md`、`docs/architecture/complexity-budget.md`
 
 - [ ] **步骤 1：过时注释**
@@ -2652,17 +2652,21 @@ git commit -m "test(graph): 清第一批留下的测试欠账——环里两轮�
 
 任务 5 修复轮的复审留下的（`packages/tianshu-core/src/graph-join.ts`）：
 
-- `hasRun` 上方的注释「编译层据此决定等齐节点的出边放行与否（任务 5）」已过期：出边放行与条件边路由改成先过 `ranOnLastTrigger`（它先判执行过没有）。改成「出边放行与条件边路由不直接用它——先过 `ranOnLastTrigger`（它先判执行过没有）」。
+- `hasRun` 上方的注释有半句过期（「编译层据此决定等齐节点的出边放行与否（任务 5）」：出边放行与条件边路由现在先过 `ranOnLastTrigger`）。整段改成：「节点是否执行过（状态里有它的自有记录——只认自有属性：节点 id 的正则放行 `constructor` 这类原型键名，`in` 会把它误判成执行过）。编译层不直接用它：出边放行与条件边路由先过 `ranOnLastTrigger`（它先判执行过没有）」。后半句（只认自有属性的原因）是任务 8 加的，别弄丢。
 
 任务 6 评审留下的（`packages/tianshu-core/src/graph-compiler.ts`）：
 
 - 文件头的设计注记只写了「勾了等齐的节点出边改成条件边」，没提「条件边登记唤醒键」——补一行（设计 §5.5：从这个节点可达的等齐汇合点，它的决定判死必等入边时由这条条件边一并触发）。
 - `branchTargetsOf` 里 `reachableFrom(json, from)` 写在 `filter` 回调里、每个汇合点重算一次：提到 `filter` 外面算一次（`const reachable = reachableFrom(json, from);`，回调里改成 `reachable.has(id)`）。行为不变，函数仍是 19 行；步骤 4 的全量测试覆盖。
 
+任务 8 评审留下的（`packages/tianshu-core/src/graph-executor/executor-parallel.test.ts`）：
+
+- 用例 24 的时间线断言里 `timeline.indexOf("node:slow:success")` 没命中时是 -1，`-1 < N` 会空过：在那句 `toBeLessThan` 之前加一行 `expect(timeline.indexOf("node:slow:success")).not.toBe(-1);`。
+
 - [ ] **步骤 2：设计笔记与设计文档**
 
 1. `docs/design/workflow-graphs.md`：
-   - 控制流清单里 `merge` 一行括号内的「依赖 LangGraph 多入边天然同步等待：state.nodes 已含各上游结果」改成「多入边并不自动等齐——引擎按步推进，支路跳数不同时汇合节点会被触发多次；2026-12-24 并行汇合批 2 起节点可勾 `waitForAll`「等所有上游分支完成」，闸门 + 唤醒 + 饿死兜底见 `graph-join.ts` 与 `graph-compiler.ts`」。
+   - 控制流清单里 `merge` 一行括号内的「依赖 LangGraph 多入边天然同步等待：state.nodes 已含各上游结果」改成「多入边并不自动等齐——引擎按步推进，支路跳数不同时汇合节点会被触发多次；2026-12-25 并行汇合批 2 起节点可勾 `waitForAll`「等所有上游分支完成」，闸门 + 唤醒 + 饿死兜底见 `graph-join.ts` 与 `graph-compiler.ts`」。
    - 第 1 条那一句之后补一句：「环（循环）下游的汇合节点不分轮次：上一轮到过的分支，后面各轮都算到达、沿用上一轮的输出。」
    - 「校验与自愈」一段的校验问题码清单末尾（`conditionValueOutOfRange` 之后）加 `waitForAllOnCycle`（勾了「等所有上游分支完成」的节点在环上）。
    - 3.2 的 `GraphState` 那一行改成带 `nodeRoutes`（合并 reducer、缺省 `{}`；按来源节点记路由值，`route` 通道停写、只留给升级前的检查点）与 `joinWait` / `joinHandled`（按键取最大值、缺省 `{}`）的写法，行尾补一句「勾了等齐的节点出边一律是条件边」。
@@ -2692,7 +2696,7 @@ git commit -m "test(graph): 清第一批留下的测试欠账——环里两轮�
 `docs/update-log.md` 的 `## Unreleased` **最上面**加一条（英文）。编辑器的开关在第三批、同一段 `Unreleased` 里，条目按发版时的最终形态写：
 
 ```
-- Workflow editor, parallel branches: a node with two or more incoming connections can now wait for all of them. Until now such a node ran once for each branch that reached it; when the branches had different lengths it ran before the slower ones had finished, so the run failed with "template variable not defined" or went ahead with some inputs missing. Turn on "Wait for all incoming branches" on the node and it runs once, after every branch that actually reaches it has finished; a branch that a condition sends elsewhere is not waited for. Such a node must not be on a loop — saving the workflow reports it. If the engine still misses such a node, the run fails with `join_starved` and names the node instead of ending as a success with the node left out. Inside a loop, a condition node that matches nothing on a later pass and has no fallback now goes to the end of the loop instead of repeating its earlier branch until the step limit.
+- Workflow editor, parallel branches: a node with two or more incoming connections can now wait for all of them. Until now such a node ran once for each branch that reached it; when the branches had different lengths it ran before the slower ones had finished, so the run failed with "template variable not defined" or went ahead with some inputs missing. Turn on "Wait for all incoming branches" on the node and it runs once, after every branch that actually reaches it has finished; a branch that a condition sends elsewhere is not waited for. Such a node must not be on a loop — saving the workflow reports it. Below a loop it waits only on the first pass: on later passes a branch that ran on an earlier pass counts as arrived and keeps its earlier output. If the engine still misses such a node, the run fails with `join_starved` and names the node instead of ending as a success with the node left out. Inside a loop, a condition node that matches nothing on a later pass and has no fallback now goes to the end of the loop instead of repeating its earlier branch until the step limit.
 ```
 
 - [ ] **步骤 4：收尾验证**
@@ -2712,8 +2716,8 @@ git commit -m "test(graph): 清第一批留下的测试欠账——环里两轮�
 - [ ] **步骤 5：提交**
 
 ```bash
-git add packages/tianshu-core/src/graph-executor/node-handlers/llm.ts packages/tianshu-core/src/graph-executor/node-support.ts packages/tianshu-core/src/graph-compiler.ts packages/tianshu-core/src/graph-join.ts docs/design/workflow-graphs.md docs/superpowers/specs/2026-12-24-graph-parallel-join-error-isolation-design.md docs/update-log.md docs/architecture/complexity-budget.md
-git commit -m "docs(graph): 汇合等齐的用户面条目与设计笔记订正——出边条件边、等齐通道、过时注释；branchTargetsOf 的可达集提到循环外"
+git add packages/tianshu-core/src/graph-executor/node-handlers/llm.ts packages/tianshu-core/src/graph-executor/node-support.ts packages/tianshu-core/src/graph-compiler.ts packages/tianshu-core/src/graph-join.ts packages/tianshu-core/src/graph-executor/executor-parallel.test.ts docs/design/workflow-graphs.md docs/superpowers/specs/2026-12-24-graph-parallel-join-error-isolation-design.md docs/update-log.md docs/architecture/complexity-budget.md
+git commit -m "docs(graph): 汇合等齐的用户面条目与设计笔记订正——出边条件边、等齐通道、过时注释；branchTargetsOf 的可达集提到循环外；用例 24 的时间线断言补一句"
 ```
 
 ---

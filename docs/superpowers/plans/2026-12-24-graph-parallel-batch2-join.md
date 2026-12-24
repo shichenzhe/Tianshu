@@ -2167,6 +2167,8 @@ git commit -m "feat(graph): 汇合节点等不到上游也没被触发执行时�
 - Modify: `packages/tianshu-core/src/graph-executor/executor.ts`（`settleInflight` / `aborted`、`recordOutput` 的注释）
 - Modify: `packages/tianshu-core/src/graph-executor/node-degrade.ts`（`popOwnFailure`）
 - Modify: `packages/tianshu-core/src/graph-schema.ts`（两处注释、`validateGraph` 抽出环上校验）
+- Modify: `packages/tianshu-core/src/graph-join.ts`（`hasRun`、必等去重、抽出共用的闭包遍历）
+- Test: `packages/tianshu-core/src/graph-join.test.ts`
 - Test: `packages/tianshu-core/src/graph-executor/executor-parallel.test.ts`、`apps/tianshu-desktop/tests/ai/graph-hybrid.test.ts`、`apps/tianshu-desktop/tests/ai/graph-schema.test.ts`
 
 **Interfaces:**
@@ -2397,19 +2399,33 @@ const countingFetch = () => {
   });
 ```
 
-- [ ] **步骤 7：跑这两个文件**
+最后是任务 3 评审留下的（`graph-join.ts` 与它的单测）：
+
+11. `hasRun` 改成只认自有属性：`return Object.prototype.hasOwnProperty.call(state.nodes, id);`——节点 id 的正则放行 `constructor` 这类原型键名，`in` 会把它误判成执行过。`hasRun` 那条单测补一句 `expect(hasRun(stateOf([]), "constructor")).toBe(false);`。
+12. `joinInbound` 的必等来源去重（推入前判一下不在里面）：同一个来源以两个分支值连到汇合点时，必等的是「这个来源」，不是两条边。
+13. 两份同构的深度优先遍历抽成一个带「这条边通不通」回调的模块私有闭包函数，`reachableFrom` 与 `liveNodes` 共用（CLAUDE.md：重复两次及以上要抽函数）。口径写进各自的注释：`reachableFrom` 的返回集不含起点自身；`liveNodes` 的返回集含入口节点（它是闭包的种子），消费方判必等时 `start` 的入边先按到达处理——设计说「start 不参与还可能运行的判定」指的是这一层。
+14. 单测补钉（`graph-join.test.ts`）：
+    - 文件级加一张条件边直连汇合点的图 `direct`：节点是 `start`、`c`（两个分支 b / x 的条件节点，照 `diamond` 里 c 的写法）、`llm("j", { waitForAll: true })`；边是 `start → c`、`c → j`（条件 b）、`c → j`（条件 x）、`j → END`。新用例「条件边直连汇合点：来源没跑时算必等（同一个来源只算一次）；跑了之后走了哪条边，哪条算到达」：
+      - `joinInbound(direct, stateOf([]), "j")` → `{ pending: ["c"], arrived: 0 }`
+      - `joinInbound(direct, stateOf(["c"], "b"), "j")` → `{ pending: [], arrived: 1 }`
+      - `joinInbound(direct, stateOf(["c"], "x"), "j")` → `{ pending: [], arrived: 1 }`
+    - `wakesJoin` 加一条「决定者自己就是汇合点的直接上游 → 决定前把它算作未执行，判死的是它那条」：`expect(wakesJoin(fan, stateOf(["a2"]), "a2", "j")).toBe(true);`
+    - `starvedJoins` 加一条「没有等齐计数时不列」：`expect(starvedJoins(diamond, stateOf([]))).toEqual([]);`
+    - 新 describe「`reachableFrom` / `wakeKey` / `waitingJoinIds`」两条：「可达集沿条件边也算通、不含起点自身」（`reachableFrom(diamond, "c")` 是 `new Set(["b", "x", "j"])`，`reachableFrom(diamond, "x")` 是空集）与「唤醒键带保留前缀；只列勾了等齐的节点」（`wakeKey("j")` 是 `"__wake__:j"`；`waitingJoinIds(diamond)` 与 `waitingJoinIds(fan)` 都是 `["j"]`）。
+15. 用例名订正：`joinInbound` 那条「deciding 指定时，正在决定的节点自己也算必等（决定前的比较）」实际钉的是「deciding 的条件边全算通、两边都是必等」（c 不是 j 的入边来源，不在必等里）——名字改成这个意思。
+- [ ] **步骤 7：跑这三个文件**
 
 Run: `npx vitest run --config vitest.packages.config.ts packages/tianshu-core/src/graph-executor/executor-parallel.test.ts`；`cd /d/workspace/Tianshu/apps/tianshu-desktop && npx vitest run tests/ai/graph-hybrid.test.ts`
-Expected: 44 + 2（沿用开始时间、两轮都降级）= 46 条全过；hybrid 全过；`npx vitest run tests/ai/graph-schema.test.ts` → 52 条全过（51 + 自环）。**「两轮都降级」如果红，先别改用例**——按实现里的根因查（定位标记 `failureMarks` 按节点 id 存，第二轮的失败行要覆盖到第 2 轮那一行），在报告里写明。
+Expected: 44 + 2（沿用开始时间、两轮都降级）= 46 条全过；hybrid 全过；`npx vitest run tests/ai/graph-schema.test.ts` → 52 条全过（51 + 自环）；`npx vitest run --config vitest.packages.config.ts packages/tianshu-core/src/graph-join.test.ts` → 21 条全过（16 + 5）。**「两轮都降级」如果红，先别改用例**——按实现里的根因查（定位标记 `failureMarks` 按节点 id 存，第二轮的失败行要覆盖到第 2 轮那一行），在报告里写明。
 
 - [ ] **步骤 8：验证**
 
-Run: `npm --prefix packages/tianshu-core run build`；根 `npm run typecheck`；`npx vitest run --config vitest.packages.config.ts packages/tianshu-core/src/graph-executor` 全过；`node C:/Users/38099/AppData/Local/Temp/tianshu-graph-ai/fn-lines-all.cjs packages/tianshu-core/src/graph-executor/executor.ts packages/tianshu-core/src/graph-executor/node-degrade.ts` 里本任务动过的函数都不超过 20；prettier + eslint。
+Run: `npm --prefix packages/tianshu-core run build`；根 `npm run typecheck`；`npx vitest run --config vitest.packages.config.ts packages/tianshu-core/src/graph-executor` 全过；`node C:/Users/38099/AppData/Local/Temp/tianshu-graph-ai/fn-lines-all.cjs packages/tianshu-core/src/graph-executor/executor.ts packages/tianshu-core/src/graph-executor/node-degrade.ts packages/tianshu-core/src/graph-join.ts packages/tianshu-core/src/graph-schema.ts` 里本任务动过的函数都不超过 20；prettier + eslint。
 
 - [ ] **步骤 9：提交其余欠账**
 
 ```bash
-git add packages/tianshu-core/src/graph-executor/executor.ts packages/tianshu-core/src/graph-executor/node-degrade.ts packages/tianshu-core/src/graph-executor/executor-parallel.test.ts packages/tianshu-core/src/graph-schema.ts apps/tianshu-desktop/tests/ai/graph-hybrid.test.ts apps/tianshu-desktop/tests/ai/graph-schema.test.ts
+git add packages/tianshu-core/src/graph-executor/executor.ts packages/tianshu-core/src/graph-executor/node-degrade.ts packages/tianshu-core/src/graph-executor/executor-parallel.test.ts packages/tianshu-core/src/graph-schema.ts packages/tianshu-core/src/graph-join.ts packages/tianshu-core/src/graph-join.test.ts apps/tianshu-desktop/tests/ai/graph-hybrid.test.ts apps/tianshu-desktop/tests/ai/graph-schema.test.ts
 git commit -m "test(graph): 清第一批留下的测试欠账——环里两轮都降级、改写沿用失败行的开始时间、桌面 hybrid 测试补齐 ctx 字段"
 ```
 
@@ -2461,7 +2477,7 @@ git commit -m "test(graph): 清第一批留下的测试欠账——环里两轮�
 2. `npm run typecheck` → 退出码 0；`npx tsc --noEmit -p apps/tianshu-server/tsconfig.json` → 退出码 0；`npm run typecheck -w apps/tianshu-mobile` → 退出码 0。
 3. `npm run lint` → 退出码 0。
 4. `npm run check:drift` → 0 条告警。
-5. `npm run test:packages` → 全过（批 1 终树 1126 过 / 24 跳过；本批新增 44 条——`graph-join.test.ts` 16、执行核两份测试文件 26 + 2——预期 1170 过 / 24 跳过）。
+5. `npm run test:packages` → 全过（批 1 终树 1126 过 / 24 跳过；本批新增 49 条——`graph-join.test.ts` 21、执行核两份测试文件 26 + 2——预期 1175 过 / 24 跳过）。
 6. 服务端图相关的 jest：`npm test -w apps/tianshu-server -- graph workflow` → 全过。服务端全量 jest 有本机环境基线失败，不在这里跑。
 7. 桌面相关文件单跑：`cd /d/workspace/Tianshu/apps/tianshu-desktop && npx vitest run tests/ai/graph-compiler.test.ts tests/ai/graph-executor.test.ts tests/ai/graph-schema.test.ts tests/ai/graph-node-error-policy.test.ts tests/ai/graph-hybrid.test.ts` → 全过。
 8. 桌面全量（跑的时候不要改源码）：在 `apps/tianshu-desktop` 下 `npx vitest run --reporter=json --outputFile=C:/Users/38099/AppData/Local/Temp/tianshu-graph-ai/full-parallel-batch2.json > C:/Users/38099/AppData/Local/Temp/tianshu-graph-ai/full-parallel-batch2.out 2>&1`，然后 `node C:/Users/38099/AppData/Local/Temp/tianshu-graph-ai/probe-vs-baseline.cjs C:/Users/38099/AppData/Local/Temp/tianshu-graph-ai/full-parallel-batch2.json C:/Users/38099/AppData/Local/Temp/tianshu-graph-ai/full-parallel-batch1-final2.json` → 与基线逐文件对照，没有基线外的失败文件。
@@ -2498,7 +2514,7 @@ git commit -m "docs(graph): 汇合等齐的用户面条目与设计笔记订正�
 | --- | --- |
 | 环里靠「不命中」收口（P2-19） | 任务 1：环图新用例、用例 4 补陈旧 `route` 值 |
 | `waitForAll` 不改规范形态、环上保存期拦下（用例 14） | 任务 2：`graph-schema.test.ts` 两条 |
-| 入边三种状态、唤醒判定、饿死判定 | 任务 3：`graph-join.test.ts` 16 条 |
+| 入边三种状态、唤醒判定、饿死判定 | 任务 3：`graph-join.test.ts` 16 条；任务 8 补钉 5 条（条件边直连汇合点、决定者是直接上游等） |
 | 闸门：只执行一次、跳过不留痕（用例 5 / 11 / 15 / 16）；环上的等齐节点与环下游的等齐节点 | 任务 4：6 条（含 Review Focus 2 / 3） |
 | 跳过 / 空转不触发下游 | 任务 5：3 条；任务 6 的空转用例带下游 k |
 | 唤醒（用例 6 / 7 / 8 / 9 / 10 / 12；Review Focus 1） | 任务 6：11 条 |

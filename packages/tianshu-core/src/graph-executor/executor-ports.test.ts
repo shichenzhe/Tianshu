@@ -843,4 +843,25 @@ describe("testSingleNode", () => {
       expect(result.detail).toContain("boom");
     }
   });
+
+  it("节点配了默认值：成功返回并带上降级原因", async () => {
+    const { ports } = makePorts(failingModel);
+    installGraphExecutor(ports);
+    const result = await testSingleNode(
+      paramsOf(soloLlm({ onError: "defaultValue", errorOutput: "兜底" })),
+    );
+    expect(result).toMatchObject({
+      ok: true,
+      output: "兜底",
+      fallback: { code: expect.any(String), message: "boom" },
+    });
+  });
+
+  it("正常成功：结果里没有 fallback", async () => {
+    const { ports } = makePorts();
+    installGraphExecutor(ports);
+    const result = await testSingleNode(paramsOf(soloLlm()));
+    expect(result).toMatchObject({ ok: true, output: "你好，世界" });
+    expect(result).not.toHaveProperty("fallback");
+  });
 });

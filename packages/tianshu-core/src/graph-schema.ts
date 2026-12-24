@@ -24,6 +24,10 @@ const nodeBase = {
     .optional(),
   onError: z.enum(["abort", "defaultValue"]).default("abort"),
   errorOutput: z.string().optional(),
+  /** 等所有上游分支完成（2026-12-24 并行汇合与出错隔离设计，批次 2，
+   *  §5）：缺省关闭、按节点打开——所以用 optional 不用 default，没勾的
+   *  节点解析后不带这个键，规范形态不变 */
+  waitForAll: z.boolean().optional(),
 };
 
 /** 开始节点（kind:start）：图输入变量定义载体（编辑回写
@@ -1045,6 +1049,20 @@ function expandNodeUnionIssues(
   return out;
 }
 
+/** 节点是否在环上：沿边（不分条件与否）能走回自己 */
+function onCycle(edges: GraphJson["edges"], nodeId: string): boolean {
+  const seen = new Set<string>();
+  const stack = edges.filter((e) => e.from === nodeId).map((e) => e.to);
+  while (stack.length > 0) {
+    const current = stack.pop() as string;
+    if (current === nodeId) return true;
+    if (seen.has(current)) continue;
+    seen.add(current);
+    stack.push(...edges.filter((e) => e.from === current).map((e) => e.to));
+  }
+  return false;
+}
+
 export function validateGraph(
   json: unknown,
 ): { ok: true; value: GraphJson } | { ok: false; issues: GraphIssue[] } {
@@ -1175,6 +1193,13 @@ export function validateGraph(
         code: "conditionValueOutOfRange",
         params: { value: e.condition.value, nodeId: e.from },
       });
+    }
+  }
+  // 环上的汇合点不支持等齐（设计 §9 裁定 3）：闸门按「每个节点至多执行
+  // 一次」判定到达，环上要按轮次重新定义——这次不做，保存期拦下
+  for (const n of nodes) {
+    if (n.waitForAll === true && onCycle(edges, n.id)) {
+      issues.push({ code: "waitForAllOnCycle", params: { nodeId: n.id } });
     }
   }
   return issues.length

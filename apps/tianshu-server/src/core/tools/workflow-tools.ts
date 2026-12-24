@@ -139,6 +139,8 @@ export function makeWorkflowTools(deps: {
     iterateBreakRequired: '循环节点（while 模式）必须提供 breakCondition',
     duplicateStartNode: 'start 节点至多一个',
     startIncomingEdge: 'start 节点不得有入边',
+    waitForAllOnCycle:
+      '勾了「等所有上游分支完成」的节点不能在环上——环上的节点每轮重新执行，等不齐',
   };
 
   const FIELD_EXPECTATIONS: Record<string, string> = {

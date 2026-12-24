@@ -999,6 +999,7 @@
       "iterateBreakRequired": "Loop node {{nodeId}} requires a break condition (infinite loop mode)",
       "duplicateStartNode": "At most one start node",
       "startIncomingEdge": "Start node cannot have incoming edges",
+      "waitForAllOnCycle": "Node {{nodeId}} waits for all incoming branches but sits on a loop. A node on a loop cannot wait for them: untick the option or change the wiring.",
       "schema": "Field {{path}}: {{message}}"
     },
     "editor": {

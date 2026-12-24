@@ -23,7 +23,8 @@
  * 已知 codes：duplicateNodeId / reservedNodeId / uniqueEntry /
  * danglingEdge / conditionNotBranchable / conditionValueOutOfRange /
  * branchOptionsRequired / iterateItemsRequired / iterateCountRequired /
- * iterateBreakRequired / duplicateStartNode / startIncomingEdge / schema。
+ * iterateBreakRequired / duplicateStartNode / startIncomingEdge / schema /
+ * waitForAllOnCycle。
  */
 import type { GraphRunUpdatedPayload } from "./server-event";
 

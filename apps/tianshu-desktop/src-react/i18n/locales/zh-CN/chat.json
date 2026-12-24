@@ -999,6 +999,7 @@
       "iterateBreakRequired": "循环节点 {{nodeId}} 须配置终止条件（无限循环模式）",
       "duplicateStartNode": "开始节点至多一个",
       "startIncomingEdge": "开始节点不允许有入边",
+      "waitForAllOnCycle": "节点 {{nodeId}} 勾了「等所有上游分支完成」，但它在一条循环连线上——循环里的节点没法等齐，请去掉勾选或改掉连线",
       "schema": "字段 {{path}}: {{message}}"
     },
     "editor": {

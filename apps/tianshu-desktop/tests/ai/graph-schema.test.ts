@@ -770,3 +770,55 @@ describe("imageGen 协议分流", () => {
     ).toBe(false);
   });
 });
+
+describe("waitForAll（等所有上游分支完成）", () => {
+  const startNode = {
+    id: "start",
+    name: "开始",
+    kind: "start",
+    variables: [],
+  };
+  const joinNode = (id: string) => llmNode(id, { waitForAll: true });
+
+  it("没勾的节点解析后不带 waitForAll 键；勾了保留 true", () => {
+    const plain = graphJsonSchema.parse(
+      base([llmNode("a")], [{ from: "a", to: "END" }]),
+    );
+    expect("waitForAll" in plain.nodes[0]).toBe(false);
+    const ticked = graphJsonSchema.parse(
+      base([joinNode("j")], [{ from: "j", to: "END" }]),
+    );
+    expect(ticked.nodes[0].waitForAll).toBe(true);
+  });
+
+  it("用例 14：勾了 waitForAll 的节点在环上 → waitForAllOnCycle；不在环上不报", () => {
+    const cyclic = validateGraph(
+      base(
+        [startNode, llmNode("a"), joinNode("j"), llmNode("b")],
+        [
+          { from: "start", to: "a" },
+          { from: "a", to: "j" },
+          { from: "j", to: "b" },
+          { from: "b", to: "a" },
+        ],
+      ),
+    );
+    expect(cyclic).toEqual({
+      ok: false,
+      issues: [{ code: "waitForAllOnCycle", params: { nodeId: "j" } }],
+    });
+    const acyclic = validateGraph(
+      base(
+        [startNode, llmNode("a"), llmNode("b"), joinNode("j")],
+        [
+          { from: "start", to: "a" },
+          { from: "start", to: "b" },
+          { from: "a", to: "j" },
+          { from: "b", to: "j" },
+          { from: "j", to: "END" },
+        ],
+      ),
+    );
+    expect(acyclic.ok).toBe(true);
+  });
+});

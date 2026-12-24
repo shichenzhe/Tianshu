@@ -101,7 +101,8 @@ export interface GraphRunResult {
   status: "success" | "failed" | "interrupted";
   /** 最后一个成功节点的完整 output；失败/无成功节点为空串 */
   output: string;
-  /** 终态各节点完整 output（webhook 自定义响应模板渲染 {{nodes.x.output}}） */
+  /** 各节点完整 output（webhook 自定义响应模板渲染 {{nodes.x.output}}）：
+   *  成功取终态 state；失败取已正常返回（含降级）的节点，没有的键不在 */
   nodeOutputs?: Record<string, string>;
   /** 本次运行的 runId（异步 job 状态查询定位） */
   runId?: number;
@@ -574,6 +575,11 @@ async function runGraph(
       `run=${runId}`,
       e,
     );
+    // 先等同一步里还在途的兄弟节点跑完再收尾（设计 §6.4）：一个节点失败
+    // 时 invoke 立刻抛出，兄弟节点的任务被引擎提前结算、函数却还在后台
+    // 跑——不等的话它们的留痕落在收尾之后，trace 被补成「跳过」。运行被
+    // 中止时不再等
+    await settleInflight(ctx);
     appendSkippedEntries(json, ctx.trace);
     // 图中止（cancelTestRun，reason=USER_CANCELLED）→ error 归一
     // user_aborted；webhook 同步超时/调度 stop 等无标记 abort 与节点
@@ -586,17 +592,18 @@ async function runGraph(
         ? { code: "user_aborted", message: "已被用户中断" }
         : toRunError(e),
     });
-    // 失败路径无终态 state（invoke 抛出时 result 未产生）——nodeOutputs 空
+    // invoke 抛出时没有终态 state 可取——nodeOutputs 取包装层在节点正常
+    // 返回（含降级）时记在 ctx 上的完整输出；output 仍为空串
     return {
       status: "failed",
       output: "",
-      nodeOutputs: {},
+      nodeOutputs: { ...ctx.nodeOutputs },
       runId,
     };
   }
 }
 
-/** 节点包装层：状态推送 + 失败转降级（设计 §6.2 / §6.3） */
+/** 节点包装层：把这次执行登记到在途表上（失败收尾等它，设计 §6.4） */
 function wrapNodeHandler(
   node: GraphNode,
   inner: NodeHandler,
@@ -605,16 +612,36 @@ function wrapNodeHandler(
   graphId: number,
 ): NodeHandler {
   return async (state) => {
-    notifyNodeStatus(runId, graphId, node.id, "running");
-    const traceFrom = ctx.trace.length;
+    const run = runWrapped(node, inner, ctx, runId, graphId, state);
+    ctx.inflight.add(run);
     try {
-      const result = await inner(state);
-      notifyNodeStatus(runId, graphId, node.id, "success");
-      return result;
-    } catch (e) {
-      return handleNodeFailure(node, e, ctx, runId, graphId, traceFrom);
+      return await run;
+    } finally {
+      ctx.inflight.delete(run);
     }
   };
+}
+
+/** 包装层的主体：状态推送 + 失败转降级（设计 §6.2 / §6.3）；正常返回
+ *  （含降级）时把完整输出记到 ctx 上，失败收尾带回结果（设计 §6.4） */
+async function runWrapped(
+  node: GraphNode,
+  inner: NodeHandler,
+  ctx: NodeContext,
+  runId: number,
+  graphId: number,
+  state: GraphRunState,
+): Promise<Partial<GraphRunState>> {
+  notifyNodeStatus(runId, graphId, node.id, "running");
+  const traceFrom = ctx.trace.length;
+  try {
+    const result = await inner(state);
+    notifyNodeStatus(runId, graphId, node.id, "success");
+    recordOutput(ctx, node.id, result);
+    return result;
+  } catch (e) {
+    return handleNodeFailure(node, e, ctx, runId, graphId, traceFrom);
+  }
 }
 
 /** 包装层的失败分支。GraphInterrupt 是挂起控制流不是节点失败——原样
@@ -635,7 +662,35 @@ async function handleNodeFailure(
     throw e;
   }
   notifyNodeStatus(runId, graphId, node.id, "degraded");
+  recordOutput(ctx, node.id, update);
   return update;
+}
+
+/** 正常返回（含降级）的节点把完整输出记在 ctx 上——失败收尾时带回 */
+function recordOutput(
+  ctx: NodeContext,
+  nodeId: string,
+  update: Partial<GraphRunState>,
+): void {
+  const output = update.nodes?.[nodeId]?.output;
+  if (typeof output === "string") ctx.nodeOutputs[nodeId] = output;
+}
+
+/** 等在途节点结束（设计 §6.4）：不设等待上限——每个节点有自己的超时；
+ *  运行被中止时不再等，用户随时可以中断 */
+async function settleInflight(ctx: NodeContext): Promise<void> {
+  if (ctx.inflight.size === 0) return;
+  await Promise.race([
+    Promise.allSettled([...ctx.inflight]),
+    aborted(ctx.abort),
+  ]);
+}
+
+function aborted(signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    signal.addEventListener("abort", () => resolve(), { once: true });
+  });
 }
 
 /** 终点 output：trace 最后一个 success 节点在终态 state 的完整值
@@ -767,6 +822,8 @@ function buildNodeContext(
     trace: [],
     modelCache: new Map(),
     failureMarks: new Map(),
+    inflight: new Set(),
+    nodeOutputs: {},
     deps,
   };
 }

@@ -272,6 +272,15 @@ export interface NodeContext {
    *  writeNodeFailureRecord 写完失败行后登记，失败转降级据此原地改写
    *  失败行。按节点 id 存——并行的节点互不顶替 */
   failureMarks: Map<string, NodeFailureMark>;
+  /** 在途节点：正在执行的节点的 promise（包装层登记、结束即注销）。
+   *  一个节点失败时 invoke 立刻抛出、兄弟节点的任务被引擎提前结算，
+   *  失败收尾等这张表清空再落 failed——否则兄弟节点的留痕会落在收尾
+   *  之后，trace 被补成「跳过」 */
+  inflight: Set<Promise<unknown>>;
+  /** 正常返回（含降级）的节点的完整输出（键=节点 id，包装层登记）。
+   *  失败收尾时带回结果：invoke 抛错时没有终态 state 可取，完整输出
+   *  只能在这里留一份（trace 只存 200 字预览） */
+  nodeOutputs: Record<string, string>;
 }
 
 export interface ModelRuntime {

@@ -9,6 +9,7 @@ import {
   executeGraphRun,
   installGraphExecutor,
   resetGraphExecutor,
+  runGraphToResult,
   testSingleNode,
   type GraphExecutorPorts,
   type GraphRow,
@@ -245,6 +246,53 @@ const failingFetch = () =>
   vi.fn(async () => {
     throw new Error("ECONNREFUSED");
   });
+/** 慢节点：卡在资料库检索的端口上，由用例放行 */
+const slowNode = (id: string) => ({
+  id,
+  name: id,
+  kind: "librarySearch",
+  keywords: "天枢",
+  maxResults: 5,
+});
+/** 等某个节点推出指定状态（状态推送是异步到达的） */
+function pushedWith(
+  pushes: Array<{ nodeId: string; status: string }>,
+  nodeId: string,
+  status: string,
+) {
+  return vi.waitFor(() =>
+    expect(pushes.some((p) => p.nodeId === nodeId && p.status === status)).toBe(
+      true,
+    ),
+  );
+}
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/** 受控闸：慢支路什么时候放行、放行成成功还是失败，由用例说了算 */
+function deferred() {
+  let resolve!: () => void;
+  let reject!: (e: unknown) => void;
+  const promise = new Promise<never>((res, rej) => {
+    resolve = () => res();
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+/** 一分二：fast 是请求失败的 http 节点，slow 卡在受控闸上 */
+const forkGraph = (id: number) =>
+  graphOf(
+    id,
+    [echo("a", "A"), http("fast"), slowNode("slow")],
+    [
+      edge("start", "a"),
+      edge("a", "fast"),
+      edge("a", "slow"),
+      edge("fast", "END"),
+      edge("slow", "END"),
+    ],
+  );
+/** 让资料库检索的端口挂在闸上 */
+const behindGate = (gate: ReturnType<typeof deferred>) => () =>
+  gate.promise.then(() => []);
 afterEach(() => {
   resetGraphExecutor();
   vi.unstubAllGlobals();
@@ -572,5 +620,94 @@ describe("失败转降级（设计 §6.2 / §6.3）", () => {
     const req = entryOf(traceOf(finishedRuns), "req");
     expect(req).toMatchObject({ status: "failed" });
     expect(req?.fallback).toBeUndefined();
+  });
+});
+
+describe("失败收尾（设计 §6.4）", () => {
+  it("用例 23：三节点图，第三个失败 → nodeOutputs 带前两个节点的完整输出", async () => {
+    vi.stubGlobal("fetch", failingFetch());
+    const { ports } = makeParallelPorts();
+    installGraphExecutor(ports);
+    const long = `${"长".repeat(300)}（完）`;
+    const result = await runGraphToResult({
+      ...baseParams,
+      graph: chain(20, echo("n1", long), echo("n2", "N2"), http("n3")),
+    });
+    expect(result.status).toBe("failed");
+    expect(result.nodeOutputs).toEqual({ n1: long, n2: "N2" });
+  });
+
+  it("用例 24：并行两支，一支先失败、另一支慢 → 慢的那支结束后才收尾；它的 trace 是 success、节点行在、输出在 nodeOutputs 里", async () => {
+    vi.stubGlobal("fetch", failingFetch());
+    const gate = deferred();
+    const { ports, finishedRuns, pushes, rows } = makeParallelPorts(
+      fakeModel,
+      behindGate(gate),
+    );
+    installGraphExecutor(ports);
+    const run = runGraphToResult({ ...baseParams, graph: forkGraph(21) });
+    await pushedWith(pushes, "fast", "failed");
+    await sleep(20);
+    expect(finishedRuns).toHaveLength(0);
+    gate.resolve();
+    const result = await run;
+    expect(result.status).toBe("failed");
+    expect(statusOf(traceOf(finishedRuns), "slow")).toBe("success");
+    expect(rows().filter((row) => row.nodeId === "slow")).toMatchObject([
+      { status: "success" },
+    ]);
+    expect(result.nodeOutputs).toEqual({ a: "A", slow: "" });
+  });
+
+  it("用例 25：等待期间两支都失败 → 运行的 error 是第一个失败的节点，trace 里两个失败都在", async () => {
+    vi.stubGlobal("fetch", failingFetch());
+    const gate = deferred();
+    const { ports, finishedRuns, finishEvents, pushes } = makeParallelPorts(
+      fakeModel,
+      behindGate(gate),
+    );
+    installGraphExecutor(ports);
+    const run = runGraphToResult({ ...baseParams, graph: forkGraph(22) });
+    await pushedWith(pushes, "fast", "failed");
+    gate.reject(new Error("disk down"));
+    const result = await run;
+    expect(result.status).toBe("failed");
+    expect(finishEvents[0].error?.code).toBe("http_request_failed");
+    const trace = traceOf(finishedRuns);
+    expect(entryOf(trace, "fast")).toMatchObject({ status: "failed" });
+    expect(entryOf(trace, "slow")).toMatchObject({ status: "failed" });
+  });
+
+  it("等在途节点期间用户中断 → 立刻收尾为 user_aborted；之后才结束的节点不改写这次运行", async () => {
+    vi.stubGlobal("fetch", failingFetch());
+    const gate = deferred();
+    const { ports, finishedRuns, finishEvents, pushes } = makeParallelPorts(
+      fakeModel,
+      behindGate(gate),
+    );
+    installGraphExecutor(ports);
+    const controller = new AbortController();
+    const run = runGraphToResult({
+      ...baseParams,
+      abort: controller.signal,
+      graph: forkGraph(23),
+    });
+    await pushedWith(pushes, "fast", "failed");
+    controller.abort(new Error("USER_CANCELLED"));
+    const outcome = await Promise.race([
+      run.then(() => "已收尾"),
+      sleep(1500).then(() => "还在等"),
+    ]);
+    expect(outcome).toBe("已收尾");
+    expect(finishEvents[0]).toMatchObject({
+      status: "failed",
+      error: { code: "user_aborted" },
+    });
+    const finalized = finishedRuns[0].graphTrace;
+    // 放行慢支路并等它跑完——别让它挂到下一个用例里
+    gate.resolve();
+    await pushedWith(pushes, "slow", "success");
+    expect(finishedRuns).toHaveLength(1);
+    expect(finishedRuns[0].graphTrace).toBe(finalized);
   });
 });

@@ -43,8 +43,8 @@ import {
 export const DEFAULT_AGENT_STEPS = 10;
 
 /** llm 节点包装层：渲染 → runNodeWithRetry（超时/重试执行层）→ 节点
- * 详情落 graphRunNode + trace；onError=defaultValue 降级与
- * GraphInterrupt 穿透（A1 批 Task 4）语义在此 */
+ * 详情落 graphRunNode + trace；GraphInterrupt 穿透（A1 批 Task 4）语义
+ * 在此。失败转降级在包装层（`node-degrade.ts`），这里只留痕并重抛 */
 export function makeLlmNodeHandler(
   node: LlmNode,
   ctx: NodeContext,
@@ -64,28 +64,12 @@ export function makeLlmNodeHandler(
       return toNodeUpdate(node.id, done);
     } catch (e) {
       // GraphInterrupt 穿透（A1 批 Task 4）：挂起控制流先于失败归因与
-      // defaultValue 降级（降级即静默吞掉人工审批门——probe 实证吞掉即
-      // 节点照常成功）
+      // 降级（降级即静默吞掉人工审批门——probe 实证吞掉即节点照常成功；
+      // 包装层 node-degrade 同样先判穿透）
       if (isGraphInterrupt(e)) {
         throw e;
       }
       const failure = toNodeFailure(node, e);
-      // 异常处理方式=默认值：重试耗尽仍失败 → 以 errorOutput 作为节点
-      // 输出继续下游（trace 带 fallback 标记，运行历史可辨降级原因；
-      // branch 节点降级不写 route，条件边回落 __fallback__→END）。图中止
-      // （用户中断/退出）不降级——中断意图优先于容错继续
-      if (node.onError === "defaultValue" && !ctx.abort.aborted) {
-        const output = node.errorOutput ?? "";
-        const fallback = { code: failure.code, message: failure.message };
-        await writeNodeRecord(ctx, node, prompt, output, startedAt, {
-          fallback,
-        });
-        ctx.trace.push({
-          ...traceSuccess(node, startedAt, { output }),
-          fallback,
-        });
-        return toNodeUpdate(node.id, { output });
-      }
       await writeNodeFailureRecord(ctx, node, prompt, failure, startedAt);
       ctx.trace.push(traceFailure(node, startedAt, failure));
       throw failure;

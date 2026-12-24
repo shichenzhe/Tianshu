@@ -967,7 +967,7 @@ Expected: 5 条新用例里 2 条红——用例 5 与用例 11 红在 `result.s
   joinHandled?: Record<string, number>;
 ```
 
-2. `GraphState` 加两个通道（`nodeRoutes` 之后）；reducer 写在 `GraphState` 上方：
+2. `GraphState` 加两个通道（`nodeRoutes` 之后）；顺手把 `nodeRoutes` 的通道类型从 `Annotation<Record<string, string>>` 放宽成 `Annotation<Record<string, string | undefined>>`（任务 1 起运行时会往里装 `undefined`）。reducer 写在 `GraphState` 上方：
 
 ```ts
 /** 按键取最大值：同一个键一步里至多写一次，取最大值只是对并行写入的防御 */
@@ -2104,7 +2104,7 @@ describe("汇合等齐 × 挂起续跑（用例 17）", () => {
 - [ ] **步骤 6：跑它，确认绿；做一次变异检查**
 
 Run: `npx vitest run --config vitest.packages.config.ts packages/tianshu-core/src/graph-executor/executor-interrupt.test.ts`
-Expected: 17 + 2 = 19 条全过——这两条守的是前面的任务已经做出来的行为（闸门、审批条件边直连汇合点、旧检查点的缺省值），加进来就绿。变异检查：临时把 `gateUpdate` 里跳过那一支的返回值改成 `{}`，用例 17 必须红在 `joinWait: { j: 1 }`（证明它看得到闸门）；改回来再跑一遍确认绿，报告里写明两次的结果。
+Expected: 16 + 2 = 18 条全过——这两条守的是前面的任务已经做出来的行为（闸门、审批条件边直连汇合点、旧检查点的缺省值），加进来就绿。变异检查：临时把 `gateUpdate` 里跳过那一支的返回值改成 `{}`，用例 17 必须红在 `joinWait: { j: 1 }`（证明它看得到闸门）；改回来再跑一遍确认绿，报告里写明两次的结果。
 
 - [ ] **步骤 7：验证**
 
@@ -2378,6 +2378,7 @@ git commit -m "test(graph): 清第一批留下的测试欠账——环里两轮�
 2. 设计文档（`docs/superpowers/specs/2026-12-24-graph-parallel-join-error-isolation-design.md`）——§5 的订正与状态行已随计划提交，这里只清行号：
    - §6.2「调用它的两处」里的 `executor.ts:509-516` 换成「`executor.ts` 的 `handleNodeFailure`」；§6.3 的 `executor.ts:914-927` 换成「`executor.ts` 的 `notifyNodeStatus`」。
    - §6.2 实现要点里「转换函数紧接着取用；不是本节点的记录就不取」改成「转换函数紧接着取用（取走即删）」。
+   - §5.2 与 §9 裁定 2 里任务 1 写进去的「2026-12-24 批次 2」是笔误（那天做的是批次 1）——两处都改成「2026-12-25 批次 2」。
    - §2 里描述改动前状态的行号不动。
 3. `docs/architecture/complexity-budget.md` 的 P3 表末尾（`P3-185` 那一行之后）加一行（四栏，照 `P3-185` 的写法；编号用 P3-187——P3-186 这个号在 P2-19 的来源栏里出现过，不重复用）：
 

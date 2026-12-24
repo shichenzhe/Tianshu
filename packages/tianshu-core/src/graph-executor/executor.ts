@@ -1029,9 +1029,15 @@ function notifyNodeStatus(
 
 /** 单节点测试的结果：失败分支的 detail 是失败详情（代码节点 stderr / 模型
  *  报错堆栈 / HTTP 响应体），有才带；成功分支带 fallback = 节点失败后按
- *  出错策略用了默认值 */
+ *  出错策略用了默认值；带 errorOutput = 循环节点有跳过的失败项（死信清
+ *  单），有才带 */
 export type TestSingleNodeResult =
-  | { ok: true; output: string; fallback?: { code: string; message: string } }
+  | {
+      ok: true;
+      output: string;
+      fallback?: { code: string; message: string };
+      errorOutput?: string;
+    }
   | { ok: false; code: string; message: string; detail?: string };
 
 /** 单节点测试（Coze 式）：轻量构造 ctx 单跑该节点 handler——不落 run

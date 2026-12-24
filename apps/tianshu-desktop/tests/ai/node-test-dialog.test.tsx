@@ -269,3 +269,26 @@ describe("降级提示的文案", () => {
     );
   });
 });
+
+describe("NodeTestDialog 失败项死信", () => {
+  afterEach(cleanup);
+  beforeEach(() => vi.clearAllMocks());
+
+  it("循环节点有失败的项：输出照常显示，下面列出死信", async () => {
+    await runOnce(
+      { ok: true, output: "汇总", errorOutput: "第 2 项失败: boom" },
+      () => screen.findByText("chat:orchestration.trace.deadLetter"),
+    );
+    expect(screen.getByText("第 2 项失败: boom")).toBeTruthy();
+    expect(screen.getByText("汇总")).toBeTruthy();
+  });
+
+  it("没有死信：不出这一块", async () => {
+    await runOnce({ ok: true, output: "正常输出" }, () =>
+      screen.findByText("chat:orchestration.editor.testNodeOutput"),
+    );
+    expect(
+      screen.queryByText("chat:orchestration.trace.deadLetter"),
+    ).toBeNull();
+  });
+});

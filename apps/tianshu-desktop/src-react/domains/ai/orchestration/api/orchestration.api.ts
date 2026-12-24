@@ -136,7 +136,12 @@ export const GRAPH_IN_USE_ERROR = "GRAPH_IN_USE:";
 
 /** 与执行核 `TestSingleNodeResult` 同形（手写镜像，两处一起改） */
 export type TestNodeOutcome =
-  | { ok: true; output: string; fallback?: { code: string; message: string } }
+  | {
+      ok: true;
+      output: string;
+      fallback?: { code: string; message: string };
+      errorOutput?: string;
+    }
   | { ok: false; code: string; message: string; detail?: string };
 
 export class GraphApi {

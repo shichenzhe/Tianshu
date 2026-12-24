@@ -15,6 +15,7 @@ import {
   type GraphRow,
   type TraceEntry,
 } from "./index";
+import { singleNodeOutcome } from "./node-degrade";
 
 const fakeModel = {
   invoke: vi.fn(async () => ({ content: "你好，世界" })),
@@ -734,5 +735,29 @@ describe("失败收尾（设计 §6.4）", () => {
       code: "http_request_failed",
       formatted: expect.stringMatching(/^node:f1 /),
     });
+  });
+});
+
+describe("单节点测试的结果", () => {
+  it("循环节点有失败的项：结果带上死信 errorOutput", () => {
+    const outcome = singleNodeOutcome(
+      "loop",
+      { nodes: { loop: { output: "汇总", errorOutput: "第 2 项失败: boom" } } },
+      [],
+    );
+    expect(outcome).toEqual({
+      ok: true,
+      output: "汇总",
+      errorOutput: "第 2 项失败: boom",
+    });
+  });
+
+  it("没有死信：结果不带 errorOutput 这个键", () => {
+    const outcome = singleNodeOutcome(
+      "n",
+      { nodes: { n: { output: "ok" } } },
+      [],
+    );
+    expect(outcome).toEqual({ ok: true, output: "ok" });
   });
 });

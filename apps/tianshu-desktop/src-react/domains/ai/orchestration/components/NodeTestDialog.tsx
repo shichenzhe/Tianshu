@@ -41,17 +41,17 @@ function collectNodePlaceholders(node: GraphNode): string[] {
 }
 
 /** 失败详情块：标题 + 右上角复制 + 原文。执行核已按上限留过首尾，
- *  这里只归一换行、不再截断 */
-function FailureDetail({ text }: { text: string }) {
+ *  这里只归一换行、不再截断；label 换标题与 aria-label（缺省「错误详情」，
+ *  死信块传「失败项死信」复用同一份版式） */
+function FailureDetail({ text, label }: { text: string; label?: string }) {
   const { t } = useTranslation(["chat", "common"]);
   const { copyText } = useCopyText();
   const shown = text.replace(/\r\n?/g, "\n");
+  const heading = label ?? t("chat:orchestration.trace.errorDetail");
   return (
     <div className="flex flex-col gap-1">
       <div className="flex items-center justify-between gap-2">
-        <p className="text-xs font-medium text-muted-foreground">
-          {t("chat:orchestration.trace.errorDetail")}
-        </p>
+        <p className="text-xs font-medium text-muted-foreground">{heading}</p>
         <IconTooltip label={t("common:copy")}>
           <Button
             variant="ghost"
@@ -65,7 +65,7 @@ function FailureDetail({ text }: { text: string }) {
         </IconTooltip>
       </div>
       <pre
-        aria-label={t("chat:orchestration.trace.errorDetail")}
+        aria-label={heading}
         className="max-h-64 overflow-auto whitespace-pre-wrap break-all font-mono text-xs text-destructive/90"
       >
         {shown}
@@ -254,6 +254,12 @@ export default function NodeTestDialog({
                   <pre className="max-h-48 overflow-y-auto whitespace-pre-wrap break-all font-mono text-xs text-foreground">
                     {result.output}
                   </pre>
+                  {result.errorOutput && (
+                    <FailureDetail
+                      text={result.errorOutput}
+                      label={t("chat:orchestration.trace.deadLetter")}
+                    />
+                  )}
                 </>
               ) : (
                 <FailureResult

@@ -1118,8 +1118,8 @@ LangGraph 的节点只要执行过就激活它的出边，与它写了什么无�
 做法：勾了 `waitForAll` 的节点，出边一律走条件边——直连出边改成一组条件边（目标全放行或全不放行）；条件出边的路由函数开头先判「来源这次真执行了没有」。放行条件是状态里有这个节点的输出。
 
 **Files:**
-- Modify: `packages/tianshu-core/src/graph-compiler.ts`（`assembleGraph` 拆成三段连边；文件头注释补一条）
-- Test: `packages/tianshu-core/src/graph-executor/executor-parallel.test.ts`
+- Modify: `packages/tianshu-core/src/graph-compiler.ts`（`assembleGraph` 拆成三段连边；文件头注释补一条；`buildNodeActions` 的头注释补上 `branched` 与清键）
+- Test: `packages/tianshu-core/src/graph-executor/executor-parallel.test.ts`、`packages/tianshu-core/src/graph-compiler.test.ts`（`withNodeRoute` 的两条单测——任务 1 评审留下的小账）
 
 **Interfaces:**
 - Consumes: 任务 3 的 `waitingJoinIds` / `hasRun`；任务 4 的闸门。
@@ -1213,10 +1213,28 @@ describe("汇合等齐：跳过的节点不触发下游（设计 §5.4）", () =
 });
 ```
 
+另外，`packages/tianshu-core/src/graph-compiler.test.ts` 末尾追加（import 里补上 `withNodeRoute`）——任务 1 评审留下的小账：「只对有条件出边的节点清键」原先没有断言钉住。`toStrictEqual` 认 `undefined` 键，钉的正是「清成 undefined」与「不写这个键」的区别：
+
+```ts
+describe("withNodeRoute（并行汇合批 2）", () => {
+  it("有条件出边的节点没写路由 → 把自己的键清成 undefined", () => {
+    expect(withNodeRoute("c", {}, true)).toStrictEqual({
+      nodeRoutes: { c: undefined },
+    });
+  });
+
+  it("没有条件出边的节点没写路由 → 原样返回，不多写 nodeRoutes", () => {
+    expect(withNodeRoute("a", { nodes: {} })).toStrictEqual({ nodes: {} });
+  });
+});
+```
+
+这两条守的是现状，实现前就绿。
+
 - [ ] **步骤 2：跑它，确认红**
 
 Run: `npx vitest run --config vitest.packages.config.ts packages/tianshu-core/src/graph-executor/executor-parallel.test.ts`
-Expected: 3 条新用例里 2 条红——前两条红在 `result.status`（实际 `"failed"`：下游被跳过的汇合节点带起来，第一次执行时 `{{nodes.j.output}}` 还不存在，报 `template_ref_missing`）。第三条守的是条件出边那一路，实现前就绿（来源没写路由时本来就回落到 END）。
+Expected: 3 条新用例里 2 条红——前两条红在 `result.status`（实际 `"failed"`：下游被跳过的汇合节点带起来，第一次执行时 `{{nodes.j.output}}` 还不存在，报 `template_ref_missing`）。第三条守的是条件出边那一路，实现前就绿（来源没写路由时本来就回落到 END）。`npx vitest run --config vitest.packages.config.ts packages/tianshu-core/src/graph-compiler.test.ts` → 10 条全过（8 + 2，守现状）。
 
 - [ ] **步骤 3：实现**
 
@@ -1311,20 +1329,21 @@ function assembleGraph(
 （任务 1 让 `assembleGraph` 先算 `buildEdgePlan` 再传给 `buildNodeActions`；拆开之后那一行留在 `assembleGraph` 里，连边的三段各自调 `buildEdgePlan`。）
 
 3. 文件头注释的条件列表补一条：「- 勾了等齐的节点（`waitForAll`，并行汇合批 2）出边一律是条件边：跳过 / 空转不触发下游，真执行了才放行」。
+4. `buildNodeActions` 的头注释改成：「按节点登记 handler；handler 返回的 route 在这里挪进 nodeRoutes（并行批 1）——`route` 通道停写。`branched` 是有条件出边的节点：没写路由时清掉自己的键（见 `withNodeRoute`）」。
 
 - [ ] **步骤 4：跑它，确认绿**
 
 Run: 同步骤 2
-Expected: 全部通过（任务 4 之后 27 条 + 3 = 30）。
+Expected: 全部通过（任务 4 之后 27 条 + 3 = 30）；`graph-compiler.test.ts` 10 条全过。
 
 - [ ] **步骤 5：验证**
 
-Run: `npm --prefix packages/tianshu-core run build`；根 `npm run typecheck`；`npx tsc --noEmit -p apps/tianshu-server/tsconfig.json`；`npx vitest run --config vitest.packages.config.ts packages/tianshu-core/src/graph-executor packages/tianshu-core/src/graph-join.test.ts` 全过；桌面 `cd /d/workspace/Tianshu/apps/tianshu-desktop && npx vitest run tests/ai/graph-compiler.test.ts tests/ai/graph-executor.test.ts` 全过；行数：`node C:/Users/38099/AppData/Local/Temp/tianshu-graph-ai/fn-lines-all.cjs packages/tianshu-core/src/graph-compiler.ts`——`assembleGraph`、`addDirectEdges` / `addJoinOutEdges` / `addBranchEdges` 都不超过 20；prettier + eslint。
+Run: `npm --prefix packages/tianshu-core run build`；根 `npm run typecheck`；`npx tsc --noEmit -p apps/tianshu-server/tsconfig.json`；`npx vitest run --config vitest.packages.config.ts packages/tianshu-core/src/graph-executor packages/tianshu-core/src/graph-join.test.ts packages/tianshu-core/src/graph-compiler.test.ts` 全过；桌面 `cd /d/workspace/Tianshu/apps/tianshu-desktop && npx vitest run tests/ai/graph-compiler.test.ts tests/ai/graph-executor.test.ts` 全过；行数：`node C:/Users/38099/AppData/Local/Temp/tianshu-graph-ai/fn-lines-all.cjs packages/tianshu-core/src/graph-compiler.ts`——`assembleGraph`、`addDirectEdges` / `addJoinOutEdges` / `addBranchEdges` 都不超过 20；prettier + eslint。
 
 - [ ] **步骤 6：提交**
 
 ```bash
-git add packages/tianshu-core/src/graph-compiler.ts packages/tianshu-core/src/graph-executor/executor-parallel.test.ts
+git add packages/tianshu-core/src/graph-compiler.ts packages/tianshu-core/src/graph-compiler.test.ts packages/tianshu-core/src/graph-executor/executor-parallel.test.ts
 git commit -m "fix(graph): 跳过或空转的等齐节点不触发下游——它的出边改成条件边，真执行了才放行"
 ```
 
@@ -2475,7 +2494,7 @@ git commit -m "test(graph): 清第一批留下的测试欠账——环里两轮�
 2. `npm run typecheck` → 退出码 0；`npx tsc --noEmit -p apps/tianshu-server/tsconfig.json` → 退出码 0；`npm run typecheck -w apps/tianshu-mobile` → 退出码 0。
 3. `npm run lint` → 退出码 0。
 4. `npm run check:drift` → 0 条告警。
-5. `npm run test:packages` → 全过（批 1 终树 1126 过 / 24 跳过；本批新增 49 条——`graph-join.test.ts` 21、执行核两份测试文件 26 + 2——预期 1175 过 / 24 跳过）。
+5. `npm run test:packages` → 全过（批 1 终树 1126 过 / 24 跳过；本批新增 51 条——`graph-join.test.ts` 21、`graph-compiler.test.ts` 2、执行核两份测试文件 26 + 2——预期 1177 过 / 24 跳过）。
 6. 服务端图相关的 jest：`npm test -w apps/tianshu-server -- graph workflow` → 全过。服务端全量 jest 有本机环境基线失败，不在这里跑。
 7. 桌面相关文件单跑：`cd /d/workspace/Tianshu/apps/tianshu-desktop && npx vitest run tests/ai/graph-compiler.test.ts tests/ai/graph-executor.test.ts tests/ai/graph-schema.test.ts tests/ai/graph-node-error-policy.test.ts tests/ai/graph-hybrid.test.ts` → 全过。
 8. 桌面全量（跑的时候不要改源码）：在 `apps/tianshu-desktop` 下 `npx vitest run --reporter=json --outputFile=C:/Users/38099/AppData/Local/Temp/tianshu-graph-ai/full-parallel-batch2.json > C:/Users/38099/AppData/Local/Temp/tianshu-graph-ai/full-parallel-batch2.out 2>&1`，然后 `node C:/Users/38099/AppData/Local/Temp/tianshu-graph-ai/probe-vs-baseline.cjs C:/Users/38099/AppData/Local/Temp/tianshu-graph-ai/full-parallel-batch2.json C:/Users/38099/AppData/Local/Temp/tianshu-graph-ai/full-parallel-batch1-final2.json` → 与基线逐文件对照，没有基线外的失败文件。
@@ -2510,7 +2529,7 @@ git commit -m "docs(graph): 汇合等齐的用户面条目与设计笔记订正�
 
 | 要点 | 验证它的用例 |
 | --- | --- |
-| 环里靠「不命中」收口（P2-19） | 任务 1：环图新用例、用例 4 补陈旧 `route` 值 |
+| 环里靠「不命中」收口（P2-19） | 任务 1：环图新用例、用例 4 补陈旧 `route` 值；任务 5：`withNodeRoute` 清键的两条单测 |
 | `waitForAll` 不改规范形态、环上保存期拦下（用例 14） | 任务 2：`graph-schema.test.ts` 两条 |
 | 入边三种状态、唤醒判定、饿死判定 | 任务 3：`graph-join.test.ts` 16 条；任务 8 补钉 5 条（条件边直连汇合点、决定者是直接上游等） |
 | 闸门：只执行一次、跳过不留痕（用例 5 / 11 / 15 / 16）；环上的等齐节点在运行期被拦下（Review Focus 2）与环下游的等齐节点 | 任务 4：6 条（含 Review Focus 2 / 3） |

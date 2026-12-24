@@ -1624,19 +1624,14 @@ describe("代码节点 stderr 超限时的失败详情", () => {
   it("整图运行：留首尾并标注省略的字符数", async () => {
     expect(
       await run(
-        [
-          { id: "start", name: "开始", kind: "start", variables: [] },
-          loudNode,
-        ],
+        [{ id: "start", name: "开始", kind: "start", variables: [] }, loudNode],
         [
           { from: "start", to: "solo" },
           { from: "solo", to: "END" },
         ],
       ),
     ).toBe("failed");
-    const entry = traceOf().find(
-      (item: { id: string }) => item.id === "solo",
-    );
+    const entry = traceOf().find((item: { id: string }) => item.id === "solo");
     expect(entry.error.detail).toContain("HEAD");
     expect(entry.error.detail).toContain("TAIL-LINE");
     expect(entry.error.detail).toContain("…（已省略 ");

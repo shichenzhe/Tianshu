@@ -150,9 +150,7 @@ export async function runCodeScript(
         outcome.stderr !== ""
           ? clipDetail(
               outcome.stderr,
-              ctx.runId === null
-                ? CODE_OUTPUT_LIMIT
-                : ERROR_DETAIL_LIMIT,
+              ctx.runId === null ? CODE_OUTPUT_LIMIT : ERROR_DETAIL_LIMIT,
             )
           : undefined,
       );

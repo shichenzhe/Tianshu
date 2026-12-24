@@ -161,8 +161,14 @@ const baseParams = {
   workspace: { id: 9, directoryPath: null },
 };
 
-/** 最小图行：固定带 start 节点，其余节点与连线原样进 graphJson */
-function graphOf(id: number, nodes: object[], edges: object[]): GraphRow {
+/** 最小图行：固定带 start 节点，其余节点与连线原样进 graphJson。
+ *  inputSchema 是输入变量声明——条件节点按输入变量的值选分支的用例要用 */
+function graphOf(
+  id: number,
+  nodes: object[],
+  edges: object[],
+  inputSchema: object = {},
+): GraphRow {
   return {
     id,
     userId: 1,
@@ -172,7 +178,7 @@ function graphOf(id: number, nodes: object[], edges: object[]): GraphRow {
     updatedAt: new Date(),
     graphJson: JSON.stringify({
       version: 1,
-      inputSchema: {},
+      inputSchema,
       nodes: [
         { id: "start", name: "开始", kind: "start", variables: [] },
         ...nodes,
@@ -324,6 +330,47 @@ const forkGraphWithSlowDefault = (
 /** 让资料库检索的端口挂在闸上 */
 const behindGate = (gate: ReturnType<typeof deferred>) => () =>
   gate.promise.then(() => []);
+/** 勾了「等所有上游分支完成」的汇总节点 */
+const join = (id: string, template: string) => ({
+  ...echo(id, template),
+  waitForAll: true,
+});
+type Fixture = ReturnType<typeof makeParallelPorts>;
+/** 某个节点的节点行 / 状态推送序列 */
+const rowsOf = (fixture: Fixture, id: string) =>
+  fixture.rows().filter((row) => row.nodeId === id);
+const pushesOf = (fixture: Fixture, id: string) =>
+  fixture.pushes.filter((p) => p.nodeId === id).map((p) => p.status);
+/** 三条无条件支路，长短不一（1 / 2 / 3 跳），都连到 j；tails 是挂在 j 后面
+ *  的普通节点（不传 = j 直连 END） */
+const fanIn = (id: number, sink: object, tails: Array<{ id: string }> = []) =>
+  graphOf(
+    id,
+    [
+      echo("p", "P"),
+      echo("q1", "Q1"),
+      echo("q2", "Q"),
+      echo("r1", "R1"),
+      echo("r2", "R2"),
+      echo("r3", "R"),
+      sink,
+      ...tails,
+    ],
+    [
+      edge("start", "p"),
+      edge("start", "q1"),
+      edge("q1", "q2"),
+      edge("start", "r1"),
+      edge("r1", "r2"),
+      edge("r2", "r3"),
+      edge("p", "j"),
+      edge("q2", "j"),
+      edge("r3", "j"),
+      ...(tails.length === 0
+        ? [edge("j", "END")]
+        : tails.flatMap((tail) => [edge("j", tail.id), edge(tail.id, "END")])),
+    ],
+  );
 afterEach(() => {
   resetGraphExecutor();
   vi.unstubAllGlobals();
@@ -866,6 +913,140 @@ describe("失败收尾（设计 §6.4）", () => {
       code: "http_request_failed",
       formatted: expect.stringMatching(/^node:f1 /),
     });
+  });
+});
+
+describe("汇合等齐：闸门（设计 §5.4）", () => {
+  it("用例 5：三条无条件支路长短不一 → 汇合节点只执行一次，三支输出都在；跳过不留痕、不推状态、不写节点行", async () => {
+    const fixture = makeParallelPorts();
+    installGraphExecutor(fixture.ports);
+    const result = await runGraphToResult({
+      ...baseParams,
+      graph: fanIn(
+        31,
+        join(
+          "j",
+          "汇总 {{nodes.p.output}}+{{nodes.q2.output}}+{{nodes.r3.output}}",
+        ),
+      ),
+    });
+    expect(result).toMatchObject({ status: "success", output: "汇总 P+Q+R" });
+    expect(rowsOf(fixture, "j")).toMatchObject([
+      { status: "success", round: 1 },
+    ]);
+    expect(pushesOf(fixture, "j")).toEqual(["running", "success"]);
+    expect(
+      traceOf(fixture.finishedRuns).filter((e) => e.id === "j"),
+    ).toHaveLength(1);
+  });
+
+  it("用例 15：没勾 waitForAll → 汇合节点被触发三次，与改动前一致", async () => {
+    const fixture = makeParallelPorts();
+    installGraphExecutor(fixture.ports);
+    const status = await executeGraphRun({
+      ...baseParams,
+      graph: fanIn(32, echo("j", "J")),
+    });
+    expect(status).toBe("success");
+    expect(rowsOf(fixture, "j").map((row) => row.round)).toEqual([1, 2, 3]);
+  });
+
+  it("用例 11：start 是汇合点的直接上游 → 不算必等", async () => {
+    const fixture = makeParallelPorts();
+    installGraphExecutor(fixture.ports);
+    const result = await runGraphToResult({
+      ...baseParams,
+      graph: graphOf(
+        33,
+        [echo("a1", "A1"), echo("a2", "A"), join("j", "{{nodes.a2.output}}")],
+        [
+          edge("start", "a1"),
+          edge("start", "j"),
+          edge("a1", "a2"),
+          edge("a2", "j"),
+          edge("j", "END"),
+        ],
+      ),
+    });
+    expect(result).toMatchObject({ status: "success", output: "A" });
+    expect(rowsOf(fixture, "j")).toMatchObject([{ round: 1 }]);
+  });
+
+  it("Review Focus 3：只有一条入边的节点勾了等齐 → 照常执行一次", async () => {
+    const fixture = makeParallelPorts();
+    installGraphExecutor(fixture.ports);
+    const result = await runGraphToResult({
+      ...baseParams,
+      graph: chain(34, echo("a", "A"), join("j", "{{nodes.a.output}}")),
+    });
+    expect(result).toMatchObject({ status: "success", output: "A" });
+    expect(rowsOf(fixture, "j")).toMatchObject([{ round: 1 }]);
+  });
+
+  it("Review Focus 2：环上的等齐节点绕过了保存期校验（老数据、导入的图）→ 运行入口同样拦下：报 waitForAllOnCycle，一个节点都不执行", async () => {
+    vi.stubGlobal("fetch", flakyFetch());
+    const fixture = makeParallelPorts();
+    installGraphExecutor(fixture.ports);
+    const status = await executeGraphRun({
+      ...baseParams,
+      graph: graphOf(
+        35,
+        [
+          echo("seed", "S"),
+          http("work", { onError: "defaultValue", errorOutput: "兜底" }),
+          { ...condition("check", "work", "兜底"), waitForAll: true },
+        ],
+        [
+          edge("start", "seed"),
+          edge("start", "work"),
+          edge("work", "check"),
+          edge("seed", "check"),
+          branchEdge("check", "yes", "work"),
+        ],
+      ),
+    });
+    expect(status).toBe("failed");
+    expect(fixture.finishEvents[0].error).toMatchObject({
+      code: "graph_invalid",
+      formatted: expect.stringContaining("waitForAllOnCycle"),
+    });
+    expect(fixture.rows()).toEqual([]);
+  });
+
+  it("环下游的等齐节点（自身不在环上）→ 不提前执行，每轮被环侧的节点再触发一次、照常执行，不判饿死", async () => {
+    vi.stubGlobal("fetch", flakyFetch());
+    const fixture = makeParallelPorts();
+    installGraphExecutor(fixture.ports);
+    const status = await executeGraphRun({
+      ...baseParams,
+      graph: graphOf(
+        39,
+        [
+          echo("seed", "S"),
+          http("work", { onError: "defaultValue", errorOutput: "兜底" }),
+          condition("check", "work", "兜底"),
+          join("j", "{{nodes.seed.output}}+{{nodes.check.output}}"),
+        ],
+        [
+          edge("start", "seed"),
+          edge("start", "work"),
+          edge("seed", "j"),
+          edge("work", "check"),
+          edge("check", "j"),
+          branchEdge("check", "yes", "work"),
+          edge("j", "END"),
+        ],
+      ),
+    });
+    expect(status).toBe("success");
+    const trace = traceOf(fixture.finishedRuns);
+    const joins = trace.filter((e) => e.id === "j");
+    expect(joins.map((e) => e.status)).toEqual(["success", "success"]);
+    // 第一次执行在环侧的 check 第一轮之后——没有因为 seed 到了就提前跑
+    expect(trace.indexOf(entryOf(trace, "check")!)).toBeLessThan(
+      trace.indexOf(joins[0]),
+    );
+    expect(rowsOf(fixture, "j").map((row) => row.round)).toEqual([1, 2]);
   });
 });
 

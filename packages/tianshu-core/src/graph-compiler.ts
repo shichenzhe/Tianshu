@@ -78,6 +78,18 @@ export interface GraphCompileOptions {
 const ROUTE_FALLBACK = "__fallback__";
 const END_SENTINEL = "END";
 
+/** 按键取最大值：同一个键一步里至多写一次，取最大值只是对并行写入的防御 */
+const maxByKey = (
+  prev: Record<string, number>,
+  next: Record<string, number>,
+) => {
+  const merged = { ...prev };
+  for (const [key, value] of Object.entries(next)) {
+    merged[key] = Math.max(merged[key] ?? 0, value);
+  }
+  return merged;
+};
+
 const GraphState = Annotation.Root({
   inputs: Annotation<Record<string, GraphInputValue>>(),
   nodes: Annotation<Record<string, NodeResult>>({
@@ -85,8 +97,16 @@ const GraphState = Annotation.Root({
     default: () => ({}),
   }),
   route: Annotation<string | undefined>(),
-  nodeRoutes: Annotation<Record<string, string>>({
+  nodeRoutes: Annotation<Record<string, string | undefined>>({
     reducer: (prev, next) => ({ ...prev, ...next }),
+    default: () => ({}),
+  }),
+  joinWait: Annotation<Record<string, number>>({
+    reducer: maxByKey,
+    default: () => ({}),
+  }),
+  joinHandled: Annotation<Record<string, number>>({
+    reducer: maxByKey,
     default: () => ({}),
   }),
 });

@@ -2623,13 +2623,19 @@ git commit -m "test(graph): 清第一批留下的测试欠账——环里两轮�
 执行核改完要订正过时的注释与设计笔记，补用户面的更新日志，跑整批的验证。
 
 **Files:**
-- Modify: `packages/tianshu-core/src/graph-executor/node-handlers/llm.ts`、`packages/tianshu-core/src/graph-executor/node-support.ts`（注释）
+- Modify: `packages/tianshu-core/src/graph-executor/node-handlers/llm.ts`、`packages/tianshu-core/src/graph-executor/node-support.ts`、`packages/tianshu-core/src/graph-compiler.ts`（注释与空行）
 - Modify: `docs/design/workflow-graphs.md`、`docs/superpowers/specs/2026-12-24-graph-parallel-join-error-isolation-design.md`、`docs/update-log.md`、`docs/architecture/complexity-budget.md`
 
 - [ ] **步骤 1：过时注释**
 
 1. `node-handlers/llm.ts` 的 `runToolNode` 上方：「AIMessage 经 extractBranchLabel 解标签写 state.route」改成「AIMessage 经 extractBranchLabel 解标签、返回 `route`，由编译层记进 `nodeRoutes`」。
 2. `node-support.ts` 文件头：「被 ≥2 个节点域或编排层共用——单份于此，node-handlers/* 与 executor.ts 单向引用（无环）」改成：「被 ≥2 个节点域或编排层共用——单份于此，node-handlers/* 与 executor.ts 都从这里取。引用是双向的：本文件取 executor.ts 的 `graphExecutor` / `runGraphToResult`，executor.ts 取这里的一切，中间还有 node-degrade.ts——靠函数声明提升与晚调用化解，不在模块顶层调用对方」。
+
+
+任务 5 评审留下的（`packages/tianshu-core/src/graph-compiler.ts`）：
+
+- 文件头注释里的「API 以 @langchain/langgraph@1.4.18 d.ts 为准」改成「@langchain/langgraph@1.6.0 d.ts 为准」（现在装的就是 1.6.0，出边设防与 `graphBuilderOf` 的注释都按它写的）。
+- `graphBuilderOf`、`type GraphBuilder`、`outKey`、`waitsForAll` 四个顶层声明之间补空行（现在挤在一起）。
 
 - [ ] **步骤 2：设计笔记与设计文档**
 
@@ -2673,7 +2679,7 @@ git commit -m "test(graph): 清第一批留下的测试欠账——环里两轮�
 - [ ] **步骤 5：提交**
 
 ```bash
-git add packages/tianshu-core/src/graph-executor/node-handlers/llm.ts packages/tianshu-core/src/graph-executor/node-support.ts docs/design/workflow-graphs.md docs/superpowers/specs/2026-12-24-graph-parallel-join-error-isolation-design.md docs/update-log.md docs/architecture/complexity-budget.md
+git add packages/tianshu-core/src/graph-executor/node-handlers/llm.ts packages/tianshu-core/src/graph-executor/node-support.ts packages/tianshu-core/src/graph-compiler.ts docs/design/workflow-graphs.md docs/superpowers/specs/2026-12-24-graph-parallel-join-error-isolation-design.md docs/update-log.md docs/architecture/complexity-budget.md
 git commit -m "docs(graph): 汇合等齐的用户面条目与设计笔记订正——出边条件边、等齐通道、两处过时注释"
 ```
 
@@ -2688,7 +2694,7 @@ git commit -m "docs(graph): 汇合等齐的用户面条目与设计笔记订正�
 3. **P2-19 的清键只对有条件出边的节点生效**：其余节点没有路由值可清，多写一个 `nodeRoutes` 更新只会让它们每次执行都多一次通道写入。
 4. **饿死用例经 `deps.compileStateGraph` 注入**：真实图里凑不出稳定复现的饿死，兜底是给「判定有漏洞」准备的；`deps` 是现成的注入缝，不为一条用例给执行核开口子。
 5. **用例 10 落成「上游汇合点的一支被豁免」的两级汇合**：上游汇合点先跳过、被唤醒后带着到达的输入执行，下游汇合节点不死等。
-6. **环上的等齐节点在运行期同样被拦下**（执行期订正，2026-12-25）：运行入口 `parseGraphJson` 本来就过 `validateGraph`，「绕过保存期校验直接运行」这种情况不存在——闸门与出边设防只需按「每个节点至多执行一次」考虑（Review Focus 2 钉住运行期的拦截）。自身不在环上、上游在环上的等齐节点不拦：它不提前执行，每轮被环侧的节点再触发一次、照常执行，不会饿死（任务 4 的守现状用例）。
+6. **环上的等齐节点在运行期同样被拦下**（执行期订正，2026-12-25）：运行入口 `parseGraphJson` 本来就过 `validateGraph`，「绕过保存期校验直接运行」这种情况不存在——闸门按「每个节点至多执行一次」考虑（Review Focus 2 钉住运行期的拦截）；出边设防另按多轮执行考虑——见第 1 条的二次订正。自身不在环上、上游在环上的等齐节点不拦：它不提前执行，每轮被环侧的节点再触发一次、照常执行，不会饿死（任务 4 的守现状用例）。
 7. **真库 E2E 的两条路径转欠账 P3-187**：并行支路条件节点、降级行改写。桌面图冒烟要真模型与整个 server 进程，验证的是宿主端口那一层（Prisma upsert 对 `errorJson: null` 落 NULL），与这一批的引擎逻辑无关；引擎侧已由内存行夹具钉住。并入战线最后的「清欠」计划，或由用户裁定不做。
 8. **`toRunError` 的 `isGraphInterrupt` 防御支保留、不补用例**：有 checkpointer 时 `GraphInterrupt` 被 LangGraph 接住，没有时含审批节点的图在执行前就被拒绝，实践中到不了这支；留着是防御，补用例要伪造引擎内部状态，不值。
 9. **「两轮都降级」可以确定性地钉住**：环的出口不靠同一个节点的输出，而是靠另一个每轮输出递增的节点（`countingFetch`），所以进任务 8，不转欠账。

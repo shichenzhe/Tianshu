@@ -984,7 +984,6 @@ describe("汇合等齐：闸门（设计 §5.4）", () => {
   });
 
   it("Review Focus 2：环上的等齐节点绕过了保存期校验（老数据、导入的图）→ 运行入口同样拦下：报 waitForAllOnCycle，一个节点都不执行", async () => {
-    vi.stubGlobal("fetch", flakyFetch());
     const fixture = makeParallelPorts();
     installGraphExecutor(fixture.ports);
     const status = await executeGraphRun({
@@ -1047,6 +1046,88 @@ describe("汇合等齐：闸门（设计 §5.4）", () => {
       trace.indexOf(joins[0]),
     );
     expect(rowsOf(fixture, "j").map((row) => row.round)).toEqual([1, 2]);
+  });
+});
+
+describe("汇合等齐：跳过的节点不触发下游（设计 §5.4）", () => {
+  it("用例 5 加下游：汇合后面挂一个普通节点 → 汇合执行一次，下游只在它之后执行一次、拿到它的输出", async () => {
+    const fixture = makeParallelPorts();
+    installGraphExecutor(fixture.ports);
+    const result = await runGraphToResult({
+      ...baseParams,
+      graph: fanIn(36, join("j", "汇总 P+Q+R"), [
+        echo("k", "之后 {{nodes.j.output}}"),
+      ]),
+    });
+    expect(result).toMatchObject({
+      status: "success",
+      output: "之后 汇总 P+Q+R",
+    });
+    expect(rowsOf(fixture, "j")).toMatchObject([{ round: 1 }]);
+    expect(rowsOf(fixture, "k")).toMatchObject([{ round: 1 }]);
+    expect(pushesOf(fixture, "k")).toEqual(["running", "success"]);
+    const trace = traceOf(fixture.finishedRuns);
+    expect(trace.indexOf(entryOf(trace, "j")!)).toBeLessThan(
+      trace.indexOf(entryOf(trace, "k")!),
+    );
+  });
+
+  it("汇合后面挂两个下游 → 两个都只在它之后各执行一次，输出都在 nodeOutputs 里", async () => {
+    const fixture = makeParallelPorts();
+    installGraphExecutor(fixture.ports);
+    const result = await runGraphToResult({
+      ...baseParams,
+      graph: fanIn(37, join("j", "J"), [
+        echo("k1", "一{{nodes.j.output}}"),
+        echo("k2", "二{{nodes.j.output}}"),
+      ]),
+    });
+    expect(result.status).toBe("success");
+    expect(rowsOf(fixture, "k1")).toMatchObject([{ round: 1 }]);
+    expect(rowsOf(fixture, "k2")).toMatchObject([{ round: 1 }]);
+    expect(result.nodeOutputs).toEqual({
+      p: "P",
+      q1: "Q1",
+      q2: "Q",
+      r1: "R1",
+      r2: "R2",
+      r3: "R",
+      j: "J",
+      k1: "一J",
+      k2: "二J",
+    });
+  });
+
+  it("条件节点自己勾了等齐（两条支路到齐才路由）→ 执行一次、按它的分支走", async () => {
+    const fixture = makeParallelPorts();
+    installGraphExecutor(fixture.ports);
+    const result = await runGraphToResult({
+      ...baseParams,
+      graph: graphOf(
+        38,
+        [
+          echo("a1", "A1"),
+          echo("a2", "A"),
+          echo("c1", "C1"),
+          echo("c2", "C2"),
+          { ...condition("cj", "a2", "A"), waitForAll: true },
+          echo("y", "Y"),
+        ],
+        [
+          edge("start", "a1"),
+          edge("a1", "a2"),
+          edge("a2", "cj"),
+          edge("start", "c1"),
+          edge("c1", "c2"),
+          edge("c2", "cj"),
+          branchEdge("cj", "yes", "y"),
+          edge("y", "END"),
+        ],
+      ),
+    });
+    expect(result).toMatchObject({ status: "success", output: "Y" });
+    expect(rowsOf(fixture, "cj")).toMatchObject([{ round: 1 }]);
+    expect(rowsOf(fixture, "y")).toMatchObject([{ round: 1 }]);
   });
 });
 

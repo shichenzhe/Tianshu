@@ -12,9 +12,11 @@
  *   `route` 通道停写、只留给升级前的检查点
  * - compile 口透出（A1 批 Task 1）：checkpointer/interruptBefore/
  *   interruptAfter 经 GraphCompileOptions 直落 StateGraph.compile()——
- *   仅已定义键透传，缺席/全空即无参调用（透传前行为逐字节一致） */
+ *   仅已定义键透传，缺席/全空即无参调用（透传前行为逐字节一致）
+ * - 勾了等齐的节点（`waitForAll`，并行汇合批 2）出边一律是条件边：跳过 / 空转不触发下游，真执行了才放行 */
 import { END, START, StateGraph, Annotation } from "@langchain/langgraph";
 import type { BaseCheckpointSaver } from "@langchain/langgraph-checkpoint";
+import { hasRun, waitingJoinIds } from "./graph-join";
 import type { GraphJson } from "./graph-schema";
 import type { FusedHit } from "./retrieval";
 import type { GraphInputValue } from "./graph-inputs";
@@ -167,7 +169,8 @@ function findEntryNode(json: GraphJson) {
 }
 
 /** 按节点登记 handler；handler 返回的 route 在这里挪进 nodeRoutes（并行
- * 批 1）——`route` 通道停写 */
+ * 批 1）——`route` 通道停写。`branched` 是有条件出边的节点：没写路由时
+ * 清掉自己的键（见 `withNodeRoute`） */
 function buildNodeActions(
   json: GraphJson,
   handlers: Record<string, NodeHandler>,
@@ -201,38 +204,92 @@ function compileParamsOf(opts: GraphCompileOptions) {
   return Object.keys(params).length > 0 ? params : undefined;
 }
 
-function assembleGraph(
+/** 新建图构造器并登记全部节点。节点名泛型在这一步放宽成 string——连边函数
+ *  按它的类型收参（直接写 `StateGraph<typeof GraphState>` 时泛型是缺省的
+ *  `"__start__"`，连 string 的节点名都传不进来） */
+const graphBuilderOf = (
   json: GraphJson,
   handlers: Record<string, NodeHandler>,
-  opts: GraphCompileOptions,
-) {
-  const entry = findEntryNode(json);
-  const { direct, conditional } = buildEdgePlan(json);
-  const graph = new StateGraph(GraphState)
-    .addNode(
-      buildNodeActions(json, handlers, new Set(conditional.map((c) => c.from))),
-    )
-    .addEdge(START, entry.id);
-  for (const edge of direct) {
-    graph.addEdge(edge.from, toDestination(edge.to));
+  branched: Set<string>,
+) =>
+  new StateGraph(GraphState).addNode(
+    buildNodeActions(json, handlers, branched),
+  );
+type GraphBuilder = ReturnType<typeof graphBuilderOf>;
+const outKey = (at: number) => `out:${at}`;
+
+/** 节点是否勾了「等所有上游分支完成」 */
+const waitsForAll = (json: GraphJson, nodeId: string): boolean =>
+  waitingJoinIds(json).includes(nodeId);
+
+/** 直连边原样加；勾了等齐的节点的直连出边不在这里加（见 addJoinOutEdges） */
+function addDirectEdges(graph: GraphBuilder, json: GraphJson): void {
+  for (const edge of buildEdgePlan(json).direct) {
+    if (!waitsForAll(json, edge.from)) {
+      graph.addEdge(edge.from, toDestination(edge.to));
+    }
   }
-  for (const { from, mapping } of conditional) {
+}
+
+/** 勾了等齐的节点的直连出边：改成条件边，真执行了（状态里有它的输出）才把
+ *  每条出边的目标一并放行——跳过 / 空转时不往下走 */
+function addJoinOutEdges(graph: GraphBuilder, json: GraphJson): void {
+  for (const joinId of waitingJoinIds(json)) {
+    const outs = json.edges.filter(
+      (edge) => edge.from === joinId && edge.condition === undefined,
+    );
+    if (outs.length === 0) continue;
+    const pathMap: Record<string, string> = {};
+    outs.forEach((edge, at) => {
+      pathMap[outKey(at)] = toDestination(edge.to);
+    });
+    graph.addConditionalEdges(
+      joinId,
+      (state: GraphRunState) =>
+        hasRun(state, joinId) ? Object.keys(pathMap) : [],
+      pathMap,
+    );
+  }
+}
+
+/** 条件边按来源聚合，一组一条路由函数。`nodeRoutes` 里没有或未映射（含运行期
+ *  脏值）回落 __fallback__→END：LangGraph 对 pathMap 查不到的返回值按「不存在
+ *  节点名」报错会炸整图，兜底走 END */
+function addBranchEdges(graph: GraphBuilder, json: GraphJson): void {
+  for (const { from, mapping } of buildEdgePlan(json).conditional) {
     const pathMap: Record<string, string> = { [ROUTE_FALLBACK]: END };
     for (const [value, to] of Object.entries(mapping)) {
       pathMap[value] = toDestination(to);
     }
     graph.addConditionalEdges(
       from,
-      // `nodeRoutes` 里没有或未映射（含运行期脏值）回落 __fallback__→END：
-      // LangGraph 对 pathMap 查不到的返回值按「不存在节点名」报错会炸整图，
-      // 兜底走 END
-      (state: GraphRunState) => {
+      (state: GraphRunState): string | string[] => {
+        // 来源勾了等齐：这次是跳过 / 空转（还没它的输出）就不往下走
+        if (waitsForAll(json, from) && !hasRun(state, from)) return [];
         const route = state.nodeRoutes?.[from] ?? ROUTE_FALLBACK;
         return pathMap[route] !== undefined ? route : ROUTE_FALLBACK;
       },
       pathMap,
     );
   }
+}
+
+function assembleGraph(
+  json: GraphJson,
+  handlers: Record<string, NodeHandler>,
+  opts: GraphCompileOptions,
+) {
+  const entry = findEntryNode(json);
+  const branched = new Set(
+    buildEdgePlan(json).conditional.map((edge) => edge.from),
+  );
+  const graph = graphBuilderOf(json, handlers, branched).addEdge(
+    START,
+    entry.id,
+  );
+  addDirectEdges(graph, json);
+  addBranchEdges(graph, json);
+  addJoinOutEdges(graph, json);
   const params = compileParamsOf(opts);
   return params === undefined ? graph.compile() : graph.compile(params);
 }

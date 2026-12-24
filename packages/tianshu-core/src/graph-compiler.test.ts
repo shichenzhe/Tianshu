@@ -7,7 +7,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemorySaver, StateGraph } from "@langchain/langgraph";
 import { normalizeGraph, validateGraph, type GraphJson } from "./graph-schema";
-import { compileStateGraph, type NodeHandler } from "./graph-compiler";
+import {
+  compileStateGraph,
+  withNodeRoute,
+  type NodeHandler,
+} from "./graph-compiler";
 
 /** 测试图经生产路径构造（parseGraphJson 同款 validateGraph）：z.infer
  * 输出类型带 default 字段，字面量直配不可行，校验构造零 cast */
@@ -177,5 +181,17 @@ describe("llm 节点 maxTokens（GLM thinking 吃满 SDK 缺省 4096 的显式�
       const validated = buildGraph(bad);
       expect(validated.ok).toBe(false);
     }
+  });
+});
+
+describe("withNodeRoute（并行汇合批 2）", () => {
+  it("有条件出边的节点没写路由 → 把自己的键清成 undefined", () => {
+    expect(withNodeRoute("c", {}, true)).toStrictEqual({
+      nodeRoutes: { c: undefined },
+    });
+  });
+
+  it("没有条件出边的节点没写路由 → 原样返回，不多写 nodeRoutes", () => {
+    expect(withNodeRoute("a", { nodes: {} })).toStrictEqual({ nodes: {} });
   });
 });

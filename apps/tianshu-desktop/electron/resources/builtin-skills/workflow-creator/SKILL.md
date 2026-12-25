@@ -34,7 +34,7 @@ description: 指导创建工作流：当用户想创建、生成一个工作流�
 - `inputSchema`：声明输入变量（触发时可填），节点里用 `{{input.变量名}}` 引用
 - 节点 id 须 kebab-case（如 `fetch-data`）；name 为用户可读名
 - 每个节点必带 `id`、`name`、`kind`
-- 可执行节点另有公共字段：`onError`（缺省 `"abort"`＝失败即中断流程；`"defaultValue"`＝失败时以 `errorOutput` 为输出继续下游）与 `waitForAll`（见「连线规则」）；start / approve 没有 `onError`
+- 可执行节点另有公共字段：`onError`（缺省 `"abort"`＝失败即中断流程；`"defaultValue"`＝失败时以 `errorOutput` 为输出继续下游）与 `waitForAll`（见「连线规则」）；start / approve 保持缺省即可，编辑器的属性面板不给这两种类型显示出错策略
 - 流程末端的叶子节点应显式连 `END`（如 `{ "from": "notify", "to": "END" }`），图才在画布上完整收口；遗漏时系统落库会兜底自动补，但生成时显式连上才是规范形态
 
 ## 连线规则（校验强约束）

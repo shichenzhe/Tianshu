@@ -557,6 +557,7 @@ describe("GraphEditorView 校验拦截保存", () => {
     render(<GraphEditorView />);
     expect(nameInput().value).toBe("");
   });
+
   it("勾了等齐的节点在环上：校验清单报 waitForAllOnCycle", () => {
     locationState.current = {
       graphTemplate: {

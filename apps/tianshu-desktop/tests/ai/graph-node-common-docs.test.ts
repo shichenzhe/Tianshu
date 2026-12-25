@@ -38,6 +38,17 @@ describe("节点公共字段的文案与说明文字", () => {
   const instructionOf = (chat: Dict): string =>
     ((((chat.orchestration as Dict).editor as Dict).ai as Dict)
       .instruction as string) ?? "";
+  const editorOf = (chat: Dict): Dict =>
+    ((chat.orchestration as Dict).editor as Dict) ?? {};
+  /** 技能文档原文 */
+  const skillDoc = () =>
+    readFileSync(
+      path.resolve(
+        __dirname,
+        "../../electron/resources/builtin-skills/workflow-creator/SKILL.md",
+      ),
+      "utf8",
+    );
 
   it("环上勾了等齐：validateGraph 报 waitForAllOnCycle（带 nodeId），文案按 code 查", () => {
     const loop = g(
@@ -67,10 +78,10 @@ describe("节点公共字段的文案与说明文字", () => {
     const zh = String(validationOf(zhChat as Dict).waitForAllOnCycle);
     const en = String(validationOf(enChat as Dict).waitForAllOnCycle);
     expect(zh).toContain("关掉");
-    expect(zh).toContain("等所有上游分支完成");
+    expect(zh).toContain(String(editorOf(zhChat as Dict).waitForAll));
     expect(zh).not.toContain("勾选");
     expect(en).toMatch(/turn the option off/i);
-    expect(en).toContain("Wait for all incoming branches");
+    expect(en).toContain(String(editorOf(enChat as Dict).waitForAll));
     expect(en).not.toMatch(/untick/i);
   });
 
@@ -85,14 +96,26 @@ describe("节点公共字段的文案与说明文字", () => {
     }
   });
 
-  it("workflow-creator 技能：介绍等齐与出错策略，不再写「多入边不会等所有上游完成」", () => {
-    const skillMd = readFileSync(
-      path.resolve(
-        __dirname,
-        "../../electron/resources/builtin-skills/workflow-creator/SKILL.md",
-      ),
-      "utf8",
+  it("AI 面板指令：只在新建并行汇合时加等齐，已有的不动", () => {
+    expect(instructionOf(zhChat as Dict)).toContain("新建并行汇合时");
+    expect(instructionOf(zhChat as Dict)).toContain("除非用户要求");
+    expect(instructionOf(enChat as Dict)).toContain(
+      "when you create a parallel join",
     );
+    expect(instructionOf(enChat as Dict)).toContain("unless the user asks");
+  });
+
+  it("指令与技能文档对 start / approve 的说法和软件实况一致", () => {
+    // JSON 层面每种类型都带 onError（缺省 abort）；只是属性面板对这两种类型不显示
+    expect(instructionOf(zhChat as Dict)).toContain("除 start / approve 外");
+    expect(instructionOf(enChat as Dict)).toContain(
+      "other than start / approve",
+    );
+    expect(skillDoc()).not.toContain("没有 `onError`");
+  });
+
+  it("workflow-creator 技能：介绍等齐与出错策略，不再写「多入边不会等所有上游完成」", () => {
+    const skillMd = skillDoc();
     expect(skillMd).toContain("waitForAll");
     expect(skillMd).toMatch(/onError/);
     expect(skillMd).not.toContain("多入边不会等所有上游完成");

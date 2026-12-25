@@ -242,7 +242,25 @@ Runs once, after every upstream branch that can still reach it has finished; bra
 
 (d) `SKILL.md`「输出引用」一节：`（失败项死信，需 onItemError: continue）` → `（失败项死信，需 onItemError: continue；与节点配置里的 `errorOutput` 不是一回事）`
 
-(e) `graph-canvas-model.ts` 的 `toCanvas`：展开条件加上 `n.kind !== "start"`，那一行上方的注释改成「等齐标记只在开着时带；start 节点不带（没有入边，按普通节点处理——设计裁定 9）」，`CanvasNode.waitForAll` 的 JSDoc 补同样的半句。
+(e) `graph-canvas-model.ts`：`toCanvas` 是 54 行的存量超限函数，条件加上后 prettier 会把那一行折成三行——不许它变长。把与节点类型有关的两个可选标记（分支选项、等齐标记）抽成 `summaryOf` 旁边的小函数，`toCanvas` 里换成一行展开（改完 49 行，比改前短）：
+
+```ts
+/** 与节点类型有关的两个可选标记：分支选项（llm / code 可 branch，其余
+ *  无输出模式）与等齐标记（只在开着时带；start 节点不带——没有入边，按
+ *  普通节点处理，设计裁定 9） */
+function flagsOf(n: GraphNode): Partial<CanvasNode> {
+  const branching =
+    (n.kind === "llm" || n.kind === "code") && n.outputMode === "branch";
+  return {
+    ...(branching ? { branchOptions: n.branchOptions ?? [] } : {}),
+    ...(n.waitForAll === true && n.kind !== "start" ? { waitForAll: true } : {}),
+  };
+}
+```
+
+`toCanvas` 的 map 里，`...summaryOf(n),` 之后那一段（两行注释 + 五行展开）换成一行 `...flagsOf(n),`；`CanvasNode.waitForAll` 的 JSDoc 补半句「start 节点不带（没有入边，按普通节点处理——设计裁定 9）」。
+
+（执行期订正，2026-12-25：原文写「展开条件加上 `n.kind !== "start"`」并断言不动函数行数——没数被改的函数，prettier 折行后 `toCanvas` 从 54 行涨到 56 行，任务评审的 Important 1。）
 
 (f) `node-fields/common.tsx` 里 `WaitForAllToggle` 上方的注释第二行「开着才留键（waitForAll: true），关掉删键——库里不出现 waitForAll: false」说得太满（JSON 模式与 AI 面板仍可能写入 `false`），改成「开着才留键（waitForAll: true），关掉删键——这个开关不写 `waitForAll: false`（JSON 模式与 AI 面板仍可能写入；引擎、画布、面板都按 `=== true` 判，`false` 与缺省同义）」。只动注释。
 

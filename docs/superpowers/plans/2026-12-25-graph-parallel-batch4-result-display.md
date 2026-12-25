@@ -4,7 +4,7 @@
 
 **Goal:** 让「节点失败后以默认值继续」在界面上看得见——试运行画布、运行拓扑画布、轨迹视图、运行记录列表四处用区别于成功与失败的第三种状态色标出降级节点；同车清掉批 3 留下的小账、两处引擎小修与单节点测试弹窗的几处小项。
 
-**Architecture:** 降级色做成一个主题令牌 `--color-degraded`（`globals.css` 的 `@theme`，带暗色覆盖），各处只用它派生的工具类；「哪些条目是降级的」由一个纯函数模块判定（`orchestration/lib/trace-degrade.ts`），四个消费面共用；编辑器试运行画布的实时描边由新 hook `useRunNodeStatus` 订阅节点状态推送（载荷带 `runId`，换轮即清）；三份重复的降级提示块合成一个共享组件。引擎只动任务 6 点名的两处实现加一句注释。
+**Architecture:** 降级色做成一个主题令牌 `--color-degraded`（`globals.css` 的 `@theme`，带暗色覆盖），各处只用它派生的工具类；「哪些条目是降级的」由一个纯函数模块判定（`orchestration/lib/trace-degrade.ts`），四个消费面共用（执行期订正，2026-12-25：最终引用 `trace-degrade.ts` 的是三处——运行拓扑画布、轨迹视图、运行记录列表；试运行画布的实时描边走节点状态推送，不经 trace 判定）；编辑器试运行画布的实时描边由新 hook `useRunNodeStatus` 订阅节点状态推送（载荷带 `runId`，换轮即清）；三份重复的降级提示块合成一个共享组件。引擎只动任务 6 点名的两处实现加一句注释。
 
 **Tech Stack:** React 19 + TypeScript + Tailwind CSS 4（`@theme` 令牌）+ React Flow + react-i18next + Vitest（桌面 jsdom；共享包 node 环境）。
 
@@ -420,6 +420,8 @@ describe("degradedNodes", () => {
     });
   ```
 
+（执行期订正，2026-12-25：上面这条样式表守卫已被任务 3 的 Step 5b 取代——暗色覆盖挪到 `skins.css`，守卫改成分别查两个文件。）
+
 - [ ] **Step 2: 跑测试确认它红**
 
 Run: `cd /d/workspace/Tianshu/apps/tianshu-desktop && npx vitest run tests/ai/trace-degrade.test.ts tests/ai/run-graph-canvas.test.tsx tests/ai/graph-canvas-readonly.test.tsx`
@@ -474,7 +476,7 @@ export function degradedNodes(trace: TraceEntry[]): DegradedNode[] {
 }
 ```
 
-(b) `globals.css`：
+(b) `globals.css`（执行期订正，2026-12-25：下面前两段已被取代——暗色覆盖那段挪到 `skins.css`，见任务 3 的 Step 5b；亮色值加深到 `hsl(36 90% 30%)`，见任务 7 的 Step 5b。第三段 `.node-degraded` 规则不变；第一段注释里的「同 uitest 状态徽标」也已按任务 3 的 Step 5b 第 2 条改了措辞。）：
 
 - `@theme` 块里 `--color-tooltip-foreground` 之后加：
   ```css
@@ -811,6 +813,7 @@ export function useRunNodeStatus(
 ```
 
 （`on` 来自 `@/lib/ipc`，`NODE_STATUS_EVENT` 来自 `../api/orchestration.api`——与视图文件原来的 import 同源。）
+（执行期订正，2026-12-25：这个代码块之后又被改过两处，以那两处为准——任务 5 的 Step 5b 给订阅加了换图即清空，任务 7 的 Step 5b 第 3 条给头注释补了一句；Step 1 (a) 的测试文件同样多了一条换图用例。）
 
 (b) `GraphCanvas.tsx`：
 
@@ -1215,7 +1218,7 @@ git commit -m "feat(graph-editor): 轨迹视图在行头标出降级节点；三
 
 **Interfaces:**
 - Consumes: `degradedNodes` / `DegradedNode`（任务 2）、工具类 `border-degraded/40` / `bg-degraded/10` / `text-degraded`（任务 2）。
-- Produces: `degradedTooltip(nodes: DegradedNode[]): string`（`trace-degrade.ts`）。
+- Produces: `degradedTooltip(nodes: DegradedNode[]): string`（`trace-degrade.ts`；执行期订正，2026-12-25：已被任务 7 的 Step 5b 取代——多了第二个参数 `t`，行里的分隔符走文案键）。
 
 - [ ] **Step 1: 写失败的测试**
 
@@ -1378,6 +1381,8 @@ export function degradedTooltip(nodes: DegradedNode[]): string {
     .join("\n");
 }
 ```
+
+（执行期订正，2026-12-25：(a) 的代码块已被任务 7 的 Step 5b 取代——`degradedTooltip` 多了第二个参数 `t`，行里的分隔符走文案键 `chat:orchestration.runs.degradedLine`；(b) 代码块里的 `title={degradedTooltip(nodes)}` 随之改成 `degradedTooltip(nodes, t)`。）
 
 (b) `GraphRunHistoryDialog.tsx`：
 

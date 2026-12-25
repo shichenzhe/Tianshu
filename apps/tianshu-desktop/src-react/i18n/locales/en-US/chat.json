@@ -1622,7 +1622,7 @@
       "colNodes": "Nodes",
       "colLastRun": "Last run",
       "colEnabled": "Enabled",
-      "neverRun": "Never run",
+      "neverRun": "No run records",
       "noMatch": "No workflows match {{search}}",
       "degradedHint": "Some nodes continued with their default values after an error. Open the run history to see which ones."
     }

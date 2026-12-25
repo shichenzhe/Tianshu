@@ -132,7 +132,7 @@ afterEach(() => {
 });
 
 describe("工作流列表表格", () => {
-  it("表格渲染各列；最近运行：成功（带降级标记）/ 失败（悬停出原因）/ 未运行", async () => {
+  it("表格渲染各列；最近运行：成功（带降级标记）/ 失败（悬停出原因）/ 没有运行记录", async () => {
     renderPage([
       graph(1, "日报", {
         description: "每天早上",
@@ -158,7 +158,7 @@ describe("工作流列表表格", () => {
     expect(within(rowOf(2)).getByText("失败").getAttribute("title")).toBe(
       "node:a x: y",
     );
-    expect(within(rowOf(3)).getByText("未运行")).toBeTruthy();
+    expect(within(rowOf(3)).getByText("没有运行记录")).toBeTruthy();
   });
 
   it("最近一次是运行中 / 已挂起 / 已跳过：各出自己的徽标，那一格不空着", async () => {

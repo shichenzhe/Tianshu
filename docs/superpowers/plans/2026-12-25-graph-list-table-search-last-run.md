@@ -45,6 +45,7 @@
 9. **行上「导出 JSON」在远程主机下不出**（`GraphApi.exportWorkflow` 是远程态拒绝）；被控面「选图」那个 `listGraphs` 调用方（`electron/domains/face/automation-tap.ts:138-147`）不动——多带一个 `lastRun`、多两条轻查询。
 10. **批量模式下行内操作与启用开关不出**（沿用今天的行为）；平时只有名称进编辑器（设计表格里写的是「名称：点进编辑器」），整行不点。
 11. **页面容器从整页滚动改成「工具栏固定、表格自己滚」**——粘性表头要贴真正的滚动容器，做法照 uitest 的用例表（`TABLE_FRAME_CLASS` 外框是滚动容器，页面根 `h-full` + `overflow-hidden`）。
+12. **节点运行详情弹窗的顶部补上降级标记**（任务 3 Step 4b）：并行汇合设计的 §8 列了降级标记出现的位置，没有这一处——那一批的终审把它留成延后项、说好随共用徽标处理；文案用节点级的「降级继续」（与轨迹行一致），不是运行级的「含降级节点」。
 
 ---
 
@@ -843,6 +844,8 @@ git commit -m "feat(graph): 列表接口每行带最近一次运行——两条�
 
 设计说列表的徽标「沿用运行记录弹窗里现成的样式与文案」——弹窗里那些是模块私有的内联徽标。先把它们抽成共用件（纯重构，行为不变；Step 4b 顺带给节点运行详情弹窗的顶部补上降级标记），任务 4 的表格才能引。
 
+执行期订正（2026-12-25，任务评审的修复轮 1）：① 状态 → 徽标变体的映射收成一份——`run-display.ts` 导出纯函数 `runBadgeVariant(status)`（`failed` → destructive、`skipped` → secondary、其余 outline），`RunSelector.tsx` 与 `graph-run-status.tsx` 都引它；下面 Step 3 代码块里的 `badgeVariantOf` 不要照写。② `GraphRunStatusBadge` 在成功态也透传 `title`（`SuccessBadge` 多接一个 `title`）。③ `DegradedMarker` 多一个可选入参 `label`（已译好的文案，缺省是运行级的「含降级节点」）；节点运行详情弹窗传 `chat:automation.runs.statusDegraded`（「降级继续」）——Step 4b 的代码块与用例里的 `MARKER` 以仓库里的文件为准。以仓库里的文件为准。
+
 **Files:**
 - Modify: `apps/tianshu-desktop/src-react/domains/ai/automation/lib/run-display.ts:36-48`（`triggerTypeKey` 之后加 `runStatusKey`）
 - Modify: `apps/tianshu-desktop/src-react/domains/ai/automation/components/RunSelector.tsx:23-37`（`RunStatusBadge` 15 行，改用 `runStatusKey`）
@@ -1572,13 +1575,14 @@ git commit -m "feat(graph): 工作流列表改成表格——名称 / 节点 / �
 - Modify: `docs/superpowers/specs/2026-12-24-graph-list-run-drawer-design.md`（§5 / §11 / §12 之后加一节「执行期订正（2026-12-25，第 1 批）」）
 - Modify（顺手清上一批留下的文档小账）：`docs/design/workflow-graphs.md:208`、`docs/update-log.md` 上一批条目里的两处措辞（见 Step 3）
 - Modify: `packages/tianshu-core/scripts/drift-manifest.json`（只给 `graph-repository` 这一对的 `note` 追加一句，见 Step 3b）
+- Modify: `docs/superpowers/specs/2026-12-24-graph-parallel-join-error-isolation-design.md`（§8 末尾补一句：节点运行详情弹窗顶部的降级标记，2026-12-25 工作流列表第 1 批）
 
 **Interfaces:**
-- Consumes：任务 1–4 的最终交付；本计划文件头「与设计的出入」十一条。
+- Consumes：任务 1–4 的最终交付；本计划文件头「与设计的出入」十二条。
 
 - [ ] **Step 1: 核对事实**
 
-打开任务 1–4 的最终代码，逐项核对本计划「与设计的出入」十一条与实现一致（哪条不一致就停下上报——那是实现或计划的缺陷，不是文档的）。写进报告：十一条各对应到的 文件:行号。
+打开任务 1–4 的最终代码，逐项核对本计划「与设计的出入」十二条与实现一致（哪条不一致就停下上报——那是实现或计划的缺陷，不是文档的）。写进报告：十一条各对应到的 文件:行号。
 
 - [ ] **Step 2: 更新日志与设计笔记**
 
@@ -1587,7 +1591,7 @@ git commit -m "feat(graph): 工作流列表改成表格——名称 / 节点 / �
 
 - [ ] **Step 3: 设计文档的执行期订正与上一批的文档小账**
 
-- 设计文档加一节「执行期订正（2026-12-25，第 1 批）」：把本计划「与设计的出入」十一条逐条写进去（每条两三句：设计原话 → 实况 → 取舍），并在 §2 / §5 / §11 / §12 里被订正的句子后面加一句指向该节的提示。另写一段「已知限制」：列表每次取数都读并解析每个图最近一次运行的整份轨迹来现算降级标记（这一批不改表）——图多且轨迹大时取数会慢，留待后续在迁移里加一列降级标记位。
+- 设计文档加一节「执行期订正（2026-12-25，第 1 批）」：把本计划「与设计的出入」十二条逐条写进去（每条两三句：设计原话 → 实况 → 取舍），并在 §2 / §5 / §11 / §12 里被订正的句子后面加一句指向该节的提示。另写一段「已知限制」：列表每次取数都读并解析每个图最近一次运行的整份轨迹来现算降级标记（这一批不改表）——图多且轨迹大时取数会慢，留待后续在迁移里加一列降级标记位。
 - 上一批（并行汇合第 4 批）终审留下的三处文档小账一并清掉：`docs/design/workflow-graphs.md:208` 仍把已退役的 `recordGraphMonitorEvents` 写成现役埋点（改为「已退役（C2 批 Task 2）」或删掉那半句，以 `git log -S recordGraphMonitorEvents -- packages/tianshu-core/src` 的结果为准）；`docs/update-log.md` 上一批条目里「in the node trace its row is amber」不准（实际是圆点与节点名用降级色，行背景不是琥珀）与「Runs recorded before this update look the same as before, unless …」按字面仍比代码宽（升级前记录的失败运行也会变样：失败原因现在直接显示在行上）——两句都改成只说标记的写法（例如「get none of the new markers」）。只动这几句，别的措辞不碰。
 
 - [ ] **Step 3b: drift 巡检确认**
@@ -1604,7 +1608,7 @@ git commit -m "feat(graph): 工作流列表改成表格——名称 / 节点 / �
 - [ ] **Step 5: 提交**
 
 ```bash
-git add docs/update-log.md docs/design/workflow-graphs.md docs/superpowers/specs/2026-12-24-graph-list-run-drawer-design.md packages/tianshu-core/scripts/drift-manifest.json
+git add docs/update-log.md docs/design/workflow-graphs.md docs/superpowers/specs/2026-12-24-graph-list-run-drawer-design.md docs/superpowers/specs/2026-12-24-graph-parallel-join-error-isolation-design.md packages/tianshu-core/scripts/drift-manifest.json
 git commit -m "docs(graph): 工作流列表第 1 批——更新日志、设计笔记与设计文档的执行期订正"
 ```
 

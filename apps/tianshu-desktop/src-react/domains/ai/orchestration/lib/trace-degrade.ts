@@ -50,12 +50,18 @@ export function rowTone(entry: TraceEntry): RowTone {
 }
 
 /** 运行记录「含降级节点」的悬停清单：一行一个节点——名称（多轮降级标出
- *  次数）、原因 */
-export function degradedTooltip(nodes: DegradedNode[]): string {
+ *  次数）、原因；行里的分隔符走文案键（中英文的冒号不一样） */
+export function degradedTooltip(
+  nodes: DegradedNode[],
+  t: (key: string, options?: Record<string, unknown>) => string,
+): string {
   return nodes
-    .map((node) => {
-      const times = node.count > 1 ? ` ×${node.count}` : "";
-      return `${node.name}${times}：${node.reason}`;
-    })
+    .map((node) =>
+      t("chat:orchestration.runs.degradedLine", {
+        name: node.name,
+        times: node.count > 1 ? ` ×${node.count}` : "",
+        reason: node.reason,
+      }),
+    )
     .join("\n");
 }

@@ -962,6 +962,7 @@
     "runs": {
       "title": "运行历史",
       "degradedMarker": "含降级节点",
+      "degradedLine": "{{name}}{{times}}：{{reason}}",
       "empty": "暂无运行记录"
     },
     "trace": {

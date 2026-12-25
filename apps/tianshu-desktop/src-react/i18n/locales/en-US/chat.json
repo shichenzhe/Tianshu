@@ -962,6 +962,7 @@
     "runs": {
       "title": "Run history",
       "degradedMarker": "Degraded nodes",
+      "degradedLine": "{{name}}{{times}}: {{reason}}",
       "empty": "No runs yet"
     },
     "trace": {

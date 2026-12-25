@@ -82,12 +82,23 @@ describe("rowTone", () => {
 });
 
 describe("degradedTooltip", () => {
-  it("一行一个节点：名称、多轮降级标出次数、原因", () => {
-    expect(
-      degradedTooltip([
+  it("一行一个节点：名称、多轮降级标出次数、原因；分隔符走文案键", () => {
+    const keys: string[] = [];
+    const t = (key: string, options?: Record<string, unknown>) => {
+      keys.push(key);
+      return `${options?.name}${options?.times}: ${options?.reason}`;
+    };
+    const text = degradedTooltip(
+      [
         { id: "a", name: "抓取", reason: "http_500: 服务端错误", count: 2 },
         { id: "b", name: "通知", reason: "llm_timeout: 超时", count: 1 },
-      ]),
-    ).toBe("抓取 ×2：http_500: 服务端错误\n通知：llm_timeout: 超时");
+      ],
+      t,
+    );
+    expect(text).toBe("抓取 ×2: http_500: 服务端错误\n通知: llm_timeout: 超时");
+    expect(keys).toEqual([
+      "chat:orchestration.runs.degradedLine",
+      "chat:orchestration.runs.degradedLine",
+    ]);
   });
 });

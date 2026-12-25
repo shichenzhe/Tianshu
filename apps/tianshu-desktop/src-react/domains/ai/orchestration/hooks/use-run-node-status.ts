@@ -3,6 +3,7 @@
  * 推送、按图过滤，给出「运行中」与「降级」两组节点 id。载荷带 runId——换了
  * runId 就是新一轮运行（不论从哪里触发），上一轮的状态整组清掉：否则上一轮
  * 降级过的节点、或被中断时还亮着的节点，会一直亮到它自己重新执行。
+ * 换图（`graphId` 变了）同样整组清空——路由复用同一个视图实例。
  */
 import { useEffect, useMemo, useState } from "react";
 import { NODE_STATUS_EVENT } from "../api/orchestration.api";

@@ -50,7 +50,7 @@ function DegradedMarker({ nodes }: { nodes: DegradedNode[] }) {
     <Badge
       variant="outline"
       className="border-degraded/40 bg-degraded/10 text-degraded"
-      title={degradedTooltip(nodes)}
+      title={degradedTooltip(nodes, t)}
     >
       {t("chat:orchestration.runs.degradedMarker")}
     </Badge>

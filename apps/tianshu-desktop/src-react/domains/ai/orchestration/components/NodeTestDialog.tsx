@@ -28,7 +28,9 @@ import { WorkspaceApi } from "@/domains/ai/api/workspace.api";
 import { useCopyText } from "@/domains/ai/chat/hooks/use-copy-text";
 import { type GraphNode } from "../api/graph.schema";
 import { GraphApi, type TestNodeOutcome } from "../api/orchestration.api";
+import { isWindowsHost, toClipboardText } from "../lib/clipboard-text";
 import FallbackNotice from "./trace-fallback-notice";
+
 /** 从节点任意字符串字段提取占位符（{{input.x}} / {{nodes.y.output}}），
  * 返回去重变量名列表（input.x 原样、nodes.y.output 原样作表单标签） */
 function collectNodePlaceholders(node: GraphNode): string[] {
@@ -41,29 +43,40 @@ function collectNodePlaceholders(node: GraphNode): string[] {
   return [...seen];
 }
 
-/** 失败详情块：标题 + 右上角复制 + 原文。执行核已按上限留过首尾，
- *  这里只归一换行、不再截断；label 换标题与 aria-label（缺省「错误详情」，
- *  死信块传「失败项死信」复用同一份版式） */
-function FailureDetail({ text, label }: { text: string; label?: string }) {
+/** 右上角的复制按钮：复制时按宿主平台换行（Windows 用 CRLF） */
+function CopyButton({ text }: { text: string }) {
   const { t } = useTranslation(["chat", "common"]);
   const { copyText } = useCopyText();
+  const windows = isWindowsHost(navigator.userAgent);
+  const copy = () => void copyText(toClipboardText(text, windows));
+  return (
+    <IconTooltip label={t("common:copy")}>
+      <Button
+        variant="ghost"
+        size="icon"
+        className="h-6 w-6 shrink-0 hover:bg-primary-subtle hover:text-primary"
+        aria-label={t("common:copy")}
+        onClick={copy}
+      >
+        <Copy className="h-3.5 w-3.5" />
+      </Button>
+    </IconTooltip>
+  );
+}
+
+/** 失败详情块：标题 + 右上角复制 + 原文。执行核已按上限留过首尾（图运行
+ *  4096 字符、单节点测试的 stderr 64KB），这里只归一换行、不再截断；label
+ *  换标题与 aria-label（缺省「错误详情」，死信块传「失败项死信」复用同一份
+ *  版式） */
+function FailureDetail({ text, label }: { text: string; label?: string }) {
+  const { t } = useTranslation(["chat", "common"]);
   const shown = text.replace(/\r\n?/g, "\n");
   const heading = label ?? t("chat:orchestration.trace.errorDetail");
   return (
     <div className="flex flex-col gap-1">
       <div className="flex items-center justify-between gap-2">
         <p className="text-xs font-medium text-muted-foreground">{heading}</p>
-        <IconTooltip label={t("common:copy")}>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-6 w-6 shrink-0 hover:bg-primary-subtle hover:text-primary"
-            aria-label={t("common:copy")}
-            onClick={() => void copyText(shown)}
-          >
-            <Copy className="h-3.5 w-3.5" />
-          </Button>
-        </IconTooltip>
+        <CopyButton text={shown} />
       </div>
       <pre
         aria-label={heading}
@@ -88,7 +101,9 @@ function FailureResult({
   return (
     <>
       <p className="font-mono text-xs break-all text-destructive">{code}</p>
-      <p className="text-xs break-all text-destructive">{message}</p>
+      <p className="text-xs max-h-24 overflow-y-auto break-all text-destructive">
+        {message}
+      </p>
       {detail && <FailureDetail text={detail} />}
     </>
   );
@@ -110,8 +125,8 @@ function TestFallbackNotice({
 }
 
 /** 单节点测试弹窗（Coze 式）：占位符表单（input.* / nodes.*.output 值由
- * 用户填）+ workspace 下拉 → GraphApi.testNode 轻量单跑；输出/错误内联
- * 展示（不落 run 记录，消息落在「单节点测试」临时会话） */
+ * 用户填）+ workspace 下拉 → GraphApi.testNode 轻量单跑；输出、错误与降级
+ * 提示内联展示（不落运行记录） */
 export default function NodeTestDialog({
   node,
   open,

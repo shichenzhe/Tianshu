@@ -281,6 +281,13 @@ describe("NodeTestDialog 失败项死信", () => {
     );
     expect(screen.getByText("第 2 项失败: boom")).toBeTruthy();
     expect(screen.getByText("汇总")).toBeTruthy();
+    const deadLetter = screen.getByLabelText(
+      "chat:orchestration.trace.deadLetter",
+    );
+    expect(
+      screen.getByText("汇总").compareDocumentPosition(deadLetter) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 
   it("没有死信：不出这一块", async () => {
@@ -290,5 +297,60 @@ describe("NodeTestDialog 失败项死信", () => {
     expect(
       screen.queryByText("chat:orchestration.trace.deadLetter"),
     ).toBeNull();
+  });
+});
+
+describe("NodeTestDialog 失败消息与详情块的布局（并行汇合批 4）", () => {
+  afterEach(cleanup);
+  beforeEach(() => {
+    vi.clearAllMocks();
+    stubClipboard(vi.fn(async () => {}));
+  });
+
+  it("一句话很长：这一行限高可滚，不把详情块顶出视野", async () => {
+    const message = "y".repeat(3000);
+    await runOnce({ ...FAILED, message }, () => screen.findByText(message));
+    expect(screen.getByText(message).className).toMatch(/\bmax-h-24\b/);
+    expect(screen.getByText(message).className).toMatch(/\boverflow-y-auto\b/);
+  });
+
+  it("详情块限高可滚、长串断行（布局类名守卫）", async () => {
+    await runOnce(FAILED, () => screen.findByLabelText(DETAIL_LABEL));
+    const box = screen.getByLabelText(DETAIL_LABEL);
+    expect(box.tagName).toBe("PRE");
+    const classes = box.className.split(/\s+/);
+    for (const expected of [
+      "max-h-64",
+      "overflow-auto",
+      "whitespace-pre-wrap",
+      "break-all",
+    ]) {
+      expect(classes).toContain(expected);
+    }
+  });
+
+  it("Windows 上复制出去的是 CRLF 文本", async () => {
+    const setAgent = (value: string) =>
+      Object.defineProperty(navigator, "userAgent", {
+        value,
+        configurable: true,
+      });
+    const original = navigator.userAgent;
+    try {
+      setAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36");
+      const writeText = vi.fn(async () => {});
+      stubClipboard(writeText);
+      await runOnce(FAILED, () =>
+        screen.findByRole("button", { name: "common:copy" }),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "common:copy" }));
+      await waitFor(() =>
+        expect(writeText).toHaveBeenCalledWith(
+          "Traceback (most recent call last):\r\n  最后一行",
+        ),
+      );
+    } finally {
+      setAgent(original);
+    }
   });
 });

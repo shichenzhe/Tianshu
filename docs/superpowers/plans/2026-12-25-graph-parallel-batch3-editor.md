@@ -1170,12 +1170,12 @@ en-US——把：
 
 zh-CN 把 `8) 用户不要求改图时正常问答，不输出代码块。可用模型目录` 换成：
 ```text
-8) 用户不要求改图时正常问答，不输出代码块；9) 节点公共字段：并行汇合时给有两条以上入边的汇合节点加 `waitForAll: true`（等所有还可能到达的上游分支都完成后只执行一次；环上的节点不能设）；节点可带 `onError: defaultValue` 与 `errorOutput`，失败时以默认值继续（缺省 `abort` 中断流程）。可用模型目录
+8) 用户不要求改图时正常问答，不输出代码块；9) 节点公共字段：新建并行汇合时，给有两条以上入边的汇合节点加 `waitForAll: true`（等所有还可能到达的上游分支都完成后只执行一次；环上的节点不能设）；已有的汇合节点除非用户要求，不要动它这项。除 start / approve 外的节点可带 `onError: defaultValue` 与 `errorOutput`，失败时以默认值继续（缺省 `abort` 中断流程）。可用模型目录
 ```
 
 en-US 把 `8) When no graph change is requested, just answer normally without any code block. Available models` 换成：
 ```text
-8) When no graph change is requested, just answer normally without any code block; 9) Common node fields: for a parallel join, give the joining node (two or more incoming edges) `waitForAll: true` so it runs once after every upstream branch that can still reach it has finished (a node on a loop cannot have it); any node can carry `onError: defaultValue` with `errorOutput` to continue with a default output when it fails (the default `abort` stops the flow). Available models
+8) When no graph change is requested, just answer normally without any code block; 9) Common node fields: when you create a parallel join, give the joining node (two or more incoming edges) `waitForAll: true` so it runs once after every upstream branch that can still reach it has finished (a node on a loop cannot have it); leave this setting alone on existing join nodes unless the user asks. Any node other than start / approve can carry `onError: defaultValue` with `errorOutput` to continue with a default output when it fails (the default `abort` stops the flow). Available models
 ```
 
 （这两段里的反引号在 JSON 串里是普通字符。用脚本做文本替换时把反引号放进文件里读，不要写在 Bash 命令串里——会被当成命令替换。）
@@ -1184,13 +1184,15 @@ en-US 把 `8) When no graph change is requested, just answer normally without an
 
 37 行（`- 每个节点必带 \`id\`、\`name\`、\`kind\``）之后插入一行：
 ```markdown
-- 可执行节点另有公共字段：`onError`（缺省 `"abort"`＝失败即中断流程；`"defaultValue"`＝失败时以 `errorOutput` 为输出继续下游）与 `waitForAll`（见「连线规则」）；start / approve 没有 `onError`
+- 可执行节点另有公共字段：`onError`（缺省 `"abort"`＝失败即中断流程；`"defaultValue"`＝失败时以 `errorOutput` 为输出继续下游）与 `waitForAll`（见「连线规则」）；start / approve 保持缺省即可，编辑器的属性面板不给这两种类型显示出错策略
 ```
 
 44 行（以 `- 无条件边即顺序执行；一个节点连出多条无条件边即并行。**多入边不会等所有上游完成**` 开头的那一整行）替换成：
 ```markdown
 - 无条件边即顺序执行；一个节点连出多条无条件边即并行。**汇合默认不等**：并行支路跳数不同时，多入边的节点会被先完成的支路提前触发，拿不到还没跑完的支路的输出。要让汇合节点等齐，给它加 `"waitForAll": true`——等所有还可能到达的上游分支都完成后只执行一次，被条件跳过的分支不算；环上的节点不能设（保存时校验报 `waitForAllOnCycle`）
 ```
+
+**执行期订正（2026-12-25，任务 4 评审后）**：上面三段按最终文案更新。指令第 9 条的 `waitForAll` 半句原是无条件的祈使句（「并行汇合时给…加」）——面板的改动直接应用并保存，模型可能在不相干的改动单里顺手改掉已有汇合节点的运行行为（逐支到达各触发一次 → 等齐后只跑一次），改成只在「新建并行汇合」时加、已有的除非用户要求不动。出错策略半句与技能文档原对 start / approve 的说法互斥（「没有 `onError`」对「any node can carry」）；实况是 JSON 层面每种类型都带 `onError`（缺省 `abort`，引擎的降级包装层不分类型），只是属性面板对这两种类型不显示，两处都按实况改。钉住的断言是 `graph-node-common-docs.test.ts` 的最后两条用例（提交 `bd660942`）。
 
 - [ ] **Step 4: 跑测试确认它绿**
 

@@ -2135,4 +2135,4 @@ git commit -m "docs(graph): 批次 4 收尾——更新日志、设计笔记的�
 
 - 实现者按任务 8 Step 4–5 跑共享包构建、`test:packages`、桌面 21 个相关文件、`typecheck` / `lint` / `check:drift`、server 的 `sync:core` + tsc、Tailwind 真编译。
 - 桌面全量由控制器在终审之后跑，与基线 `Temp/tianshu-graph-ai/full-parallel-batch3-final.json` 逐条对照（`node Temp/tianshu-graph-ai/probe-vs-baseline.cjs <本次 json> <基线 json>`）；本机全量有在案的 Windows 环境基线失败，验收看「对照基线新增失败 0 条」。
-- jsdom 测不到的三件留给人眼：橙色主题与深色模式下「降级色」与主色 / 危险色的区分度；长节点名下「含降级节点」徽标与「成功」徽标的并排布局；试运行时 `.node-degraded` 描边的观感。
+- jsdom 测不到的留给人眼（执行期订正，2026-12-25：由三件增为五件）：橙色主题与深色模式下「降级色」与主色 / 危险色的区分度（亮色值已从 `hsl(36 90% 36%)` 加深到 `hsl(36 90% 30%)`）；长节点名下「含降级节点」徽标与「成功」徽标的并排布局；试运行时 `.node-degraded` 描边的观感；运行记录里成功行的行高有没有因为徽标外多包一层 `span` 而变化；英文界面下「含降级节点」徽标与悬停清单的样子（分隔符走文案键之后的半角冒号）。

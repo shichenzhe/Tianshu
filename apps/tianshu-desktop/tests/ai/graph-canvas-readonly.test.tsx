@@ -375,6 +375,24 @@ describe("GraphCanvas 自持样式（真实视口回归守卫）", () => {
     expect(globals).toContain(".react-flow__node.node-degraded");
     expect(skins).toMatch(/\[data-mode="dark"\]\s*\{[^}]*--color-degraded:/);
   });
+
+  it("降级与运行中的描边规则都带聚焦态选择器（压过 RF 自带的 focus 规则）", async () => {
+    const { readFile } = await import("node:fs/promises");
+    const { resolve } = await import("node:path");
+    const globals = await readFile(
+      resolve(__dirname, "../../src-react/styles/globals.css"),
+      "utf-8",
+    );
+    // RF 自带 .react-flow__node.selectable:focus { outline: none }（特异度
+    // 0,3,0）：两条描边规则各带 (0,4,0) 的聚焦态选择器，点击或键盘聚焦到
+    // 节点时描边才不被压掉
+    for (const name of ["node-degraded", "node-running"]) {
+      expect(globals).toContain(`.react-flow__node.selectable.${name}:focus,`);
+      expect(globals).toContain(
+        `.react-flow__node.selectable.${name}:focus-visible {`,
+      );
+    }
+  });
 });
 
 describe("GraphCanvas 试运行实时描边（并行汇合批 4）", () => {

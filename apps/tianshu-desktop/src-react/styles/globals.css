@@ -269,8 +269,11 @@ body {
 }
 
 /* 试运行实时高亮：执行中的节点描边脉冲（GraphEditorView 监听
- * node-status 事件驱动，RF 节点 className 注入） */
-.react-flow__node.node-running {
+ * node-status 事件驱动，RF 节点 className 注入）
+ * 聚焦态选择器压过 RF 自带的 .selectable:focus { outline: none }（0,3,0） */
+.react-flow__node.node-running,
+.react-flow__node.selectable.node-running:focus,
+.react-flow__node.selectable.node-running:focus-visible {
   outline: 2px solid var(--color-primary);
   outline-offset: 2px;
   border-radius: var(--radius-lg);
@@ -287,8 +290,11 @@ body {
   }
 }
 
-/* 试运行降级节点（并行汇合批 4）：静态描边，区别于运行中的主题色脉冲 */
-.react-flow__node.node-degraded {
+/* 试运行降级节点（并行汇合批 4）：静态描边，区别于运行中的主题色脉冲
+ * 聚焦态选择器压过 RF 自带的 .selectable:focus { outline: none }（0,3,0） */
+.react-flow__node.node-degraded,
+.react-flow__node.selectable.node-degraded:focus,
+.react-flow__node.selectable.node-degraded:focus-visible {
   outline: 2px solid var(--color-degraded);
   outline-offset: 2px;
   border-radius: var(--radius-lg);

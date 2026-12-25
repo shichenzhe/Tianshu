@@ -1316,7 +1316,7 @@ export function degradedTooltip(nodes: DegradedNode[]): string {
     );
   }
   ```
-- 状态格里成功徽标那五行的 `{run.status === "success" && ( <Badge …> … </Badge> )}` 换成 `{run.status === "success" && <SuccessCell run={run} />}`（主函数应当比改前短）；文件头注释补一句。
+- 状态格里成功徽标那五行的 `{run.status === "success" && ( <Badge …> … </Badge> )}` 换成 `{run.status === "success" && <SuccessCell run={run} />}`（这一行超过 80 列，prettier 会折成三行——`{run.status === "success" && (`、`<SuccessCell run={run} />`、`)}`；主函数净减两行，改完应当是 266 行）；文件头注释补一句。
 
 (c) 两份语言包的 `orchestration.runs` 块，`"title"` 那一行之后插入——
 
@@ -1573,7 +1573,7 @@ export function createTailKeeper(limit: number): TailKeeper {
 
 - import `createTailKeeper`（`./output-collector`）。
 - `CODE_OUTPUT_LIMIT` 上方注释改成「代码输出收集上限（stdout / stderr 各自 64KB）：stdout 超出即丢弃后续；stderr 超出留首尾并标注省略了多少（output-collector）」。
-- `execScript` 里：`spawn` 之前建收集器 `const stderrKept = createTailKeeper(CODE_OUTPUT_LIMIT);`；`settle` 里加一行 `outcome.stderr = stderrKept.text();`；原来五行的 stderr 收集（`child.stderr?.on("data", …)` 那一段）换成一行 `child.stderr?.on("data", (chunk: Buffer) => stderrKept.push(chunk.toString()));`。stdout 那段不动。`execScript` 是存量超限函数（73 行）——改完必须比改前短，不要再往里加别的。
+- `execScript` 里：`spawn` 之前建收集器 `const errTail = createTailKeeper(CODE_OUTPUT_LIMIT);`；`settle` 里加一行 `outcome.stderr = errTail.text();`；原来五行的 stderr 收集（`child.stderr?.on("data", …)` 那一段）换成一行 `child.stderr?.on("data", (chunk: Buffer) => errTail.push(chunk.toString()));`。收集器名取得短是为了这一行不超 80 列——名字再长几个字符 prettier 就把它折成三行，函数只是持平。stdout 那段不动。`execScript` 是存量超限函数（73 行）——改完应当是 71 行（73 − 5 + 1 + 2），请数一遍并在报告里写出改前 / 改后的行数；不要再往里加别的。
 
 (c) `node-handlers/iterate.ts`：全败分支抽成一个小函数，handler 里的六行 `throw new GraphNodeFailure(…)` 换成一行 `throw allItemsFailed(node, failures);`（handler 是存量超限函数，改完必须比改前短）：
 
@@ -1764,7 +1764,7 @@ export function isWindowsHost(userAgent: string): boolean {
 
 - `import { GraphApi, type TestNodeOutcome } from "../api/orchestration.api";` 与下一段注释之间补一个空行。
 - 主函数的 JSDoc 里「输出/错误内联展示（不落 run 记录，消息落在「单节点测试」临时会话）」是去会话化之前的旧话，改成「输出、错误与降级提示内联展示（不落运行记录）」。
-- `FailureResult` 的一句话行 `<p className="text-xs break-all text-destructive">{message}</p>` 的类名加上 `max-h-24 overflow-y-auto`（仍是一行；函数行数不变）。
+- `FailureResult` 的一句话行 `<p className="text-xs break-all text-destructive">{message}</p>` 的类名加上 `max-h-24 overflow-y-auto`（折行后超过 80 列，prettier 会把这一行折成三行——开标签、`{message}`、闭标签；`FailureResult` 从 17 行变成 19 行，仍在上限内）。
 - `FailureDetail` 里的「标题 + 复制按钮」抽成小组件，复制时按平台转换换行；`FailureDetail` 改完必须比改前短（它现在是 30 行的存量超限函数）：
   ```tsx
   /** 右上角的复制按钮：复制时按宿主平台换行（Windows 用 CRLF） */

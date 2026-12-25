@@ -1144,6 +1144,8 @@ git commit -m "refactor(graph): 图运行的状态徽标与降级标记抽成共
 
 `GraphRow.tsx` 退役；列表区换成表格（名称 / 节点 / 最近运行 / 启用 / 操作），工具栏右端加搜索框；搜索词改为页面自持。
 
+执行期订正（2026-12-26，任务评审与修复轮 1）：① 测试文件现在是 12 条——简报的七条断言一字未改；执行期加了五条：结构守卫（`<tr>` 的直接子元素只有 `<td>`，开关与按钮不直接挂在行下）、非批量模式的行不出悬停底色、批量模式下复选框格整格可点、批量模式下名称不带链接式悬停、搜索不分大小写。② 行的类名（`rowClassName`）：非批量态是 `cn("hover:bg-transparent", TABLE_BODY_ROW_BORDER_CLASS)`——行不可点就不出悬停底色，同 uitest `credentials-table.tsx` 的不可点表体行；批量态是 `cn("cursor-pointer", selected && "bg-primary-subtle", TABLE_BODY_ROW_BORDER_CLASS)`。下面 Step 5 写的 `className={cn(batchMode && "cursor-pointer", …)}` 不要照写。③ 停冒泡挂在 `Checkbox` 自己的 `onClick` 上，不是 `TableCell` 上（Step 5 的 `GraphSelectCell` 说明以仓库里的文件为准）——挂在格上会让复选框旁边的留白点不动。④ 名称文字的类名串不含悬停与手型，`NAME_BUTTON_CLASS` 才有；按钮多一个 `cursor-pointer`（Tailwind 4 不给原生按钮手型光标）。⑤ 20 行规则逼出的结构：`GraphTable` / `GraphListToolbar` 不逐个解构；多抽了 `rowClassName`、`GraphInfoCells`、`GraphControlCells`、`GraphNameText`；四个按钮拆成 `GraphRunButtons` / `GraphExportButton` / `GraphDeleteButton` 三个（不是两组）。以仓库里的文件为准。
+
 **Files:**
 - Create: `apps/tianshu-desktop/src-react/domains/ai/orchestration/hooks/use-graph-row-actions.ts`（`useGraphToggle`、`useGraphExport`）
 - Create: `apps/tianshu-desktop/src-react/domains/ai/orchestration/components/graph-table.tsx`
@@ -1561,9 +1563,11 @@ Expected: 七条全过。
 - [ ] **Step 9: 提交**
 
 ```bash
-git add apps/tianshu-desktop/src-react/domains/ai/orchestration/hooks/use-graph-row-actions.ts apps/tianshu-desktop/src-react/domains/ai/orchestration/components/graph-table.tsx apps/tianshu-desktop/src-react/domains/ai/orchestration/components/graph-list-toolbar.tsx apps/tianshu-desktop/src-react/domains/ai/orchestration/components/GraphRow.tsx apps/tianshu-desktop/src-react/domains/ai/orchestration/views/GraphListView.tsx apps/tianshu-desktop/src-react/i18n/locales/zh-CN/chat.json apps/tianshu-desktop/src-react/i18n/locales/en-US/chat.json apps/tianshu-desktop/tests/ai/graph-list-view.test.tsx
+git add apps/tianshu-desktop/src-react/domains/ai/orchestration/hooks/use-graph-row-actions.ts apps/tianshu-desktop/src-react/domains/ai/orchestration/components/graph-table.tsx apps/tianshu-desktop/src-react/domains/ai/orchestration/components/graph-list-toolbar.tsx apps/tianshu-desktop/src-react/domains/ai/orchestration/views/GraphListView.tsx apps/tianshu-desktop/src-react/i18n/locales/zh-CN/chat.json apps/tianshu-desktop/src-react/i18n/locales/en-US/chat.json apps/tianshu-desktop/tests/ai/graph-list-view.test.tsx
 git commit -m "feat(graph): 工作流列表改成表格——名称 / 节点 / 最近运行 / 启用 / 操作，工具栏加搜索框；搜索词改为页面自持"
 ```
+
+（`GraphRow.tsx` 已被 `git rm`、删除已在暂存区，不要再写进 `git add` 的清单——照抄会报 pathspec 不匹配。）
 
 ---
 
@@ -1582,7 +1586,7 @@ git commit -m "feat(graph): 工作流列表改成表格——名称 / 节点 / �
 
 - [ ] **Step 1: 核对事实**
 
-打开任务 1–4 的最终代码，逐项核对本计划「与设计的出入」十二条与实现一致（哪条不一致就停下上报——那是实现或计划的缺陷，不是文档的）。写进报告：十一条各对应到的 文件:行号。
+打开任务 1–4 的最终代码，逐项核对本计划「与设计的出入」十二条与实现一致（哪条不一致就停下上报——那是实现或计划的缺陷，不是文档的）。写进报告：十二条各对应到的 文件:行号。
 
 - [ ] **Step 2: 更新日志与设计笔记**
 
@@ -1602,7 +1606,7 @@ git commit -m "feat(graph): 工作流列表改成表格——名称 / 节点 / �
 
 - 桌面（`cd /d/workspace/Tianshu/apps/tianshu-desktop`）：`npx vitest run tests/ai/graph- tests/ai/run- tests/ai/node- tests/ai/trace-degrade tests/ai/clipboard-text tests/ai/use-run-node-status tests/uitest/ui-classes.test.ts`。在案的环境抖动照旧：`graph-nodes-extra` 的 exceljs `beforeAll` 往返超时（单跑绿）、`run-session-view` 的一行 jsdom 画布噪声——遇到就单跑确认并写明。
 - 仓库根：`npm run typecheck`；`npm run test:packages`；`cd /d/workspace/Tianshu/apps/tianshu-server && npm run sync:core && npx tsc --noEmit`；`npm run typecheck -w apps/tianshu-mobile`；`npm run lint`；`npm run check:drift`。
-- `cd /d/workspace/Tianshu/apps/tianshu-desktop && npx vite build`（渲染层构建成功——新组件与跨域 import 进得了产物）。
+- `cd /d/workspace/Tianshu/apps/tianshu-desktop && npx vite build`（渲染层构建成功——新组件与跨域 import 进得了产物；它会清空并重建 `dist-electron/`，属正常，在报告里注明）。
 - 本计划「验证口径」里 jsdom 测不到的留给人眼，不代判。
 
 - [ ] **Step 5: 提交**
@@ -1624,3 +1628,6 @@ git commit -m "docs(graph): 工作流列表第 1 批——更新日志、设计�
   3. 搜索框在工具栏右端的位置与宽度（`w-64`）；只有空白字符时列表不变。
   4. 批量模式下复选框列的宽度与选中行的底色。
   5. 任意触发方式的运行开始 / 结束时，开着的列表「最近运行」一列即时变化；子运行（子工作流节点）不触发。
+  6. 名称格的 `max-w-[360px]` 在自动表格布局下是否真的截断长名称；操作列 `w-36` 装四个 28px 按钮加格内边距是否挤。
+  7. 批量模式下选中的行，悬停时底色会被表格基件的悬停底色盖过（选中底色与悬停底色是两种相近的主题色）。
+  8. 非批量模式的行悬停时不再整行变色，只有名称按钮、图标按钮与开关各自有悬停反馈。

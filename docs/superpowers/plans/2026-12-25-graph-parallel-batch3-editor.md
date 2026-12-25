@@ -904,12 +904,37 @@ function carriedCommonFields(target: GraphNode, kind: NodeKind): CarriedFields {
 ```
 
 ```ts
-    ...shared,
+    ...carriedBranchConfig(target),
     ...carriedCommonFields(target, kind),
   };
 ```
 
 `switchNodeKind` 上方的 JSDoc 开头改成「节点类型切换：id / name / 分支配置 / 公共字段保留、其余专属字段按目标类型重建/丢弃……」。
+
+**执行期订正（2026-12-25，任务 3 实现者上报后裁定）**：`switchNodeKind` 在本任务之前就有 29 个物理行（存量越界），再加一行是 30 行——写计划时只数了新函数、没数被改的函数。裁定不照收：把函数里「分支配置跨 llm / code 保留」的那个十行三元表达式（`const shared = …`）抽成与 `carriedCommonFields` 并列的小函数，`switchNodeKind` 回到 20 行（含四行签名，压线）。行为不变，由既有用例「分支配置跨 kind 切换保留」钉着，不加新用例：
+
+```ts
+/** 分支配置跨 llm / code 保留时带过去的字段（只列这两样，理由同 CarriedFields） */
+interface CarriedBranch {
+  outputMode?: "branch";
+  branchOptions?: string[];
+}
+
+/** 分支配置跨 llm / code 保留（http v1 无分支）：源节点是 llm / code 且输出
+ *  走分支才带；没配分支选项就只带 outputMode */
+function carriedBranchConfig(target: GraphNode): CarriedBranch {
+  const fromBranching =
+    (target.kind === "llm" || target.kind === "code") &&
+    target.outputMode === "branch";
+  if (!fromBranching) return {};
+  return {
+    outputMode: "branch",
+    ...(target.branchOptions?.length
+      ? { branchOptions: target.branchOptions }
+      : {}),
+  };
+}
+```
 
 - [ ] **Step 4: 跑测试确认它绿**
 

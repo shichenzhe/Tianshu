@@ -751,3 +751,22 @@ describe("运行行创建 / 收尾后的刷新信号（工作流列表第 1 批�
     );
   });
 });
+
+describe("收尾落库的载荷（工作流列表第 1 批）", () => {
+  it("update 的 data 不带 triggerType：它不是列，装配层剥掉之后才交给 Prisma", async () => {
+    modelMock.invoke.mockReset();
+    modelMock.invoke.mockResolvedValueOnce({ branch: "stop" }); // research → END
+    vi.mocked(prisma.automationRun.update).mockClear();
+    await expect(executeGraphRun(runParams({ topic: "AI" }))).resolves.toBe(
+      "success",
+    );
+    const updates = vi.mocked(prisma.automationRun.update).mock.calls;
+    expect(updates).toHaveLength(1);
+    expect(updates[0][0].data).toMatchObject({ status: "success" });
+    // 断的是「没有这个键」而不是「值等于 undefined」——toHaveProperty 只看键在不在
+    // （值是 undefined 也算在）；带键的 undefined 与没有这个键，对 Prisma 是两回事。
+    // 装配层那一处解构一删，triggerType 就进 data：update 报未知参数、收尾落库全部
+    // 失败、运行行卡在 running（finishRun 把落库失败吞成一条日志），类型检查拦不住
+    expect(updates[0][0].data).not.toHaveProperty("triggerType");
+  });
+});

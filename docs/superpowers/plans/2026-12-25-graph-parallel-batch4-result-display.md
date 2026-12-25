@@ -1724,7 +1724,7 @@ export function createTailKeeper(limit: number): TailKeeper {
 - `CODE_OUTPUT_LIMIT` 上方注释改成「代码输出收集上限（stdout / stderr 各自 64KB）：stdout 超出即丢弃后续；stderr 超出留首尾并标注省略了多少（output-collector）」。
 - `execScript` 里：`spawn` 之前建收集器 `const errTail = createTailKeeper(CODE_OUTPUT_LIMIT);`；`settle` 里加一行 `outcome.stderr = errTail.text();`；原来五行的 stderr 收集（`child.stderr?.on("data", …)` 那一段）换成一行 `child.stderr?.on("data", (chunk: Buffer) => errTail.push(chunk.toString()));`。收集器名取得短是为了这一行不超 80 列——名字再长几个字符 prettier 就把它折成三行，函数只是持平。stdout 那段不动。`execScript` 是存量超限函数（73 行）——改完应当是 71 行（73 − 5 + 1 + 2），请数一遍并在报告里写出改前 / 改后的行数；不要再往里加别的。
 
-(c) `node-handlers/iterate.ts`：全败分支抽成一个小函数，handler 里的六行 `throw new GraphNodeFailure(…)` 换成一行 `throw allItemsFailed(node, failures);`（handler 是存量超限函数，改完必须比改前短）：
+(c) `node-handlers/iterate.ts`：全败分支抽成一个小函数，handler 里的五行 `throw new GraphNodeFailure(…)` 换成一行 `throw allItemsFailed(node, failures);`（handler 是存量超限函数，改完必须比改前短）：
 
 ```ts
 /** 全部项失败：各项原因（死信行）进 detail，trace 与弹窗的「错误详情」

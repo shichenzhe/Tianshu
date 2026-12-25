@@ -1358,7 +1358,7 @@ describe("运行记录的「含降级节点」标记", () => {
 - [ ] **Step 2: 跑测试确认它红**
 
 Run: `cd /d/workspace/Tianshu/apps/tianshu-desktop && npx vitest run tests/ai/trace-degrade.test.ts tests/ai/graph-run-history-degraded.test.tsx`
-Expected: `trace-degrade.test.ts` 整个文件加载失败（`degradedTooltip` 没导出）；新测试文件第一条败（找不到「含降级节点」），第二条是守护、本来就绿。
+Expected: `trace-degrade.test.ts` 的 `degradedTooltip` 那条败（`TypeError: degradedTooltip is not a function`——模块已存在、只缺这一个导出，文件其余 4 条照过）；新测试文件第一条败（找不到「含降级节点」），第二条是守护、本来就绿。
 
 - [ ] **Step 3: 实现**
 

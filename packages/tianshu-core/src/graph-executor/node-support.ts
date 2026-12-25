@@ -30,6 +30,7 @@ import {
   AutomationTaskRow,
   GraphExecutorPorts,
   GraphRow,
+  GraphRunFinishData,
   GraphRunNodeRecordData,
   ProviderRuntimeInfo,
   SkillInfo,
@@ -836,6 +837,26 @@ export function errorMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+/** run 收尾载荷（finishRunRow port 的入参）：trace 序列化、error 聚合格式化、
+ * 时长 / token 用量与收尾时刻；triggerType 供宿主区分子运行（不是列）。除
+ * 读取当前时刻外只依赖入参——在 finishRun 的 try 内调用，构造抛错仍走原 catch */
+function finishRowDataOf(
+  p: FinishParams,
+  tokens: ReturnType<typeof sumTokens>,
+): GraphRunFinishData {
+  return {
+    runId: p.runId,
+    triggerType: p.triggerType,
+    status: p.status,
+    graphTrace: JSON.stringify(p.trace),
+    error: p.error ? formatRunError(p.error) : null,
+    durationMs: Date.now() - p.startedAt,
+    promptTokens: tokens?.promptTokens,
+    completionTokens: tokens?.completionTokens,
+    finishedAt: new Date(),
+  };
+}
+
 /** run 收尾（成功/失败同径）：graphTrace/durationMs/tokens/finishedAt
  * 全量落库，error 聚合 node:<id> <code>: <msg> 截 500（sessionId 列
  * 保留但 graph 路径不再写——去会话化 2026-10-28） */
@@ -851,17 +872,7 @@ export async function finishRun(
   // run 行 tokens 列仍含继承段（run 行口径=本逻辑 run 总消耗，A1 批
   // Task 3 语义不变——与监控事件面互不相干）
   try {
-    await ports.finishRunRow({
-      runId: p.runId,
-      triggerType: p.triggerType,
-      status: p.status,
-      graphTrace: JSON.stringify(p.trace),
-      error: p.error ? formatRunError(p.error) : null,
-      durationMs: Date.now() - p.startedAt,
-      promptTokens: tokens?.promptTokens,
-      completionTokens: tokens?.completionTokens,
-      finishedAt: new Date(),
-    });
+    await ports.finishRunRow(finishRowDataOf(p, tokens));
   } catch (e) {
     // run 行可能已被删除（在途删图先删 run）——收尾落库失败仅记日志，
     // 不向调用方抛（P2025 类预期冲突；外层兜底会把二次 finishRun 抛错

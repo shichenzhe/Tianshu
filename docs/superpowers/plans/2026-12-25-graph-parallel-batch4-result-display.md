@@ -1434,6 +1434,48 @@ Expected: 两个文件全过（`trace-degrade` 5 条、新文件 2 条）。
 Run: `cd /d/workspace/Tianshu/apps/tianshu-desktop && npx vitest run tests/ai/graph-run-history-cancel.test.tsx tests/ai/graph-run-history-resume.test.tsx tests/ai/graph-ai-instruction.test.ts tests/ai/graph-editor-view.test.tsx && cd /d/workspace/Tianshu && npm run typecheck`
 Expected: 测试全过；typecheck 退出码 0。
 
+- [ ] **Step 5b: 带上任务 3 评审留下的一条——换图即清空**（执行期订正，2026-12-25）
+
+路由里的 `<GraphEditorView />` 没有 `key`：从一张图的编辑器直接切到另一张图，视图实例不重建，`useRunNodeStatus` 只是重新订阅、状态不清——上一张图的「运行中」脉冲与「降级」描边会留在这一张图的画布上，直到这一张图第一次推带 `runId` 的状态。先写测试。
+
+`tests/ai/use-run-node-status.test.tsx` 的 `describe("useRunNodeStatus")` 末尾追加：
+
+```tsx
+  it("换图即清空：graphId 变了，上一张图的运行中与降级都不留", async () => {
+    const { result, rerender } = renderHook(
+      ({ id }: { id: number }) => useRunNodeStatus(id, true),
+      { initialProps: { id: 1 } },
+    );
+    status(5, "a", "degraded");
+    status(5, "b", "running");
+    await waitFor(() => expect(result.current.degradedNodeIds).toEqual(["a"]));
+    rerender({ id: 2 });
+    await waitFor(() =>
+      expect(result.current).toEqual({
+        runningNodeIds: [],
+        degradedNodeIds: [],
+      }),
+    );
+  });
+```
+
+Run: `cd /d/workspace/Tianshu/apps/tianshu-desktop && npx vitest run tests/ai/use-run-node-status.test.tsx`
+Expected: 新增那条红（`waitFor` 超时——读到的仍是 `["a"]` / `["b"]`），其余 5 条绿。
+
+再改 `apps/tianshu-desktop/src-react/domains/ai/orchestration/hooks/use-run-node-status.ts` 的订阅：`if (!enabled) {` / `return;` / `}` 那三行换成下面四行（守卫去掉花括号，省下的两行给这一句与它的注释；改完这个函数 20 行，正好在上限内——请数一遍并写进报告）：
+
+```ts
+    if (!enabled) return;
+    // 换图即整组清空：路由复用同一个视图实例（没有 key），上一张图的高亮
+    // 不该留到这一张图上
+    setState(EMPTY);
+```
+
+Run: 同上。
+Expected: 6 条全过。
+
+提交时在 Step 6 的清单之外再加 `apps/tianshu-desktop/src-react/domains/ai/orchestration/hooks/use-run-node-status.ts` 与 `apps/tianshu-desktop/tests/ai/use-run-node-status.test.tsx`（prettier、eslint、add 都要）；回归多带 `tests/ai/graph-canvas-readonly.test.tsx`。
+
 - [ ] **Step 6: 提交**
 
 ```bash

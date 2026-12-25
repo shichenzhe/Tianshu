@@ -45,6 +45,8 @@ export interface CanvasNode {
   /** database 节点引擎摘要 */
   engine?: string;
   branchOptions?: string[];
+  /** 勾了「等所有上游分支完成」（画布小标记）；没勾不带这个键 */
+  waitForAll?: boolean;
   isEntry: boolean;
   position: { x: number; y: number };
 }
@@ -208,6 +210,8 @@ export function toCanvas(
     ...((n.kind === "llm" || n.kind === "code") && n.outputMode === "branch"
       ? { branchOptions: n.branchOptions ?? [] }
       : {}),
+    // 等齐标记只在开着时带（没勾的不留 waitForAll: false 这第二种形态）
+    ...(n.waitForAll === true ? { waitForAll: true } : {}),
     isEntry: !hasIncoming.has(n.id),
     position: layouts[n.id] ?? { x: 80, y: 80 },
   }));

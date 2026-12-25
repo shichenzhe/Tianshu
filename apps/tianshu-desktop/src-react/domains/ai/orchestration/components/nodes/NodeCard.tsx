@@ -90,6 +90,7 @@ export default function NodeCard({ data, selected }: NodeProps<CardNode>) {
         <span className="truncate text-xs font-medium text-foreground">
           {node.name}
         </span>
+        {node.waitForAll === true && <WaitForAllBadge />}
         {node.isEntry && (
           <Badge
             variant="outline"
@@ -139,6 +140,22 @@ export default function NodeCard({ data, selected }: NodeProps<CardNode>) {
         <Handle type="source" position={Position.Right} id="plain" />
       )}
     </div>
+  );
+}
+
+/** 等齐小标记（并行汇合批 3）：节点开了「等所有上游分支完成」；悬停提示
+ *  是开关的完整名字 */
+function WaitForAllBadge() {
+  const { t } = useTranslation(["chat"]);
+  const label = t("chat:orchestration.editor.waitForAll");
+  return (
+    <Badge
+      variant="outline"
+      className="shrink-0 px-1 py-0 text-[10px] leading-tight"
+      title={label}
+    >
+      {t("chat:orchestration.editor.waitForAllBadge")}
+    </Badge>
   );
 }
 

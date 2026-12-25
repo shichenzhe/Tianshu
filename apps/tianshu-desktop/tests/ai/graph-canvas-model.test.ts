@@ -155,6 +155,17 @@ describe("toCanvas", () => {
     expect(c.edges[2].sourceHandle).toBeUndefined();
     expect(c.edges[3].sourceHandle).toBeUndefined();
   });
+  it("勾了等齐的节点带 waitForAll 进画布模型；没勾的不带这个键", () => {
+    const c = toCanvas(
+      g([llm("j", { waitForAll: true }), llm("a")], [{ from: "a", to: "j" }]),
+      {},
+    );
+    expect(c.nodes.find((n) => n.id === "j")?.waitForAll).toBe(true);
+    expect(c.nodes.find((n) => n.id === "a")).not.toHaveProperty("waitForAll");
+    // 入边不足（存量图、删过线）也照常带——画布标记不依赖连线
+    const lone = toCanvas(g([llm("solo", { waitForAll: true })], []), {});
+    expect(lone.nodes.find((n) => n.id === "solo")?.waitForAll).toBe(true);
+  });
 });
 
 describe("applyPositions / layoutOf", () => {

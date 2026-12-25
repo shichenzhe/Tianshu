@@ -266,13 +266,19 @@ describe("NodeCard runState 叠加", () => {
     position: { x: 0, y: 0 },
   };
 
-  function renderCard(runState?: { status: string; durationMs: number }) {
+  function renderCard(
+    runState?: { status: string; durationMs: number },
+    extra: Partial<CanvasNode> = {},
+  ) {
     render(
       <QueryClientProvider client={queryClient}>
         <NodeCard
           id="llm"
           selected={false}
-          data={{ canvas: canvasNode, ...(runState ? { runState } : {}) }}
+          data={{
+            canvas: { ...canvasNode, ...extra },
+            ...(runState ? { runState } : {}),
+          }}
         />
       </QueryClientProvider>,
     );
@@ -306,6 +312,19 @@ describe("NodeCard runState 叠加", () => {
     const plain = renderCard(undefined);
     expect(plain.className).toContain("border-border");
     expect(screen.queryByText(/statusFailed/)).toBeNull();
+  });
+
+  it("勾了等齐的节点带小标记，悬停提示是开关的完整名字；没勾的不带", () => {
+    renderCard(undefined, { waitForAll: true });
+    const badge = screen.getByText("chat:orchestration.editor.waitForAllBadge");
+    expect(badge.getAttribute("title")).toBe(
+      "chat:orchestration.editor.waitForAll",
+    );
+    cleanup();
+    renderCard(undefined, { waitForAll: false });
+    expect(
+      screen.queryByText("chat:orchestration.editor.waitForAllBadge"),
+    ).toBeNull();
   });
 });
 

@@ -348,9 +348,55 @@ export function newLibrarySearchNode(id: string): LibrarySearchNode {
   };
 }
 
-/** 节点类型切换：id/name/分支配置保留、其余专属字段按目标类型重建/
- * 丢弃，边引用不动（引用键是 id）；同 kind 原样返回（保持引用相等便于
- * memo）。分支配置跨 llm/code 保留（http v1 无分支） */
+/** 切换类型时带过去的公共字段。只列这三样、不写 Partial<GraphNode>：那是
+ *  31 种类型的联合，摊进对象字面量后 kind 会被推宽、赋不回 GraphNode */
+interface CarriedFields {
+  waitForAll?: true;
+  onError?: "defaultValue";
+  errorOutput?: string;
+}
+
+/** 等齐与连线有关、与类型无关（start 没有入边，不带）；出错策略两端都
+ *  有这个选项才带 */
+function carriedCommonFields(target: GraphNode, kind: NodeKind): CarriedFields {
+  const carriesPolicy = hasErrorPolicy(target.kind) && hasErrorPolicy(kind);
+  return {
+    ...(target.waitForAll === true && kind !== "start"
+      ? { waitForAll: true }
+      : {}),
+    ...(carriesPolicy && target.onError === "defaultValue"
+      ? { onError: "defaultValue" }
+      : {}),
+    ...(carriesPolicy && target.errorOutput !== undefined
+      ? { errorOutput: target.errorOutput }
+      : {}),
+  };
+}
+
+/** 分支配置跨 llm / code 保留时带过去的字段（只列这两样，理由同 CarriedFields） */
+interface CarriedBranch {
+  outputMode?: "branch";
+  branchOptions?: string[];
+}
+
+/** 分支配置跨 llm / code 保留（http v1 无分支）：源节点是 llm / code 且输出
+ *  走分支才带；没配分支选项就只带 outputMode */
+function carriedBranchConfig(target: GraphNode): CarriedBranch {
+  const fromBranching =
+    (target.kind === "llm" || target.kind === "code") &&
+    target.outputMode === "branch";
+  if (!fromBranching) return {};
+  return {
+    outputMode: "branch",
+    ...(target.branchOptions?.length
+      ? { branchOptions: target.branchOptions }
+      : {}),
+  };
+}
+
+/** 节点类型切换：id / name / 分支配置 / 公共字段保留、其余专属字段按目标
+ * 类型重建/丢弃，边引用不动（引用键是 id）；同 kind 原样返回（保持引用
+ * 相等便于 memo）。分支配置跨 llm/code 保留（http v1 无分支） */
 export function switchNodeKind(
   graph: GraphJson,
   nodeId: string,
@@ -360,20 +406,11 @@ export function switchNodeKind(
   if (!target || target.kind === kind) {
     return graph;
   }
-  const shared =
-    (target.kind === "llm" || target.kind === "code") &&
-    target.outputMode === "branch"
-      ? {
-          outputMode: "branch" as const,
-          ...(target.branchOptions?.length
-            ? { branchOptions: target.branchOptions }
-            : {}),
-        }
-      : {};
   const rebuilt: GraphNode = {
     ...FACTORY[kind](nodeId),
     name: target.name,
-    ...shared,
+    ...carriedBranchConfig(target),
+    ...carriedCommonFields(target, kind),
   };
   return {
     ...graph,

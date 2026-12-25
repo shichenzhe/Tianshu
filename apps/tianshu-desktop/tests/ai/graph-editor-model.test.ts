@@ -523,6 +523,50 @@ describe("代码节点编辑模型", () => {
       branchOptions: ["go", "stop"],
     });
   });
+
+  describe("切换类型保留公共字段", () => {
+    /** 开了等齐、配了默认值的 llm 节点 */
+    const source = () => ({
+      version: 1 as const,
+      inputSchema: {},
+      nodes: [
+        {
+          ...newNode("n"),
+          name: "汇总",
+          waitForAll: true,
+          onError: "defaultValue" as const,
+          errorOutput: "暂无",
+        },
+      ],
+      edges: [],
+    });
+
+    it("等齐、出错策略与默认值跟着节点走", () => {
+      const next = switchNodeKind(source(), "n", "code");
+      expect(next.nodes[0]).toMatchObject({
+        kind: "code",
+        waitForAll: true,
+        onError: "defaultValue",
+        errorOutput: "暂无",
+      });
+    });
+
+    it("切到 approve 不带出错策略，等齐照带；从 approve 切出是缺省 abort", () => {
+      const asApprove = switchNodeKind(source(), "n", "approve");
+      expect(asApprove.nodes[0]).toMatchObject({
+        kind: "approve",
+        waitForAll: true,
+        onError: "abort",
+      });
+      expect(asApprove.nodes[0]).not.toHaveProperty("errorOutput");
+      const back = switchNodeKind(asApprove, "n", "http");
+      expect(back.nodes[0]).toMatchObject({
+        kind: "http",
+        waitForAll: true,
+        onError: "abort",
+      });
+    });
+  });
 });
 
 describe("readTemplatePrefill（StrictMode 双挂载快照兜底）", () => {

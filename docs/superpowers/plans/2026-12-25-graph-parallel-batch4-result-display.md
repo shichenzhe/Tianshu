@@ -1592,8 +1592,11 @@ async function run(script: string) {
 describe("execScript 的输出收集", () => {
   it("stderr 超过收集上限：留首尾并标注省略了多少，末尾的报错还在", async () => {
     const filler = CODE_OUTPUT_LIMIT + 40_000;
+    // 末尾那行隔 200ms 再写：保证它在上限已满之后才到达——同一次写入可能被一次
+    // 读走，旧实现就碰巧留着它，RED 不确定
     const outcome = await run(
       `console.error("E".repeat(${filler}));
+await new Promise((resolve) => setTimeout(resolve, 200));
 console.error("TAIL-MARKER");`,
     );
     expect(outcome.stderr.startsWith("E".repeat(1000))).toBe(true);
@@ -1638,7 +1641,9 @@ process.exitCode = 3;`,
       const result = await testSingleNode({
         node: {
           ...loudNode,
+          // 末尾那行隔 200ms 再写（理由同共享包的 code-exec-script.test.ts）
           script: `console.error("HEAD" + "x".repeat(70000));
+await new Promise((resolve) => setTimeout(resolve, 200));
 console.error("TAIL-LINE");
 process.exitCode = 2;`,
         },
@@ -1672,7 +1677,7 @@ Expected: 2 条败——全败那条败在 `error.detail`（`undefined` 不匹�
 ```ts
 /** 首尾保留收集器（并行汇合批 4）：stderr 这类「报错在末尾」的流，收满上限后
  *  不再整段丢弃后续内容——头部留一半，其余额度给滚动更新的末尾，中间省略
- *  多少记数；text() 给出的串连标注在内不超过 limit */
+ *  多少记数；text() 给出的串连标注在内不超过 limit。没超限之前原样拼回 */
 
 /** 省略标注「…（已省略 N 字符）…」给 N 留的长度（N 最多 10 位） */
 export const TAIL_MARKER_RESERVE = 24;
@@ -1682,16 +1687,14 @@ export interface TailKeeper {
   text(): string;
 }
 
-/** 拼出最终文本：没丢就首尾相接，丢了在中间标注省略了多少 */
+/** 超限后的文本：头部 + 标注（省略了多少）+ 收窄后的尾部 */
 function keptText(head: string, tail: string, seen: number): string {
-  const dropped = seen - head.length - tail.length;
-  return dropped <= 0
-    ? head + tail
-    : `${head}…（已省略 ${dropped} 字符）…${tail}`;
+  return `${head}…（已省略 ${seen - head.length - tail.length} 字符）…${tail}`;
 }
 
 export function createTailKeeper(limit: number): TailKeeper {
   const headLimit = Math.floor(limit / 2);
+  // 尾部的滚动窗口放满「上限 − 头部」；真丢了内容时再收窄，给标注腾位置
   const tailLimit = Math.max(1, headLimit - TAIL_MARKER_RESERVE);
   let head = "";
   let tail = "";
@@ -1701,12 +1704,19 @@ export function createTailKeeper(limit: number): TailKeeper {
       seen += chunk.length;
       const taken = Math.min(chunk.length, headLimit - head.length);
       head += chunk.slice(0, taken);
-      tail = `${tail}${chunk.slice(taken)}`.slice(-tailLimit);
+      tail = `${tail}${chunk.slice(taken)}`.slice(headLimit - limit);
     },
-    text: () => keptText(head, tail, seen),
+    text: () =>
+      seen <= limit
+        ? head + tail
+        : keptText(head, tail.slice(-tailLimit), seen),
   };
 }
 ```
+
+`createTailKeeper` 20 行（正好在上限内）、`keptText` 3 行——请数一遍并写进报告。
+
+（执行期订正，2026-12-25：原先的实现把尾部的滚动窗口直接钉在「头部上限 − 24」上，总长没超限的流也会被截掉一截并打上标注——与 Step 1 (a) 第一条用例矛盾；改成窗口放满「上限 − 头部」、真丢了内容时再收窄。订正后的实现用探针核过三条用例与奇数上限、恰好等于上限、64KB 三种边角。）
 
 (b) `node-handlers/code.ts`：
 

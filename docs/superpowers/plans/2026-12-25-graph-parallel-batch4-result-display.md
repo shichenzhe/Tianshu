@@ -1300,8 +1300,10 @@ function run(over: Record<string, unknown>) {
   };
 }
 
+/** 带节点轨迹的运行（缺省成功；失败用例经 over 覆盖 status——`run()` 本身不带
+ *  status，不补的话状态格恒为空） */
 const withTrace = (entries: object[], over: Record<string, unknown> = {}) =>
-  run({ ...over, graphTrace: JSON.stringify(entries) });
+  run({ status: "success", ...over, graphTrace: JSON.stringify(entries) });
 
 describe("运行记录的「含降级节点」标记", () => {
   afterEach(cleanup);

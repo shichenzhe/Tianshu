@@ -32,7 +32,10 @@ import {
   remoteGraphToggle,
   remoteGraphWebhook,
 } from "@/domains/ai/host-routing/remote-catalog";
-import type { RunRecord } from "@/domains/ai/automation/api/automation.api";
+import type {
+  RunRecord,
+  RunStatus,
+} from "@/domains/ai/automation/api/automation.api";
 import { remoteConnId } from "@/domains/ai/host-routing/host-route";
 
 /** 远程态深水功能门控（统一文案出口——i18n 由 toast 层消费 Error message） */
@@ -40,6 +43,17 @@ function rejectOnRemote(feature: string): void {
   if (remoteConnId() != null) {
     throw new Error(`远程主机暂不支持${feature}（本功能仅本机可用）`);
   }
+}
+
+/** 图的最近一次顶层运行（工作流列表「最近运行」列直显；主进程 graph-last-run.ts 产出） */
+export interface GraphLastRun {
+  id: number;
+  status: RunStatus;
+  startedAt: string;
+  durationMs: number | null;
+  error: string | null;
+  /** 这次运行里有节点降级过（轨迹条目 success + fallback） */
+  degraded: boolean;
 }
 
 /** 前端编排图记录（nodeCount 由后端从 graphJson 派生，列表行直显） */
@@ -56,6 +70,8 @@ export interface GraphRecord {
   nodeCount: number;
   /** AI 编排会话绑定（1:1，null/undefined=未绑定） */
   aiSessionId?: number | null;
+  /** 最近一次顶层运行（没有运行记录时没有这个键；远程主机恒缺） */
+  lastRun?: GraphLastRun;
 }
 
 export interface GraphCreateParams {

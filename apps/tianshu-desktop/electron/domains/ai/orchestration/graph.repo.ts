@@ -55,8 +55,10 @@ import type {
   RunPage,
   RunRecord,
 } from "../../../../src-react/domains/ai/automation/api/automation.api";
+import type { GraphLastRun } from "../../../../src-react/domains/ai/orchestration/api/orchestration.api";
 import { executeGraphRun, polishNodePrompt } from "./graph-executor";
 import { notifyGraphsChanged } from "./graph-change-bus";
+import { lastRunsByGraph } from "./graph-last-run";
 import { listGraphTemplates, type GraphTemplate } from "./graph-templates";
 import { graphTestInflight } from "./graph-inflight";
 import { publishAutomationEvent } from "../automation/automation-event-bus";
@@ -93,6 +95,8 @@ export interface GraphRecord {
   nodeCount: number;
   /** AI 编排会话绑定（1:1，null=未绑定） */
   aiSessionId: number | null;
+  /** 最近一次顶层运行（没有运行记录时没有这个键；远程主机恒缺） */
+  lastRun?: GraphLastRun;
 }
 
 /** DB 行 → 前端记录（历史脏行坏 JSON 容错 nodeCount=0，不炸列表） */
@@ -669,12 +673,19 @@ export default class GraphRepository {
     }
   }
 
+  /** 列表行带最近一次顶层运行（lastRunsByGraph：一次批量步骤、两条查询）；
+   *  没有运行记录的图不带 lastRun 这个键。其余 toGraphRecord 调用点都是单图
+   *  回写，不带 */
   async listGraphs(userId: number): Promise<GraphRecord[]> {
     const rows = await prisma.graphDefinition.findMany({
       where: { userId },
       orderBy: { createdAt: "desc" },
     });
-    return rows.map(toGraphRecord);
+    const lastRuns = await lastRunsByGraph(rows.map((row) => row.id));
+    return rows.map((row) => ({
+      ...toGraphRecord(row),
+      ...(lastRuns.has(row.id) ? { lastRun: lastRuns.get(row.id) } : {}),
+    }));
   }
 
   private async createGraph(

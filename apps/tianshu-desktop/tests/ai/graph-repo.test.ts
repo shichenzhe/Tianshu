@@ -1118,3 +1118,42 @@ describe("图变更广播的发送点（工作流列表第 1 批）", () => {
     expect(send).not.toHaveBeenCalled();
   });
 });
+
+describe("listGraphs 带最近运行（工作流列表第 1 批）", () => {
+  it("每行挂上最近一次运行；没有运行记录的图不带 lastRun 这个键", async () => {
+    vi.mocked(prisma.graphDefinition.findMany).mockResolvedValue([
+      graphRow,
+      { ...graphRow, id: 6 },
+    ] as never);
+    vi.mocked(prisma.automationRun.groupBy).mockResolvedValue([
+      { graphId: 5, _max: { startedAt: new Date("2026-12-25T08:00:00.000Z") } },
+    ] as never);
+    vi.mocked(prisma.automationRun.findMany).mockResolvedValue([
+      {
+        id: 30,
+        graphId: 5,
+        status: "failed",
+        startedAt: new Date("2026-12-25T08:00:00.000Z"),
+        durationMs: 12,
+        error: "node:collect x: y",
+        graphTrace: null,
+      },
+    ] as never);
+    // 这个文件的 mock 历史跨用例累积（先例：断言次数前先 mockClear）
+    vi.mocked(prisma.automationRun.groupBy).mockClear();
+    vi.mocked(prisma.automationRun.findMany).mockClear();
+    const rows = await new GraphRepository().listGraphs(UID);
+    expect(rows.map((row) => row.id)).toEqual([5, 6]);
+    expect(rows[0].lastRun).toEqual({
+      id: 30,
+      status: "failed",
+      startedAt: "2026-12-25T08:00:00.000Z",
+      durationMs: 12,
+      error: "node:collect x: y",
+      degraded: false,
+    });
+    expect("lastRun" in rows[1]).toBe(false);
+    expect(prisma.automationRun.groupBy).toHaveBeenCalledTimes(1);
+    expect(prisma.automationRun.findMany).toHaveBeenCalledTimes(1);
+  });
+});

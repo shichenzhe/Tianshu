@@ -115,4 +115,32 @@ describe("useRunNodeStatus", () => {
       }),
     );
   });
+
+  it("停用即清空：enabled 由 true 变 false，两组高亮都不留", async () => {
+    const { result, rerender } = renderHook(
+      ({ enabled }: { enabled: boolean }) => useRunNodeStatus(1, enabled),
+      { initialProps: { enabled: true } },
+    );
+    status(5, "a", "degraded");
+    await waitFor(() => expect(result.current.degradedNodeIds).toEqual(["a"]));
+    act(() => {
+      rerender({ enabled: false });
+    });
+    expect(result.current).toEqual({
+      runningNodeIds: [],
+      degradedNodeIds: [],
+    });
+  });
+
+  it("上一轮的迟到事件不清掉新一轮：runId 更小的事件原样忽略", async () => {
+    const { result } = renderHook(() => useRunNodeStatus(1, true));
+    status(6, "a", "degraded");
+    status(6, "b", "success");
+    await waitFor(() => expect(result.current.degradedNodeIds).toEqual(["a"]));
+    act(() => {
+      status(5, "c", "failed");
+    });
+    expect(result.current.degradedNodeIds).toEqual(["a"]);
+    expect(result.current.runningNodeIds).toEqual([]);
+  });
 });

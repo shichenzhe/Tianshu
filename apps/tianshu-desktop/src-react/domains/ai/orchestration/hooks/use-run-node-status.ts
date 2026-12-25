@@ -2,8 +2,10 @@
  * 试运行实时高亮（并行汇合批 4 从 GraphEditorView 抽出）：订阅节点状态
  * 推送、按图过滤，给出「运行中」与「降级」两组节点 id。载荷带 runId——换了
  * runId 就是新一轮运行（不论从哪里触发），上一轮的状态整组清掉：否则上一轮
- * 降级过的节点、或被中断时还亮着的节点，会一直亮到它自己重新执行。
- * 换图（`graphId` 变了）同样整组清空——路由复用同一个视图实例。
+ * 降级过的节点、或被中断时还亮着的节点，会一直亮到它自己重新执行；上一轮
+ * 迟到的事件（runId 更小）整条忽略。
+ * 换图（`graphId` 变了）或停用（`enabled` 变 false）同样整组清空——路由
+ * 复用同一个视图实例。
  */
 import { useEffect, useMemo, useState } from "react";
 import { NODE_STATUS_EVENT } from "../api/orchestration.api";
@@ -37,6 +39,13 @@ function reduceStatus(
   current: RunStatusState,
   event: NodeStatusEvent,
 ): RunStatusState {
+  // 上一轮的迟到事件（runId 更小）整条忽略，不把新一轮的状态重置回上一轮
+  if (
+    event.runId !== undefined &&
+    (current.runId ?? event.runId) > event.runId
+  ) {
+    return current;
+  }
   if (event.runId !== undefined && current.runId !== event.runId) {
     return { runId: event.runId, statuses: { [event.nodeId]: event.status } };
   }
@@ -64,10 +73,10 @@ export function useRunNodeStatus(
 ): RunNodeStatus {
   const [state, setState] = useState<RunStatusState>(EMPTY);
   useEffect(() => {
-    if (!enabled) return;
-    // 换图即整组清空：路由复用同一个视图实例（没有 key），上一张图的高亮
-    // 不该留到这一张图上
+    // 换图或停用都整组清空：路由复用同一个视图实例（没有 key），上一张图的
+    // 高亮不该留到这一张图上
     setState(EMPTY);
+    if (!enabled) return;
     return on(NODE_STATUS_EVENT, (_event, payload) => {
       const event = payload as NodeStatusEvent;
       if (event.graphId !== graphId) {

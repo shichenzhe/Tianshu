@@ -268,4 +268,51 @@ describe("工作流列表表格", () => {
     fireEvent.click(screen.getByRole("button", { name: "批量管理" }));
     expect(cellTags()).toEqual(["TD", "TD", "TD", "TD", "TD", "TD"]);
   });
+
+  it("非批量模式的行不可点：不出悬停底色；批量模式整行可点", async () => {
+    renderPage([graph(1, "日报")]);
+    await screen.findByRole("table");
+    expect(rowOf(1).className).toContain("hover:bg-transparent");
+    expect(rowOf(1).className).not.toContain("hover:bg-primary/4");
+    expect(rowOf(1).className).not.toContain("cursor-pointer");
+    fireEvent.click(screen.getByRole("button", { name: "批量管理" }));
+    expect(rowOf(1).className).toContain("cursor-pointer");
+    expect(rowOf(1).className).not.toContain("hover:bg-transparent");
+  });
+
+  it("批量模式下复选框格整格可点：点格子的留白切换选中，点复选框只切换一次", async () => {
+    renderPage([graph(1, "日报"), graph(2, "周报")]);
+    await screen.findByRole("table");
+    fireEvent.click(screen.getByRole("button", { name: "批量管理" }));
+    fireEvent.click(rowOf(1).children[0]);
+    expect(screen.getByText("已选 1 个")).toBeTruthy();
+    fireEvent.click(screen.getByRole("checkbox", { name: "选择 日报" }));
+    expect(screen.getByText("已选 0 个")).toBeTruthy();
+  });
+
+  it("批量模式下名称不带链接式悬停；非批量模式下名称按钮才有", async () => {
+    renderPage([graph(1, "日报")]);
+    await screen.findByRole("table");
+    const nameButton = within(rowOf(1)).getByRole("button", { name: "日报" });
+    expect(nameButton.className).toContain("hover:underline");
+    fireEvent.click(screen.getByRole("button", { name: "批量管理" }));
+    const nameText = within(rowOf(1)).getByText("日报");
+    expect(nameText.tagName).toBe("P");
+    expect(nameText.className).not.toMatch(/\bhover:/);
+  });
+
+  it("搜索不分大小写：搜 deploy 与 API 都只剩 Deploy API，搜 日报 只剩日报", async () => {
+    renderPage([graph(1, "Deploy API"), graph(2, "日报")]);
+    await screen.findByRole("table");
+    // 三步轮着换：每一步都是从「只剩另一个」切过来，断言不会空过
+    fireEvent.change(searchBox(), { target: { value: "deploy" } });
+    await waitFor(() => expect(screen.queryByTestId("graph-row-2")).toBeNull());
+    expect(rowOf(1)).toBeTruthy();
+    fireEvent.change(searchBox(), { target: { value: "日报" } });
+    await waitFor(() => expect(screen.queryByTestId("graph-row-1")).toBeNull());
+    expect(rowOf(2)).toBeTruthy();
+    fireEvent.change(searchBox(), { target: { value: "API" } });
+    await waitFor(() => expect(screen.queryByTestId("graph-row-2")).toBeNull());
+    expect(rowOf(1)).toBeTruthy();
+  });
 });

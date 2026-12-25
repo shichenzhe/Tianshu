@@ -120,17 +120,25 @@ interface RowIconButtonProps {
 const ROW_BUTTON_CLASS =
   "h-7 w-7 text-muted-foreground hover:bg-primary-subtle hover:text-primary";
 
-/** 名称那一行的外观：按钮与文字同款（截断、左对齐、像能点的样子） */
+/** 名称那一行的外观（按钮与文字同款：截断、左对齐） */
 const NAME_TEXT_CLASS =
-  "block max-w-full cursor-pointer truncate text-left text-sm font-medium text-foreground hover:text-primary hover:underline";
+  "block max-w-full truncate text-left text-sm font-medium text-foreground";
+
+/** 名称按钮多出来的：手型光标与「能点」的悬停提示——批量模式下名称只是文字，不给 */
+const NAME_BUTTON_CLASS = `${NAME_TEXT_CLASS} cursor-pointer hover:text-primary hover:underline`;
 
 /** 最近运行格在远程主机下的占位 */
 const REMOTE_PLACEHOLDER = "—";
 
-/** 表体行的类名：批量模式整行可点；选中的行有底色；边框挂在单元格上 */
+/** 表体行的类名：边框挂在单元格上；批量模式整行可点、选中的行有底色。非批量
+ *  模式行不可点（只有名称能点）——压掉基件行的悬停底色（悬停高亮读作「能点」），
+ *  修饰在前、常量在后，同凭据表 */
 function rowClassName(batchMode: boolean, selected: boolean): string {
+  if (!batchMode) {
+    return cn("hover:bg-transparent", TABLE_BODY_ROW_BORDER_CLASS);
+  }
   return cn(
-    batchMode && "cursor-pointer",
+    "cursor-pointer",
     selected && "bg-primary-subtle",
     TABLE_BODY_ROW_BORDER_CLASS,
   );
@@ -197,14 +205,17 @@ function GraphTableRow({ graph, selected, table }: GraphTableRowProps) {
   );
 }
 
-/** 批量模式的复选框格。TableCell 上停冒泡：不然点复选框会连行点击一起触发、切两次 */
+/** 批量模式的复选框格，整格都可点：停冒泡写在复选框自己身上（照退役的 GraphRow）
+ *  ——点复选框只切换一次（不连行点击再切一次）；点格子其余的留白照常冒泡到行，
+ *  由行点击切换选中 */
 function GraphSelectCell({ graph, selected, onToggle }: GraphSelectCellProps) {
   const { t } = useTranslation(["chat"]);
   return (
-    <TableCell className="w-10" onClick={(e) => e.stopPropagation()}>
+    <TableCell className="w-10">
       <Checkbox
         checked={selected}
         onCheckedChange={() => onToggle(graph.id)}
+        onClick={(e) => e.stopPropagation()}
         aria-label={t("chat:orchestration.batchSelectRow", {
           name: graph.name,
         })}
@@ -261,7 +272,7 @@ function GraphTableNameCell({ graph, onOpen }: GraphNameProps) {
   );
 }
 
-/** 名称那一行：有 onOpen 是按钮（键盘可达），否则是同款的 <p> */
+/** 名称那一行：有 onOpen 是按钮（键盘可达，带「能点」的悬停提示），否则是纯文字 */
 function GraphNameText({ graph, onOpen }: GraphNameProps) {
   if (!onOpen) {
     return <p className={NAME_TEXT_CLASS}>{graph.name}</p>;
@@ -269,7 +280,7 @@ function GraphNameText({ graph, onOpen }: GraphNameProps) {
   return (
     <button
       type="button"
-      className={NAME_TEXT_CLASS}
+      className={NAME_BUTTON_CLASS}
       onClick={() => onOpen(graph)}
     >
       {graph.name}

@@ -1975,6 +1975,83 @@ Expected: 两个文件全过（`clipboard-text` 2 条、`node-test-dialog` 比�
 Run: `cd /d/workspace/Tianshu/apps/tianshu-desktop && npx vitest run tests/ai/graph-editor-view.test.tsx && cd /d/workspace/Tianshu && npm run typecheck`
 Expected: 测试全过；typecheck 退出码 0。
 
+- [ ] **Step 5b: 带上任务 5 评审留下的三条小项**（执行期订正，2026-12-25）
+
+1. **亮色降级色加深一档。** `--color-degraded` 的亮色值 `hsl(36 90% 36%)` 作 12px 徽标文字，对白底的对比度约 4.2:1、叠上 `bg-degraded/10` 后约 3.7:1，低于 WCAG AA 小字的 4.5:1。`apps/tianshu-desktop/src-react/styles/globals.css` 的 `@theme` 里这一行改成 `--color-degraded: hsl(36 90% 30%);`（色相不变、只降明度——对白底约 5.7:1，叠 10% 底色约 5.0:1；暗色覆盖 `skins.css` 里那个值不动）。守卫用例不钉具体值，不用改。
+
+2. **悬停清单的分隔符走文案键。** `degradedTooltip` 把全角冒号「：」写死在模板串里，英文界面也出全角冒号（全局约束：用户可见文案走 `t()`；仓内先例 `chat.json` 的 `"schema": "字段 {{path}}: {{message}}"`）。先改测试，再改实现。
+
+`tests/ai/trace-degrade.test.ts` 的 `describe("degradedTooltip")` 整组换成：
+
+```ts
+describe("degradedTooltip", () => {
+  it("一行一个节点：名称、多轮降级标出次数、原因；分隔符走文案键", () => {
+    const keys: string[] = [];
+    const t = (key: string, options?: Record<string, unknown>) => {
+      keys.push(key);
+      return `${options?.name}${options?.times}: ${options?.reason}`;
+    };
+    const text = degradedTooltip(
+      [
+        { id: "a", name: "抓取", reason: "http_500: 服务端错误", count: 2 },
+        { id: "b", name: "通知", reason: "llm_timeout: 超时", count: 1 },
+      ],
+      t,
+    );
+    expect(text).toBe("抓取 ×2: http_500: 服务端错误\n通知: llm_timeout: 超时");
+    expect(keys).toEqual([
+      "chat:orchestration.runs.degradedLine",
+      "chat:orchestration.runs.degradedLine",
+    ]);
+  });
+});
+```
+
+Run: `cd /d/workspace/Tianshu/apps/tianshu-desktop && npx vitest run tests/ai/trace-degrade.test.ts`
+Expected: 这一条红——改之前的实现只认一个参数、仍出全角冒号，败在 `toBe` 上；文件其余 4 条绿（`Tests 1 failed | 4 passed (5)`）。
+
+再把 `lib/trace-degrade.ts` 的 `degradedTooltip` 整个换成（14 行）：
+
+```ts
+/** 运行记录「含降级节点」的悬停清单：一行一个节点——名称（多轮降级标出
+ *  次数）、原因；行里的分隔符走文案键（中英文的冒号不一样） */
+export function degradedTooltip(
+  nodes: DegradedNode[],
+  t: (key: string, options?: Record<string, unknown>) => string,
+): string {
+  return nodes
+    .map((node) =>
+      t("chat:orchestration.runs.degradedLine", {
+        name: node.name,
+        times: node.count > 1 ? ` ×${node.count}` : "",
+        reason: node.reason,
+      }),
+    )
+    .join("\n");
+}
+```
+
+`GraphRunHistoryDialog.tsx` 的 `DegradedMarker` 里 `title={degradedTooltip(nodes)}` 改成 `title={degradedTooltip(nodes, t)}`（该组件里已经有 `t`；行数不变）。两份语言包的 `orchestration.runs` 块里、`"degradedMarker"` 那一行之后各插入一行（Edit 工具文本级插入；`git diff --numstat` 每份各 `1 0`）——
+
+zh-CN：
+
+```text
+      "degradedLine": "{{name}}{{times}}：{{reason}}",
+```
+
+en-US：
+
+```text
+      "degradedLine": "{{name}}{{times}}: {{reason}}",
+```
+
+Run: `cd /d/workspace/Tianshu/apps/tianshu-desktop && npx vitest run tests/ai/trace-degrade.test.ts tests/ai/graph-run-history-degraded.test.tsx`
+Expected: 两个文件全过（`trace-degrade` 5 条、新文件 2 条）。`graph-run-history-degraded.test.tsx` 一个字都不用改——它的悬停全文断言（「抓取 ×2：http_500: 服务端错误」）在改前改后都绿，证明中文界面的输出逐字不变。
+
+3. `apps/tianshu-desktop/src-react/domains/ai/orchestration/hooks/use-run-node-status.ts` 的头注释末尾补一句「换图（`graphId` 变了）同样整组清空——路由复用同一个视图实例。」（只动注释）。
+
+提交时在 Step 6 的清单之外再加：`apps/tianshu-desktop/src-react/styles/globals.css`（只 add）、`apps/tianshu-desktop/src-react/domains/ai/orchestration/lib/trace-degrade.ts`、`apps/tianshu-desktop/src-react/domains/ai/orchestration/components/GraphRunHistoryDialog.tsx`、`apps/tianshu-desktop/src-react/domains/ai/orchestration/hooks/use-run-node-status.ts`、`apps/tianshu-desktop/src-react/i18n/locales/zh-CN/chat.json` 与 `en-US/chat.json`（两个语言包只 add）、`apps/tianshu-desktop/tests/ai/trace-degrade.test.ts`（三个 `.ts` / `.tsx` 与那个测试文件：prettier、eslint、add 都要）。回归多跑 `tests/ai/graph-run-history-degraded.test.tsx`、`tests/ai/graph-run-history-cancel.test.tsx`、`tests/ai/graph-canvas-readonly.test.tsx`、`tests/ai/node-run-dialog.test.tsx`、`tests/ai/graph-run-trace-view.test.tsx`。
+
 - [ ] **Step 6: 提交**
 
 ```bash

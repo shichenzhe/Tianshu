@@ -4,7 +4,9 @@
  * GraphCanvas 只读运行模式）：执行时 graphJsonSnapshot 快照 → 结构
  * 校验 → layoutOf 布局兜底 → 只读 GraphCanvas 渲染；trace 经
  * nodeRunStates 折成节点末次状态（同节点后一 occurrence 覆盖前一）
- * 叠加为状态描边与耗时徽标。快照缺失/损坏渲染轻量降级提示（步骤日志
+ * 叠加为状态描边与耗时徽标；降级条目（success + fallback）折成
+ * degraded 第三种状态（批 4，判定单源在 lib/trace-degrade）。快照
+ * 缺失/损坏渲染轻量降级提示（步骤日志
  * 视图仍可用，视图锁定由 Task 4 容器负责）——跨端缺失编码不同
  * （desktop 省略/null、server 显式 null、键可能缺席），一律按
  * falsy 同判为「无快照」。focusNodeId 透传 GraphCanvas 定位 effect
@@ -19,10 +21,12 @@ import GraphCanvas from "@/domains/ai/orchestration/components/GraphCanvas";
 import type { TraceEntry } from "@/domains/ai/orchestration/components/GraphRunTraceView";
 import type { GraphJson } from "@/domains/ai/orchestration/api/graph.schema";
 import { layoutOf } from "@/domains/ai/orchestration/lib/graph-canvas-model";
+import { isDegradedEntry } from "@/domains/ai/orchestration/lib/trace-degrade";
 
-/** 节点末次运行状态（含 trace 下标导航元数据，Task 4/5 弹框消费） */
+/** 节点末次运行状态（含 trace 下标导航元数据，Task 4/5 弹框消费）；
+ * degraded（批 4）= success 带 fallback 的降级条目折成第三种状态 */
 export interface NodeRunStateSummary {
-  status: TraceEntry["status"];
+  status: TraceEntry["status"] | "degraded";
   durationMs: number;
   /** 该节点最后一次 occurrence 在 trace 中的下标 */
   lastOccurrence: number;
@@ -38,7 +42,7 @@ export function nodeRunStates(
   trace.forEach((entry, index) => {
     const previous = states.get(entry.id);
     states.set(entry.id, {
-      status: entry.status,
+      status: isDegradedEntry(entry) ? "degraded" : entry.status,
       durationMs: entry.durationMs,
       lastOccurrence: index,
       occurrences: (previous?.occurrences ?? 0) + 1,

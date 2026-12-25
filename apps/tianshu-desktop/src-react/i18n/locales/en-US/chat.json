@@ -788,6 +788,7 @@
       "statusFailed": "Failed",
       "statusSkipped": "Skipped",
       "statusRunning": "Running",
+      "statusDegraded": "Degraded",
       "attempt": "Attempt {{n}}",
       "tokens": "{{in}} in / {{out}} out",
       "openSession": "View session",

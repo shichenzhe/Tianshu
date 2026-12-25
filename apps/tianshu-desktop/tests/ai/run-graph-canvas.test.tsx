@@ -143,6 +143,23 @@ describe("nodeRunStates（同节点末次覆盖）", () => {
   it("空 trace → 空 Map", () => {
     expect(nodeRunStates([]).size).toBe(0);
   });
+
+  it("success 带 fallback → status 取 degraded；末次覆盖与轮数照常", () => {
+    const trace = [
+      makeTraceEntry("a", "success", 100),
+      {
+        ...makeTraceEntry("a", "success", 120),
+        fallback: { code: "x", message: "m" },
+      },
+    ];
+    const states = nodeRunStates(trace);
+    expect(states.get("a")).toEqual({
+      status: "degraded",
+      durationMs: 120,
+      occurrences: 2,
+      lastOccurrence: 1,
+    });
+  });
 });
 
 describe("firstFailedNodeId", () => {

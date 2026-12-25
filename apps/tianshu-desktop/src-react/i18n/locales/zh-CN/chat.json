@@ -788,6 +788,7 @@
       "statusFailed": "失败",
       "statusSkipped": "已跳过",
       "statusRunning": "运行中",
+      "statusDegraded": "降级继续",
       "attempt": "第 {{n}} 次",
       "tokens": "{{in}} 入 / {{out}} 出",
       "openSession": "查看会话",

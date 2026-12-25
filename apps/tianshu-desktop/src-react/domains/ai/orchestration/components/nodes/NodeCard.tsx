@@ -50,9 +50,10 @@ import { formatDuration } from "@/domains/ai/automation/lib/run-display";
 import type { CanvasNode } from "../../lib/graph-canvas-model";
 
 /** 运行状态叠加（Task 3 只读运行拓扑）：该节点末次 trace occurrence。
- * interrupted（A1 批 Task 4）= approve 节点挂起等待审批 */
+ * interrupted（A1 批 Task 4）= approve 节点挂起等待审批；
+ * degraded（并行汇合批 4）= 失败后按出错策略以默认值继续 */
 export interface NodeRunState {
-  status: "success" | "failed" | "skipped" | "interrupted";
+  status: "success" | "failed" | "skipped" | "interrupted" | "degraded";
   durationMs: number;
 }
 
@@ -159,6 +160,16 @@ function WaitForAllBadge() {
   );
 }
 
+/** 运行状态描边（主题变量）：success 主色 / failed 危险色 / degraded
+ *  降级色 / skipped 与 interrupted 边框色 */
+const RUN_BORDER_CLASS: Record<NodeRunState["status"], string> = {
+  success: "border-primary",
+  failed: "border-destructive",
+  skipped: "border-border",
+  interrupted: "border-border",
+  degraded: "border-degraded",
+};
+
 /** 卡片描边：runState 在场时状态描边优先（success 主题色 / failed 危险
  * 色 / skipped 边框色，选中态叠加 ring）；否则维持编辑态（选中主题色、
  * start emerald、普通边框色） */
@@ -168,12 +179,7 @@ function cardBorderClass(
   runState?: NodeRunState,
 ): string {
   if (runState) {
-    const statusBorder =
-      runState.status === "success"
-        ? "border-primary"
-        : runState.status === "failed"
-          ? "border-destructive"
-          : "border-border";
+    const statusBorder = RUN_BORDER_CLASS[runState.status];
     return selected ? `${statusBorder} ring-1 ring-primary/40` : statusBorder;
   }
   if (selected) return "border-primary ring-1 ring-primary/40";
@@ -182,22 +188,24 @@ function cardBorderClass(
     : "border-border";
 }
 
-/** 状态字 i18n key（复用 automation.runs 既有文案） */
+/** 状态字 i18n key（复用 automation.runs 既有文案，degraded 批 4 新增） */
 const RUN_STATUS_KEY: Record<NodeRunState["status"], string> = {
   success: "chat:automation.runs.statusSuccess",
   failed: "chat:automation.runs.statusFailed",
   skipped: "chat:automation.runs.statusSkipped",
   interrupted: "chat:automation.runs.statusInterrupted",
+  degraded: "chat:automation.runs.statusDegraded",
 };
 
-/** 徽标配色（主题变量）：success 主色 / failed 危险色 / skipped 弱化 /
- * interrupted 主色系描边（挂起待审批，非失败） */
+/** 徽标配色（主题变量）：success 主色 / failed 危险色 / degraded 降级色 /
+ * skipped 弱化 / interrupted 主色系描边（挂起待审批，非失败） */
 const RUN_BADGE_CLASS: Record<NodeRunState["status"], string> = {
   success: "border border-primary/30 bg-primary-subtle text-primary",
   failed: "border border-destructive/30 bg-destructive/10 text-destructive",
   skipped: "border border-border bg-muted text-muted-foreground",
   interrupted:
     "border border-primary-active/40 bg-primary-subtle text-primary-active",
+  degraded: "border border-degraded/40 bg-degraded/10 text-degraded",
 };
 
 /** 右上角运行状态徽标：状态字 + 末次耗时（只读运行拓扑叠加） */

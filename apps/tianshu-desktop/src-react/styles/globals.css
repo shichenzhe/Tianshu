@@ -40,6 +40,10 @@
   --color-tooltip: hsl(220 20% 16%);
   --color-tooltip-foreground: hsl(0 0% 96%);
 
+  /* 降级状态色（并行汇合批 4）：节点失败后按出错策略以默认值继续——区别于
+     成功（主色）与失败（危险色）的第三种状态；琥珀告警色，同 uitest 状态徽标 */
+  --color-degraded: hsl(36 90% 36%);
+
   /* 圆角系统 - 避免AI味，使用小圆角 */
   --radius-sm: 0.25rem; /* 4px */
   --radius-md: 0.375rem; /* 6px */
@@ -90,6 +94,11 @@
   --color-primary-active: hsl(18 65% 46%);
   --color-primary-subtle: hsl(18 55% 95%);
   --color-ring: hsl(18 65% 60%);
+}
+
+/* 降级状态色的暗色变体：亮色底上要深、暗色底上要亮 */
+[data-mode="dark"] {
+  --color-degraded: hsl(42 92% 58%);
 }
 
 /* 应用 Logo 品牌色：固定绿色主题主色，不随 hue 主题切换；
@@ -281,6 +290,13 @@ body {
   50% {
     outline-color: color-mix(in srgb, var(--color-primary) 25%, transparent);
   }
+}
+
+/* 试运行降级节点（并行汇合批 4）：静态描边，区别于运行中的主题色脉冲 */
+.react-flow__node.node-degraded {
+  outline: 2px solid var(--color-degraded);
+  outline-offset: 2px;
+  border-radius: var(--radius-lg);
 }
 
 /* =====================================================

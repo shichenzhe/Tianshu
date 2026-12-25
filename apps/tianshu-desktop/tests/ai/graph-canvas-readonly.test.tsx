@@ -301,6 +301,16 @@ describe("NodeCard runState 叠加", () => {
     ).not.toBeNull();
   });
 
+  it("degraded：降级色描边 + 徽标，区别于成功与失败", () => {
+    const card = renderCard({ status: "degraded", durationMs: 30 });
+    expect(card.className).toContain("border-degraded");
+    expect(card.className).not.toContain("border-primary");
+    expect(card.className).not.toContain("border-destructive");
+    expect(
+      screen.getByText("chat:automation.runs.statusDegraded · 30ms"),
+    ).toBeTruthy();
+  });
+
   it("skipped：border 描边 + 徽标；无 runState 时维持编辑态描边", () => {
     const card = renderCard({ status: "skipped", durationMs: 0 });
     expect(card.className).toContain("border-border");
@@ -345,5 +355,17 @@ describe("GraphCanvas 自持样式（真实视口回归守卫）", () => {
       "utf-8",
     );
     expect(source).toContain("@xyflow/react/dist/style.css");
+  });
+
+  it("降级色令牌、它的暗色覆盖与试运行降级描边都写在 globals.css 里", async () => {
+    const { readFile } = await import("node:fs/promises");
+    const { resolve } = await import("node:path");
+    const css = await readFile(
+      resolve(__dirname, "../../src-react/styles/globals.css"),
+      "utf-8",
+    );
+    expect(css).toContain("--color-degraded:");
+    expect(css).toMatch(/\[data-mode="dark"\]\s*\{[^}]*--color-degraded:/);
+    expect(css).toContain(".react-flow__node.node-degraded");
   });
 });

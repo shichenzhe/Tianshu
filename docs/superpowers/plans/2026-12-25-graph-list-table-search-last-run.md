@@ -405,7 +405,7 @@ export interface GraphLastRun {
 /**
  * lastRunsByGraph（工作流列表第 1 批）：每个图的最近一次顶层运行。Prisma 用替身
  * （vitest 下跑不了真库），替身按传入的 where 在内存夹具上现算——断的是口径与
- * 归并，不是 SQL 本身（真库证据在 E2E）。
+ * 归并，不是 SQL 本身（SQL 的证据在同目录的 graph-last-run-realdb.test.ts）。
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -1571,6 +1571,7 @@ git commit -m "feat(graph): 工作流列表改成表格——名称 / 节点 / �
 - Modify: `docs/design/workflow-graphs.md`（列表页一节：表格、搜索、最近运行的口径；`graphs-changed` 的发送点）
 - Modify: `docs/superpowers/specs/2026-12-24-graph-list-run-drawer-design.md`（§5 / §11 / §12 之后加一节「执行期订正（2026-12-25，第 1 批）」）
 - Modify（顺手清上一批留下的文档小账）：`docs/design/workflow-graphs.md:208`、`docs/update-log.md` 上一批条目里的两处措辞（见 Step 3）
+- Modify: `packages/tianshu-core/scripts/drift-manifest.json`（只给 `graph-repository` 这一对的 `note` 追加一句，见 Step 3b）
 
 **Interfaces:**
 - Consumes：任务 1–4 的最终交付；本计划文件头「与设计的出入」十一条。
@@ -1586,12 +1587,12 @@ git commit -m "feat(graph): 工作流列表改成表格——名称 / 节点 / �
 
 - [ ] **Step 3: 设计文档的执行期订正与上一批的文档小账**
 
-- 设计文档加一节「执行期订正（2026-12-25，第 1 批）」：把本计划「与设计的出入」十一条逐条写进去（每条两三句：设计原话 → 实况 → 取舍），并在 §2 / §5 / §11 / §12 里被订正的句子后面加一句指向该节的提示。
+- 设计文档加一节「执行期订正（2026-12-25，第 1 批）」：把本计划「与设计的出入」十一条逐条写进去（每条两三句：设计原话 → 实况 → 取舍），并在 §2 / §5 / §11 / §12 里被订正的句子后面加一句指向该节的提示。另写一段「已知限制」：列表每次取数都读并解析每个图最近一次运行的整份轨迹来现算降级标记（这一批不改表）——图多且轨迹大时取数会慢，留待后续在迁移里加一列降级标记位。
 - 上一批（并行汇合第 4 批）终审留下的三处文档小账一并清掉：`docs/design/workflow-graphs.md:208` 仍把已退役的 `recordGraphMonitorEvents` 写成现役埋点（改为「已退役（C2 批 Task 2）」或删掉那半句，以 `git log -S recordGraphMonitorEvents -- packages/tianshu-core/src` 的结果为准）；`docs/update-log.md` 上一批条目里「in the node trace its row is amber」不准（实际是圆点与节点名用降级色，行背景不是琥珀）与「Runs recorded before this update look the same as before, unless …」按字面仍比代码宽（升级前记录的失败运行也会变样：失败原因现在直接显示在行上）——两句都改成只说标记的写法（例如「get none of the new markers」）。只动这几句，别的措辞不碰。
 
 - [ ] **Step 3b: drift 巡检确认**
 
-任务 1 删掉的桌面独有行与任务 2 加的恰好抵掉，`graph-repository` 这一对实测是 `[OK] diff 895（基线 895，容差 2）`。仓库根跑 `npm run check:drift`，确认告警 0、退出码 0 即可——**不要 `--rebase`**（数字没变，重置没有意义）。若后面几个任务让这一对出了告警：贴输出、停下上报。
+任务 1 删掉的桌面独有行与任务 2 加的恰好抵掉，`graph-repository` 这一对实测是 `[OK] diff 895（基线 895，容差 2）`。两件事：① 仓库根跑 `npm run check:drift`，确认告警 0、退出码 0——**不要 `--rebase`**（数字没变，重置没有意义）；若后面几个任务让这一对出了告警，贴输出、停下上报。② 给 `packages/tianshu-core/scripts/drift-manifest.json` 里 `graph-repository` 这一对的 `note` 字符串末尾追加一句（文本级改动，照该文件里别的对的写法）：`2026-12-25 工作流列表第 1 批：桌面 listGraphs 多出最近运行（lastRun）的取数（graph-last-run.ts，服务端未做），同时删掉私有的 graphs-changed 广播（挪到 graph-change-bus.ts）——增减相抵、基线 895 不变；有意单侧增量。` 改完 `node -e` 做一次 `JSON.parse` 校验，再跑一遍巡检确认仍是 0 告警；manifest 并进 Step 5 的提交。
 
 - [ ] **Step 4: 整批验证（原始输出贴进报告）**
 
@@ -1603,7 +1604,7 @@ git commit -m "feat(graph): 工作流列表改成表格——名称 / 节点 / �
 - [ ] **Step 5: 提交**
 
 ```bash
-git add docs/update-log.md docs/design/workflow-graphs.md docs/superpowers/specs/2026-12-24-graph-list-run-drawer-design.md
+git add docs/update-log.md docs/design/workflow-graphs.md docs/superpowers/specs/2026-12-24-graph-list-run-drawer-design.md packages/tianshu-core/scripts/drift-manifest.json
 git commit -m "docs(graph): 工作流列表第 1 批——更新日志、设计笔记与设计文档的执行期订正"
 ```
 

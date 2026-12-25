@@ -336,7 +336,8 @@ export function LlmNodeFields({
           />
         </Field>
       )}
-      {/* 异常处理（对照 Coze）：超时/重试/异常处理方式 */}
+      {/* 异常处理（对照 Coze）：超时/重试；异常处理方式自公共字段区
+          （node-fields/common.tsx）追加，全部可执行节点类型共用 */}
       <Field
         label={t("chat:orchestration.editor.llmTimeoutSec")}
         hint={t("chat:orchestration.editor.llmTimeoutHint")}
@@ -380,45 +381,6 @@ export function LlmNodeFields({
           }}
         />
       </Field>
-      <Field label={t("chat:orchestration.editor.onError")}>
-        <Select
-          value={node.onError ?? "abort"}
-          onValueChange={(value) =>
-            onPatch({
-              onError: value === "defaultValue" ? "defaultValue" : "abort",
-            })
-          }
-        >
-          <SelectTrigger className="h-8 w-full text-xs">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent className="rounded-lg border border-border/50 shadow-lg">
-            <SelectItem value="abort">
-              {t("chat:orchestration.editor.onErrorAbort")}
-            </SelectItem>
-            <SelectItem value="defaultValue">
-              {t("chat:orchestration.editor.onErrorDefault")}
-            </SelectItem>
-          </SelectContent>
-        </Select>
-      </Field>
-      {node.onError === "defaultValue" && (
-        <Field
-          label={t("chat:orchestration.editor.errorOutput")}
-          hint={t("chat:orchestration.editor.errorOutputHint")}
-          className="col-span-full"
-        >
-          <Textarea
-            className="min-h-[72px] rounded-lg border-border/50 text-sm"
-            value={node.errorOutput ?? ""}
-            onChange={(e) =>
-              onPatch({
-                errorOutput: e.target.value === "" ? undefined : e.target.value,
-              })
-            }
-          />
-        </Field>
-      )}
     </>
   );
 }

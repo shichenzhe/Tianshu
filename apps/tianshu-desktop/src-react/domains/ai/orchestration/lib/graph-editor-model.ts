@@ -102,8 +102,15 @@ export type GraphNodePatch = {
 
 export const NODE_ID_PATTERN = /^[a-z][a-z0-9-]*$/;
 
-/** 各工厂的 `onError` 紧跟 `name`：zod 输出里基础字段在前，工厂同序，
- * 新建节点序列化出来就是规范形态 */
+/** 有出错策略的节点类型（设计 §7）：除入口与审批外的全部类型——属性面板
+ *  的公共字段区与 switchNodeKind 共用这一处判定 */
+export function hasErrorPolicy(kind: NodeKind): boolean {
+  return kind !== "start" && kind !== "approve";
+}
+
+// 各工厂的 `onError` 紧跟 `name`、`kind` 紧跟其后（前四个键固定为
+// id / name / onError / kind，graph-node-error-policy.test.ts 钉住）——新建
+// 节点序列化出来字段顺序稳定
 
 /** 新节点默认：modelId 0 占位（zod 拦保存，引导先选模型）；异常处理
  * 缺省：180s 超时/不重试/中断（与 schema default 同口径，编辑器态

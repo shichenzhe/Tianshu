@@ -1100,7 +1100,7 @@
       "onErrorAbort": "中断流程",
       "onErrorDefault": "使用默认值继续",
       "errorOutput": "异常默认输出",
-      "errorOutputHint": "重试耗尽仍失败时，以此内容作为节点输出继续下游节点（运行历史会标注降级原因）",
+      "errorOutputHint": "节点执行失败时（配了重试的节点在重试耗尽后），以此内容作为节点输出继续下游节点（运行历史会标注降级原因）",
       "kindFileRead": "文件读取",
       "kindNotify": "通知",
       "kindSubflow": "子工作流",

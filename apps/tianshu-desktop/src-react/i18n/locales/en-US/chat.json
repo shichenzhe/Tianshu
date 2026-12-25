@@ -1100,7 +1100,7 @@
       "onErrorAbort": "Abort the flow",
       "onErrorDefault": "Continue with default value",
       "errorOutput": "Default output on error",
-      "errorOutputHint": "Used as the node output to continue downstream when retries are exhausted (run history marks the fallback reason)",
+      "errorOutputHint": "Used as the node output to continue downstream when the node fails (after its retries are exhausted, if it has any); run history marks the fallback reason",
       "kindFileRead": "File read",
       "kindNotify": "Notify",
       "kindSubflow": "Sub-workflow",

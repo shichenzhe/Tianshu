@@ -21,12 +21,14 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { GraphJson, type GraphNode } from "../api/graph.schema";
 import {
+  hasErrorPolicy,
   NODE_ID_PATTERN,
   NodeKind,
   nodeKindLabelKey,
   SWITCHABLE_NODE_KINDS,
   type GraphNodePatch,
 } from "../lib/graph-editor-model";
+import { ErrorPolicyFields } from "./node-fields/common";
 import { Field } from "./node-fields/shared";
 import { LlmNodeFields } from "./node-fields/llm";
 import { CodeNodeFields } from "./node-fields/code";
@@ -214,11 +216,36 @@ export default function GraphNodeEditor({
   );
 }
 
-/** kind → 专属字段区（编辑器卡壳与属性面板两处共用分流）；
+/** 节点公共字段区：出错策略（除 start / approve 外的全部类型）；
+ *  start 没有 */
+export function commonNodeFields(
+  node: GraphNode,
+  onPatch: (patch: GraphNodePatch) => void,
+) {
+  if (!hasErrorPolicy(node.kind)) return null;
+  return <ErrorPolicyFields node={node} onPatch={onPatch} />;
+}
+
+/** kind → 专属字段区 + 公共字段区（编辑器卡壳与属性面板两处共用分流）；
  *  inputSchemaKeys 供 start 字段初始值兜底（JSON 手改/AI 生成的图
  *  node.variables 为空时从 inputSchema 键回显）；graphNodes 供 rerank
  *  来源检索节点下拉（属性面板持有全图传入，卡壳缺省空表仅显引导） */
 export function nodeFieldsOf(
+  node: GraphNode,
+  onPatch: (patch: GraphNodePatch) => void,
+  inputSchemaKeys: string[] = [],
+  graphNodes: GraphNode[] = [],
+  inputSchema?: GraphJson["inputSchema"],
+) {
+  return (
+    <>
+      {kindFieldsOf(node, onPatch, inputSchemaKeys, graphNodes, inputSchema)}
+      {commonNodeFields(node, onPatch)}
+    </>
+  );
+}
+
+function kindFieldsOf(
   node: GraphNode,
   onPatch: (patch: GraphNodePatch) => void,
   inputSchemaKeys: string[] = [],

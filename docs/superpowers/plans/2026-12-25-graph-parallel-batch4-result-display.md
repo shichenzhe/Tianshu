@@ -1057,7 +1057,7 @@ describe("NodeRunDialog 降级继续标注（并行汇合批 4）", () => {
 - [ ] **Step 2: 跑测试确认它红**
 
 Run: `cd /d/workspace/Tianshu/apps/tianshu-desktop && npx vitest run tests/ai/trace-degrade.test.ts tests/ai/graph-run-trace-view.test.tsx tests/ai/node-run-dialog.test.tsx tests/ai/node-test-dialog.test.tsx`
-Expected: 3 处红——`trace-degrade.test.ts` 整个文件加载失败（`rowTone` 没导出）；轨迹视图那条降级用例败（名称是 `text-primary`）；节点运行弹窗那条败（原因行没有 `break-all`）。其余全过：轨迹视图第二条（没有降级的成功条目）是守护、`node-test-dialog` 的三条降级提示用例是守护。
+Expected: 3 处红——`trace-degrade.test.ts` 的 `rowTone` 那条败（`TypeError: rowTone is not a function`——模块是任务 2 建的、只缺这一个导出，文件其余用例照过）；轨迹视图那条降级用例败（名称是 `text-primary`）；节点运行弹窗那条败（原因行没有 `break-all`）。其余全过：轨迹视图第二条（没有降级的成功条目）是守护、`node-test-dialog` 的三条降级提示用例是守护。
 
 - [ ] **Step 3: 实现**
 

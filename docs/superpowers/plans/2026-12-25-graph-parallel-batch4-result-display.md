@@ -251,7 +251,7 @@ Runs once, after every upstream branch that can still reach it has finished; bra
 - [ ] **Step 4: 跑测试确认它绿**
 
 Run: 同 Step 2。
-Expected: 四个文件全过，共 140 条（文档 8、公共字段 40、画布模型 17、编辑模型 76）。
+Expected: 四个文件全过，共 140 条（文档 8、公共字段 40、画布模型 17、编辑模型 75）。
 
 - [ ] **Step 5: 回归与类型检查**
 

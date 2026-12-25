@@ -244,7 +244,7 @@
 
 - `orchestration:runTest` 的返回值从 void 变成 `{ runId }`：编辑器试运行弹窗与远程适配是仅有的两个调用方，都不读返回值，不用改。
 - `GraphRow.tsx` 退役；`GraphListView.tsx` 的工具栏、空态、批量导出、模板下拉、导入都不动。第 1 批的页面容器与文件拆分订正见 §13 第 11 条。
-- `graphs-changed` 的发送点变了：定时、事件、webhook 触发的运行开始与结束也会让开着的列表重取（每条顶层运行的创建与收尾各一次，子运行除外）。渲染层唯一的订阅方是 app 级的失效处理（`query-invalidate-events.ts:86-89`：失效 `["orchestration"]` 与运行会话缓存），没有别的消费者依赖这个事件的次数。失效面比这一条写的宽，订正见 §13 第 5 条。
+- `graphs-changed` 的发送点变了：定时、事件、webhook 触发的运行开始与结束也会让开着的列表重取（每条顶层运行的创建与收尾各一次，子运行除外）。渲染层唯一的订阅方是 app 级的失效处理（`query-invalidate-events.ts:86-89`：失效 `["orchestration"]` 与运行会话缓存），没有别的消费者依赖这个事件的次数。失效面比这一条写的宽，订正见 §13 第 5 条；每次重取在主进程里的成本见 §13 末尾的「已知限制」。
 - 运行行多存一份输入：每条运行记录最多多 64KB。
 - 数据库版本 20 → 21。打包态的升级走迁移步骤，不动其它数据。
 
@@ -256,7 +256,7 @@
 2. **「批量查询只跑一次」的含义**。设计 §11 第 4 条：批量查询只跑一次。实况：一次批量步骤、两条查询——`groupBy` 取每个图的最近起始时间，`findMany` 按起始时间等值取整行，与 `run-session.service.ts` 的先例同形。取舍：取的是「查询次数与图的数量无关」这层意思。
 3. **收尾载荷带 `triggerType`**。设计 §5 让装配层在运行行创建与收尾之后广播、子运行不发，但收尾处的入参 `GraphRunFinishData` 既没有 `triggerType` 也没有 `graphId`。实况：共享包的收尾载荷加 `triggerType`（`CORE/graph-executor/ports.ts`；core 的 `FinishParams` 里本来就有），载荷由 `node-support.ts` 的 `finishRowDataOf` 组装。取舍：不在装配层另记一份「顶层运行 id」的集合（模块级可变状态）；服务端的实现逐字段取值、不落这一列，不受影响。
 4. **广播挪进独立小模块 `graph-change-bus.ts`**（先例 `automation-change-bus.ts`）。设计只说删两个发射口里的调用。实况：两个发送方（对话里的 `workflow_write` 写完图、装配层）共用这个小模块；推送尽力而为，不向调用方抛。取舍：`workflow_write` 那一处（`DE/orchestration/graph.repo.ts` 装配时注入的 notify）与运行无关，留着。
-5. **`graphs-changed` 的失效面比 §12 写的大**。设计 §12：失效 `orchestration` 与运行会话缓存。实况：app 级处理（`apps/tianshu-desktop/src-react/lib/query-invalidate-events.ts:86-89`）除 `orchestration` 前缀外还失效 `sessions` 与三个自动化运行键（`automation` 前缀下的 `runGroups` / `run` / `runSessionRuns`）；挪到装配层后每条顶层运行的开始与收尾各触发一次（收尾处此前 `automation:tasks-changed` 已经这样失效，开始处是新加的）。取舍：按设计沿用同一个事件、不另起窄事件——本地 SQLite 上这点重取可以接受。
+5. **`graphs-changed` 的失效面比 §12 写的大**。设计 §12：失效 `orchestration` 与运行会话缓存。实况：app 级处理（`apps/tianshu-desktop/src-react/lib/query-invalidate-events.ts:86-89`）除 `orchestration` 前缀外还失效 `sessions` 与三个自动化运行键（`automation` 前缀下的 `runGroups` / `run` / `runSessionRuns`）；挪到装配层后每条顶层运行的开始与收尾各触发一次（收尾处此前 `automation:tasks-changed` 已经这样失效，开始处是新加的）。取舍：按设计沿用同一个事件、不另起窄事件——本地 SQLite 上这点重取可以接受（单次取数的真实成本见本节末的「已知限制」：事件不换，成本随第 3 批迁移里的索引解决，广播合并窗口记为清欠候选）。
 6. **列表页的搜索词是页面自持的 state**。设计 §5：接现成的过滤逻辑（`useAutomationStore.search`）。实况：`GraphListView` 自己 `useState`，不读写那个字段。取舍：那个字段与自动化任务列表、自动化页头的搜索框共用，列表页一旦写它两页的搜索词会互相串（此前自动化页头搜索框里的词会把工作流列表「莫名」滤空）——一并修掉；只有空白字符的搜索词等于没搜。
 7. **`lastRun` 比设计多两个字段**。设计 §5：`lastRun?: { id, status, startedAt, durationMs }`。实况六个字段：多 `degraded`（主进程按与渲染层同一条规则 `isDegradedEntry` 从轨迹现算的布尔位——列表的「含降级节点」标记要有判据）与 `error`（失败时徽标悬停出原因，与运行记录弹窗一致）。取舍：`id` / `status` / `startedAt` / `durationMs` 照设计；`lastRun` 只做桌面端——服务端的图查询这次不返回它，所以远程主机下那一列显示「—」（§8 的口径不变）。
 8. **状态徽标与降级标记抽成共用件**。设计 §5：徽标沿用运行记录弹窗里现成的样式与文案。实况：弹窗里那些是模块私有的内联徽标，抽成 `DR/orchestration/components/graph-run-status.tsx`（`GraphRunStatusBadge({ status, title? })` / `DegradedMarker({ title, label? })`）才是「沿用」而不是抄第三份；状态到徽标变体的映射收成一份（`DR/automation/lib/run-display.ts` 的 `runBadgeVariant`，自动化任务的 `RunStatusBadge` 与 `GraphRunStatusBadge` 共用；`DR/automation/views/RunHistoryView.tsx` 里另有一份早于这一批的内联映射，是清欠候选、这一批没动）。取舍：降级小标记的文案有两个层级——`label` 缺省是运行级的「含降级节点」，节点级的「降级继续」由调用方给；两个徽标件是否并成一个（成功色不同：自动化任务的运行列表是主色描边、图运行列表是绿色）不在这一批定。
@@ -266,4 +266,20 @@
 12. **节点运行详情弹窗的顶部补上降级标记**。并行汇合设计的 §8 列了降级标记出现的位置，没有这一处——那一批的终审把它留成延后项、说好随共用徽标处理。实况：摘要页顶部的状态徽标旁，这个节点降级过时加一枚小标记，文案是节点级的「降级继续」（与轨迹行同一把键 `automation.runs.statusDegraded`），不是运行级的「含降级节点」；运行级的文案只用在运行记录弹窗与列表。取舍：同一个条目在轨迹行说的是「降级继续」，顶部跟着它；那一批的设计 §8 末尾已补记。
 13. **「最近运行」一列的空态文案**。设计 §5：从没运行过显示「未运行」。实况：这一列显示的是**还留着的**最近一次运行——运行记录的保留策略缺省开启（`DE/automation/automation-retention.ts`：非失败的运行 7 天删、失败的 30 天删，另有按任务计的条数窗，`taskId` 为空的运行全部图共用一组）。一周前成功跑过的图，这一格就空了；成功的那次被删、更早的失败还在时，列表把那次旧失败当「最近运行」。所以空态文案是「没有运行记录」（`orchestration.list.neverRun`，键名不动）。取舍：不动保留策略，文案也不说「从未运行」——留一句会被保留策略证伪的话没有意义（uitest 概览批同题订正的先例）；这一列要说的是上次跑得怎么样。
 
-**已知限制**：列表每次取数都读并解析每个图最近一次运行的整份轨迹来现算降级标记（这一批不改表）——图多且轨迹大时取数会慢，留待后续在迁移里加一列降级标记位。成因有三：`graphTrace` 没有长度上限；两个先例在列表查询里都刻意不取轨迹；刷新信号挪到装配层之后，每条顶层运行的开始与收尾都会让开着的列表重取一次。本机 SQLite、轨迹条目是预览级文本，常见规模下是毫秒到几十毫秒级。记为第 3 批（迁移 v21）的候选：收尾处落一个降级标记位、列表查询改查那一列；第 3 批不做那一列的话这项就一直欠着。
+**已知限制**（成因与数字按终审订正——此前这一段把成本归在轨迹解析上、写的是常见规模下毫秒到几十毫秒级，两句都不对）：列表取数（`DE/orchestration/graph-last-run.ts` 的两条查询）会随运行记录的行数与行的大小变慢，而它是在主进程里同步执行的（Prisma + better-sqlite3）——取数期间主进程不处理别的 IPC 与调度。
+
+- **主因：`groupBy` 逐行回表。** `latestStarts`（`:55-66`）按图分组取 `MAX(startedAt)`。`startedAt` 不在 `graphId` 索引里（`apps/tianshu-desktop/prisma/schema.prisma:285`），每个索引项都要回表读这一行；而 `startedAt` 排在大文本列之后（存量库的物理次序见 `apps/tianshu-desktop/electron/infrastructure/script/v1/upgrade-table.sql:285-302`：`graphTrace`、`graphJsonSnapshot` 在它前面，v3 追加的 `uitestResultJson` 落在表尾），行一大就要走过溢出页才读得到它。成本正比于这些图全部运行行的大小，不只是最近那一行（轨迹被置空的行会变小，`graphJsonSnapshot` 不置空）。
+- **次因：轨迹解析。** `latestRows`（`:69-86`）取整行时带 `graphTrace`，降级标记从它现算（第 7 条）。保留策略把超期运行的轨迹置空（`DE/automation/automation-retention.ts`，`traceDays` 缺省 3），所以要解析的只有近 3 天的那几行；`graphTrace` 没有长度上限，近 3 天内轨迹大的图多时这一项才上来。两条批量读运行行的先例查询都在 `select` 里刻意不取轨迹：`DE/automation/run-session.service.ts:14-29` 的 `RUN_SUMMARY_SELECT`（用在 `:456`）与 `DE/automation/automation.repo.ts:704-721` 的统计查询。
+- **实测**（终审的一次性探针：合成数据、仓库外、已删。数字是相对量级——用的是 node-ABI 的 better-sqlite3 配 Prisma 形状的 SQL，不是应用自己的客户端）：
+
+| 合成数据 | `groupBy` 每次耗时 | 加覆盖索引后 |
+|---|---|---|
+| 20 图 × 30 行，单行约 6KB | 0.4 ms | 未测 |
+| 30 图 × 500 行（1.5 万行），约 11KB | 约 140 ms | 2.6 ms |
+| 100 图 × 300 行（3 万行），约 6KB | 约 160 ms | 5 ms |
+| 同上，约 60KB | 约 1000 ms | 未测 |
+
+- **会咬到谁。** `["orchestration","graphs"]` 这个查询键不只列表页在用：编辑器（`DR/orchestration/views/GraphEditorView.tsx:211`，另有子工作流节点选图 `DR/orchestration/components/node-fields/shared.tsx:346-349`）、新建任务对话框（`DR/automation/components/CreateTaskDialog.tsx:89`）、任务详情（`DR/automation/views/TaskDetailView.tsx:63`）都挂着它。每条顶层运行的开始与收尾各发一次 `graphs-changed`（`DE/orchestration/graph-executor.ts:54-63`），app 级处理按前缀失效（`query-invalidate-events.ts:86-89`），开着的界面收到一次就重取一次；广播没有合并窗口——同一拍到期的 K 个定时工作流，开始与收尾各发 K 次，主进程就跟着跑 2K 次列表取数。运行记录多、定时工作流多的用户，在第 3 批之前会撞上主进程上百毫秒到秒级的卡顿。
+- **降级标记随轨迹置空而消失**（缺省 3 天）。`lastRun.degraded` 是从轨迹现算的，轨迹被保留策略置空之后它恒为 false——列表里的「含降级节点」小标记跟着消失，那次运行的记录其实还在。
+
+记为第 3 批（迁移 v21）的候选：迁移里加覆盖索引 `(graphId, triggerType, startedAt)`，或者在 `graphDefinition` 上落 `lastRunId` 一类的反范式列（收尾处写、列表直接取那一行）；降级标记位作为附带项（收尾处落、列表查询改查那一列，顺带解决上一条的时效）。广播加合并窗口只是次要缓解——减次数，不减单次成本。第 3 批不做的话这项就一直欠着。

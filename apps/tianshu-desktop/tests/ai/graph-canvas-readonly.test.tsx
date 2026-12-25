@@ -97,11 +97,9 @@ function makeSpy(): CanvasSpy {
   };
 }
 
-function renderCanvas(
-  spy: CanvasSpy,
-  readOnly?: boolean,
-  extra: Record<string, unknown> = {},
-) {
+type ExtraProps = Record<string, unknown>;
+
+function renderCanvas(spy: CanvasSpy, readOnly?: boolean, extra?: ExtraProps) {
   render(
     <GraphCanvas
       graph={graph}

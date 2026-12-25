@@ -126,6 +126,24 @@ function liveNodeProps(
   return live ? { className: live } : {};
 }
 
+/** 终点标记节点：END 可拖拽调布局（落点持久化 graphJson.endPosition），
+ *  仍不可删（终点语义由边声明，删标记无意义）；只读运行模式下一并禁拖 */
+function endMarkerNode(
+  n: CanvasNode,
+  selectedId: string | null,
+  readOnly?: boolean,
+): EndMarkerNode {
+  return {
+    id: n.id,
+    type: "end",
+    position: n.position,
+    data: {},
+    selected: n.id === selectedId,
+    draggable: !readOnly,
+    deletable: false,
+  };
+}
+
 const MOVE_DEBOUNCE_MS = 300;
 const CARD_WIDTH = 220;
 const CARD_HEIGHT_FALLBACK = 80;
@@ -166,18 +184,7 @@ function CanvasFlow({
     () =>
       canvas.nodes.map((n): FlowNode =>
         n.id === END_NODE_ID
-          ? {
-              id: n.id,
-              type: "end",
-              position: n.position,
-              data: {},
-              selected: n.id === selectedId,
-              // END 可拖拽调布局（落点持久化 graphJson.endPosition），
-              // 仍不可删（终点语义由边声明，删标记无意义）；只读运行
-              // 模式下一并禁拖
-              draggable: !readOnly,
-              deletable: false,
-            }
+          ? endMarkerNode(n, selectedId, readOnly)
           : {
               id: n.id,
               type: "card",

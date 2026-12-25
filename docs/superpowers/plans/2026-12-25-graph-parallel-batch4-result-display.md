@@ -855,6 +855,47 @@ Expected: 两个文件全过（hook 5 条；`graph-canvas-readonly` 比任务 2 
 Run: `cd /d/workspace/Tianshu/apps/tianshu-desktop && npx vitest run tests/ai/graph-editor-view.test.tsx tests/ai/graph-canvas.test.tsx tests/ai/run-graph-canvas.test.tsx tests/ai/graph-run-detail.test.tsx && cd /d/workspace/Tianshu && npm run typecheck`
 Expected: 测试全过；typecheck 退出码 0。
 
+- [ ] **Step 5b: 带上任务 2 评审留下的三条小项**（执行期订正，2026-12-25）
+
+1. **暗色覆盖挪到项目惯例的位置。** 项目的惯例是亮色值在 `globals.css` 的 `@theme`、暗色值逐项在 `skins.css` 的「深色模式变量集」里覆盖（该文件头注释写明）。把任务 2 放在 `globals.css` 里的这一段（连注释与其后的一个空行）删掉：
+   ```css
+   /* 降级状态色的暗色变体：亮色底上要深、暗色底上要亮 */
+   [data-mode="dark"] {
+     --color-degraded: hsl(42 92% 58%);
+   }
+   ```
+   在 `apps/tianshu-desktop/src-react/styles/skins.css` 的第一个 `[data-mode="dark"] { … }` 块里、`--color-destructive-foreground: hsl(0 0% 98%);` 之后加：
+   ```css
+     /* 降级状态色（并行汇合批 4）：亮色值在 globals.css 的 @theme；暗色底上要亮 */
+     --color-degraded: hsl(42 92% 58%);
+   ```
+2. `globals.css` 里令牌上方注释的「琥珀告警色，同 uitest 状态徽标」改成「琥珀告警色，与 uitest 状态徽标同一色系」（uitest 的徽标用的是 Tailwind 调色板的 `amber-700` / `amber-300`，不是这个值）。
+3. `apps/tianshu-desktop/src-react/domains/ai/orchestration/components/nodes/NodeCard.tsx` 里 `cardBorderClass` 的 JSDoc「卡片描边：runState 在场时状态描边优先（success 主题色 / failed 危险色 / skipped 边框色，选中态叠加 ring）；否则维持编辑态（选中主题色、start emerald、普通边框色）」改成「卡片描边：runState 在场时按 `RUN_BORDER_CLASS` 取状态描边（选中态叠加 ring）；否则维持编辑态（选中主题色、start emerald、普通边框色）」。
+
+样式表守卫随之改写——`tests/ai/graph-canvas-readonly.test.tsx` 里任务 2 加的那条「降级色令牌、它的暗色覆盖与试运行降级描边都写在 globals.css 里」整条换成：
+
+```tsx
+  it("降级色令牌与描边规则在 globals.css 里，暗色覆盖在 skins.css 里", async () => {
+    const { readFile } = await import("node:fs/promises");
+    const { resolve } = await import("node:path");
+    const read = (name: string) =>
+      readFile(resolve(__dirname, `../../src-react/styles/${name}`), "utf-8");
+    const globals = await read("globals.css");
+    const skins = await read("skins.css");
+    // 锚定 @theme 块：工具类能不能编译全靠这一条声明
+    expect(globals).toMatch(/@theme\s*\{[^}]*--color-degraded:/);
+    expect(globals).not.toMatch(
+      /\[data-mode="dark"\]\s*\{[^}]*--color-degraded:/,
+    );
+    expect(globals).toContain(".react-flow__node.node-degraded");
+    expect(skins).toMatch(/\[data-mode="dark"\]\s*\{[^}]*--color-degraded:/);
+  });
+```
+
+先改测试跑一遍看它红（`skins.css` 里还没有令牌、`globals.css` 里还有暗色块），再改样式表跑绿。`globals.css` 里另有一处 `[data-mode="dark"] .app-logo`，所以负断言锚定的是「块内有 `--color-degraded`」，不是整个选择器串。
+
+提交时在 Step 6 的清单之外再加：`apps/tianshu-desktop/src-react/domains/ai/orchestration/components/nodes/NodeCard.tsx`（prettier、eslint、add 都要）与 `apps/tianshu-desktop/src-react/styles/globals.css`、`apps/tianshu-desktop/src-react/styles/skins.css`（只 add）。回归多跑一个 `tests/ai/run-graph-canvas.test.tsx`。
+
 - [ ] **Step 6: 提交**
 
 ```bash
@@ -1098,6 +1139,35 @@ Expected: 四个文件全过（`trace-degrade` 4 条、轨迹视图原条数加�
 
 Run: `cd /d/workspace/Tianshu/apps/tianshu-desktop && npx vitest run tests/ai/graph-run-history-cancel.test.tsx tests/ai/graph-run-history-resume.test.tsx tests/ai/run-history-panel.test.tsx tests/ai/graph-run-detail.test.tsx tests/ai/graph-editor-view.test.tsx && cd /d/workspace/Tianshu && npm run typecheck`
 Expected: 测试全过；typecheck 退出码 0。
+
+- [ ] **Step 5b: 带上任务 2 评审留下的两条测试补强**（执行期订正，2026-12-25；都是守护或小补）
+
+1. `tests/ai/trace-degrade.test.ts` 的 `describe("isDegradedEntry")` 用例末尾补一条断言——`status === "success"` 这半边原先没有测试钉住（把实现改成 `Boolean(entry.fallback)` 全绿）：
+   ```ts
+       expect(
+         isDegradedEntry(
+           entry("a", "甲", {
+             status: "failed",
+             fallback: { code: "x", message: "m" },
+           }),
+         ),
+       ).toBe(false);
+   ```
+2. `tests/ai/run-graph-canvas.test.tsx` 的 `describe("nodeRunStates（同节点末次覆盖）")` 末尾追加一条守护（任务 2 的实现下本来就绿）：
+   ```ts
+     it("先降级、后正常成功：末次折回 success", () => {
+       const trace = [
+         {
+           ...makeTraceEntry("a", "success", 100),
+           fallback: { code: "x", message: "m" },
+         },
+         makeTraceEntry("a", "success", 120),
+       ];
+       expect(nodeRunStates(trace).get("a")?.status).toBe("success");
+     });
+   ```
+
+提交时在 Step 6 的清单之外再加 `apps/tianshu-desktop/tests/ai/run-graph-canvas.test.tsx`（prettier、eslint、add 都要）；Step 2 / Step 4 的测试命令多带这个文件。
 
 - [ ] **Step 6: 提交**
 

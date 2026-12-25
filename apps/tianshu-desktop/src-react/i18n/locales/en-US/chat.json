@@ -961,6 +961,7 @@
     },
     "runs": {
       "title": "Run history",
+      "degradedMarker": "Degraded nodes",
       "empty": "No runs yet"
     },
     "trace": {

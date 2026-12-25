@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   degradedNodes,
+  degradedTooltip,
   isDegradedEntry,
   rowTone,
 } from "@/domains/ai/orchestration/lib/trace-degrade";
@@ -77,5 +78,16 @@ describe("rowTone", () => {
     ).toBe("degraded");
     expect(rowTone(entry("a", "甲"))).toBe("success");
     expect(rowTone(entry("a", "甲", { status: "failed" }))).toBe("failed");
+  });
+});
+
+describe("degradedTooltip", () => {
+  it("一行一个节点：名称、多轮降级标出次数、原因", () => {
+    expect(
+      degradedTooltip([
+        { id: "a", name: "抓取", reason: "http_500: 服务端错误", count: 2 },
+        { id: "b", name: "通知", reason: "llm_timeout: 超时", count: 1 },
+      ]),
+    ).toBe("抓取 ×2：http_500: 服务端错误\n通知：llm_timeout: 超时");
   });
 });

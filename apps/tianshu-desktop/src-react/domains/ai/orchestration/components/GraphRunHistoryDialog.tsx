@@ -4,8 +4,9 @@
  * 前缀覆盖 runs 子 key);行点击展开节点轨迹(spec §4);running 行内嵌手工
  * 中断按钮(cancelTestRun,收尾事件自动刷新状态);failed 行内嵌「从断点
  * 续跑」按钮(resumeRun,A1 批 Task 3——有 checkpoint 自断点重入,无 saver
- * 降级全新执行 attempt+1,受理即返回收尾事件自动刷新)。编辑器与工作流
- * 列表页共用 */
+ * 降级全新执行 attempt+1,受理即返回收尾事件自动刷新);成功的运行里有节点
+ * 降级过时徽标旁标出「含降级节点」(悬停按节点列原因与次数,trace 现算)。
+ * 编辑器与工作流列表页共用 */
 import { Fragment, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
@@ -27,6 +28,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
+import type { RunRecord } from "@/domains/ai/automation/api/automation.api";
 import {
   formatDateTime,
   formatDuration,
@@ -34,7 +36,41 @@ import {
   triggerTypeKey,
 } from "@/domains/ai/automation/lib/run-display";
 import { GraphApi } from "../api/orchestration.api";
+import {
+  degradedNodes,
+  degradedTooltip,
+  type DegradedNode,
+} from "../lib/trace-degrade";
 import GraphRunTraceView, { parseTrace } from "./GraphRunTraceView";
+
+/** 「含降级节点」小标记：悬停列出降级的节点与原因 */
+function DegradedMarker({ nodes }: { nodes: DegradedNode[] }) {
+  const { t } = useTranslation(["chat"]);
+  return (
+    <Badge
+      variant="outline"
+      className="border-degraded/40 bg-degraded/10 text-degraded"
+      title={degradedTooltip(nodes)}
+    >
+      {t("chat:orchestration.runs.degradedMarker")}
+    </Badge>
+  );
+}
+
+/** 成功行的状态格：成功徽标；这次运行里有降级过的节点时旁边加小标记
+ *  （数据从 trace 现算，不加列） */
+function SuccessCell({ run }: { run: RunRecord }) {
+  const { t } = useTranslation(["chat"]);
+  const degraded = degradedNodes(parseTrace(run.graphTrace));
+  return (
+    <span className="flex items-center gap-1.5">
+      <Badge className="bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300 border-0">
+        {t("chat:automation.runs.statusSuccess")}
+      </Badge>
+      {degraded.length > 0 && <DegradedMarker nodes={degraded} />}
+    </span>
+  );
+}
 
 export default function GraphRunHistoryDialog({
   graphId,
@@ -168,9 +204,7 @@ export default function GraphRunHistoryDialog({
                           </td>
                           <td className="px-2 py-1.5">
                             {run.status === "success" && (
-                              <Badge className="bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300 border-0">
-                                {t("chat:automation.runs.statusSuccess")}
-                              </Badge>
+                              <SuccessCell run={run} />
                             )}
                             {run.status === "failed" && (
                               <span className="flex items-center gap-1.5">

@@ -48,3 +48,14 @@ export type RowTone = TraceEntry["status"] | "degraded";
 export function rowTone(entry: TraceEntry): RowTone {
   return isDegradedEntry(entry) ? "degraded" : entry.status;
 }
+
+/** 运行记录「含降级节点」的悬停清单：一行一个节点——名称（多轮降级标出
+ *  次数）、原因 */
+export function degradedTooltip(nodes: DegradedNode[]): string {
+  return nodes
+    .map((node) => {
+      const times = node.count > 1 ? ` ×${node.count}` : "";
+      return `${node.name}${times}：${node.reason}`;
+    })
+    .join("\n");
+}

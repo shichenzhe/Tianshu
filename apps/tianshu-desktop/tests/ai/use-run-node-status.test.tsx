@@ -98,4 +98,21 @@ describe("useRunNodeStatus", () => {
     mounted.unmount();
     expect(listeners.has(NODE_STATUS_EVENT)).toBe(false);
   });
+
+  it("换图即清空：graphId 变了，上一张图的运行中与降级都不留", async () => {
+    const { result, rerender } = renderHook(
+      ({ id }: { id: number }) => useRunNodeStatus(id, true),
+      { initialProps: { id: 1 } },
+    );
+    status(5, "a", "degraded");
+    status(5, "b", "running");
+    await waitFor(() => expect(result.current.degradedNodeIds).toEqual(["a"]));
+    rerender({ id: 2 });
+    await waitFor(() =>
+      expect(result.current).toEqual({
+        runningNodeIds: [],
+        degradedNodeIds: [],
+      }),
+    );
+  });
 });

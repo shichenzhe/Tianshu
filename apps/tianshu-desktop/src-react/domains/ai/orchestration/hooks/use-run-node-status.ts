@@ -63,9 +63,10 @@ export function useRunNodeStatus(
 ): RunNodeStatus {
   const [state, setState] = useState<RunStatusState>(EMPTY);
   useEffect(() => {
-    if (!enabled) {
-      return;
-    }
+    if (!enabled) return;
+    // 换图即整组清空：路由复用同一个视图实例（没有 key），上一张图的高亮
+    // 不该留到这一张图上
+    setState(EMPTY);
     return on(NODE_STATUS_EVENT, (_event, payload) => {
       const event = payload as NodeStatusEvent;
       if (event.graphId !== graphId) {

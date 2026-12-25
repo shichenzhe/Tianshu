@@ -1622,7 +1622,7 @@ process.exitCode = 3;`,
   it("恰好超一个字符也标注；奇数上限头部多留一个", () => {
     const overByOne = clipDetail("x".repeat(1001), 1000);
     expect(overByOne).toContain("…（已省略 1 字符）…");
-    expect(clipDetail("abcdefgh", 5)).toBe("abc…（已省略 3 字符）…fg");
+    expect(clipDetail("abcdefgh", 5)).toBe("abc…（已省略 3 字符）…gh");
   });
 ```
 

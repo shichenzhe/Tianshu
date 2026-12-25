@@ -134,7 +134,10 @@ export interface GraphTemplate {
  * 出引用清单展示（提示先解除任务引用再删） */
 export const GRAPH_IN_USE_ERROR = "GRAPH_IN_USE:";
 
-/** 与执行核 `TestSingleNodeResult` 同形（手写镜像，两处一起改） */
+/** 与执行核 `TestSingleNodeResult` 同形（渲染层手抄副本，真源在共享包；
+ *  tests/ai/graph-test-node-outcome-binding.test.ts 在 typecheck:witness 里
+ *  钉住两个方向）。errorOutput 是循环节点的失败项死信清单，不是出错策略
+ *  的默认值——同名异义 */
 export type TestNodeOutcome =
   | {
       ok: true;
@@ -414,6 +417,6 @@ export class GraphApi {
 /** 图变更事件通道（图试运行收尾后主进程推送） */
 export const GRAPH_CHANGED_EVENT = "orchestration:graphs-changed";
 
-/** 节点状态实时事件通道（执行期逐节点 running/success/failed，
+/** 节点状态实时事件通道（执行期逐节点 running/success/failed/degraded，
  * payload { graphId, nodeId, status }——试运行画布高亮消费） */
 export const NODE_STATUS_EVENT = "orchestration:node-status";

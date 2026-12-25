@@ -272,8 +272,8 @@ function addBranchEdges(graph: GraphBuilder, json: GraphJson): void {
 }
 
 /** 条件边的 pathMap：路由值 → 目标，外加从这个节点可达的等齐汇合点的
- *  唤醒键（设计 §5.5）——它的决定判死了汇合点的必等入边时，路由函数把
- *  唤醒键一并返回 */
+ *  唤醒键（设计 §5.5）——这次决定相对这个节点上一次的决定，让某个汇合点
+ *  的必等入边变少了，路由函数就把唤醒键一并返回（判定见 wakesJoin） */
 function branchTargetsOf(
   json: GraphJson,
   from: string,

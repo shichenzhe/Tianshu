@@ -357,7 +357,8 @@ interface CarriedFields {
 }
 
 /** 等齐与连线有关、与类型无关（start 没有入边，不带）；出错策略两端都
- *  有这个选项才带 */
+ *  有这个选项才带。只有非缺省的 defaultValue 才带——缺省的 abort 不带，
+ *  靠目标类型的工厂兜底（每个工厂的缺省都是 abort） */
 function carriedCommonFields(target: GraphNode, kind: NodeKind): CarriedFields {
   const carriesPolicy = hasErrorPolicy(target.kind) && hasErrorPolicy(kind);
   return {

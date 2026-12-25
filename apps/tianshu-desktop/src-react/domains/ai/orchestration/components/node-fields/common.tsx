@@ -1,6 +1,6 @@
 /** 节点公共字段区（并行汇合与出错隔离设计 §7，批次 3）：出错策略与
  * 「等所有上游分支完成」——与节点类型无关的两个选项，由 GraphNodeEditor
- * 的 nodeFieldsOf 在专属字段之后统一追加（start / approve 没有出错策略） */
+ * 的 nodeFieldsOf 在专属字段之后统一追加（start / approve 不显示出错策略） */
 import { Label } from "@/components/ui/label";
 import {
   Select,

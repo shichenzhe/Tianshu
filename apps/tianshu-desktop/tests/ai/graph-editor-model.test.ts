@@ -566,6 +566,22 @@ describe("代码节点编辑模型", () => {
         onError: "abort",
       });
     });
+
+    it("切到 start 不带等齐；来回切公共字段不丢", () => {
+      const toStart = switchNodeKind(source(), "n", "start");
+      expect(toStart.nodes[0]).not.toHaveProperty("waitForAll");
+      const roundTrip = switchNodeKind(
+        switchNodeKind(source(), "n", "code"),
+        "n",
+        "llm",
+      );
+      expect(roundTrip.nodes[0]).toMatchObject({
+        kind: "llm",
+        waitForAll: true,
+        onError: "defaultValue",
+        errorOutput: "暂无",
+      });
+    });
   });
 });
 

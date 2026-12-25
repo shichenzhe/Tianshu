@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 
 import { graphNodeSchema } from "../../src-react/domains/ai/orchestration/api/graph.schema";
+import type { GraphNode } from "../../src-react/domains/ai/orchestration/api/graph.schema";
 import * as model from "../../src-react/domains/ai/orchestration/lib/graph-editor-model";
 
 /** union 各支的 object shape。http 支被 z.preprocess 包裹，没有 shape，
@@ -21,40 +22,11 @@ function shapesOfUnion(): Array<Record<string, unknown>> {
   });
 }
 
-/** 全部「新建节点」工厂（llm 的 newNode 在内） */
-const factories: Array<(id: string) => unknown> = [
-  model.newNode,
-  model.newStartNode,
-  model.newCodeNode,
-  model.newHttpNode,
-  model.newFileReadNode,
-  model.newNotifyNode,
-  model.newSubflowNode,
-  model.newIterateNode,
-  model.newLibrarySearchNode,
-  model.newJsonParseNode,
-  model.newJsonStringifyNode,
-  model.newConditionNode,
-  model.newIntentNode,
-  model.newFileWriteNode,
-  model.newDocExtractNode,
-  model.newImageGenNode,
-  model.newDelayNode,
-  model.newVectorizeNode,
-  model.newVectorSearchNode,
-  model.newHybridSearchNode,
-  model.newRerankNode,
-  model.newDatabaseNode,
-  model.newExcelReadNode,
-  model.newExcelWriteNode,
-  model.newCsvReadNode,
-  model.newCsvWriteNode,
-  model.newVariableNode,
-  model.newAggregateNode,
-  model.newEmailNode,
-  model.newMergeNode,
-  model.newApproveNode,
-];
+/** 全部「新建节点」工厂：FACTORY 注册表（Record<NodeKind, …>——新 kind 漏
+ *  登记在编译期就会报错，不必再手抄清单） */
+const factories: Array<(id: string) => GraphNode> = Object.values(
+  model.FACTORY,
+);
 
 describe("节点公共出错策略", () => {
   it("每个节点类型的 schema 都带 onError / errorOutput", () => {
@@ -84,13 +56,16 @@ describe("节点公共出错策略", () => {
     ).toMatchObject({ onError: "defaultValue", errorOutput: "兜底" });
   });
 
-  it("每种新建节点缺省 abort，字段紧跟 name（与 schema 输出同序）", () => {
+  it("每种新建节点缺省 abort；前四个键固定为 id / name / onError / kind", () => {
     for (const make of factories) {
       const node = make("node-9") as Record<string, unknown>;
       expect(node, make.name).toMatchObject({ onError: "abort" });
-      expect(Object.keys(node).indexOf("onError"), make.name).toBe(
-        Object.keys(node).indexOf("name") + 1,
-      );
+      expect(Object.keys(node).slice(0, 4), make.name).toEqual([
+        "id",
+        "name",
+        "onError",
+        "kind",
+      ]);
     }
   });
 });

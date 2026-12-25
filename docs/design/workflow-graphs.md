@@ -76,7 +76,7 @@ schema 单源 `apps/tianshu-desktop/prisma/schema.prisma`；server 侧 `apps/tia
 | `startedAt` | ISO 字符串，与 trace 条目同构（区别于 run 行的 DateTime） |
 | `outputImage` | imageGen 产物**相对数据根路径**（轨迹内缩略图展示） |
 | `errorOutput` | 循环节点死信：`onItemError=continue` 的失败项清单，下游经 `{{nodes.<id>.errorOutput}}` 引用落侧文件 |
-| `fallbackJson` | llm 节点 `onError=defaultValue` 降级继续标记 `{code, message}`——实际执行失败但以默认输出继续，保留失败原因 |
+| `fallbackJson` | 节点 `onError=defaultValue` 降级继续标记 `{code, message}`——实际执行失败但以默认输出继续，保留失败原因 |
 
 建表不走 v1 快照（快照 sha256 指纹变化会触发旧库 drop 重建），由 `ensureGraphRunNodeTable()` 启动幂等补建（`CREATE TABLE IF NOT EXISTS` 原生 SQL + runId 索引）：桌面在 `electron/commons/prisma-client.ts` 127 行，server 在 `src/commons/database/ensure-graph-run-node-table.ts`。老 run 无节点行——`orchestration:runNodes` 返回空集，前端回落 trace 预览。
 
@@ -126,7 +126,7 @@ schema 单源 `apps/tianshu-desktop/prisma/schema.prisma`；server 侧 `apps/tia
 - `GraphState = Annotation.Root({ inputs, nodes: Annotation<Record<string,NodeResult>>({reducer:(prev,next)=>({...prev,...next}), default:()=>({})}), route, nodeRoutes: Annotation<Record<string,string|undefined>>({reducer:(prev,next)=>({...prev,...next}), default:()=>({})}), joinWait: Annotation<Record<string,number>>({reducer:maxByKey, default:()=>({})}), joinHandled: Annotation<Record<string,number>>({reducer:maxByKey, default:()=>({})}) })`——`nodeRoutes`（合并 reducer、缺省 `{}`；按来源节点记路由值，`route` 通道停写、只留给升级前的检查点），`joinWait` / `joinHandled`（按键取最大值、缺省 `{}`）；节点输出经 reducer merge 进共享 state；merge 节点多上游聚合、iterate carryVariable、`{{nodes.<id>.output}}` 模板引用都靠这个语义。勾了等齐的节点出边一律是条件边
 - `buildEdgePlan(json)` 纯函数：edges 拆 `direct`（无条件）与 `conditional`（按 from 聚合 route 值→目标映射）
 - `toDestination()` 把 `"END"` 哨兵翻译为 LangGraph END（"__end__"）；`addEdge(START, entry.id)` 直连（API 以 @langchain/langgraph@1.6.0 d.ts 为准，setEntryPoint 已废弃）
-- `addConditionalEdges(from, state=>state.nodeRoutes?.[from] ?? "__fallback__", pathMap)`：路由值按来源节点记（`nodeRoutes`，2026-12-24 并行批 1；`route` 通道停写）；route 未映射（含运行期脏值）回落 `__fallback__→END`——LangGraph 对 pathMap 查不到的返回值按「不存在节点名」报错会炸整图，兜底走 END。勾了等齐（`waitForAll`）的节点，直连出边也改成条件边——这次触发真执行了才放行；条件边的 `pathMap` 另登记它可达的等齐汇合节点的唤醒键，决定判死必等入边时路由函数把唤醒键一并返回（2026-12-25 并行汇合批 2，判定见 `graph-join.ts`）
+- `addConditionalEdges(from, state=>state.nodeRoutes?.[from] ?? "__fallback__", pathMap)`：路由值按来源节点记（`nodeRoutes`，2026-12-24 并行批 1；`route` 通道停写）；route 未映射（含运行期脏值）回落 `__fallback__→END`——LangGraph 对 pathMap 查不到的返回值按「不存在节点名」报错会炸整图，兜底走 END。勾了等齐（`waitForAll`）的节点，直连出边也改成条件边——这次触发真执行了才放行；条件边的 `pathMap` 另登记它可达的等齐汇合节点的唤醒键，这次决定相对它上一次的决定让汇合节点的必等入边变少时，路由函数把唤醒键一并返回（2026-12-25 并行汇合批 2，判定见 `graph-join.ts`）
 - `GRAPH_RECURSION_LIMIT = 25`；recursionLimit 属 invoke 的 RunnableConfig 而非 compile 选项，故 `compileStateGraph()` 返回 `{ graph, config }`
 - **checkpointer 未接**（executor 头注释原文：JS MemorySaver 只能挂 compile() 期，compileStateGraph（T7 冻结）不透出该口；v1 无 resume/interrupt 消费方，invoke 仍带 thread_id 供未来接入即换）
 
@@ -165,7 +165,7 @@ schema 单源 `apps/tianshu-desktop/prisma/schema.prisma`；server 侧 `apps/tia
   - 拖拽落点：300ms 防抖批量 onMove + **本地镜像 liveNodes 实时 applyNodeChanges**（纯受控拖拽期间 props 不更新会不跟手，props 变化即弃镜像）；onNodeDragStop 松手立即落库不等防抖；卸载兜底 flush
   - 拖入建节点：AddNodeMenu 卡片 dataTransfer（`application/tianshu-node-kind`）+ drop 后 `screenToFlowPosition` 转流坐标；connectionRadius 30 放宽连线吸附
   - `focusNodeId` 变化 setCenter 定位+选中（校验错误条目点击定位节点）；试运行中节点挂 `node-running` class（globals.css 描边脉冲）
-- **双模式**：canvas（默认主模式）⇄ JSON 源码（GraphJsonEditor/LargeEditorDialog），两模式共用 validateGraph 出口；结构化编辑纯函数收口 `lib/graph-editor-model.ts`（改节点 id 同步边引用、删节点级联删边、模板预填、保存可用性判定 DraftSnapshot）；右侧选中驱动 `NodePropertiesPanel`（节点属性面板）+ `HighlightTextarea`（prompt-highlight.ts 模板占位符高亮）
+- **双模式**：canvas（默认主模式）⇄ JSON 源码（GraphJsonEditor/LargeEditorDialog），两模式共用 validateGraph 出口；结构化编辑纯函数收口 `lib/graph-editor-model.ts`（改节点 id 同步边引用、删节点级联删边、模板预填、保存可用性判定 DraftSnapshot）；右侧选中驱动 `NodePropertiesPanel`（节点属性面板）+ `HighlightTextarea`（prompt-highlight.ts 模板占位符高亮）；节点属性面板对除 `start`、`approve` 外的全部类型显示「异常处理方式」；有两条以上入边的节点显示「等所有上游分支完成」开关（已开着的即使入边不足也显示），画布上这类节点带「等齐」小标记（2026-12-25 并行汇合批 3）
 - **保存**：校验通过 + 相对基线有变更；update 携 version 乐观锁，`VERSION_CONFLICT` toast + 失效重拉；保存过的节点 id 锁定（重命名牵连边引用）；校验摘要行默认收起，保存被拦自动展开
 - **试运行**：`GraphTestRunDialog`（inputSchema 变量表单 + workspace 下拉 + **可携 draftJson 试改后草稿**——runTest 覆盖库内版本执行，运行记录仍归属原图，合法性由 executor parseGraphJson 兜底）；`GraphRunHistoryDialog`（分页 RUN_PAGE_SIZE=20 + 行展开节点轨迹 GraphRunTraceView + runNodes 三层下钻）；cancelTestRun 手工中断在途试运行
 - **单节点测试**：`orchestration:testNode`——轻量构造 ctx 单跑该节点 handler，返回输出或错误，**不落 run**（Coze 式节点调试；executor 3482 行附近）

@@ -47,6 +47,7 @@
 10. **批量模式下行内操作与启用开关不出**（沿用今天的行为）；平时只有名称进编辑器（设计表格里写的是「名称：点进编辑器」），整行不点。
 11. **页面容器从整页滚动改成「工具栏固定、表格自己滚」**——粘性表头要贴真正的滚动容器，做法照 uitest 的用例表（`TABLE_FRAME_CLASS` 外框是滚动容器，页面根 `h-full` + `overflow-hidden`）。
 12. **节点运行详情弹窗的顶部补上降级标记**（任务 3 Step 4b）：并行汇合设计的 §8 列了降级标记出现的位置，没有这一处——那一批的终审把它留成延后项、说好随共用徽标处理；文案用节点级的「降级继续」（与轨迹行一致），不是运行级的「含降级节点」。
+13. **「最近运行」的空态文案是「没有运行记录」，不是设计 §5 的「未运行」**（终审修复）：运行记录的保留策略缺省开启（非失败运行 7 天删、手工试运行的所有图共用 200 条窗口），「未运行」会被证伪——这一列显示的是还留着的最近一次运行。同一次修复把「已知限制」的成因订正为取最近运行的 `groupBy` 逐行回表（终审探针实测；轨迹解析是次要项），第 3 批的候选改成覆盖索引或 `lastRunId` 列。
 
 ---
 
@@ -1147,6 +1148,8 @@ git commit -m "refactor(graph): 图运行的状态徽标与降级标记抽成共
 
 执行期订正（2026-12-26，任务评审与修复轮 1）：① 测试文件现在是 12 条——简报的七条断言一字未改；执行期加了五条：结构守卫（`<tr>` 的直接子元素只有 `<td>`，开关与按钮不直接挂在行下）、非批量模式的行不出悬停底色、批量模式下复选框格整格可点、批量模式下名称不带链接式悬停、搜索不分大小写。② 行的类名（`rowClassName`）：非批量态是 `cn("hover:bg-transparent", TABLE_BODY_ROW_BORDER_CLASS)`——行不可点就不出悬停底色，同 uitest `credentials-table.tsx` 的不可点表体行；批量态是 `cn("cursor-pointer", selected && "bg-primary-subtle", TABLE_BODY_ROW_BORDER_CLASS)`。下面 Step 5 写的 `className={cn(batchMode && "cursor-pointer", …)}` 不要照写。③ 停冒泡挂在 `Checkbox` 自己的 `onClick` 上，不是 `TableCell` 上（Step 5 的 `GraphSelectCell` 说明以仓库里的文件为准）——挂在格上会让复选框旁边的留白点不动。④ 名称文字的类名串不含悬停与手型，`NAME_BUTTON_CLASS` 才有；按钮多一个 `cursor-pointer`（Tailwind 4 不给原生按钮手型光标）。⑤ 20 行规则逼出的结构：`GraphTable` / `GraphListToolbar` 不逐个解构；多抽了 `rowClassName`、`GraphInfoCells`、`GraphControlCells`、`GraphNameText`；四个按钮拆成 `GraphRunButtons` / `GraphExportButton` / `GraphDeleteButton` 三个（不是两组）。以仓库里的文件为准。
 
+终审修复（2026-12-26）：语言包 `orchestration.list.neverRun` 的文案改成「没有运行记录」（zh）与 `No runs on record`（en，同 uitest 概览的写法）——下面 Step 1 的两个代码块与 Step 2 用例里的「未运行」是订正前的版本，以仓库里的文件为准。
+
 **Files:**
 - Create: `apps/tianshu-desktop/src-react/domains/ai/orchestration/hooks/use-graph-row-actions.ts`（`useGraphToggle`、`useGraphExport`）
 - Create: `apps/tianshu-desktop/src-react/domains/ai/orchestration/components/graph-table.tsx`
@@ -1576,6 +1579,8 @@ git commit -m "feat(graph): 工作流列表改成表格——名称 / 节点 / �
 
 执行期订正（2026-12-26，实现与任务评审的事实）：① `workflow-graphs.md` 没有独立的「列表页一节」——界面事实写进 §1 路由条目下的子条、`lastRun` 与 `graphs-changed` 写进 §3.5、收尾载荷写进 §3.2，不另起小节。② §2.1 的「列表卡片直显」改成「列表名称格直显」（列表已经不是卡片）。③ 更新日志新条目里的界面文案按该文件既有写法加直双引号——「不写内层直双引号」那条约束是给计划与派单文本的，不是给更新日志的。④ 设计文档的执行期订正按实况写映射的份数（见头部第 8 条的执行期补充）。⑤ `workflow-graphs.md` §3.2 第 10 步也补了 `recordGraphMonitorEvents` 已退役（与 §3.3 那处一致）。
 
+终审修复（2026-12-26）：设计文档 §13 加了第 13 条、重写了「已知限制」一段、订正了 §13 第 8 条与 §2 的指向提示（见头部第 13 条）。
+
 **Files:**
 - Modify: `docs/update-log.md`（`## Unreleased` 顶部加一条，英文，写法照现有条目）
 - Modify: `docs/design/workflow-graphs.md`（列表页一节：表格、搜索、最近运行的口径；`graphs-changed` 的发送点）
@@ -1634,3 +1639,5 @@ git commit -m "docs(graph): 工作流列表第 1 批——更新日志、设计�
   6. 名称格的 `max-w-[360px]` 在自动表格布局下是否真的截断长名称；操作列 `w-36` 装四个 28px 按钮加格内边距是否挤。
   7. 批量模式下选中的行，悬停时底色会被表格基件的悬停底色盖过（选中底色与悬停底色是两种相近的主题色）。
   8. 非批量模式的行悬停时不再整行变色，只有名称按钮、图标按钮与开关各自有悬停反馈。
+  9. 几十个定时工作流在同一拍到期时的主进程卡顿——广播没有合并窗口，每次重取都要跑一遍取最近运行的查询（第 3 批的覆盖索引之前）。
+  10. 窄窗口下工具栏不换行，右端的搜索框是否被裁掉。

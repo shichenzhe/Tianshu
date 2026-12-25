@@ -1237,18 +1237,14 @@ git commit -m "docs(graph): 等齐校验文案对齐开关；workflow-creator �
  * 编译期绑定（GA-T3 先例不跨层 import electron——渲染层这一份是手抄副本，
  * 真源在共享包）。两处一起改原本只是注释里的约定，本文件把它变成
  * typecheck:witness 里的一条错误：任一侧改了字段、可空性或分支形状而另一
- * 侧没跟，就红。expectTypeOf 运行时为空操作，文件里仍留一个 it。
+ * 侧没跟，就红。expectTypeOf 运行时为空操作，这条 it 运行时恒绿。
  */
-import { describe, expect, expectTypeOf, it } from "vitest";
+import { describe, expectTypeOf, it } from "vitest";
 
 import type { TestNodeOutcome } from "@/domains/ai/orchestration/api/orchestration.api";
 import type { TestSingleNodeResult } from "@tianshu/core/graph-executor/executor";
 
 describe("单节点测试结果 witness（渲染层 ↔ 执行核编译期绑定）", () => {
-  it("运行时占位：类型断言的牙在 typecheck:witness", () => {
-    expect(true).toBe(true);
-  });
-
   it("TestNodeOutcome 与 TestSingleNodeResult 同形，两个方向都成立", () => {
     expectTypeOf<TestSingleNodeResult>().toEqualTypeOf<TestNodeOutcome>();
     expectTypeOf<TestNodeOutcome>().toEqualTypeOf<TestSingleNodeResult>();
@@ -1304,7 +1300,9 @@ const factories: Array<(id: string) => GraphNode> = Object.values(model.FACTORY)
 - [ ] **Step 3: 跑守护测试与类型检查**
 
 Run: `cd /d/workspace/Tianshu/apps/tianshu-desktop && npx vitest run tests/ai/graph-test-node-outcome-binding.test.ts tests/ai/graph-node-error-policy.test.ts && cd /d/workspace/Tianshu && npm run typecheck`
-Expected: 两个文件全过（2 + 3 条——见证文件只有两条 `it`，原文写「3 + 3」是笔误，执行期订正）；typecheck 退出码 0。
+Expected: 两个文件全过（1 + 3 条——见证文件只有一条类型 `it`，原文写「3 + 3」是笔误，执行期订正）；typecheck 退出码 0。
+
+**执行期订正（2026-12-25，任务 5 实现与评审后）**：(a) 见证文件里原先照 `hooks-contract-types.test.ts` 留的占位 `it`（`expect(true).toBe(true)`）什么都不断言，已删除——`expectTypeOf` 那条 `it` 运行时本身就是一条用例，文件不会因为零用例失败，所以条数是 1 + 3；(b) 更新日志里批 1 的降级条目去掉过时的「(LLM nodes today)」（引擎早已对全部可执行节点类型认出错策略），新条目的首句补上「except start and approve nodes」（属性面板对这两种类型不显示出错策略），末句补上「切到 approve 会丢掉出错策略」；(c) `docs/design/workflow-graphs.md` §3.4 那句改成「开了这个开关的节点」才带标记（原句的「这类节点」读得出入边 ≥ 2 的节点都带标记），§3.2 第 3 步的状态枚举补 `degraded`。提交 `8ee9d53a`、`1f9f1726`、`9683e8ac`。
 
 - [ ] **Step 4: 引擎里一句过时注释**
 
@@ -1326,7 +1324,7 @@ Expected: 两个文件全过（2 + 3 条——见证文件只有两条 `it`，�
 
 129 行末尾的 `决定判死必等入边时路由函数把唤醒键一并返回` → `这次决定相对它上一次的决定让汇合节点的必等入边变少时，路由函数把唤醒键一并返回`。
 
-3.4 节（编辑器前端）里补一句：节点属性面板对除 `start`、`approve` 外的全部类型显示「异常处理方式」；有两条以上入边的节点显示「等所有上游分支完成」开关（已开着的即使入边不足也显示），画布上这类节点带「等齐」小标记（2026-12-25 并行汇合批 3）。
+3.4 节（编辑器前端）里补一句：节点属性面板对除 `start`、`approve` 外的全部类型显示「异常处理方式」；入边数 ≥ 2 的节点显示「等所有上游分支完成」开关（已开着的即使入边不足也显示），开了这个开关的节点在画布上带「等齐」小标记（2026-12-25 并行汇合批 3）。
 
 (b) `docs/update-log.md` 的 `## Unreleased`：
 
@@ -1341,7 +1339,7 @@ Below a loop it behaves the same way on every pass: a branch that ran on an earl
 
 清单最上面加这一条（英文，与既有条目同一体例）：
 ```text
-- Workflow editor, node settings: "On-error strategy" — "Abort the flow" or "Continue with default value" — can now be set on every node type, not only on LLM nodes; until now the editor did not offer it anywhere else. The setting for a node that waits for all incoming branches ("Wait for all incoming branches") is in the same place: select a node with two or more incoming connections and turn it on, and the node then carries a small "Waits" badge on the canvas. A waiting node must not be on a loop — the editor reports it in the issues list. Switching a node's type keeps both settings.
+- Workflow editor, node settings: "On-error strategy" — "Abort the flow" or "Continue with default value" — can now be set on every node type except start and approve nodes, not only on LLM nodes; until now the editor did not offer it anywhere else. The setting for a node that waits for all incoming branches ("Wait for all incoming branches") is in the same place: select a node with two or more incoming connections and turn it on, and the node then carries a small "Waits" badge on the canvas. A waiting node must not be on a loop — the editor reports it in the issues list. Switching a node's type keeps both settings; switching a node to an approve node drops its on-error strategy, which does not apply to approve nodes.
 ```
 
 (c) 设计文档 `2026-12-24-graph-parallel-join-error-isolation-design.md`：

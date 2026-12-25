@@ -146,6 +146,20 @@ function summaryOf(n: GraphNode): Partial<CanvasNode> {
   }
 }
 
+/** 与节点类型有关的两个可选标记：分支选项（llm / code 可 branch，其余
+ *  无输出模式）与等齐标记（只在开着时带；start 节点不带——没有入边，按
+ *  普通节点处理，设计裁定 9） */
+function flagsOf(n: GraphNode): Partial<CanvasNode> {
+  const branching =
+    (n.kind === "llm" || n.kind === "code") && n.outputMode === "branch";
+  return {
+    ...(branching ? { branchOptions: n.branchOptions ?? [] } : {}),
+    ...(n.waitForAll === true && n.kind !== "start"
+      ? { waitForAll: true }
+      : {}),
+  };
+}
+
 /** 拓扑分层（BFS）：层距 320 / 层内距 140，起点 {80,80}；环按首达层放置 */
 export function autoLayout(json: GraphJson): Record<string, XY> {
   const incoming = new Map<string, string[]>();
@@ -206,14 +220,7 @@ export function toCanvas(
     kind: n.kind,
     name: n.name,
     ...summaryOf(n),
-    // 分支选项与 kind 无关（llm/code 可 branch，其余无输出模式）
-    ...((n.kind === "llm" || n.kind === "code") && n.outputMode === "branch"
-      ? { branchOptions: n.branchOptions ?? [] }
-      : {}),
-    // 等齐标记只在开着时带；start 节点不带（没有入边，按普通节点处理——设计裁定 9）
-    ...(n.waitForAll === true && n.kind !== "start"
-      ? { waitForAll: true }
-      : {}),
+    ...flagsOf(n),
     isEntry: !hasIncoming.has(n.id),
     position: layouts[n.id] ?? { x: 80, y: 80 },
   }));

@@ -670,13 +670,11 @@ describe("useRunNodeStatus", () => {
 
 (b) `tests/ai/graph-canvas-readonly.test.tsx`：
 
-- `renderCanvas` 加第三个参数（透传给 `GraphCanvas` 的额外 props）：
+- `renderCanvas` 加第三个参数（透传给 `GraphCanvas` 的额外 props；类型另起别名 `ExtraProps`，为了让签名保持一行——参数直接写 `Record<string, unknown>` 时 prettier 把签名折成五行，夹具会到 22 行；`{...extra}` 在 `extra` 为 `undefined` 时展开为空）：
   ```tsx
-  function renderCanvas(
-    spy: CanvasSpy,
-    readOnly?: boolean,
-    extra: Record<string, unknown> = {},
-  ) {
+  type ExtraProps = Record<string, unknown>;
+
+  function renderCanvas(spy: CanvasSpy, readOnly?: boolean, extra?: ExtraProps) {
     render(
       <GraphCanvas
         graph={graph}
@@ -832,6 +830,30 @@ export function useRunNodeStatus(
   }
   ```
 - `nodes` 的 useMemo 里，注释「试运行实时高亮（globals.css 的 node-running 描边脉冲）」与其下三行的展开换成一行 `...liveNodeProps(n.id, runningNodeIds, degradedNodeIds),`（注释改成「试运行实时高亮：运行中脉冲 / 降级描边」）；deps 数组加 `degradedNodeIds`。文件头注释补一句。
+- deps 数组有七项之后 prettier 会把它折成九行，而 `CanvasFlow` 是 297 行的存量超限函数——多出来的七行要用同等抽取抵掉。把终点节点那个分支（`n.id === END_NODE_ID` 后面的整个对象字面量）抽成 `liveNodeProps` 之后的小函数，memo 里换成一行 `? endMarkerNode(n, selectedId, readOnly)`：
+
+```ts
+/** 终点标记节点：END 可拖拽调布局（落点持久化 graphJson.endPosition），
+ *  仍不可删（终点语义由边声明，删标记无意义）；只读运行模式下一并禁拖 */
+function endMarkerNode(
+  n: CanvasNode,
+  selectedId: string | null,
+  readOnly?: boolean,
+): EndMarkerNode {
+  return {
+    id: n.id,
+    type: "end",
+    position: n.position,
+    data: {},
+    selected: n.id === selectedId,
+    draggable: !readOnly,
+    deletable: false,
+  };
+}
+```
+
+改完 `CanvasFlow` 292 行（比改前短）、memo 回调 18 行——请数一遍并写进报告。
+（执行期订正，2026-12-25：原文只写「deps 数组加 `degradedNodeIds`」，没数 prettier 的折行——实现者按约束上报 `CanvasFlow` 297 → 304，控制器裁定，同任务 1 的 `toCanvas`。）
 
 (c) `GraphEditorView.tsx`：把「运行实时高亮」那一整段（`const [nodeStatus, setNodeStatus] = useState…` 起，到订阅的 `useEffect` 的 `}, [graphId, isNew]);` 止）换成：
 

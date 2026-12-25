@@ -7,7 +7,7 @@
  * window.ipcRenderer.on，按 preload 契约注册的回调收 (event, payload) 两参。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 
 const listeners = new Map<string, (e: unknown, p: unknown) => void>();
 vi.stubGlobal("ipcRenderer", {
@@ -49,8 +49,11 @@ describe("useRunNodeStatus", () => {
     const { result } = renderHook(() => useRunNodeStatus(1, true));
     status(5, "a", "running");
     await waitFor(() => expect(result.current.runningNodeIds).toEqual(["a"]));
-    status(5, "z", "running", 2);
-    status(5, "z", "degraded", 2);
+    // 包进 act：act 之外推送后同步读到的仍是旧值，负断言会空过（任务 3 评审 Important 1）
+    act(() => {
+      status(5, "z", "running", 2);
+      status(5, "z", "degraded", 2);
+    });
     expect(result.current.runningNodeIds).toEqual(["a"]);
     expect(result.current.degradedNodeIds).toEqual([]);
   });

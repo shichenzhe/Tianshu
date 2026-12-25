@@ -807,6 +807,12 @@ describe("clipDetail 留首尾", () => {
     expect(out.endsWith("尾行")).toBe(true);
     expect(out).toContain("…（已省略 2002 字符）…");
   });
+
+  it("恰好超一个字符也标注；奇数上限头部多留一个", () => {
+    const overByOne = clipDetail("x".repeat(1001), 1000);
+    expect(overByOne).toContain("…（已省略 1 字符）…");
+    expect(clipDetail("abcdefgh", 5)).toBe("abc…（已省略 3 字符）…gh");
+  });
 });
 
 describe("testSingleNode", () => {

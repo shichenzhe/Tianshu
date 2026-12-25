@@ -1078,6 +1078,8 @@ describe("iterate 增强", () => {
     );
     expect(allBad).toBe("failed");
     expect(lastUpdate().data.error).toMatch(/node:loop iterate_all_failed/);
+    // 各项原因进了错误详情（trace 条目的 error.detail）
+    expect(traceOf()[0].error.detail).toMatch(/^#0 bad: /);
   });
 });
 
@@ -1148,6 +1150,32 @@ describe("testSingleNode（单节点测试）", () => {
       expect(result.detail).toContain("HEAD");
       expect(result.detail).toContain("TAIL-LINE");
       expect(result.detail).not.toContain("已省略");
+    }
+  });
+
+  it("代码节点 stderr 超过 64KB：详情留首尾并标注省略了多少，末尾的报错还在", async () => {
+    const { testSingleNode } =
+      await import("../../electron/domains/ai/orchestration/graph-executor");
+    const result = await testSingleNode({
+      node: {
+        ...loudNode,
+        // 末尾那行隔 200ms 再写（理由同共享包的 code-exec-script.test.ts）
+        script: `console.error("HEAD" + "x".repeat(70000));
+await new Promise((resolve) => setTimeout(resolve, 200));
+console.error("TAIL-LINE");
+process.exitCode = 2;`,
+      },
+      inputs: {},
+      nodes: {},
+      workspace: { id: 9, directoryPath: workspaceDir },
+      userId: 1,
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.detail?.startsWith("HEADxxxx")).toBe(true);
+      expect(result.detail?.slice(-20)).toContain("TAIL-LINE");
+      expect(result.detail).toContain("…（已省略 ");
+      expect(result.detail?.length).toBeLessThanOrEqual(64 * 1024);
     }
   });
 });

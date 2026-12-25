@@ -8,6 +8,7 @@ import { graphExecutor } from "../executor";
 
 import {
   GraphNodeFailure,
+  clipDetail,
   evalCondition,
   parseIterateCount,
   runSubflowGraph,
@@ -36,11 +37,7 @@ export function makeIterateNodeHandler(
       const { slots, failures } = await runIterateRounds(node, state, ctx);
       const outputs = slots.filter((slot): slot is string => slot !== null);
       if (outputs.length === 0) {
-        throw new GraphNodeFailure(
-          node.id,
-          "iterate_all_failed",
-          "全部项执行失败（详见子工作流运行记录与 errorOutput 死信）",
-        );
+        throw allItemsFailed(node, failures);
       }
       const output = outputs.join("\n");
       // 死信输出（continue 模式失败项清单）：下游 {{nodes.<id>.errorOutput}}
@@ -58,6 +55,20 @@ export function makeIterateNodeHandler(
       throw failure;
     }
   };
+}
+
+/** 全部项失败：各项原因（死信行）进 detail，trace 与弹窗的「错误详情」
+ *  可查——全败时没有写死信输出，原先那句指引指向的东西并不存在 */
+function allItemsFailed(
+  node: IterateNode,
+  failures: string[],
+): GraphNodeFailure {
+  return new GraphNodeFailure(
+    node.id,
+    "iterate_all_failed",
+    "全部项执行失败（各项原因见错误详情）",
+    clipDetail(failures.join("\n")),
+  );
 }
 
 /** 单轮执行：item/index/carry 注入子工作流（carry=上一轮输出 trim 值，

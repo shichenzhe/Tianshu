@@ -27,6 +27,7 @@ import {
   type NodeContext,
   type NodeOutput,
 } from "../node-support";
+import { createTailKeeper } from "./output-collector";
 
 /** 代码节点解释器映射（python 缺省 python，节点 pythonCommand 可切
  * python3；无内嵌运行时，缺装报 interpreter_missing 引导） */
@@ -42,7 +43,8 @@ export const SCRIPT_SUFFIX: Record<CodeNode["language"], string> = {
   bash: "sh",
 };
 
-/** 代码输出收集上限（stdout/stderr 各自），超出丢弃防撑爆 DB/渲染层 */
+/** 代码输出收集上限（stdout / stderr 各自 64KB）：stdout 超出即丢弃后续；
+ * stderr 超出留首尾并标注省略了多少（output-collector） */
 export const CODE_OUTPUT_LIMIT = 64 * 1024;
 
 export interface CodeRunOutcome {
@@ -174,6 +176,7 @@ export function execScript(
       timedOut: false,
       aborted: false,
     };
+    const errTail = createTailKeeper(CODE_OUTPUT_LIMIT);
     // detached + 进程组击杀：脚本解释器（bash 等）会 fork 子进程，单杀
     // 主进程后孤儿持有 stdio 管道，close 要等孤儿童自然退出——超时/中止
     // 必须杀整组（win32 无负 pid，退回单杀）
@@ -196,6 +199,7 @@ export function execScript(
     const settle = () => {
       clearTimeout(timer);
       opts.signal.removeEventListener("abort", killGroup);
+      outcome.stderr = errTail.text();
     };
     const timer = setTimeout(() => {
       outcome.timedOut = true;
@@ -207,11 +211,7 @@ export function execScript(
         outcome.stdout += chunk.toString();
       }
     });
-    child.stderr?.on("data", (chunk: Buffer) => {
-      if (outcome.stderr.length < CODE_OUTPUT_LIMIT) {
-        outcome.stderr += chunk.toString();
-      }
-    });
+    child.stderr?.on("data", (chunk: Buffer) => errTail.push(chunk.toString()));
     // 子进程先死（超时击杀/解释器缺失）后写 stdin 触发 EPIPE——流错误
     // 无监听器会升级为进程级未捕获异常，全部吞掉（结果经 close 归口）
     for (const stream of [child.stdin, child.stdout, child.stderr]) {

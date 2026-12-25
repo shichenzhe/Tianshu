@@ -32,7 +32,7 @@ export type GraphRunUpdatedPayload = GraphRunUpdatedWirePayload;
  */
 export type GraphRunProjectionState = GraphRunUpdatedPayload['state'];
 
-/** 节点级状态（试运行画布高亮同源三态） */
+/** 节点级状态（试运行画布高亮同源四态：running / success / failed / degraded） */
 export type GraphNodeRunStatus = NonNullable<
   GraphRunUpdatedPayload['progress']
 >['nodeStatus'];

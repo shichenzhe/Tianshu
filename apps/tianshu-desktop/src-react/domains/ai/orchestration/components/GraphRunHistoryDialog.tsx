@@ -1,5 +1,5 @@
 // src-react/domains/ai/orchestration/components/GraphRunHistoryDialog.tsx
-/** 图运行历史弹窗:GraphApi.runs 分页;graphs-changed(试运行收尾)与
+/** 图运行历史弹窗:GraphApi.runs 分页;graphs-changed(运行行创建 / 收尾后)与
  * tasks-changed(挂图任务运行收尾)双通道失效(app 级 registerQueryInvalidation
  * 前缀覆盖 runs 子 key);行点击展开节点轨迹(spec §4);running 行内嵌手工
  * 中断按钮(cancelTestRun,收尾事件自动刷新状态);failed 行内嵌「从断点
@@ -19,7 +19,6 @@ import {
   Square,
 } from "lucide-react";
 import IconTooltip from "@/components/common/icon-tooltip";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -36,26 +35,9 @@ import {
   triggerTypeKey,
 } from "@/domains/ai/automation/lib/run-display";
 import { GraphApi } from "../api/orchestration.api";
-import {
-  degradedNodes,
-  degradedTooltip,
-  type DegradedNode,
-} from "../lib/trace-degrade";
+import { degradedNodes, degradedTooltip } from "../lib/trace-degrade";
+import { DegradedMarker, GraphRunStatusBadge } from "./graph-run-status";
 import GraphRunTraceView, { parseTrace } from "./GraphRunTraceView";
-
-/** 「含降级节点」小标记：悬停列出降级的节点与原因 */
-function DegradedMarker({ nodes }: { nodes: DegradedNode[] }) {
-  const { t } = useTranslation(["chat"]);
-  return (
-    <Badge
-      variant="outline"
-      className="border-degraded/40 bg-degraded/10 text-degraded"
-      title={degradedTooltip(nodes, t)}
-    >
-      {t("chat:orchestration.runs.degradedMarker")}
-    </Badge>
-  );
-}
 
 /** 成功行的状态格：成功徽标；这次运行里有降级过的节点时旁边加小标记
  *  （数据从 trace 现算，不加列） */
@@ -64,10 +46,10 @@ function SuccessCell({ run }: { run: RunRecord }) {
   const degraded = degradedNodes(parseTrace(run.graphTrace));
   return (
     <span className="flex items-center gap-1.5">
-      <Badge className="bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300 border-0">
-        {t("chat:automation.runs.statusSuccess")}
-      </Badge>
-      {degraded.length > 0 && <DegradedMarker nodes={degraded} />}
+      <GraphRunStatusBadge status="success" />
+      {degraded.length > 0 && (
+        <DegradedMarker title={degradedTooltip(degraded, t)} />
+      )}
     </span>
   );
 }
@@ -208,12 +190,10 @@ export default function GraphRunHistoryDialog({
                             )}
                             {run.status === "failed" && (
                               <span className="flex items-center gap-1.5">
-                                <Badge
-                                  variant="destructive"
+                                <GraphRunStatusBadge
+                                  status="failed"
                                   title={localizeRunError(run.error, t)}
-                                >
-                                  {t("chat:automation.runs.statusFailed")}
-                                </Badge>
+                                />
                                 <IconTooltip
                                   label={t(
                                     "chat:orchestration.resumeRun.button",
@@ -243,26 +223,19 @@ export default function GraphRunHistoryDialog({
                               </p>
                             )}
                             {run.status === "skipped" && (
-                              <Badge variant="secondary">
-                                {t("chat:automation.runs.statusSkipped")}
-                              </Badge>
+                              <GraphRunStatusBadge status="skipped" />
                             )}
                             {run.status === "interrupted" && (
-                              <Badge
-                                variant="outline"
-                                className="border-primary-active/40 text-primary-active"
+                              <GraphRunStatusBadge
+                                status="interrupted"
                                 title={t(
                                   "chat:orchestration.trace.awaitApproval",
                                 )}
-                              >
-                                {t("chat:automation.runs.statusInterrupted")}
-                              </Badge>
+                              />
                             )}
                             {run.status === "running" && (
                               <span className="flex items-center gap-1.5">
-                                <Badge variant="outline">
-                                  {t("chat:automation.runs.statusRunning")}
-                                </Badge>
+                                <GraphRunStatusBadge status="running" />
                                 <IconTooltip
                                   label={t(
                                     "chat:orchestration.testRun.cancelRun",

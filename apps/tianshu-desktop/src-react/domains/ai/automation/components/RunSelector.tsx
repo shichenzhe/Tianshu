@@ -9,6 +9,7 @@ import type { RunOwner } from "@tianshu/core/run-session";
 import { Badge } from "@/components/ui/badge";
 import { AutomationApi, type RunRecord } from "../api/automation.api";
 import { GraphApi } from "../../orchestration/api/orchestration.api";
+import { runStatusKey } from "../lib/run-display";
 
 export function runPageQueryKey(owner: RunOwner, page: number) {
   return ["automation", "runSessionRuns", owner.kind, owner.ownerId, page];
@@ -22,7 +23,6 @@ export function queryRunPage(owner: RunOwner, page: number) {
 
 export function RunStatusBadge({ status }: { status: RunRecord["status"] }) {
   const { t } = useTranslation(["chat"]);
-  const label = `status${status[0].toUpperCase()}${status.slice(1)}`;
   const variant =
     status === "failed"
       ? "destructive"
@@ -31,7 +31,7 @@ export function RunStatusBadge({ status }: { status: RunRecord["status"] }) {
         : "outline";
   return (
     <Badge variant={variant} className="shrink-0">
-      {t(`chat:automation.runs.${label}`)}
+      {t(runStatusKey(status))}
     </Badge>
   );
 }

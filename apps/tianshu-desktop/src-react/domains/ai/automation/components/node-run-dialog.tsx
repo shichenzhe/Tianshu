@@ -37,6 +37,12 @@ import {
 import { MessageImage } from "@/domains/ai/chat/components/MessageImage";
 import type { TraceEntry } from "@/domains/ai/orchestration/components/GraphRunTraceView";
 import FallbackNotice from "@/domains/ai/orchestration/components/trace-fallback-notice";
+import { DegradedMarker } from "@/domains/ai/orchestration/components/graph-run-status";
+import {
+  degradedNodes,
+  degradedTooltip,
+  isDegradedEntry,
+} from "@/domains/ai/orchestration/lib/trace-degrade";
 import {
   drillableOccurrenceCount,
   matchNodeRunRow,
@@ -147,6 +153,19 @@ function DeadLetterBlock({ text }: { text: string }) {
   );
 }
 
+/** 摘要页顶部：状态徽标；这个节点降级过时旁边加「含降级节点」小标记（悬停是本节点的原因） */
+function EntryStatusBadges({ entry }: { entry: TraceEntry }) {
+  const { t } = useTranslation(["chat"]);
+  return (
+    <span className="flex items-center gap-1.5">
+      <RunStatusBadge status={entry.status} />
+      {isDegradedEntry(entry) && (
+        <DegradedMarker title={degradedTooltip(degradedNodes([entry]), t)} />
+      )}
+    </span>
+  );
+}
+
 /** 摘要页：状态徽标 + 开始时间 + 耗时 + tokens（有则显示）+ 轮次标签
  * （多轮节点）；降级注记（fallback/notifySkipped）追加标注——成功节点
  * 也可能带降级信息 */
@@ -163,7 +182,7 @@ function SummaryPanel({
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <RunStatusBadge status={entry.status} />
+        <EntryStatusBadges entry={entry} />
         <span className="text-sm text-muted-foreground">
           {formatDateTime(entry.startedAt)}
         </span>

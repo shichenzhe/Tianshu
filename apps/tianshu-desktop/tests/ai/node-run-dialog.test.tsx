@@ -194,3 +194,35 @@ describe("NodeRunDialog 降级继续标注（并行汇合批 4）", () => {
     );
   });
 });
+
+describe("NodeRunDialog 摘要页的降级标记（工作流列表第 1 批 Task 3）", () => {
+  const MARKER = "chat:orchestration.runs.degradedMarker";
+
+  it("节点降级过（success + fallback）：顶部成功徽标旁有「含降级节点」小标记，悬停是本节点的原因", async () => {
+    runNodes.mockResolvedValue([]);
+    const degraded: TraceEntry[] = [
+      {
+        id: "fetch",
+        name: "抓取",
+        status: "success",
+        startedAt: "2026-12-25T08:00:00.000Z",
+        durationMs: 12,
+        outputPreview: "默认值",
+        fallback: { code: "http_500", message: "服务端错误" },
+      },
+    ];
+    renderDialog(0, degraded);
+    const marker = await screen.findByText(MARKER);
+    // 替身 t 直返 key：悬停文字只能是清单那一行的文案键
+    expect(marker.getAttribute("title")).toBe(
+      "chat:orchestration.runs.degradedLine",
+    );
+  });
+
+  it("普通成功条目没有小标记", async () => {
+    runNodes.mockResolvedValue([]);
+    renderDialog(0, trace);
+    expect(await screen.findByText(INPUT_TAB)).toBeTruthy();
+    expect(screen.queryByText(MARKER)).toBeNull();
+  });
+});

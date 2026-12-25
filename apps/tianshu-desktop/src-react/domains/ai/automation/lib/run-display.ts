@@ -46,3 +46,8 @@ const TRIGGER_KEYS: Record<string, string> = {
 export function triggerTypeKey(triggerType: string): string {
   return TRIGGER_KEYS[triggerType] ?? TRIGGER_KEYS.schedule;
 }
+
+/** 运行状态 → 徽标文案键（success → statusSuccess…首字母大写拼出来） */
+export function runStatusKey(status: string): string {
+  return `chat:automation.runs.status${status[0].toUpperCase()}${status.slice(1)}`;
+}

@@ -405,6 +405,31 @@ describe("RunStepLog 步骤行（经容器步骤视图）", () => {
     expect(onSelectOccurrence).toHaveBeenCalledWith(1);
   });
 
+  it("降级条目：圆点用降级色、行里带「降级继续」小字；普通成功行不受影响", () => {
+    renderSteps({
+      trace: [
+        makeTraceEntry("llm", {
+          fallback: { code: "LLM_TIMEOUT", message: "timeout" },
+        }),
+        makeTraceEntry("start"),
+      ],
+    });
+    const dotOf = (row: HTMLElement) =>
+      row.querySelector(".rounded-full") as HTMLElement;
+    const degradedRow = screen.getByTestId("run-step-row-0");
+    expect(dotOf(degradedRow).className).toContain("bg-degraded");
+    expect(
+      within(degradedRow).getByText("chat:automation.runs.statusDegraded"),
+    ).toBeTruthy();
+    const successRow = screen.getByTestId("run-step-row-1");
+    expect(dotOf(successRow).className).toBe(
+      "h-2 w-2 shrink-0 rounded-full bg-primary",
+    );
+    expect(
+      within(successRow).queryByText("chat:automation.runs.statusDegraded"),
+    ).toBeNull();
+  });
+
   it("空 trace 显示空态提示", () => {
     renderSteps({ trace: [] });
     expect(screen.getByText("chat:orchestration.trace.empty")).toBeTruthy();

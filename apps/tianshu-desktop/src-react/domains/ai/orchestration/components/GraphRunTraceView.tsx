@@ -54,7 +54,12 @@ import {
   type GraphNodeStepRecord,
   type GraphRunNodeRow,
 } from "../api/orchestration.api";
-import { isDegradedEntry, rowTone, type RowTone } from "../lib/trace-degrade";
+import {
+  DOT_CLASSES,
+  isDegradedEntry,
+  rowTone,
+  TEXT_CLASSES,
+} from "../lib/trace-degrade";
 import FallbackNotice from "./trace-fallback-notice";
 
 export interface TraceEntry {
@@ -87,21 +92,6 @@ export interface TraceEntry {
    * payload——summary 已模板渲染，审批卡展示；决议走恢复通道 */
   interrupt?: { nodeId: string; summary: string };
 }
-
-const DOT_CLASSES: Record<RowTone, string> = {
-  success: "bg-primary",
-  failed: "bg-destructive",
-  skipped: "bg-muted-foreground/40",
-  interrupted: "bg-primary-active",
-  degraded: "bg-degraded",
-};
-const TEXT_CLASSES: Record<RowTone, string> = {
-  success: "text-primary",
-  failed: "text-destructive",
-  skipped: "text-muted-foreground",
-  interrupted: "text-primary-active",
-  degraded: "text-degraded",
-};
 
 /** graphTrace JSON 列 → 轨迹数组;空/非法容错为空集(老 run 无 trace) */
 export function parseTrace(raw: string | undefined): TraceEntry[] {

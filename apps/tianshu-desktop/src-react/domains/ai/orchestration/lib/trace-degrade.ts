@@ -1,7 +1,8 @@
 /**
  * 降级判定与清单（并行汇合批 4，设计 §8）：节点失败后按出错策略以默认值
  * 继续，在 trace 里的形态是 success + fallback。运行拓扑画布、轨迹视图、
- * 运行记录列表共用这一份判定，不各自再写一遍。
+ * 运行记录列表共用这一份判定，不各自再写一遍；轨迹视图与步骤日志的圆点
+ * 取色表（按色调 RowTone）也放在这里。
  */
 import type { TraceEntry } from "../components/GraphRunTraceView";
 
@@ -48,6 +49,23 @@ export type RowTone = TraceEntry["status"] | "degraded";
 export function rowTone(entry: TraceEntry): RowTone {
   return isDegradedEntry(entry) ? "degraded" : entry.status;
 }
+
+/** 状态圆点的取色（轨迹视图与运行详情的步骤日志共用） */
+export const DOT_CLASSES: Record<RowTone, string> = {
+  success: "bg-primary",
+  failed: "bg-destructive",
+  skipped: "bg-muted-foreground/40",
+  interrupted: "bg-primary-active",
+  degraded: "bg-degraded",
+};
+/** 节点名文字的取色（轨迹视图） */
+export const TEXT_CLASSES: Record<RowTone, string> = {
+  success: "text-primary",
+  failed: "text-destructive",
+  skipped: "text-muted-foreground",
+  interrupted: "text-primary-active",
+  degraded: "text-degraded",
+};
 
 /** 运行记录「含降级节点」的悬停清单：一行一个节点——名称（多轮降级标出
  *  次数）、原因；行里的分隔符走文案键（中英文的冒号不一样） */

@@ -62,7 +62,6 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { Switch } from "@/components/ui/switch";
-import { on } from "@/lib/ipc";
 import { usePageHeader } from "@/components/layout/page-header.store";
 import {
   normalizeGraph,
@@ -73,7 +72,6 @@ import {
 } from "../api/graph.schema";
 import {
   GraphApi,
-  NODE_STATUS_EVENT,
   type GraphRecord,
   type GraphTemplate,
 } from "../api/orchestration.api";
@@ -88,6 +86,7 @@ import NodePropertiesPanel, {
   edgeRefMatches,
 } from "../components/NodePropertiesPanel";
 import NodeTestDialog from "../components/NodeTestDialog";
+import { useRunNodeStatus } from "../hooks/use-run-node-status";
 import {
   applyPositions,
   autoLayout,
@@ -404,34 +403,8 @@ export default function GraphEditorView() {
   useEffect(() => {
     setBoundAiSessionId(record?.aiSessionId ?? undefined);
   }, [record?.aiSessionId]);
-  // ── 运行实时高亮：executor 逐节点推状态，按图过滤 ──
-  const [nodeStatus, setNodeStatus] = useState<Record<string, string>>({});
-  const runningNodeIds = useMemo(
-    () =>
-      Object.entries(nodeStatus)
-        .filter(([, status]) => status === "running")
-        .map(([nodeId]) => nodeId),
-    [nodeStatus],
-  );
-  useEffect(() => {
-    if (isNew) {
-      return;
-    }
-    return on(NODE_STATUS_EVENT, (_event, payload) => {
-      const status = payload as {
-        graphId: number;
-        nodeId: string;
-        status: string;
-      };
-      if (status.graphId !== graphId) {
-        return;
-      }
-      setNodeStatus((current) => ({
-        ...current,
-        [status.nodeId]: status.status,
-      }));
-    });
-  }, [graphId, isNew]);
+  // ── 运行实时高亮：订阅节点状态推送，给出运行中与降级两组节点 ──
+  const { runningNodeIds, degradedNodeIds } = useRunNodeStatus(graphId, !isNew);
 
   // 单节点测试弹窗（选中节点时顶栏按钮可用）
   const [nodeTestOpen, setNodeTestOpen] = useState(false);
@@ -1451,6 +1424,7 @@ export default function GraphEditorView() {
                 onRemoveEdge={removeEdgeById}
                 focusNodeId={focusNodeId}
                 runningNodeIds={runningNodeIds}
+                degradedNodeIds={degradedNodeIds}
               />
             </GraphHasStartContext.Provider>
           </div>

@@ -97,7 +97,11 @@ function makeSpy(): CanvasSpy {
   };
 }
 
-function renderCanvas(spy: CanvasSpy, readOnly?: boolean) {
+function renderCanvas(
+  spy: CanvasSpy,
+  readOnly?: boolean,
+  extra: Record<string, unknown> = {},
+) {
   render(
     <GraphCanvas
       graph={graph}
@@ -111,6 +115,7 @@ function renderCanvas(spy: CanvasSpy, readOnly?: boolean) {
       onRemoveNode={spy.onRemoveNode}
       onRemoveEdge={spy.onRemoveEdge}
       {...(readOnly === undefined ? {} : { readOnly })}
+      {...extra}
     />,
   );
 }
@@ -357,15 +362,40 @@ describe("GraphCanvas 自持样式（真实视口回归守卫）", () => {
     expect(source).toContain("@xyflow/react/dist/style.css");
   });
 
-  it("降级色令牌、它的暗色覆盖与试运行降级描边都写在 globals.css 里", async () => {
+  it("降级色令牌与描边规则在 globals.css 里，暗色覆盖在 skins.css 里", async () => {
     const { readFile } = await import("node:fs/promises");
     const { resolve } = await import("node:path");
-    const css = await readFile(
-      resolve(__dirname, "../../src-react/styles/globals.css"),
-      "utf-8",
+    const read = (name: string) =>
+      readFile(resolve(__dirname, `../../src-react/styles/${name}`), "utf-8");
+    const globals = await read("globals.css");
+    const skins = await read("skins.css");
+    // 锚定 @theme 块：工具类能不能编译全靠这一条声明
+    expect(globals).toMatch(/@theme\s*\{[^}]*--color-degraded:/);
+    expect(globals).not.toMatch(
+      /\[data-mode="dark"\]\s*\{[^}]*--color-degraded:/,
     );
-    expect(css).toContain("--color-degraded:");
-    expect(css).toMatch(/\[data-mode="dark"\]\s*\{[^}]*--color-degraded:/);
-    expect(css).toContain(".react-flow__node.node-degraded");
+    expect(globals).toContain(".react-flow__node.node-degraded");
+    expect(skins).toMatch(/\[data-mode="dark"\]\s*\{[^}]*--color-degraded:/);
+  });
+});
+
+describe("GraphCanvas 试运行实时描边（并行汇合批 4）", () => {
+  /** 渲染后取 llm 节点的 className（没带 className 这个键就是 undefined） */
+  const nodeClass = (extra: Record<string, unknown>) => {
+    cleanup();
+    renderCanvas(makeSpy(), undefined, extra);
+    return flowNodes().find((n) => n.id === "llm")?.className;
+  };
+
+  it("运行中的节点带 node-running；降级的带 node-degraded；两者都在时运行中优先", () => {
+    expect(nodeClass({ runningNodeIds: ["llm"] })).toBe("node-running");
+    expect(nodeClass({ degradedNodeIds: ["llm"] })).toBe("node-degraded");
+    expect(
+      nodeClass({ runningNodeIds: ["llm"], degradedNodeIds: ["llm"] }),
+    ).toBe("node-running");
+  });
+
+  it("都不传：节点不带 className（编辑器调用点的旧行为）", () => {
+    expect(nodeClass({})).toBeUndefined();
   });
 });

@@ -170,9 +170,8 @@ const RUN_BORDER_CLASS: Record<NodeRunState["status"], string> = {
   degraded: "border-degraded",
 };
 
-/** 卡片描边：runState 在场时状态描边优先（success 主题色 / failed 危险
- * 色 / skipped 边框色，选中态叠加 ring）；否则维持编辑态（选中主题色、
- * start emerald、普通边框色） */
+/** 卡片描边：runState 在场时按 `RUN_BORDER_CLASS` 取状态描边（选中态叠加
+ * ring）；否则维持编辑态（选中主题色、start emerald、普通边框色） */
 function cardBorderClass(
   selected: boolean,
   kind: CanvasNode["kind"],

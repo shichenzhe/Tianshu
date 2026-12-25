@@ -11,6 +11,9 @@
  * 只读运行模式（Task 3，readOnly）：禁拖/禁连/禁删/隐藏新增、回调不
  * 外抛，保留缩放/MiniMap/点击选择/focusNodeId；nodeStates 叠加末次
  * 运行状态进节点 data.runState。编辑器调用处缺省不传——零行为变化。
+ * 试运行实时高亮（并行汇合批 4）：runningNodeIds / degradedNodeIds 两组
+ * 节点分别带 node-running 脉冲与 node-degraded 降级描边（globals.css），
+ * 运行中优先。
  */
 import {
   useCallback,
@@ -83,6 +86,8 @@ export interface GraphCanvasProps {
   focusNodeId?: string | null;
   /** 运行中节点（试运行实时高亮，描边脉冲） */
   runningNodeIds?: string[];
+  /** 降级的节点（试运行实时描边：静态降级色描边，并行汇合批 4） */
+  degradedNodeIds?: string[];
   /** 只读运行模式（Task 3 运行拓扑）：禁拖/禁连/禁删/隐藏新增，回调
    * 不外抛；保留缩放/MiniMap/点击选择/focusNodeId 定位。编辑器调用处
    * 缺省不传——零行为变化 */
@@ -104,6 +109,21 @@ function buildCardData(
 ): CardNode["data"] {
   const runState = nodeStates?.get(node.id);
   return { canvas: node, ...(runState ? { runState } : {}) };
+}
+
+/** 试运行实时描边（globals.css 的 node-running 脉冲 / node-degraded 静态
+ *  描边）：运行中优先；都不是就不带 className 这个键 */
+function liveNodeProps(
+  id: string,
+  running?: string[],
+  degraded?: string[],
+): { className?: "node-running" | "node-degraded" } {
+  const live = running?.includes(id)
+    ? "node-running"
+    : degraded?.includes(id)
+      ? "node-degraded"
+      : undefined;
+  return live ? { className: live } : {};
 }
 
 const MOVE_DEBOUNCE_MS = 300;
@@ -128,6 +148,7 @@ function CanvasFlow({
   onRemoveEdge,
   focusNodeId,
   runningNodeIds,
+  degradedNodeIds,
   readOnly,
   nodeStates,
 }: GraphCanvasProps) {
@@ -168,13 +189,19 @@ function CanvasFlow({
               // 只读运行模式：节点不可拖不可删（「不可编辑」落地，
               // @xyflow/react 12.12 无 nodesEditable prop）
               ...(readOnly ? { draggable: false, deletable: false } : {}),
-              // 试运行实时高亮（globals.css 的 node-running 描边脉冲）
-              ...(runningNodeIds?.includes(n.id)
-                ? { className: "node-running" }
-                : {}),
+              // 试运行实时高亮：运行中脉冲 / 降级描边
+              ...liveNodeProps(n.id, runningNodeIds, degradedNodeIds),
             },
       ),
-    [canvas, selectedId, multiSelect, runningNodeIds, readOnly, nodeStates],
+    [
+      canvas,
+      selectedId,
+      multiSelect,
+      runningNodeIds,
+      degradedNodeIds,
+      readOnly,
+      nodeStates,
+    ],
   );
 
   const edges: Edge[] = useMemo(

@@ -33,6 +33,10 @@
   --color-accent-foreground: hsl(210 20% 94%);
   --color-destructive: hsl(0 70% 58%);
   --color-destructive-foreground: hsl(0 0% 98%);
+
+  /* 降级状态色（并行汇合批 4）：亮色值在 globals.css 的 @theme；暗色底上要亮 */
+  --color-degraded: hsl(42 92% 58%);
+
   --color-border: hsl(218 12% 22%);
   --color-input: hsl(218 12% 22%);
 

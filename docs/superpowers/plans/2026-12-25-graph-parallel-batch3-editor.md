@@ -252,9 +252,11 @@ describe.each(POLICY_KINDS)("出错策略：%s 节点", (kind) => {
   it("属性面板显示出错策略", () => {
     invokeMock.mockResolvedValue([]);
     renderPanel(g([named(FACTORY[kind]("n"))], []), "n");
+    // 可选链找不到时短路成 undefined 而非 null——not.toBeNull() 对它
+    // 照样通过，断言没有守护力，须用 toBeTruthy()
     expect(
       onErrorLabel()?.parentElement?.querySelector('[role="combobox"]'),
-    ).not.toBeNull();
+    ).toBeTruthy();
   });
 });
 
@@ -464,7 +466,7 @@ Expected: 32 passed。
 - [ ] **Step 5: 回归——同一个控件的既有用例**
 
 Run: `cd /d/workspace/Tianshu/apps/tianshu-desktop && npx vitest run tests/ai/graph-llm-fields.test.tsx tests/ai/graph-editor-view.test.tsx`
-Expected: 全过（`graph-llm-fields` 9 条、`graph-editor-view` 32 条；属性面板的既有用例不涉及出错策略，零变化）。
+Expected: 全过（`graph-llm-fields` 6 条、`graph-editor-view` 32 条；属性面板的既有用例不涉及出错策略，零变化）。
 
 - [ ] **Step 6: 提交**
 

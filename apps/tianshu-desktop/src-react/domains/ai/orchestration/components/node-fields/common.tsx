@@ -99,7 +99,7 @@ export function ErrorPolicyFields({ node, onPatch }: CommonFieldProps) {
 }
 
 /** 开关本体 + 它的 label（htmlFor 关联——读屏软件与测试都靠它拿到名字）；
- *  开着才留键（waitForAll: true），关掉删键——库里不出现 waitForAll: false */
+ *  开着才留键（waitForAll: true），关掉删键——这个开关不写 `waitForAll: false`（JSON 模式与 AI 面板仍可能写入；引擎、画布、面板都按 `=== true` 判，`false` 与缺省同义） */
 function WaitForAllToggle({ node, onPatch }: CommonFieldProps) {
   const { t } = useTranslation(["chat"]);
   return (

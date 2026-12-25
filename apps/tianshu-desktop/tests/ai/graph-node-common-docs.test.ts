@@ -120,4 +120,22 @@ describe("节点公共字段的文案与说明文字", () => {
     expect(skillMd).toMatch(/onError/);
     expect(skillMd).not.toContain("多入边不会等所有上游完成");
   });
+
+  it("技能文档：start / approve 只在出错策略上保持缺省，等齐与类型无关", () => {
+    const skill = skillDoc();
+    expect(skill).toContain("`waitForAll` 看节点是不是汇合点，与类型无关");
+    expect(skill).not.toContain("start / approve 保持缺省即可");
+    // 模板里的 errorOutput 是失败项死信，与节点配置里的默认值输出不是一回事
+    expect(skill).toContain("与节点配置里的 `errorOutput` 不是一回事");
+  });
+
+  it("等齐开关的说明提了环的限制；zh 指令的入边数不含糊", () => {
+    expect(String(editorOf(zhChat as Dict).waitForAllHint)).toContain(
+      "环上的节点不能开",
+    );
+    expect(String(editorOf(enChat as Dict).waitForAllHint)).toContain(
+      "A node on a loop cannot have it on",
+    );
+    expect(instructionOf(zhChat as Dict)).toContain("两条或更多入边");
+  });
 });

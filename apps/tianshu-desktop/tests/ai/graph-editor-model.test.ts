@@ -524,63 +524,93 @@ describe("代码节点编辑模型", () => {
     });
   });
 
-  describe("切换类型保留公共字段", () => {
-    /** 开了等齐、配了默认值的 llm 节点 */
-    const source = () => ({
+  it("分支配置的两条非缺省路径：分支但没配选项只带 outputMode；非分支源回到目标类型的缺省", () => {
+    const source = (outputMode: "branch" | "text") => ({
       version: 1 as const,
       inputSchema: {},
       nodes: [
         {
-          ...newNode("n"),
-          name: "汇总",
-          waitForAll: true,
-          onError: "defaultValue" as const,
-          errorOutput: "暂无",
+          id: "r",
+          name: "路由",
+          kind: "code" as const,
+          language: "bash" as const,
+          script: "echo",
+          timeoutMs: 30000,
+          outputMode,
+          branchOptions: [],
         },
       ],
       edges: [],
     });
-
-    it("等齐、出错策略与默认值跟着节点走", () => {
-      const next = switchNodeKind(source(), "n", "code");
-      expect(next.nodes[0]).toMatchObject({
-        kind: "code",
-        waitForAll: true,
-        onError: "defaultValue",
-        errorOutput: "暂无",
-      });
+    const branchNoOptions = switchNodeKind(source("branch"), "r", "llm");
+    expect(branchNoOptions.nodes[0]).toMatchObject({ outputMode: "branch" });
+    expect(branchNoOptions.nodes[0]).not.toHaveProperty("branchOptions");
+    const fromText = switchNodeKind(source("text"), "r", "llm");
+    // 与 llm 工厂的缺省一致（不是从源节点带过来的）
+    expect(fromText.nodes[0]).toMatchObject({
+      kind: "llm",
+      outputMode: "text",
     });
+    expect(fromText.nodes[0]).not.toHaveProperty("branchOptions");
+  });
+});
 
-    it("切到 approve 不带出错策略，等齐照带；从 approve 切出是缺省 abort", () => {
-      const asApprove = switchNodeKind(source(), "n", "approve");
-      expect(asApprove.nodes[0]).toMatchObject({
-        kind: "approve",
+describe("切换类型保留公共字段", () => {
+  /** 开了等齐、配了默认值的 llm 节点 */
+  const source = () => ({
+    version: 1 as const,
+    inputSchema: {},
+    nodes: [
+      {
+        ...newNode("n"),
+        name: "汇总",
         waitForAll: true,
-        onError: "abort",
-      });
-      expect(asApprove.nodes[0]).not.toHaveProperty("errorOutput");
-      const back = switchNodeKind(asApprove, "n", "http");
-      expect(back.nodes[0]).toMatchObject({
-        kind: "http",
-        waitForAll: true,
-        onError: "abort",
-      });
-    });
-
-    it("切到 start 不带等齐；来回切公共字段不丢", () => {
-      const toStart = switchNodeKind(source(), "n", "start");
-      expect(toStart.nodes[0]).not.toHaveProperty("waitForAll");
-      const roundTrip = switchNodeKind(
-        switchNodeKind(source(), "n", "code"),
-        "n",
-        "llm",
-      );
-      expect(roundTrip.nodes[0]).toMatchObject({
-        kind: "llm",
-        waitForAll: true,
-        onError: "defaultValue",
+        onError: "defaultValue" as const,
         errorOutput: "暂无",
-      });
+      },
+    ],
+    edges: [],
+  });
+
+  it("等齐、出错策略与默认值跟着节点走", () => {
+    const next = switchNodeKind(source(), "n", "code");
+    expect(next.nodes[0]).toMatchObject({
+      kind: "code",
+      waitForAll: true,
+      onError: "defaultValue",
+      errorOutput: "暂无",
+    });
+  });
+
+  it("切到 approve 不带出错策略，等齐照带；从 approve 切出是缺省 abort", () => {
+    const asApprove = switchNodeKind(source(), "n", "approve");
+    expect(asApprove.nodes[0]).toMatchObject({
+      kind: "approve",
+      waitForAll: true,
+      onError: "abort",
+    });
+    expect(asApprove.nodes[0]).not.toHaveProperty("errorOutput");
+    const back = switchNodeKind(asApprove, "n", "http");
+    expect(back.nodes[0]).toMatchObject({
+      kind: "http",
+      waitForAll: true,
+      onError: "abort",
+    });
+  });
+
+  it("切到 start 不带等齐；来回切公共字段不丢", () => {
+    const toStart = switchNodeKind(source(), "n", "start");
+    expect(toStart.nodes[0]).not.toHaveProperty("waitForAll");
+    const roundTrip = switchNodeKind(
+      switchNodeKind(source(), "n", "code"),
+      "n",
+      "llm",
+    );
+    expect(roundTrip.nodes[0]).toMatchObject({
+      kind: "llm",
+      waitForAll: true,
+      onError: "defaultValue",
+      errorOutput: "暂无",
     });
   });
 });

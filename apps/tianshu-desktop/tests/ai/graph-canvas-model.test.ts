@@ -46,6 +46,24 @@ describe("toCanvas", () => {
     expect(c.nodes.map((n) => n.id)).toEqual(["a", END_NODE_ID]);
     expect(c.edges).toEqual([]);
   });
+  it("start 节点带了 waitForAll 也不进画布模型（没有入边，按普通节点处理）", () => {
+    const c = toCanvas(
+      g(
+        [
+          {
+            id: "s",
+            name: "开始",
+            kind: "start",
+            variables: [],
+            waitForAll: true,
+          },
+        ],
+        [],
+      ),
+      {},
+    );
+    expect(c.nodes.find((n) => n.id === "s")).not.toHaveProperty("waitForAll");
+  });
   it("hybridSearch 节点映射画布：kind/检索词摘要，collection 缺省归空", () => {
     const hybrid = {
       id: "hs",

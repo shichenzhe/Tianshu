@@ -219,11 +219,11 @@ describe("start 与 approve 不显示出错策略", () => {
 });
 
 describe("等所有上游分支完成：按入边数显示的开关", () => {
-  /** a、b 两条入边汇入 j；extra 覆盖在 j 上 */
-  const fanIn = (extra: object = {}) =>
+  /** a、b 两条入边汇入 j（kind 缺省 merge）；extra 覆盖在 j 上 */
+  const fanIn = (extra: object = {}, kind: keyof typeof FACTORY = "merge") =>
     g(
       [
-        { ...named(FACTORY.merge("j")), ...extra },
+        { ...named(FACTORY[kind]("j")), ...extra },
         named(FACTORY.code("a")),
         named(FACTORY.code("b")),
       ],
@@ -249,7 +249,7 @@ describe("等所有上游分支完成：按入边数显示的开关", () => {
     const toggle = screen.getByRole("switch", { name: WAIT_FOR_ALL });
     expect(toggle.getAttribute("aria-checked")).toBe("true");
     fireEvent.click(toggle);
-    expect(patches).toEqual([["j", { waitForAll: undefined }]]);
+    expect(patches).toStrictEqual([["j", { waitForAll: undefined }]]);
     expect(toggle.getAttribute("aria-checked")).toBe("false");
   });
 
@@ -262,16 +262,19 @@ describe("等所有上游分支完成：按入边数显示的开关", () => {
     expect(patches).toContainEqual(["j", { waitForAll: true }]);
   });
 
+  /** c 只有一条入边（来自 a）；extra 覆盖在 c 上 */
+  const lone = (extra: object = {}) => [
+    { ...named(FACTORY.code("c")), ...extra },
+    named(FACTORY.code("a")),
+  ];
+  const loneEdges = [{ from: "a", to: "c" }];
+
   it("只有一条入边时不显示；已打开的照常显示，好让用户能关掉", () => {
     invokeMock.mockResolvedValue([]);
-    const nodes = (extra: object) => [
-      { ...named(FACTORY.code("c")), ...extra },
-      named(FACTORY.code("a")),
-    ];
-    renderPanel(g(nodes({}), [{ from: "a", to: "c" }]), "c");
+    renderPanel(g(lone(), loneEdges), "c");
     expect(screen.queryByRole("switch", { name: WAIT_FOR_ALL })).toBeNull();
     cleanup();
-    renderPanel(g(nodes({ waitForAll: true }), [{ from: "a", to: "c" }]), "c");
+    renderPanel(g(lone({ waitForAll: true }), loneEdges), "c");
     expect(
       screen
         .getByRole("switch", { name: WAIT_FOR_ALL })
@@ -279,22 +282,27 @@ describe("等所有上游分支完成：按入边数显示的开关", () => {
     ).toBe("true");
   });
 
-  it("start 节点不显示开关", () => {
+  it("start 节点不显示开关（手写了 waitForAll 也没处开——start 不能带入边，等齐对它没有意义）", () => {
     invokeMock.mockResolvedValue([]);
     renderPanel(
-      g(
-        [
-          named(FACTORY.start("s")),
-          named(FACTORY.code("a")),
-          named(FACTORY.code("b")),
-        ],
-        [
-          { from: "a", to: "s" },
-          { from: "b", to: "s" },
-        ],
-      ),
+      g([{ ...named(FACTORY.start("s")), waitForAll: true }], []),
       "s",
     );
     expect(screen.queryByRole("switch", { name: WAIT_FOR_ALL })).toBeNull();
+  });
+
+  it("入边不足、已开着的开关：点关掉即删键，开关随之消失", () => {
+    invokeMock.mockResolvedValue([]);
+    const patches = renderPanel(g(lone({ waitForAll: true }), loneEdges), "c");
+    fireEvent.click(screen.getByRole("switch", { name: WAIT_FOR_ALL }));
+    expect(patches).toStrictEqual([["c", { waitForAll: undefined }]]);
+    expect(screen.queryByRole("switch", { name: WAIT_FOR_ALL })).toBeNull();
+  });
+
+  it("approve 节点有两条入边：只出开关，不出出错策略", () => {
+    invokeMock.mockResolvedValue([]);
+    renderPanel(fanIn({}, "approve"), "j");
+    expect(screen.getByRole("switch", { name: WAIT_FOR_ALL })).toBeTruthy();
+    expect(onErrorLabel()).toBeUndefined();
   });
 });

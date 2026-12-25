@@ -183,6 +183,42 @@ const savedRecord = {
   nodeCount: 2,
 };
 
+/** 环上勾了等齐：start → node-a → node-b → node-a，node-a 开了
+ *  waitForAll → 校验报 waitForAllOnCycle（批 3 设计 §7：走现有清单） */
+const loopJoinGraph = {
+  version: 1,
+  inputSchema: {},
+  nodes: [
+    { id: "start", name: "开始", kind: "start", variables: [] },
+    {
+      id: "node-a",
+      name: "甲",
+      kind: "code",
+      language: "bash",
+      script: "echo a",
+      timeoutMs: 30000,
+      outputMode: "text",
+      retries: 0,
+      waitForAll: true,
+    },
+    {
+      id: "node-b",
+      name: "乙",
+      kind: "code",
+      language: "bash",
+      script: "echo b",
+      timeoutMs: 30000,
+      outputMode: "text",
+      retries: 0,
+    },
+  ],
+  edges: [
+    { from: "start", to: "node-a" },
+    { from: "node-a", to: "node-b" },
+    { from: "node-b", to: "node-a" },
+  ],
+};
+
 function saveButton(): HTMLButtonElement {
   return screen.getByRole("button", {
     name: "chat:orchestration.editor.save",
@@ -520,6 +556,28 @@ describe("GraphEditorView 校验拦截保存", () => {
     second.unmount();
     render(<GraphEditorView />);
     expect(nameInput().value).toBe("");
+  });
+  it("勾了等齐的节点在环上：校验清单报 waitForAllOnCycle", () => {
+    locationState.current = {
+      graphTemplate: {
+        slug: "tpl",
+        icon: "workflow",
+        titleI18nKey: "tpl.title",
+        descI18nKey: "tpl.desc",
+        graphJson: loopJoinGraph,
+      },
+    };
+    render(<GraphEditorView />);
+    expect(
+      screen.getByText("chat:orchestration.editor.issuesSummary"),
+    ).toBeTruthy();
+    fireEvent.click(saveButton());
+    expect(toast.error).toHaveBeenCalledWith(
+      "chat:orchestration.editor.saveBlocked",
+    );
+    expect(
+      screen.getByText("chat:orchestration.validation.waitForAllOnCycle"),
+    ).toBeTruthy();
   });
 });
 

@@ -214,11 +214,15 @@ export interface GraphRunCreateData {
   graphJsonSnapshot: string;
 }
 
-/** run 收尾载荷（desktop prisma.automationRun.update data 同形；
- * graphTrace 为序列化 trace，error 为聚合格式化文案或 null；interrupted
- * （A1 批 Task 4）= approve 挂起等待决议（error null，trace 含挂起条目） */
+/** run 收尾载荷（desktop prisma.automationRun.update data 同形
+ * （`runId` / `triggerType` 除外）；graphTrace 为序列化 trace，error 为
+ * 聚合格式化文案或 null；interrupted（A1 批 Task 4）= approve 挂起等待
+ * 决议（error null，trace 含挂起条目） */
 export interface GraphRunFinishData {
   runId: number;
+  /** 这次运行的触发方式（宿主据此区分子运行）；不是列，宿主不得落库——
+   *  desktop 装配层解构剥除后再 update */
+  triggerType: string;
   status: "success" | "failed" | "interrupted";
   graphTrace: string;
   error: string | null;

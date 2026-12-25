@@ -853,6 +853,7 @@ export async function finishRun(
   try {
     await ports.finishRunRow({
       runId: p.runId,
+      triggerType: p.triggerType,
       status: p.status,
       graphTrace: JSON.stringify(p.trace),
       error: p.error ? formatRunError(p.error) : null,

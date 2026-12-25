@@ -71,6 +71,7 @@ const longModel = {
 
 interface FinishRecord {
   runId: number;
+  triggerType?: string;
   status: string;
   graphTrace: string;
   error: string | null;
@@ -105,6 +106,7 @@ const makePorts = (model: object = fakeModel) => {
     finishRunRow: async (p) => {
       finishedRuns.push({
         runId: p.runId,
+        triggerType: p.triggerType,
         status: p.status,
         graphTrace: p.graphTrace,
         error: p.error,
@@ -266,6 +268,9 @@ describe("executeGraphRun ports 冒烟（start→llm→END）", () => {
     expect(finishedRuns).toHaveLength(1);
     expect(finishedRuns[0].runId).toBe(9);
     expect(finishedRuns[0].status).toBe("success");
+    // 收尾载荷带触发类型（宿主据此区分子运行）：与创建载荷是同一个值
+    expect(finishedRuns[0].triggerType).toBe(createdRuns[0].triggerType);
+    expect(finishedRuns[0].triggerType).toBe("manual");
     expect(finishedRuns[0].error).toBeNull();
     const trace = JSON.parse(finishedRuns[0].graphTrace) as Array<{
       id: string;

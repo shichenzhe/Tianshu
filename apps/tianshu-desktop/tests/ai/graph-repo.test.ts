@@ -37,6 +37,7 @@ vi.mock("../../electron/commons/prisma-client", () => ({
       findFirst: vi.fn(),
       findUnique: vi.fn(),
       deleteMany: vi.fn(),
+      groupBy: vi.fn(),
     },
     graphRunNode: { findMany: vi.fn(), deleteMany: vi.fn() },
     session: { updateMany: vi.fn() },
@@ -74,6 +75,7 @@ import GraphRepository, {
 import prisma from "../../electron/commons/prisma-client";
 import { executeGraphRun } from "../../electron/domains/ai/orchestration/graph-executor";
 import { app, dialog } from "electron";
+import { BrowserWindow } from "electron";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { graphTestInflight } from "../../electron/domains/ai/orchestration/graph-inflight";
@@ -1092,5 +1094,28 @@ describe("resumeRun 挂起审批恢复（A1 批 Task 4）", () => {
     expect(executeGraphRun).not.toHaveBeenCalled();
     // 拒绝路径不占图互斥（graphTestInflight 未被触碰）
     expect(graphTestInflight.has(5)).toBe(false);
+  });
+});
+
+describe("图变更广播的发送点（工作流列表第 1 批）", () => {
+  it("试运行的发射口收尾后不再自己广播（运行行的创建 / 收尾由装配层广播）", async () => {
+    const send = vi.fn();
+    vi.mocked(BrowserWindow.getAllWindows).mockReturnValue([
+      { webContents: { send } },
+    ] as never);
+    vi.mocked(prisma.graphDefinition.findFirst).mockResolvedValue(
+      graphRow as never,
+    );
+    vi.mocked(prisma.workspace.findFirst).mockResolvedValue({
+      id: 9,
+      directoryPath: null,
+    } as never);
+    vi.mocked(executeGraphRun).mockResolvedValue("success");
+    const repo = new GraphRepository();
+    await repo.runTest(5, {}, 9, UID);
+    // 发射口是 fire-and-forget：等它的收尾链跑完
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    vi.mocked(BrowserWindow.getAllWindows).mockReturnValue([]);
+    expect(send).not.toHaveBeenCalled();
   });
 });

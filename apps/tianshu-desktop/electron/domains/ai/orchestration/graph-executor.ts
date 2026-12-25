@@ -31,6 +31,7 @@ import {
   resolveAutomationPermissions,
 } from "../automation/automation-runner";
 import { emitAutomationChanged } from "../automation/automation-change-bus";
+import { notifyGraphRunChanged } from "./graph-change-bus";
 import { openProviderSecrets } from "../provider/provider-runtime";
 import { createChatModel } from "./langchain-model-factory";
 import { toLangChainTools } from "./langchain-tool-adapter";
@@ -52,10 +53,13 @@ const ports: GraphExecutorPorts = {
   // ---- 数据面（run 行创建/收尾、节点详情行、模型/图/资料库行） ----
   createRunRow: async (data) => {
     const run = await prisma.automationRun.create({ data });
+    // 行落库之后才广播（列表重取读得到新行）；子运行在 notifyGraphRunChanged 里被挡掉
+    notifyGraphRunChanged(data.triggerType);
     return run.id;
   },
-  finishRunRow: async ({ runId, ...data }) => {
+  finishRunRow: async ({ runId, triggerType, ...data }) => {
     await prisma.automationRun.update({ where: { id: runId }, data });
+    notifyGraphRunChanged(triggerType);
   },
   upsertNodeRecord: (data) =>
     prisma.graphRunNode.upsert({

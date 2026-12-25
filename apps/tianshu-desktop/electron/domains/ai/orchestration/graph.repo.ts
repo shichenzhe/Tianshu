@@ -2,14 +2,15 @@
  * 编排图仓储 + IPC（spec §6/§8）。userId 隔离（handleUser 解 token）；
  * 保存期 validateGraph 阻断非法图；update 乐观锁（version 不符 →
  * VERSION_CONFLICT）；删除先查任务引用拒绝悬空；runTest 试运行互斥走
- * graphTestInflight，fire-and-forget 收尾推 graphs-changed 并发布
- * taskFinished(targetType=graph) 事件（T10 留的图试运行发布点）；
+ * graphTestInflight，fire-and-forget 收尾发布 taskFinished(targetType=graph)
+ * 事件（T10 留的图试运行发布点）；刷新信号由装配层在运行行创建 / 收尾后
+ * 广播（graph-change-bus）；
  * cancelTestRun 手工中断在途试运行（executor 侧归一 user_aborted）。
  * server twin: apps/tianshu-server/src/modules/graph/graph.repository.ts
  * （drift 守护对 graph-repository——改本文件前后跑 `npm run check:drift`，
  * 语义改动须双侧同构或显式过账基线）。
  */
-import { BrowserWindow, dialog, ipcMain } from "electron";
+import { dialog, ipcMain } from "electron";
 import fs from "node:fs/promises";
 import path from "node:path";
 import prisma from "../../../commons/prisma-client";
@@ -31,7 +32,6 @@ import {
   parseInputSchema,
   type GraphInputValue,
 } from "../../../../src-react/domains/ai/orchestration/api/graph.schema";
-import { GRAPH_CHANGED_EVENT } from "../../../../src-react/domains/ai/orchestration/api/orchestration.api";
 import {
   buildWorkflowBundle,
   dedupeName,
@@ -56,6 +56,7 @@ import type {
   RunRecord,
 } from "../../../../src-react/domains/ai/automation/api/automation.api";
 import { executeGraphRun, polishNodePrompt } from "./graph-executor";
+import { notifyGraphsChanged } from "./graph-change-bus";
 import { listGraphTemplates, type GraphTemplate } from "./graph-templates";
 import { graphTestInflight } from "./graph-inflight";
 import { publishAutomationEvent } from "../automation/automation-event-bus";
@@ -78,16 +79,6 @@ const RUN_PAGE_SIZE = 20;
  * taskFinished 链式）不消耗调度相位（automation-runner advanceTask 明文
  * 不变量），恢复不得借道 triggerType:"retry" 推进（once 静默 expired） */
 const SCHEDULE_CONSUMING_TRIGGERS = new Set(["schedule", "catchUp", "retry"]);
-
-/** 图变更收口推送：试运行收尾后通知渲染层刷新（先例
- * notifyTasksChanged；CRUD 响应即回不推，同 automation repo 语义——
- * IPC 调用方自 invalidate；chat 工具 create/update 写库无前端调用方，
- * 经 deps.notify 也走此广播） */
-function notifyGraphsChanged(): void {
-  for (const win of BrowserWindow.getAllWindows()) {
-    win.webContents.send(GRAPH_CHANGED_EVENT);
-  }
-}
 
 /** 前端图记录（nodeCount 由 graphJson 派生，列表卡片直显） */
 export interface GraphRecord {
@@ -1079,10 +1070,10 @@ export default class GraphRepository {
   }
 
   /** 互斥占位后发射（check→set 间无 await，防并发双跑）：executor 吞
-   * 异常落库，catch 仅兜 create run 之前的意外；收尾清 inflight、推
-   * graphs-changed、发布 taskFinished(targetType=graph) 事件——T10 留的
-   * 图试运行发布点（事件触发的图链式任务由此续上）。run_workflow 工具
-   * 异步触发共用此发射口（工具侧仅前置互斥，互斥 set 在此收口） */
+   * 异常落库，catch 仅兜 create run 之前的意外；收尾清 inflight、发布
+   * taskFinished(targetType=graph) 事件——T10 留的图试运行发布点（事件
+   * 触发的图链式任务由此续上）。run_workflow 工具异步触发共用此发射口
+   * （工具侧仅前置互斥，互斥 set 在此收口） */
   launchTestRun(
     graph: GraphRow,
     inputs: Record<string, GraphInputValue>,
@@ -1120,7 +1111,6 @@ export default class GraphRepository {
       })
       .finally(() => {
         graphTestInflight.delete(graph.id);
-        notifyGraphsChanged();
       });
   }
 
@@ -1239,7 +1229,7 @@ export default class GraphRepository {
   }
 
   /** 断点续跑发射（mirror launchTestRun：互斥占位（check→set 间无
-   *  await）+ fire-and-forget + 收尾清 inflight 推 graphs-changed；
+   *  await）+ fire-and-forget + 收尾清 inflight；
    *  executor 吞异常落库，catch 仅兜 create run 之前的意外；断点续跑
    *  语义的 attempt/triggerType/trace 继承全在 core resume 分流收口。
    *  挂起恢复（A1 批 Task 4）：resumePayload 透传 core（interrupted
@@ -1294,7 +1284,6 @@ export default class GraphRepository {
           inflight.delete(task.id);
         }
         graphTestInflight.delete(graph.id);
-        notifyGraphsChanged();
       });
   }
 }

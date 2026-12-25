@@ -8,6 +8,11 @@ const emitAutomationChangedMock = vi.hoisted(() => vi.fn());
 vi.mock("../../electron/domains/ai/automation/automation-change-bus", () => ({
   emitAutomationChanged: emitAutomationChangedMock,
 }));
+const notifyRunChangedMock = vi.hoisted(() => vi.fn());
+vi.mock("../../electron/domains/ai/orchestration/graph-change-bus", () => ({
+  notifyGraphRunChanged: notifyRunChangedMock,
+  notifyGraphsChanged: vi.fn(),
+}));
 vi.mock("../../electron/commons/prisma-client", () => ({
   default: {
     // 去会话化：session/message 两键已删——executor 不再触碰两表，
@@ -714,5 +719,35 @@ describe("run 执行时 graphJson 快照（批1C 改进项 3）", () => {
     expect(out).toBe("failed"); // 快照在 createRunRow 先落，parse 随后失败
     const create = vi.mocked(prisma.automationRun.create).mock.calls.at(-1)![0];
     expect((create.data.graphJsonSnapshot as string).length).toBe(64 * 1024);
+  });
+});
+
+describe("运行行创建 / 收尾后的刷新信号（工作流列表第 1 批）", () => {
+  it("创建的库写入完成之后广播一次、收尾的库写入完成之后再广播一次，都带触发类型", async () => {
+    notifyRunChangedMock.mockClear();
+    modelMock.invoke.mockReset();
+    modelMock.invoke.mockResolvedValueOnce({ branch: "stop" }); // research → END
+    let release!: (run: { id: number }) => void;
+    vi.mocked(prisma.automationRun.create).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }) as never,
+    );
+    const pending = executeGraphRun(runParams({ topic: "AI" }));
+    await vi.waitFor(() =>
+      expect(prisma.automationRun.create).toHaveBeenCalled(),
+    );
+    // 行还没落库：此刻广播，列表重取会读不到新行
+    expect(notifyRunChangedMock).not.toHaveBeenCalled();
+    release({ id: 9 });
+    await expect(pending).resolves.toBe("success");
+    expect(notifyRunChangedMock.mock.calls).toEqual([["manual"], ["manual"]]);
+    // 第二次（收尾）在 update 之后
+    const updates = vi.mocked(prisma.automationRun.update).mock;
+    expect(updates.calls.length).toBeGreaterThan(0);
+    expect(notifyRunChangedMock.mock.invocationCallOrder[1]).toBeGreaterThan(
+      updates.invocationCallOrder[updates.calls.length - 1],
+    );
   });
 });

@@ -96,7 +96,7 @@ Expected: 恰一条红（`1 failed | 17 passed`，共 18 条）——`expected u
 ```
 
   接口上方文档注释里的「desktop prisma.automationRun.update data 同形」后面补一句「（`runId` / `triggerType` 除外）」。
-- `node-support.ts` 的 `finishRun`：`ports.finishRunRow({` 里的 `runId: p.runId,` 之后加一行 `triggerType: p.triggerType,`。
+- `node-support.ts` 的 `finishRun`：`ports.finishRunRow({` 里的 `runId: p.runId,` 之后加一行 `triggerType: p.triggerType,`。加完 `finishRun` 会多一行（它原本 51 行、存量超限）——按 Global Constraints「新增的行须由同样多的抽取抵掉」：把 `finishRunRow` 的载荷对象抽成模块级纯函数 `finishRowDataOf(p, tokens)`（放在 `finishRun` 上方；调用仍在 `try` 里面，行为逐字不变），`finishRun` 回到 42 行、`finishRowDataOf` 16 行（执行期实测）。
 
 Run（仓库根）：`npm --prefix packages/tianshu-core run build && npx vitest run --config vitest.packages.config.ts packages/tianshu-core/src/graph-executor/executor-ports.test.ts`
 Expected: 绿；其余用到 `finishRunRow` 替身的共享包测试不受影响（替身只读自己要的键）。
@@ -197,7 +197,7 @@ import { GRAPH_CHANGED_EVENT } from "../../../../src-react/domains/ai/orchestrat
 
 /** 图清单变了，或某个图的最近运行变了：向全部窗口发 graphs-changed（不带载荷） */
 export function notifyGraphsChanged(): void {
-  let windows: BrowserWindow[] = [];
+  let windows: BrowserWindow[];
   try {
     windows = BrowserWindow.getAllWindows();
   } catch {
@@ -220,7 +220,7 @@ export function notifyGraphRunChanged(triggerType: string): void {
 }
 ```
 
-（`notifyGraphsChanged` 16 行；注释与代码里的方括号、引号照写——这是源文件，用 Write 工具落盘。）
+（`notifyGraphsChanged` 15 行；初值不写 `= []`——桌面 ESLint 的 `no-useless-assignment` 会报，catch 路径在用到它之前就 return 了；注释与代码里的方括号、引号照写——这是源文件，用 Write 工具落盘。）
 
 Run：`cd /d/workspace/Tianshu/apps/tianshu-desktop && npx vitest run tests/ai/graph-change-bus.test.ts`
 Expected: 4 条全过。
@@ -303,7 +303,7 @@ Expected: 全过（三个文件 25 条；后两个文件的 electron 替身里 `
 
 - [ ] **Step 10: 写发射口的失败用例**
 
-`apps/tianshu-desktop/tests/ai/graph-repo.test.ts`：import 块加 `import { BrowserWindow } from "electron";`；`automationRun` 替身里加一个键 `groupBy: vi.fn(),`（任务 2 要用）；文件末尾加：
+`apps/tianshu-desktop/tests/ai/graph-repo.test.ts`：已有的 `import { app, dialog } from "electron";` 里并进 `BrowserWindow`；`automationRun` 替身里加一个键 `groupBy: vi.fn(),`（任务 2 要用）；文件末尾加：
 
 ```ts
 describe("图变更广播的发送点（工作流列表第 1 批）", () => {
@@ -349,7 +349,7 @@ Expected: 全过（45 条：原有用例 + 新增的那条）。
 - [ ] **Step 13: 整体验证**
 
 - `git grep -n notifyGraphsChanged -- apps/tianshu-desktop/electron` 除 `create-workflow.ts:419` 那行注释外恰四处命中：`graph-change-bus.ts` 的定义与函数体里的调用、`graph.repo.ts` 的 import 与 `:209` 的调用；`git grep -n GRAPH_CHANGED_EVENT -- apps/tianshu-desktop/electron` 恰两行，都在 `graph-change-bus.ts`（import 与 `send`）——主进程发这个事件的只剩这一处。续跑发射口（`launchResumeRun`）没有直接用例，靠这一步的检索与评审看 diff。
-- 仓库根：`npm run test:packages`（改前先跑一遍记下「过 / 跳」两个数字，写进报告；改后应当相同——本任务不新增共享包用例，只在既有用例里加了断言。少了或有红的，停下上报）；`cd /d/workspace/Tianshu/apps/tianshu-server && npm run sync:core && npx tsc --noEmit`；`npm run typecheck -w apps/tianshu-mobile`；`npm run check:drift`（`graph.repo.ts` 有服务端孪生、在巡检清单里——告警条数要与改前一样是 0；若多出来，把输出贴进报告、停下上报，不要自己 `--rebase`）。
+- 仓库根：`npm run test:packages`（改前先跑一遍记下「过 / 跳」两个数字，写进报告；改后应当相同——本任务不新增共享包用例，只在既有用例里加了断言。少了或有红的，停下上报）；`cd /d/workspace/Tianshu/apps/tianshu-server && npm run sync:core && npx tsc --noEmit`；`npm run typecheck -w apps/tianshu-mobile`；`npm run check:drift`（`graph.repo.ts` 有服务端孪生、在巡检清单里——告警条数要与改前一样是 0；若多出来，把输出贴进报告、停下上报，不要自己 `--rebase`）。会多一行 `[WARN] graph-repository 差异减少：diff 888 < 基线 895`——删掉的是桌面独有的行，已知、写进报告即可；基线到任务 5 再过账。
 - 仓库根：`npm run typecheck`；prettier / eslint（动过的桌面文件与共享包文件分开跑）。
 
 - [ ] **Step 14: 提交**
@@ -827,7 +827,7 @@ Expected: 除下述两条外全过（23 个文件 363 条：361 过、2 败；�
 - [ ] **Step 8: 整体验证**
 
 - 仓库根 `npm run typecheck`；prettier / eslint（动过的文件）。
-- `npm run check:drift`（`graph.repo.ts` 在巡检清单里）：告警条数仍为 0；多出来就贴输出、停下上报。
+- `npm run check:drift`（`graph.repo.ts` 在巡检清单里）：告警条数仍为 0；多出来就贴输出、停下上报。任务 1 留下的那行 `[WARN] graph-repository 差异减少` 是已知的，写进报告即可、不要 `--rebase`（基线到任务 5 统一过账）。
 
 - [ ] **Step 9: 提交**
 
@@ -1040,6 +1040,7 @@ Expected: 5 条全过。
 - `SuccessCell`（`:62-73`）：成功徽标换成 `<GraphRunStatusBadge status="success" />`，标记换成 `<DegradedMarker title={degradedTooltip(degraded, t)} />`（悬停文字与现在逐字相同）。
 - 状态格里五处：失败 `:211-216` → `<GraphRunStatusBadge status="failed" title={localizeRunError(run.error, t)} />`；已跳过 `:246-249` → `<GraphRunStatusBadge status="skipped" />`；已挂起 `:251-259` → `<GraphRunStatusBadge status="interrupted" title={t("chat:orchestration.trace.awaitApproval")} />`；运行中 `:263-265` → `<GraphRunStatusBadge status="running" />`。中断按钮、续跑按钮、失败原因那一行都不动。
 - `Badge` 的 import 若因此没人用了就删掉。
+- 文件头注释 `:2` 的「graphs-changed(试运行收尾)」改成「graphs-changed(运行行创建 / 收尾后)」——发送点在任务 1 挪到了装配层。
 
 守卫（必须一直绿）：`tests/ai/graph-run-history-cancel.test.tsx`、`graph-run-history-resume.test.tsx`、`graph-run-history-degraded.test.tsx`、`run-history-panel.test.tsx`。弹窗主函数现在 266 行（存量超限），改完必须更短。
 
@@ -1568,6 +1569,7 @@ git commit -m "feat(graph): 工作流列表改成表格——名称 / 节点 / �
 - Modify: `docs/design/workflow-graphs.md`（列表页一节：表格、搜索、最近运行的口径；`graphs-changed` 的发送点）
 - Modify: `docs/superpowers/specs/2026-12-24-graph-list-run-drawer-design.md`（§5 / §11 / §12 之后加一节「执行期订正（2026-12-25，第 1 批）」）
 - Modify（顺手清上一批留下的文档小账）：`docs/design/workflow-graphs.md:208`、`docs/update-log.md` 上一批条目里的两处措辞（见 Step 3）
+- Modify: `packages/tianshu-core/scripts/drift-manifest.json`（drift 基线过账，见 Step 3b）
 
 **Interfaces:**
 - Consumes：任务 1–4 的最终交付；本计划文件头「与设计的出入」十一条。
@@ -1586,6 +1588,10 @@ git commit -m "feat(graph): 工作流列表改成表格——名称 / 节点 / �
 - 设计文档加一节「执行期订正（2026-12-25，第 1 批）」：把本计划「与设计的出入」十一条逐条写进去（每条两三句：设计原话 → 实况 → 取舍），并在 §2 / §5 / §11 / §12 里被订正的句子后面加一句指向该节的提示。
 - 上一批（并行汇合第 4 批）终审留下的三处文档小账一并清掉：`docs/design/workflow-graphs.md:208` 仍把已退役的 `recordGraphMonitorEvents` 写成现役埋点（改为「已退役（C2 批 Task 2）」或删掉那半句，以 `git log -S recordGraphMonitorEvents -- packages/tianshu-core/src` 的结果为准）；`docs/update-log.md` 上一批条目里「in the node trace its row is amber」不准（实际是圆点与节点名用降级色，行背景不是琥珀）与「Runs recorded before this update look the same as before, unless …」按字面仍比代码宽（升级前记录的失败运行也会变样：失败原因现在直接显示在行上）——两句都改成只说标记的写法（例如「get none of the new markers」）。只动这几句，别的措辞不碰。
 
+- [ ] **Step 3b: drift 基线过账**
+
+任务 1 / 2 改了 `graph.repo.ts`（删掉桌面独有的私有广播函数与两个 import、`listGraphs` 多几行），巡检会报 `[WARN] graph-repository 差异减少`。仓库根跑 `npm run check:drift -- --rebase`（把归一化差异行数回写 manifest），然后人工复核：`git diff packages/tianshu-core/scripts/drift-manifest.json` 应当只动 `graph-repository` 这一对的基线数字；若还动了别的对，贴进报告并停下。manifest 的改动并进 Step 5 的提交。
+
 - [ ] **Step 4: 整批验证（原始输出贴进报告）**
 
 - 桌面（`cd /d/workspace/Tianshu/apps/tianshu-desktop`）：`npx vitest run tests/ai/graph- tests/ai/run- tests/ai/node- tests/ai/trace-degrade tests/ai/clipboard-text tests/ai/use-run-node-status tests/uitest/ui-classes.test.ts`。在案的环境抖动照旧：`graph-nodes-extra` 的 exceljs `beforeAll` 往返超时（单跑绿）、`run-session-view` 的一行 jsdom 画布噪声——遇到就单跑确认并写明。
@@ -1596,7 +1602,7 @@ git commit -m "feat(graph): 工作流列表改成表格——名称 / 节点 / �
 - [ ] **Step 5: 提交**
 
 ```bash
-git add docs/update-log.md docs/design/workflow-graphs.md docs/superpowers/specs/2026-12-24-graph-list-run-drawer-design.md
+git add docs/update-log.md docs/design/workflow-graphs.md docs/superpowers/specs/2026-12-24-graph-list-run-drawer-design.md packages/tianshu-core/scripts/drift-manifest.json
 git commit -m "docs(graph): 工作流列表第 1 批——更新日志、设计笔记与设计文档的执行期订正"
 ```
 

@@ -1498,7 +1498,7 @@ stdout 的收集不动。
 
 **Files:**
 - Create: `packages/tianshu-core/src/graph-executor/node-handlers/output-collector.ts`
-- Modify: `packages/tianshu-core/src/graph-executor/node-handlers/code.ts`（`execScript` 的 stderr 收集、两处注释）
+- Modify: `packages/tianshu-core/src/graph-executor/node-handlers/code.ts`（`execScript` 的 stderr 收集、`CODE_OUTPUT_LIMIT` 上方那条注释）
 - Modify: `packages/tianshu-core/src/graph-executor/node-handlers/iterate.ts`（全败分支）
 - Modify: `apps/tianshu-server/src/core/graph/executor-runtime.ts`（一句注释）
 - Test: `packages/tianshu-core/src/graph-executor/node-handlers/output-collector.test.ts`（新建）、`code-exec-script.test.ts`（新建）、`packages/tianshu-core/src/graph-executor/executor-ports.test.ts`（`clipDetail` 边界）、`apps/tianshu-desktop/tests/ai/graph-nodes-extra.test.ts`

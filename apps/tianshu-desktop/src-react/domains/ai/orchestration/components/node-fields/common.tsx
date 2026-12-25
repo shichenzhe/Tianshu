@@ -1,6 +1,7 @@
 /** 节点公共字段区（并行汇合与出错隔离设计 §7，批次 3）：出错策略与
  * 「等所有上游分支完成」——与节点类型无关的两个选项，由 GraphNodeEditor
  * 的 nodeFieldsOf 在专属字段之后统一追加（start / approve 没有出错策略） */
+import { Label } from "@/components/ui/label";
 import {
   Select,
   SelectContent,
@@ -8,6 +9,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { useTranslation } from "react-i18next";
 import type { GraphNode } from "../../api/graph.schema";
@@ -93,5 +95,36 @@ export function ErrorPolicyFields({ node, onPatch }: CommonFieldProps) {
         <ErrorOutputField node={node} onPatch={onPatch} />
       )}
     </>
+  );
+}
+
+/** 开关本体 + 它的 label（htmlFor 关联——读屏软件与测试都靠它拿到名字）；
+ *  开着才留键（waitForAll: true），关掉删键——库里不出现 waitForAll: false */
+function WaitForAllToggle({ node, onPatch }: CommonFieldProps) {
+  const { t } = useTranslation(["chat"]);
+  return (
+    <div className="flex h-8 items-center gap-2">
+      <Switch
+        id="node-wait-for-all"
+        checked={node.waitForAll === true}
+        onCheckedChange={(on) => onPatch({ waitForAll: on || undefined })}
+      />
+      <Label htmlFor="node-wait-for-all" className="text-xs">
+        {t("chat:orchestration.editor.waitForAll")}
+      </Label>
+    </div>
+  );
+}
+
+/** 「等所有上游分支完成」开关 + 一句说明 */
+export function WaitForAllField({ node, onPatch }: CommonFieldProps) {
+  const { t } = useTranslation(["chat"]);
+  return (
+    <div className="col-span-full flex flex-col gap-1">
+      <WaitForAllToggle node={node} onPatch={onPatch} />
+      <p className="text-xs text-muted-foreground">
+        {t("chat:orchestration.editor.waitForAllHint")}
+      </p>
+    </div>
   );
 }

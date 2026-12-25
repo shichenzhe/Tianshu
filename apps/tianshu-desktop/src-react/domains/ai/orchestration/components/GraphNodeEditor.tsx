@@ -28,7 +28,7 @@ import {
   SWITCHABLE_NODE_KINDS,
   type GraphNodePatch,
 } from "../lib/graph-editor-model";
-import { ErrorPolicyFields } from "./node-fields/common";
+import { ErrorPolicyFields, WaitForAllField } from "./node-fields/common";
 import { Field } from "./node-fields/shared";
 import { LlmNodeFields } from "./node-fields/llm";
 import { CodeNodeFields } from "./node-fields/code";
@@ -216,31 +216,43 @@ export default function GraphNodeEditor({
   );
 }
 
-/** 节点公共字段区：出错策略（除 start / approve 外的全部类型）；
- *  start 没有 */
+/** 节点公共字段区：出错策略（除 start / approve）+ 等齐开关（入边 ≥ 2；
+ *  已开着的即使入边不足也显示，好让用户能关掉）；start 两样都没有 */
 export function commonNodeFields(
   node: GraphNode,
   onPatch: (patch: GraphNodePatch) => void,
+  incomingCount: number,
 ) {
-  if (!hasErrorPolicy(node.kind)) return null;
-  return <ErrorPolicyFields node={node} onPatch={onPatch} />;
+  if (node.kind === "start") return null;
+  return (
+    <>
+      {hasErrorPolicy(node.kind) && (
+        <ErrorPolicyFields node={node} onPatch={onPatch} />
+      )}
+      {(incomingCount >= 2 || node.waitForAll === true) && (
+        <WaitForAllField node={node} onPatch={onPatch} />
+      )}
+    </>
+  );
 }
 
 /** kind → 专属字段区 + 公共字段区（编辑器卡壳与属性面板两处共用分流）；
  *  inputSchemaKeys 供 start 字段初始值兜底（JSON 手改/AI 生成的图
  *  node.variables 为空时从 inputSchema 键回显）；graphNodes 供 rerank
- *  来源检索节点下拉（属性面板持有全图传入，卡壳缺省空表仅显引导） */
+ *  来源检索节点下拉（属性面板持有全图传入，卡壳缺省空表仅显引导）；
+ *  incomingCount 是该节点的入边数（等齐开关按它显示） */
 export function nodeFieldsOf(
   node: GraphNode,
   onPatch: (patch: GraphNodePatch) => void,
   inputSchemaKeys: string[] = [],
   graphNodes: GraphNode[] = [],
   inputSchema?: GraphJson["inputSchema"],
+  incomingCount: number = 0,
 ) {
   return (
     <>
       {kindFieldsOf(node, onPatch, inputSchemaKeys, graphNodes, inputSchema)}
-      {commonNodeFields(node, onPatch)}
+      {commonNodeFields(node, onPatch, incomingCount)}
     </>
   );
 }

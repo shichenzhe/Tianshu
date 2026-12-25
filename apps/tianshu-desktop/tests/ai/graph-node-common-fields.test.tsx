@@ -55,6 +55,7 @@ const ON_ERROR = "chat:orchestration.editor.onError";
 const ON_ERROR_ABORT = "chat:orchestration.editor.onErrorAbort";
 const ON_ERROR_DEFAULT = "chat:orchestration.editor.onErrorDefault";
 const ERROR_OUTPUT = "chat:orchestration.editor.errorOutput";
+const WAIT_FOR_ALL = "chat:orchestration.editor.waitForAll";
 
 const g = (nodes: object[], edges: object[]): GraphJson =>
   ({ version: 1, inputSchema: {}, nodes, edges }) as GraphJson;
@@ -154,7 +155,7 @@ describe("出错策略：除 start / approve 外的节点类型共用", () => {
     expect(patches).toContainEqual(["c", { errorOutput: "兜底" }]);
     expect(box.value).toBe("兜底");
     fireEvent.change(box, { target: { value: "" } });
-    expect(patches).toContainEqual(["c", { errorOutput: undefined }]);
+    expect(patches.at(-1)).toStrictEqual(["c", { errorOutput: undefined }]);
   });
 
   it("缺省「中断流程」时没有默认值输入框；已存的默认值回显", () => {
@@ -207,5 +208,93 @@ describe("start 与 approve 不显示出错策略", () => {
     cleanup();
     renderPanel(g([named(FACTORY.approve("ap"))], []), "ap");
     expect(onErrorLabel()).toBeUndefined();
+  });
+
+  it("没有出错策略的节点类型恰好是 start 与 approve", () => {
+    expect(NODE_KINDS.filter((kind) => !POLICY_KINDS.includes(kind))).toEqual([
+      "start",
+      "approve",
+    ]);
+  });
+});
+
+describe("等所有上游分支完成：按入边数显示的开关", () => {
+  /** a、b 两条入边汇入 j；extra 覆盖在 j 上 */
+  const fanIn = (extra: object = {}) =>
+    g(
+      [
+        { ...named(FACTORY.merge("j")), ...extra },
+        named(FACTORY.code("a")),
+        named(FACTORY.code("b")),
+      ],
+      [
+        { from: "a", to: "j" },
+        { from: "b", to: "j" },
+      ],
+    );
+
+  it("两条入边的节点显示开关；打开回写 true，开关随之点亮", () => {
+    invokeMock.mockResolvedValue([]);
+    const patches = renderPanel(fanIn(), "j");
+    const toggle = screen.getByRole("switch", { name: WAIT_FOR_ALL });
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(toggle);
+    expect(patches).toContainEqual(["j", { waitForAll: true }]);
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("再点关掉回写 undefined（删键，不写 false）", () => {
+    invokeMock.mockResolvedValue([]);
+    const patches = renderPanel(fanIn({ waitForAll: true }), "j");
+    const toggle = screen.getByRole("switch", { name: WAIT_FOR_ALL });
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(toggle);
+    expect(patches).toEqual([["j", { waitForAll: undefined }]]);
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("JSON 里写了 false 的非规范形态：开关显示为关，打开写 true", () => {
+    invokeMock.mockResolvedValue([]);
+    const patches = renderPanel(fanIn({ waitForAll: false }), "j");
+    const toggle = screen.getByRole("switch", { name: WAIT_FOR_ALL });
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(toggle);
+    expect(patches).toContainEqual(["j", { waitForAll: true }]);
+  });
+
+  it("只有一条入边时不显示；已打开的照常显示，好让用户能关掉", () => {
+    invokeMock.mockResolvedValue([]);
+    const nodes = (extra: object) => [
+      { ...named(FACTORY.code("c")), ...extra },
+      named(FACTORY.code("a")),
+    ];
+    renderPanel(g(nodes({}), [{ from: "a", to: "c" }]), "c");
+    expect(screen.queryByRole("switch", { name: WAIT_FOR_ALL })).toBeNull();
+    cleanup();
+    renderPanel(g(nodes({ waitForAll: true }), [{ from: "a", to: "c" }]), "c");
+    expect(
+      screen
+        .getByRole("switch", { name: WAIT_FOR_ALL })
+        .getAttribute("aria-checked"),
+    ).toBe("true");
+  });
+
+  it("start 节点不显示开关", () => {
+    invokeMock.mockResolvedValue([]);
+    renderPanel(
+      g(
+        [
+          named(FACTORY.start("s")),
+          named(FACTORY.code("a")),
+          named(FACTORY.code("b")),
+        ],
+        [
+          { from: "a", to: "s" },
+          { from: "b", to: "s" },
+        ],
+      ),
+      "s",
+    );
+    expect(screen.queryByRole("switch", { name: WAIT_FOR_ALL })).toBeNull();
   });
 });

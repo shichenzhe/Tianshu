@@ -291,6 +291,7 @@ function NodeBranch({
         Object.keys(graph.inputSchema),
         graph.nodes,
         graph.inputSchema,
+        graph.edges.filter((item) => item.to === node.id).length,
       )}
     </section>
   );

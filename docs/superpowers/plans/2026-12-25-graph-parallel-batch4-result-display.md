@@ -852,7 +852,7 @@ function endMarkerNode(
 }
 ```
 
-改完 `CanvasFlow` 292 行（比改前短）、memo 回调 18 行——请数一遍并写进报告。
+改完 `CanvasFlow` 293 行（比改前短）、memo 回调 19 行——请数一遍并写进报告。
 （执行期订正，2026-12-25：原文只写「deps 数组加 `degradedNodeIds`」，没数 prettier 的折行——实现者按约束上报 `CanvasFlow` 297 → 304，控制器裁定，同任务 1 的 `toCanvas`。）
 
 (c) `GraphEditorView.tsx`：把「运行实时高亮」那一整段（`const [nodeStatus, setNodeStatus] = useState…` 起，到订阅的 `useEffect` 的 `}, [graphId, isNew]);` 止）换成：

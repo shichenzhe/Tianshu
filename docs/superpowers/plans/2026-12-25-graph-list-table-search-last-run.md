@@ -827,7 +827,7 @@ Expected: 除下述两条外全过（23 个文件 363 条：361 过、2 败；�
 - [ ] **Step 8: 整体验证**
 
 - 仓库根 `npm run typecheck`；prettier / eslint（动过的文件）。
-- `npm run check:drift`（`graph.repo.ts` 在巡检清单里）：告警条数仍为 0；多出来就贴输出、停下上报。任务 1 留下的那行 `[WARN] graph-repository 差异减少` 是已知的，写进报告即可、不要 `--rebase`（基线到任务 5 统一过账）。
+- `npm run check:drift`（`graph.repo.ts` 在巡检清单里）：任务 1 留下的 `[WARN] graph-repository 差异减少` 是已知的；本任务给 `graph.repo.ts` 加的约 9 行（`lastRun` 类型、import、`listGraphs`）若把差异顶出容差，会出现 `[ALERT] graph-repository 差异增长`、退出码 1——**这也是预期的**（`lastRun` 只做桌面端，服务端这次不返回该字段）：把输出贴进报告、继续，不要 `--rebase`，基线到任务 5 统一过账。除 `graph-repository` 之外的任何告警才是要停下上报的。
 
 - [ ] **Step 9: 提交**
 
@@ -1590,7 +1590,7 @@ git commit -m "feat(graph): 工作流列表改成表格——名称 / 节点 / �
 
 - [ ] **Step 3b: drift 基线过账**
 
-任务 1 / 2 改了 `graph.repo.ts`（删掉桌面独有的私有广播函数与两个 import、`listGraphs` 多几行），巡检会报 `[WARN] graph-repository 差异减少`。仓库根跑 `npm run check:drift -- --rebase`（把归一化差异行数回写 manifest），然后人工复核：`git diff packages/tianshu-core/scripts/drift-manifest.json` 应当只动 `graph-repository` 这一对的基线数字；若还动了别的对，贴进报告并停下。manifest 的改动并进 Step 5 的提交。
+任务 1 / 2 改了 `graph.repo.ts`（删掉桌面独有的私有广播函数与两个 import、`listGraphs` 多几行），巡检对 `graph-repository` 这一对会报差异变化（任务 1 之后是 `[WARN] 差异减少`；任务 2 之后差异可能回升、超容差时是 `[ALERT] 差异增长`、退出码 1）。仓库根跑 `npm run check:drift -- --rebase`（把归一化差异行数回写 manifest），然后人工复核：`git diff packages/tianshu-core/scripts/drift-manifest.json` 应当只动 `graph-repository` 这一对的基线数字；若还动了别的对，贴进报告并停下。manifest 的改动并进 Step 5 的提交。
 
 - [ ] **Step 4: 整批验证（原始输出贴进报告）**
 

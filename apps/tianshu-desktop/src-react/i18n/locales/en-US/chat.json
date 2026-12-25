@@ -1616,7 +1616,16 @@
     "batchSelectRow": "Select {{name}}",
     "exportAction": "Export JSON",
     "exported": "Exported: {{path}}",
-    "exportFailed": "Export failed: {{message}}"
+    "exportFailed": "Export failed: {{message}}",
+    "list": {
+      "colName": "Name",
+      "colNodes": "Nodes",
+      "colLastRun": "Last run",
+      "colEnabled": "Enabled",
+      "neverRun": "Never run",
+      "noMatch": "No workflows match {{search}}",
+      "degradedHint": "Some nodes continued with their default values after an error. Open the run history to see which ones."
+    }
   },
   "panel": {
     "thinkingStatus": "Thinking",

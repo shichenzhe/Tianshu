@@ -1,8 +1,9 @@
 // src-react/domains/ai/orchestration/views/GraphListView.tsx
 /**
- * 编排图列表(spec §6)：行列表(名称/节点数/启停/删除) + 新建入口——空白
- * 直接进 graphs/new；模板下拉 navigate 时 state 携 graphTemplate 预填
- * (Task 13 编辑器消费)。删除捕获 GRAPH_IN_USE 前缀展示引用任务清单。
+ * 编排图列表(spec §6；工作流列表第 1 批表格化)：表格(名称/节点/最近运行/启用/
+ * 操作) + 工具栏(新建入口/批量管理/搜索)——新建直接进 graphs/new；模板下拉
+ * navigate 时 state 携 graphTemplate 预填(Task 13 编辑器消费)。删除捕获
+ * GRAPH_IN_USE 前缀展示引用任务清单。
  */
 import { useDeferredValue, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -14,8 +15,6 @@ import {
   Database,
   Download,
   FileSearch,
-  ListChecks,
-  Plus,
   Table,
   Terminal,
   Upload,
@@ -40,16 +39,19 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { useAutomationStore } from "@/domains/ai/automation/store/automation.store";
+import { useHostStore } from "@/domains/ai/host-routing/host.store";
+import { useSearchInput } from "@/domains/ai/uitest/hooks/use-search-input";
 import { parseInputSchema } from "../api/graph.schema";
 import {
   GRAPH_IN_USE_ERROR,
   GraphApi,
   type GraphRecord,
 } from "../api/orchestration.api";
-import { GraphRow } from "../components/GraphRow";
 import GraphRunHistoryDialog from "../components/GraphRunHistoryDialog";
 import GraphTestRunDialog from "../components/GraphTestRunDialog";
+import { GraphListToolbar } from "../components/graph-list-toolbar";
+import GraphTable from "../components/graph-table";
+import { useGraphExport } from "../hooks/use-graph-row-actions";
 
 /** 图编辑器路由基址（:id 为数字或 new 新建态，Task 13 处理） */
 const GRAPHS_BASE = "/module/ai/graphs";
@@ -139,7 +141,11 @@ export default function GraphListView({
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { data: graphs = [], isLoading } = useGraphs();
-  const search = useAutomationStore((s) => s.search);
+  // 搜索词页面自持：store 里那个字段与自动化任务列表共用，写它两页会串
+  const [search, setSearch] = useState("");
+  const searchInput = useSearchInput(search, setSearch);
+  const isRemote = useHostStore((s) => s.activeHost.kind === "remote");
+  const exportGraph = useGraphExport();
   const [pendingDelete, setPendingDelete] = useState<GraphRecord>();
   const [deleting, setDeleting] = useState(false);
   // 手动执行目标：非空即开试运行弹窗（传库内已存 graphJson，非编辑草稿）
@@ -275,11 +281,9 @@ export default function GraphListView({
     }
   }
 
-  const deferredSearch = useDeferredValue(search);
-  const visible = deferredSearch
-    ? graphs.filter((g) =>
-        g.name.toLowerCase().includes(deferredSearch.toLowerCase()),
-      )
+  const term = useDeferredValue(search.trim().toLowerCase());
+  const visible = term
+    ? graphs.filter((g) => g.name.toLowerCase().includes(term))
     : graphs;
 
   async function handleDelete() {
@@ -333,39 +337,20 @@ export default function GraphListView({
     );
   }
 
+  // 粘性表头要贴真正的滚动容器（表格自己的外框）：根容器不滚动，高度链同
+  // GraphEditorView 的口径
   return (
-    <div className="flex flex-1 flex-col gap-2 overflow-y-auto p-3">
+    <div className="flex h-full min-w-0 flex-col gap-2 overflow-hidden p-3">
       {/* 新建入口：空白直接进编辑器；模板预填经路由 state 传递 */}
-      <div className="flex items-center gap-2">
-        <Button size="sm" onClick={() => navigate(`${GRAPHS_BASE}/new`)}>
-          <Plus className="h-4 w-4 mr-1" />
-          {t("chat:orchestration.new")}
-        </Button>
-        <TemplateMenuButton size="sm" />
-        <Button variant="outline" size="sm" onClick={() => void handleImport()}>
-          <Upload className="h-4 w-4 mr-1" />
-          {t("chat:orchestration.importAction")}
-        </Button>
-        {graphs.length > 0 && (
-          <Button
-            variant={batchMode ? "default" : "outline"}
-            size="sm"
-            className={
-              batchMode
-                ? ""
-                : "hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
-            }
-            onClick={() => (batchMode ? exitBatch() : setBatchMode(true))}
-          >
-            <ListChecks className="h-4 w-4 mr-1" />
-            {t(
-              batchMode
-                ? "chat:orchestration.batchExit"
-                : "chat:orchestration.batchManage",
-            )}
-          </Button>
-        )}
-      </div>
+      <GraphListToolbar
+        graphCount={graphs.length}
+        batchMode={batchMode}
+        onCreate={() => navigate(`${GRAPHS_BASE}/new`)}
+        onImport={() => void handleImport()}
+        onToggleBatch={() => (batchMode ? exitBatch() : setBatchMode(true))}
+        templateMenu={<TemplateMenuButton size="sm" />}
+        search={searchInput}
+      />
 
       {/* 批量操作栏：全选 + 计数 + 导出（batchMode 时替换工具栏语义） */}
       {batchMode && (
@@ -406,24 +391,26 @@ export default function GraphListView({
         </div>
       )}
 
-      {!isLoading && visible.length === 0 ? (
+      {!isLoading && graphs.length > 0 && visible.length === 0 && (
         <p className="py-10 text-center text-sm text-muted-foreground">
-          {t("chat:orchestration.empty")}
+          {t("chat:orchestration.list.noMatch", { search: search.trim() })}
         </p>
-      ) : (
-        visible.map((graph) => (
-          <GraphRow
-            key={graph.id}
-            graph={graph}
-            onClick={() => navigate(`${GRAPHS_BASE}/${graph.id}`)}
-            onDelete={() => setPendingDelete(graph)}
-            onRun={() => setPendingRun(graph)}
-            onHistory={() => setPendingHistory(graph)}
-            batchMode={batchMode}
-            selected={selectedIds.has(graph.id)}
-            onToggleSelect={() => toggleSelect(graph.id)}
-          />
-        ))
+      )}
+      {visible.length > 0 && (
+        <GraphTable
+          graphs={visible}
+          batchMode={batchMode}
+          selectedIds={selectedIds}
+          remote={isRemote}
+          actions={{
+            open: (graph) => navigate(`${GRAPHS_BASE}/${graph.id}`),
+            run: setPendingRun,
+            history: setPendingHistory,
+            exportJson: (graph) => void exportGraph(graph),
+            remove: setPendingDelete,
+          }}
+          onToggleSelect={toggleSelect}
+        />
       )}
 
       <AlertDialog

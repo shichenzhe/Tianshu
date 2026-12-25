@@ -1616,7 +1616,16 @@
     "batchSelectRow": "选择 {{name}}",
     "exportAction": "导出 JSON",
     "exported": "已导出：{{path}}",
-    "exportFailed": "导出失败：{{message}}"
+    "exportFailed": "导出失败：{{message}}",
+    "list": {
+      "colName": "名称",
+      "colNodes": "节点",
+      "colLastRun": "最近运行",
+      "colEnabled": "启用",
+      "neverRun": "未运行",
+      "noMatch": "没有匹配「{{search}}」的工作流",
+      "degradedHint": "这次运行里有节点出错后按默认值继续，运行记录里可以看是哪些节点"
+    }
   },
   "panel": {
     "thinkingStatus": "思考中",

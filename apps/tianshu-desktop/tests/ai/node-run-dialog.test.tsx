@@ -196,9 +196,11 @@ describe("NodeRunDialog 降级继续标注（并行汇合批 4）", () => {
 });
 
 describe("NodeRunDialog 摘要页的降级标记（工作流列表第 1 批 Task 3）", () => {
-  const MARKER = "chat:orchestration.runs.degradedMarker";
+  // 节点级的文案（与轨迹行同一把键）；运行级的「含降级节点」说的是整次运行
+  const MARKER = "chat:automation.runs.statusDegraded";
+  const RUN_LEVEL_MARKER = "chat:orchestration.runs.degradedMarker";
 
-  it("节点降级过（success + fallback）：顶部成功徽标旁有「含降级节点」小标记，悬停是本节点的原因", async () => {
+  it("节点降级过（success + fallback）：顶部成功徽标旁有「降级继续」小标记，悬停是本节点的原因", async () => {
     runNodes.mockResolvedValue([]);
     const degraded: TraceEntry[] = [
       {
@@ -217,6 +219,7 @@ describe("NodeRunDialog 摘要页的降级标记（工作流列表第 1 批 Task
     expect(marker.getAttribute("title")).toBe(
       "chat:orchestration.runs.degradedLine",
     );
+    expect(screen.queryByText(RUN_LEVEL_MARKER)).toBeNull();
   });
 
   it("普通成功条目没有小标记", async () => {
@@ -224,5 +227,6 @@ describe("NodeRunDialog 摘要页的降级标记（工作流列表第 1 批 Task
     renderDialog(0, trace);
     expect(await screen.findByText(INPUT_TAB)).toBeTruthy();
     expect(screen.queryByText(MARKER)).toBeNull();
+    expect(screen.queryByText(RUN_LEVEL_MARKER)).toBeNull();
   });
 });

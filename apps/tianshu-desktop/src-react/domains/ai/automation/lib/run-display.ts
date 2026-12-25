@@ -51,3 +51,14 @@ export function triggerTypeKey(triggerType: string): string {
 export function runStatusKey(status: string): string {
   return `chat:automation.runs.status${status[0].toUpperCase()}${status.slice(1)}`;
 }
+
+/** 运行状态 → 徽标基件的变体（failed → destructive、skipped → secondary、
+ *  其余 outline）；RunStatusBadge 与 GraphRunStatusBadge 共用这一份 */
+export function runBadgeVariant(
+  status: string,
+): "destructive" | "secondary" | "outline" {
+  if (status === "failed") {
+    return "destructive";
+  }
+  return status === "skipped" ? "secondary" : "outline";
+}

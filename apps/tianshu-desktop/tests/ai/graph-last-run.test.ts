@@ -163,4 +163,11 @@ describe("lastRunsByGraph", () => {
     expect(db.automationRun.groupBy).toHaveBeenCalledTimes(1);
     expect(db.automationRun.findMany).toHaveBeenCalledTimes(1);
   });
+
+  it("有图但都没有运行记录：结果为空，不取整行（空清单短路）", async () => {
+    const result = await lastRunsByGraph([1, 2]);
+    expect(result.size).toBe(0);
+    expect(db.automationRun.groupBy).toHaveBeenCalledTimes(1);
+    expect(db.automationRun.findMany).not.toHaveBeenCalled();
+  });
 });

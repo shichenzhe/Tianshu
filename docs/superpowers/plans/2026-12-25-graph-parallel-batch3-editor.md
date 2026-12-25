@@ -1304,7 +1304,7 @@ const factories: Array<(id: string) => GraphNode> = Object.values(model.FACTORY)
 - [ ] **Step 3: 跑守护测试与类型检查**
 
 Run: `cd /d/workspace/Tianshu/apps/tianshu-desktop && npx vitest run tests/ai/graph-test-node-outcome-binding.test.ts tests/ai/graph-node-error-policy.test.ts && cd /d/workspace/Tianshu && npm run typecheck`
-Expected: 两个文件全过（3 + 3 条）；typecheck 退出码 0。
+Expected: 两个文件全过（2 + 3 条——见证文件只有两条 `it`，原文写「3 + 3」是笔误，执行期订正）；typecheck 退出码 0。
 
 - [ ] **Step 4: 引擎里一句过时注释**
 

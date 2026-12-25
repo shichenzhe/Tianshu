@@ -1,7 +1,7 @@
 /**
  * lastRunsByGraph（工作流列表第 1 批）：每个图的最近一次顶层运行。Prisma 用替身
  * （vitest 下跑不了真库），替身按传入的 where 在内存夹具上现算——断的是口径与
- * 归并，不是 SQL 本身（真库证据在 E2E）。
+ * 归并，不是 SQL 本身（真库证据在同目录的 graph-last-run-realdb.test.ts）。
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 

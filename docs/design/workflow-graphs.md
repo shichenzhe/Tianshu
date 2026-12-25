@@ -36,7 +36,7 @@ GraphJson（zod DSL，graphDefinition.graphJson 存库）
 
 前端入口（`src-react/routes/index.tsx` 239/247 行注册，75 行懒加载）：
 
-- `/module/ai/graphs` — 图列表 `views/GraphListView.tsx`（一级侧边栏入口；automation 页 graphs tab 复用同组件）。2026-12-25 工作流列表第 1 批起是表格（`components/graph-table.tsx`，取代自定义行 `GraphRow.tsx`）：
+- `/module/ai/graphs` — 图列表 `views/GraphListView.tsx`（一级侧边栏入口；工作流已独立，不再占用自动化页的 tab——自动化域只引它导出的 `useGraphs`，见 `AutomationView.tsx` 头注释）。2026-12-25 工作流列表第 1 批起是表格（`components/graph-table.tsx`，取代自定义行 `GraphRow.tsx`）：
   - 五列：名称 / 节点 / 最近运行 / 启用 / 操作；批量管理模式下最左多一列复选框。平时整行不可点——只有名称是按钮（进编辑器），行也不出悬停底色；批量模式整行点击切换选中，名称退回文字，启用格与操作格是空格。操作列的图标按钮常显：运行、运行记录、导出 JSON、删除；导出 JSON 只在本机出（`GraphApi.exportWorkflow` 远程态拒绝）。
   - 工具栏（`components/graph-list-toolbar.tsx`）：新建入口三段、有图才出的「批量管理」、右端的搜索框。搜索词是页面自持的 state，不读写 `useAutomationStore.search`（那个字段与自动化任务列表、自动化页头的搜索框共用，写它两页的搜索词会串）；去首尾空格、不分大小写，按名称过滤，只有空白字符等于没搜。搜索框与输入法合成处理引 uitest 域的 `SearchBox` 与 `useSearchInput`。
   - 最近运行一列：状态徽标加开始时间；失败的原因挂在徽标悬停上；有节点降级过时多一枚「含降级节点」小标记；没有还留着的运行记录显示「没有运行记录」（运行记录会被保留策略清掉，所以不说「从未运行」）；远程主机显示「—」（`lastRun` 只做桌面端，见 §3.5）。徽标与小标记与运行记录弹窗共用 `components/graph-run-status.tsx`（`GraphRunStatusBadge` / `DegradedMarker`），状态到徽标变体的映射引 `automation/lib/run-display.ts` 的 `runBadgeVariant`（自动化任务的 `RunStatusBadge` 也引它；`automation/views/RunHistoryView.tsx` 里另有一份早于这一批的内联映射，未动）。

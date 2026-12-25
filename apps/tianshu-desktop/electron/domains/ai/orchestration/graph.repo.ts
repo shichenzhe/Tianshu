@@ -82,7 +82,7 @@ const RUN_PAGE_SIZE = 20;
  * 不变量），恢复不得借道 triggerType:"retry" 推进（once 静默 expired） */
 const SCHEDULE_CONSUMING_TRIGGERS = new Set(["schedule", "catchUp", "retry"]);
 
-/** 前端图记录（nodeCount 由 graphJson 派生，列表卡片直显） */
+/** 前端图记录（nodeCount 由 graphJson 派生，列表名称格直显） */
 export interface GraphRecord {
   id: number;
   name: string;

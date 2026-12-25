@@ -716,7 +716,8 @@ export const IPC_EVENT_ALLOWLIST = [
   // 业务变更推送（preload 拒听非白名单事件，缺此两通道时
   // use-automation-tasks/useGraphs 的失效监听会静默失效）：
   // automation:tasks-changed 修既有 bug（scheduler 推送从未放行）；
-  // orchestration:graphs-changed 图试运行收尾推送（先例同上）
+  // orchestration:graphs-changed 图变更推送——对话建图写库后、运行行
+  // 创建 / 收尾后（先例同上）
   "automation:tasks-changed",
   "orchestration:graphs-changed",
   // repo 写面变更推送 → 渲染层 React Query 失效（query-invalidate-events

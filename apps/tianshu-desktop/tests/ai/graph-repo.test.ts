@@ -74,8 +74,7 @@ import GraphRepository, {
 } from "../../electron/domains/ai/orchestration/graph.repo";
 import prisma from "../../electron/commons/prisma-client";
 import { executeGraphRun } from "../../electron/domains/ai/orchestration/graph-executor";
-import { app, dialog } from "electron";
-import { BrowserWindow } from "electron";
+import { app, BrowserWindow, dialog } from "electron";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { graphTestInflight } from "../../electron/domains/ai/orchestration/graph-inflight";

@@ -1,9 +1,11 @@
 // src-react/domains/ai/orchestration/api/orchestration.api.ts
 /**
  * 编排图 API（IPC 封装）。GRAPH_CHANGED_EVENT 为图变更事件通道单一
- * 事实源（后端 graph.repo 照 AUTOMATION_CHANGED_EVENT 先例 import 此处
- * 推送，useGraphs 据此失效查询）；RunRecord 复用 automation 域（图运行
- * 与任务运行同表同口径，taskId 可空/graphId/graphTrace 见该类型注释）。
+ * 事实源（主进程只由 graph-change-bus 照 AUTOMATION_CHANGED_EVENT 先例
+ * import 此处推送——对话里的 workflow_write 写完图、桌面装配层在运行行
+ * 创建 / 收尾之后，子运行不发；useGraphs 据此失效查询）；RunRecord 复用
+ * automation 域（图运行与任务运行同表同口径，taskId 可空/graphId/
+ * graphTrace 见该类型注释）。
  *
  * 主机路由化（orchestration 批 2026-11-10）：数据面通道（list/create/
  * update/remove/toggle/runs/runNodes/runTest/cancelTestRun/webhook 三件）
@@ -414,7 +416,8 @@ export class GraphApi {
   }
 }
 
-/** 图变更事件通道（图试运行收尾后主进程推送） */
+/** 图变更事件通道（主进程只经 graph-change-bus 发：对话里的 workflow_write
+ *  写完图、运行行创建 / 收尾之后；子运行不发） */
 export const GRAPH_CHANGED_EVENT = "orchestration:graphs-changed";
 
 /** 节点状态实时事件通道（执行期逐节点 running/success/failed/degraded，

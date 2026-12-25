@@ -3,7 +3,8 @@
  * 渲染层重取（app 级 registerQueryInvalidation 把它转成 ["orchestration"] 等
  * 前缀失效——开着的列表立刻重取，没开着的不动）。两个发送方：对话里的
  * workflow_write 工具写完图（graph.repo 装配）、运行行的创建与收尾
- * （graph-executor 装配层）。独立小模块破两个发送方 ↔ 广播的依赖（先例
+ * （graph-executor 装配层）；图的 CRUD 响应即回不推（IPC 调用方自失效），
+ * 同 automation repo 语义。独立小模块破两个发送方 ↔ 广播的依赖（先例
  * automation-change-bus）。推送尽力而为：拿不到窗口 / 测试环境静默；某个
  * 窗口发送抛错（已销毁）不向调用方抛，也不耽误其余窗口。
  */

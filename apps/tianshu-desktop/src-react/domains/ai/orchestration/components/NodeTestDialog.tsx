@@ -28,6 +28,7 @@ import { WorkspaceApi } from "@/domains/ai/api/workspace.api";
 import { useCopyText } from "@/domains/ai/chat/hooks/use-copy-text";
 import { type GraphNode } from "../api/graph.schema";
 import { GraphApi, type TestNodeOutcome } from "../api/orchestration.api";
+import FallbackNotice from "./trace-fallback-notice";
 /** 从节点任意字符串字段提取占位符（{{input.x}} / {{nodes.y.output}}），
  * 返回去重变量名列表（input.x 原样、nodes.y.output 原样作表单标签） */
 function collectNodePlaceholders(node: GraphNode): string[] {
@@ -93,23 +94,18 @@ function FailureResult({
   );
 }
 
-/** 降级提示：节点失败后按出错策略用了默认值——出提示与原因（样式照
- *  GraphRunTraceView 的降级块） */
-function FallbackNotice({
+/** 单节点测试的降级提示：节点失败后按出错策略用了默认值——标题用它自己的
+ *  说法，其余与轨迹视图共用同一个块 */
+function TestFallbackNotice({
   fallback,
 }: {
   fallback: { code: string; message: string };
 }) {
-  const { t } = useTranslation("chat");
   return (
-    <div className="flex flex-col gap-0.5 rounded-md bg-muted/60 p-1.5">
-      <p className="text-xs font-medium text-muted-foreground">
-        {t("chat:orchestration.editor.testNodeFallback")}
-      </p>
-      <p className="text-xs break-all text-muted-foreground">
-        {fallback.code}: {fallback.message}
-      </p>
-    </div>
+    <FallbackNotice
+      fallback={fallback}
+      titleKey="chat:orchestration.editor.testNodeFallback"
+    />
   );
 }
 
@@ -249,7 +245,7 @@ export default function NodeTestDialog({
               {result.ok ? (
                 <>
                   {result.fallback && (
-                    <FallbackNotice fallback={result.fallback} />
+                    <TestFallbackNotice fallback={result.fallback} />
                   )}
                   <pre className="max-h-48 overflow-y-auto whitespace-pre-wrap break-all font-mono text-xs text-foreground">
                     {result.output}

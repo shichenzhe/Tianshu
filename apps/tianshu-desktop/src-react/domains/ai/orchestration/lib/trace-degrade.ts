@@ -40,3 +40,11 @@ export function degradedNodes(trace: TraceEntry[]): DegradedNode[] {
   }
   return [...byId.values()];
 }
+
+/** 轨迹行的色调：状态四态之外，「降级」单独一色 */
+export type RowTone = TraceEntry["status"] | "degraded";
+
+/** 轨迹行按色调取色：降级条目用降级色，其余按状态 */
+export function rowTone(entry: TraceEntry): RowTone {
+  return isDegradedEntry(entry) ? "degraded" : entry.status;
+}

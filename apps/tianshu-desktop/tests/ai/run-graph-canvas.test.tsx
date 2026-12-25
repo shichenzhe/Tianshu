@@ -160,6 +160,17 @@ describe("nodeRunStates（同节点末次覆盖）", () => {
       lastOccurrence: 1,
     });
   });
+
+  it("先降级、后正常成功：末次折回 success", () => {
+    const trace = [
+      {
+        ...makeTraceEntry("a", "success", 100),
+        fallback: { code: "x", message: "m" },
+      },
+      makeTraceEntry("a", "success", 120),
+    ];
+    expect(nodeRunStates(trace).get("a")?.status).toBe("success");
+  });
 });
 
 describe("firstFailedNodeId", () => {

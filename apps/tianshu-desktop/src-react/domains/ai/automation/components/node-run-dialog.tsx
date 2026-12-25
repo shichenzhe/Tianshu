@@ -36,6 +36,7 @@ import {
 } from "@/components/ui/dialog";
 import { MessageImage } from "@/domains/ai/chat/components/MessageImage";
 import type { TraceEntry } from "@/domains/ai/orchestration/components/GraphRunTraceView";
+import FallbackNotice from "@/domains/ai/orchestration/components/trace-fallback-notice";
 import {
   drillableOccurrenceCount,
   matchNodeRunRow,
@@ -114,26 +115,6 @@ function TextBlock({ text }: { text: string }) {
   );
 }
 
-/** 降级继续标注（llm onError=defaultValue 吞错续跑）：摘要页与错误页
- * 共用（样式/文案对齐 GraphRunTraceView 既有呈现） */
-function FallbackBlock({
-  fallback,
-}: {
-  fallback: NonNullable<TraceEntry["fallback"]>;
-}) {
-  const { t } = useTranslation(["chat"]);
-  return (
-    <div className="flex flex-col gap-0.5 rounded-md bg-muted/60 p-1.5">
-      <p className="text-xs font-medium text-muted-foreground">
-        {t("chat:orchestration.trace.fallback")}
-      </p>
-      <p className="text-xs text-muted-foreground">
-        {fallback.code}: {fallback.message}
-      </p>
-    </div>
-  );
-}
-
 /** notify 未送达标注（no_channel 无通道 / send_failed 发送失败） */
 function NotifySkippedBlock({ reason }: { reason: string }) {
   const { t } = useTranslation(["chat"]);
@@ -203,7 +184,7 @@ function SummaryPanel({
           {t("chat:orchestration.trace.roundLabel", { current: round, total })}
         </p>
       )}
-      {entry.fallback && <FallbackBlock fallback={entry.fallback} />}
+      {entry.fallback && <FallbackNotice fallback={entry.fallback} />}
       {entry.notifySkipped && (
         <NotifySkippedBlock reason={entry.notifySkipped} />
       )}
@@ -299,7 +280,7 @@ function ErrorPanel({
           )}
         </div>
       )}
-      {fallback && <FallbackBlock fallback={fallback} />}
+      {fallback && <FallbackNotice fallback={fallback} />}
     </div>
   );
 }

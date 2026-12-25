@@ -642,3 +642,42 @@ describe("parseTrace 容错", () => {
     expect(parseTrace(JSON.stringify(entries))).toHaveLength(3);
   });
 });
+
+describe("降级条目（并行汇合批 4，设计 §8）", () => {
+  const degraded: TraceEntry[] = [
+    {
+      id: "fetch",
+      name: "抓取",
+      status: "success",
+      startedAt: "2026-12-25T08:00:00.000Z",
+      durationMs: 300,
+      outputPreview: "暂无数据",
+      fallback: { code: "http_500", message: "服务端错误" },
+    },
+  ];
+
+  it("行头用降级色并带「降级继续」小字；展开后降级块列出原因（可断行）", () => {
+    renderView(<GraphRunTraceView trace={degraded} />);
+    const name = screen.getByText("抓取");
+    expect(name.className).toContain("text-degraded");
+    expect(name.previousElementSibling?.className).toContain("bg-degraded");
+    expect(
+      screen.getByText("chat:automation.runs.statusDegraded"),
+    ).toBeTruthy();
+    fireEvent.click(name);
+    expect(
+      screen.getByText("chat:orchestration.trace.fallback").className,
+    ).toContain("text-degraded");
+    expect(screen.getByText("http_500: 服务端错误").className).toContain(
+      "break-all",
+    );
+  });
+
+  it("没有降级的成功条目外观不变：主色、没有小字", () => {
+    renderView(<GraphRunTraceView trace={entries} />);
+    expect(screen.getByText("收集").className).toContain("text-primary");
+    expect(
+      screen.queryByText("chat:automation.runs.statusDegraded"),
+    ).toBeNull();
+  });
+});

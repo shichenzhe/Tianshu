@@ -28,6 +28,9 @@
  * 模型名+tokens+耗时、tool 步 ok 状态点+工具名+耗时；多 agent 轮按轮
  * 分组显轮标签（单轮平铺不显轮头）；老 run/chat 类/非 llm 节点零事件
  * steps 缺席→不渲染零报错。
+ * 降级条目（并行汇合批 4，设计 §8）：success + fallback 的行，行头用降级
+ * 色并带「降级继续」小字（判定单源 lib/trace-degrade），展开后的降级提示
+ * 块与两处弹窗共用 components/trace-fallback-notice。
  */
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -51,6 +54,8 @@ import {
   type GraphNodeStepRecord,
   type GraphRunNodeRow,
 } from "../api/orchestration.api";
+import { isDegradedEntry, rowTone, type RowTone } from "../lib/trace-degrade";
+import FallbackNotice from "./trace-fallback-notice";
 
 export interface TraceEntry {
   id: string;
@@ -70,7 +75,8 @@ export interface TraceEntry {
   outputPreview?: string;
   /** 生成图片（imageGen 产物，相对数据根路径）——展示走 MessageImage */
   outputImage?: string;
-  /** 降级继续标记（llm 节点 onError=defaultValue），与 executor 同构 */
+  /** 降级继续标记（节点 `onError=defaultValue`——并行汇合批 1 起全部
+   *  可执行节点类型），与 executor 同构 */
   fallback?: { code: string; message: string };
   /** 循环节点死信（onItemError=continue 的失败项清单），与 executor 同构 */
   errorOutput?: string;
@@ -82,17 +88,19 @@ export interface TraceEntry {
   interrupt?: { nodeId: string; summary: string };
 }
 
-const DOT_CLASSES: Record<TraceEntry["status"], string> = {
+const DOT_CLASSES: Record<RowTone, string> = {
   success: "bg-primary",
   failed: "bg-destructive",
   skipped: "bg-muted-foreground/40",
   interrupted: "bg-primary-active",
+  degraded: "bg-degraded",
 };
-const TEXT_CLASSES: Record<TraceEntry["status"], string> = {
+const TEXT_CLASSES: Record<RowTone, string> = {
   success: "text-primary",
   failed: "text-destructive",
   skipped: "text-muted-foreground",
   interrupted: "text-primary-active",
+  degraded: "text-degraded",
 };
 
 /** graphTrace JSON 列 → 轨迹数组;空/非法容错为空集(老 run 无 trace) */
@@ -200,6 +208,26 @@ function ExportTraceButton({ runId }: { runId: number }) {
   );
 }
 
+/** 行头的小字注记：挂起待审批 / 降级继续（都不占状态色的位置） */
+function RowNote({ entry }: { entry: TraceEntry }) {
+  const { t } = useTranslation(["chat"]);
+  if (entry.status === "interrupted") {
+    return (
+      <span className="text-xs text-muted-foreground">
+        {t("chat:orchestration.trace.awaitApproval")}
+      </span>
+    );
+  }
+  if (isDegradedEntry(entry)) {
+    return (
+      <span className="text-xs text-degraded">
+        {t("chat:automation.runs.statusDegraded")}
+      </span>
+    );
+  }
+  return null;
+}
+
 function TraceRow({
   entry,
   index,
@@ -243,14 +271,10 @@ function TraceRow({
     >
       <div className="flex items-center gap-2 text-sm">
         <span
-          className={`h-2 w-2 shrink-0 rounded-full ${DOT_CLASSES[entry.status]}`}
+          className={`h-2 w-2 shrink-0 rounded-full ${DOT_CLASSES[rowTone(entry)]}`}
         />
-        <span className={TEXT_CLASSES[entry.status]}>{entry.name}</span>
-        {entry.status === "interrupted" && (
-          <span className="text-xs text-muted-foreground">
-            {t("chat:orchestration.trace.awaitApproval")}
-          </span>
-        )}
+        <span className={TEXT_CLASSES[rowTone(entry)]}>{entry.name}</span>
+        <RowNote entry={entry} />
         {totalRounds > 1 && (
           <span className="text-xs text-muted-foreground">{`×${totalRounds}`}</span>
         )}
@@ -431,16 +455,7 @@ function TraceDetail({
           </div>
         )
       )}
-      {entry.fallback && (
-        <div className="flex flex-col gap-0.5 rounded-md bg-muted/60 p-1.5">
-          <p className="text-xs font-medium text-muted-foreground">
-            {t("chat:orchestration.trace.fallback")}
-          </p>
-          <p className="text-xs text-muted-foreground">
-            {entry.fallback.code}: {entry.fallback.message}
-          </p>
-        </div>
-      )}
+      {entry.fallback && <FallbackNotice fallback={entry.fallback} />}
       {entry.errorOutput && (
         <div className="flex flex-col gap-0.5 rounded-md bg-destructive/5 p-1.5">
           <p className="text-xs font-medium text-destructive">

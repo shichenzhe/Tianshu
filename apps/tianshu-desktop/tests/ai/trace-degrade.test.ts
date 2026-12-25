@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import {
   degradedNodes,
   isDegradedEntry,
+  rowTone,
 } from "@/domains/ai/orchestration/lib/trace-degrade";
 import type { TraceEntry } from "@/domains/ai/orchestration/components/GraphRunTraceView";
 
@@ -33,6 +34,15 @@ describe("isDegradedEntry", () => {
     expect(isDegradedEntry(entry("a", "甲", { status: "skipped" }))).toBe(
       false,
     );
+    // status === "success" 这半边也要钉住：failed + fallback 不算降级
+    expect(
+      isDegradedEntry(
+        entry("a", "甲", {
+          status: "failed",
+          fallback: { code: "x", message: "m" },
+        }),
+      ),
+    ).toBe(false);
   });
 });
 
@@ -57,5 +67,15 @@ describe("degradedNodes", () => {
     expect(
       degradedNodes([entry("a", "甲"), entry("b", "乙", { status: "failed" })]),
     ).toEqual([]);
+  });
+});
+
+describe("rowTone", () => {
+  it("降级条目取 degraded，其余按状态", () => {
+    expect(
+      rowTone(entry("a", "甲", { fallback: { code: "x", message: "m" } })),
+    ).toBe("degraded");
+    expect(rowTone(entry("a", "甲"))).toBe("success");
+    expect(rowTone(entry("a", "甲", { status: "failed" }))).toBe("failed");
   });
 });

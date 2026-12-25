@@ -87,7 +87,10 @@ const INPUT_TAB = "chat:runSession.node.tabs.input";
 const NOTE = "chat:runSession.detail.occurrenceNote";
 const ROUND_LABEL = "chat:orchestration.trace.roundLabel";
 
-function renderDialog(occurrence: number | null) {
+function renderDialog(
+  occurrence: number | null,
+  entries: TraceEntry[] = trace,
+) {
   const qc = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -95,7 +98,7 @@ function renderDialog(occurrence: number | null) {
     <QueryClientProvider client={qc}>
       <NodeRunDialog
         run={run}
-        trace={trace}
+        trace={entries}
         occurrence={occurrence}
         onClose={() => {}}
         onNavigate={() => {}}
@@ -164,5 +167,30 @@ describe("NodeRunDialog 每轮钻取（C2 批 Task 3）", () => {
   it("occurrence null 不渲染（受控语义保持）", () => {
     renderDialog(null);
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("NodeRunDialog 降级继续标注（并行汇合批 4）", () => {
+  const degraded: TraceEntry[] = [
+    {
+      id: "fetch",
+      name: "抓取",
+      status: "success",
+      startedAt: "2026-12-25T08:00:00.000Z",
+      durationMs: 300,
+      outputPreview: "暂无数据",
+      fallback: { code: "http_500", message: "服务端错误" },
+    },
+  ];
+
+  it("摘要页出降级块：标题 + 原因，长原因可断行", async () => {
+    runNodes.mockResolvedValue([]);
+    renderDialog(0, degraded);
+    expect(
+      await screen.findByText("chat:orchestration.trace.fallback"),
+    ).toBeTruthy();
+    expect(screen.getByText("http_500: 服务端错误").className).toContain(
+      "break-all",
+    );
   });
 });

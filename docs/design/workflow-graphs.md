@@ -36,7 +36,11 @@ GraphJson（zod DSL，graphDefinition.graphJson 存库）
 
 前端入口（`src-react/routes/index.tsx` 239/247 行注册，75 行懒加载）：
 
-- `/module/ai/graphs` — 图列表 `views/GraphListView.tsx`（一级侧边栏入口；automation 页 graphs tab 复用同组件）
+- `/module/ai/graphs` — 图列表 `views/GraphListView.tsx`（一级侧边栏入口；automation 页 graphs tab 复用同组件）。2026-12-25 工作流列表第 1 批起是表格（`components/graph-table.tsx`，取代自定义行 `GraphRow.tsx`）：
+  - 五列：名称 / 节点 / 最近运行 / 启用 / 操作；批量管理模式下最左多一列复选框。平时整行不可点——只有名称是按钮（进编辑器），行也不出悬停底色；批量模式整行点击切换选中，名称退回文字，启用格与操作格是空格。操作列的图标按钮常显：运行、运行记录、导出 JSON、删除；导出 JSON 只在本机出（`GraphApi.exportWorkflow` 远程态拒绝）。
+  - 工具栏（`components/graph-list-toolbar.tsx`）：新建入口三段、有图才出的「批量管理」、右端的搜索框。搜索词是页面自持的 state，不读写 `useAutomationStore.search`（那个字段与自动化任务列表、自动化页头的搜索框共用，写它两页的搜索词会串）；去首尾空格、不分大小写，按名称过滤，只有空白字符等于没搜。搜索框与输入法合成处理引 uitest 域的 `SearchBox` 与 `useSearchInput`。
+  - 最近运行一列：状态徽标加开始时间；失败的原因挂在徽标悬停上；有节点降级过时多一枚「含降级节点」小标记；从没运行过显示「未运行」；远程主机显示「—」（`lastRun` 只做桌面端，见 §3.5）。徽标与小标记与运行记录弹窗共用 `components/graph-run-status.tsx`（`GraphRunStatusBadge` / `DegradedMarker`），状态到徽标变体的映射引 `automation/lib/run-display.ts` 的 `runBadgeVariant`（自动化任务的 `RunStatusBadge` 也引它；`automation/views/RunHistoryView.tsx` 里另有一份早于这一批的内联映射，未动）。
+  - 页面容器是「工具栏固定、表格自己滚」：页面根 `h-full` + `overflow-hidden`，表格的 `TABLE_FRAME_CLASS` 外框是真正的滚动容器，表头粘住——做法与类名串照 uitest 的用例表（`uitest/components/ui-classes.ts`）。
 - `/module/ai/graphs/:id` — 编辑器 `views/GraphEditorView.tsx`（1663 行；`:id=new` 新建保存后 replace 到真实 id）
 - 旧路径 `/module/ai/automation/graphs/:id` 兼容重定向（routes/index.tsx 287 行）
 
@@ -50,7 +54,7 @@ schema 单源 `apps/tianshu-desktop/prisma/schema.prisma`；server 侧 `apps/tia
 
 | 字段 | 类型/缺省 | 语义 |
 |---|---|---|
-| `name` / `description` | String / String? | 列表卡片直显；删除被任务引用时错误信息拼任务名 |
+| `name` / `description` | String / String? | 列表名称格直显（名称一行、描述另起一行）；删除被任务引用时错误信息拼任务名 |
 | `graphJson` | String | GraphJson DSL 序列（见 §3.1） |
 | `version` | Int @default(1) | **乐观锁而非语义版本**：update 必须携带库内值，不符抛 `VERSION_CONFLICT`；无发布/回滚/灰度语义 |
 | `enabled` | Boolean @default(true) | 停用后：挂载任务 run failed(`graph_disabled`) 但不置任务 error（重新启用图调度自然恢复）；webhook 返回 `graph_not_available` |
@@ -139,7 +143,7 @@ schema 单源 `apps/tianshu-desktop/prisma/schema.prisma`；server 侧 `apps/tia
 5. 失败路径：`isUserCancelled()`（abort.reason.message==="USER_CANCELLED"）→ 归一 `user_aborted`（「已被用户中断」）；否则 `toRunError()`（GraphRecursionError→`graph_recursion_limit`；isNodeError 解包还原 GraphNodeFailure）
 6. **llm 节点失败重试** `runNodeWithRetry()`（`node-handlers/llm.ts`）：`AbortSignal.any([ctx.abort, AbortSignal.timeout(timeoutMs ?? 180_000)])` 整体超时含重试全程（对照 Coze「整体执行超时」）；signal 触发且非图中止归一 `llm_timeout`；retries 0-5 固定间隔（LLM_RETRY_INTERVAL_MS=0.5s）；GraphRunFailure 配置类错误不重试直接上抛。`onError:"defaultValue"`（2026-12-24 并行汇合批 1 起是全部可执行节点类型的公共字段，不再只在 llm handler 里生效）：失败转降级写在包装层 `handleNodeFailure` → `degradeToDefault`（`node-degrade.ts`），handler 只落失败留痕并重抛——节点失败（有重试的节点在重试耗尽后）→ 以 errorOutput 作输出继续下游（失败行原地改写成带 fallbackJson 的成功行、trace 带 fallback 标记、状态推送 `degraded`）；**图中止（用户中断/退出）不降级**——中断意图优先于容错继续；branch 节点降级不写 route（`nodeRoutes` 里自己的键被清掉），条件边回落 __fallback__→END
 7. 留痕：每节点成功 `writeNodeRecord()`/失败 `writeNodeFailureRecord()`（output=失败全貌文本；两者在 `node-support.ts`）upsert graphRunNode；trace `TraceEntry`（`node-support.ts`：id/name/status/startedAt/durationMs/tokens/error{code,message,toolName?,detail?}/toolCalls/outputPreview 200 字/outputImage/hitsPreview/hitsTruncated/errorOutput/fallback）
-8. `finishRun()`（`node-support.ts`）：graphTrace 序列化落 run、tokens 按 trace 聚合（sumTokens）、error 聚合 `node:<id> <code>: <msg>` 截 500；run 行可能已被删（在途删图先删 run）时仅 Log.warn 不抛；`advanceTaskAfterRun()` 推进挂载任务——model_missing 置任务 error 停调度，其余复用 automation-runner 的 advanceTask
+8. `finishRun()`（`node-support.ts`）：graphTrace 序列化落 run、tokens 按 trace 聚合（sumTokens）、error 聚合 `node:<id> <code>: <msg>` 截 500；run 行可能已被删（在途删图先删 run）时仅 Log.warn 不抛；收尾载荷 `GraphRunFinishData` 自 2026-12-25 工作流列表第 1 批带 `triggerType`（宿主据此区分子运行——不是列，桌面装配层解构剥除后再 update，服务端实现逐字段取值）；`advanceTaskAfterRun()` 推进挂载任务——model_missing 置任务 error 停调度，其余复用 automation-runner 的 advanceTask
 9. 错误分类：节点内异常经 `toNodeFailure()`（`node-support.ts`）映射——GraphTemplateError→`template_ref_missing`、GraphRunFailure 原样、兜底 `classifyError()`（@tianshu/core LLM 网络分类码）；detail 的上限分两层——收集时：代码节点的 stdout 超出 64KB 即丢弃后续，stderr 超出后留首尾并在中间标注省略了多少（`node-handlers/output-collector.ts` 的 `createTailKeeper`，2026-12-25 并行汇合批 4）；透出时：`clipDetail` 留首尾共 4KB、超限标注省略了多少（`ERROR_DETAIL_LIMIT`；HTTP 响应体、模型错误堆栈与图运行里代码节点的 stderr 都经它）；单节点测试的 stderr 不再截，取满收集上限 64KB
 10. 监控：图面事件在节点内逐轮直落——执行核经 `recordLlmStep` / `recordToolStep` 两个端口（`ports.ts`）每轮 LLM 调用写一条 llmCallEvent、每个工具步写一条 toolCallEvent，带 graphRunId / graphNodeId / nodeRound 三个关联键；宿主装配成 `recordLlmCall` / `recordToolCall`（fire-and-forget 吞错）。run 尾按 trace 派生的 `recordGraphMonitorEvents` 已退役（C2 批 Task 2，2026-11-29——保留即与逐事件口径双计）
 
@@ -185,7 +189,7 @@ schema 单源 `apps/tianshu-desktop/prisma/schema.prisma`；server 侧 `apps/tia
 
 | 通道 | 行号 | 语义 |
 |---|---|---|
-| `orchestration:list/create/update/delete/toggle` | 216-232 | CRUD；update 乐观锁；delete 先查任务引用拒悬空（`GRAPH_IN_USE:<任务名>` 前缀，前端解析清单提示先解除引用） |
+| `orchestration:list/create/update/delete/toggle` | 216-232 | CRUD（`list` 每行带最近一次顶层运行 `lastRun`，见本节末）；update 乐观锁；delete 先查任务引用拒悬空（`GRAPH_IN_USE:<任务名>` 前缀，前端解析清单提示先解除引用） |
 | `orchestration:templates` | 235 | 静态模板，匿名（渲染端 token 被忽略） |
 | `orchestration:runTest` | 238 | 试运行（互斥 GRAPH_ALREADY_RUNNING；draftJson 草稿覆盖；normalizeInputsFor 归一） |
 | `orchestration:cancelTestRun` | 251 | 手工中断（GRAPH_NOT_RUNNING/GRAPH_NOT_FOUND 渲染端映射文案） |
@@ -194,7 +198,9 @@ schema 单源 `apps/tianshu-desktop/prisma/schema.prisma`；server 侧 `apps/tia
 | `orchestration:exportWorkflow/importWorkflow/exportWorkflows` | 279-293 | 导入导出（对话框与文件 IO 在主进程） |
 | `orchestration:webhookEnable/webhookDisable/webhookStatus` | 296-327 | 入站 webhook 三件（动态 import webhook-server） |
 
-`launchTestRun()`（915 行）：**check→set 间无 await 防并发双跑**（graph-inflight 单图互斥 Map）；fire-and-forget；收尾清 inflight + `notifyGraphsChanged()`（全窗 GRAPH_CHANGED_EVENT 广播）+ 发布 `taskFinished(targetType=graph)` 事件（T10 留的图试运行发布点，链式任务由此续上）；run_workflow 工具异步触发共用此发射口。`listRunNodes()`（824 行）归属两段校验：run.graphId → graph.userId 精确匹配；prompt run/老 run/不属于本人一律空集（**不暴露存在性**）。`toGraphRunRecord()` 图侧轻量版（taskName 沿用图名）。
+`launchTestRun()`（915 行）：**check→set 间无 await 防并发双跑**（graph-inflight 单图互斥 Map）；fire-and-forget；收尾清 inflight + 发布 `taskFinished(targetType=graph)` 事件（T10 留的图试运行发布点，链式任务由此续上）；run_workflow 工具异步触发共用此发射口。`listRunNodes()`（824 行）归属两段校验：run.graphId → graph.userId 精确匹配；prompt run/老 run/不属于本人一律空集（**不暴露存在性**）。`toGraphRunRecord()` 图侧轻量版（taskName 沿用图名）。
+
+**列表的最近运行与刷新信号**（2026-12-25 工作流列表第 1 批）：`listGraphs` 查完图之后经 `graph-last-run.ts` 的 `lastRunsByGraph` 给每行挂 `lastRun?: { id, status, startedAt, durationMs, error, degraded }`——一次批量步骤、两条查询（`groupBy` 取每个图的最近起始时间，`findMany` 按起始时间等值取整行），查询次数与图的数量无关；只排除子运行（`triggerType` 为 `subflow`），定时 / 事件 / webhook / 工具触发的运行都算，**不**照运行入口分组那样要求 `taskId` 为空（`automation/run-session.service.ts` 的那个条件会把调度器发起的运行全排除）；`degraded` 按与渲染层同一条规则（`isDegradedEntry`）从轨迹现算，`error` 供徽标悬停出原因。没有运行记录的图不带这个键。`lastRun` 只做桌面端——服务端的图查询不返回它（远程主机下那一列显示「—」）。`graphs-changed` 的发送收在 `graph-change-bus.ts`（先例 `automation-change-bus.ts`；推送尽力而为，不向调用方抛），两个发送方：对话里的 `workflow_write` 写完图（本仓储装配时注入的 notify）、桌面装配层 `createRunRow` / `finishRunRow` 之后（运行行创建与收尾各一次，子运行不发）；`launchTestRun` / `launchResumeRun` 收尾不再自己广播；图的 CRUD 响应即回不推（IPC 调用方自失效）。
 
 ### 3.6 模板渲染与节点上下文
 
@@ -205,7 +211,7 @@ schema 单源 `apps/tianshu-desktop/prisma/schema.prisma`；server 侧 `apps/tia
   - 未定义引用抛 `GraphTemplateError`（varName）→ `toNodeFailure` 映射 `template_ref_missing`——**编辑期不校验引用存在性**（引用的是运行态值），失败发生在执行期并落在该节点的 graphRunNode 行
 - **节点上下文 NodeContext**（executor 241-261 行）：runId（null=单节点测试即席不落库）/abort/workspacePath/workspace/userId/codeAuthorized/disabledTools/subflowStack（顶层执行以自身 id 起栈，直接自引用第一层即拦）/skills（loadRunSkills：工作空间 skills 目录 + 数据根技能目录合并）/agent（AgentStreamOptions 权限四件+数据安全+unattended）/now/trace/modelCache（Map<number, Promise<ModelRuntime>> 模型行缓存，多节点同模型不重复查库）/deps（GraphExecutorDeps 注入 seam：createChatModel/toLangChainTools/compileStateGraph 三件，测试经模块 mock 替换）
 - **imageGen 产物**：落 workflowAssetsDir（数据根 workflow-assets/），graphRunNode 存相对数据根路径（outputImage），trace 内缩略图展示——与聊天多模态 ImageBlock 的相对路径约定同源
-- **monitor 埋点** `recordGraphMonitorEvents`：trace 一次性转 llmCallEvent（tokens/duration）+ toolCallEvent（toolCalls 摘要），fire-and-forget 吞错；用量监控页（/module/ai/monitor）聚合消费
+- **monitor 埋点** `recordGraphMonitorEvents` 已退役（C2 批 Task 2，2026-11-29）：它原是 run 尾把 trace 一次性转 llmCallEvent（tokens/duration）+ toolCallEvent（toolCalls 摘要）的派生录制（fire-and-forget 吞错），保留即与 §3.2 第 10 步的逐事件口径双计；用量监控页（/module/ai/monitor）聚合消费的是逐事件记录
 
 ### 3.7 server 副本摘取边界（graph.repository.ts 头注释登记）
 

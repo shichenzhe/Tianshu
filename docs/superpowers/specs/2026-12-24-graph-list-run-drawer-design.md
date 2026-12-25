@@ -41,7 +41,7 @@
 
 **运行的 id 到不了界面。** 运行行在执行核里创建（`CORE/graph-executor/executor.ts:131`），创建后调 `params.onRunId?.(runId)`（`:136`）。但桌面的发射口 `launchTestRun` 没有传这个回调（`DE/orchestration/graph.repo.ts:1086-1125`），`runTest` 也不返回任何东西（`:1026-1054`）。远程路径倒是拿到了 `{ runId }` 又丢掉（`DR/host-routing/adapters/orchestration.ts:123-156`）。
 
-**运行结束的信号。** `notifyGraphsChanged()`（向所有窗口发 `orchestration:graphs-changed`，无载荷，`graph.repo.ts:86-90`）只在三处被调：试运行的收尾（`:1123`）、断点续跑的收尾（`:1297`）、对话里的 workflow_write 工具写完图之后（`:209`）。定时与事件链触发的运行收尾只发 `automation:tasks-changed`，它只失效 `["automation"]` 与 `["sessions"]`（`apps/tianshu-desktop/src-react/lib/query-invalidate-events.ts:82-90`）；webhook 触发的运行与子工作流的子运行什么都不发。app 级订阅把 `graphs-changed` 转成失效 `["orchestration"]`（同文件 `:86-89`）。
+**运行结束的信号。** `notifyGraphsChanged()`（向所有窗口发 `orchestration:graphs-changed`，无载荷，`graph.repo.ts:86-90`）只在三处被调：试运行的收尾（`:1123`）、断点续跑的收尾（`:1297`）、对话里的 workflow_write 工具写完图之后（`:209`）。定时与事件链触发的运行收尾只发 `automation:tasks-changed`，它只失效 `["automation"]` 与 `["sessions"]`（`apps/tianshu-desktop/src-react/lib/query-invalidate-events.ts:82-90`）；webhook 触发的运行与子工作流的子运行什么都不发。app 级订阅把 `graphs-changed` 转成失效 `["orchestration"]`（同文件 `:86-89`）。失效面不止这一个前缀，订正见 §13 第 5 条。
 
 **节点状态事件** `orchestration:node-status`，载荷 `{ runId, graphId, nodeId, status }`（`DE/orchestration/graph-executor.ts:107-115`）。渲染层只有编辑器画布订阅（`DR/orchestration/views/GraphEditorView.tsx:423-441`）。
 
@@ -112,17 +112,17 @@
 | 节点数 | 现有 `nodeCount` |
 | 最近运行 | 状态徽标加时间；从没运行过显示「未运行」 |
 | 启用 | 现有的开关 |
-| 操作 | 运行、运行记录、导出 JSON、删除 |
+| 操作 | 运行、运行记录、导出 JSON、删除（远程主机下不出「导出 JSON」，订正见 §13 第 9 条） |
 
-- 批量管理模式下最左多一列复选框，行点击变为切换选中（沿用现有行为）。
-- 徽标沿用运行记录弹窗里现成的样式与文案（`chat:automation.runs.*`）。
-- 没开启出错策略改造里「降级标记」的运行照常显示成功；开启后按那份设计的标记显示。
+- 批量管理模式下最左多一列复选框，行点击变为切换选中（沿用现有行为）。平时整行不可点，订正见 §13 第 10 条。
+- 徽标沿用运行记录弹窗里现成的样式与文案（`chat:automation.runs.*`）。订正见 §13 第 8 条。
+- 没开启出错策略改造里「降级标记」的运行照常显示成功；开启后按那份设计的标记显示。订正见 §13 第 7 条。
 
-**搜索**：工具栏放一个搜索框，接现成的过滤逻辑（`useAutomationStore.search`）与现成文案键；输入法合成期间不写值，用 uitest 域已有的 `useSearchInput`（`DR/uitest/hooks/use-search-input.ts`）。
+**搜索**：工具栏放一个搜索框，接现成的过滤逻辑（`useAutomationStore.search`）与现成文案键；输入法合成期间不写值，用 uitest 域已有的 `useSearchInput`（`DR/uitest/hooks/use-search-input.ts`）。订正见 §13 第 6 条。
 
-**最近运行的数据**：`orchestration:list` 的返回每行加 `lastRun?: { id, status, startedAt, durationMs }`。主进程 `listGraphs`（`graph.repo.ts:681-687`）在查完图之后做一次批量查询：按图分组取 `startedAt` 最大的一行，排除子运行（`triggerType` 为 `subflow`），口径同运行入口分组（`DE/automation/run-session.service.ts:447-452`）。批量取最近运行的写法已有先例（同文件 `:436-458`）。
+**最近运行的数据**：`orchestration:list` 的返回每行加 `lastRun?: { id, status, startedAt, durationMs }`。主进程 `listGraphs`（`graph.repo.ts:681-687`）在查完图之后做一次批量查询：按图分组取 `startedAt` 最大的一行，排除子运行（`triggerType` 为 `subflow`），口径同运行入口分组（`DE/automation/run-session.service.ts:447-452`）。批量取最近运行的写法已有先例（同文件 `:436-458`）。订正见 §13 第 1、2、7 条。
 
-**实时刷新**：把 `graphs-changed` 的发送挪到桌面装配层的 `createRunRow` 与 `finishRunRow`（`apps/tianshu-desktop/electron/domains/ai/orchestration/graph-executor.ts:53-59`）——所有触发方式的运行行都从这里创建和收尾。子运行（`triggerType` 为 `subflow`）不发。`launchTestRun` 与 `launchResumeRun` 收尾里原有的两处调用删掉，避免重复发。这样任何一种触发方式开始或结束，开着的列表都会更新最近运行；没开着的列表不重取（失效只作用于正在显示的查询）。
+**实时刷新**：把 `graphs-changed` 的发送挪到桌面装配层的 `createRunRow` 与 `finishRunRow`（`apps/tianshu-desktop/electron/domains/ai/orchestration/graph-executor.ts:53-59`）——所有触发方式的运行行都从这里创建和收尾。子运行（`triggerType` 为 `subflow`）不发。`launchTestRun` 与 `launchResumeRun` 收尾里原有的两处调用删掉，避免重复发。这样任何一种触发方式开始或结束，开着的列表都会更新最近运行；没开着的列表不重取（失效只作用于正在显示的查询）。订正见 §13 第 3、4、5 条。
 
 ## 6. 运行抽屉
 
@@ -211,7 +211,7 @@
 1. 表格渲染各列；最近运行的三种表现（成功 / 失败 / 未运行）。
 2. 搜索框输入后按名称过滤；输入法合成期间不过滤。
 3. 点「运行」打开抽屉并传入该图；行上的其它操作各走各的通道。
-4. 主进程：`orchestration:list` 每行带 `lastRun`，批量查询只跑一次。
+4. 主进程：`orchestration:list` 每行带 `lastRun`，批量查询只跑一次。订正见 §13 第 2 条。
 
 抽屉：
 
@@ -232,7 +232,7 @@
 
 刷新与入口（评审补入）：
 
-16. 装配层在运行行创建与收尾时各发一次 `graphs-changed`，子运行不发；试运行收尾不再另发。
+16. 装配层在运行行创建与收尾时各发一次 `graphs-changed`，子运行不发；试运行收尾不再另发。订正见 §13 第 3、4 条。
 17. 打开抽屉时有定时触发的在途运行 → 显示它，运行按钮可点，不出「中断」；在途的是手工试运行 → 按钮禁用、出「中断」。
 18. 点列表行的「运行记录」→ 打开抽屉并定位到「最近运行」。
 
@@ -243,7 +243,26 @@
 ## 12. 影响面
 
 - `orchestration:runTest` 的返回值从 void 变成 `{ runId }`：编辑器试运行弹窗与远程适配是仅有的两个调用方，都不读返回值，不用改。
-- `GraphRow.tsx` 退役；`GraphListView.tsx` 的工具栏、空态、批量导出、模板下拉、导入都不动。
-- `graphs-changed` 的发送点变了：定时、事件、webhook 触发的运行开始与结束也会让开着的列表重取（每条顶层运行的创建与收尾各一次，子运行除外）。渲染层唯一的订阅方是 app 级的失效处理（`query-invalidate-events.ts:86-89`：失效 `["orchestration"]` 与运行会话缓存），没有别的消费者依赖这个事件的次数。
+- `GraphRow.tsx` 退役；`GraphListView.tsx` 的工具栏、空态、批量导出、模板下拉、导入都不动。第 1 批的页面容器与文件拆分订正见 §13 第 11 条。
+- `graphs-changed` 的发送点变了：定时、事件、webhook 触发的运行开始与结束也会让开着的列表重取（每条顶层运行的创建与收尾各一次，子运行除外）。渲染层唯一的订阅方是 app 级的失效处理（`query-invalidate-events.ts:86-89`：失效 `["orchestration"]` 与运行会话缓存），没有别的消费者依赖这个事件的次数。失效面比这一条写的宽，订正见 §13 第 5 条。
 - 运行行多存一份输入：每条运行记录最多多 64KB。
 - 数据库版本 20 → 21。打包态的升级走迁移步骤，不动其它数据。
+
+## 13. 执行期订正（2026-12-25，第 1 批）
+
+第 1 批（表格、搜索、最近运行）已按计划 `docs/superpowers/plans/2026-12-25-graph-list-table-search-last-run.md` 落地。实现与上面设计的出入共十二条，逐条记在这里——每条是设计原话 → 实况 → 取舍；§2、§5、§11、§12 里被订正的句子后面有指向这一节的提示。第 2、3 批（运行抽屉、输入记忆）未动：§6 到 §8，以及 §11、§12 里属于它们的条目，仍是对它们的设计。路径省略前缀同 §2。
+
+1. **最近运行的口径**。设计 §5：排除子运行，口径同运行入口分组（`DE/automation/run-session.service.ts:447-452`）。实况：只排除子运行（`triggerType` 为 `subflow`），**不**要求 `taskId` 为空（`DE/orchestration/graph-last-run.ts`）。取舍：运行入口分组那个条件会把调度器发起的运行（定时 / 补执行 / 重试 / 事件，`taskId` 都非空）全排除，与裁定 6「计入所有顶层触发方式」矛盾——设计原话照抄先例时没注意到这一点。
+2. **「批量查询只跑一次」的含义**。设计 §11 第 4 条：批量查询只跑一次。实况：一次批量步骤、两条查询——`groupBy` 取每个图的最近起始时间，`findMany` 按起始时间等值取整行，与 `run-session.service.ts` 的先例同形。取舍：取的是「查询次数与图的数量无关」这层意思。
+3. **收尾载荷带 `triggerType`**。设计 §5 让装配层在运行行创建与收尾之后广播、子运行不发，但收尾处的入参 `GraphRunFinishData` 既没有 `triggerType` 也没有 `graphId`。实况：共享包的收尾载荷加 `triggerType`（`CORE/graph-executor/ports.ts`；core 的 `FinishParams` 里本来就有），载荷由 `node-support.ts` 的 `finishRowDataOf` 组装。取舍：不在装配层另记一份「顶层运行 id」的集合（模块级可变状态）；服务端的实现逐字段取值、不落这一列，不受影响。
+4. **广播挪进独立小模块 `graph-change-bus.ts`**（先例 `automation-change-bus.ts`）。设计只说删两个发射口里的调用。实况：两个发送方（对话里的 `workflow_write` 写完图、装配层）共用这个小模块；推送尽力而为，不向调用方抛。取舍：`workflow_write` 那一处（`DE/orchestration/graph.repo.ts` 装配时注入的 notify）与运行无关，留着。
+5. **`graphs-changed` 的失效面比 §12 写的大**。设计 §12：失效 `orchestration` 与运行会话缓存。实况：app 级处理（`apps/tianshu-desktop/src-react/lib/query-invalidate-events.ts:86-89`）除 `orchestration` 前缀外还失效 `sessions` 与三个自动化运行键（`automation` 前缀下的 `runGroups` / `run` / `runSessionRuns`）；挪到装配层后每条顶层运行的开始与收尾各触发一次（收尾处此前 `automation:tasks-changed` 已经这样失效，开始处是新加的）。取舍：按设计沿用同一个事件、不另起窄事件——本地 SQLite 上这点重取可以接受。
+6. **列表页的搜索词是页面自持的 state**。设计 §5：接现成的过滤逻辑（`useAutomationStore.search`）。实况：`GraphListView` 自己 `useState`，不读写那个字段。取舍：那个字段与自动化任务列表、自动化页头的搜索框共用，列表页一旦写它两页的搜索词会互相串（此前自动化页头搜索框里的词会把工作流列表「莫名」滤空）——一并修掉；只有空白字符的搜索词等于没搜。
+7. **`lastRun` 比设计多两个字段**。设计 §5：`lastRun?: { id, status, startedAt, durationMs }`。实况六个字段：多 `degraded`（主进程按与渲染层同一条规则 `isDegradedEntry` 从轨迹现算的布尔位——列表的「含降级节点」标记要有判据）与 `error`（失败时徽标悬停出原因，与运行记录弹窗一致）。取舍：`id` / `status` / `startedAt` / `durationMs` 照设计；`lastRun` 只做桌面端——服务端的图查询这次不返回它，所以远程主机下那一列显示「—」（§8 的口径不变）。
+8. **状态徽标与降级标记抽成共用件**。设计 §5：徽标沿用运行记录弹窗里现成的样式与文案。实况：弹窗里那些是模块私有的内联徽标，抽成 `DR/orchestration/components/graph-run-status.tsx`（`GraphRunStatusBadge({ status, title? })` / `DegradedMarker({ title, label? })`）才是「沿用」而不是抄第三份；状态到徽标变体的映射收成一份（`DR/automation/lib/run-display.ts` 的 `runBadgeVariant`，自动化任务的 `RunStatusBadge` 与 `GraphRunStatusBadge` 共用；`DR/automation/views/RunHistoryView.tsx` 里另有一份早于这一批的内联映射，是清欠候选、这一批没动）。取舍：降级小标记的文案有两个层级——`label` 缺省是运行级的「含降级节点」，节点级的「降级继续」由调用方给；两个徽标件是否并成一个（成功色不同：自动化任务的运行列表是主色描边、图运行列表是绿色）不在这一批定。
+9. **远程主机下不出「导出 JSON」**。设计 §8 只定了最近运行一列显示「—」。实况：行上「导出 JSON」也不出（`GraphApi.exportWorkflow` 是远程态拒绝）。取舍：被控面「选图」那个 `listGraphs` 调用方（`apps/tianshu-desktop/electron/domains/face/automation-tap.ts:138-147`）不动——多带一个 `lastRun`、多两条轻查询。
+10. **批量模式与行的可点性**。设计 §5：批量模式下「行点击变为切换选中（沿用现有行为）」，表格里写「名称：点进编辑器」。实况：批量模式下行内操作与启用开关不出（沿用今天的行为）；平时只有名称进编辑器，整行不点、也不出悬停底色（悬停变色却只有名称能点，是暗示错的）；停冒泡挂在复选框自己身上，批量模式下点复选框格的留白照常由行点击切换选中。取舍：设计表格的口径照做，两处悬停细节是评审时定的。
+11. **页面容器**。设计没写滚动方式（§11 的目视清单里有「表格粘性表头」）。实况：从整页滚动改成「工具栏固定、表格自己滚」——粘性表头要贴真正的滚动容器，做法照 uitest 的用例表（`TABLE_FRAME_CLASS` 外框是滚动容器，页面根 `h-full` + `overflow-hidden`）；表格、工具栏、行上的两个异步动作各成一个文件（`graph-table.tsx` / `graph-list-toolbar.tsx` / `use-graph-row-actions.ts`）。取舍：行为与设计一致，§12「工具栏……都不动」说的是行为。
+12. **节点运行详情弹窗的顶部补上降级标记**。并行汇合设计的 §8 列了降级标记出现的位置，没有这一处——那一批的终审把它留成延后项、说好随共用徽标处理。实况：摘要页顶部的状态徽标旁，这个节点降级过时加一枚小标记，文案是节点级的「降级继续」（与轨迹行同一把键 `automation.runs.statusDegraded`），不是运行级的「含降级节点」；运行级的文案只用在运行记录弹窗与列表。取舍：同一个条目在轨迹行说的是「降级继续」，顶部跟着它；那一批的设计 §8 末尾已补记。
+
+**已知限制**：列表每次取数都读并解析每个图最近一次运行的整份轨迹来现算降级标记（这一批不改表）——图多且轨迹大时取数会慢，留待后续在迁移里加一列降级标记位。成因有三：`graphTrace` 没有长度上限；两个先例在列表查询里都刻意不取轨迹；刷新信号挪到装配层之后，每条顶层运行的开始与收尾都会让开着的列表重取一次。本机 SQLite、轨迹条目是预览级文本，常见规模下是毫秒到几十毫秒级。记为第 3 批（迁移 v21）的候选：收尾处落一个降级标记位、列表查询改查那一列；第 3 批不做那一列的话这项就一直欠着。

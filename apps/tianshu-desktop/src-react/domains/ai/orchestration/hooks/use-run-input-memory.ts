@@ -1,7 +1,8 @@
 /**
  * 抽屉的表单态 + 输入记忆的规则（工作流列表第 3 批，设计 §6）。表单态原是抽屉文件里的
  * useDrawerForm——多了一个「用户动过几次」的计数：带出走整份替换、不计入；载入某次运行
- * 的输入算用户动过。
+ * 的输入算用户动过。计数与两个编辑回调在 use-run-edits（什么算用户动过——与编辑器的
+ * 试运行弹窗共用同一份）。
  * 规则：
  * - 带出上次输入，并跟着它走：打开时带——缓存热就直接当初值，缓存冷等数据到了再带；
  *   之后缓存热但已旧（挂载就 ready、带的是旧的）、后台重取带回新的一份时也跟着带。
@@ -11,15 +12,7 @@
  * - 存为预设带上当前表单的上送载荷与选中的工作空间；删除只动预设清单。上次输入
  *   不在这里写——主进程在发起运行成功后写。
  */
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type Dispatch,
-  type SetStateAction,
-} from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -49,6 +42,11 @@ import {
   useRunPresets,
   type RunPresetsStatus,
 } from "./use-run-presets";
+import {
+  useRunEdits,
+  type RunEdits,
+  type RunFormSetters,
+} from "./use-run-edits";
 
 /** 下拉里「上次输入」那一项的选项值 */
 export const LAST_INPUT_KEY = "last";
@@ -97,32 +95,14 @@ export interface RunInputMemory {
 
 // ---- 表单态 ----
 
-type Setter<T> = Dispatch<SetStateAction<T>>;
-
 /** 记忆规则要用的表单句柄：整份替换的两个 setter、编辑次数、把表单标成动过 */
-interface RunInputFormHandle {
+interface RunInputFormHandle extends RunFormSetters {
   form: RunInputFormState;
-  setValues: Setter<FormValues>;
-  setWorkspaceId: Setter<number | null>;
   /** 用户动过几次；带出是整份替换、不计入（带出跟着上次输入走，见 useRestoreOnReady） */
   editCount: number;
   /** 记一次「用户动过」（载入某次运行的输入时调——之后不再自动带出） */
   markEdited(): void;
 }
-
-/** 用户的两个编辑入口与编辑次数：改值计一次；换工作空间时从 null 到第一个不算——
- *  那是表单的 effect 缺省选的，不是用户动的。两个回调引用稳定（换工作空间的那个只随
- *  当前工作空间变）——表单的 effect 以它为依赖 */
-interface FormEdits {
-  editCount: number;
-  /** 记一次「用户动过」（引用稳定） */
-  markEdited(): void;
-  /** 给 GraphRunInputForm 的两个回调 */
-  changes: Pick<RunInputFormState, "onValuesChange" | "onWorkspaceIdChange">;
-}
-
-/** 整份替换的两个 setter */
-type FormSetters = Pick<RunInputFormHandle, "setValues" | "setWorkspaceId">;
 
 /** 表单初值：缓存里有上次输入（缓存热）就从它起——值与工作空间；没有取缺省与 null */
 function formStartOf(
@@ -142,51 +122,19 @@ function formStartOf(
   };
 }
 
-/** 改值：整份换掉，记一次「用户动过」。引用稳定（依赖的两个都稳定） */
-function useOnValuesChange(
-  setValues: Setter<FormValues>,
-  markEdited: () => void,
-): (next: FormValues) => void {
-  return useCallback(
-    (next: FormValues) => {
-      setValues(next);
-      markEdited();
-    },
-    [setValues, markEdited],
-  );
-}
-
-/** 换工作空间：当前不是 null 才算用户动的（从 null 到第一个是表单的缺省选择） */
-function useWorkspaceChange(
+/** 组装表单态（纯组装）：两个回调取自编辑规则那一份，其余成员不带进来 */
+function formOf(
+  fields: NormalizedInputField[],
+  values: FormValues,
   workspaceId: number | null,
-  setWorkspaceId: Setter<number | null>,
-  markEdited: () => void,
-): (id: number) => void {
-  return useCallback(
-    (id: number) => {
-      if (workspaceId !== null) {
-        markEdited();
-      }
-      setWorkspaceId(id);
-    },
-    [workspaceId, setWorkspaceId, markEdited],
-  );
-}
-
-function useFormEdits(workspaceId: number | null, set: FormSetters): FormEdits {
-  const { setValues, setWorkspaceId } = set;
-  const [editCount, bump] = useState(0);
-  const markEdited = useCallback(() => bump((n) => n + 1), [bump]);
-  const onValuesChange = useOnValuesChange(setValues, markEdited);
-  const onWorkspaceIdChange = useWorkspaceChange(
-    workspaceId,
-    setWorkspaceId,
-    markEdited,
-  );
+  edits: Pick<RunEdits, "onValuesChange" | "onWorkspaceIdChange">,
+): RunInputFormState {
   return {
-    editCount,
-    markEdited,
-    changes: { onValuesChange, onWorkspaceIdChange },
+    fields,
+    values,
+    workspaceId,
+    onValuesChange: edits.onValuesChange,
+    onWorkspaceIdChange: edits.onWorkspaceIdChange,
   };
 }
 
@@ -203,11 +151,9 @@ function useRunInputForm(
   const [workspaceId, setWorkspaceId] = useState<number | null>(
     start.workspaceId,
   );
-  const { editCount, markEdited, changes } = useFormEdits(workspaceId, {
-    setValues,
-    setWorkspaceId,
-  });
-  const form = { fields, values, workspaceId, ...changes };
+  const edits = useRunEdits(workspaceId, { setValues, setWorkspaceId });
+  const { editCount, markEdited } = edits;
+  const form = formOf(fields, values, workspaceId, edits);
   return { form, setValues, setWorkspaceId, editCount, markEdited };
 }
 

@@ -16,14 +16,8 @@
  * 输入记忆（工作流列表第 3 批）：打开时带出上次输入——缓存热就直接当初值，
  * 缓存冷等数据到了再带，用户已经动过表单就不带；远程主机或读取失败时没有
  * 上次输入，照旧从缺省值起。上次输入由主进程在发起运行成功后记，这里发起
- * 成功后重取它。 */
-import {
-  useCallback,
-  useMemo,
-  useState,
-  type Dispatch,
-  type SetStateAction,
-} from "react";
+ * 成功后重取它。什么算「用户动过」与抽屉共用 hooks/use-run-edits。 */
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -38,6 +32,11 @@ import {
 } from "@/components/ui/dialog";
 import { GraphApi, type RunInputSnapshot } from "../api/orchestration.api";
 import type { NormalizedInputField } from "../api/graph.schema";
+import {
+  useRunEdits,
+  type RunEdits,
+  type RunFormSetters,
+} from "../hooks/use-run-edits";
 import { runPresetsQueryKey, useRunPresets } from "../hooks/use-run-presets";
 import {
   inputsComplete,
@@ -52,7 +51,6 @@ import {
 } from "./graph-run-input-form";
 
 type FormValues = GraphRunInputFormProps["values"];
-type Setter<T> = Dispatch<SetStateAction<T>>;
 
 /** 弹窗的表单态：GraphRunInputForm 除 fields 之外的四个属性 */
 type RunFormState = Omit<GraphRunInputFormProps, "fields">;
@@ -69,9 +67,7 @@ type Seen = {
 };
 
 /** 两个值的 state 与整份替换的入口 */
-interface FormValuesState extends FormStart {
-  setValues: Setter<FormValues>;
-  setWorkspaceId: Setter<number | null>;
+interface FormValuesState extends FormStart, RunFormSetters {
   /** 整份换上另一个起点（只在渲染期间同步调，引用不必稳定） */
   reset(next: FormStart): void;
 }
@@ -88,14 +84,14 @@ function formStartOf(
   };
 }
 
-/** 这一拍要不要重置：打开与否、字段清单变了照旧重置；只有上次输入变了（缓存
- *  冷、数据晚到，或开着的时候别处跑过一次）时，用户没动过表单才重置——动过
- *  就不盖掉用户手里的 */
+/** 这一拍要不要重置：打开与否、字段清单变了照旧重置；只有上次输入变了、且变到的
+ *  不是「读不到」（null / undefined——后台重取失败会把状态打回不可用）时，用户没动
+ *  过表单才重置——动过就不盖掉用户手里的，读不到也不清掉已经带出的 */
 function shouldResetForm(seen: Seen, now: Seen, edited: boolean): boolean {
   if (seen.open !== now.open || seen.resolved !== now.resolved) {
     return true;
   }
-  return seen.lastInput !== now.lastInput && !edited;
+  return seen.lastInput !== now.lastInput && now.lastInput != null && !edited;
 }
 
 /** 两个值的 state：初值只算一次、缓存里有上次输入就从它起 */
@@ -115,66 +111,22 @@ function useFormValues(
   return { values, workspaceId, setValues, setWorkspaceId, reset };
 }
 
-/** 「用户动过」与渲染期间的重置（为什么不放进 effect 见 useRunFormState）：
- *  该重置的这一拍记下三个入参、清掉「动过」，打开着就整份换上这一拍的上次
- *  输入（没有就是缺省）。回「记一次用户动过」（引用稳定） */
-function useSeenReset(now: Seen, reset: (next: FormStart) => void): () => void {
+/** 渲染期间的重置（为什么不放进 effect 见 useRunFormState）：该重置的这一拍记下
+ *  三个入参、把编辑次数清零（关掉再打开、字段清单变了都是新的表单），打开着就整份
+ *  换上这一拍的上次输入（没有就是缺省） */
+function useSeenReset(
+  now: Seen,
+  edits: Pick<RunEdits, "editCount" | "resetEdits">,
+  reset: (next: FormStart) => void,
+): void {
   const [seen, setSeen] = useState<Seen>(now);
-  const [edited, setEdited] = useState(false);
-  if (shouldResetForm(seen, now, edited)) {
+  if (shouldResetForm(seen, now, edits.editCount > 0)) {
     setSeen(now);
-    setEdited(false);
+    edits.resetEdits();
     if (now.open) {
       reset(formStartOf(now.resolved, now.lastInput));
     }
   }
-  return useCallback(() => setEdited(true), []);
-}
-
-/** 改值：整份换掉，记一次「用户动过」。引用稳定 */
-function useOnValuesChange(
-  setValues: Setter<FormValues>,
-  markEdited: () => void,
-): (next: FormValues) => void {
-  return useCallback(
-    (next: FormValues) => {
-      setValues(next);
-      markEdited();
-    },
-    [setValues, markEdited],
-  );
-}
-
-/** 换工作空间：当前不是 null 才算用户动的（从 null 到第一个是表单的缺省选择）。
- *  引用稳定——表单的 effect 以它为依赖 */
-function useOnWorkspaceIdChange(
-  workspaceId: number | null,
-  setWorkspaceId: Setter<number | null>,
-  markEdited: () => void,
-): (id: number) => void {
-  return useCallback(
-    (id: number) => {
-      if (workspaceId !== null) {
-        markEdited();
-      }
-      setWorkspaceId(id);
-    },
-    [workspaceId, setWorkspaceId, markEdited],
-  );
-}
-
-/** 给表单的两个回调（引用稳定） */
-function useFormChanges(
-  form: FormValuesState,
-  markEdited: () => void,
-): Pick<RunFormState, "onValuesChange" | "onWorkspaceIdChange"> {
-  const onValuesChange = useOnValuesChange(form.setValues, markEdited);
-  const onWorkspaceIdChange = useOnWorkspaceIdChange(
-    form.workspaceId,
-    form.setWorkspaceId,
-    markEdited,
-  );
-  return { onValuesChange, onWorkspaceIdChange };
 }
 
 /** 弹窗的表单态（变量值 + 选中的工作空间）：打开时、打开期间字段清单变了，
@@ -192,9 +144,15 @@ function useRunFormState(
   lastInput: RunInputSnapshot | null | undefined,
 ): RunFormState {
   const form = useFormValues(resolved, lastInput);
-  const markEdited = useSeenReset({ open, resolved, lastInput }, form.reset);
-  const changes = useFormChanges(form, markEdited);
-  return { values: form.values, workspaceId: form.workspaceId, ...changes };
+  const edits = useRunEdits(form.workspaceId, form);
+  useSeenReset({ open, resolved, lastInput }, edits, form.reset);
+  const { onValuesChange, onWorkspaceIdChange } = edits;
+  return {
+    values: form.values,
+    workspaceId: form.workspaceId,
+    onValuesChange,
+    onWorkspaceIdChange,
+  };
 }
 
 export default function GraphTestRunDialog({

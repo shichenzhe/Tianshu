@@ -368,6 +368,45 @@ describe("GraphTestRunDialog 带出上次输入（工作流列表第 3 批）", 
     expect(queryBox().value).toBe("我的");
   });
 
+  it("弹窗开着时上次输入读不到了：不清掉已经带出的输入", async () => {
+    const client = warmClient();
+    client.setQueryData(runPresetsQueryKey(1), {
+      lastInput: LAST,
+      presets: [],
+    });
+    const { rerender } = render(dialogElement(fields, true, client));
+    expect(queryBox().value).toBe("上次");
+    // 后台重取失败会把状态打回不可用、上次输入成了 null
+    client.setQueryData(runPresetsQueryKey(1), {
+      lastInput: null,
+      presets: [],
+    });
+    // 缓存同步就变了，组件要等 React Query 的通知（setTimeout(0)）才重渲染——
+    // 等一拍，再同步重渲染一次兜底
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    rerender(dialogElement(fields, true, client));
+    expect(queryBox().value).toBe("上次");
+  });
+
+  it("上次输入读不到时关掉再打开：从缺省值起", () => {
+    const client = warmClient();
+    client.setQueryData(runPresetsQueryKey(1), {
+      lastInput: LAST,
+      presets: [],
+    });
+    const { rerender } = render(dialogElement(fields, true, client));
+    expect(queryBox().value).toBe("上次");
+    client.setQueryData(runPresetsQueryKey(1), {
+      lastInput: null,
+      presets: [],
+    });
+    rerender(dialogElement(fields, false, client));
+    rerender(dialogElement(fields, true, client));
+    expect(queryBox().value).toBe("");
+  });
+
   it("关掉再打开：带的是那时的上次输入", () => {
     const client = warmClient();
     client.setQueryData(runPresetsQueryKey(1), {

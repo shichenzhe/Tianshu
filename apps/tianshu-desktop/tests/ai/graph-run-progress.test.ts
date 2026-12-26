@@ -214,6 +214,17 @@ describe("finalOutputOf / failedEntriesOf", () => {
     ).toBeNull();
   });
 
+  it("止于末个成功节点：它的节点行与预览都空就是 null，不拿更早节点的输出顶", () => {
+    const trace = [entry("a"), entry("b", { outputPreview: "" })];
+    const rows = [nodeRow("a"), nodeRow("b", { output: "" })];
+    expect(finalOutputOf(trace, rows)).toBeNull();
+  });
+
+  it("末个成功节点没有节点行时回落它自己的预览，不拿更早节点的全文顶", () => {
+    const trace = [entry("a"), entry("b", { outputPreview: "pb…" })];
+    expect(finalOutputOf(trace, [nodeRow("a")])).toBe("pb…");
+  });
+
   it("失败节点与原因取轨迹里失败的条目", () => {
     const trace = [
       entry("a"),

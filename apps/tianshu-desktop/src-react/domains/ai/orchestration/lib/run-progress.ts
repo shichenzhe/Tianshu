@@ -48,10 +48,12 @@ export interface ProgressRow {
   durationMs?: number;
 }
 
-/** 进度清单的输入：图定义、实时事件、节点行（结束后）、轨迹与结束标记 */
+/** 进度清单的输入：图定义、实时事件、节点行、轨迹与结束标记 */
 export interface ProgressArgs {
   graphJson: string;
   live: Record<string, NodeRunStatus>;
+  /** 只在运行中阶段给进度清单用：打开之前就已完成的节点；结束后只由
+   *  finalOutputOf 拿它取末个成功节点那一轮的全文 */
   nodeRows?: GraphRunNodeRow[];
   trace: TraceEntry[];
   finished: boolean;
@@ -96,8 +98,9 @@ export function liveStatusOf(
   return state.runs[runId] ?? {};
 }
 
-/** 能中断的运行：运行中，且是手工试运行、或它的续跑（retry 且不挂任务）——主进程的
- *  在途表里只有它们；调度重试也是 retry，所以不能只看 retry */
+/** 能中断的运行：运行中，且是手工试运行、或它的续跑（retry 且不挂任务）；调度重试
+ *  也是 retry，所以不能只看 retry。这是保守子集——带任务的续跑其实也登记在主进程
+ *  在途表里、也能被中断，这里不出中断按钮只是少一个入口，行为无害 */
 export function isAbortableRun(run: AbortableRunView | undefined): boolean {
   if (run?.status !== "running") {
     return false;
@@ -221,24 +224,30 @@ function notRunRows(nodes: GraphNodeRef[], ran: ProgressRow[]): ProgressRow[] {
     }));
 }
 
-/** 最终输出：轨迹里末个成功节点（含降级）——同一轮有节点行取全文，没有回落 200 字预览 */
+/** 最终输出：止于轨迹里末个成功节点（含降级）——同一轮有节点行取全文，没有回落
+ *  200 字预览，都没有是 null；不往前找更早的节点——执行核取最终输出的口径也是
+ *  末个成功节点 */
 export function finalOutputOf(
   trace: TraceEntry[],
   nodeRows?: GraphRunNodeRow[],
 ): string | null {
-  let preview: string | null = null;
-  for (let index = trace.length - 1; index >= 0; index -= 1) {
-    const entry = trace[index];
-    if (entry.status !== "success") {
-      continue;
-    }
-    const full = matchNodeRunRow(nodeRows, trace, index)?.output;
-    if (full) {
-      return full;
-    }
-    preview ??= entry.outputPreview || null;
+  const index = lastSuccessIndex(trace);
+  if (index < 0) {
+    return null;
   }
-  return preview;
+  const entry = trace[index];
+  const full = matchNodeRunRow(nodeRows, trace, index)?.output;
+  return full || entry.outputPreview || null;
+}
+
+/** 轨迹里末个 success 条目的下标；没有成功条目是 -1 */
+function lastSuccessIndex(trace: TraceEntry[]): number {
+  for (let index = trace.length - 1; index >= 0; index -= 1) {
+    if (trace[index].status === "success") {
+      return index;
+    }
+  }
+  return -1;
 }
 
 export function failedEntriesOf(trace: TraceEntry[]): TraceEntry[] {

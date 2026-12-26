@@ -3485,3 +3485,64 @@ cd /d/workspace/Tianshu && git commit -m "docs(graph): 工作流列表第 3 批�
 12. 英文界面下过一遍 1、3、8、9（文案不溢出、表格末列放得下）。
 13. 远程主机下的工作流：没有「常用输入」下拉、「最近运行」表没有「用相同输入再跑一次」；运行、结果、「从断点续跑」照常。
 14. 升级：拿一个第 2 批的开发库启动（不要删数据）——迁移到 v21 后列表照常打开，旧的「含降级节点」标记还在，跑一次定时工作流不报错。
+15. 默认值是「执行日」的日期字段：隔天打开运行抽屉与编辑器的试运行弹窗，日期那一格是今天（不是上一次运行那天）；选一个预设也是今天；点「用相同输入再跑一次」载入的是那一次的日期。早上八点前（东八区）再看一眼全新表单——缺省值应是今天的日期（此前按 UTC 算，是昨天）。
+16. 存过预设之后把那个工作空间删掉，再选这个预设：工作空间回到清单里的第一个、下拉从预设名回到占位。
+17. 事件或 webhook 触发的运行行（图没有声明同名变量）点「用相同输入再跑一次」：表单不变，提示仍是「已载入那次运行的输入」——已知，记在延后清单。
+18. 续跑进行中的禁用与转圈；续跑成功后按钮随右栏换运行而消失，键盘焦点落回抽屉顶上（下次 Tab 从头开始）——看观感是否可接受。
+19. 「存为预设…」对话框关框的一瞬间、以及从下拉菜单项打开它时焦点的交接（对话框开着时焦点在名称框、关框后回到下拉触发器）；模态的抽屉面板里嵌套对话框的层级与遮罩。
+20. 存满 20 组之后上限提示常驻在表单上方的观感；英文界面下「最近运行」表末列两个按钮并排（估算约 223px 放进 256px，不宽裕）。
+21. 拿一个在这一批分支上跑过 v21 的开发库启动：四列索引仍是旧列序（版本号已是 21、迁移步骤不再跑），功能照常；新建的库走新列序。
+
+---
+
+## 执行期订正（2026-12-27）
+
+执行中发现计划写法与实况对不上的地方，以本节为准；裁定全文在台账副本（`Temp/tianshu-graph-ai/batch-list3-progress.md`，不入库），设计侧的订正由任务 12 写进设计文档 §15。
+
+1. **任务 1（派单前扫描补上的）**：`isDegradedTraceEntry` 除了写在 `node-support.ts`，还要加进 `executor.ts` 文件末尾的再导出清单——共享包主入口 `@tianshu/core` 经 `graph-executor/index.ts` 只 `export *` 了 ports / executor / node-overflow / run-node-rows 四个文件，`node-support` 的符号按 `executor.ts` 里的名单导出；不加任务 2 从主入口取不到它。
+2. **任务 1**：降级用例的入参从空对象改成 `{ topic: "天枢" }`。夹具图把 `topic` 声明为必填，空输入在入口就被必填校验拒掉、到不了节点执行，计划「夹具那行是绿的」的预期是错的。「空对象」那条照旧用空输入——它跑的那次运行其实是必填缺失而失败的，运行行先建，断言仍成立（计划给 `runWith` 的 `inputs` 类型应是 `Record<string, GraphInputValue>`，不是 `unknown`；共享包的 tsconfig 不查测试文件，见台账的延后项）。
+3. **任务 1 → 任务 2 的过渡态**比计划末尾那句更宽：桌面端口整包展开进 Prisma，收尾载荷每一次都带 `degraded`——任务 2 加列并重新生成客户端之前，桌面真跑图在建行与收尾两头都会被旧客户端拒（收尾那头被吞成告警、运行行停在 running）。两个任务同批紧挨着落地即自愈；这段窗口内不在桌面真机或图 E2E 上跑图。
+4. **任务 2**：计划说这一步「没动漂移清单里的文件」是漏算。客户端重新生成后 `automation.repo.ts` 的行类型 `RunRow`（模型全列减去三个大字段）多要求两个新列，而分组摘要查询 `RUN_SUMMARY_SELECT` 不投影它们，`npm run typecheck` 红 1 条。修法是把两列并进 `Omit` 清单、作为可选尾字段（与 `uitestResultJson` 同一处理），随之 `check:drift -- --rebase`——漂移清单 `automation-repository` 基线 876→882 过账（桌面单侧；服务端的 schema 没有这两列、不动）。
+5. **任务 2**：迁移步骤从包主入口具名导入 `isDegradedTraceEntry`，计划没算到桌面 uitest E2E 冒烟（`npm run test:e2e:uitest`）——它把 `@tianshu/core` 解析到一个由真源码拷贝件拼成的最小面 shim，没有这个导出，整套冒烟在链接期就死、0 条通过。修法是把这个函数从 `node-support.ts` 抽到零依赖的叶子模块 `graph-executor/trace-degraded.ts`（原位再导出，任务 1 的用例与执行核的再导出名单不动），冒烟脚本登记拷贝件与一行导出，模块图守卫 `tests/ai/uitest/e2e-uitest-graph.test.ts` 加第 5 条（运行时闭包对主入口的具名导入都必须由 shim 提供）。**凡是 E2E 运行时闭包里的文件新增对包主入口的具名导入，都要照此登记**；任务 1 说的「定义在 `node-support.ts`」自此是「定义在叶子模块、经 `node-support.ts` 再导出」。
+6. **任务 2**：一致性测试「两条覆盖索引」那条的断言是 `toEqual(expect.arrayContaining([...]))`，不是计划写的整单比对——`schemaIndexColumns` 认领模型里所有行尾干净的 `@@index`，存量的 `taskId` / `startedAt` 两条也在里面，实际是四项。
+7. **任务 2**：计划写的客户端文件名 `models/AutomationRun.ts` 是笔误，实际是 `models/automationRun.ts`（连同 `graphDefinition.ts` 与 `internal/` 下三个文件，共 5 个生成文件入库）。
+8. **任务 3**：`optionalRunColumns` 的函数体是「没有值时不带键」——
+   ```ts
+   return {
+     ...(row.workspaceId != null && { workspaceId: row.workspaceId }),
+     ...(row.inputJson != null && { inputJson: row.inputJson }),
+   };
+   ```
+   计划片段写的 `?? undefined` 会让键恒在（值为 `undefined`），与同一任务的用例（`not.toHaveProperty`）互斥，也和计划自己四处写的「没有就是没有这个键」对不上；签名与调用点不变。连带的事实：图侧 `RunRecord` 的 `workspaceId` / `inputJson` 为空时是不带键，自动化侧 `toRunRecord` 的 `workspaceId` 是键在值为 `undefined`——两种形态并存，消费端一律用 `!= null` 判有无。
+9. **任务 3**：`graph-repo.test.ts` 里「listGraphs 带最近运行」那行的夹具（`graphTrace: null`）是旧 `select` 的形状，要改成 `degraded: false`——计划漏列；断言不动。
+10. **任务 3**：Step 2 的 Expected 有两处措辞不符——真库文件 `graph-last-run-realdb.test.ts` 此时应该是红的（它种的「降级」那一行改成 `degraded: true`，钉的正是读列不等于现算），不是「应已绿」；`graph-last-run.test.ts` 的新用例红在 `select` 断言的前一行（取到的行上没有 `degraded`），根因相同。
+11. **任务 3**：漂移清单 `graph-repository` 基线 906→915（桌面单侧，`optionalRunColumns` 十行加一处展开）。
+12. **任务 4**：`orchestration:runTest` 的处理器片段格式化后是 21 个物理行，超 20 行上限——本体抽成私有方法 `runTestAndRecordInput`（发起、记上次输入、回包），登记处只做委托，行为逐句相同。
+13. **任务 4**：`graph-repo.test.ts` 新一组的 `beforeEach` 要补一行工作空间夹具（`prisma.workspace.findFirst` 那条替身的实现）——简报给的 `beforeEach` 只有图那一行，整文件跑靠前面用例残留的替身实现才绿，单跑本组红在 `WORKSPACE_NOT_FOUND`。
+14. **任务 4**：Step 2 的 Expected——`graph-repo.test.ts` 第一条新用例红在 `Number of calls: 0`（记上次输入的那条 UPDATE 没发生），不是简报列的两种形态；第二条与简报一致。
+15. **任务 4**：漂移清单 `graph-repository` 基线 915→939（桌面单侧：import、处理器委托、两个登记、私有方法）。另记一笔设计上的已知窗口：`saveRunPresets` 与 `recordLastInput` 共用 `runPresetsJson` 一列，各自「读整列 → 合并 → 写整列」，不是原子的——存为预设与发起运行不要做成连发。
+16. **任务 5**：简报给的 `formValueOf` 与 `parseRunInputs` 格式化后是 22 / 21 个物理行，超 20 行上限——评审之前另起提交（`0273b6dc`）拆开：json 那一支抽成模块私有的 `jsonFormValueOf`，对象判断抽成模块私有的类型谓词 `isRecord`；导出面与行为不变。计划里 `run-presets.ts` 那段「逐字」代码自此以库里的为准。
+17. **任务 6**：`use-run-presets.test.tsx` 有两处要改（实现不动）——`beforeEach` 里先 `api.runPresetsGet.mockReset()`（否则调用历史跨测试残留，「远程主机」那条只在整文件跑时红）；「savePresets：调保存」末尾读 `result.current.presets.presets` 的那条断言要包进 `await waitFor(...)`（React Query 的通知经 `setTimeout(0)` 调度，`act` 结束时重渲染还没发生，同步读太早）。**后续任务的测试凡是 `act` 之后要读「随查询缓存变」的状态，都写成 `await waitFor(...)`。**
+18. **任务 7**：带出规则不以要点的字面为准。「status 第一次变成 ready 时记『做过了』」会漏掉缓存热但已旧的情形——抽屉关着的时候在编辑器的试运行弹窗跑过一次，五分钟内再打开抽屉，缓存是热的：挂载就 ready、带出的是旧的，后台重取带回的那份被忽略。现行规则是「跟着上次输入走」：数据到了、用户没动过表单（编辑次数为 0）、且表单当前不是用户选的预设或载入的某次运行（选中项是空串或「上次输入」）时，上次输入与上一次带出的那份引用不同就再带一次；载入某次运行的输入算用户动过（编辑次数加一）。同值重取不触发，靠的是 React Query 默认的结构共享。与任务 10 给试运行弹窗写的规则是同一条。
+19. **任务 7**：`DrawerBody` 多了 `memory` 之后格式化是 23 行——`DrawerHistory` 改收抽屉入参、自己持有滚动定位的 ref 与 hook，`DrawerBody` 回到 17 行；行为不变。
+20. **任务 7**：`deleteActive` 成功之后清选中项（要点的收尾没写，用例要求「选中项清空」）；选中的不是预设时直接回 false、不调保存。
+21. **任务 7**：Step 2 的 Expected——抽屉的新用例红在同步断言 `expected '' to be '早报'`，不是等它变成「早报」超时；根因相同。
+22. **任务 8**：抽屉测试里预设下拉的替身要认 `visible`（不可用时不渲染）——简报给的替身无条件渲染 `preset-stub`，而真组件不可用时回 `null`，「输入记忆不可用…不出预设下拉」那条接上真组件后必红；断言没动。
+23. **任务 8**：两个对话框（`SavePresetDialog` / `DeletePresetDialog`）不收 `open` prop，开合由 `memory.dialog` 自己推——照简报的结构给两个对话框传 `open`，`VisiblePresetSelect` 格式化后是 23 行。
+24. **任务 8**：Step 2 的 Expected 漏了一条预期的红——`run-presets.test.ts` 的双语用例也红（本任务的十一个键还没加进语言包）。
+25. **任务 8**：下拉组件测试里「触发器显示选中项的名称」那条的 `toContain("上次输入")` 与占位文案「带出上次输入或预设…」撞子串——选中「上次输入」时断言成立，但钉不实的只是那一项的文案（缺了那一项时触发器为空、仍会红）。计划原文如此，留作后续加固。
+26. **任务 9**：两条 history 用例各加一行 `await screen.findByTestId("drawer-run-1")`——简报里 `tableRow()` 是同步取，`await` 它等不到渲染，原文到不了它要的红；断言一字未动。
+27. **任务 9**：抽屉文件的结构在任务 7 之后与简报写的行号不同（`DrawerHistory` 现在收抽屉入参、自持滚动定位的 ref 与 hook），按现状接、意图不变。行数上限推出来的抽取：历史表侧 `rerunClickOf` / `RerunButton`，`HistoryRow` 由收 `selected` 改成收 `selectedRunId`；抽屉侧 `InputSectionProps` / `DrawerHistoryTable` / `useOnRerunInputs`。
+28. **任务 10**：简报的测试有五处要改（只动测试）——vitest 的 import 补 `beforeEach`（用例用了却没列）；`runPresetsGet` 的替身缺省回 `{ lastInput: null, presets: [] }`（简报的 `vi.fn()` 回 `undefined`，既有九条用例每条打一行 stderr）；「缓存热」用例把工作空间清单的第一个换成 id 5 并加一句断言（原断言区分不了「带出工作空间」和「缺省选中」）；追加两条用例钉「缺省选中不算用户动过」与「重置时清掉动过标记」。Step 2 的 Expected——「用户先动过表单」实现前是红的（弹窗还没订阅预设缓存），不是绿。
+29. **任务 10**：新建 `hooks/use-run-edits.ts`（`useRunEdits`）——表单「什么算用户动过」的两个回调 hook 抽成一份，试运行弹窗与抽屉的输入记忆 hook（任务 7 的文件）共用。计划在两处各写了一遍同一条规则。
+30. **任务 10**：`shouldResetForm` 只在上次输入变到的不是 null / undefined 时才因它重置——按简报字面「lastInput 变了且没动过就重置」，弹窗开着的时候一次后台重取失败会把已经带出的输入清回缺省值。上次输入只会被覆盖、不会被清空。
+31. **任务 11**：`launchResumeRun` 原本就 41 行，简报的 tracked 通路再加 4 行——按「原本超限的函数新增的行由抽取抵掉」，`.finally` 里释放两张在途表的那段抽成私有方法 `releaseResumeSlots`，函数 41 → 38 行（上一批 `launchTestRun` 加同一套通路时也是这么做的）。
+32. **任务 11**：`graph-repo.test.ts` 里断点续跑的两条既有用例改用 `runsUntilSettle()` 替身（回调 `onRunId` 后等 `settle()` 才收尾）——`resumeRun` 现在等运行行创建才回包，原替身同步收尾、回包时 `.finally` 已清表，原断言「回包时互斥占位还在」在新时序下不成立；第一条补了「收尾后释放」的断言。Step 2 的 Expected 没算到这两条。简报 (a) 的两条新用例落在「挂起审批恢复」那一组（`78, true` 只有挂起夹具行得通）。漂移清单 `graph-repository` 基线 939 → 944 → 948。
+33. **任务 11**：`use-graph-run.ts` 的文件头写「三件事」却列了四条，加续跑之后按实况收成五条；续跑成功后不另加失效——改跟经 `useRunsListRefetch` 带动最近运行表重取。
+34. **任务 12**：设计文档的日期按实况写（第 2 批 2026-12-26、第 3 批 2026-12-27，简报写的是均为 12-26）；§15 的素材（「与设计的出入」十二条）抽成单独文件给实现者，不让它读整份计划；§13 引言里「第 3 批未动」那一句、§15 末尾的已知限制（上次输入与预设同列读改写不原子）与复杂度台账 P3-196 是简报之外的补项。
+35. **任务 12**：更新日志上一批「Fixes」里「抽屉没有从断点续跑」与设计笔记里「降级标记从轨迹现算」两句因本批落地成了假话，一并改（简报没点名）。
+36. **终审修复波**：四列覆盖索引的列序改成 `(graphId, taskId, triggerType, startedAt)`——任务 2 与「与设计的出入」第 3 条写的 `taskId` 在第三位，自动化页运行入口分组（筛 `taskId IS NULL`）用不上它；迁移用例补上那条形状的 EXPLAIN 断言。
+37. **终审修复波**：`mapResumeError` 是三路分流（任务 11 给的是两路）——补上 `WORKSPACE_NOT_FOUND` 一路（用现成的 `testRun.workspaceMissing`），其余带原因（新键 `orchestration.resumeRun.failed`，句子里的原因取 `mapIpcError` 的结果）；`GraphRunTraceView` 的 `decide` 里同款的内联分流换成它。
+38. **终审修复波**：`formValuesOf` 多一个开关——带出上次输入与载入预设时，默认值是「执行日」的日期字段取当天、不回填上一次运行那天的日期；「用相同输入再跑一次」不打开。任务 5、7、10 里的调用点随之各改一处。计划与设计都没写到这个行为。
+39. **终审修复波**：「执行日」按本地日期算——渲染层 `lib/graph-run-input.ts` 与共享包 `graph-inputs.ts` 此前都取 UTC 日期（东八区零点到八点是昨天），是本批之外的存量缺陷；两处的「today」用例期望值随之换成本地日期。
+40. **终审修复波**：设计文档 §15 末尾多一小节「执行期补充」，记计划落地之后才定下的六条规则（带出跟着上次输入走、动过 / 选了预设 / 载入了别的输入之后不带、读不到不清掉、续跑在远程主机下同样可用、执行日字段的带出与本地日期）。

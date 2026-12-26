@@ -65,11 +65,11 @@ export interface GraphRunTracker {
   live: Record<string, NodeRunStatus>;
   /** 跟踪中的运行的节点行（打开之前就完成的节点；结束后取最终输出） */
   nodeRows: GraphRunNodeRow[] | undefined;
-  /** 发起试运行：成功后跟踪返回的 runId；被拒时提示原因，GRAPH_ALREADY_RUNNING 另取最新一条来跟 */
+  /** 发起库内已存版本的运行（不带草稿）：成功后跟踪返回的 runId；被拒时提示原因，
+   *  GRAPH_ALREADY_RUNNING 另取最新一条来跟 */
   start: (
     inputs: Record<string, unknown>,
     workspaceId: number,
-    draftJson: string,
   ) => Promise<void>;
   /** 中断在途的手工试运行 */
   abort: () => Promise<void>;
@@ -336,7 +336,7 @@ function useRunActions(graphId: number, handle: RunIdHandle): RunActions {
   return { ...start, ...abort };
 }
 
-/** 发起试运行：在途时再调直接返回（防连点） */
+/** 发起库内已存版本的运行：在途时再调直接返回（防连点） */
 function useRunStart(
   graphId: number,
   handle: RunIdHandle,
@@ -345,10 +345,8 @@ function useRunStart(
   const inFlight = useInFlight();
   const { wrap } = inFlight;
   const start = useCallback<GraphRunTracker["start"]>(
-    (inputs, workspaceId, draftJson) =>
-      wrap(() =>
-        launchRun({ graphId, t, handle }, inputs, workspaceId, draftJson),
-      ),
+    (inputs, workspaceId) =>
+      wrap(() => launchRun({ graphId, t, handle }, inputs, workspaceId)),
     [graphId, handle, t, wrap],
   );
   return { starting: inFlight.value, start };
@@ -378,20 +376,16 @@ async function cancelTestRun(graphId: number, t: RunText): Promise<void> {
   }
 }
 
-/** 发起试运行：成功后跟踪返回的 runId；被拒时走 reportLaunchFailure */
+/** 发起库内已存版本的运行（runTest 不带草稿——带上草稿时远程态会先把草稿存回远端，
+ *  抽屉手里的是打开那一刻抓下的副本，远端的图此后被改过就会被旧副本覆盖）：成功后
+ *  跟踪返回的 runId；被拒时走 reportLaunchFailure */
 async function launchRun(
   ctx: LaunchContext,
   inputs: Record<string, unknown>,
   workspaceId: number,
-  draftJson: string,
 ): Promise<void> {
   try {
-    const { runId } = await GraphApi.runTest(
-      ctx.graphId,
-      inputs,
-      workspaceId,
-      draftJson,
-    );
+    const { runId } = await GraphApi.runTest(ctx.graphId, inputs, workspaceId);
     ctx.handle.track(runId);
   } catch (e) {
     await reportLaunchFailure(e, ctx);

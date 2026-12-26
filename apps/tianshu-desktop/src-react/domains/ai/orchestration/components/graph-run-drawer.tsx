@@ -56,7 +56,8 @@ export interface GraphRunDrawerProps {
   graphId: number;
   /** 标题 */
   graphName: string;
-  /** 库内已存版本——抽屉跑的是它 */
+  /** 库内已存版本：输入表单的字段、右栏节点的顺序与名称取自它。发起的运行不带草稿，
+   *  主进程跑的就是库内这一份 */
   graphJson: string;
   /** 打开那一刻的最近运行：在运行中就跟踪它；从「运行记录」打开时跟踪它 */
   lastRun?: GraphLastRun;
@@ -241,6 +242,11 @@ interface TrackedGraphProps extends TrackerProps {
   graphJson: string;
 }
 
+/** 「输入」栏的入参：跟踪状态 + 表单（发起不带草稿，用不到 graphJson） */
+interface DrawerInputProps extends TrackerProps {
+  form: GraphRunInputFormProps;
+}
+
 interface DrawerColumnsProps extends TrackedGraphProps {
   form: GraphRunInputFormProps;
 }
@@ -253,18 +259,14 @@ function DrawerColumns({
 }: DrawerColumnsProps): JSX.Element {
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-      <DrawerInput graphJson={graphJson} form={form} tracker={tracker} />
+      <DrawerInput form={form} tracker={tracker} />
       <DrawerProgress graphJson={graphJson} tracker={tracker} />
     </div>
   );
 }
 
-/** 左栏「输入」：表单 + 运行 / 中断；跑的是库内已存版本（graphJson） */
-function DrawerInput({
-  graphJson,
-  form,
-  tracker,
-}: DrawerColumnsProps): JSX.Element {
+/** 左栏「输入」：表单 + 运行 / 中断；跑的是库内已存版本（不带草稿） */
+function DrawerInput({ form, tracker }: DrawerInputProps): JSX.Element {
   const { t } = useTranslation(["chat"]);
   return (
     <DrawerSection title={t("chat:orchestration.drawer.inputTitle")}>
@@ -272,7 +274,7 @@ function DrawerInput({
       <DrawerRunButtons
         tracker={tracker}
         canRun={canRunOf(form, tracker)}
-        onRun={() => launchRun(form, tracker, graphJson)}
+        onRun={() => launchRun(form, tracker)}
       />
     </DrawerSection>
   );
@@ -291,19 +293,15 @@ function canRunOf(
   );
 }
 
-/** 发起库内已存版本的运行：按钮可点时输入已判满、工作空间一定选上了（类型上仍要收窄） */
+/** 发起库内已存版本的运行，不带草稿（为什么不带见 hooks/use-graph-run 的 launchRun）。
+ *  按钮可点时输入已判满、工作空间一定选上了（类型上仍要收窄） */
 function launchRun(
   form: GraphRunInputFormProps,
   tracker: GraphRunTracker,
-  graphJson: string,
 ): void {
   const { workspaceId } = form;
   if (workspaceId !== null) {
-    void tracker.start(
-      runInputsOf(form.fields, form.values),
-      workspaceId,
-      graphJson,
-    );
+    void tracker.start(runInputsOf(form.fields, form.values), workspaceId);
   }
 }
 

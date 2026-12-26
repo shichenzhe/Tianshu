@@ -211,7 +211,7 @@ describe("GraphRunDrawer", () => {
     expect(api.runById).not.toHaveBeenCalled();
   });
 
-  it("点运行：带已填的值、工作空间与库内 graphJson 调 runTest，随后跟踪返回的 runId（节点清单与轨迹出现）", async () => {
+  it("点运行：带已填的值与工作空间调 runTest，不带 graphJson（跑的是库内已存版本），随后跟踪返回的 runId（节点清单与轨迹出现）", async () => {
     api.runTest.mockResolvedValue({ runId: 77 });
     api.runById.mockImplementation(async (id: number) => detail({ id }));
     mount();
@@ -220,7 +220,7 @@ describe("GraphRunDrawer", () => {
     expect(runButton().disabled).toBe(false);
     fireEvent.click(runButton());
     await waitFor(() =>
-      expect(api.runTest).toHaveBeenCalledWith(7, { q: "早报" }, 3, GRAPH),
+      expect(api.runTest).toHaveBeenCalledWith(7, { q: "早报" }, 3),
     );
     expect(await within(dialog()).findByText("取数")).toBeTruthy();
     expect(screen.getByTestId("trace-view").textContent).toBe("trace:77:0");

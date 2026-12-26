@@ -106,7 +106,7 @@ describe("useGraphRun", () => {
     expect(api.runById).toHaveBeenCalledWith(5);
   });
 
-  it("点运行：调 runTest，跟踪它返回的 runId；首节点的状态事件早于回包也不丢；发起进行中再调不发第二个请求", async () => {
+  it("点运行：不带草稿调 runTest（恰好三个实参，跑的是库内已存版本），跟踪它返回的 runId；首节点的状态事件早于回包也不丢；发起进行中再调不发第二个请求", async () => {
     let resolveRun!: (value: { runId: number }) => void;
     api.runTest.mockImplementation(
       () => new Promise<{ runId: number }>((resolve) => (resolveRun = resolve)),
@@ -116,14 +116,14 @@ describe("useGraphRun", () => {
     const { result } = mount();
     let starting!: Promise<void>;
     act(() => {
-      starting = result.current.start({ q: "日报" }, 3, "{}");
+      starting = result.current.start({ q: "日报" }, 3);
     });
     await waitFor(() =>
-      expect(api.runTest).toHaveBeenCalledWith(7, { q: "日报" }, 3, "{}"),
+      expect(api.runTest).toHaveBeenCalledWith(7, { q: "日报" }, 3),
     );
     expect(result.current.starting).toBe(true);
     await act(async () => {
-      await result.current.start({ q: "日报" }, 3, "{}");
+      await result.current.start({ q: "日报" }, 3);
     });
     expect(api.runTest).toHaveBeenCalledTimes(1);
     // 回包之前，首节点的状态事件已经到了
@@ -150,7 +150,7 @@ describe("useGraphRun", () => {
     api.runNodes.mockResolvedValue([]);
     const { result } = mount();
     await act(async () => {
-      await result.current.start({}, 3, "{}");
+      await result.current.start({}, 3);
     });
     expect(api.runs).toHaveBeenCalledWith(7, 1);
     await waitFor(() => expect(result.current.runId).toBe(8));
@@ -162,7 +162,7 @@ describe("useGraphRun", () => {
     api.runTest.mockRejectedValue(new Error("db locked"));
     const { result } = mount();
     await act(async () => {
-      await result.current.start({}, 3, "{}");
+      await result.current.start({}, 3);
     });
     expect(result.current.starting).toBe(false);
     expect(result.current.runId).toBeNull();
@@ -243,7 +243,7 @@ describe("useGraphRun", () => {
     const { result, invalidate, runsListInvalidations } = mountWithSpy();
     let starting!: Promise<void>;
     act(() => {
-      starting = result.current.start({}, 3, "{}");
+      starting = result.current.start({}, 3);
     });
     // 回包之前还没跟踪任何运行：不失效
     expect(runsListInvalidations()).toBe(0);
@@ -281,7 +281,7 @@ describe("useGraphRun", () => {
     api.runTest.mockRejectedValue(new Error("db locked"));
     const { result, runsListInvalidations } = mountWithSpy();
     await act(async () => {
-      await result.current.start({}, 3, "{}");
+      await result.current.start({}, 3);
     });
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));

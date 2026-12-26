@@ -16,7 +16,7 @@
  * GraphRunInputForm，判满 / 缺省值 / 载荷构造与错误分流分别在
  * lib/graph-run-input、lib/run-test-error——列表页的运行抽屉共用同一份；
  * 弹窗自身只留状态与提交。 */
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -42,6 +42,29 @@ import {
 } from "../lib/graph-run-input";
 import { mapRunTestError } from "../lib/run-test-error";
 import { GraphRunInputForm } from "./graph-run-input-form";
+
+/** 弹窗的表单态（变量值 + 选中的工作空间）：打开时、打开期间字段清单变了，
+ *  都回到缺省（default 预填 + 工作空间清空，再由表单缺省选第一个）。重置放在
+ *  渲染期间做（React「按上一个 prop 调整状态」的写法），不放进 effect：表单
+ *  那头「没选就选第一个」是 passive effect，重置若也是 effect，两者一旦落到
+ *  同一轮 commit，子组件的先跑、刚选上的工作空间随即被重置盖回 null 且不再
+ *  触发。此前没出事只是因为 Radix Portal 晚一轮才挂内容——这里不依赖它：
+ *  渲染期间重置总是先于表单的 effect 落定，与表单何时挂载、缓存冷热无关 */
+function useRunFormState(open: boolean, resolved: NormalizedInputField[]) {
+  const [values, setValues] = useState<Record<string, GraphInputValue>>(() =>
+    initialValuesOf(resolved),
+  );
+  const [workspaceId, setWorkspaceId] = useState<number | null>(null);
+  const [seen, setSeen] = useState({ open, resolved });
+  if (seen.open !== open || seen.resolved !== resolved) {
+    setSeen({ open, resolved });
+    if (open) {
+      setValues(initialValuesOf(resolved));
+      setWorkspaceId(null);
+    }
+  }
+  return { values, setValues, workspaceId, setWorkspaceId };
+}
 
 export default function GraphTestRunDialog({
   graphId,
@@ -69,17 +92,11 @@ export default function GraphTestRunDialog({
     () => resolvedFieldsOf(fields, variables),
     [fields, variables],
   );
-  const [values, setValues] = useState<Record<string, GraphInputValue>>({});
-  const [workspaceId, setWorkspaceId] = useState<number | null>(null);
+  const { values, setValues, workspaceId, setWorkspaceId } = useRunFormState(
+    open,
+    resolved,
+  );
   const [running, setRunning] = useState(false);
-
-  // 每次打开重置表单（default 预填）；工作空间清空后由表单缺省选第一个
-  useEffect(() => {
-    if (open) {
-      setValues(initialValuesOf(resolved));
-      setWorkspaceId(null);
-    }
-  }, [open, resolved]);
 
   const allFilled = inputsComplete(resolved, values, workspaceId);
 

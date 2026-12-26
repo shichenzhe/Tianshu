@@ -220,6 +220,76 @@ describe("useGraphRun", () => {
     await waitFor(() => expect(api.runNodes).toHaveBeenCalledTimes(2));
   });
 
+  /** 挂载并盯住 invalidateQueries：返回「以最近运行表的键失效过几次」 */
+  function mountWithSpy(initialRunId: number | null = null) {
+    const mounted = mount(initialRunId);
+    const invalidate = vi.spyOn(mounted.client, "invalidateQueries");
+    const runsListInvalidations = () =>
+      invalidate.mock.calls.filter(
+        ([options]) =>
+          JSON.stringify(options?.queryKey) ===
+          JSON.stringify(["orchestration", "runs", 7]),
+      ).length;
+    return { ...mounted, invalidate, runsListInvalidations };
+  }
+
+  it("最近运行表：发起并开始跟踪新运行后失效它的键（远程的 graph.run.updated 在 app 级失效里不带它）", async () => {
+    let resolveRun!: (value: { runId: number }) => void;
+    api.runTest.mockImplementation(
+      () => new Promise<{ runId: number }>((resolve) => (resolveRun = resolve)),
+    );
+    api.runById.mockResolvedValue(detail({ id: 77 }));
+    api.runNodes.mockResolvedValue([]);
+    const { result, invalidate, runsListInvalidations } = mountWithSpy();
+    let starting!: Promise<void>;
+    act(() => {
+      starting = result.current.start({}, 3, "{}");
+    });
+    // 回包之前还没跟踪任何运行：不失效
+    expect(runsListInvalidations()).toBe(0);
+    await act(async () => {
+      resolveRun({ runId: 77 });
+      await starting;
+    });
+    await waitFor(() => expect(runsListInvalidations()).toBe(1));
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: ["orchestration", "runs", 7],
+    });
+    expect(result.current.runId).toBe(77);
+  });
+
+  it("最近运行表：跟踪的运行结束后再失效一次", async () => {
+    let current = detail({});
+    api.runById.mockImplementation(async () => current);
+    api.runNodes.mockResolvedValue([]);
+    const { result, client, runsListInvalidations } = mountWithSpy(5);
+    await waitFor(() => expect(result.current.run?.status).toBe("running"));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const beforeFinish = runsListInvalidations();
+    current = detail({ status: "success" });
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ["automation", "run"] });
+    });
+    await waitFor(() => expect(result.current.run?.status).toBe("success"));
+    // invalidateQueries 把变化通知给界面排在下一个宏任务
+    await waitFor(() => expect(runsListInvalidations()).toBe(beforeFinish + 1));
+  });
+
+  it("最近运行表：没跟踪任何运行时不失效——发起失败（没跟踪到运行）也不失效", async () => {
+    api.runTest.mockRejectedValue(new Error("db locked"));
+    const { result, runsListInvalidations } = mountWithSpy();
+    await act(async () => {
+      await result.current.start({}, 3, "{}");
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(result.current.runId).toBeNull();
+    expect(runsListInvalidations()).toBe(0);
+  });
+
   it("运行记录读取失败：loadError 是映射后的原因", async () => {
     api.runById.mockRejectedValue(new Error("没有权限"));
     const { result } = mount(5);

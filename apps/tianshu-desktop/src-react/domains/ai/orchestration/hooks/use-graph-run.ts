@@ -8,6 +8,8 @@
  *    不另订阅。节点行的键 ["orchestration","runNodes"] 只被本地那次的
  *    ["orchestration"] 前缀失效带到、远程的失效面不含它，所以运行结束后由这里重取
  *    一次——运行中取到的行不完整（只含已完成的节点），结束后要拿它取最终输出；
+ *    本图的运行列表 ["orchestration","runs"] 同理，跟踪的运行换了或跑完后由这里
+ *    重取（抽屉的「最近运行」段；为什么不放 app 级见 useRunsListRefetch）；
  * 3. 改跟规则：跟踪中的运行在等审批（interrupted）时，本图出现了另一个 runId 的
  *    新运行（通过 / 拒绝之后接着跑的那次）就改跟它；其余情况不换。
  * 节点事件的订阅见 use-graph-run-events.ts，缓冲与各条判定的纯函数见 lib/run-progress.ts。
@@ -95,6 +97,7 @@ export function useGraphRun(
 ): GraphRunTracker {
   const [runId, handle] = useRunIdHandle(initialRunId);
   const tracked = useTrackedRun(runId);
+  useRunsListRefetch(graphId, runId, tracked.run?.status);
   const live = useRunProgress(graphId, runId, handle, tracked.run);
   const actions = useRunActions(graphId, handle);
   return trackerOf(runId, tracked, live, actions, handle.track);
@@ -223,6 +226,43 @@ function finishedSince(
     status !== undefined &&
     status !== "running"
   );
+}
+
+/** 最近运行表该重取了：跟踪的运行换了（发起 / 改跟），或同一次运行从运行中跑完了；
+ *  没跟踪任何运行不算 */
+function runsListStaleSince(
+  before: { runId: number | null; status: string | undefined },
+  runId: number | null,
+  status: string | undefined,
+): boolean {
+  return (
+    runId !== null &&
+    (before.runId !== runId || finishedSince(before, runId, status))
+  );
+}
+
+/** 最近运行表重取（抽屉的「最近运行」段）：跟踪的运行换了或跑完了，失效本图的运行
+ *  列表一次。放在这里而不是加进 app 级失效（query-invalidate-events）：那条对每个
+ *  节点事件都触发——远程的 graph.run.updated 逐节点发，加进去运行列表就变成逐节点
+ *  重取；而远程的 app 级失效只带 ["automation","run"] 前缀，抽屉开着时这段看不到
+ *  新发起的运行、也看不到它跑完。本地 graphs-changed 已失效整个 ["orchestration"]
+ *  前缀，这里会多重取（发起、结束各一次），无害 */
+function useRunsListRefetch(
+  graphId: number,
+  runId: number | null,
+  status: string | undefined,
+): void {
+  const queryClient = useQueryClient();
+  const seen = useRef({ runId, status });
+  useEffect(() => {
+    const before = seen.current;
+    seen.current = { runId, status };
+    if (runsListStaleSince(before, runId, status)) {
+      void queryClient.invalidateQueries({
+        queryKey: ["orchestration", "runs", graphId],
+      });
+    }
+  }, [graphId, runId, status, queryClient]);
 }
 
 // ---- 实时节点状态 ----

@@ -1,0 +1,191 @@
+// @vitest-environment jsdom
+/**
+ * 运行抽屉的「最近运行」表（工作流列表第 2 批）：紧凑表格——时间 / 触发方式 / 耗时 / 状态 / 查看；
+ * 点行（或「查看」）把那次运行交给抽屉载入；选中的行标出来；超过一页才出翻页条。
+ * 真实 i18n（zh-CN）据文案断言。
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+
+const api = vi.hoisted(() => ({ runs: vi.fn() }));
+vi.mock(
+  "../../src-react/domains/ai/orchestration/api/orchestration.api",
+  () => ({
+    GraphApi: { runs: api.runs },
+  }),
+);
+
+import "../../src-react/i18n";
+import type { RunRecord } from "../../src-react/domains/ai/automation/api/automation.api";
+import type { GraphRunPage } from "../../src-react/domains/ai/orchestration/api/orchestration.api";
+import { GraphRunDrawerHistory } from "../../src-react/domains/ai/orchestration/components/graph-run-drawer-history";
+
+const row = (id: number, over: Partial<RunRecord> = {}): RunRecord => ({
+  id,
+  taskId: null,
+  taskName: "日报",
+  attempt: 1,
+  triggerType: "manual",
+  status: "success",
+  durationMs: 1200,
+  startedAt: "2026-12-26T08:00:00.000Z",
+  ...over,
+});
+
+/** 一次成功、但节点 a 降级过的运行轨迹 */
+const degradedTrace = (nodeId: string): string =>
+  JSON.stringify([
+    {
+      id: nodeId,
+      name: nodeId,
+      status: "success",
+      startedAt: "2026-12-26T08:00:00.000Z",
+      durationMs: 10,
+      fallback: { code: "timeout", message: "超时" },
+    },
+  ]);
+
+function mount(selectedRunId: number | null = null) {
+  const onPick = vi.fn();
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <GraphRunDrawerHistory
+        graphId={7}
+        selectedRunId={selectedRunId}
+        onPick={onPick}
+      />
+    </QueryClientProvider>,
+  );
+  return { onPick };
+}
+
+const tableRow = (id: number) => screen.getByTestId(`drawer-run-${id}`);
+
+beforeEach(() => vi.clearAllMocks());
+afterEach(cleanup);
+
+describe("GraphRunDrawerHistory", () => {
+  it("表头四列；每行的触发方式；失败的徽标悬停是原因；降级过的多一枚标记；一页放得下不出翻页条", async () => {
+    api.runs.mockResolvedValue({
+      total: 3,
+      items: [
+        row(100),
+        row(99, {
+          status: "failed",
+          error: "node:b x: boom",
+          triggerType: "schedule",
+          taskId: 3,
+        }),
+        row(98, { graphTrace: degradedTrace("a") }),
+      ],
+    });
+    mount();
+    const table = await screen.findByRole("table");
+    for (const name of ["触发时间", "触发方式", "耗时", "状态"]) {
+      expect(within(table).getByRole("columnheader", { name })).toBeTruthy();
+    }
+    expect(tableRow(100).textContent).toContain("手动");
+    expect(tableRow(99).textContent).toContain("定时");
+    expect(within(tableRow(99)).getByText("失败").getAttribute("title")).toBe(
+      "node:b x: boom",
+    );
+    expect(
+      within(tableRow(98)).getByText("含降级节点").getAttribute("title"),
+    ).toBe("a：timeout: 超时");
+    expect(screen.queryByRole("button", { name: "下一页" })).toBeNull();
+  });
+
+  it("点行、点「查看」都把那次运行交给 onPick（「查看」不重复触发）；选中的行标出来", async () => {
+    api.runs.mockResolvedValue({ total: 2, items: [row(100), row(99)] });
+    const { onPick } = mount(99);
+    await screen.findByRole("table");
+    expect(tableRow(99).getAttribute("data-selected")).toBe("true");
+    expect(tableRow(100).getAttribute("data-selected")).toBe("false");
+    fireEvent.click(tableRow(100));
+    fireEvent.click(
+      within(tableRow(100)).getByRole("button", { name: "查看" }),
+    );
+    expect(onPick.mock.calls).toEqual([[100], [100]]);
+  });
+
+  it("没有记录：一句空态，不出表", async () => {
+    api.runs.mockResolvedValue({ total: 0, items: [] });
+    mount();
+    expect(await screen.findByText("暂无运行记录")).toBeTruthy();
+    expect(screen.queryByRole("table")).toBeNull();
+  });
+
+  it("超过一页才出翻页条：到头的按钮禁用，翻页按页号重取", async () => {
+    api.runs.mockResolvedValue({
+      total: 21,
+      items: Array.from({ length: 20 }, (_, i) => row(200 - i)),
+    });
+    mount();
+    await screen.findByRole("table");
+    expect(screen.getByText("第 1 / 2 页")).toBeTruthy();
+    expect(
+      (screen.getByRole("button", { name: "上一页" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+    await waitFor(() => expect(api.runs).toHaveBeenCalledWith(7, 2));
+  });
+
+  // —— 以下是简报四条之外补的用例（钉简报 Interfaces 里写了、上面四条没覆盖的行为）——
+
+  it("挂起的运行：徽标的悬停是「等待审批」", async () => {
+    api.runs.mockResolvedValue({
+      total: 1,
+      items: [row(97, { status: "interrupted" })],
+    });
+    mount();
+    const table = await screen.findByRole("table");
+    expect(within(table).getByText("已挂起").getAttribute("title")).toBe(
+      "等待审批",
+    );
+  });
+
+  it("查询还没回来时什么都不出——不先闪一句空态；回来后再出表", async () => {
+    let resolvePage: (page: GraphRunPage) => void = () => {};
+    api.runs.mockReturnValue(
+      new Promise<GraphRunPage>((resolve) => {
+        resolvePage = resolve;
+      }),
+    );
+    mount();
+    expect(screen.queryByText("暂无运行记录")).toBeNull();
+    expect(screen.queryByRole("table")).toBeNull();
+    resolvePage({ total: 1, items: [row(100)] });
+    expect(await screen.findByRole("table")).toBeTruthy();
+  });
+
+  it("翻到末页：页码跟着走，下一页禁用、上一页可点", async () => {
+    api.runs.mockResolvedValue({
+      total: 21,
+      items: Array.from({ length: 20 }, (_, i) => row(200 - i)),
+    });
+    mount();
+    await screen.findByRole("table");
+    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+    expect(await screen.findByText("第 2 / 2 页")).toBeTruthy();
+    expect(
+      (screen.getByRole("button", { name: "下一页" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByRole("button", { name: "上一页" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
+  });
+});

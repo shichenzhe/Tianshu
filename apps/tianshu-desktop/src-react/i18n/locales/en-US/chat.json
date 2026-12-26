@@ -1634,7 +1634,11 @@
       "failedNodes": "Failed nodes",
       "failedNode": "{{name}}: {{reason}}",
       "nodePending": "Not started",
-      "nodeNotRun": "Did not run"
+      "nodeNotRun": "Did not run",
+      "viewRun": "View",
+      "prevPage": "Previous page",
+      "nextPage": "Next page",
+      "pageIndicator": "Page {{page}} of {{total}}"
     }
   },
   "panel": {

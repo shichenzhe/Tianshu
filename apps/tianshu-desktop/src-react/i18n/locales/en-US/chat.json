@@ -1659,7 +1659,9 @@
       "presetNameLabel": "Name",
       "presetNamePlaceholder": "e.g. Smoke test",
       "presetDeleteTitle": "Delete preset?",
-      "presetDeleteDesc": "Preset “{{name}}” will be deleted. The inputs in the form stay as they are."
+      "presetDeleteDesc": "Preset “{{name}}” will be deleted. The inputs in the form stay as they are.",
+      "rerunWithInput": "Rerun with same inputs",
+      "inputLoaded": "Inputs from that run loaded"
     }
   },
   "panel": {

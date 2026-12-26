@@ -1659,7 +1659,9 @@
       "presetNameLabel": "名称",
       "presetNamePlaceholder": "如：冒烟",
       "presetDeleteTitle": "删除预设？",
-      "presetDeleteDesc": "预设「{{name}}」会被删除，表单里的输入不变。"
+      "presetDeleteDesc": "预设「{{name}}」会被删除，表单里的输入不变。",
+      "rerunWithInput": "用相同输入再跑一次",
+      "inputLoaded": "已载入那次运行的输入"
     }
   },
   "panel": {

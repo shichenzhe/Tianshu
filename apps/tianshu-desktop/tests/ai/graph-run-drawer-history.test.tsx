@@ -2,8 +2,10 @@
 /**
  * 运行抽屉的「最近运行」表（工作流列表第 2 批）：紧凑表格——时间 / 触发方式 / 耗时 / 状态 / 查看；
  * 点行（或「查看」）把那次运行交给抽屉载入；选中的行标出来；超过一页才出翻页条。
+ * 带输入的行多一个「用相同输入再跑一次」（第 3 批），只把输入交给抽屉、不触发行点击。
  * 真实 i18n（zh-CN）据文案断言。
  */
+import type { ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   act,
@@ -54,7 +56,10 @@ const degradedTrace = (nodeId: string): string =>
     },
   ]);
 
-function mount(selectedRunId: number | null = null) {
+function mount(
+  selectedRunId: number | null = null,
+  extra: Partial<ComponentProps<typeof GraphRunDrawerHistory>> = {},
+) {
   const onPick = vi.fn();
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -65,6 +70,7 @@ function mount(selectedRunId: number | null = null) {
         graphId={7}
         selectedRunId={selectedRunId}
         onPick={onPick}
+        {...extra}
       />
     </QueryClientProvider>,
   );
@@ -256,5 +262,49 @@ describe("GraphRunDrawerHistory", () => {
     expect(await screen.findByRole("table")).toBeTruthy();
     expect(tableRow(200)).toBeTruthy();
     expect(screen.queryByText("运行记录读取失败：断线")).toBeNull();
+  });
+
+  it("带输入的行多一个「用相同输入再跑一次」：点了把输入与工作空间交给 onRerunInputs，不触发行点击；没带输入的行、输入坏了的行不出", async () => {
+    api.runs.mockResolvedValue({
+      total: 3,
+      items: [
+        row(1, { inputJson: '{"q":"早报"}', workspaceId: 9 }),
+        row(2),
+        row(3, { inputJson: '{"截断的' }),
+      ],
+    } as never);
+    const onRerunInputs = vi.fn();
+    const { onPick } = mount(null, { onRerunInputs });
+    // 运行记录是异步到的：tableRow 是同步查询，先等这一行出来
+    await screen.findByTestId("drawer-run-1");
+    fireEvent.click(
+      await within(tableRow(1)).findByRole("button", {
+        name: "用相同输入再跑一次",
+      }),
+    );
+    expect(onRerunInputs).toHaveBeenCalledWith({ q: "早报" }, 9);
+    expect(onPick).not.toHaveBeenCalled();
+    for (const id of [2, 3]) {
+      expect(
+        within(tableRow(id)).queryByRole("button", {
+          name: "用相同输入再跑一次",
+        }),
+      ).toBeNull();
+    }
+  });
+
+  it("没给 onRerunInputs（调用方不要这个入口）：带输入的行也不出按钮", async () => {
+    api.runs.mockResolvedValue({
+      total: 1,
+      items: [row(1, { inputJson: '{"q":"早报"}' })],
+    } as never);
+    mount();
+    // 运行记录是异步到的：tableRow 是同步查询，先等这一行出来
+    await screen.findByTestId("drawer-run-1");
+    expect(
+      within(tableRow(1)).queryByRole("button", {
+        name: "用相同输入再跑一次",
+      }),
+    ).toBeNull();
   });
 });

@@ -1,8 +1,9 @@
 // src-react/domains/ai/orchestration/components/graph-run-drawer.tsx
 /**
  * 运行抽屉（工作流列表第 2 批，设计 §6）：工作流列表行上的「运行」与「运行记录」打开的
- * 右侧抽屉——左栏「输入」（表单 + 运行 / 中断），右栏「进度与结果」，下方「节点轨迹」
- * （跟踪着运行时才出）与「最近运行」。列表页在运行相关的界面上只留这一个。
+ * 右侧抽屉——左栏「输入」（表单 + 常用输入下拉 + 运行 / 中断），右栏「进度与结果」，
+ * 下方「节点轨迹」（跟踪着运行时才出）与「最近运行」。列表页在运行相关的界面上只留
+ * 这一个。
  * - 表单态与输入记忆（上次输入、预设）的规则在 hooks/use-run-input-memory；内容随
  *   开关挂载 / 卸载（Sheet 基件的性质，见 components/ui/sheet.tsx 头注释），所以每次
  *   打开表单都是新的，不需要「打开时重置」的 effect。
@@ -10,6 +11,9 @@
  *   从「运行记录」打开（initialSection 为 history）跟踪最近一次运行，并把「最近运行」
  *   段滚进视野——内容陆续到达期间保持定位，见 useScrollIntoViewWhenSettled。之后跟踪、
  *   发起、中断全在 hooks/use-graph-run；各栏只做组装。
+ * - 「最近运行」里带输入的行可「用相同输入再跑一次」：把那次运行的输入载入左栏（经
+ *   memory.loadInputs——算用户动过，之后不再自动带出上次输入）、把「输入」段滚进
+ *   视野、提示一句；不发起运行，跟踪的那一次也不变。
  */
 import {
   useEffect,
@@ -22,6 +26,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { Loader2, Play, Square, X } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
   Sheet,
@@ -39,7 +44,10 @@ import {
 } from "../hooks/use-run-input-memory";
 import { inputsComplete, runInputsOf } from "../lib/graph-run-input";
 import { trackOnOpen, type RunDrawerSection } from "../lib/run-progress";
-import { GraphRunDrawerHistory } from "./graph-run-drawer-history";
+import {
+  GraphRunDrawerHistory,
+  type GraphRunDrawerHistoryProps,
+} from "./graph-run-drawer-history";
 import {
   GraphRunInputForm,
   type GraphRunInputFormProps,
@@ -118,21 +126,25 @@ function DrawerHeader({ graphName }: { graphName: string }): JSX.Element {
   );
 }
 
-/** 主体：左右两栏，下面是「节点轨迹」（跟踪着运行才出）与「最近运行」（始终出） */
+/** 主体：左右两栏，下面是「节点轨迹」（跟踪着运行才出）与「最近运行」（始终出）。
+ *  「输入」段的引用在这里建——左栏挂它，「最近运行」里「用相同输入再跑一次」载入后
+ *  滚到它；与输入记忆一起作为 inputSection 交给左栏和「最近运行」段 */
 function DrawerBody(props: GraphRunDrawerProps): JSX.Element {
   const { graphId, graphJson } = props;
   const { form, memory } = useRunInputMemory(graphId, graphJson);
   const tracker = useDrawerTracker(props);
+  const inputRef = useRef<HTMLElement>(null);
+  const inputSection = { memory, inputRef };
   return (
     <div className="flex flex-col gap-6">
       <DrawerColumns
         graphJson={graphJson}
         form={form}
-        memory={memory}
         tracker={tracker}
+        {...inputSection}
       />
       {tracker.runId !== null && <DrawerTrace tracker={tracker} />}
-      <DrawerHistory drawer={props} tracker={tracker} />
+      <DrawerHistory drawer={props} tracker={tracker} {...inputSection} />
     </div>
   );
 }
@@ -224,39 +236,50 @@ interface TrackedGraphProps extends TrackerProps {
   graphJson: string;
 }
 
-/** 「输入」栏的入参：跟踪状态 + 表单（发起不带草稿，用不到 graphJson）+ 输入记忆
- *  （预设下拉吃它；不可用时下拉什么都不出） */
-interface DrawerInputProps extends TrackerProps {
-  form: GraphRunInputFormProps;
+/** 「输入」段（左栏）对外的两样——段自己用，别的段经它把输入载入这一段：输入记忆
+ *  与段元素的引用（载入后把这一段滚进视野）。DrawerBody 建好、原样往下传 */
+interface InputSectionProps {
   memory: RunInputMemory;
+  inputRef: RefObject<HTMLElement | null>;
 }
 
-interface DrawerColumnsProps extends TrackedGraphProps {
+/** 「输入」栏的入参：跟踪状态 + 表单（发起不带草稿，用不到 graphJson）+ 输入段那
+ *  两样（预设下拉吃输入记忆，不可用时下拉什么都不出） */
+interface DrawerInputProps extends TrackerProps, InputSectionProps {
   form: GraphRunInputFormProps;
-  memory: RunInputMemory;
 }
 
-/** 左右两栏：视口 ≥ 1024px 并排，否则上下排 */
+interface DrawerColumnsProps extends TrackedGraphProps, InputSectionProps {
+  form: GraphRunInputFormProps;
+}
+
+/** 左右两栏：视口 ≥ 1024px 并排，否则上下排；输入段那两样原样交给左栏 */
 function DrawerColumns({
   graphJson,
   form,
-  memory,
   tracker,
+  ...inputSection
 }: DrawerColumnsProps): JSX.Element {
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-      <DrawerInput form={form} memory={memory} tracker={tracker} />
+      <DrawerInput form={form} tracker={tracker} {...inputSection} />
       <DrawerProgress graphJson={graphJson} tracker={tracker} />
     </div>
   );
 }
 
 /** 左栏「输入」：预设下拉（带出上次输入与预设）+ 表单 + 运行 / 中断；跑的是库内
- *  已存版本（不带草稿） */
-function DrawerInput({ form, memory, tracker }: DrawerInputProps): JSX.Element {
+ *  已存版本（不带草稿）。段元素挂 inputRef——「最近运行」里载入了输入就滚到这一段 */
+function DrawerInput({
+  form,
+  memory,
+  tracker,
+  inputRef,
+}: DrawerInputProps): JSX.Element {
   const { t } = useTranslation(["chat"]);
+  const title = t("chat:orchestration.drawer.inputTitle");
   return (
-    <DrawerSection title={t("chat:orchestration.drawer.inputTitle")}>
+    <DrawerSection title={title} sectionRef={inputRef}>
       <GraphRunPresetSelect memory={memory} />
       <GraphRunInputForm {...form} />
       <DrawerRunButtons
@@ -411,35 +434,75 @@ function DrawerTrace({ tracker }: TrackerProps): JSX.Element {
   );
 }
 
-interface DrawerHistoryProps extends TrackerProps {
+interface DrawerHistoryProps extends TrackerProps, InputSectionProps {
   /** 抽屉的入参：取 graphId 与 initialSection（定位只在从「运行记录」打开时做） */
   drawer: GraphRunDrawerProps;
 }
 
 /** 「最近运行」段：始终出。表自持页码、不随 graphId 重置——换图时整段重建。段自己的
- *  滚动定位也在这里（useScrollIntoViewWhenSettled） */
-function DrawerHistory({ drawer, tracker }: DrawerHistoryProps): JSX.Element {
+ *  滚动定位也在这里（useScrollIntoViewWhenSettled）；其余入参原样交给表 */
+function DrawerHistory({
+  drawer,
+  ...tableProps
+}: DrawerHistoryProps): JSX.Element {
   const { graphId, initialSection } = drawer;
   const { t } = useTranslation(["chat"]);
-  const title = t("chat:orchestration.drawer.recentRuns");
   const historyRef = useRef<HTMLElement>(null);
   useScrollIntoViewWhenSettled(initialSection === "history", historyRef);
   return (
-    <DrawerSection title={title} sectionRef={historyRef}>
-      <GraphRunDrawerHistory
-        key={graphId}
-        graphId={graphId}
-        selectedRunId={tracker.runId}
-        onPick={tracker.track}
-      />
+    <DrawerSection
+      title={t("chat:orchestration.drawer.recentRuns")}
+      sectionRef={historyRef}
+    >
+      <DrawerHistoryTable graphId={graphId} {...tableProps} />
     </DrawerSection>
   );
+}
+
+interface DrawerHistoryTableProps extends TrackerProps, InputSectionProps {
+  graphId: number;
+}
+
+/** 「最近运行」表：选中与点行跟着跟踪器；行里的「用相同输入再跑一次」把那次运行的
+ *  输入载入左栏（useOnRerunInputs） */
+function DrawerHistoryTable({
+  graphId,
+  tracker,
+  memory,
+  inputRef,
+}: DrawerHistoryTableProps): JSX.Element {
+  const onRerunInputs = useOnRerunInputs(memory, inputRef);
+  return (
+    <GraphRunDrawerHistory
+      key={graphId}
+      graphId={graphId}
+      selectedRunId={tracker.runId}
+      onPick={tracker.track}
+      onRerunInputs={onRerunInputs}
+    />
+  );
+}
+
+/** 行里的「用相同输入再跑一次」：把那次运行的输入载入左栏表单（工作空间原样；算用户
+ *  动过，之后不再自动带出上次输入）、把「输入」段滚进视野、提示一句。不发起运行，
+ *  也不改跟踪的那一次 */
+function useOnRerunInputs(
+  memory: RunInputMemory,
+  inputRef: RefObject<HTMLElement | null>,
+): NonNullable<GraphRunDrawerHistoryProps["onRerunInputs"]> {
+  const { t } = useTranslation(["chat"]);
+  return (inputs, workspaceId) => {
+    memory.loadInputs(inputs, workspaceId);
+    scrollIntoStart(inputRef.current);
+    toast.success(t("chat:orchestration.drawer.inputLoaded"));
+  };
 }
 
 interface DrawerSectionProps {
   title: string;
   children: ReactNode;
-  /** 段的元素引用（「最近运行」段的滚动定位用） */
+  /** 段的元素引用：「输入」段给「用相同输入再跑一次」滚、「最近运行」段给打开时的
+   *  定位用 */
   sectionRef?: RefObject<HTMLElement | null>;
 }
 

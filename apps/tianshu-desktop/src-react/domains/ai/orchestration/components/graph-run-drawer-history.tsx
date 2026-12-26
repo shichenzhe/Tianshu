@@ -7,9 +7,12 @@
  *   到的是同一份）；页号自持、从 1 起，每页条数与主进程的 RUN_PAGE_SIZE 同值。
  *   翻页时保留上一页的数据到新一页到位（不闪空白），同 run-board 的分页查询。
  * - 不复用运行记录弹窗那张带展开与行内按钮的表（那个弹窗继续服务编辑器与自动化
- *   页，一行不动）：这里每行只有「查看」，而且它只是行点击的另一个入口——按钮
+ *   页，一行不动）：这里每行都有「查看」，而且它只是行点击的另一个入口——按钮
  *   自己不带 onClick，点它（或键盘触发）冒泡到行的点击，onPick 只触发一次；行不
  *   在 Tab 序里，这个按钮就是这一行的键盘入口。
+ * - 带输入的行末列多一个「用相同输入再跑一次」——只把输入交给抽屉载入左栏，不发起
+ *   运行，也不改跟踪的那一次（点它不冒泡到行点击）。共享的运行记录弹窗没有这个
+ *   按钮——它没有可载入的表单。
  * - 状态格同运行记录弹窗：失败的原因、挂起的说明挂在徽标的悬停上；轨迹里有节点
  *   降级过多一枚小标记（数据现算；远程主机的运行列表不带轨迹，就没有这枚标记）。
  * - 查询还没回来时什么都不出（不先闪一句空态）；没有记录出一句空态、不出表。
@@ -18,7 +21,7 @@
  *   表留在屏幕上（右栏是实时的跟踪视图，那里错误优先，口径不同）。
  * - 行 <tr data-testid="drawer-run-<id>" data-selected> 是页面测试的钩子。
  */
-import type { JSX, ReactNode } from "react";
+import type { JSX, MouseEventHandler, ReactNode } from "react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
@@ -47,6 +50,7 @@ import {
   TABLE_HEAD_ROW_CLASS,
 } from "@/domains/ai/uitest/components/ui-classes";
 import { GraphApi, type GraphRunPage } from "../api/orchestration.api";
+import { parseRunInputs } from "../lib/run-presets";
 import { degradedNodes, degradedTooltip } from "../lib/trace-degrade";
 import { DegradedMarker, GraphRunStatusBadge } from "./graph-run-status";
 import { parseTrace } from "./GraphRunTraceView";
@@ -57,6 +61,12 @@ export interface GraphRunDrawerHistoryProps {
   selectedRunId: number | null;
   /** 点行（或行里的「查看」） */
   onPick: (runId: number) => void;
+  /** 点行里的「用相同输入再跑一次」：把那次运行的输入与工作空间交给抽屉载入左栏。
+   *  不给（调用方不要这个入口）时带输入的行也不出按钮 */
+  onRerunInputs?: (
+    inputs: Record<string, unknown>,
+    workspaceId: number | null,
+  ) => void;
 }
 
 /** 每页条数——与主进程图运行列表的 RUN_PAGE_SIZE 同值（翻页条按它算页数） */
@@ -126,6 +136,7 @@ interface HistorySectionProps {
   onPage: (page: number) => void;
   selectedRunId: number | null;
   onPick: (runId: number) => void;
+  onRerunInputs?: GraphRunDrawerHistoryProps["onRerunInputs"];
 }
 
 /** 有一页数据在手：没有记录是一句空态、不出表；否则是表，记录超过一页时下面多
@@ -159,22 +170,23 @@ interface HistoryTableProps {
   items: RunRecord[];
   selectedRunId: number | null;
   onPick: (runId: number) => void;
+  onRerunInputs?: GraphRunDrawerHistoryProps["onRerunInputs"];
 }
 
-/** 外框是真正的滚动容器（同工作流列表表格），表头 / 行 / 格用表格基件 */
-function HistoryTable({ items, selectedRunId, onPick }: HistoryTableProps) {
+/** 外框是真正的滚动容器（同工作流列表表格），表头 / 行 / 格用表格基件。其余入参
+ *  原样交给每一行；表头末列的宽度看这一页有没有可再跑的行 */
+function HistoryTable({ items, ...rowProps }: HistoryTableProps) {
+  const { onRerunInputs } = rowProps;
+  const rerunnable =
+    onRerunInputs !== undefined &&
+    items.some((run) => parseRunInputs(run.inputJson) !== null);
   return (
     <div className={TABLE_FRAME_CLASS}>
       <table className={cn(NO_WRAP_CLASS, BARE_TABLE_CLASS)}>
-        <HistoryHead />
+        <HistoryHead wide={rerunnable} />
         <TableBody>
           {items.map((run) => (
-            <HistoryRow
-              key={run.id}
-              run={run}
-              selected={run.id === selectedRunId}
-              onPick={onPick}
-            />
+            <HistoryRow key={run.id} run={run} {...rowProps} />
           ))}
         </TableBody>
       </table>
@@ -182,8 +194,9 @@ function HistoryTable({ items, selectedRunId, onPick }: HistoryTableProps) {
   );
 }
 
-/** 表头四列的文案键照运行记录弹窗；末列（查看）不写表头 */
-function HistoryHead() {
+/** 表头四列的文案键照运行记录弹窗；末列（查看、用相同输入再跑一次）不写表头，宽度
+ *  随这一页有没有可再跑的行变——两个按钮并排放不进窄的那一列 */
+function HistoryHead({ wide }: { wide: boolean }) {
   const { t } = useTranslation(["chat"]);
   return (
     <TableHeader>
@@ -192,7 +205,7 @@ function HistoryHead() {
         <TableHead>{t("chat:automation.runs.colTrigger")}</TableHead>
         <TableHead>{t("chat:automation.runs.colDuration")}</TableHead>
         <TableHead>{t("chat:automation.runs.colStatus")}</TableHead>
-        <TableHead className="w-20" />
+        <TableHead className={wide ? "w-64" : "w-20"} />
       </TableRow>
     </TableHeader>
   );
@@ -200,8 +213,10 @@ function HistoryHead() {
 
 interface HistoryRowProps {
   run: RunRecord;
-  selected: boolean;
+  /** 当前跟踪的运行：是这一行就标出来 */
+  selectedRunId: number | null;
   onPick: (runId: number) => void;
+  onRerunInputs?: GraphRunDrawerHistoryProps["onRerunInputs"];
 }
 
 /** 表体行的类名：手型光标；选中的行有底色，悬停时也是它（基件行的悬停底色更淡，
@@ -214,9 +229,10 @@ function rowClassName(selected: boolean): string {
   );
 }
 
-/** 一行：整行可点（把这次运行交给抽屉）；选中的行标出来 */
-function HistoryRow({ run, selected, onPick }: HistoryRowProps) {
-  const { t } = useTranslation(["chat"]);
+/** 一行：整行可点（把这次运行交给抽屉）；跟踪着的那一行标出来 */
+function HistoryRow(props: HistoryRowProps) {
+  const { run, selectedRunId, onPick, onRerunInputs } = props;
+  const selected = run.id === selectedRunId;
   return (
     <TableRow
       data-testid={`drawer-run-${run.id}`}
@@ -225,7 +241,7 @@ function HistoryRow({ run, selected, onPick }: HistoryRowProps) {
       onClick={() => onPick(run.id)}
     >
       <HistoryCells run={run} />
-      <HistoryViewCell label={t("chat:orchestration.drawer.viewRun")} />
+      <HistoryActionsCell run={run} onRerunInputs={onRerunInputs} />
     </TableRow>
   );
 }
@@ -275,15 +291,54 @@ function statusTitle(run: RunRecord, t: Translate): string | undefined {
   return undefined;
 }
 
-/** 「查看」格：按钮自己不带 onClick——点它（或键盘触发）冒泡到行的点击，onPick
- *  只触发一次 */
-function HistoryViewCell({ label }: { label: string }) {
+type HistoryActionsCellProps = Pick<HistoryRowProps, "run" | "onRerunInputs">;
+
+/** 末格：靠右的一行按钮。「查看」自己不带 onClick——点它（或键盘触发）冒泡到行的
+ *  点击，onPick 只触发一次；这一行能「用相同输入再跑一次」（rerunClickOf）时，
+ *  「查看」之前多一个 */
+function HistoryActionsCell({ run, onRerunInputs }: HistoryActionsCellProps) {
+  const { t } = useTranslation(["chat"]);
+  const rerun = rerunClickOf(run, onRerunInputs);
   return (
     <TableCell className="text-right">
-      <Button variant="ghost" size="sm" className="h-6">
-        {label}
-      </Button>
+      <div className="flex items-center justify-end gap-1">
+        {rerun && <RerunButton onClick={rerun} />}
+        <Button variant="ghost" size="sm" className="h-6">
+          {t("chat:orchestration.drawer.viewRun")}
+        </Button>
+      </div>
     </TableCell>
+  );
+}
+
+/** 这一行的「用相同输入再跑一次」点了做什么：不冒泡到行点击（不改跟踪的那一次），
+ *  把输入与工作空间交给抽屉。输入解析不出对象、或调用方不要这个入口时是 null
+ *  （按钮不出） */
+function rerunClickOf(
+  run: RunRecord,
+  onRerunInputs: GraphRunDrawerHistoryProps["onRerunInputs"],
+): MouseEventHandler<HTMLButtonElement> | null {
+  const inputs = onRerunInputs && parseRunInputs(run.inputJson);
+  if (!inputs || !onRerunInputs) {
+    return null;
+  }
+  return (event) => {
+    event.stopPropagation();
+    onRerunInputs(inputs, run.workspaceId ?? null);
+  };
+}
+
+interface RerunButtonProps {
+  onClick: MouseEventHandler<HTMLButtonElement>;
+}
+
+/** 「用相同输入再跑一次」：样式同「查看」；点了做什么见 rerunClickOf */
+function RerunButton({ onClick }: RerunButtonProps) {
+  const { t } = useTranslation(["chat"]);
+  return (
+    <Button variant="ghost" size="sm" className="h-6" onClick={onClick}>
+      {t("chat:orchestration.drawer.rerunWithInput")}
+    </Button>
   );
 }
 

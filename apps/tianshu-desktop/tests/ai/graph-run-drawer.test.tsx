@@ -488,4 +488,37 @@ describe("GraphRunDrawer", () => {
       }),
     );
   });
+
+  it("「最近运行」里点「用相同输入再跑一次」：输入载入左栏、滚到输入段、提示一句；不发起运行", async () => {
+    api.runs.mockResolvedValue({
+      total: 1,
+      items: [
+        {
+          id: 5,
+          taskId: null,
+          taskName: "日报",
+          attempt: 1,
+          triggerType: "manual",
+          status: "success",
+          durationMs: 1200,
+          startedAt: STARTED,
+          inputJson: '{"q":"那次的"}',
+          workspaceId: 3,
+        },
+      ],
+    });
+    mount();
+    await workspaceReady();
+    fireEvent.click(
+      await within(dialog()).findByRole("button", {
+        name: "用相同输入再跑一次",
+      }),
+    );
+    expect(queryInput().value).toBe("那次的");
+    expect(toast.success).toHaveBeenCalledWith("已载入那次运行的输入");
+    // 滚的是「输入」那一段
+    const inputSection = within(dialog()).getByText("输入").closest("section");
+    expect(scrollIntoView.mock.contexts).toContain(inputSection);
+    expect(api.runTest).not.toHaveBeenCalled();
+  });
 });

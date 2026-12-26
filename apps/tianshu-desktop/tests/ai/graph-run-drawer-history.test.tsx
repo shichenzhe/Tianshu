@@ -6,6 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -67,7 +68,7 @@ function mount(selectedRunId: number | null = null) {
       />
     </QueryClientProvider>,
   );
-  return { onPick };
+  return { onPick, client };
 }
 
 const tableRow = (id: number) => screen.getByTestId(`drawer-run-${id}`);
@@ -210,5 +211,23 @@ describe("GraphRunDrawerHistory", () => {
     fireEvent.click(screen.getByRole("button", { name: "下一页" }));
     expect(await screen.findByText("运行记录读取失败：断线")).toBeTruthy();
     expect(screen.queryByRole("table")).toBeNull();
+  });
+
+  it("后台重取被拒：已经取到的表留在屏幕上，不换成出错文案", async () => {
+    api.runs.mockResolvedValueOnce({ total: 2, items: [row(100), row(99)] });
+    api.runs.mockRejectedValueOnce(new Error("刷新断线"));
+    const { client } = mount();
+    await screen.findByRole("table");
+    await act(async () => {
+      await client.invalidateQueries({
+        queryKey: ["orchestration", "runs", 7],
+      });
+      // 取数落定时状态已是 error，但 React Query 把变化通知给界面排在下一个
+      // 宏任务——让出去，等界面处理完再断言（否则断言跑在重渲染之前）
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(tableRow(100)).toBeTruthy();
+    expect(tableRow(99)).toBeTruthy();
+    expect(screen.queryByText("运行记录读取失败：刷新断线")).toBeNull();
   });
 });

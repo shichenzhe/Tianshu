@@ -13,8 +13,9 @@
  * - 状态格同运行记录弹窗：失败的原因、挂起的说明挂在徽标的悬停上；轨迹里有节点
  *   降级过多一枚小标记（数据现算；远程主机的运行列表不带轨迹，就没有这枚标记）。
  * - 查询还没回来时什么都不出（不先闪一句空态）；没有记录出一句空态、不出表。
- * - 取数失败出一句原因（同右栏的出错提示，红字），不出表、不出空态句、不出翻页条。
- *   错误优先：翻页或后台重取失败时也换成这一句，不拿上一页或旧数据充数。
+ * - 手头没有任何数据时取数失败，出一句原因（文案同右栏的出错提示，红字），不出表、
+ *   不出空态句、不出翻页条；已经有一页数据时后台重取失败不换界面——表留在屏幕上
+ *   （右栏是实时的跟踪视图，那里错误优先，口径不同）。
  * - 行 <tr data-testid="drawer-run-<id>" data-selected> 是页面测试的钩子。
  */
 import type { JSX, ReactNode } from "react";
@@ -80,8 +81,9 @@ export function GraphRunDrawerHistory(
   return <HistorySection data={data} page={page} onPage={onPage} {...pick} />;
 }
 
-/** 取数与页号：页号自持、从 1 起；换一页按键重取，新一页到位前保留上一页的数据；
- *  取数失败的原因经 mapIpcError 映射（同右栏的 useGraphRun） */
+/** 取数与页号：页号自持、从 1 起；换一页按键重取，新一页到位前保留上一页的数据。
+ *  只有手头没有任何数据时，取数失败才算读不出来（原因经 mapIpcError 映射）；已经有
+ *  一页数据时的后台重取失败不换界面——表留在屏幕上 */
 function useRunPages(graphId: number) {
   const [page, onPage] = useState(1);
   const { data, error } = useQuery({
@@ -89,11 +91,12 @@ function useRunPages(graphId: number) {
     queryFn: () => GraphApi.runs(graphId, page),
     placeholderData: keepPreviousData,
   });
-  const loadError = error ? mapIpcError(error) : undefined;
+  const loadError = error && !data ? mapIpcError(error) : undefined;
   return { data, loadError, page, onPage };
 }
 
-/** 取数失败：一句原因（同右栏的出错提示），不出表、不出空态句、不出翻页条 */
+/** 手头没有数据时取数失败：一句原因（文案同右栏的出错提示），不出表、不出空态句、
+ *  不出翻页条 */
 function HistoryLoadError({ message }: { message: string }) {
   const { t } = useTranslation(["chat"]);
   return (

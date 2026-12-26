@@ -20,7 +20,12 @@ import {
   type GraphExecutorPorts,
   type GraphRow,
 } from "./index";
-import { clipDetail, ERROR_DETAIL_LIMIT } from "./node-support";
+import {
+  clipDetail,
+  ERROR_DETAIL_LIMIT,
+  isDegradedTraceEntry,
+} from "./node-support";
+import { clipNodeIo } from "./node-overflow";
 import { clearCatalogOverlay, registerCatalogOverlay } from "../model-catalog";
 import { DynamicStructuredTool } from "@langchain/core/tools";
 import { z } from "zod";
@@ -69,12 +74,20 @@ const longModel = {
   invoke: vi.fn(async () => ({ content: LONG_REPLY })),
 };
 
+/** 必抛的模型：节点失败分支（单节点测试 / 配了默认值的降级继续共用） */
+const failingModel = {
+  invoke: vi.fn(async () => {
+    throw new Error("boom");
+  }),
+};
+
 interface FinishRecord {
   runId: number;
   triggerType?: string;
   status: string;
   graphTrace: string;
   error: string | null;
+  degraded?: boolean;
 }
 
 const makePorts = (model: object = fakeModel) => {
@@ -110,6 +123,7 @@ const makePorts = (model: object = fakeModel) => {
         status: p.status,
         graphTrace: p.graphTrace,
         error: p.error,
+        degraded: p.degraded,
       });
     },
     findNodeRounds: async (runId, nodeId) =>
@@ -264,6 +278,10 @@ describe("executeGraphRun ports 冒烟（start→llm→END）", () => {
       triggerType: "manual",
       status: "running",
     });
+    // 当次输入随运行行存下（工作流列表第 3 批）：原始 inputs 的 JSON
+    expect(createdRuns[0].inputJson).toBe('{"topic":"天枢"}');
+    // 没有节点降级继续 → 收尾载荷的降级标记是 false
+    expect(finishedRuns[0].degraded).toBe(false);
     // 收尾：run 9 success + trace 序列化含 llm 成功条目
     expect(finishedRuns).toHaveLength(1);
     expect(finishedRuns[0].runId).toBe(9);
@@ -821,11 +839,6 @@ describe("clipDetail 留首尾", () => {
 });
 
 describe("testSingleNode", () => {
-  const failingModel = {
-    invoke: vi.fn(async () => {
-      throw new Error("boom");
-    }),
-  };
   const soloLlm = (over: object = {}) => ({
     id: "solo",
     name: "单测",
@@ -874,5 +887,83 @@ describe("testSingleNode", () => {
     const result = await testSingleNode(paramsOf(soloLlm()));
     expect(result).toMatchObject({ ok: true, output: "你好，世界" });
     expect(result).not.toHaveProperty("fallback");
+  });
+});
+
+describe("isDegradedTraceEntry", () => {
+  const fallback = { code: "timeout", message: "超时" };
+  it("success 且带 fallback 才是降级（失败轮、跳过轮、中断轮都不算）", () => {
+    expect(isDegradedTraceEntry({ status: "success", fallback })).toBe(true);
+    expect(isDegradedTraceEntry({ status: "success" })).toBe(false);
+    expect(isDegradedTraceEntry({ status: "failed", fallback })).toBe(false);
+    expect(isDegradedTraceEntry({ status: "skipped" })).toBe(false);
+    expect(isDegradedTraceEntry({ status: "interrupted" })).toBe(false);
+  });
+});
+
+/** llm 节点配了默认值的图：模型抛错时以默认值继续，轨迹里是 success + fallback */
+const degradeGraph = (): GraphRow => {
+  const json = JSON.parse(twoNodeGraph.graphJson) as {
+    nodes: Array<Record<string, unknown>>;
+  };
+  return {
+    ...twoNodeGraph,
+    graphJson: JSON.stringify({
+      ...json,
+      nodes: json.nodes.map((node) =>
+        node.kind === "llm"
+          ? { ...node, onError: "defaultValue", errorOutput: "兜底" }
+          : node,
+      ),
+    }),
+  };
+};
+
+describe("运行行存当次输入 / 收尾带降级标记（工作流列表第 3 批）", () => {
+  async function runWith(
+    graph: GraphRow,
+    inputs: Record<string, unknown>,
+    model: object = fakeModel,
+  ) {
+    const made = makePorts(model);
+    installGraphExecutor(made.ports);
+    const status = await executeGraphRun({
+      graph,
+      task: null,
+      inputs,
+      triggerType: "manual",
+      attempt: 1,
+      abort: new AbortController().signal,
+      workspace: { id: 9, directoryPath: null },
+    });
+    return { ...made, status };
+  }
+
+  it("inputs 是空对象时不带 inputJson", async () => {
+    const { createdRuns } = await runWith(twoNodeGraph, {});
+    expect(createdRuns[0]).not.toHaveProperty("inputJson");
+  });
+
+  it("当次输入超 64KB：与 graphJsonSnapshot 同一把尺截断", async () => {
+    const inputs = { topic: "长".repeat(70 * 1024) };
+    const { createdRuns } = await runWith(twoNodeGraph, inputs);
+    expect(createdRuns[0].inputJson).toBe(clipNodeIo(JSON.stringify(inputs)));
+    expect(createdRuns[0].inputJson).toHaveLength(64 * 1024);
+  });
+
+  it("有节点降级继续的运行：收尾载荷 degraded 为 true", async () => {
+    // 输入须合法（夹具图声明 topic 必填）：空输入在入口校验就被拒，
+    // 节点不会执行、trace 为空，降级无从发生
+    const { finishedRuns } = await runWith(
+      degradeGraph(),
+      { topic: "天枢" },
+      failingModel,
+    );
+    const trace = JSON.parse(finishedRuns[0].graphTrace) as Array<{
+      fallback?: unknown;
+    }>;
+    // 夹具真的降级了（否则下面那条断言什么都没证明）
+    expect(trace.some((entry) => entry.fallback !== undefined)).toBe(true);
+    expect(finishedRuns[0].degraded).toBe(true);
   });
 });

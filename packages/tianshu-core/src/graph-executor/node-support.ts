@@ -77,6 +77,14 @@ export interface TraceEntry {
   interrupt?: { nodeId: string; summary: string };
 }
 
+/** success 且带 fallback 才是降级（失败轮、跳过轮都不算）。渲染层的
+ *  trace-degrade.ts 有同一条规则的 isDegradedEntry——桌面侧有一条用例钉两份一致 */
+export function isDegradedTraceEntry(
+  entry: Pick<TraceEntry, "status" | "fallback">,
+): boolean {
+  return entry.status === "success" && Boolean(entry.fallback);
+}
+
 export interface GraphRunParams {
   graph: GraphRow;
   task: AutomationTaskRow | null;
@@ -854,6 +862,7 @@ function finishRowDataOf(
     promptTokens: tokens?.promptTokens,
     completionTokens: tokens?.completionTokens,
     finishedAt: new Date(),
+    degraded: p.trace.some(isDegradedTraceEntry),
   };
 }
 

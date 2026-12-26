@@ -212,6 +212,9 @@ export interface GraphRunCreateData {
   status: "running";
   startedAt: Date;
   graphJsonSnapshot: string;
+  /** 当次输入的 JSON（原始 inputs；空对象不带；截 64KB——截断后可能不再是
+   *  合法 JSON，读的一侧防御性解析）。宿主逐字段取值的实现可以不落这一列 */
+  inputJson?: string;
 }
 
 /** run 收尾载荷（desktop prisma.automationRun.update data 同形
@@ -230,6 +233,9 @@ export interface GraphRunFinishData {
   promptTokens?: number;
   completionTokens?: number;
   finishedAt: Date;
+  /** 这次运行里有节点降级继续（轨迹里有 success + fallback 的条目）。落列之后
+   *  轨迹被保留策略置空，这个标记还在 */
+  degraded: boolean;
 }
 
 /** graphRunNode 行数据（desktop nodeRecordData 产物同形；C3-b 环图

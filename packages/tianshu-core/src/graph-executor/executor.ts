@@ -416,7 +416,17 @@ async function createRunRow(params: GraphRunParams): Promise<number> {
     // 执行时 graphJson 快照（改进项 3）：图改后历史轨迹/节点行仍可
     // 对照当时结构（nodeName 可漂移）；截 64KB 对齐 graphRunNode 上限
     graphJsonSnapshot: clipNodeIo(params.graph.graphJson),
+    ...runInputJson(params.inputs),
   });
+}
+
+/** 运行行的当次输入：原始 inputs 非空才存，JSON 截 64KB（与 graphJsonSnapshot
+ *  同一把尺——截断后可能不再是合法 JSON，读的一侧防御性解析） */
+function runInputJson(inputs: Record<string, GraphInputValue>): {
+  inputJson?: string;
+} {
+  const text = JSON.stringify(inputs);
+  return text === "{}" ? {} : { inputJson: clipNodeIo(text) };
 }
 
 /** 用户主动中断标记（cancelTestRun 以 abort(reason) 传入）：aborted 且
@@ -1374,6 +1384,7 @@ export {
   classifyCodeFailure,
   codeBranchOutcome,
   evalCondition,
+  isDegradedTraceEntry,
   parseIterateCount,
   resolveJsonPath,
   splitIterateItems,

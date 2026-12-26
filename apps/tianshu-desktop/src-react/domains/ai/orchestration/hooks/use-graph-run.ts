@@ -1,6 +1,6 @@
 /**
  * useGraphRun（工作流列表第 2 批）：运行抽屉怎么跟住一次运行——跟踪中的运行 id、
- * 运行记录与节点行两个查询、发起 / 中断，以及一条改跟规则。三件事：
+ * 运行记录与节点行两个查询、发起 / 中断 / 续跑，以及一条改跟规则。五件事：
  * 1. 打开时跟踪谁由调用方定（initialRunId 取 lib/run-progress 的 trackOnOpen）——
  *    本 hook 不看「最近运行」，只跟给定的那一次；没跟踪（null）时两个查询都不取；
  * 2. 运行结束靠 app 级失效（src-react/lib/query-invalidate-events.ts：本地
@@ -16,6 +16,9 @@
  * 4. 发起成功后重取一次输入记忆（工作流列表第 3 批）：主进程在发起成功后把这次输入
  *    记成了上次输入；它的键 ["graphRunPresets", graphId] 不在 orchestration 前缀下
  *    （见 use-run-presets 头注释），别的失效带不到它。
+ * 5. 从断点续跑（工作流列表第 3 批）：跟踪中的失败运行可续跑，成功后改跟返回的新运行。
+ *    改跟会经 useRunsListRefetch（跟踪的运行换了）带动最近运行表重取，所以续跑这边
+ *    不用另加失效；被拒时提示映射后的原因，跟踪的不变。
  * 节点事件的订阅见 use-graph-run-events.ts，缓冲与各条判定的纯函数见 lib/run-progress.ts。
  */
 import {
@@ -48,7 +51,11 @@ import {
   type NodeRunStatus,
   type RunNodeEvent,
 } from "../lib/run-progress";
-import { isAlreadyRunningError, mapRunTestError } from "../lib/run-test-error";
+import {
+  isAlreadyRunningError,
+  mapResumeError,
+  mapRunTestError,
+} from "../lib/run-test-error";
 import { useGraphRunEvents } from "./use-graph-run-events";
 import { runPresetsQueryKey } from "./use-run-presets";
 
@@ -70,6 +77,8 @@ export interface GraphRunTracker {
   starting: boolean;
   /** 中断请求在途 */
   aborting: boolean;
+  /** 续跑请求在途 */
+  resuming: boolean;
   /** 跟踪中的运行的实时节点状态（事件按 runId 缓冲后取这一组） */
   live: Record<string, NodeRunStatus>;
   /** 跟踪中的运行的节点行（打开之前就完成的节点；结束后取最终输出） */
@@ -82,6 +91,8 @@ export interface GraphRunTracker {
   ) => Promise<void>;
   /** 中断在途的手工运行（试运行或续跑） */
   abort: () => Promise<void>;
+  /** 从断点续跑跟踪中的失败运行：成功后改为跟踪接着跑的那一次；被拒时提示原因 */
+  resume: (runId: number) => Promise<void>;
   /** 改为跟踪某一次运行（最近运行表点行） */
   track: (runId: number) => void;
 }
@@ -92,10 +103,10 @@ type TrackedRun = Pick<
   "run" | "loading" | "loadError" | "running" | "abortable" | "nodeRows"
 >;
 
-/** GraphRunTracker 里发起 / 中断的一组（useRunActions 的返回） */
+/** GraphRunTracker 里发起 / 中断 / 续跑的一组（useRunActions 的返回） */
 type RunActions = Pick<
   GraphRunTracker,
-  "starting" | "aborting" | "start" | "abort"
+  "starting" | "aborting" | "resuming" | "start" | "abort" | "resume"
 >;
 
 /** 跟踪一次运行：initialRunId 是打开时跟的那一次（调用方取 lib/run-progress 的
@@ -335,7 +346,7 @@ function useLatest<T>(value: T) {
   return ref;
 }
 
-// ---- 发起 / 中断 ----
+// ---- 发起 / 中断 / 续跑 ----
 
 /** 发起试运行的上下文：图、文案函数、跟踪中的 runId 的句柄、查询缓存（发起成功后
  *  重取输入记忆） */
@@ -346,11 +357,12 @@ interface LaunchContext {
   queryClient: QueryClient;
 }
 
-/** 发起 / 中断一组 */
+/** 发起 / 中断 / 续跑一组 */
 function useRunActions(graphId: number, handle: RunIdHandle): RunActions {
   const start = useRunStart(graphId, handle);
   const abort = useRunAbort(graphId);
-  return { ...start, ...abort };
+  const resume = useRunResume(handle);
+  return { ...start, ...abort, ...resume };
 }
 
 /** 发起库内已存版本的运行：在途时再调直接返回（防连点） */
@@ -393,6 +405,34 @@ async function cancelTestRun(graphId: number, t: RunText): Promise<void> {
     toast.success(t("chat:orchestration.testRun.cancelSent"));
   } catch (e) {
     toast.error(mapIpcError(e));
+  }
+}
+
+/** 从断点续跑：在途时再调直接返回（防连点） */
+function useRunResume(
+  handle: RunIdHandle,
+): Pick<GraphRunTracker, "resuming" | "resume"> {
+  const { t } = useTranslation(["chat"]);
+  const inFlight = useInFlight();
+  const { wrap } = inFlight;
+  const resume = useCallback<GraphRunTracker["resume"]>(
+    (runId) => wrap(() => resumeRun({ t, handle }, runId)),
+    [handle, t, wrap],
+  );
+  return { resuming: inFlight.value, resume };
+}
+
+/** 续跑：成功后跟踪返回的新运行；被拒时提示映射后的原因，跟踪的不变 */
+async function resumeRun(
+  ctx: Pick<LaunchContext, "t" | "handle">,
+  runId: number,
+): Promise<void> {
+  try {
+    const { runId: next } = await GraphApi.resumeRun(runId);
+    ctx.handle.track(next);
+    toast.success(ctx.t("chat:orchestration.drawer.resumeSent"));
+  } catch (e) {
+    toast.error(mapResumeError(e, ctx.t));
   }
 }
 
@@ -446,7 +486,7 @@ async function trackNewestRun(ctx: LaunchContext): Promise<void> {
   }
 }
 
-/** 在途标记（发起 / 中断共用） */
+/** 在途标记（发起 / 中断 / 续跑共用） */
 interface InFlight {
   /** 在途中（给渲染用：禁按钮、出转圈） */
   value: boolean;

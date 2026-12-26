@@ -308,11 +308,13 @@ export default class GraphRepository {
     );
     // 失败 run 断点续跑（A1 批 Task 3；渲染端运行历史失败行「从断点续跑」
     // 入口；错误码由渲染端映射文案）。resumePayload（A1 批 Task 4）在座
-    // = 挂起 run 审批决议恢复（approve true/false），缺席 = T3 失败续跑
+    // = 挂起 run 审批决议恢复（approve true/false），缺席 = T3 失败续跑。
+    // 回包 { runId }（工作流列表第 3 批）：运行抽屉据此跟住接着跑的那一次
     handleUser(
       "orchestration:resumeRun",
-      (_, userId, runId: number, resumePayload?: boolean) =>
-        this.resumeRun(runId, userId, resumePayload),
+      async (_, userId, runId: number, resumePayload?: boolean) => ({
+        runId: await this.resumeRun(runId, userId, resumePayload),
+      }),
     );
     // 运行输入的记忆（工作流列表第 3 批）：预设的读与写——只动 graphDefinition 的
     // runPresetsJson 一列，不动 version / updatedAt；本地主机的库，渲染层远程态门控
@@ -1219,13 +1221,15 @@ export default class GraphRepository {
    *  （审批决议 true/false）必带——core 以 Command({resume}) 重入同
    *  thread，approve 节点按决议走 true/false 分支；缺决议/失败 run 带
    *  决议均在通道层拒绝。挂起原行挂任务时反解任务行传入（review NF-1
-   *  闭环：恢复 run 收尾推进调度相位一次）
+   *  闭环：恢复 run 收尾推进调度相位一次）。
+   *  返回的 Promise 在运行行创建后兑现新运行的 id、创建之前失败则拒绝
+   *  （与 launchTestRun 同款，工作流列表第 3 批）
    */
   async resumeRun(
     runId: number,
     userId: number,
     resumePayload?: boolean,
-  ): Promise<void> {
+  ): Promise<number> {
     // 通道层类型硬化（review NF-4，对齐 server DTO @IsBoolean）：IPC 无
     // schema 校验，字符串 "true" 等乱值若放行会被 core === true 收窄静默
     // 落拒绝——显式可读拒绝（缺席 = T3 失败续跑语义，合法）
@@ -1292,7 +1296,7 @@ export default class GraphRepository {
     if (task && inflight.has(task.id)) {
       throw new Error("TASK_ALREADY_RUNNING");
     }
-    this.launchResumeRun(
+    return this.launchResumeRun(
       {
         ...graph,
         graphJson: resumeGraphJsonOf(graph.graphJson, run.graphJsonSnapshot),
@@ -1320,15 +1324,18 @@ export default class GraphRepository {
    *  AbortController 双注册——runNow 互斥与 stop abort 联动同权），
    *  清理在 .finally（executeGraphRun settle 后收尾链已全部提交），
    *  与 scheduler launch 生命周期同构——catch/异常路径均经 finally，
-   *  无泄漏面 */
+   *  无泄漏面。返回的 Promise 在运行行创建后兑现新运行的 id、创建之前
+   *  失败则拒绝（与 launchTestRun 同款，工作流列表第 3 批）
+   */
   launchResumeRun(
     graph: GraphRow,
     workspace: { id: number; directoryPath: string | null },
     resumeFromRunId: number,
     resumePayload?: boolean,
     task: AutomationTaskRow | null = null,
-  ): void {
+  ): Promise<number> {
     const abort = new AbortController();
+    const tracked = trackedRunId();
     graphTestInflight.set(graph.id, abort);
     if (task) {
       inflight.set(task.id, abort);
@@ -1347,10 +1354,12 @@ export default class GraphRepository {
       workspace: { id: workspace.id, directoryPath: workspace.directoryPath },
       disabledTools: this.disabledTools,
       resumeFromRunId,
+      onRunId: tracked.resolve,
       ...(resumePayload !== undefined ? { resumePayload } : {}),
     })
       .catch((e): "failed" => {
         Log.error("图断点续跑失败", graph.id, e);
+        tracked.reject(e);
         return "failed";
       })
       .finally(() => {
@@ -1361,5 +1370,6 @@ export default class GraphRepository {
         }
         graphTestInflight.delete(graph.id);
       });
+    return tracked.promise;
   }
 }

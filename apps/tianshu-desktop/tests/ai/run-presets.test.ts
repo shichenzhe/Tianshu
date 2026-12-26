@@ -148,6 +148,7 @@ describe("两处常量与文案键", () => {
       "presetDeleteDesc",
       "rerunWithInput",
       "inputLoaded",
+      "resumeSent",
     ] as const) {
       expect(zh.orchestration.drawer[key]).toBeTruthy();
       expect(en.orchestration.drawer[key]).toBeTruthy();

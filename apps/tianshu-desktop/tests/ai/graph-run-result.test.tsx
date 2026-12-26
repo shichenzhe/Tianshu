@@ -337,6 +337,70 @@ describe("GraphRunResult", () => {
     expect(within(meta()).getByText("已挂起")).toBeTruthy();
     expect(within(meta()).getByText("耗时")).toBeTruthy();
   });
+
+  it("失败的运行出「从断点续跑」：点了调 onResume", () => {
+    const onResume = vi.fn();
+    render(
+      <GraphRunResult
+        tracked
+        loading={false}
+        run={detail({ status: "failed", error: "node:b x: boom" })}
+        graphJson={GRAPH}
+        live={{}}
+        onResume={onResume}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "从断点续跑" }));
+    expect(onResume).toHaveBeenCalledTimes(1);
+  });
+
+  it("续跑进行中：按钮禁用、图标转圈", () => {
+    render(
+      <GraphRunResult
+        tracked
+        loading={false}
+        run={detail({ status: "failed", error: "x" })}
+        graphJson={GRAPH}
+        live={{}}
+        onResume={() => {}}
+        resuming
+      />,
+    );
+    const button = screen.getByRole("button", {
+      name: "从断点续跑",
+    }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(button.querySelector(".animate-spin")).toBeTruthy();
+  });
+
+  it("成功的运行、挂起的运行不出「从断点续跑」；失败的运行而调用方没给 onResume 时也不出", () => {
+    const cases = [
+      detail({ status: "success" }),
+      detail({ status: "interrupted", error: null }),
+      detail({ status: "failed", error: "x" }),
+    ];
+    const rendered = render(
+      <GraphRunResult
+        tracked
+        loading={false}
+        run={cases[0]!}
+        graphJson={GRAPH}
+        live={{}}
+      />,
+    );
+    for (const run of cases) {
+      rendered.rerender(
+        <GraphRunResult
+          tracked
+          loading={false}
+          run={run}
+          graphJson={GRAPH}
+          live={{}}
+        />,
+      );
+      expect(screen.queryByRole("button", { name: "从断点续跑" })).toBeNull();
+    }
+  });
 });
 
 describe("GraphRunProgress", () => {

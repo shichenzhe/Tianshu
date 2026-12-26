@@ -10,7 +10,7 @@
  * - 打开时跟踪谁由 lib/run-progress 的 trackOnOpen 定：最近一次运行在运行中就跟它；
  *   从「运行记录」打开（initialSection 为 history）跟踪最近一次运行，并把「最近运行」
  *   段滚进视野——内容陆续到达期间保持定位，见 useScrollIntoViewWhenSettled。之后跟踪、
- *   发起、中断全在 hooks/use-graph-run；各栏只做组装。
+ *   发起、中断、续跑全在 hooks/use-graph-run；各栏只做组装。
  * - 「最近运行」里带输入的行可「用相同输入再跑一次」：把那次运行的输入载入左栏（经
  *   memory.loadInputs——算用户动过，之后不再自动带出上次输入）、把「输入」段滚进
  *   视野、提示一句；不发起运行，跟踪的那一次也不变。
@@ -406,7 +406,7 @@ function DrawerProgress({
 }
 
 /** 右栏的入参：loading 取 useGraphRun 的「首载未到」，不取查询的 isFetching——
- *  失效重取不该把运行中的右栏闪成「加载中」 */
+ *  失效重取不该把运行中的右栏闪成「加载中」。续跑入口只在跟踪着运行时给 */
 function resultPropsOf(
   tracker: GraphRunTracker,
   graphJson: string,
@@ -419,6 +419,11 @@ function resultPropsOf(
     live: tracker.live,
     nodeRows: tracker.nodeRows,
     graphJson,
+    onResume:
+      tracker.runId !== null
+        ? () => void tracker.resume(tracker.runId!)
+        : undefined,
+    resuming: tracker.resuming,
   };
 }
 

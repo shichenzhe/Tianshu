@@ -15,6 +15,7 @@ const listeners = vi.hoisted(
 const api = vi.hoisted(() => ({
   runTest: vi.fn(),
   cancelTestRun: vi.fn(),
+  resumeRun: vi.fn(),
   runs: vi.fn(),
   runNodes: vi.fn(),
   runById: vi.fn(),
@@ -36,6 +37,7 @@ vi.mock(
     GraphApi: {
       runTest: api.runTest,
       cancelTestRun: api.cancelTestRun,
+      resumeRun: api.resumeRun,
       runs: api.runs,
       runNodes: api.runNodes,
     },
@@ -309,5 +311,45 @@ describe("useGraphRun", () => {
     await waitFor(() => expect(result.current.loadError).toBeTruthy());
     expect(result.current.loadError).toBe("没有权限");
     expect(result.current.loading).toBe(false);
+  });
+
+  it("从断点续跑：调 resumeRun(旧 id)，成功后改为跟踪返回的新运行并提示", async () => {
+    api.runById.mockResolvedValue(detail({ status: "failed", error: "x" }));
+    api.runNodes.mockResolvedValue([]);
+    api.resumeRun.mockResolvedValue({ runId: 9 });
+    const { result } = mount(5);
+    await waitFor(() => expect(result.current.run?.status).toBe("failed"));
+    expect(result.current.resuming).toBe(false);
+    await act(async () => {
+      await result.current.resume(5);
+    });
+    expect(api.resumeRun).toHaveBeenCalledWith(5);
+    expect(result.current.resuming).toBe(false);
+    expect(result.current.runId).toBe(9);
+    expect(toast.success).toHaveBeenCalledWith("已发起断点续跑");
+  });
+
+  it("续跑被拒：提示原因，仍跟踪原来那一次；续跑进行中再调不发第二个请求", async () => {
+    let reject!: (e: Error) => void;
+    api.resumeRun.mockImplementation(
+      () => new Promise<never>((_, fail) => (reject = fail)),
+    );
+    const { result } = mount(5);
+    let first!: Promise<void>;
+    act(() => {
+      first = result.current.resume(5);
+    });
+    expect(result.current.resuming).toBe(true);
+    await act(async () => {
+      await result.current.resume(5);
+    });
+    expect(api.resumeRun).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      reject(new Error("GRAPH_ALREADY_RUNNING"));
+      await first;
+    });
+    expect(result.current.resuming).toBe(false);
+    expect(result.current.runId).toBe(5);
+    expect(toast.error).toHaveBeenCalledWith("该工作流正在运行中，请稍后再试");
   });
 });

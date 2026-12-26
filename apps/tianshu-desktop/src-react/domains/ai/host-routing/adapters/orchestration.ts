@@ -178,8 +178,8 @@ export async function remoteGraphResumeRun(
   runId: number,
   connId: string,
   resumePayload?: boolean,
-): Promise<void> {
-  await RemoteGraphApi.graphRunResume(runId, connId, resumePayload);
+): Promise<{ runId: number }> {
+  return RemoteGraphApi.graphRunResume(runId, connId, resumePayload);
 }
 
 /** webhook 三件：远端 url 为相对路径（/webhook/<token>），direct 连接

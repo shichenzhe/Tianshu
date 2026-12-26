@@ -6,7 +6,8 @@
  *    多一项耗时）+ 节点状态清单（运行中取节点行与实时事件，挂起按轨迹算）；
  * 4. 终态（成功 / 失败 / 跳过）——清单之后多出结果区：最终输出（可复制；没有就说
  *    一句）与失败信息（轨迹里的失败节点一行一个；一条都没有而运行是失败的出运行级
- *    的原因）。挂起不是终态：它在等人工决议、决议之后另起新运行，所以不出结果区。
+ *    的原因）。失败的运行在失败信息之后多一个「从断点续跑」（入参给了才出）。
+ *    挂起不是终态：它在等人工决议、决议之后另起新运行，所以不出结果区。
  * 纯展示件：不取数、不订阅事件——运行记录、实时节点状态、节点行全由入参给（抽屉壳从
  * useGraphRun 拿了传进来）；清单、最终输出、失败节点的计算引 lib/run-progress 的纯函数。
  * 节点顺序与名称优先取运行记录自带的图快照，没有快照才用库内的图（协议注释：不回读
@@ -14,7 +15,7 @@
  */
 import type { JSX, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Check, Copy } from "lucide-react";
+import { Check, Copy, Loader2, RotateCcw } from "lucide-react";
 import type { AutomationRunDetail } from "@tianshu/protocol";
 import { Button } from "@/components/ui/button";
 import {
@@ -49,6 +50,10 @@ export interface GraphRunResultProps {
   nodeRows?: GraphRunNodeRow[] | undefined;
   /** 库内 graphJson：运行记录没有快照时，节点顺序与名称取自它 */
   graphJson: string;
+  /** 失败的运行可「从断点续跑」：点了调它（不传就不出按钮） */
+  onResume?: () => void;
+  /** 续跑请求在途：按钮禁用、图标转圈 */
+  resuming?: boolean;
 }
 
 /** 跟踪着一次运行（记录已到）时的入参 */
@@ -125,9 +130,7 @@ function TrackedRunView(props: TrackedRunProps): JSX.Element {
     <div className="flex flex-col gap-3">
       <RunMeta run={run} trace={trace} showDuration={notRunning} />
       <GraphRunProgress rows={rows} />
-      {isTerminalStatus(run.status) && (
-        <RunOutcome run={run} trace={trace} nodeRows={props.nodeRows} />
-      )}
+      {isTerminalStatus(run.status) && <RunOutcome {...props} trace={trace} />}
     </div>
   );
 }
@@ -202,14 +205,17 @@ function failureTitle(
   return run.status === "failed" ? localizeRunError(run.error, t) : undefined;
 }
 
-interface RunOutcomeProps {
-  run: AutomationRunDetail;
-  trace: TraceEntry[];
-  nodeRows: GraphRunNodeRow[] | undefined;
-}
+/** 结果区的入参：TrackedRunProps 里结果区读的那几项，外加已解析的轨迹（TrackedRunView
+ *  解析过，不重复解析） */
+type RunOutcomeProps = Pick<
+  TrackedRunProps,
+  "run" | "nodeRows" | "onResume" | "resuming"
+> & { trace: TraceEntry[] };
 
-/** 到了终态才出的结果区（挂起不出）：最终输出（没有就说一句）与失败信息（失败运行才出） */
-function RunOutcome({ run, trace, nodeRows }: RunOutcomeProps) {
+/** 到了终态才出的结果区（挂起不出）：最终输出（没有就说一句）、失败信息（失败运行
+ *  才出）、最后是「从断点续跑」（失败的运行、调用方给了入口才出） */
+function RunOutcome(props: RunOutcomeProps): JSX.Element {
+  const { run, trace, nodeRows, onResume, resuming } = props;
   const output = finalOutputOf(trace, nodeRows);
   const failed = failedEntriesOf(trace);
   // 轨迹里没有失败的节点（图本身校验没过之类）时，有运行级的原因才出一行
@@ -219,7 +225,33 @@ function RunOutcome({ run, trace, nodeRows }: RunOutcomeProps) {
     <div className="flex flex-col gap-3">
       {output === null ? <NoOutput /> : <FinalOutput text={output} />}
       {failedRun && <RunFailure run={run} failed={failed} />}
+      {run.status === "failed" && onResume && (
+        <ResumeButton onResume={onResume} resuming={resuming} />
+      )}
     </div>
+  );
+}
+
+interface ResumeButtonProps {
+  onResume: () => void;
+  /** 续跑请求在途：按钮禁用、图标转圈 */
+  resuming?: boolean;
+}
+
+/** 「从断点续跑」：续跑请求在途时禁用、图标转圈 */
+function ResumeButton({ onResume, resuming }: ResumeButtonProps) {
+  const { t } = useTranslation(["chat"]);
+  return (
+    <Button
+      variant="outline"
+      size="sm"
+      className={HOVER_CLASS}
+      disabled={resuming}
+      onClick={onResume}
+    >
+      {resuming ? <Loader2 className="animate-spin" /> : <RotateCcw />}
+      {t("chat:orchestration.resumeRun.button")}
+    </Button>
   );
 }
 

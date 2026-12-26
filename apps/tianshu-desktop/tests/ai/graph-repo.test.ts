@@ -101,6 +101,20 @@ const runsOk = async (params: { onRunId?: (runId: number) => void }) => {
   return "success" as const;
 };
 
+/** 执行核替身：运行行一建好就回调 onRunId（发射口的回包等它），执行到 settle() 才收尾。
+ *  续跑的回包排在运行行创建之后、执行收尾之前——要观察「回包时互斥占位还在、执行
+ *  收尾后才释放」，执行就不能像 runsOk 那样立刻收尾（工作流列表第 3 批起 resumeRun 等回包） */
+function runsUntilSettle() {
+  let settle!: () => void;
+  const gate = new Promise<void>((resolve) => (settle = resolve));
+  const run = async (params: { onRunId?: (runId: number) => void }) => {
+    params.onRunId?.(1);
+    await gate;
+    return "success" as const;
+  };
+  return { run, settle };
+}
+
 // 导入/导出用例以 mock 的 userData 为落盘工作目录（pid 隔离路径每轮
 // 新建）——真实 app 该目录必然存在，测试侧对齐前置（历史固定路径靠
 // 残留目录「碰巧存在」是预存红的根因之一）
@@ -677,6 +691,8 @@ describe("resumeRun 失败断点续跑（A1 批 Task 3）", () => {
       id: 9,
       directoryPath: null,
     } as never);
+    const run = runsUntilSettle();
+    vi.mocked(executeGraphRun).mockImplementation(run.run);
 
     const repo = new GraphRepository();
     await repo.resumeRun(77, UID);
@@ -691,8 +707,12 @@ describe("resumeRun 失败断点续跑（A1 批 Task 3）", () => {
     expect(params.attempt).toBe(1);
     expect(params.inputs).toEqual({});
     expect(params.workspace).toEqual({ id: 9, directoryPath: null });
-    // 互斥占位（清理由执行收尾 .finally 负责，此处不删）
+    // 互斥占位（清理由执行收尾 .finally 负责，此处不删）：回包时执行还没收尾，
+    // 占位还在；执行收尾后才释放
     expect(graphTestInflight.has(5)).toBe(true);
+    run.settle();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(graphTestInflight.has(5)).toBe(false);
   });
 
   it("快照坏 JSON（>64KB 截断等）→ 回落库内现行版本", async () => {
@@ -1118,15 +1138,18 @@ describe("resumeRun 挂起审批恢复（A1 批 Task 4）", () => {
       id: 88,
       userId: UID,
     } as never);
+    const run = runsUntilSettle();
+    vi.mocked(executeGraphRun).mockImplementation(run.run);
     const repo = new GraphRepository();
     await repo.resumeRun(78, UID, true);
     // 收尾竞态免疫面：任务 inflight 占位在座（tick 的 inflight.has 守卫
     // 覆盖恢复 run 全生命周期，含 run 行翻终态→advanceTask 推相位的
-    // 非原子窗口）
+    // 非原子窗口）；回包时执行还没收尾，两张表都还占着
     expect(inflight.has(88)).toBe(true);
     expect(graphTestInflight.has(5)).toBe(true);
-    // executeGraphRun settle（mock 即 resolve）后 .finally 释放两表——
+    // executeGraphRun settle（settle 放行）后 .finally 释放两表——
     // 生命周期与 scheduler launch 同构，异常路径无泄漏
+    run.settle();
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(inflight.has(88)).toBe(false);
     expect(graphTestInflight.has(5)).toBe(false);
@@ -1157,6 +1180,25 @@ describe("resumeRun 挂起审批恢复（A1 批 Task 4）", () => {
     expect(executeGraphRun).not.toHaveBeenCalled();
     // 拒绝路径不占图互斥（graphTestInflight 未被触碰）
     expect(graphTestInflight.has(5)).toBe(false);
+  });
+
+  it("续跑通道回新运行的 id——运行行创建后才回包（工作流列表第 3 批）", async () => {
+    vi.mocked(executeGraphRun).mockImplementation(async (params) => {
+      params.onRunId?.(91);
+      return "success";
+    });
+    new GraphRepository();
+    const handler = channelHandlers.get("orchestration:resumeRun")!;
+    await expect(handler({}, UID, 78, true)).resolves.toEqual({ runId: 91 });
+  });
+
+  it("创建运行行之前就出错：续跑通道拒绝，互斥占位随后释放", async () => {
+    vi.mocked(executeGraphRun).mockImplementationOnce(async () => {
+      throw new Error("建不了运行行");
+    });
+    const repo = new GraphRepository();
+    await expect(repo.resumeRun(78, UID, true)).rejects.toThrow("建不了运行行");
+    await vi.waitFor(() => expect(graphTestInflight.has(5)).toBe(false));
   });
 });
 

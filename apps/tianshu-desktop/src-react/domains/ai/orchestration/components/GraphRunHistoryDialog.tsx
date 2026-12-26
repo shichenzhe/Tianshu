@@ -36,6 +36,7 @@ import {
   triggerTypeKey,
 } from "@/domains/ai/automation/lib/run-display";
 import { GraphApi } from "../api/orchestration.api";
+import { mapResumeError } from "../lib/run-test-error";
 import { degradedNodes, degradedTooltip } from "../lib/trace-degrade";
 import { DegradedMarker, GraphRunStatusBadge } from "./graph-run-status";
 import GraphRunTraceView, { parseTrace } from "./GraphRunTraceView";
@@ -123,12 +124,7 @@ export default function GraphRunHistoryDialog({
     } catch (e) {
       // 错误映射（GraphTestRunDialog 同款）：互斥→alreadyRunning，
       // 其余（RUN_NOT_RESUMABLE 等业务码）经 mapIpcError 拉起 chat:errors
-      const message = e instanceof Error ? e.message : String(e);
-      if (message.includes("GRAPH_ALREADY_RUNNING")) {
-        toast.error(t("chat:orchestration.testRun.alreadyRunning"));
-      } else {
-        toast.error(mapIpcError(e));
-      }
+      toast.error(mapResumeError(e, t));
     } finally {
       setResuming(false);
     }

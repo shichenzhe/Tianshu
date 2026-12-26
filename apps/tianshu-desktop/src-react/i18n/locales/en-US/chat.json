@@ -1661,7 +1661,8 @@
       "presetDeleteTitle": "Delete preset?",
       "presetDeleteDesc": "Preset “{{name}}” will be deleted. The inputs in the form stay as they are.",
       "rerunWithInput": "Rerun with same inputs",
-      "inputLoaded": "Inputs from that run loaded"
+      "inputLoaded": "Inputs from that run loaded",
+      "resumeSent": "Resume started"
     }
   },
   "panel": {

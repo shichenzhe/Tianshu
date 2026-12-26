@@ -28,6 +28,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 const api = vi.hoisted(() => ({
   runTest: vi.fn(),
   cancelTestRun: vi.fn(),
+  resumeRun: vi.fn(),
   runs: vi.fn(),
   runNodes: vi.fn(),
   runById: vi.fn(),
@@ -44,6 +45,7 @@ vi.mock(
     GraphApi: {
       runTest: api.runTest,
       cancelTestRun: api.cancelTestRun,
+      resumeRun: api.resumeRun,
       runs: api.runs,
       runNodes: api.runNodes,
       runPresetsGet: api.runPresetsGet,
@@ -520,5 +522,21 @@ describe("GraphRunDrawer", () => {
     const inputSection = within(dialog()).getByText("输入").closest("section");
     expect(scrollIntoView.mock.contexts).toContain(inputSection);
     expect(api.runTest).not.toHaveBeenCalled();
+  });
+
+  it("跟踪的运行失败了：出「从断点续跑」；点了调 resumeRun(那次)，随后跟踪接着跑的那一次", async () => {
+    api.runById.mockImplementation(async (id: number) =>
+      detail({ id, status: id === 5 ? "failed" : "running", error: "x" }),
+    );
+    api.resumeRun.mockResolvedValue({ runId: 8 });
+    mount({
+      initialSection: "history",
+      lastRun: lastRun({ status: "failed" }),
+    });
+    fireEvent.click(
+      await within(dialog()).findByRole("button", { name: "从断点续跑" }),
+    );
+    await waitFor(() => expect(api.resumeRun).toHaveBeenCalledWith(5));
+    expect(screen.getByTestId("trace-view").textContent).toBe("trace:8:0");
   });
 });

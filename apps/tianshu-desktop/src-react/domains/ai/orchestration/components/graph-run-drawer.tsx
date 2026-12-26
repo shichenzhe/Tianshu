@@ -10,7 +10,8 @@
  *   对象，按对象记忆会跟着重算。表单值只在挂载时取一次缺省，父组件重渲染不丢输入。
  * - 打开时跟踪谁由 lib/run-progress 的 trackOnOpen 定：最近一次运行在运行中就跟它；
  *   从「运行记录」打开（initialSection 为 history）跟踪最近一次运行，并把「最近运行」
- *   段滚进视野。之后跟踪、发起、中断全在 hooks/use-graph-run；各栏只做组装。
+ *   段滚进视野——内容陆续到达期间保持定位，见 useScrollIntoViewWhenSettled。之后跟踪、
+ *   发起、中断全在 hooks/use-graph-run；各栏只做组装。
  */
 import {
   useEffect,
@@ -70,6 +71,27 @@ interface TrackerProps {
   tracker: GraphRunTracker;
 }
 
+/** 定位的有效期：从打开算起最多盯这么久，到时断开观察 */
+const SETTLE_WINDOW_MS = 2000;
+
+/** 算作「用户自己滚动」的按键：方向键、翻页、首尾、空格 */
+const USER_SCROLL_KEYS: ReadonlySet<string> = new Set([
+  "ArrowUp",
+  "ArrowDown",
+  "ArrowLeft",
+  "ArrowRight",
+  "PageUp",
+  "PageDown",
+  "Home",
+  "End",
+  " ",
+]);
+
+/** 把段落滚到滚动容器的顶上。jsdom 没有 scrollIntoView 这个方法，所以用可选调用 */
+function scrollIntoStart(element: HTMLElement | null | undefined): void {
+  element?.scrollIntoView?.({ block: "start" });
+}
+
 export default function GraphRunDrawer(
   props: GraphRunDrawerProps,
 ): JSX.Element {
@@ -105,7 +127,7 @@ function DrawerBody(props: GraphRunDrawerProps): JSX.Element {
   const form = useDrawerForm(graphJson);
   const tracker = useDrawerTracker(props);
   const historyRef = useRef<HTMLElement>(null);
-  useScrollIntoView(initialSection === "history", historyRef);
+  useScrollIntoViewWhenSettled(initialSection === "history", historyRef);
   return (
     <div className="flex flex-col gap-6">
       <DrawerColumns graphJson={graphJson} form={form} tracker={tracker} />
@@ -141,17 +163,77 @@ function useDrawerTracker(props: GraphRunDrawerProps): GraphRunTracker {
   );
 }
 
-/** 从「运行记录」打开时把「最近运行」段滚进视野，只在这一段挂载后定位一次。
- *  jsdom 没有 scrollIntoView 这个方法，所以用可选调用 */
-function useScrollIntoView(
+/** 从「运行记录」打开时把「最近运行」段滚进视野，并在内容陆续到达期间保持定位：
+ *  挂载时滚一次；之后盯滚动容器里内容的高度，一变就再滚一次——运行记录与最近运行表
+ *  都是异步到的，只滚一次的话那会儿整页还很矮、滚不动，数据到了段落又被推到下面。
+ *  滚动容器是带 sheet-panel 类的面板（components/ui/sheet.tsx）；环境里没有
+ *  ResizeObserver（jsdom）就只有挂载那一次 */
+function useScrollIntoViewWhenSettled(
   shouldScroll: boolean,
   ref: RefObject<HTMLElement | null>,
 ): void {
   useEffect(() => {
-    if (shouldScroll) {
-      ref.current?.scrollIntoView?.({ block: "start" });
+    const section = ref.current;
+    if (!shouldScroll || !section) {
+      return;
     }
+    scrollIntoStart(section);
+    const container = section.closest<HTMLElement>(".sheet-panel");
+    if (!container || typeof ResizeObserver === "undefined") {
+      return;
+    }
+    return keepInViewUntilSettled(section, container);
   }, [shouldScroll, ref]);
+}
+
+/** 盯到内容落定：内容高度一变就把段落再滚进视野。两个止境都是断开观察——到时
+ *  （SETTLE_WINDOW_MS 的定时器）、用户自己动了（监听）。返回的函数给 effect 在卸载时调：
+ *  断开观察、清定时器、摘监听 */
+function keepInViewUntilSettled(
+  section: HTMLElement,
+  container: HTMLElement,
+): () => void {
+  const observer = observeContentHeight(container, () =>
+    scrollIntoStart(section),
+  );
+  const timer = setTimeout(() => observer.disconnect(), SETTLE_WINDOW_MS);
+  const unlisten = listenUserScroll(container, () => observer.disconnect());
+  return () => {
+    observer.disconnect();
+    clearTimeout(timer);
+    unlisten();
+  };
+}
+
+/** 观察滚动容器里内容的高度：面板自身的高度钉在视口上、不会变，会变的是它的各个子元素
+ *  （结果区、最近运行表到达时主体变高），所以观察的是全部子元素 */
+function observeContentHeight(
+  container: HTMLElement,
+  onChange: () => void,
+): ResizeObserver {
+  const observer = new ResizeObserver(onChange);
+  Array.from(container.children).forEach((child) => observer.observe(child));
+  return observer;
+}
+
+/** 挂上「用户自己动了」的监听——滚轮、触摸、滚动键；返回摘监听的函数 */
+function listenUserScroll(
+  container: HTMLElement,
+  onUserScroll: () => void,
+): () => void {
+  const onKey = (event: KeyboardEvent) => {
+    if (USER_SCROLL_KEYS.has(event.key)) {
+      onUserScroll();
+    }
+  };
+  container.addEventListener("wheel", onUserScroll);
+  container.addEventListener("touchstart", onUserScroll);
+  container.addEventListener("keydown", onKey);
+  return () => {
+    container.removeEventListener("wheel", onUserScroll);
+    container.removeEventListener("touchstart", onUserScroll);
+    container.removeEventListener("keydown", onKey);
+  };
 }
 
 /** 跟踪状态 + 库内 graphJson（右栏要用图定节点的顺序与名称） */

@@ -15,6 +15,7 @@ import {
   vi,
 } from "vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -139,11 +140,47 @@ const workspaceBox = () =>
 /** 工作空间缺省选第一个是异步的——等它选上 */
 const workspaceReady = () =>
   waitFor(() => expect(workspaceBox().textContent).toContain("ws-a"));
+/** 从「运行记录」打开，等跟踪的那次运行记录到达（定位类用例的共同前置） */
+async function openFromHistory() {
+  api.runById.mockResolvedValue(
+    detail({ status: "success", durationMs: 1500 }),
+  );
+  const mounted = mount({ initialSection: "history", lastRun: lastRun() });
+  await within(dialog()).findByText("1.5s");
+  return mounted;
+}
 
 const scrollIntoView = vi.fn();
 
+/** 假的 ResizeObserver（jsdom 没有）：记下观察中的回调与观察到的元素，disconnect 记一笔；
+ *  与真观察者一致——断开之后不再回调 */
+const resizeObserver = {
+  callback: null as (() => void) | null,
+  observed: [] as Element[],
+  disconnect: vi.fn(),
+};
+
+class FakeResizeObserver {
+  constructor(callback: () => void) {
+    resizeObserver.callback = callback;
+  }
+  observe(target: Element) {
+    resizeObserver.observed.push(target);
+  }
+  unobserve() {}
+  disconnect() {
+    resizeObserver.disconnect();
+    resizeObserver.callback = null;
+  }
+}
+
+/** 当作滚动容器里内容的高度变了：只送到还连着的观察者 */
+const resizeChanged = () => resizeObserver.callback?.();
+
 beforeAll(() => {
   window.HTMLElement.prototype.scrollIntoView = scrollIntoView;
+  globalThis.ResizeObserver =
+    FakeResizeObserver as unknown as typeof ResizeObserver;
 });
 beforeEach(() => {
   vi.clearAllMocks();
@@ -152,8 +189,13 @@ beforeEach(() => {
   }
   api.runNodes.mockResolvedValue([]);
   api.runs.mockResolvedValue({ total: 0, items: [] });
+  resizeObserver.callback = null;
+  resizeObserver.observed = [];
 });
-afterEach(cleanup);
+afterEach(() => {
+  vi.useRealTimers();
+  cleanup();
+});
 
 describe("GraphRunDrawer", () => {
   it("打开：标题是工作流名；左栏是输入表单（必填没填时运行按钮禁用、工作空间缺省选第一个），右栏是空态", async () => {
@@ -252,6 +294,88 @@ describe("GraphRunDrawer", () => {
     expect(await within(dialog()).findByText("1.5s")).toBeTruthy();
     expect(within(dialog()).getByText("800ms")).toBeTruthy();
     expect(scrollIntoView).toHaveBeenCalled();
+  });
+
+  // —— 以下是控制器裁定补的：定位要在内容陆续到达期间生效（挂载后只滚一次等于没定位）——
+
+  it("从「运行记录」打开后内容陆续到达：滚动容器里内容的高度一变，就把「最近运行」段再滚进视野", async () => {
+    await openFromHistory();
+    // 挂载时那一次；观察的是滚动容器（带 sheet-panel 的面板）的各个子元素
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(resizeObserver.observed).toEqual(Array.from(dialog().children));
+    resizeChanged();
+    expect(scrollIntoView).toHaveBeenCalledTimes(2);
+    expect(scrollIntoView.mock.calls[1]).toEqual([{ block: "start" }]);
+    expect(
+      (scrollIntoView.mock.contexts[1] as HTMLElement).textContent,
+    ).toContain("最近运行");
+  });
+
+  it("用户自己动了（滚轮）之后就不再滚：尺寸再变，调用次数不变", async () => {
+    await openFromHistory();
+    // 自证：这之前观察是活着的
+    resizeChanged();
+    expect(scrollIntoView).toHaveBeenCalledTimes(2);
+    fireEvent.wheel(dialog());
+    expect(resizeObserver.disconnect).toHaveBeenCalledTimes(1);
+    resizeChanged();
+    expect(scrollIntoView).toHaveBeenCalledTimes(2);
+  });
+
+  it("滚动键也算用户动了（之后不再滚）；别的键不算", async () => {
+    await openFromHistory();
+    fireEvent.keyDown(dialog(), { key: "a" });
+    resizeChanged();
+    expect(scrollIntoView).toHaveBeenCalledTimes(2);
+    fireEvent.keyDown(dialog(), { key: "PageDown" });
+    expect(resizeObserver.disconnect).toHaveBeenCalledTimes(1);
+    resizeChanged();
+    expect(scrollIntoView).toHaveBeenCalledTimes(2);
+  });
+
+  it("最多盯 2 秒：到时断开观察，之后尺寸再变也不滚", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await openFromHistory();
+    resizeChanged();
+    expect(scrollIntoView).toHaveBeenCalledTimes(2);
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(resizeObserver.disconnect).toHaveBeenCalledTimes(1);
+    resizeChanged();
+    expect(scrollIntoView).toHaveBeenCalledTimes(2);
+  });
+
+  it("卸载时断开观察：关上抽屉后 disconnect 被调过", async () => {
+    const { rerender, element } = await openFromHistory();
+    expect(resizeObserver.disconnect).not.toHaveBeenCalled();
+    rerender(element({ open: false }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(resizeObserver.disconnect).toHaveBeenCalledTimes(1);
+  });
+
+  // —— 顺手钉的（控制器提的）：发起中运行按钮禁用 ——
+
+  it("发起中（runTest 还没回包）：运行按钮禁用、图标转圈；回包并取到记录后恢复", async () => {
+    let resolveRun!: (value: { runId: number }) => void;
+    api.runTest.mockImplementation(
+      () =>
+        new Promise<{ runId: number }>((resolve) => {
+          resolveRun = resolve;
+        }),
+    );
+    api.runById.mockResolvedValue(detail({ id: 77, status: "success" }));
+    mount();
+    await workspaceReady();
+    fireEvent.change(queryInput(), { target: { value: "早报" } });
+    fireEvent.click(runButton());
+    await waitFor(() => expect(api.runTest).toHaveBeenCalledTimes(1));
+    expect(runButton().disabled).toBe(true);
+    expect(runButton().querySelector(".animate-spin")).toBeTruthy();
+    await act(async () => {
+      resolveRun({ runId: 77 });
+    });
+    await waitFor(() => expect(runButton().disabled).toBe(false));
   });
 
   it("运行失败（发射被拒）：提示原因，表单原样留着、按钮恢复可点", async () => {

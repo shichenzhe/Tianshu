@@ -7,11 +7,14 @@
  * - json 容器 default 预填为紧凑 JSON 文本形态
  * 工作流列表第 2 批起另有一组：表单抽成共用件之后的护栏（缺省工作空间、
  * 错误分流、缓存已预热 / 关掉再打开 / 打开期间字段变化三种打开路径）。
+ * 第 3 批另有一组：打开时带出上次输入（缓存热 / 冷、用户动过就不盖掉、
+ * 关掉再打开、发起成功后重取、远程主机不取数）。
  */
 import {
   afterAll,
   afterEach,
   beforeAll,
+  beforeEach,
   describe,
   expect,
   it,
@@ -19,6 +22,7 @@ import {
 } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -46,7 +50,12 @@ vi.mock("../../src-react/domains/ai/api/workspace.api", () => ({
 vi.mock(
   "../../src-react/domains/ai/orchestration/api/orchestration.api",
   () => ({
-    GraphApi: { runTest: vi.fn(async () => ({})) },
+    // runPresetsGet 缺省回「没有上次输入、没有预设」：前面两组用例不关心输入
+    // 记忆，回 undefined 会被 React Query 判成取数失败、每个用例打一条 stderr
+    GraphApi: {
+      runTest: vi.fn(async () => ({})),
+      runPresetsGet: vi.fn(async () => ({ lastInput: null, presets: [] })),
+    },
   }),
 );
 
@@ -55,10 +64,14 @@ import { GraphApi } from "../../src-react/domains/ai/orchestration/api/orchestra
 import GraphTestRunDialog from "../../src-react/domains/ai/orchestration/components/GraphTestRunDialog";
 import type { NormalizedInputField } from "../../src-react/domains/ai/orchestration/api/graph.schema";
 import {
+  deferred,
   installRadixStubs,
   removeRadixStubs,
   selectOption,
 } from "../uitest/case-table-test-utils";
+import { useHostStore } from "../../src-react/domains/ai/host-routing/host.store";
+import { runPresetsQueryKey } from "../../src-react/domains/ai/orchestration/hooks/use-run-presets";
+import type { RunPresetsValue } from "../../src-react/domains/ai/orchestration/api/orchestration.api";
 
 // 关掉再打开的用例要展开 Radix Select 手选工作空间（popper 的 ResizeObserver
 // 等桩；beforeAll 装、afterAll 卸）
@@ -271,5 +284,145 @@ describe("GraphTestRunDialog 表单共用之后（工作流列表第 2 批）", 
     expect(qInput().value).toBe("");
     expect(n.value).toBe("5");
     expect(pickedWorkspace()).toBe("ws");
+  });
+});
+
+describe("GraphTestRunDialog 带出上次输入（工作流列表第 3 批）", () => {
+  const LAST = { inputs: { q: "上次" }, workspaceId: 3 };
+  const fields: NormalizedInputField[] = [
+    { key: "q", type: "string", required: true },
+  ];
+
+  beforeEach(() => {
+    vi.mocked(GraphApi.runPresetsGet).mockReset();
+    vi.mocked(GraphApi.runPresetsGet).mockResolvedValue({
+      lastInput: LAST,
+      presets: [],
+    });
+  });
+  afterEach(cleanup);
+
+  const queryBox = () =>
+    screen.getByRole("textbox", { name: /^q/ }) as HTMLInputElement;
+
+  it("缓存热：打开就是上次输入的值与工作空间，不是缺省值", async () => {
+    // 清单的第一个不是上次输入的工作空间——没带出的话缺省选中的是 ws-a
+    const client = warmClient([
+      { id: 5, name: "ws-a" },
+      { id: 3, name: "ws" },
+    ]);
+    const value: RunPresetsValue = { lastInput: LAST, presets: [] };
+    client.setQueryData(runPresetsQueryKey(1), value);
+    render(dialogElement(fields, true, client));
+    expect(queryBox().value).toBe("上次");
+    await waitFor(() => expect(runButton().disabled).toBe(false));
+    expect(pickedWorkspace()).toBe("ws");
+  });
+
+  it("缓存冷：打开后上次输入到了、用户没动过表单 → 带出", async () => {
+    mount(fields);
+    expect(queryBox().value).toBe("");
+    await waitFor(() => expect(queryBox().value).toBe("上次"));
+  });
+
+  it("缓存冷：表单先缺省选了工作空间、上次输入后到 → 缺省选中不算用户动过，照带", async () => {
+    const gate = deferred<RunPresetsValue>();
+    vi.mocked(GraphApi.runPresetsGet).mockReturnValue(gate.promise);
+    vi.mocked(WorkspaceApi.list).mockResolvedValueOnce([
+      { id: 3, name: "ws" },
+      { id: 5, name: "ws-b" },
+    ]);
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(dialogElement(fields, true, client));
+    await waitFor(() => expect(pickedWorkspace()).toBe("ws"));
+    await act(async () => {
+      gate.resolve({
+        lastInput: { inputs: { q: "上次" }, workspaceId: 5 },
+        presets: [],
+      });
+    });
+    await waitFor(() => expect(queryBox().value).toBe("上次"));
+    expect(pickedWorkspace()).toBe("ws-b");
+  });
+
+  it("用户先动过表单：慢到的上次输入不盖掉", async () => {
+    const gate = deferred<RunPresetsValue>();
+    vi.mocked(GraphApi.runPresetsGet).mockReturnValue(gate.promise);
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(dialogElement(fields, true, client));
+    fireEvent.change(queryBox(), { target: { value: "我的" } });
+    await act(async () => {
+      gate.resolve({ lastInput: LAST, presets: [] });
+    });
+    await waitFor(() =>
+      expect(client.getQueryData(runPresetsQueryKey(1))).toBeDefined(),
+    );
+    // 等订阅了这份缓存的组件把这一拍渲染完
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    expect(queryBox().value).toBe("我的");
+  });
+
+  it("关掉再打开：带的是那时的上次输入", () => {
+    const client = warmClient();
+    client.setQueryData(runPresetsQueryKey(1), {
+      lastInput: LAST,
+      presets: [],
+    });
+    const { rerender } = render(dialogElement(fields, true, client));
+    fireEvent.change(queryBox(), { target: { value: "改了" } });
+    // 上次输入换了（中间跑过一次，主进程记了新的）
+    client.setQueryData(runPresetsQueryKey(1), {
+      lastInput: { inputs: { q: "刚跑的" }, workspaceId: 3 },
+      presets: [],
+    });
+    rerender(dialogElement(fields, false, client));
+    rerender(dialogElement(fields, true, client));
+    expect(queryBox().value).toBe("刚跑的");
+  });
+
+  it("关掉再打开算新的表单：上次动过的不算数，晚到的上次输入照带", async () => {
+    const gate = deferred<RunPresetsValue>();
+    vi.mocked(GraphApi.runPresetsGet).mockReturnValue(gate.promise);
+    const client = warmClient();
+    const { rerender } = render(dialogElement(fields, true, client));
+    fireEvent.change(queryBox(), { target: { value: "动过" } });
+    rerender(dialogElement(fields, false, client));
+    rerender(dialogElement(fields, true, client));
+    await act(async () => {
+      gate.resolve({ lastInput: LAST, presets: [] });
+    });
+    await waitFor(() => expect(queryBox().value).toBe("上次"));
+  });
+
+  it("运行成功后重取输入记忆", async () => {
+    const client = warmClient();
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    render(dialogElement(fields, true, client));
+    fireEvent.change(queryBox(), { target: { value: "这次" } });
+    await waitFor(() => expect(runButton().disabled).toBe(false));
+    fireEvent.click(runButton());
+    await waitFor(() =>
+      expect(invalidate).toHaveBeenCalledWith({
+        queryKey: ["graphRunPresets", 1],
+      }),
+    );
+  });
+
+  it("远程主机：没有输入记忆，表单从缺省值起、不取数", async () => {
+    useHostStore.setState({ activeHost: { kind: "remote", connId: "c1" } });
+    try {
+      mount(fields);
+      await waitFor(() => expect(WorkspaceApi.list).toHaveBeenCalled());
+      expect(queryBox().value).toBe("");
+      expect(GraphApi.runPresetsGet).not.toHaveBeenCalled();
+    } finally {
+      useHostStore.setState({ activeHost: { kind: "local" } });
+    }
   });
 });

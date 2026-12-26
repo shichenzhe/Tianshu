@@ -106,7 +106,12 @@ describe("运行历史断点续跑", () => {
       await screen.findByRole("button", { name: /从断点续跑|resumeRun/ }),
     );
     await waitFor(() => expect(resume).toHaveBeenCalledWith(11));
-    // RUN_NOT_RESUMABLE 经 mapIpcError 映射为 chat:errors 文案（非错误码原文）
+    // RUN_NOT_RESUMABLE 经 mapIpcError 映射为 chat:errors 文案（非错误码原文），
+    // 再套进「断点续跑失败：…」那一句（mapResumeError 的「其余带原因」一路）
     await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    const [message] = vi.mocked(toast.error).mock.calls[0]!;
+    expect(message).toMatch(/^断点续跑失败：/);
+    expect(message).toContain("仅失败的运行可从断点续跑");
+    expect(message).not.toContain("RUN_NOT_RESUMABLE");
   });
 });

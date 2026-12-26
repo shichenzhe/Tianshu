@@ -49,6 +49,7 @@ import {
 } from "@/domains/ai/automation/lib/node-run-round";
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import { MessageImage } from "@/domains/ai/chat/components/MessageImage";
+import { mapResumeError } from "../lib/run-test-error";
 import {
   GraphApi,
   type GraphNodeStepRecord,
@@ -309,7 +310,7 @@ function TraceRow({
 
 /** 挂起审批决议（A1 批 Task 4）：通过/拒绝两键——GraphApi.resumeRun
  * (runId, true|false) 触发挂起恢复（approve 节点按决议走 true/false
- * 分支，另起新 run）；受理 toast 反馈，失败映射业务码文案 */
+ * 分支，另起新 run）；受理 toast 反馈，失败走续跑失败的三路分流（mapResumeError） */
 function DecisionButtons({ runId }: { runId: number }) {
   const { t } = useTranslation(["chat"]);
   const [pending, setPending] = useState<boolean | null>(null);
@@ -322,12 +323,7 @@ function DecisionButtons({ runId }: { runId: number }) {
       await GraphApi.resumeRun(runId, resumePayload);
       toast.success(t("chat:orchestration.trace.decisionSent"));
     } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
-      if (message.includes("GRAPH_ALREADY_RUNNING")) {
-        toast.error(t("chat:orchestration.testRun.alreadyRunning"));
-      } else {
-        toast.error(mapIpcError(e));
-      }
+      toast.error(mapResumeError(e, t));
     } finally {
       setPending(null);
     }

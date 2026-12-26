@@ -33,7 +33,10 @@ vi.mock("react-i18next", async (importOriginal) => {
 vi.mock("@/lib/ipc", () => ({
   invoke: vi.fn(async () => "data:image/png;base64,AAA"),
 }));
+// 决议失败的提示要断言文案（挂起审批一组的 mapResumeError 用例）
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
+import { toast } from "sonner";
 import GraphRunTraceView, {
   parseTrace,
   type TraceEntry,
@@ -621,6 +624,41 @@ describe("GraphRunTraceView 挂起审批（A1 批 Task 4）", () => {
     await vi.waitFor(() => {
       expect(invoke).toHaveBeenCalledWith("orchestration:resumeRun", 9, false);
     });
+  });
+
+  it("决议被拒且工作空间不存在：通过 / 拒绝两键都出专门文案，不是原始码（mapResumeError）", async () => {
+    vi.mocked(toast.error).mockClear();
+    vi.mocked(invoke).mockImplementation(async (channel: string) => {
+      if (channel === "orchestration:runNodes") return [];
+      throw new Error("WORKSPACE_NOT_FOUND");
+    });
+    renderView(<GraphRunTraceView trace={[interruptedEntry]} runId={9} />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "chat:orchestration.trace.approve" }),
+    );
+    await vi.waitFor(() => {
+      expect(toast.error).toHaveBeenCalledWith(
+        "chat:orchestration.testRun.workspaceMissing",
+      );
+    });
+    // 决议流收尾（pending 复位）后再点拒绝——同一头也出同一句
+    await vi.waitFor(() => {
+      const rejectBtn = screen.getByRole("button", {
+        name: "chat:orchestration.trace.reject",
+      }) as HTMLButtonElement;
+      expect(rejectBtn.disabled).toBe(false);
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "chat:orchestration.trace.reject" }),
+    );
+    await vi.waitFor(() => expect(toast.error).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(toast.error).mock.calls[1]![0]).toBe(
+      "chat:orchestration.testRun.workspaceMissing",
+    );
+    // 还原文件顶部的缺省实现——后面的用例不该继承一个会拒绝的通道
+    vi.mocked(invoke).mockImplementation(
+      async () => "data:image/png;base64,AAA",
+    );
   });
 
   it("无 runId 的挂起条目也可展开（说明可见）且不发起决议通道", () => {

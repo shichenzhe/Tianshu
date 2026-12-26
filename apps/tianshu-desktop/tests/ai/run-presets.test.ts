@@ -153,5 +153,8 @@ describe("两处常量与文案键", () => {
       expect(zh.orchestration.drawer[key]).toBeTruthy();
       expect(en.orchestration.drawer[key]).toBeTruthy();
     }
+    // 续跑失败那一句在 orchestration.resumeRun 下（与 drawer 同级；终审修复加的键）
+    expect(zh.orchestration.resumeRun.failed).toBeTruthy();
+    expect(en.orchestration.resumeRun.failed).toBeTruthy();
   });
 });

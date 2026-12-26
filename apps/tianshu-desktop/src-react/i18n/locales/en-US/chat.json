@@ -957,7 +957,8 @@
     },
     "resumeRun": {
       "button": "Resume from Checkpoint",
-      "sent": "Resume started. Check run history when it finishes."
+      "sent": "Resume started. Check run history when it finishes.",
+      "failed": "Resume from checkpoint failed: {{message}}"
     },
     "runs": {
       "title": "Run history",

@@ -252,6 +252,28 @@ describe("GraphRunResult", () => {
     expect(toast.success).not.toHaveBeenCalled();
   });
 
+  it("复制成功后图标换成对勾，文字不变", async () => {
+    const trace = [entry("a", { outputPreview: "out" })];
+    render(
+      <GraphRunResult
+        tracked
+        loading={false}
+        run={detail({ status: "success", graphTrace: JSON.stringify(trace) })}
+        graphJson={GRAPH}
+        live={{}}
+      />,
+    );
+    const iconClass = () =>
+      screen
+        .getByRole("button", { name: "复制" })
+        .querySelector("svg")
+        ?.getAttribute("class") ?? "";
+    expect(iconClass()).toContain("lucide-copy");
+    fireEvent.click(screen.getByRole("button", { name: "复制" }));
+    await waitFor(() => expect(iconClass()).toContain("lucide-check"));
+    expect(screen.getByRole("button", { name: "复制" })).toBeTruthy();
+  });
+
   it("运行记录还在读取：一句读取中", () => {
     render(<GraphRunResult tracked loading graphJson={GRAPH} live={{}} />);
     expect(screen.getByText("加载中...")).toBeTruthy();
@@ -288,8 +310,11 @@ describe("GraphRunResult", () => {
     expect(rowTexts()).toEqual(["旧名字未开始"]);
   });
 
-  it("挂起结束：算结束（出结果区），但不是失败、不出失败信息", () => {
-    const trace = [entry("b", { status: "interrupted" })];
+  it("挂起的运行不出结果区：轨迹里有带输出的成功节点，也不出「最终输出」；信息条与节点清单照出", () => {
+    const trace = [
+      entry("a", { outputPreview: "中间结果" }),
+      entry("b", { status: "interrupted" }),
+    ];
     render(
       <GraphRunResult
         tracked
@@ -302,9 +327,15 @@ describe("GraphRunResult", () => {
         live={{}}
       />,
     );
+    expect(screen.queryByText("最终输出")).toBeNull();
+    expect(screen.queryByText("中间结果")).toBeNull();
+    expect(screen.queryByText("这次运行没有输出")).toBeNull();
+    expect(screen.queryByRole("button", { name: "复制" })).toBeNull();
+    // 节点清单按轨迹算：等审批的那个节点是「已挂起」，不是「未开始」
+    expect(rowTexts()).toEqual(["取数100ms成功", "总结100ms已挂起"]);
+    // 信息条照出；「耗时」一项的判据不变——不再运行中就出
     expect(within(meta()).getByText("已挂起")).toBeTruthy();
-    expect(screen.getByText("这次运行没有输出")).toBeTruthy();
-    expect(screen.queryByText("失败节点")).toBeNull();
+    expect(within(meta()).getByText("耗时")).toBeTruthy();
   });
 });
 

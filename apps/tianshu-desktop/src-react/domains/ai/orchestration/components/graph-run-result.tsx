@@ -2,9 +2,11 @@
  * 运行抽屉右栏的「进度与结果」（工作流列表第 2 批）。四种面貌：
  * 1. 空态——没跟踪任何运行，一句话；
  * 2. 运行记录读取中 / 读取失败——读取失败出原因（destructive 色）；
- * 3. 运行中——信息条（状态徽标、降级小标记、开始时间、触发方式）+ 节点状态清单；
- * 4. 结束后——信息条多一项耗时，清单之后多出结果区：最终输出（可复制；没有就说一句）
- *    与失败信息（轨迹里的失败节点一行一个；一条都没有而运行是失败的出运行级的原因）。
+ * 3. 运行中 / 挂起——信息条（状态徽标、降级小标记、开始时间、触发方式；不再运行中
+ *    多一项耗时）+ 节点状态清单（运行中取节点行与实时事件，挂起按轨迹算）；
+ * 4. 终态（成功 / 失败 / 跳过）——清单之后多出结果区：最终输出（可复制；没有就说
+ *    一句）与失败信息（轨迹里的失败节点一行一个；一条都没有而运行是失败的出运行级
+ *    的原因）。挂起不是终态：它在等人工决议、决议之后另起新运行，所以不出结果区。
  * 纯展示件：不取数、不订阅事件——运行记录、实时节点状态、节点行全由入参给（抽屉壳从
  * useGraphRun 拿了传进来）；清单、最终输出、失败节点的计算引 lib/run-progress 的纯函数。
  * 节点顺序与名称优先取运行记录自带的图快照，没有快照才用库内的图（协议注释：不回读
@@ -12,8 +14,7 @@
  */
 import type { JSX, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Copy } from "lucide-react";
-import { toast } from "sonner";
+import { Check, Copy } from "lucide-react";
 import type { AutomationRunDetail } from "@tianshu/protocol";
 import { Button } from "@/components/ui/button";
 import {
@@ -22,6 +23,7 @@ import {
   localizeRunError,
   triggerTypeKey,
 } from "@/domains/ai/automation/lib/run-display";
+import { useCopyText } from "@/domains/ai/chat/hooks/use-copy-text";
 import { HOVER_CLASS } from "@/domains/ai/uitest/components/ui-classes";
 import type { GraphRunNodeRow } from "../api/orchestration.api";
 import type { RunText } from "../lib/graph-run-input";
@@ -97,24 +99,41 @@ function NoticeLine({ text, destructive }: Notice) {
   return <p className={`text-sm ${tone}`}>{text}</p>;
 }
 
-/** 跟踪着一次运行：自上而下——信息条、节点清单、结束后的结果区 */
+/** 运行到了终态的状态：成功 / 失败 / 跳过——结果区只在这时出。挂起不是终态（它在等
+ *  人工决议，决议之后另起新运行），运行中更不是。清单与信息条的耗时另有一条判据
+ *  （「不再运行中」，挂起也算），见 TrackedRunView */
+const TERMINAL_STATUSES: ReadonlySet<AutomationRunDetail["status"]> = new Set([
+  "success",
+  "failed",
+  "skipped",
+]);
+
+/** 到终态了吗——结果区只在这时出 */
+function isTerminalStatus(status: AutomationRunDetail["status"]): boolean {
+  return TERMINAL_STATUSES.has(status);
+}
+
+/** 跟踪着一次运行：自上而下——信息条、节点清单、到了终态才有的结果区 */
 function TrackedRunView(props: TrackedRunProps): JSX.Element {
   const { run } = props;
-  const finished = run.status !== "running";
+  // 两条判据分开：「不再运行中」管清单（挂起也按轨迹算，等审批的节点才是挂起态
+  // 而不是未开始）与信息条的耗时；「到终态」管结果区——挂起的运行在等决议，没有结果
+  const notRunning = run.status !== "running";
   const trace = parseTrace(run.graphTrace);
-  const rows = progressRowsOf(progressArgsOf(props, trace, finished));
+  const rows = progressRowsOf(progressArgsOf(props, trace, notRunning));
   return (
     <div className="flex flex-col gap-3">
-      <RunMeta run={run} trace={trace} finished={finished} />
+      <RunMeta run={run} trace={trace} showDuration={notRunning} />
       <GraphRunProgress rows={rows} />
-      {finished && (
+      {isTerminalStatus(run.status) && (
         <RunOutcome run={run} trace={trace} nodeRows={props.nodeRows} />
       )}
     </div>
   );
 }
 
-/** 进度清单的入参：图的顺序与名称优先取运行记录自带的快照（头注释末段） */
+/** 进度清单的入参：图的顺序与名称优先取运行记录自带的快照（头注释末段）；finished
+ *  即「不再运行中」（挂起也算——挂起时清单按轨迹算） */
 function progressArgsOf(
   props: TrackedRunProps,
   trace: TraceEntry[],
@@ -132,19 +151,19 @@ function progressArgsOf(
 interface RunMetaProps {
   run: AutomationRunDetail;
   trace: TraceEntry[];
-  /** 结束后才出耗时 */
-  finished: boolean;
+  /** 不再运行中（挂起也算）才出耗时——与结果区的「终态」判据不是一回事 */
+  showDuration: boolean;
 }
 
-/** 信息条：徽标一组、开始时间、触发方式；结束后多一项耗时 */
-function RunMeta({ run, trace, finished }: RunMetaProps) {
+/** 信息条：徽标一组、开始时间、触发方式；不再运行中多一项耗时 */
+function RunMeta({ run, trace, showDuration }: RunMetaProps) {
   const { t } = useTranslation(["chat"]);
   return (
     <div data-testid="run-meta" className="flex flex-wrap items-center gap-2">
       <RunBadges run={run} trace={trace} />
       <MetaText>{formatDateTime(run.startedAt)}</MetaText>
       <MetaText>{t(triggerTypeKey(run.triggerType))}</MetaText>
-      {finished && (
+      {showDuration && (
         <MetaText>
           {t("chat:automation.runs.colDuration")}
           <span className="ml-1 tabular-nums">
@@ -189,7 +208,7 @@ interface RunOutcomeProps {
   nodeRows: GraphRunNodeRow[] | undefined;
 }
 
-/** 结束后才出的结果区：最终输出（没有就说一句）与失败信息（失败运行才出） */
+/** 到了终态才出的结果区（挂起不出）：最终输出（没有就说一句）与失败信息（失败运行才出） */
 function RunOutcome({ run, trace, nodeRows }: RunOutcomeProps) {
   const output = finalOutputOf(trace, nodeRows);
   const failed = failedEntriesOf(trace);
@@ -231,28 +250,21 @@ function FinalOutput({ text }: { text: string }) {
   );
 }
 
-/** 写进剪贴板并提示（照 node-run-dialog 的 CopyButton）：成功 / 失败各自 toast，
- *  拒绝被捕获、不留未处理的承诺 */
-async function copyToClipboard(text: string, t: RunText): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(text);
-    toast.success(t("common:copied"));
-  } catch {
-    toast.error(t("common:copyFailed"));
-  }
-}
-
-/** 复制最终输出的按钮：图标 + 「复制」 */
+/** 复制最终输出的按钮：图标 + 「复制」。写剪贴板与成功 / 失败提示走 useCopyText
+ *  （文案键 common:copied / common:copyFailed）；复制成功后的 1.5 秒图标换成对勾，
+ *  文字不变 */
 function CopyOutputButton({ text }: { text: string }) {
   const { t } = useTranslation(["common"]);
+  const { copied, copyText } = useCopyText();
+  const Icon = copied ? Check : Copy;
   return (
     <Button
       variant="outline"
       size="sm"
       className={`shrink-0 ${HOVER_CLASS}`}
-      onClick={() => void copyToClipboard(text, t)}
+      onClick={() => void copyText(text)}
     >
-      <Copy className="h-3.5 w-3.5" />
+      <Icon className="h-3.5 w-3.5" />
       {t("common:copy")}
     </Button>
   );

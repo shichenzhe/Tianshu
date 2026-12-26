@@ -19,7 +19,7 @@
 - 不写硬编码主题色（`bg-blue-*`、`text-emerald-*` 这类一律不新加）。状态圆点与文字的取色引 `DR/orchestration/lib/trace-degrade.ts` 现成的 `DOT_CLASSES` / `TEXT_CLASSES`（里面有主题的降级色 `bg-degraded` / `text-degraded`）。
 - 桌面测试在 `cd /d/workspace/Tianshu/apps/tianshu-desktop` 下跑 `npx vitest run tests/ai/<文件>`；类型检查在仓库根跑 `npm run typecheck`（含 `typecheck:witness`）。
 - 提交前对动过的 `.ts` / `.tsx` / `.css` 在仓库根跑 `npx prettier --write <文件…>`；eslint 按配置分开跑——桌面文件用 `cd /d/workspace/Tianshu/apps/tianshu-desktop && npx eslint <文件…>`（仓库根一次混跑两套配置会报 `multiple candidate TSConfigRootDirs`）。ESLint 把没用到的变量、没用到的 import 当错误。
-- 不改数据库（迁移在第 3 批）；`packages/` 与 `apps/tianshu-server` 一行不动。
+- 不改数据库（迁移在第 3 批）；`packages/` 与 `apps/tianshu-server` 一行不动——唯一例外是任务 3 改 `packages/tianshu-core/scripts/drift-manifest.json` 里 `graph-repository` 那一行的基线行数（漂移清单的数据文件，见文末「执行期订正」第 1 条）。
 - 表格的类名串、按钮悬停串都从 uitest 域**引常量**（`@/domains/ai/uitest/components/ui-classes` 的 `BARE_TABLE_CLASS` / `TABLE_HEAD_ROW_CLASS` / `TABLE_BODY_ROW_BORDER_CLASS` / `TABLE_FRAME_CLASS` / `HOVER_CLASS`），不在别的域再写一遍字面量——`tests/uitest/ui-classes.test.ts` 守着那些串在 uitest 域内只出现一次，引常量不破坏它，写字面量就是第二份定义。
 - 文件名 kebab-case（新文件：`graph-run-input.ts`、`run-test-error.ts`、`run-progress.ts`、`use-graph-run-events.ts`、`use-graph-run.ts`、`graph-run-input-form.tsx`、`graph-run-progress.tsx`、`graph-run-result.tsx`、`graph-run-drawer-history.tsx`、`graph-run-drawer.tsx`、`sheet.tsx`）。
 - 工作目录固定 `cd /d/workspace/Tianshu`（shell 的工作目录会漂）；不要切分支、不要 push、不要 amend、不要建 worktree。
@@ -3245,7 +3245,7 @@ cd /d/workspace/Tianshu && npm run typecheck
 cd /d/workspace/Tianshu && npm run lint
 cd /d/workspace/Tianshu && npm run check:drift
 cd /d/workspace/Tianshu && npm run test:packages
-cd /d/workspace/Tianshu/apps/tianshu-desktop && npx vitest run tests/commons/ipc-channels.test.ts tests/ai/graph-inflight.test.ts tests/ai/graph-repo.test.ts tests/ai/graph-typed-inputs.test.ts tests/ai/create-workflow.test.ts tests/ai/orchestration-route.test.ts tests/ai/graph-run-input.test.ts tests/ai/run-test-error.test.ts tests/ai/graph-run-input-form.test.tsx tests/ai/graph-test-run-dialog.test.tsx tests/components/ui/sheet.test.tsx tests/ai/graph-run-progress.test.ts tests/ai/use-graph-run-events.test.tsx tests/ai/use-graph-run.test.tsx tests/ai/graph-run-result.test.tsx tests/ai/graph-run-drawer-history.test.tsx tests/ai/graph-run-drawer.test.tsx tests/ai/graph-list-view.test.tsx
+cd /d/workspace/Tianshu/apps/tianshu-desktop && npx vitest run tests/commons/ipc-channels.test.ts tests/ai/tracked-run-id.test.ts tests/ai/graph-repo.test.ts tests/ai/graph-typed-inputs.test.ts tests/ai/create-workflow.test.ts tests/ai/orchestration-route.test.ts tests/ai/graph-run-input.test.ts tests/ai/run-test-error.test.ts tests/ai/graph-run-input-form.test.tsx tests/ai/graph-test-run-dialog.test.tsx tests/components/ui/sheet.test.tsx tests/ai/graph-run-progress.test.ts tests/ai/use-graph-run-events.test.tsx tests/ai/use-graph-run.test.tsx tests/ai/graph-run-result.test.tsx tests/ai/graph-run-drawer-history.test.tsx tests/ai/graph-run-drawer.test.tsx tests/ai/graph-list-view.test.tsx
 ```
 
 Expected: typecheck 0；lint 0；`check:drift` 里 `graph-repository` 是 `[OK]`；`test:packages` 1198 过 / 24 跳（共享包这一批没动）；桌面这一串全绿。任何一条不过，回到对应的任务修（修完重跑这一步），在报告里写明。
@@ -3266,12 +3266,41 @@ git commit -m "docs(graph): 工作流列表第 2 批——更新日志、设计�
 - 人眼清单（真应用里看；jsdom 验不了）：
 
 1. 抽屉从右滑入；关上时滑出、遮罩淡出；开着时后面的页面不可点，Esc 能关。
-2. 窗口宽度不到 1024px 时左右两栏变上下排；不到 1056px 时抽屉两侧各留 48px。
+2. 窗口宽度不到 1024px 时左右两栏变上下排；不到 1056px 时，抽屉贴着右边、左侧留 96px。
 3. 发起一次运行：右栏的节点清单逐个从「未开始」变「运行中」，结束后出现状态 / 耗时 / 最终输出；失败的运行出失败节点与原因；「复制」能复制全文。
 4. 运行中途关掉抽屉再打开：已经跑完的节点显示的是真实状态，不是「未开始」。
-5. 手动运行在途时打开：运行按钮禁用、有一句提示、有「中断运行」；点了之后那次运行变成失败（用户中断）。
-6. 本地的「从断点续跑」与挂起运行的「通过 / 拒绝」现在能用（此前一定报通道未开放）；在抽屉的轨迹里点通过 / 拒绝后，抽屉跟住接着跑的那一次。
+5. 在途的是试运行或它的续跑时打开：运行按钮禁用、有一句提示、有「中断运行」；点了之后那次运行变成失败（用户中断）。在途的是自动化页的「立即运行」或定时等触发的运行时：运行按钮可点，不出提示行与「中断运行」。
+6. 挂起运行的「通过 / 拒绝」现在能用（此前一定报通道未开放）；在抽屉的轨迹里点通过 / 拒绝后，抽屉跟住接着跑的那一次。列表页的抽屉里没有失败运行的「从断点续跑」——它在编辑器的运行历史弹窗里（补进抽屉排在第 3 批）。
 7. 远程主机：行上的「运行」「运行记录」打开抽屉，能跑、能看进度与结果；工具栏没有「导入」「批量管理」。
 8. 编辑器里的试运行弹窗与运行历史弹窗、自动化页的运行历史面板，用起来和以前一样。
 9. 在抽屉的表单里填到一半，等一个定时工作流开始或结束（列表会重取）：填的内容还在。
 10. 「最近运行」表超过 20 条时出翻页条；点一行能载入那次运行。
+11. 图任务在自动化页点了「立即运行」、还在途时打开抽屉：运行按钮可点，不出提示行与「中断运行」。
+12. 节点清单里没有开始节点——运行一开始、中途打开、结束之后都不出「开始」那一行。
+13. 远程主机下从「运行记录」打开：右栏先是空态（不自动跟住任何运行），在「最近运行」表里点一行才载入。
+14. 远程主机下在抽屉的「节点轨迹」段里点「导出 trace」：看现在的表现。
+15. 轨迹很长时在「最近运行」表点某一行：载入的结果有没有被轨迹段顶出视野。
+
+## 执行期订正（2026-12-26）
+
+执行中发现计划写法与实况对不上的地方，以本节为准；裁定全文在台账副本（`Temp/tianshu-graph-ai/batch-list2-progress.md`，不入库），设计侧的订正已由任务 11 写进设计文档 §14。
+
+1. **全局约束的例外**：任务 3 改了 `packages/tianshu-core/scripts/drift-manifest.json` 里 `graph-repository` 那一行的基线行数（895 → 906）——`graph.repo.ts` 在漂移清单里，这是全局约束里 `packages/` 一行不动的唯一例外，经 `npm run check:drift -- --rebase` 重置并人工复核。
+2. **任务 2**：表单测试用了 `afterAll` 却没 import（vitest 没开 globals），补了 import、断言未动。Step 6 的 Expected 应写明护栏用例在这个测试文件里有两条失败原因——标签没关联，且该文件把 `useTranslation` 替成回键名，按中文查可访问名永远不命中。弹窗的 `onStarted` 入参没有在任务 2 删、挪到任务 10 删（提前删会让唯一消费方 `GraphListView.tsx` 从任务 2 到任务 10 之间类型检查全红）。`runInputsOf` 对非法 JSON 文本保持弹窗原行为（按没填处理、不上送），用例的断言与注释按这个说法订正。
+3. **任务 3**：`trackedRunId` 没有落在 `DE/orchestration/graph-inflight.ts`，而是新文件 `DE/orchestration/tracked-run-id.ts`，测试是 `tests/ai/tracked-run-id.test.ts`——`graph-inflight.ts` 这一对在漂移清单里且基线是 0，过账成单侧差异会永久打破一个可收敛的零差异对。本任务里凡写这两个文件名的地方（Interfaces、Step 1–3、Step 10 的文件清单）与任务 11 Step 6 的命令都按此读；`graph.repo.ts` 里 import 的是 `./tracked-run-id`。Step 2 的 Expected：第三条用例在导出缺失时是同步抛错，并不另报 Unhandled Rejection。`GraphRunParams` 在 `packages/tianshu-core/src/graph-executor/node-support.ts`，不在 `ports.ts`。
+4. **任务 4**：`SheetContent` 里不写 `aria-describedby={undefined}`（Radix 1.1.23 的内容组件先按有没有 Description 挂关联、再展开 contentProps，这一行会把渲染了 `SheetDescription` 时的关联抹掉；这个版本也没有要压的告警），描述的关联交回 Radix，另有一条用例钉住。面板的类名串是 `border-l border-border/50`——Tailwind 4 preflight 的缺省边框色是 currentColor，光写 `border-l` 画出来是文字色。文件清单多一项：`src-react/components/ui/dialog.tsx` 的层叠顺序注释里提到 Sheet。
+5. **任务 5**：计划给的 `nodesOf`（23 行）与 `finishedRows`（29 行）函数体超 20 行，实现里拆出 `toNodeRef` 与 `notRunRows`。`finalOutputOf` 止于末个成功节点、不再往前找——计划的函数体在末个成功节点的输出为空时会回到更早的成功节点，与它自己的注释、用例名和执行核的口径都不一致。
+6. **任务 6**：函数 20 行的上限只管生产代码，测试回调与测试夹具不计入（计划给的两条用例回调 30 行、26 行）。
+7. **任务 7**：Step 3 语言包片段里 `drawer` 应在 `list` 对象之后（位置的笔误）。复制按钮用现成的 `DR/chat/hooks/use-copy-text.ts` 的 `useCopyText`，不照 node-run-dialog 的 CopyButton 再写一份。挂起（interrupted）的运行不出结果区——结果区只在运行到了终态（success / failed / skipped）才出；计划写的是结束后才有、却用 status !== running 判。
+8. **任务 8**：语言包的 numstat 实为各 +5 / −1（`nodeNotRun` 那行补逗号）。签名里的全局 JSX 命名空间在本仓过不了类型检查（TS2503），改成从 react 导入 JSX。计划没给这一段的出错态：查询出错且没有任何数据可显示时出一句原因（新键 `orchestration.drawer.historyLoadFailed`，`drawer` 一组共 18 个键），出错态里页码大于 1 时保留「上一页」。
+9. **任务 9**：Step 3 的语言包锚点是 `historyLoadFailed`。从「运行记录」打开时的定位改成内容陆续到达期间反复滚进视野（挂载时滚一次，再用 ResizeObserver 盯着内容尺寸，最多 2 秒，用户自己滚动或按键即停）——只在挂载后滚一次时，运行记录与最近运行表都还没到，页面很矮滚不动。
+10. **任务 10**：计划给的重取用例字面版是假绿（变异验证坐实），改成等界面真换了再断言。抽屉替身要响应 `open`（`open` 为 false 时什么都不渲染），否则关闭态的断言无意义。另补一条「空态的导入只在本地出」的用例。`onStarted` 在本任务从试运行弹窗删掉（见第 2 条）。
+11. **任务 11**：Step 6 的命令里 `tests/ai/graph-inflight.test.ts` 应为 `tests/ai/tracked-run-id.test.ts`（见第 3 条）。本任务另补了一个小 hook `useRunsListRefetch`（跟踪的运行换了或跑完后失效本图的运行列表）——远程主机下 `graph.run.updated` 的失效面不含运行列表，抽屉开着时「最近运行」表不会自己刷新；本地靠 `graphs-changed` 的前缀失效本来就会刷新。
+12. **人眼清单第 2 条**：窗口宽度不到 1056px 时，抽屉贴着右边、左侧留 96px（不是两侧各留 48px）——右侧抽屉贴右是它的形态，右边不留边。
+13. **「能中断」的判据**（任务 6，`lib/run-progress.ts` 的 `isAbortableRun`）：计划写的是运行中且不带任务。实况：运行中、不带任务、且触发方式是 manual 或 retry（试运行与续跑）。自动化页「立即运行」的运行带任务，主进程的 `cancelTestRun` 对它报 `GRAPH_NOT_RUNNING`——按计划的判据它会被当成能中断：出提示行、禁用「运行」，点「中断运行」必败。设计 §14 第 8 条与那条已知限制按同一事实收口。
+14. **进度清单不列开始节点**（任务 5）：执行核对开始节点直通（不写轨迹条目与节点行）却照常推状态事件。按计划的 `nodesOf`，运行一开始清单里出「开始 · 成功」、中途打开出「开始 · 未开始」、结束后末尾出「开始 · 未执行」。实况：`nodesOf` 与 `toNodeRef` 丢掉 `kind` 为 start 的节点，它的实时事件也不落进末尾那一组；图 JSON 的 nodes 里混了 null 的元素丢掉、不抛。设计 §14 第 10 条。
+15. **抽屉发起运行不带草稿**（任务 6、10、11）：计划里 `GraphRunTracker.start` 带第三个实参 `graphJson`，经 `GraphApi.runTest(graphId, inputs, workspaceId, draftJson)` 发起。实况：`start(inputs, workspaceId)`，抽屉只发起库内已存版本——带上草稿时远程适配会先把它存回远端，远端的图在抽屉抓下它之后被改过就会被旧副本静默覆盖，本地跑的也是旧副本。编辑器的试运行弹窗照旧带草稿（`GraphApi.runTest` 可选的 `draftJson` 保留）。凡按三个以上实参断言 `runTest` 调用的用例都按恰好三个实参读。
+16. **改跟规则多一个条件**（任务 11）：跟踪中的运行在等审批时，本图出现另一个 runId 的新运行就改跟它——另加一条，记录快照必须就是当前跟踪的那一次。刚点了「最近运行」表的行、新记录还没到时快照仍是旧的挂起运行，这时别的运行的节点事件不改跟，否则会冲掉用户刚选的那一行。
+17. **`orchestration:resumeRun` 进 invoke 白名单**（任务 11，存量缺陷）：主进程用 `handleUser` 登记了它的处理器，却不在 `electron/commons/ipc-channels.ts` 的 `IPC_INVOKE_ALLOWLIST` 里——本地的「从断点续跑」与挂起运行的「通过 / 拒绝」在真应用里一定失败。补进白名单，另加守卫测试（主进程源码里用字面量登记的 invoke 通道都必须在白名单里）。设计 §14 第 16 条。
+18. **抽屉里没有续跑入口**（整分支终审）：列表页只留抽屉一个运行相关的界面之后，失败的运行在列表页没有「从断点续跑」——它还在编辑器的运行历史弹窗里；自动化任务详情的运行历史也挂着同一个弹窗，但只在主机不支持运行会话时才由运行行打开（本地主机上运行行跳的是任务的固定入口）。本批只把文档按事实收口（设计 §14 的订正条、用户手册、更新日志），入口记给列表第 3 批。
+19. **测试与注释的小账**（整分支终审的修复波）：Sheet 基件的样式用例补一条——抽屉四个状态选择器的 animation 声明引用的关键帧都要在 `globals.css` 里定义着；抽屉补「从运行打开时不滚」的用例；`graph.repo.ts`、`orchestration.api.ts`、`GraphRunHistoryDialog.tsx` 里四处陈旧注释按实况改准确（`runTest` 的回包时机已是运行行创建之后、能中断的判据等）。

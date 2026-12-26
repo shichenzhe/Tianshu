@@ -55,7 +55,7 @@ export interface GraphRunTracker {
   loadError: string | undefined;
   /** 跟踪中的运行在运行中 */
   running: boolean;
-  /** 在途的是手工试运行或它的续跑：运行按钮禁用，出「中断运行」 */
+  /** 在途的是不带任务的手工运行（试运行或续跑）：运行按钮禁用，出「中断运行」 */
   abortable: boolean;
   /** 正在发起（runTest 还没回包） */
   starting: boolean;
@@ -354,7 +354,7 @@ function useRunStart(
   return { starting: inFlight.value, start };
 }
 
-/** 中断在途的手工试运行：在途时再调直接返回 */
+/** 中断在途的手工运行（试运行或续跑）：在途时再调直接返回 */
 function useRunAbort(
   graphId: number,
 ): Pick<GraphRunTracker, "aborting" | "abort"> {

@@ -3,7 +3,7 @@
  * 纯计算、零 React、零副作用，hook 与界面件只消费不重算。四条规则：
  * 1. 事件缓冲——节点状态事件按 runId 分组缓冲（首节点的推送常早于拿到 runId），
  *    最多留 6 个 runId，超出丢最早的；
- * 2. 能中断的运行——运行中，且是手工试运行或它的续跑（retry 且不挂任务）；
+ * 2. 能中断的运行——运行中、不带任务，且是手工试运行或它的续跑（manual / retry）；
  * 3. 进度清单两阶段——运行中按图的节点顺序，打开之前就完成的取节点行、之后的取
  *    实时事件、其余未开始，事件里有、图里没有的排末尾；结束后取轨迹里每个节点的
  *    末次状态与耗时（环里的节点取末轮），图里没跑到的排「未执行」，没有轨迹不出行；
@@ -98,17 +98,18 @@ export function liveStatusOf(
   return state.runs[runId] ?? {};
 }
 
-/** 能中断的运行：运行中，且是手工试运行、或它的续跑（retry 且不挂任务）；调度重试
- *  也是 retry，所以不能只看 retry。这是保守子集——带任务的续跑其实也登记在主进程
- *  在途表里、也能被中断，这里不出中断按钮只是少一个入口，行为无害 */
+/** 能中断的运行：运行中、不带任务，且是手工运行（试运行）或续跑（retry）。能中断
+ *  的判据是主进程的在途表（graphTestInflight，只收试运行与续跑），而没有任何 IPC
+ *  暴露这张表，只能按运行记录的三个字段取保守子集：
+ *  - 自动化页的「立即运行」也是 manual，但带任务，登记的是任务在途表，中断不了
+ *    （cancelTestRun 对它报 GRAPH_NOT_RUNNING），它在途时主进程也接受发起试运行；
+ *  - 带任务的 retry 两种来源分不开（带任务的续跑在图在途表里、调度重试不在）。
+ *  所以只有不带任务的才算。带任务的续跑其实能被中断，这里不出按钮只是少一个入口 */
 export function isAbortableRun(run: AbortableRunView | undefined): boolean {
-  if (run?.status !== "running") {
+  if (run?.status !== "running" || run.taskId !== null) {
     return false;
   }
-  return (
-    run.triggerType === "manual" ||
-    (run.triggerType === "retry" && run.taskId === null)
-  );
+  return run.triggerType === "manual" || run.triggerType === "retry";
 }
 
 export function trackOnOpen(

@@ -111,9 +111,10 @@ describe("事件按 runId 缓冲", () => {
 });
 
 describe("isAbortableRun", () => {
-  it("运行中的手工试运行与它的续跑能中断；别的触发、带任务的调度重试、不在运行中的不能", () => {
+  it("运行中且不带任务的手工运行与续跑能中断；带任务的（自动化页的立即运行、带任务的续跑与调度重试）、别的触发、不在运行中的不能", () => {
     expect(isAbortableRun(run({}))).toBe(true);
     expect(isAbortableRun(run({ triggerType: "retry" }))).toBe(true);
+    expect(isAbortableRun(run({ taskId: 3 }))).toBe(false);
     expect(isAbortableRun(run({ triggerType: "retry", taskId: 3 }))).toBe(
       false,
     );

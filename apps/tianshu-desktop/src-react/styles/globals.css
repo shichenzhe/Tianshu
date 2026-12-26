@@ -207,6 +207,52 @@ body {
   animation: slideInFromBottom 0.2s ease-out;
 }
 
+/* 右侧抽屉（components/ui/sheet.tsx）：从右滑入 / 滑出，遮罩淡入 / 淡出。本仓没装
+   tw-animate-css，dialog.tsx 里那串 animate-in / slide-in-from-* 类名并不生成 CSS——
+   抽屉的关键帧与状态选择器在这里自写，类名 sheet-panel / sheet-overlay 由基件带上 */
+@keyframes sheetSlideIn {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+@keyframes sheetSlideOut {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes fadeOut {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+.sheet-panel[data-state="open"] {
+  animation: sheetSlideIn 0.2s ease-out;
+}
+
+.sheet-panel[data-state="closed"] {
+  animation: sheetSlideOut 0.15s ease-in;
+}
+
+.sheet-overlay[data-state="open"] {
+  animation: fadeIn 0.2s ease-out;
+}
+
+.sheet-overlay[data-state="closed"] {
+  animation: fadeOut 0.15s ease-in;
+}
+
 /* 页面切换进场（MainLayout Outlet 包装，按路由 key 重挂载触发）：
    纯淡入——translateY 微上浮曾致内容瞬时撑高滚动容器，滚动条闪现
    后消失；opacity 不产生滚动溢出，视觉顺滑且无此副作用 */

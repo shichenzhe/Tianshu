@@ -11,7 +11,8 @@
  *    本图的运行列表 ["orchestration","runs"] 同理，跟踪的运行换了或跑完后由这里
  *    重取（抽屉的「最近运行」段；为什么不放 app 级见 useRunsListRefetch）；
  * 3. 改跟规则：跟踪中的运行在等审批（interrupted）时，本图出现了另一个 runId 的
- *    新运行（通过 / 拒绝之后接着跑的那次）就改跟它；其余情况不换。
+ *    新运行（通过 / 拒绝之后接着跑的那次）就改跟它；其余情况不换——包括刚点了历史行、
+ *    新记录还没到的时候（那时的记录快照仍是旧的挂起运行）。
  * 节点事件的订阅见 use-graph-run-events.ts，缓冲与各条判定的纯函数见 lib/run-progress.ts。
  */
 import {
@@ -302,13 +303,19 @@ function useNodeReceiver(
   );
 }
 
-/** 改跟规则：跟踪中的运行在等审批（interrupted），且这条事件属于另一次运行 */
+/** 改跟规则：跟踪中的运行在等审批（interrupted），且这条事件属于另一次运行。记录
+ *  快照必须就是当前跟踪的那一次：刚点了历史行、新记录还没到时快照仍是旧的挂起
+ *  运行，这时不改跟，否则会冲掉用户的选择 */
 function shouldRetrack(
   run: AutomationRunDetail | undefined,
   eventRunId: number,
   currentRunId: number | null,
 ): boolean {
-  return run?.status === "interrupted" && eventRunId !== currentRunId;
+  return (
+    run?.status === "interrupted" &&
+    run.id === currentRunId &&
+    eventRunId !== currentRunId
+  );
 }
 
 /** 最新值的只读快照：每个渲染之后同步一次，给渲染之外（事件回调）读 */

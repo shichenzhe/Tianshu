@@ -185,6 +185,19 @@ describe("useGraphRun", () => {
     expect(result.current.runId).toBe(20);
   });
 
+  it("点了历史行改跟之后、新记录到达之前（记录快照还是旧的挂起运行），别的运行的节点事件不改跟——跟踪的仍是点的那一次", async () => {
+    api.runById.mockResolvedValue(detail({ status: "interrupted" }));
+    api.runNodes.mockResolvedValue([]);
+    const { result } = mount(5);
+    await waitFor(() => expect(result.current.run?.status).toBe("interrupted"));
+    // 同一轮里：先点历史行，重渲染之前（快照仍是运行 5 的挂起记录）节点事件就到了
+    await act(async () => {
+      result.current.track(20);
+      node(6, "b");
+    });
+    expect(result.current.runId).toBe(20);
+  });
+
   it("中断：调 cancelTestRun；被拒时提示映射后的原因", async () => {
     api.runById.mockResolvedValue(detail({}));
     api.runNodes.mockResolvedValue([]);

@@ -60,7 +60,7 @@
 **Files:**
 - Modify: `CORE/graph-executor/node-support.ts:843-858`（`finishRowDataOf`）与 `TraceEntry` 定义（`:45`）附近
 - Modify: `CORE/graph-executor/ports.ts:204-233`（`GraphRunCreateData`、`GraphRunFinishData`）
-- Modify: `CORE/graph-executor/executor.ts:407-420`（`createRunRow`）
+- Modify: `CORE/graph-executor/executor.ts:407-420`（`createRunRow`）与文件末尾的再导出清单（`export { … } from "./node-support";`）
 - Test: `CORE/graph-executor/executor-ports.test.ts`
 
 **Interfaces:**
@@ -241,6 +241,8 @@ function runInputJson(
 
 `node-support.ts` 的 `finishRowDataOf`：`finishedAt: new Date(),` 之后加一行 `degraded: p.trace.some(isDegradedTraceEntry),`。
 
+`executor.ts` 文件末尾的再导出清单 `export { … } from "./node-support";` 里加上 `isDegradedTraceEntry`（按字母序放在 `evalCondition` 之后）——共享包的主入口 `@tianshu/core` 只从这份名单往外导出 `node-support` 的符号，不加的话任务 2 的 `import { isDegradedTraceEntry } from "@tianshu/core"` 取不到它。
+
 - [ ] **Step 8: 跑一遍看它们绿**
 
 Run: 同 Step 2
@@ -258,7 +260,7 @@ cd /d/workspace/Tianshu/apps/tianshu-server && npx jest test/core/graph-executor
 cd /d/workspace/Tianshu && npm run typecheck -w apps/tianshu-mobile
 cd /d/workspace/Tianshu && npm run typecheck
 ```
-Expected: build 退出 0；`test:packages` 1202 过 / 24 跳（原 1198 过 + 新增 4 条）；server tsc 0 错误；server 那两个 jest 文件全过（条数写进报告）；mobile typecheck 0；桌面 typecheck 0。
+Expected: build 退出 0；`test:packages` 1202 过 / 24 跳（原 1198 过 + 新增 4 条）；`/usr/bin/grep -c isDegradedTraceEntry packages/tianshu-core/src/graph-executor/executor.ts` 的输出是 `1`（再导出清单里有它）；server tsc 0 错误；server 那两个 jest 文件全过（条数写进报告）；mobile typecheck 0；桌面 typecheck 0。
 
 - [ ] **Step 10: 提交**
 

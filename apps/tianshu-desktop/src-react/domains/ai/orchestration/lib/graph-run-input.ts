@@ -39,6 +39,16 @@ export function resolvedFieldsOf(
   );
 }
 
+/** 执行日的日期 yyyy-MM-dd，按本地时区的日历日算（date 的 default "today" 在
+ *  initialFieldValue 展开）。此前取 UTC 日期——东八区每天零点到八点新表单里是
+ *  昨天。与共享包 graph-inputs.ts 的 todayIso 各留一份（渲染层不 import 主进程
+ *  代码），相等测试钉住两份对同一个时刻给出同一个日期 */
+function todayLocal(): string {
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
 /** default 预填（date 的 "today" 魔法值在此展开为当天，入口归一兜底同值）；
  *  json 容器 default 预填为紧凑 JSON 文本（表单态文本、提交时 parse） */
 export function initialFieldValue(
@@ -51,7 +61,7 @@ export function initialFieldValue(
         : "";
     }
     return field.default === "today" && field.type === "date"
-      ? new Date().toISOString().slice(0, 10)
+      ? todayLocal()
       : field.default;
   }
   return field.type === "boolean" ? false : "";

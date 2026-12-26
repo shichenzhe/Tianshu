@@ -8,11 +8,21 @@
  *   不自洽、enumValues 仅 enum 可带互斥
  * - renderNodePrompt：{{input.x}} 容器值紧凑 stringify 插入（替代
  *   String() 的 [object Object]）
+ * - date 的 default "today"（执行日，工作流列表第 3 批终审修复）：缺值时填
+ *   本地日期，不是 UTC 日期
  */
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { normalizeGraphInputs, parseInputSchema } from "./graph-inputs";
 import { validateGraph } from "./graph-schema";
 import { GraphTemplateError, renderNodePrompt } from "./graph-prompt";
+
+// 「执行日」用例要把时区定在东八区：用的是一个 UTC 日期与本地日期不是同一天的
+// 时刻，定住时区才在任意时区的机器上都有判别力。Node 认运行时赋值的 TZ（赋值
+// 之后 new Date() 即按新时区换算）；vitest 缺省 forks 池每个测试文件一个新进程，
+// 不会外泄到别的文件。放在 vi.hoisted 里是为了先于 import 求值
+vi.hoisted(() => {
+  process.env.TZ = "Asia/Shanghai";
+});
 
 const jsonField = {
   key: "payload",
@@ -86,6 +96,34 @@ describe("normalizeGraphInputs json 归一", () => {
       ok: true,
       inputs: { payload: { fallback: true } },
     });
+  });
+});
+
+describe("normalizeGraphInputs 的执行日（date 的 default today）", () => {
+  const todayField = { key: "d", type: "date", required: false } as const;
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("缺值时填本地日期：东八区零点半 UTC 日期还是昨天，执行日已是今天", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-26T16:30:00Z"));
+    const result = normalizeGraphInputs(
+      [{ ...todayField, default: "today" }],
+      {},
+    );
+    expect(result).toEqual({ ok: true, inputs: { d: "2026-12-27" } });
+  });
+
+  it("同一天里 UTC 日期与本地日期一致时照常（不因改口径变样）", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-27T02:30:00Z"));
+    const result = normalizeGraphInputs(
+      [{ ...todayField, default: "today" }],
+      {},
+    );
+    expect(result).toEqual({ ok: true, inputs: { d: "2026-12-27" } });
   });
 });
 

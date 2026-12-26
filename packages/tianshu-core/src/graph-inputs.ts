@@ -78,7 +78,14 @@ function normalizeDate(value: string): string | null {
   return new Date(parsed).toISOString().slice(0, 10);
 }
 
-const todayIso = (): string => new Date().toISOString().slice(0, 10);
+/** 执行日的日期 yyyy-MM-dd，按本地（进程时区）的日历日算：date 的 default
+ *  "today" 展开。此前取 UTC 日期——东八区每天零点到八点填的是昨天。
+ *  与 automation-stats 等的本地日键同款；叶子模块各留一份（纯函数零依赖） */
+const todayIso = (): string => {
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+};
 
 /**
  * 入口归一（required 校验 + default 填充）：

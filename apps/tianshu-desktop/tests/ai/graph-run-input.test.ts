@@ -1,9 +1,15 @@
 /**
  * 试运行输入表单的纯函数（工作流列表第 2 批，自试运行弹窗原样挪出）：字段清单、
  * 缺省值、判满、载荷构造。
+ * 执行日（工作流列表第 3 批终审修复）：date 的 today 按本地日期算；与共享包入口
+ * 归一的缺省值对同一个时刻给出同一个日期（渲染层与主进程代码各留一份实现，这里
+ * 钉住两份相等）。
  */
-import { describe, expect, it } from "vitest";
-import { parseInputSchema } from "../../src-react/domains/ai/orchestration/api/graph.schema";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  normalizeGraphInputs,
+  parseInputSchema,
+} from "../../src-react/domains/ai/orchestration/api/graph.schema";
 import {
   fieldFilled,
   fieldsOfGraphJson,
@@ -14,8 +20,22 @@ import {
   runInputsOf,
 } from "../../src-react/domains/ai/orchestration/lib/graph-run-input";
 
+// 「执行日」用例要把时区定在东八区：用的是一个 UTC 日期与本地日期不是同一天的
+// 时刻，定住时区才在任意时区的机器上都有判别力。Node 认运行时赋值的 TZ（赋值
+// 之后 new Date() 即按新时区换算）；vitest 缺省 forks 池每个测试文件一个新进程，
+// 不会外泄到别的文件。放在 vi.hoisted 里是为了先于 import 求值
+vi.hoisted(() => {
+  process.env.TZ = "Asia/Shanghai";
+});
+
 /** 原始 inputSchema → 字段（与弹窗、抽屉走同一个归一入口） */
 const fieldsOf = (raw: Record<string, unknown>) => parseInputSchema(raw);
+
+/** 本地日历日 yyyy-MM-dd（与实现同一口径的期望值） */
+const localDate = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
+    d.getDate(),
+  ).padStart(2, "0")}`;
 
 describe("runInputsOf 载荷构造", () => {
   it("只带填了的字段：可选的空串不上送，0 与 false 照送", () => {
@@ -49,8 +69,12 @@ describe("inputsComplete 判满", () => {
 });
 
 describe("缺省值", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("布尔缺省 false；json 容器缺省预填为紧凑 JSON 文本；date 的 today 展开为当天", () => {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = localDate(new Date());
     const fields = fieldsOf({
       b: { type: "boolean", required: false },
       p: { type: "json", required: false, default: { a: 1 } },
@@ -63,6 +87,36 @@ describe("缺省值", () => {
       d: today,
       s: "",
     });
+  });
+
+  it("date 的 today 按本地日期算：东八区零点半 UTC 日期还是昨天，缺省值已是今天", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-26T16:30:00Z"));
+    const fields = fieldsOf({
+      d: { type: "date", required: false, default: "today" },
+    });
+    expect(initialValuesOf(fields)).toEqual({ d: "2026-12-27" });
+  });
+
+  it("两份执行日对同一个时刻给出同一个日期：渲染层缺省值与共享包入口归一（跨日边界前后各两个时刻）", () => {
+    vi.useFakeTimers();
+    for (const instant of [
+      "2026-12-26T15:59:00Z",
+      "2026-12-26T16:00:00Z",
+      "2026-12-27T02:30:00Z",
+      "2026-12-27T23:30:00Z",
+    ]) {
+      vi.setSystemTime(new Date(instant));
+      const fields = fieldsOf({
+        d: { type: "date", required: false, default: "today" },
+      });
+      const expected = localDate(new Date(instant));
+      expect(initialValuesOf(fields), instant).toEqual({ d: expected });
+      expect(normalizeGraphInputs(fields, {}), instant).toEqual({
+        ok: true,
+        inputs: { d: expected },
+      });
+    }
   });
 });
 

@@ -56,6 +56,26 @@ export interface GraphLastRun {
   degraded: boolean;
 }
 
+/** 一次手工运行的输入快照（输入记忆，设计 §6）：inputs 是上送载荷（json 字段已是容器） */
+export interface RunInputSnapshot {
+  inputs: Record<string, unknown>;
+  workspaceId: number;
+}
+
+/** 一组预设 */
+export interface RunPreset {
+  id: string;
+  name: string;
+  inputs: Record<string, unknown>;
+  workspaceId: number;
+}
+
+/** graphDefinition.runPresetsJson 一列的内容 */
+export interface RunPresetsValue {
+  lastInput: RunInputSnapshot | null;
+  presets: RunPreset[];
+}
+
 /** 前端编排图记录（nodeCount 由后端从 graphJson 派生，列表行直显） */
 export interface GraphRecord {
   id: number;
@@ -210,6 +230,22 @@ export class GraphApi {
   ): Promise<GraphRecord> {
     rejectOnRemote("AI 编排会话绑定");
     return invoke<GraphRecord>("orchestration:bindAiSession", id, aiSessionId);
+  }
+
+  /** 运行输入的记忆（工作流列表第 3 批）：某个图的上次输入与预设——存在本地主机的
+   *  库里，远程态门控 */
+  static async runPresetsGet(id: number): Promise<RunPresetsValue> {
+    rejectOnRemote("输入预设");
+    return invoke<RunPresetsValue>("orchestration:runPresetsGet", id);
+  }
+
+  /** 保存预设清单（只带预设；上次输入由主进程在发起运行成功后写）；返回落库后的值 */
+  static async runPresetsSave(
+    id: number,
+    presets: RunPreset[],
+  ): Promise<RunPresetsValue> {
+    rejectOnRemote("输入预设");
+    return invoke<RunPresetsValue>("orchestration:runPresetsSave", id, presets);
   }
 
   static async templates(): Promise<GraphTemplate[]> {

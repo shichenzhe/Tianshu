@@ -43,6 +43,7 @@ vi.mock("../../electron/commons/prisma-client", () => ({
     session: { updateMany: vi.fn() },
     workspace: { findFirst: vi.fn() },
     $transaction: vi.fn(async (callback) => callback(prisma)),
+    $executeRawUnsafe: vi.fn(async () => 1),
   },
 }));
 vi.mock("../../electron/domains/ai/orchestration/graph-executor", () => ({
@@ -1268,5 +1269,54 @@ describe("runTest 返回运行 id（工作流列表第 2 批）", () => {
       throw new Error("orchestration:runTest 没有登记处理器");
     }
     await expect(handler({}, UID, 5, {}, 9)).resolves.toEqual({ runId: 42 });
+  });
+});
+
+describe("输入记忆的通道接线（工作流列表第 3 批）", () => {
+  const UPDATE_SQL =
+    "UPDATE graphDefinition SET runPresetsJson = ? WHERE id = ? AND userId = ?";
+
+  beforeEach(() => {
+    vi.mocked(prisma.graphDefinition.findFirst).mockResolvedValue(
+      graphRow as never,
+    );
+    // runTest 自查工作空间归属——本组自备这一行，不靠前面用例留下的替身实现
+    vi.mocked(prisma.workspace.findFirst).mockResolvedValue({
+      id: 9,
+      directoryPath: null,
+    } as never);
+  });
+  afterEach(() => graphTestInflight.clear());
+
+  it("试运行受理后先记上次输入、再回包；回包里带运行 id", async () => {
+    vi.mocked(executeGraphRun).mockImplementation(async (params) => {
+      params.onRunId?.(42);
+      return "success";
+    });
+    new GraphRepository();
+    const handler = channelHandlers.get("orchestration:runTest")!;
+    await expect(handler({}, UID, 5, { q: "你好" }, 9)).resolves.toEqual({
+      runId: 42,
+    });
+    // 回包时上次输入已经记下（渲染层收到回包后重取输入记忆，取到的就是这次的输入）
+    expect(prisma.$executeRawUnsafe).toHaveBeenCalledWith(
+      UPDATE_SQL,
+      JSON.stringify({
+        lastInput: { inputs: { q: "你好" }, workspaceId: 9 },
+        presets: [],
+      }),
+      5,
+      UID,
+    );
+  });
+
+  it("两个预设通道登记在案：读回当前值", async () => {
+    new GraphRepository();
+    const get = channelHandlers.get("orchestration:runPresetsGet")!;
+    await expect(get({}, UID, 5)).resolves.toEqual({
+      lastInput: null,
+      presets: [],
+    });
+    expect(channelHandlers.get("orchestration:runPresetsSave")).toBeDefined();
   });
 });

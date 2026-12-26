@@ -343,6 +343,11 @@ describe("IPC invoke 通道白名单守卫（工作流列表第 2 批）", () =>
     expect(isInvokeAllowed("orchestration:resumeRun")).toBe(true);
   });
 
+  it("输入预设的两个通道放行（工作流列表第 3 批）", () => {
+    expect(isInvokeAllowed("orchestration:runPresetsGet")).toBe(true);
+    expect(isInvokeAllowed("orchestration:runPresetsSave")).toBe(true);
+  });
+
   it("主进程里用字面量登记的 invoke 通道都在白名单里（缺项 = preload 拒绝 = 功能静默死亡）", () => {
     const registered = registeredInvokeChannels();
     const missing = [...registered.keys()]

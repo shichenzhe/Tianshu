@@ -59,6 +59,11 @@ import type { GraphLastRun } from "../../../../src-react/domains/ai/orchestratio
 import { executeGraphRun, polishNodePrompt } from "./graph-executor";
 import { notifyGraphsChanged } from "./graph-change-bus";
 import { lastRunsByGraph } from "./graph-last-run";
+import {
+  getRunPresets,
+  recordLastInput,
+  saveRunPresets,
+} from "./graph-run-presets";
 import { listGraphTemplates, type GraphTemplate } from "./graph-templates";
 import { graphTestInflight } from "./graph-inflight";
 import { trackedRunId } from "./tracked-run-id";
@@ -282,19 +287,19 @@ export default class GraphRepository {
       return listToolCandidates();
     });
     // 返回 { runId }（工作流列表第 2 批）：运行抽屉据此跟踪这一次运行——渲染层在
-    // 运行行创建之后才拿到回包，节点状态事件按 runId 缓冲（run-progress.ts）
+    // 运行行创建之后才拿到回包，节点状态事件按 runId 缓冲（run-progress.ts）。
+    // 回包之前先把这次的输入记为上次输入（工作流列表第 3 批），见 runTestAndRecordInput
     handleUser(
       "orchestration:runTest",
-      async (
+      (
         _,
         userId,
         id: number,
         inputs: Record<string, unknown>,
         workspaceId: number,
         draftJson?: string,
-      ) => ({
-        runId: await this.runTest(id, inputs, workspaceId, userId, draftJson),
-      }),
+      ) =>
+        this.runTestAndRecordInput(id, inputs, workspaceId, userId, draftJson),
     );
     // 手工中断试运行（渲染端运行历史弹窗与运行抽屉的「中断运行」；错误码
     // GRAPH_NOT_RUNNING / GRAPH_NOT_FOUND 由渲染端映射文案）
@@ -308,6 +313,16 @@ export default class GraphRepository {
       "orchestration:resumeRun",
       (_, userId, runId: number, resumePayload?: boolean) =>
         this.resumeRun(runId, userId, resumePayload),
+    );
+    // 运行输入的记忆（工作流列表第 3 批）：预设的读与写——只动 graphDefinition 的
+    // runPresetsJson 一列，不动 version / updatedAt；本地主机的库，渲染层远程态门控
+    handleUser("orchestration:runPresetsGet", (_, userId, id: number) =>
+      getRunPresets(id, userId),
+    );
+    handleUser(
+      "orchestration:runPresetsSave",
+      (_, userId, id: number, presets: unknown) =>
+        saveRunPresets(id, userId, presets),
     );
     handleUser(
       "orchestration:runs",
@@ -1095,6 +1110,28 @@ export default class GraphRepository {
       );
     }
     return result.inputs;
+  }
+
+  /** 试运行的通道入口（输入记忆，工作流列表第 3 批，设计 §6）：发起成功 → 先把这次
+   *  的输入记为上次输入、再回包。回包排在写之后——渲染层收到回包后重取输入记忆，
+   *  取到的就是这次的输入。记的是上送的原始输入（入口归一之前的）；recordLastInput
+   *  永不抛，记不上不影响发起 */
+  private async runTestAndRecordInput(
+    id: number,
+    inputs: Record<string, unknown>,
+    workspaceId: number,
+    userId: number,
+    draftJson?: string,
+  ): Promise<{ runId: number }> {
+    const runId = await this.runTest(
+      id,
+      inputs,
+      workspaceId,
+      userId,
+      draftJson,
+    );
+    await recordLastInput(id, userId, { inputs, workspaceId });
+    return { runId };
   }
 
   /** 互斥占位后发射（check→set 间无 await，防并发双跑）：executor 吞

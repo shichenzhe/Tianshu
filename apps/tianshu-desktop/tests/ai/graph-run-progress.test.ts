@@ -28,8 +28,10 @@ const event = (
   status: RunNodeEvent["status"],
 ): RunNodeEvent => ({ runId, nodeId, status });
 
+/** 每张图都有的开始节点排在最前：执行核对它直通（不写轨迹与节点行），但照常推它的状态事件 */
 const GRAPH = JSON.stringify({
   nodes: [
+    { id: "start", name: "开始", kind: "start" },
     { id: "a", name: "取数" },
     { id: "b", name: "总结" },
     { id: "c", name: "通知" },
@@ -131,7 +133,7 @@ describe("isAbortableRun", () => {
 });
 
 describe("progressRowsOf", () => {
-  it("运行中：按图的节点顺序；打开之前就完成的节点取节点行（多轮取最新一轮，成功且带降级是降级），之后的取实时事件，其余未开始", () => {
+  it("运行中：按图的节点顺序（开始节点不列），打开之前就完成的节点取节点行（多轮取最新一轮，成功且带降级是降级），之后的取实时事件，其余未开始", () => {
     const rows = progressRowsOf({
       graphJson: GRAPH,
       live: { b: "running" },
@@ -167,7 +169,22 @@ describe("progressRowsOf", () => {
     ]);
   });
 
-  it("结束后：轨迹里每个节点的末次状态与耗时（环里的节点取末轮）；图里没跑到的是未执行；没有轨迹不出行", () => {
+  it("运行中：开始节点的状态事件不让它进清单——三个阶段都不列开始节点，它也不落进「事件里有、图里没有」的末尾", () => {
+    expect(
+      progressRowsOf({
+        graphJson: GRAPH,
+        live: { start: "success", a: "running" },
+        trace: [],
+        finished: false,
+      }),
+    ).toEqual([
+      { id: "a", name: "取数", status: "running" },
+      { id: "b", name: "总结", status: "pending" },
+      { id: "c", name: "通知", status: "pending" },
+    ]);
+  });
+
+  it("结束后：轨迹里每个节点的末次状态与耗时（环里的节点取末轮）；图里没跑到的是未执行（开始节点不出这一行）；没有轨迹不出行", () => {
     const trace = [
       entry("a"),
       entry("b", { status: "failed" }),
@@ -198,6 +215,17 @@ describe("progressRowsOf", () => {
         finished: false,
       }),
     ).toEqual([{ id: "z", name: "z", status: "running" }]);
+  });
+
+  it("图 JSON 的 nodes 里混了 null：丢掉那个元素，不抛", () => {
+    const graphJson = JSON.stringify({
+      nodes: [null, { id: "a", name: "取数" }, null],
+    });
+    const args = { graphJson, live: {}, trace: [], finished: false };
+    expect(() => progressRowsOf(args)).not.toThrow();
+    expect(progressRowsOf(args)).toEqual([
+      { id: "a", name: "取数", status: "pending" },
+    ]);
   });
 });
 

@@ -4,8 +4,8 @@
  * 1. 事件缓冲——节点状态事件按 runId 分组缓冲（首节点的推送常早于拿到 runId），
  *    最多留 6 个 runId，超出丢最早的；
  * 2. 能中断的运行——运行中、不带任务，且是手工试运行或它的续跑（manual / retry）；
- * 3. 进度清单两阶段——运行中按图的节点顺序，打开之前就完成的取节点行、之后的取
- *    实时事件、其余未开始，事件里有、图里没有的排末尾；结束后取轨迹里每个节点的
+ * 3. 进度清单两阶段——运行中按图的节点顺序（开始节点不列），打开之前就完成的取节点行、
+ *    之后的取实时事件、其余未开始，事件里有、图里没有的排末尾；结束后取轨迹里每个节点的
  *    末次状态与耗时（环里的节点取末轮），图里没跑到的排「未执行」，没有轨迹不出行；
  * 4. 最终输出——取末个成功节点那一轮的节点行全文，没有节点行回落轨迹的输出预览。
  */
@@ -129,14 +129,13 @@ export function newestTopLevelRun(
 }
 
 export function progressRowsOf(args: ProgressArgs): ProgressRow[] {
-  const nodes = nodesOf(args.graphJson);
+  const { nodes, ids } = nodesOf(args.graphJson);
   if (args.finished) {
     return finishedRows(args.trace, nodes);
   }
   const done = nodeRowStatus(args.nodeRows);
-  const seen = new Set(nodes.map((node) => node.id));
   const liveOnly = Object.keys(args.live)
-    .filter((id) => !seen.has(id))
+    .filter((id) => !ids.has(id))
     .map((id) => ({ id, name: id }));
   return [...nodes, ...liveOnly].map((node) => ({
     id: node.id,
@@ -145,23 +144,41 @@ export function progressRowsOf(args: ProgressArgs): ProgressRow[] {
   }));
 }
 
-/** 库内 graphJson 的节点清单（顺序即图内顺序）；坏 JSON 按没有节点 */
-function nodesOf(graphJson: string): GraphNodeRef[] {
+/** 库内 graphJson 的节点清单。开始节点不列：它是参数载体，执行核对它直通——不写
+ *  轨迹条目与节点行，却照常推它的状态事件；它的 id 仍算「图里有」，事件才不会把它
+ *  落进清单末尾。坏 JSON 按没有节点 */
+interface GraphNodes {
+  /** 要列出的节点（开始节点除外），顺序即图内顺序 */
+  nodes: GraphNodeRef[];
+  /** 图里声明过的每个节点的 id（含开始节点） */
+  ids: Set<string>;
+}
+
+const NO_NODES: GraphNodes = { nodes: [], ids: new Set() };
+
+function nodesOf(graphJson: string): GraphNodes {
   let nodes: unknown;
   try {
     nodes = (JSON.parse(graphJson) as { nodes?: unknown }).nodes;
   } catch {
-    return [];
+    return NO_NODES;
   }
   if (!Array.isArray(nodes)) {
-    return [];
+    return NO_NODES;
   }
-  return nodes.flatMap(toNodeRef);
+  const refs = nodes.flatMap(toNodeRef);
+  return {
+    nodes: refs.filter((node) => !node.start),
+    ids: new Set(refs.map((node) => node.id)),
+  };
 }
 
-/** 单个节点声明 → 引用；缺 id 的丢弃，缺名 / 空名用 id 顶 */
+/** 单个节点声明 → 引用；不是对象的（含 null）、缺 id 的丢弃，缺名 / 空名用 id 顶 */
 function toNodeRef(node: unknown): GraphNodeRef[] {
-  const { id, name } = node as { id?: unknown; name?: unknown };
+  if (node === null || typeof node !== "object") {
+    return [];
+  }
+  const { id, name, kind } = node as NodeDeclaration;
   if (id === undefined || id === null) {
     return [];
   }
@@ -169,6 +186,7 @@ function toNodeRef(node: unknown): GraphNodeRef[] {
     {
       id: String(id),
       name: typeof name === "string" && name !== "" ? name : String(id),
+      start: kind === "start",
     },
   ];
 }
@@ -259,4 +277,13 @@ export function failedEntriesOf(trace: TraceEntry[]): TraceEntry[] {
 interface GraphNodeRef {
   id: string;
   name: string;
+  /** 开始节点（kind 为 start） */
+  start: boolean;
+}
+
+/** 图 JSON 里的单个节点声明（只读这三个字段） */
+interface NodeDeclaration {
+  id?: unknown;
+  name?: unknown;
+  kind?: unknown;
 }

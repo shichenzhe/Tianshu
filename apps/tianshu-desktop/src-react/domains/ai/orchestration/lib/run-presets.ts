@@ -40,9 +40,7 @@ function formValueOf(
     return initialFieldValue(field);
   }
   if (field.type === "json") {
-    return value !== null && typeof value === "object"
-      ? JSON.stringify(value)
-      : initialFieldValue(field);
+    return jsonFormValueOf(field, value);
   }
   if (field.type === "boolean") {
     return typeof value === "boolean" ? value : initialFieldValue(field);
@@ -55,6 +53,16 @@ function formValueOf(
   return typeof value === "string" ? value : initialFieldValue(field);
 }
 
+/** json 字段的表单值：容器转紧凑 JSON 文本，标量（含 null）取缺省 */
+function jsonFormValueOf(
+  field: NormalizedInputField,
+  value: unknown,
+): GraphInputValue {
+  return value !== null && typeof value === "object"
+    ? JSON.stringify(value)
+    : initialFieldValue(field);
+}
+
 /** 运行行的 inputJson → 输入对象。列是 64KB 截断过的，可能不再是合法 JSON；
  *  空对象与不是对象的值都算没有 */
 export function parseRunInputs(
@@ -65,18 +73,19 @@ export function parseRunInputs(
   }
   try {
     const parsed: unknown = JSON.parse(raw);
-    if (
-      parsed === null ||
-      typeof parsed !== "object" ||
-      Array.isArray(parsed)
-    ) {
+    if (!isRecord(parsed)) {
       return null;
     }
-    const entries = Object.entries(parsed as Record<string, unknown>);
+    const entries = Object.entries(parsed);
     return entries.length > 0 ? Object.fromEntries(entries) : null;
   } catch {
     return null;
   }
+}
+
+/** 对象（数组不算——inputs 是键值记录） */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 /** 预设读写失败的文案：两个业务码各有键，其余交给出错的通用映射 */

@@ -1,6 +1,8 @@
 // tests/commons/ipc-channels.test.ts
 /** IPC 事件白名单：业务推送通道逐项放行（缺项 = preload 拒听 = 功能静默死亡） */
 import { describe, expect, it } from "vitest";
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
 import {
   IPC_INVOKE_ALLOWLIST,
   IPC_SEND_ALLOWLIST,
@@ -295,5 +297,58 @@ describe("ipc-channels 记忆文件通道（MF，RM 批）", () => {
       expect(isInvokeAllowed(channel)).toBe(true);
     }
     expect(isInvokeAllowed("personalization:openMemoryFiles")).toBe(false);
+  });
+});
+
+/** 某个目录下的 .ts 源文件（不含测试文件，跳过生成的 Prisma 客户端） */
+function sourceFilesUnder(root: string): string[] {
+  const files: string[] = [];
+  const walk = (dir: string) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name !== "generated") {
+          walk(full);
+        }
+      } else if (/\.ts$/.test(entry.name) && !/\.test\./.test(entry.name)) {
+        files.push(full);
+      }
+    }
+  };
+  walk(root);
+  return files;
+}
+
+/** 主进程源码里用字面量登记的 invoke 通道 → 登记所在的文件（相对 electron/） */
+function registeredInvokeChannels(): Map<string, string> {
+  const root = path.resolve(import.meta.dirname, "../../electron");
+  const registered = new Map<string, string>();
+  const pattern =
+    /\b(?:ipcMain\.handle|handleUser|ipcMain\.handleOnce)\s*(?:<[^>]*>)?\s*\(\s*["'`]([^"'`]+)["'`]/g;
+  for (const file of sourceFilesUnder(root)) {
+    for (const match of readFileSync(file, "utf8").matchAll(pattern)) {
+      if (!registered.has(match[1])) {
+        registered.set(
+          match[1],
+          path.relative(root, file).split(path.sep).join("/"),
+        );
+      }
+    }
+  }
+  return registered;
+}
+
+describe("IPC invoke 通道白名单守卫（工作流列表第 2 批）", () => {
+  it("续跑通道放行：此前的「从断点续跑」「通过 / 拒绝」在真应用里一定失败", () => {
+    expect(isInvokeAllowed("orchestration:resumeRun")).toBe(true);
+  });
+
+  it("主进程里用字面量登记的 invoke 通道都在白名单里（缺项 = preload 拒绝 = 功能静默死亡）", () => {
+    const registered = registeredInvokeChannels();
+    const missing = [...registered.keys()]
+      .filter((channel) => !isInvokeAllowed(channel))
+      .sort()
+      .map((channel) => `${channel} @ ${registered.get(channel)}`);
+    expect(missing).toEqual([]);
   });
 });

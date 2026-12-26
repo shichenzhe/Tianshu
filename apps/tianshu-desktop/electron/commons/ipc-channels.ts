@@ -322,6 +322,9 @@ export const IPC_INVOKE_ALLOWLIST = [
   "orchestration:toolCandidates",
   "orchestration:runTest",
   "orchestration:cancelTestRun",
+  // 失败 run 的断点续跑、挂起运行的审批决议（graph.repo.ts 登记在案；此前漏登
+  // 白名单——preload 一律拒绝，本地这两个入口一直是坏的）
+  "orchestration:resumeRun",
   "orchestration:runs",
   "orchestration:runNodes",
   // 运行 trace 导出（C2 批 Task 4）：OTel span 树落 tracesDir/{runId}.json

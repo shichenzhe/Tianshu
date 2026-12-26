@@ -188,4 +188,27 @@ describe("GraphRunDrawerHistory", () => {
         .disabled,
     ).toBe(false);
   });
+
+  it("取数被拒：一句带原因的出错文案（destructive 色），不出表、不出空态句、不出翻页条", async () => {
+    api.runs.mockRejectedValue(new Error("库打不开"));
+    mount();
+    const line = await screen.findByText("运行记录读取失败：库打不开");
+    expect(line.className).toContain("text-destructive");
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.queryByText("暂无运行记录")).toBeNull();
+    expect(screen.queryByRole("button", { name: "下一页" })).toBeNull();
+  });
+
+  it("翻页被拒：同样换成出错文案，不留着上一页的表充数", async () => {
+    api.runs.mockResolvedValueOnce({
+      total: 21,
+      items: Array.from({ length: 20 }, (_, i) => row(200 - i)),
+    });
+    api.runs.mockRejectedValueOnce(new Error("断线"));
+    mount();
+    await screen.findByRole("table");
+    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+    expect(await screen.findByText("运行记录读取失败：断线")).toBeTruthy();
+    expect(screen.queryByRole("table")).toBeNull();
+  });
 });

@@ -13,6 +13,8 @@
  * - 状态格同运行记录弹窗：失败的原因、挂起的说明挂在徽标的悬停上；轨迹里有节点
  *   降级过多一枚小标记（数据现算；远程主机的运行列表不带轨迹，就没有这枚标记）。
  * - 查询还没回来时什么都不出（不先闪一句空态）；没有记录出一句空态、不出表。
+ * - 取数失败出一句原因（同右栏的出错提示，红字），不出表、不出空态句、不出翻页条。
+ *   错误优先：翻页或后台重取失败时也换成这一句，不拿上一页或旧数据充数。
  * - 行 <tr data-testid="drawer-run-<id>" data-selected> 是页面测试的钩子。
  */
 import type { JSX, ReactNode } from "react";
@@ -28,6 +30,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
+import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import type { RunRecord } from "@/domains/ai/automation/api/automation.api";
 import {
   formatDateTime,
@@ -66,31 +69,38 @@ type Translate = (key: string, options?: Record<string, unknown>) => string;
 export function GraphRunDrawerHistory(
   props: GraphRunDrawerHistoryProps,
 ): JSX.Element {
-  const { graphId, selectedRunId, onPick } = props;
-  const { data, page, onPage } = useRunPages(graphId);
+  const { graphId, ...pick } = props;
+  const { data, loadError, page, onPage } = useRunPages(graphId);
+  if (loadError) {
+    return <HistoryLoadError message={loadError} />;
+  }
   if (!data) {
     return <></>;
   }
-  return (
-    <HistorySection
-      data={data}
-      page={page}
-      onPage={onPage}
-      selectedRunId={selectedRunId}
-      onPick={onPick}
-    />
-  );
+  return <HistorySection data={data} page={page} onPage={onPage} {...pick} />;
 }
 
-/** 取数与页号：页号自持、从 1 起；换一页按键重取，新一页到位前保留上一页的数据 */
+/** 取数与页号：页号自持、从 1 起；换一页按键重取，新一页到位前保留上一页的数据；
+ *  取数失败的原因经 mapIpcError 映射（同右栏的 useGraphRun） */
 function useRunPages(graphId: number) {
   const [page, onPage] = useState(1);
-  const { data } = useQuery({
+  const { data, error } = useQuery({
     queryKey: ["orchestration", "runs", graphId, page],
     queryFn: () => GraphApi.runs(graphId, page),
     placeholderData: keepPreviousData,
   });
-  return { data, page, onPage };
+  const loadError = error ? mapIpcError(error) : undefined;
+  return { data, loadError, page, onPage };
+}
+
+/** 取数失败：一句原因（同右栏的出错提示），不出表、不出空态句、不出翻页条 */
+function HistoryLoadError({ message }: { message: string }) {
+  const { t } = useTranslation(["chat"]);
+  return (
+    <p className="text-sm text-destructive">
+      {t("chat:orchestration.drawer.loadFailed", { message })}
+    </p>
+  );
 }
 
 interface HistorySectionProps {

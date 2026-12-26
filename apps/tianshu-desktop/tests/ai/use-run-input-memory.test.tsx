@@ -3,6 +3,8 @@
  * useRunInputMemory（工作流列表第 3 批）：抽屉的表单态 + 输入记忆的规则——打开时带出上次
  * 输入（冷缓存 / 热缓存 / 用户先动过就不带）、载入预设、动过即清选中项、存与删预设、
  * 载入某次运行的输入。API 与提示替身，真实 i18n（zh-CN）。
+ * 第 3 批终审修复另有一组：默认值是执行日的日期字段——带出上次输入与载入预设时取
+ * 当天，「用相同输入再跑一次」载入那次的日期。
  */
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -57,7 +59,7 @@ const acceptList = () =>
     }),
   );
 
-function setup(value: RunPresetsValue, warm = false) {
+function setup(value: RunPresetsValue, warm = false, graphJson = GRAPH) {
   api.runPresetsGet.mockResolvedValue(value);
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -68,7 +70,7 @@ function setup(value: RunPresetsValue, warm = false) {
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
-  return renderHook(() => useRunInputMemory(7, GRAPH), { wrapper });
+  return renderHook(() => useRunInputMemory(7, graphJson), { wrapper });
 }
 
 const form = (result: { current: ReturnType<typeof useRunInputMemory> }) =>
@@ -235,6 +237,85 @@ describe("载入与动过即清", () => {
     expect(form(result).values.q).toBe("那次");
     expect(form(result).workspaceId).toBe(6);
     expect(memory(result).activeKey).toBe("");
+  });
+});
+
+describe("执行日的日期字段（默认值 today；第 3 批终审修复）", () => {
+  /** q 之外另声明一个默认值是执行日的日期字段 */
+  const DATE_GRAPH = JSON.stringify({
+    inputSchema: {
+      q: { type: "string", required: true },
+      spent_at: { type: "date", required: false, default: "today" },
+    },
+  });
+  const STORED_DATE = "2026-12-25";
+  /** 「今天」定成与存下的日期不同的另一天。只定系统时间、不开假定时器——React Query
+   *  的通知走真定时器，waitFor 才等得到 */
+  const NOW = new Date("2026-12-27T04:00:00Z");
+  const localDate = (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
+      d.getDate(),
+    ).padStart(2, "0")}`;
+
+  beforeEach(() => {
+    vi.setSystemTime(NOW);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("带出上次输入：日期字段取当天，不带成上一次运行那天的日期；其余字段照带", async () => {
+    const { result } = setup(
+      {
+        lastInput: {
+          inputs: { q: "上次", spent_at: STORED_DATE },
+          workspaceId: 3,
+        },
+        presets: [],
+      },
+      false,
+      DATE_GRAPH,
+    );
+    await waitFor(() => expect(memory(result).visible).toBe(true));
+    expect(form(result).values.spent_at).toBe(localDate(NOW));
+    expect(form(result).values.q).toBe("上次");
+    expect(form(result).workspaceId).toBe(3);
+  });
+
+  it("载入预设：日期字段同样取当天（预设里存的日期不回填）", async () => {
+    const { result } = setup(
+      {
+        lastInput: null,
+        presets: [
+          {
+            id: "p_a",
+            name: "甲",
+            inputs: { q: "甲", spent_at: STORED_DATE },
+            workspaceId: 3,
+          },
+        ],
+      },
+      false,
+      DATE_GRAPH,
+    );
+    await waitFor(() => expect(memory(result).presets).toHaveLength(1));
+    act(() => memory(result).pick("p_a"));
+    expect(form(result).values.spent_at).toBe(localDate(NOW));
+    expect(form(result).values.q).toBe("甲");
+  });
+
+  it("「用相同输入再跑一次」：载入的是那次的日期", async () => {
+    const { result } = setup(
+      { lastInput: null, presets: [] },
+      false,
+      DATE_GRAPH,
+    );
+    await waitFor(() => expect(memory(result).visible).toBe(true));
+    act(() =>
+      memory(result).loadInputs({ q: "那次", spent_at: STORED_DATE }, 3),
+    );
+    expect(form(result).values.spent_at).toBe(STORED_DATE);
+    expect(form(result).values.q).toBe("那次");
   });
 });
 

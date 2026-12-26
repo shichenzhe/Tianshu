@@ -1,8 +1,10 @@
 /**
  * 运行输入记忆的纯函数（工作流列表第 3 批）：上送载荷 → 表单态、运行行 inputJson 的
  * 防御性解析、预设 id、错误映射、两处常量与文案键。不渲染组件。
+ * 执行日开关（第 3 批终审修复）：带出上次输入与载入预设时，默认值是 today 的日期字段
+ * 取当天而不是载荷里的。
  */
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../electron/commons/prisma-client", () => ({ default: {} }));
 vi.mock("../../electron/commons/Log", () => ({
@@ -72,6 +74,45 @@ describe("formValuesOf", () => {
         obj: "标量",
       }),
     ).toEqual(DEFAULTS);
+  });
+});
+
+describe("formValuesOf 的执行日开关（默认值是 today 的日期字段）", () => {
+  const dateFields: NormalizedInputField[] = [
+    { key: "spent_at", type: "date", required: false, default: "today" },
+    { key: "since", type: "date", required: false, default: "2026-01-01" },
+  ];
+  const stored = { spent_at: "2026-12-25", since: "2026-02-02" };
+  /** 「今天」定成与存下的日期不同的另一天 */
+  const NOW = new Date("2026-12-27T04:00:00Z");
+  const localDate = (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
+      d.getDate(),
+    ).padStart(2, "0")}`;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("开关打开：执行日的日期字段取当天；固定默认值的日期字段照常回填", () => {
+    expect(formValuesOf(dateFields, stored, { execDateAsToday: true })).toEqual(
+      { spent_at: localDate(NOW), since: "2026-02-02" },
+    );
+  });
+
+  it("开关关闭（缺省）：照常回填那次的日期；载荷里没有的键仍取缺省", () => {
+    expect(formValuesOf(dateFields, stored)).toEqual(stored);
+    expect(
+      formValuesOf(dateFields, stored, { execDateAsToday: false }),
+    ).toEqual(stored);
+    expect(formValuesOf(dateFields, {}, { execDateAsToday: true })).toEqual({
+      spent_at: localDate(NOW),
+      since: "2026-01-01",
+    });
   });
 });
 

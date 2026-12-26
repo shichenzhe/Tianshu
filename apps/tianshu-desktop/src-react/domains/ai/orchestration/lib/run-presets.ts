@@ -24,24 +24,49 @@ export function newPresetId(): string {
   return `p_${crypto.randomUUID().replaceAll("-", "").slice(0, 12)}`;
 }
 
+/** 回填规则（formValuesOf 的开关）。execDateAsToday：默认值是执行日（"today"）的日期
+ *  字段取当天、不回填载荷里的日期——带出上次输入与载入预设时打开：表单每次上送都带着
+ *  这格当天的值、主进程原样记成上次输入，照原样回填的话隔天带出的是上一次运行那天的
+ *  日期；预设里存的日期与「执行日」这个默认值互相矛盾，同样跳过。「用相同输入再跑
+ *  一次」关闭——用户要的就是那一次的输入，日期也是 */
+export interface FormFillOptions {
+  execDateAsToday?: boolean;
+}
+
 /** 上送载荷 → 表单态：载荷里有、清单里也有、类型对得上的才回填；缺的取缺省；
- *  多出来的键丢掉（预设或上次输入是字段改掉之前存的） */
+ *  多出来的键丢掉（预设或上次输入是字段改掉之前存的）。开关见 FormFillOptions */
 export function formValuesOf(
   fields: readonly NormalizedInputField[],
   inputs: Record<string, unknown> | null | undefined,
+  options?: FormFillOptions,
 ): Record<string, GraphInputValue> {
+  const execDateAsToday = options?.execDateAsToday === true;
   return Object.fromEntries(
-    fields.map((field) => [field.key, formValueOf(field, inputs?.[field.key])]),
+    fields.map((field) => [
+      field.key,
+      formValueOf(field, inputs?.[field.key], execDateAsToday),
+    ]),
   );
 }
 
 function formValueOf(
   field: NormalizedInputField,
   value: unknown,
+  execDateAsToday: boolean,
 ): GraphInputValue {
-  if (value === undefined) {
+  if (execDateAsToday && isExecDateField(field)) {
     return initialFieldValue(field);
   }
+  return value === undefined
+    ? initialFieldValue(field)
+    : typedFormValueOf(field, value);
+}
+
+/** 载荷里有值时按类型回填：json 容器转文本，标量类型对得上原样收、对不上取缺省 */
+function typedFormValueOf(
+  field: NormalizedInputField,
+  value: unknown,
+): GraphInputValue {
   if (field.type === "json") {
     return jsonFormValueOf(field, value);
   }
@@ -54,6 +79,11 @@ function formValueOf(
       : initialFieldValue(field);
   }
   return typeof value === "string" ? value : initialFieldValue(field);
+}
+
+/** 默认值是执行日（"today"）的日期字段——展开为当天（initialFieldValue） */
+function isExecDateField(field: NormalizedInputField): boolean {
+  return field.type === "date" && field.default === "today";
 }
 
 /** json 字段的表单值：容器转紧凑 JSON 文本，标量（含 null）取缺省 */

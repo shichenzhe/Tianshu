@@ -73,13 +73,16 @@ interface FormValuesState extends FormStart, RunFormSetters {
 }
 
 /** 表单从一份输入起：值经 formValuesOf 回填（载荷 → 表单态），工作空间原样；
- *  没有输入（null / undefined）就是缺省值 + 工作空间 null。初值与重置都走它 */
+ *  没有输入（null / undefined）就是缺省值 + 工作空间 null。初值与重置都走它——都是
+ *  带出上次输入：默认值是执行日的日期字段取当天（FormFillOptions） */
 function formStartOf(
   resolved: NormalizedInputField[],
   lastInput: RunInputSnapshot | null | undefined,
 ): FormStart {
   return {
-    values: formValuesOf(resolved, lastInput?.inputs),
+    values: formValuesOf(resolved, lastInput?.inputs, {
+      execDateAsToday: true,
+    }),
     workspaceId: lastInput?.workspaceId ?? null,
   };
 }

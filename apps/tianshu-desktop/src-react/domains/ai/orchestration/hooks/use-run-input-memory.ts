@@ -8,6 +8,8 @@
  *   之后缓存热但已旧（挂载就 ready、带的是旧的）、后台重取带回新的一份时也跟着带。
  *   用户动过表单（改值、换工作空间、载入了某次运行的输入）或选了预设就不带，不盖掉
  *   用户手里的。
+ * - 带出上次输入与载入预设时，默认值是执行日的日期字段取当天、不回填那次的日期；
+ *   「用相同输入再跑一次」载入的是那次的日期（lib/run-presets 的 FormFillOptions）。
  * - 下拉的选中项只在「选中之后用户没再动表单」时成立；动一下就清空。
  * - 存为预设带上当前表单的上送载荷与选中的工作空间；删除只动预设清单。上次输入
  *   不在这里写——主进程在发起运行成功后写。
@@ -104,7 +106,8 @@ interface RunInputFormHandle extends RunFormSetters {
   markEdited(): void;
 }
 
-/** 表单初值：缓存里有上次输入（缓存热）就从它起——值与工作空间；没有取缺省与 null */
+/** 表单初值：缓存里有上次输入（缓存热）就从它起——值与工作空间；没有取缺省与 null。
+ *  是带出上次输入：默认值是执行日的日期字段取当天（FormFillOptions） */
 function formStartOf(
   queryClient: QueryClient,
   graphId: number,
@@ -117,7 +120,9 @@ function formStartOf(
     return { values: initialValuesOf(fields), workspaceId: null };
   }
   return {
-    values: formValuesOf(fields, stored.lastInput.inputs),
+    values: formValuesOf(fields, stored.lastInput.inputs, {
+      execDateAsToday: true,
+    }),
     workspaceId: stored.lastInput.workspaceId,
   };
 }
@@ -183,13 +188,16 @@ interface Selection {
   loadInputs(inputs: Record<string, unknown>, workspaceId: number | null): void;
 }
 
-/** 整份替换表单：值经 formValuesOf 回填（载荷 → 表单态），工作空间原样。不计编辑 */
+/** 整份替换表单：值经 formValuesOf 回填（载荷 → 表单态），工作空间原样。不计编辑。
+ *  execDateAsToday：默认值是执行日的日期字段取当天——带出上次输入与预设打开，「用相同
+ *  输入再跑一次」关闭（用户要的就是那一次的输入，日期也是） */
 function replaceForm(
   input: RunInputFormHandle,
   inputs: Record<string, unknown>,
   workspaceId: number | null,
+  execDateAsToday: boolean,
 ): void {
-  input.setValues(formValuesOf(input.form.fields, inputs));
+  input.setValues(formValuesOf(input.form.fields, inputs, { execDateAsToday }));
   input.setWorkspaceId(workspaceId);
 }
 
@@ -199,11 +207,11 @@ function useSelection(input: RunInputFormHandle): Selection {
   const select = (key: string) => setPicked({ key, atEdits: editCount });
   const clear = () => setPicked(null);
   const apply = (snapshot: InputSnapshot, key: string) => {
-    replaceForm(input, snapshot.inputs, snapshot.workspaceId);
+    replaceForm(input, snapshot.inputs, snapshot.workspaceId, true);
     select(key);
   };
   const loadInputs: Selection["loadInputs"] = (inputs, workspaceId) => {
-    replaceForm(input, inputs, workspaceId);
+    replaceForm(input, inputs, workspaceId, false);
     input.markEdited();
     clear();
   };

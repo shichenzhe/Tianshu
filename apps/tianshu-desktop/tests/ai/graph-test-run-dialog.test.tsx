@@ -300,7 +300,10 @@ describe("GraphTestRunDialog 带出上次输入（工作流列表第 3 批）", 
       presets: [],
     });
   });
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
 
   const queryBox = () =>
     screen.getByRole("textbox", { name: /^q/ }) as HTMLInputElement;
@@ -323,6 +326,40 @@ describe("GraphTestRunDialog 带出上次输入（工作流列表第 3 批）", 
     mount(fields);
     expect(queryBox().value).toBe("");
     await waitFor(() => expect(queryBox().value).toBe("上次"));
+  });
+
+  it("上次输入里的日期字段默认值是执行日：带出的是当天的日期，不是上一次运行那天的（终审修复）", () => {
+    // 「今天」定成与存下的日期不同的另一天；只定系统时间、不开假定时器——本组其余
+    // 用例靠 waitFor 等 React Query 的通知（真定时器）
+    const now = new Date("2026-12-27T04:00:00Z");
+    vi.setSystemTime(now);
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(
+      2,
+      "0",
+    )}-${String(now.getDate()).padStart(2, "0")}`;
+    const client = warmClient();
+    client.setQueryData(runPresetsQueryKey(1), {
+      lastInput: {
+        inputs: { q: "上次", spent_at: "2026-12-25" },
+        workspaceId: 3,
+      },
+      presets: [],
+    });
+    render(
+      dialogElement(
+        [
+          ...fields,
+          { key: "spent_at", type: "date", required: false, default: "today" },
+        ],
+        true,
+        client,
+      ),
+    );
+    expect(queryBox().value).toBe("上次");
+    const dateBox = document.querySelector(
+      'input[type="date"]',
+    ) as HTMLInputElement;
+    expect(dateBox.value).toBe(today);
   });
 
   it("缓存冷：表单先缺省选了工作空间、上次输入后到 → 缺省选中不算用户动过，照带", async () => {

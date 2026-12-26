@@ -59,13 +59,21 @@ type TaskRow = NonNullable<
 >;
 type RunRow = Omit<
   NonNullable<Awaited<ReturnType<typeof prisma.automationRun.findFirst>>>,
-  "graphTrace" | "graphJsonSnapshot" | "uitestResultJson"
+  | "graphTrace"
+  | "graphJsonSnapshot"
+  | "uitestResultJson"
+  | "inputJson"
+  | "degraded"
 > & {
   /** 分组摘要查询不读这些大字段；单 run 详情与既有分页保留完整轨迹 */
   graphTrace?: string | null;
   graphJsonSnapshot?: string | null;
   /** uitest 二期聚合列（64KB 级大 JSON 同上）：分组摘要 select 不投影 */
   uitestResultJson?: string | null;
+  /** v21 两列（工作流列表第 3 批）：分组摘要查询同样不读——当次输入是 64KB 级
+   *  大 JSON，降级标记本行类型不消费；要读它们的查询自己 select */
+  inputJson?: string | null;
+  degraded?: boolean;
 };
 
 /** 手动执行收口推送:同 scheduler.notifyChanged 机制(不引 scheduler 实例),

@@ -280,10 +280,15 @@ model automationRun {
   error            String?
   startedAt        DateTime  @default(now())
   finishedAt       DateTime?
+  inputJson         String? // 当次输入的 JSON（原始 inputs；非空才存；截 64KB）。工作流列表第 3 批 v21
+  degraded          Boolean  @default(false) // 有节点降级继续（轨迹里 success + fallback）；收尾时落，轨迹被保留策略置空后仍在。v21
 
   @@index([taskId])
   @@index([graphId], map: "automationRun_graphId_index")
   @@index([startedAt])
+  // 「每个图的最近一次运行」与「每个任务的最近一次运行」只扫索引、不回表（工作流列表第 3 批 v21）
+  @@index([graphId, triggerType, taskId, startedAt])
+  @@index([taskId, startedAt])
 }
 
 // 图运行节点级执行详情（图执行留痕去会话化 spec 2026-10-28）：Coze 式
@@ -483,6 +488,7 @@ model graphDefinition {
   userId      Int?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+  runPresetsJson    String? // 上次输入与预设（{ lastInput, presets }）；保存走裸 SQL、不动 version / updatedAt。工作流列表第 3 批 v21
 
   @@index([userId], map: "graphDefinition_userId_index")
 }

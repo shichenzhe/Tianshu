@@ -5,6 +5,7 @@
 // db_version=7 → 从 v8 起补跑（幂等 SQL 对已应用效果 no-op）；全新库
 // v1..终版全量重放。运行时维护项（事件表 90 天
 // 裁剪）不属迁移，留在 prisma-client.ts 的 pruneExpiredEventStats。
+import { isDegradedTraceEntry } from "@tianshu/core";
 import prisma from "../../commons/prisma-client";
 import { backfillRunSessionOwners } from "../../domains/ai/automation/run-session-owner";
 import { TESTCASE_CENTRAL_UNIQUE_INDEX } from "./constants";
@@ -613,7 +614,19 @@ async function ensureUitestDesktopUiTables(): Promise<void> {
  * 不炸）。
  */
 async function ensureUitestDesktopUiColumns(): Promise<void> {
-  for (const [guardSql, columns] of UITEST_DESKTOP_UI_COLUMNS) {
+  await addMissingColumns(UITEST_DESKTOP_UI_COLUMNS);
+}
+
+/** 按清单补列（v20 与 v21 共用）：每张表查一次现有列，缺的才 ALTER */
+async function addMissingColumns(
+  tables: ReadonlyArray<
+    readonly [
+      guardSql: string,
+      columns: ReadonlyArray<readonly [column: string, ddl: string]>,
+    ]
+  >,
+): Promise<void> {
+  for (const [guardSql, columns] of tables) {
     const present = (
       await prisma.$queryRawUnsafe<Array<{ name: string }>>(guardSql)
     ).map((col) => col.name);
@@ -701,4 +714,98 @@ export async function ensureUitestDesktopUi(): Promise<void> {
     WHERE NOT EXISTS (SELECT 1 FROM testCaseVersion v WHERE v.caseId = t.id)
   `);
   await backfillRunFailureCategory();
+}
+
+/** v21（工作流列表第 3 批，2026-12-26，设计 2026-12-24-graph-list-run-drawer-design §7
+ *  与 §13 的已知限制）：automationRun 加 inputJson（当次输入）与 degraded（降级标记）、
+ *  graphDefinition 加 runPresetsJson（上次输入与预设）；两条覆盖索引让「每个图 / 每个
+ *  任务的最近一次运行」只扫索引；存量运行行的降级标记回填一次。全程幂等——补列 pragma
+ *  判缺、索引 IF NOT EXISTS、回填只看还没标的行；不走 v1 快照（同 v20 的理由：指纹变化
+ *  会触发旧开发库 drop 重建）；只用不带绑定参数的裸 SQL、不调模型面（真库重放测试的
+ *  Prisma 替身只有 raw 面） */
+export async function ensureRunInputMemory(): Promise<void> {
+  await addMissingColumns(RUN_INPUT_MEMORY_COLUMNS);
+  await ensureRunListIndexes();
+  await backfillRunDegraded();
+}
+
+/** v21 补列清单的一行：[查列的 SQL, [列名, ALTER 语句]…] */
+const RUN_INPUT_MEMORY_COLUMNS: ReadonlyArray<
+  readonly [
+    guardSql: string,
+    columns: ReadonlyArray<readonly [column: string, ddl: string]>,
+  ]
+> = [
+  [
+    "SELECT name FROM pragma_table_info('automationRun')",
+    [
+      ["inputJson", "ALTER TABLE automationRun ADD COLUMN inputJson TEXT"],
+      [
+        "degraded",
+        "ALTER TABLE automationRun ADD COLUMN degraded BOOLEAN NOT NULL DEFAULT 0",
+      ],
+    ],
+  ],
+  [
+    "SELECT name FROM pragma_table_info('graphDefinition')",
+    [
+      [
+        "runPresetsJson",
+        "ALTER TABLE graphDefinition ADD COLUMN runPresetsJson TEXT",
+      ],
+    ],
+  ],
+];
+
+async function ensureRunListIndexes(): Promise<void> {
+  await prisma.$executeRawUnsafe(
+    "CREATE INDEX IF NOT EXISTS automationRun_graphId_triggerType_taskId_startedAt_idx ON automationRun (graphId, triggerType, taskId, startedAt)",
+  );
+  await prisma.$executeRawUnsafe(
+    "CREATE INDEX IF NOT EXISTS automationRun_taskId_startedAt_idx ON automationRun (taskId, startedAt)",
+  );
+}
+
+/** 存量运行行的降级标记回填一次，口径与收尾时写列的相同（core 的 isDegradedTraceEntry）。
+ *  LIKE 预筛只读带 fallback 字段的行——JSON 字符串里的引号都带转义，这个片段只会出自
+ *  条目自己的 fallback 字段；候选再在 JS 里按同一条规则判。id 是库里的整数、经
+ *  Number.isInteger 把关后以字面量拼进 IN（每 500 个一批）——不带绑定参数 */
+async function backfillRunDegraded(): Promise<void> {
+  const candidates = await prisma.$queryRawUnsafe<
+    Array<{ id: number; graphTrace: string }>
+  >(`SELECT id, graphTrace FROM automationRun
+      WHERE degraded = 0 AND graphTrace IS NOT NULL AND graphTrace LIKE '%"fallback":{%'`);
+  const ids = candidates.flatMap((row) =>
+    Number.isInteger(row.id) && traceHasDegraded(row.graphTrace)
+      ? [row.id]
+      : [],
+  );
+  for (let i = 0; i < ids.length; i += 500) {
+    await prisma.$executeRawUnsafe(
+      `UPDATE automationRun SET degraded = 1 WHERE id IN (${ids
+        .slice(i, i + 500)
+        .join(", ")})`,
+    );
+  }
+}
+
+/** 轨迹里是否有降级条目：坏 JSON / 不是数组 → false；只看数组里是对象的条目 */
+function traceHasDegraded(raw: string): boolean {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return false;
+  }
+  return (
+    Array.isArray(parsed) &&
+    parsed.some(
+      (entry) =>
+        entry !== null &&
+        typeof entry === "object" &&
+        isDegradedTraceEntry(
+          entry as Parameters<typeof isDegradedTraceEntry>[0],
+        ),
+    )
+  );
 }

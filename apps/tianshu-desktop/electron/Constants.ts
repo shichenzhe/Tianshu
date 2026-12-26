@@ -57,5 +57,9 @@ export class Constants {
   // NULL DEFAULT 1），testRun 加 failureCategory/datasetIndex/attempt 三个
   // 可空列；三类回填——最近结果两列、每个现有用例第 1 版、已有失败运行
   // 的归类；代码步骤 steps.ensureUitestDesktopUi 幂等建表/补列/回填）
-  static readonly DATABASE_VERSION: number = 20;
+  // v21 = 工作流列表第 3 批（2026-12-26，设计 2026-12-24-graph-list-run-drawer
+  // §7 / §13：automationRun 的 inputJson / degraded、graphDefinition 的
+  // runPresetsJson 三列 + 两条只扫索引的索引 + 降级标记回填；代码步骤
+  // steps.ensureRunInputMemory 幂等补列/建索引/回填）
+  static readonly DATABASE_VERSION: number = 21;
 }

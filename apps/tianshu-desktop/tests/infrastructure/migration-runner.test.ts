@@ -235,7 +235,7 @@ describe.skipIf(!Database)("AR-T2 迁移 runner（真库重放）", () => {
     ).not.toThrow();
   });
 
-  it("v19 testCase.configJson 用例级配置列（EN1 工程版批 1）：v18 存量库升级恰一步补列（TEXT 可空无默认）+ 列可写 + ensure 幂等重跑 no-op（pragma 判列短路）", async () => {
+  it("v19 testCase.configJson 用例级配置列（EN1 工程版批 1）：v18 存量库升级后补列（TEXT 可空无默认）+ 列可写 + ensure 幂等重跑 no-op（pragma 判列短路）", async () => {
     await openFreshDb("app-v19");
     await runMigrations(18, RUNNABLE);
     // v18 库无 configJson 列（v19 起引入——EN1 存储地基）
@@ -245,7 +245,7 @@ describe.skipIf(!Database)("AR-T2 迁移 runner（真库重放）", () => {
         .all()
         .map((r) => (r as { name: string }).name),
     ).not.toContain("configJson");
-    // 升级到终版：恰 v19 一步
+    // 升级到终版（v19、v20、v21）
     const upgraded = await runMigrations(FINAL, RUNNABLE);
     expect(upgraded.applied).toEqual(MIGRATIONS.slice(18).map((m) => m.id));
     const col = (
@@ -286,7 +286,7 @@ describe.skipIf(!Database)("AR-T2 迁移 runner（真库重放）", () => {
     expect(currentVersion()).toBe(FINAL);
   });
 
-  it("v20（DR 批1）：v19 库升级恰一步——两张新表、八个新列、三类回填，重跑幂等", async () => {
+  it("v20（DR 批1）：v19 库升级两步（v20、v21）——两张新表、八个新列、三类回填，重跑幂等", async () => {
     await openFreshDb("app-v20");
     await runMigrations(19, RUNNABLE);
     const db = realDb.current;
@@ -368,7 +368,7 @@ describe.skipIf(!Database)("AR-T2 迁移 runner（真库重放）", () => {
 
     expect(upgraded.from).toBe(19);
     expect(upgraded.applied).toEqual(MIGRATIONS.slice(19).map((m) => m.id));
-    expect(upgraded.applied).toEqual(["uitest-desktop-ui"]);
+    expect(upgraded.applied).toEqual(["uitest-desktop-ui", "run-input-memory"]);
     const col = (table: string, name: string) =>
       (
         db.prepare(`PRAGMA table_info(${table})`).all() as Array<{
@@ -470,6 +470,138 @@ describe.skipIf(!Database)("AR-T2 迁移 runner（真库重放）", () => {
     expect(
       db.prepare("SELECT COUNT(*) AS n FROM testCaseVersion").get(),
     ).toEqual({ n: 3 });
+    expect(currentVersion()).toBe(FINAL);
+  });
+
+  it("v21（工作流列表第 3 批）：v20 存量库升级恰一步——三列、两条只扫索引的索引、降级标记回填，重跑幂等", async () => {
+    await openFreshDb("app-v21");
+    await runMigrations(20, RUNNABLE);
+    const db = realDb.current;
+    const columns = (table: string) =>
+      db
+        .prepare(`SELECT name FROM pragma_table_info('${table}')`)
+        .all()
+        .map((r) => (r as { name: string }).name);
+    // 升级前三列都不在
+    expect(columns("automationRun")).not.toContain("inputJson");
+    expect(columns("automationRun")).not.toContain("degraded");
+    expect(columns("graphDefinition")).not.toContain("runPresetsJson");
+
+    // 种数据：图 1 更早的一次运行没有降级节点、最新的一次有；图 2 最新的一次是
+    // 失败轮（轨迹里有 fallback 字段但状态不是 success——不算降级），另有一次没有轨迹
+    const insertGraph = db.prepare(
+      "INSERT INTO graphDefinition (name, graphJson, version, enabled, createdAt, updatedAt) VALUES (?, '{}', 1, 1, '2026-12-01 00:00:00', '2026-12-01 00:00:00')",
+    );
+    insertGraph.run("有降级的图");
+    insertGraph.run("失败的图");
+    const insertRun = db.prepare(
+      "INSERT INTO automationRun (graphId, triggerType, status, startedAt, graphTrace) VALUES (?, 'manual', ?, ?, ?)",
+    );
+    const entry = (status: string, withFallback: boolean) =>
+      JSON.stringify([
+        {
+          id: "a",
+          name: "A",
+          status,
+          startedAt: "2026-12-20T00:00:00.000Z",
+          durationMs: 1,
+          ...(withFallback
+            ? { fallback: { code: "timeout", message: "超时" } }
+            : {}),
+        },
+      ]);
+    insertRun.run(1, "success", "2026-12-20 10:00:00", entry("success", false));
+    insertRun.run(2, "failed", "2026-12-20 10:05:00", entry("failed", true));
+    insertRun.run(1, "success", "2026-12-21 10:00:00", entry("success", true));
+    insertRun.run(2, "success", "2026-12-21 10:00:00", null);
+
+    const upgraded = await runMigrations(FINAL, RUNNABLE);
+
+    expect(upgraded.from).toBe(20);
+    expect(upgraded.applied).toEqual([MIGRATIONS[20]!.id]);
+    // 三列：inputJson / runPresetsJson 可空无默认；degraded 非空、默认 0
+    const col = (table: string, name: string) =>
+      (
+        db.prepare(`PRAGMA table_info(${table})`).all() as Array<{
+          name: string;
+          notnull: number;
+          dflt_value: unknown;
+        }>
+      ).find((c) => c.name === name);
+    expect(col("automationRun", "inputJson")).toMatchObject({
+      notnull: 0,
+      dflt_value: null,
+    });
+    expect(col("automationRun", "degraded")).toMatchObject({
+      notnull: 1,
+      dflt_value: "0",
+    });
+    expect(col("graphDefinition", "runPresetsJson")).toMatchObject({
+      notnull: 0,
+      dflt_value: null,
+    });
+    // 两条索引的列
+    const indexColumns = (name: string) =>
+      (
+        db.prepare(`PRAGMA index_info('${name}')`).all() as Array<{
+          name: string;
+        }>
+      ).map((c) => c.name);
+    expect(
+      indexColumns("automationRun_graphId_triggerType_taskId_startedAt_idx"),
+    ).toEqual(["graphId", "triggerType", "taskId", "startedAt"]);
+    expect(indexColumns("automationRun_taskId_startedAt_idx")).toEqual([
+      "taskId",
+      "startedAt",
+    ]);
+    // 列表取「每个图的最近一次运行」、运行入口分组取「每个任务的最近一次运行」：
+    // 都只扫索引、不回表
+    const plan = (sql: string) =>
+      db
+        .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+        .all()
+        .map((r) => (r as { detail: string }).detail)
+        .join(" | ");
+    expect(
+      plan(
+        "SELECT graphId, MAX(startedAt) FROM automationRun WHERE graphId IN (1, 2) AND triggerType <> 'subflow' GROUP BY graphId",
+      ),
+    ).toContain(
+      "USING COVERING INDEX automationRun_graphId_triggerType_taskId_startedAt_idx",
+    );
+    expect(
+      plan(
+        "SELECT taskId, MAX(startedAt) FROM automationRun WHERE taskId IN (7, 8) GROUP BY taskId",
+      ),
+    ).toContain("USING COVERING INDEX automationRun_taskId_startedAt_idx");
+    // 回填：只有轨迹里确有降级条目的行被标上
+    const degradedOf = (id: number) =>
+      (
+        db
+          .prepare("SELECT degraded FROM automationRun WHERE id = ?")
+          .get(id) as {
+          degraded: number;
+        }
+      ).degraded;
+    expect(degradedOf(1)).toBe(0);
+    expect(degradedOf(2)).toBe(0);
+    expect(degradedOf(3)).toBe(1);
+    expect(degradedOf(4)).toBe(0);
+    // 新列可写可读
+    db.prepare(
+      "UPDATE graphDefinition SET runPresetsJson = ? WHERE id = 1",
+    ).run('{"lastInput":null,"presets":[]}');
+    expect(
+      db
+        .prepare("SELECT runPresetsJson FROM graphDefinition WHERE id = 1")
+        .get(),
+    ).toEqual({
+      runPresetsJson: '{"lastInput":null,"presets":[]}',
+    });
+    // 幂等：第二遍不抛、结果不变
+    await expect(MIGRATIONS[20]!.up()).resolves.toBeUndefined();
+    expect(degradedOf(3)).toBe(1);
+    expect(degradedOf(1)).toBe(0);
     expect(currentVersion()).toBe(FINAL);
   });
 

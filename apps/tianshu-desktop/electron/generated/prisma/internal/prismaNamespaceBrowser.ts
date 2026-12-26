@@ -369,7 +369,9 @@ export const AutomationRunScalarFieldEnum = {
   uitestResultJson: 'uitestResultJson',
   error: 'error',
   startedAt: 'startedAt',
-  finishedAt: 'finishedAt'
+  finishedAt: 'finishedAt',
+  inputJson: 'inputJson',
+  degraded: 'degraded'
 } as const
 
 export type AutomationRunScalarFieldEnum = (typeof AutomationRunScalarFieldEnum)[keyof typeof AutomationRunScalarFieldEnum]
@@ -564,7 +566,8 @@ export const GraphDefinitionScalarFieldEnum = {
   aiSessionId: 'aiSessionId',
   userId: 'userId',
   createdAt: 'createdAt',
-  updatedAt: 'updatedAt'
+  updatedAt: 'updatedAt',
+  runPresetsJson: 'runPresetsJson'
 } as const
 
 export type GraphDefinitionScalarFieldEnum = (typeof GraphDefinitionScalarFieldEnum)[keyof typeof GraphDefinitionScalarFieldEnum]

@@ -722,6 +722,13 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
   copyCoreFile("e2e-crypto.ts", [
     ['from "@tianshu/protocol"', `from ${protocolUrl}`],
   ]);
+  // —— 迁移注册表链（registry-copy → migrations/steps.ts）：v21 的降级标记回填
+  // 自 @tianshu/core 主入口取 isDegradedTraceEntry——定义在零依赖的叶子模块
+  // trace-degraded.ts（node-support 拖着 langgraph 与执行核，拷不进 shim；
+  // 工作流列表第 3 批把它抽了出来）。拷贝件唯一的 import 是 ./node-support
+  // 的类型，strip 擦除无需改写；拷贝件与 shim 导出一并登记（守卫第 5 条
+  // 钉「主入口具名导入都由 shim 提供」）——
+  copyCoreFile(path.join("graph-executor", "trace-degraded.ts"), []);
   // —— 路径 D 链所需 core 子路径模块（"@tianshu/core/<sub>" 单独映射）——
   copyCoreFile("graph-schema.ts", [['from "zod"', `from ${zodUrl}`]]);
   copyCoreFile("graph-inputs.ts", [
@@ -743,7 +750,7 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
       "// 插值纯函数 + 批2 网络桩纯函数 + 路径 D 链纯函数 + 校准/模型目录",
       "// + relay E2E 加密家族 + 批6 flake/失败分类 + PA 批 4b 上传契约两",
       "// 模块拷贝件 + PA 批 4c 页面事件记录模块拷贝件 + DR 批 3 版本差异",
-      "// 模块拷贝件）——绕开",
+      "// 模块拷贝件 + 迁移链的降级判定叶子 trace-degraded）——绕开",
       "// src/index.ts 全量图（不拖",
       "// langchain 图执行面，不依赖 dist 时序）",
       'export * from "./schema.ts";',
@@ -776,6 +783,7 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
       'export * from "./history-truncate.ts";',
       'export * from "./relay-credential.ts";',
       'export * from "./e2e-crypto.ts";',
+      'export * from "./trace-degraded.ts";',
       "",
     ].join("\n"),
   );

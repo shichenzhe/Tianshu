@@ -11,7 +11,9 @@
  * 断言）：v18 testCase 中心缓存并发防重唯一索引、v19 testCase.configJson
  * 一列、v20（DR 批1）testFolder / testCaseVersion 两张新表（列名序列 +
  * 唯一索引 / 索引）与八个新列（testCase 五列 + testRun 三列的 ALTER 与
- * pragma 列守卫）——prisma/
+ * pragma 列守卫）、v21（工作流列表第 3 批）三个新列（automationRun 的
+ * inputJson / degraded 与 graphDefinition 的 runPresetsJson）与
+ * automationRun 两条覆盖索引（对照在文件末尾的 describe）——prisma/
  * schema.prisma 与 electron/
  * infrastructure/script/vN/upgrade-table.sql 必须逐列对齐——列名序列 /
  * 类型映射 / 可空性（`?` ↔ NULL|NOT NULL）/ 默认值存在性（@default ↔
@@ -618,6 +620,85 @@ describe("prisma schema ↔ v20 代码步骤（DR 批1：目录、版本历史�
       "CREATE INDEX IF NOT EXISTS testCaseVersion_userId_caseId_index ON testCaseVersion (userId, caseId)",
     ]) {
       expect(stepsText.includes(ddl), `steps.ts v20 缺：${ddl}`).toBe(true);
+    }
+  });
+});
+
+/** steps.ts 的 v21 段源文本（v21 补列清单起到文件末尾）——守卫断言只看这一段，
+ *  理由同 v20StepsText */
+function v21StepsText(): string {
+  const start = stepsText.indexOf("const RUN_INPUT_MEMORY_COLUMNS");
+  if (start < 0) {
+    throw new Error("steps.ts 缺 v21 补列清单 RUN_INPUT_MEMORY_COLUMNS");
+  }
+  return stepsText.slice(start);
+}
+
+describe("prisma schema ↔ v21 代码步骤（工作流列表第 3 批：运行行的当次输入与降级标记、图的输入预设、两条覆盖索引）", () => {
+  const added: Array<
+    [table: string, name: string, type: string, nullable: boolean, ddl: string]
+  > = [
+    [
+      "automationRun",
+      "inputJson",
+      "String",
+      true,
+      "ALTER TABLE automationRun ADD COLUMN inputJson TEXT",
+    ],
+    [
+      "automationRun",
+      "degraded",
+      "Boolean",
+      false,
+      "ALTER TABLE automationRun ADD COLUMN degraded BOOLEAN NOT NULL DEFAULT 0",
+    ],
+    [
+      "graphDefinition",
+      "runPresetsJson",
+      "String",
+      true,
+      "ALTER TABLE graphDefinition ADD COLUMN runPresetsJson TEXT",
+    ],
+  ];
+
+  it("三个新列：schema 字段（类型/可空/默认值）↔ steps.ts 的 ALTER 语句；两张表补列前都有 pragma 守卫", () => {
+    for (const [table, name, type, nullable, ddl] of added) {
+      const field = schemaFields(table).find((f) => f.name === name);
+      expect(field, `${table} 缺 ${name}`).toBeDefined();
+      expect(field!.type).toBe(type);
+      expect(field!.nullable).toBe(nullable);
+      expect(
+        field!.attrs.includes("@default("),
+        `${name} 的 @default 有无`,
+      ).toBe(ddl.includes(" DEFAULT "));
+      expect(stepsText.includes(ddl), `steps.ts v21 缺：${ddl}`).toBe(true);
+    }
+    // 守卫只认 v21 段（v21StepsText 注）：两张表各有一条 pragma 守卫查询
+    const v21Text = v21StepsText();
+    for (const table of ["automationRun", "graphDefinition"]) {
+      expect(
+        v21Text.includes(`SELECT name FROM pragma_table_info('${table}')`),
+        `steps.ts v21 段缺 ${table} 的 pragma 列守卫`,
+      ).toBe(true);
+    }
+  });
+
+  it("两条覆盖索引：automationRun 的 @@index ↔ steps.ts 的 CREATE INDEX（prisma 默认名 <表>_<列>_idx）", () => {
+    // automationRun 另有存量的 @@index([taskId]) / @@index([startedAt])（无 map，
+    // 同样被 schemaIndexColumns 认领）——只断言含这两条，不比对整份清单
+    expect(schemaIndexColumns("automationRun")).toEqual(
+      expect.arrayContaining([
+        ["graphId", "triggerType", "taskId", "startedAt"],
+        ["taskId", "startedAt"],
+      ]),
+    );
+    for (const ddl of [
+      "CREATE INDEX IF NOT EXISTS automationRun_graphId_triggerType_taskId_startedAt_idx ON automationRun (graphId, triggerType, taskId, startedAt)",
+      "CREATE INDEX IF NOT EXISTS automationRun_taskId_startedAt_idx ON automationRun (taskId, startedAt)",
+    ]) {
+      expect(v21StepsText().includes(ddl), `steps.ts v21 缺：${ddl}`).toBe(
+        true,
+      );
     }
   });
 });

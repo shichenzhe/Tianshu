@@ -105,4 +105,11 @@ export const MIGRATIONS: readonly Migration[] = [
     id: "uitest-desktop-ui",
     up: steps.ensureUitestDesktopUi,
   },
+  // v21（工作流列表第 3 批，2026-12-26）：automationRun 的 inputJson / degraded、
+  // graphDefinition 的 runPresetsJson 三列 + 两条只扫索引的索引 + 降级标记回填
+  {
+    version: 21,
+    id: "run-input-memory",
+    up: steps.ensureRunInputMemory,
+  },
 ];

@@ -51,6 +51,7 @@ export type GraphDefinitionMinAggregateOutputType = {
   userId: number | null
   createdAt: Date | null
   updatedAt: Date | null
+  runPresetsJson: string | null
 }
 
 export type GraphDefinitionMaxAggregateOutputType = {
@@ -64,6 +65,7 @@ export type GraphDefinitionMaxAggregateOutputType = {
   userId: number | null
   createdAt: Date | null
   updatedAt: Date | null
+  runPresetsJson: string | null
 }
 
 export type GraphDefinitionCountAggregateOutputType = {
@@ -77,6 +79,7 @@ export type GraphDefinitionCountAggregateOutputType = {
   userId: number
   createdAt: number
   updatedAt: number
+  runPresetsJson: number
   _all: number
 }
 
@@ -106,6 +109,7 @@ export type GraphDefinitionMinAggregateInputType = {
   userId?: true
   createdAt?: true
   updatedAt?: true
+  runPresetsJson?: true
 }
 
 export type GraphDefinitionMaxAggregateInputType = {
@@ -119,6 +123,7 @@ export type GraphDefinitionMaxAggregateInputType = {
   userId?: true
   createdAt?: true
   updatedAt?: true
+  runPresetsJson?: true
 }
 
 export type GraphDefinitionCountAggregateInputType = {
@@ -132,6 +137,7 @@ export type GraphDefinitionCountAggregateInputType = {
   userId?: true
   createdAt?: true
   updatedAt?: true
+  runPresetsJson?: true
   _all?: true
 }
 
@@ -232,6 +238,7 @@ export type GraphDefinitionGroupByOutputType = {
   userId: number | null
   createdAt: Date
   updatedAt: Date
+  runPresetsJson: string | null
   _count: GraphDefinitionCountAggregateOutputType | null
   _avg: GraphDefinitionAvgAggregateOutputType | null
   _sum: GraphDefinitionSumAggregateOutputType | null
@@ -268,6 +275,7 @@ export type graphDefinitionWhereInput = {
   userId?: Prisma.IntNullableFilter<"graphDefinition"> | number | null
   createdAt?: Prisma.DateTimeFilter<"graphDefinition"> | Date | string
   updatedAt?: Prisma.DateTimeFilter<"graphDefinition"> | Date | string
+  runPresetsJson?: Prisma.StringNullableFilter<"graphDefinition"> | string | null
 }
 
 export type graphDefinitionOrderByWithRelationInput = {
@@ -281,6 +289,7 @@ export type graphDefinitionOrderByWithRelationInput = {
   userId?: Prisma.SortOrderInput | Prisma.SortOrder
   createdAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
+  runPresetsJson?: Prisma.SortOrderInput | Prisma.SortOrder
 }
 
 export type graphDefinitionWhereUniqueInput = Prisma.AtLeast<{
@@ -297,6 +306,7 @@ export type graphDefinitionWhereUniqueInput = Prisma.AtLeast<{
   userId?: Prisma.IntNullableFilter<"graphDefinition"> | number | null
   createdAt?: Prisma.DateTimeFilter<"graphDefinition"> | Date | string
   updatedAt?: Prisma.DateTimeFilter<"graphDefinition"> | Date | string
+  runPresetsJson?: Prisma.StringNullableFilter<"graphDefinition"> | string | null
 }, "id">
 
 export type graphDefinitionOrderByWithAggregationInput = {
@@ -310,6 +320,7 @@ export type graphDefinitionOrderByWithAggregationInput = {
   userId?: Prisma.SortOrderInput | Prisma.SortOrder
   createdAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
+  runPresetsJson?: Prisma.SortOrderInput | Prisma.SortOrder
   _count?: Prisma.graphDefinitionCountOrderByAggregateInput
   _avg?: Prisma.graphDefinitionAvgOrderByAggregateInput
   _max?: Prisma.graphDefinitionMaxOrderByAggregateInput
@@ -331,6 +342,7 @@ export type graphDefinitionScalarWhereWithAggregatesInput = {
   userId?: Prisma.IntNullableWithAggregatesFilter<"graphDefinition"> | number | null
   createdAt?: Prisma.DateTimeWithAggregatesFilter<"graphDefinition"> | Date | string
   updatedAt?: Prisma.DateTimeWithAggregatesFilter<"graphDefinition"> | Date | string
+  runPresetsJson?: Prisma.StringNullableWithAggregatesFilter<"graphDefinition"> | string | null
 }
 
 export type graphDefinitionCreateInput = {
@@ -343,6 +355,7 @@ export type graphDefinitionCreateInput = {
   userId?: number | null
   createdAt?: Date | string
   updatedAt?: Date | string
+  runPresetsJson?: string | null
 }
 
 export type graphDefinitionUncheckedCreateInput = {
@@ -356,6 +369,7 @@ export type graphDefinitionUncheckedCreateInput = {
   userId?: number | null
   createdAt?: Date | string
   updatedAt?: Date | string
+  runPresetsJson?: string | null
 }
 
 export type graphDefinitionUpdateInput = {
@@ -368,6 +382,7 @@ export type graphDefinitionUpdateInput = {
   userId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  runPresetsJson?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
 }
 
 export type graphDefinitionUncheckedUpdateInput = {
@@ -381,6 +396,7 @@ export type graphDefinitionUncheckedUpdateInput = {
   userId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  runPresetsJson?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
 }
 
 export type graphDefinitionCreateManyInput = {
@@ -394,6 +410,7 @@ export type graphDefinitionCreateManyInput = {
   userId?: number | null
   createdAt?: Date | string
   updatedAt?: Date | string
+  runPresetsJson?: string | null
 }
 
 export type graphDefinitionUpdateManyMutationInput = {
@@ -406,6 +423,7 @@ export type graphDefinitionUpdateManyMutationInput = {
   userId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  runPresetsJson?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
 }
 
 export type graphDefinitionUncheckedUpdateManyInput = {
@@ -419,6 +437,7 @@ export type graphDefinitionUncheckedUpdateManyInput = {
   userId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  runPresetsJson?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
 }
 
 export type graphDefinitionCountOrderByAggregateInput = {
@@ -432,6 +451,7 @@ export type graphDefinitionCountOrderByAggregateInput = {
   userId?: Prisma.SortOrder
   createdAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
+  runPresetsJson?: Prisma.SortOrder
 }
 
 export type graphDefinitionAvgOrderByAggregateInput = {
@@ -452,6 +472,7 @@ export type graphDefinitionMaxOrderByAggregateInput = {
   userId?: Prisma.SortOrder
   createdAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
+  runPresetsJson?: Prisma.SortOrder
 }
 
 export type graphDefinitionMinOrderByAggregateInput = {
@@ -465,6 +486,7 @@ export type graphDefinitionMinOrderByAggregateInput = {
   userId?: Prisma.SortOrder
   createdAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
+  runPresetsJson?: Prisma.SortOrder
 }
 
 export type graphDefinitionSumOrderByAggregateInput = {
@@ -487,6 +509,7 @@ export type graphDefinitionSelect<ExtArgs extends runtime.Types.Extensions.Inter
   userId?: boolean
   createdAt?: boolean
   updatedAt?: boolean
+  runPresetsJson?: boolean
 }, ExtArgs["result"]["graphDefinition"]>
 
 export type graphDefinitionSelectCreateManyAndReturn<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetSelect<{
@@ -500,6 +523,7 @@ export type graphDefinitionSelectCreateManyAndReturn<ExtArgs extends runtime.Typ
   userId?: boolean
   createdAt?: boolean
   updatedAt?: boolean
+  runPresetsJson?: boolean
 }, ExtArgs["result"]["graphDefinition"]>
 
 export type graphDefinitionSelectUpdateManyAndReturn<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetSelect<{
@@ -513,6 +537,7 @@ export type graphDefinitionSelectUpdateManyAndReturn<ExtArgs extends runtime.Typ
   userId?: boolean
   createdAt?: boolean
   updatedAt?: boolean
+  runPresetsJson?: boolean
 }, ExtArgs["result"]["graphDefinition"]>
 
 export type graphDefinitionSelectScalar = {
@@ -526,9 +551,10 @@ export type graphDefinitionSelectScalar = {
   userId?: boolean
   createdAt?: boolean
   updatedAt?: boolean
+  runPresetsJson?: boolean
 }
 
-export type graphDefinitionOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "name" | "description" | "graphJson" | "version" | "enabled" | "aiSessionId" | "userId" | "createdAt" | "updatedAt", ExtArgs["result"]["graphDefinition"]>
+export type graphDefinitionOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "name" | "description" | "graphJson" | "version" | "enabled" | "aiSessionId" | "userId" | "createdAt" | "updatedAt" | "runPresetsJson", ExtArgs["result"]["graphDefinition"]>
 
 export type $graphDefinitionPayload<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
   name: "graphDefinition"
@@ -547,6 +573,7 @@ export type $graphDefinitionPayload<ExtArgs extends runtime.Types.Extensions.Int
     userId: number | null
     createdAt: Date
     updatedAt: Date
+    runPresetsJson: string | null
   }, ExtArgs["result"]["graphDefinition"]>
   composites: {}
 }
@@ -980,6 +1007,7 @@ export interface graphDefinitionFieldRefs {
   readonly userId: Prisma.FieldRef<"graphDefinition", 'Int'>
   readonly createdAt: Prisma.FieldRef<"graphDefinition", 'DateTime'>
   readonly updatedAt: Prisma.FieldRef<"graphDefinition", 'DateTime'>
+  readonly runPresetsJson: Prisma.FieldRef<"graphDefinition", 'String'>
 }
     
 

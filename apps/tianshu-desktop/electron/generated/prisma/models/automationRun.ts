@@ -68,6 +68,8 @@ export type AutomationRunMinAggregateOutputType = {
   error: string | null
   startedAt: Date | null
   finishedAt: Date | null
+  inputJson: string | null
+  degraded: boolean | null
 }
 
 export type AutomationRunMaxAggregateOutputType = {
@@ -88,6 +90,8 @@ export type AutomationRunMaxAggregateOutputType = {
   error: string | null
   startedAt: Date | null
   finishedAt: Date | null
+  inputJson: string | null
+  degraded: boolean | null
 }
 
 export type AutomationRunCountAggregateOutputType = {
@@ -108,6 +112,8 @@ export type AutomationRunCountAggregateOutputType = {
   error: number
   startedAt: number
   finishedAt: number
+  inputJson: number
+  degraded: number
   _all: number
 }
 
@@ -154,6 +160,8 @@ export type AutomationRunMinAggregateInputType = {
   error?: true
   startedAt?: true
   finishedAt?: true
+  inputJson?: true
+  degraded?: true
 }
 
 export type AutomationRunMaxAggregateInputType = {
@@ -174,6 +182,8 @@ export type AutomationRunMaxAggregateInputType = {
   error?: true
   startedAt?: true
   finishedAt?: true
+  inputJson?: true
+  degraded?: true
 }
 
 export type AutomationRunCountAggregateInputType = {
@@ -194,6 +204,8 @@ export type AutomationRunCountAggregateInputType = {
   error?: true
   startedAt?: true
   finishedAt?: true
+  inputJson?: true
+  degraded?: true
   _all?: true
 }
 
@@ -301,6 +313,8 @@ export type AutomationRunGroupByOutputType = {
   error: string | null
   startedAt: Date
   finishedAt: Date | null
+  inputJson: string | null
+  degraded: boolean
   _count: AutomationRunCountAggregateOutputType | null
   _avg: AutomationRunAvgAggregateOutputType | null
   _sum: AutomationRunSumAggregateOutputType | null
@@ -344,6 +358,8 @@ export type automationRunWhereInput = {
   error?: Prisma.StringNullableFilter<"automationRun"> | string | null
   startedAt?: Prisma.DateTimeFilter<"automationRun"> | Date | string
   finishedAt?: Prisma.DateTimeNullableFilter<"automationRun"> | Date | string | null
+  inputJson?: Prisma.StringNullableFilter<"automationRun"> | string | null
+  degraded?: Prisma.BoolFilter<"automationRun"> | boolean
 }
 
 export type automationRunOrderByWithRelationInput = {
@@ -364,6 +380,8 @@ export type automationRunOrderByWithRelationInput = {
   error?: Prisma.SortOrderInput | Prisma.SortOrder
   startedAt?: Prisma.SortOrder
   finishedAt?: Prisma.SortOrderInput | Prisma.SortOrder
+  inputJson?: Prisma.SortOrderInput | Prisma.SortOrder
+  degraded?: Prisma.SortOrder
 }
 
 export type automationRunWhereUniqueInput = Prisma.AtLeast<{
@@ -387,6 +405,8 @@ export type automationRunWhereUniqueInput = Prisma.AtLeast<{
   error?: Prisma.StringNullableFilter<"automationRun"> | string | null
   startedAt?: Prisma.DateTimeFilter<"automationRun"> | Date | string
   finishedAt?: Prisma.DateTimeNullableFilter<"automationRun"> | Date | string | null
+  inputJson?: Prisma.StringNullableFilter<"automationRun"> | string | null
+  degraded?: Prisma.BoolFilter<"automationRun"> | boolean
 }, "id" | "sessionId">
 
 export type automationRunOrderByWithAggregationInput = {
@@ -407,6 +427,8 @@ export type automationRunOrderByWithAggregationInput = {
   error?: Prisma.SortOrderInput | Prisma.SortOrder
   startedAt?: Prisma.SortOrder
   finishedAt?: Prisma.SortOrderInput | Prisma.SortOrder
+  inputJson?: Prisma.SortOrderInput | Prisma.SortOrder
+  degraded?: Prisma.SortOrder
   _count?: Prisma.automationRunCountOrderByAggregateInput
   _avg?: Prisma.automationRunAvgOrderByAggregateInput
   _max?: Prisma.automationRunMaxOrderByAggregateInput
@@ -435,6 +457,8 @@ export type automationRunScalarWhereWithAggregatesInput = {
   error?: Prisma.StringNullableWithAggregatesFilter<"automationRun"> | string | null
   startedAt?: Prisma.DateTimeWithAggregatesFilter<"automationRun"> | Date | string
   finishedAt?: Prisma.DateTimeNullableWithAggregatesFilter<"automationRun"> | Date | string | null
+  inputJson?: Prisma.StringNullableWithAggregatesFilter<"automationRun"> | string | null
+  degraded?: Prisma.BoolWithAggregatesFilter<"automationRun"> | boolean
 }
 
 export type automationRunCreateInput = {
@@ -454,6 +478,8 @@ export type automationRunCreateInput = {
   error?: string | null
   startedAt?: Date | string
   finishedAt?: Date | string | null
+  inputJson?: string | null
+  degraded?: boolean
 }
 
 export type automationRunUncheckedCreateInput = {
@@ -474,6 +500,8 @@ export type automationRunUncheckedCreateInput = {
   error?: string | null
   startedAt?: Date | string
   finishedAt?: Date | string | null
+  inputJson?: string | null
+  degraded?: boolean
 }
 
 export type automationRunUpdateInput = {
@@ -493,6 +521,8 @@ export type automationRunUpdateInput = {
   error?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   startedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   finishedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  inputJson?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  degraded?: Prisma.BoolFieldUpdateOperationsInput | boolean
 }
 
 export type automationRunUncheckedUpdateInput = {
@@ -513,6 +543,8 @@ export type automationRunUncheckedUpdateInput = {
   error?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   startedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   finishedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  inputJson?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  degraded?: Prisma.BoolFieldUpdateOperationsInput | boolean
 }
 
 export type automationRunCreateManyInput = {
@@ -533,6 +565,8 @@ export type automationRunCreateManyInput = {
   error?: string | null
   startedAt?: Date | string
   finishedAt?: Date | string | null
+  inputJson?: string | null
+  degraded?: boolean
 }
 
 export type automationRunUpdateManyMutationInput = {
@@ -552,6 +586,8 @@ export type automationRunUpdateManyMutationInput = {
   error?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   startedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   finishedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  inputJson?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  degraded?: Prisma.BoolFieldUpdateOperationsInput | boolean
 }
 
 export type automationRunUncheckedUpdateManyInput = {
@@ -572,6 +608,8 @@ export type automationRunUncheckedUpdateManyInput = {
   error?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   startedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   finishedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  inputJson?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  degraded?: Prisma.BoolFieldUpdateOperationsInput | boolean
 }
 
 export type automationRunCountOrderByAggregateInput = {
@@ -592,6 +630,8 @@ export type automationRunCountOrderByAggregateInput = {
   error?: Prisma.SortOrder
   startedAt?: Prisma.SortOrder
   finishedAt?: Prisma.SortOrder
+  inputJson?: Prisma.SortOrder
+  degraded?: Prisma.SortOrder
 }
 
 export type automationRunAvgOrderByAggregateInput = {
@@ -624,6 +664,8 @@ export type automationRunMaxOrderByAggregateInput = {
   error?: Prisma.SortOrder
   startedAt?: Prisma.SortOrder
   finishedAt?: Prisma.SortOrder
+  inputJson?: Prisma.SortOrder
+  degraded?: Prisma.SortOrder
 }
 
 export type automationRunMinOrderByAggregateInput = {
@@ -644,6 +686,8 @@ export type automationRunMinOrderByAggregateInput = {
   error?: Prisma.SortOrder
   startedAt?: Prisma.SortOrder
   finishedAt?: Prisma.SortOrder
+  inputJson?: Prisma.SortOrder
+  degraded?: Prisma.SortOrder
 }
 
 export type automationRunSumOrderByAggregateInput = {
@@ -678,6 +722,8 @@ export type automationRunSelect<ExtArgs extends runtime.Types.Extensions.Interna
   error?: boolean
   startedAt?: boolean
   finishedAt?: boolean
+  inputJson?: boolean
+  degraded?: boolean
 }, ExtArgs["result"]["automationRun"]>
 
 export type automationRunSelectCreateManyAndReturn<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetSelect<{
@@ -698,6 +744,8 @@ export type automationRunSelectCreateManyAndReturn<ExtArgs extends runtime.Types
   error?: boolean
   startedAt?: boolean
   finishedAt?: boolean
+  inputJson?: boolean
+  degraded?: boolean
 }, ExtArgs["result"]["automationRun"]>
 
 export type automationRunSelectUpdateManyAndReturn<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetSelect<{
@@ -718,6 +766,8 @@ export type automationRunSelectUpdateManyAndReturn<ExtArgs extends runtime.Types
   error?: boolean
   startedAt?: boolean
   finishedAt?: boolean
+  inputJson?: boolean
+  degraded?: boolean
 }, ExtArgs["result"]["automationRun"]>
 
 export type automationRunSelectScalar = {
@@ -738,9 +788,11 @@ export type automationRunSelectScalar = {
   error?: boolean
   startedAt?: boolean
   finishedAt?: boolean
+  inputJson?: boolean
+  degraded?: boolean
 }
 
-export type automationRunOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "taskId" | "sessionId" | "workspaceId" | "attempt" | "triggerType" | "status" | "durationMs" | "promptTokens" | "completionTokens" | "graphId" | "graphTrace" | "graphJsonSnapshot" | "uitestResultJson" | "error" | "startedAt" | "finishedAt", ExtArgs["result"]["automationRun"]>
+export type automationRunOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "taskId" | "sessionId" | "workspaceId" | "attempt" | "triggerType" | "status" | "durationMs" | "promptTokens" | "completionTokens" | "graphId" | "graphTrace" | "graphJsonSnapshot" | "uitestResultJson" | "error" | "startedAt" | "finishedAt" | "inputJson" | "degraded", ExtArgs["result"]["automationRun"]>
 
 export type $automationRunPayload<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
   name: "automationRun"
@@ -763,6 +815,8 @@ export type $automationRunPayload<ExtArgs extends runtime.Types.Extensions.Inter
     error: string | null
     startedAt: Date
     finishedAt: Date | null
+    inputJson: string | null
+    degraded: boolean
   }, ExtArgs["result"]["automationRun"]>
   composites: {}
 }
@@ -1203,6 +1257,8 @@ export interface automationRunFieldRefs {
   readonly error: Prisma.FieldRef<"automationRun", 'String'>
   readonly startedAt: Prisma.FieldRef<"automationRun", 'DateTime'>
   readonly finishedAt: Prisma.FieldRef<"automationRun", 'DateTime'>
+  readonly inputJson: Prisma.FieldRef<"automationRun", 'String'>
+  readonly degraded: Prisma.FieldRef<"automationRun", 'Boolean'>
 }
     
 

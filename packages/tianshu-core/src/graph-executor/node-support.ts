@@ -35,6 +35,7 @@ import {
   ProviderRuntimeInfo,
   SkillInfo,
 } from "./ports";
+import { isDegradedTraceEntry } from "./trace-degraded";
 import { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import { GraphInterrupt } from "@langchain/langgraph";
 import { format as dateFnsFormat } from "date-fns";
@@ -77,13 +78,10 @@ export interface TraceEntry {
   interrupt?: { nodeId: string; summary: string };
 }
 
-/** success 且带 fallback 才是降级（失败轮、跳过轮都不算）。渲染层的
- *  trace-degrade.ts 有同一条规则的 isDegradedEntry——桌面侧有一条用例钉两份一致 */
-export function isDegradedTraceEntry(
-  entry: Pick<TraceEntry, "status" | "fallback">,
-): boolean {
-  return entry.status === "success" && Boolean(entry.fallback);
-}
+/** 降级判定住在叶子模块 trace-degraded.ts（零运行时依赖——桌面 uitest E2E 的
+ *  core shim 只拷得进它；工作流列表第 3 批自本文件原样搬出）。这里原位再导出：
+ *  executor 的再导出名单与既有引用方都不动 */
+export { isDegradedTraceEntry } from "./trace-degraded";
 
 export interface GraphRunParams {
   graph: GraphRow;

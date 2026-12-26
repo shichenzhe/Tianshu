@@ -15,6 +15,12 @@
  *    守卫静默断链（prisma 生成物豁免）；说明符认 TS 风格 `.js` 后缀
  *    （NodeNext 写法 `./x.js` 实指同名 `x.ts`）；拷贝件表 COPIED_DESKTOP
  *    的键须仍被冒烟脚本引用。
+ * 5. （工作流列表第 3 批）运行时闭包对 `@tianshu/core` 主入口的具名导入
+ *    （`import { x }` / `export { x } from`，带 `type` 修饰的不算）都必须
+ *    由冒烟的 core shim 提供——提供面 = shim 的 `export * from "./x"` 所指
+ *    拷贝件的运行时导出并集（沿相对 `export *` 递归到源文件）。缺了就是
+ *    node 链接期的 SyntaxError，整套冒烟 0 条 PASS；第 2 条只管子路径，管
+ *    不到主入口。导入名与导出名都走 typescript AST，不用正则猜。
  * 导入说明符用正则抽取：`import { type X }` 这类全类型具名导入按运行时
  * 导入多算——守卫宁严勿漏。
  */
@@ -211,6 +217,220 @@ function nonErasable(files: string[]): string[] {
     });
 }
 
+/* ---------- 第 5 条：@tianshu/core 主入口具名导入 × core shim 提供面 ----------
+ * 全部走 typescript AST：导入名取自 ImportDeclaration / ExportDeclaration，
+ * 导出名取自带 export 修饰的声明与再导出语句。 */
+
+const CORE_MAIN = "@tianshu/core";
+/** shim 在磁盘外的虚拟落点——providedExports 递归时凭它认出「正从 shim 出发」 */
+const SHIM_FILE = path.join(DESKTOP_ROOT, "(core-shim.mjs)");
+
+const parseModule = (file: string, text: string): ts.SourceFile =>
+  ts.createSourceFile(
+    file,
+    text,
+    ts.ScriptTarget.Latest,
+    true,
+    file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+  );
+
+const modifierKinds = (node: ts.Node): ts.SyntaxKind[] =>
+  (ts.getModifiers(node) ?? []).map((m) => m.kind);
+
+/** 绑定模式里的绑定名（`export const { a, b: c } = …`，数组解构与嵌套同理） */
+function bindingNames(name: ts.BindingName): string[] {
+  if (ts.isIdentifier(name)) return [name.text];
+  return name.elements.flatMap((el) =>
+    ts.isOmittedExpression(el) ? [] : bindingNames(el.name),
+  );
+}
+
+interface ModuleExports {
+  /** 本文件自己声明的运行时导出名（含 `export default`） */
+  own: string[];
+  /** `export { a, b } from "…"`——这些名字由本文件对外提供 */
+  reexported: string[];
+  /** `export * from "…"` 的说明符——要沿它递归才知道提供了什么 */
+  stars: string[];
+}
+
+/** 一个模块运行时对外提供什么：`export type` / interface / `declare` 没有
+ *  运行时导出，不算；`export { type X }` 的 type 项不算 */
+function exportsOf(file: string, text: string): ModuleExports {
+  const out: ModuleExports = { own: [], reexported: [], stars: [] };
+  const specText = (node: ts.ImportDeclaration | ts.ExportDeclaration) =>
+    node.moduleSpecifier !== undefined &&
+    ts.isStringLiteral(node.moduleSpecifier)
+      ? node.moduleSpecifier.text
+      : null;
+  for (const st of parseModule(file, text).statements) {
+    if (ts.isExportDeclaration(st)) {
+      const from = specText(st);
+      if (st.exportClause && ts.isNamedExports(st.exportClause)) {
+        for (const s of st.exportClause.elements) {
+          if (!s.isTypeOnly && !st.isTypeOnly) {
+            (from === null ? out.own : out.reexported).push(s.name.text);
+          }
+        }
+      } else if (st.exportClause && ts.isNamespaceExport(st.exportClause)) {
+        (from === null ? out.own : out.reexported).push(
+          st.exportClause.name.text,
+        );
+      } else if (from !== null) {
+        out.stars.push(from);
+      }
+    } else if (ts.isExportAssignment(st)) {
+      out.own.push(st.isExportEquals ? "export=" : "default");
+    } else if (hasRuntimeExport(st)) {
+      if (ts.isVariableStatement(st)) {
+        for (const d of st.declarationList.declarations) {
+          out.own.push(...bindingNames(d.name));
+        }
+      } else if ("name" in st && st.name !== undefined) {
+        out.own.push(
+          modifierKinds(st).includes(ts.SyntaxKind.DefaultKeyword)
+            ? "default"
+            : (st.name as ts.Identifier | ts.StringLiteral).text,
+        );
+      }
+    }
+  }
+  return out;
+}
+
+/** 带运行时导出的声明：有 export 修饰，且不是 declare / 类型别名 / interface */
+function hasRuntimeExport(node: ts.Node): boolean {
+  const kinds = modifierKinds(node);
+  return (
+    kinds.includes(ts.SyntaxKind.ExportKeyword) &&
+    !kinds.includes(ts.SyntaxKind.DeclareKeyword) &&
+    !ts.isTypeAliasDeclaration(node) &&
+    !ts.isInterfaceDeclaration(node)
+  );
+}
+
+/** 从一段模块文本出发算它运行时对外提供的导出名：自己的声明 + 具名再导出 +
+ *  沿 `export * from "…"` 递归（说明符交给 resolve 换成磁盘文件，换不出的
+ *  不展开——bare 包说明符的 `export *` 归调用方另行断言） */
+function providedExports(
+  text: string,
+  file: string,
+  resolve: (fromFile: string, spec: string) => string | null,
+): { provided: Set<string>; unresolvedStars: string[] } {
+  const provided = new Set<string>();
+  const unresolvedStars: string[] = [];
+  const seen = new Set<string>();
+  const visit = (current: string, source: string): void => {
+    if (seen.has(current)) return;
+    seen.add(current);
+    const { own, reexported, stars } = exportsOf(current, source);
+    for (const name of [...own, ...reexported]) provided.add(name);
+    for (const spec of stars) {
+      const target = resolve(current, spec);
+      if (target === null) {
+        unresolvedStars.push(
+          `${current === file ? "shim" : repoRel(current)} → ${spec}`,
+        );
+      } else {
+        visit(target, fs.readFileSync(target, "utf8"));
+      }
+    }
+  };
+  visit(file, text);
+  return { provided, unresolvedStars };
+}
+
+/** 闭包文件对 `@tianshu/core` 主入口的运行时具名导入：`import { x }` 取 x、
+ *  `export { x } from` 取 x（都剥掉 `type` 修饰的项与整条 `import type`）；
+ *  默认导入记作 default；`import * as ns` / `export * from` 认不出名字，不列 */
+function mainEntryImports(file: string): string[] {
+  const names: string[] = [];
+  const specText = (node: ts.ImportDeclaration | ts.ExportDeclaration) =>
+    node.moduleSpecifier !== undefined &&
+    ts.isStringLiteral(node.moduleSpecifier)
+      ? node.moduleSpecifier.text
+      : null;
+  for (const st of parseModule(file, fs.readFileSync(file, "utf8"))
+    .statements) {
+    const from =
+      ts.isImportDeclaration(st) || ts.isExportDeclaration(st)
+        ? specText(st)
+        : null;
+    if (from !== CORE_MAIN) continue;
+    if (ts.isImportDeclaration(st)) {
+      const clause = st.importClause;
+      if (clause === undefined || clause.isTypeOnly) continue;
+      if (clause.name !== undefined) names.push("default");
+      if (clause.namedBindings && ts.isNamedImports(clause.namedBindings)) {
+        for (const s of clause.namedBindings.elements) {
+          if (!s.isTypeOnly) names.push((s.propertyName ?? s.name).text);
+        }
+      }
+    } else if (
+      !st.isTypeOnly &&
+      st.exportClause &&
+      ts.isNamedExports(st.exportClause)
+    ) {
+      for (const s of st.exportClause.elements) {
+        if (!s.isTypeOnly) names.push((s.propertyName ?? s.name).text);
+      }
+    }
+  }
+  return names;
+}
+
+/** 剥掉表达式外层的括号 / `as` / 非空断言等包装 */
+function unwrapExpression(node: ts.Expression): ts.Expression {
+  let cur = node;
+  while (
+    ts.isParenthesizedExpression(cur) ||
+    ts.isNonNullExpression(cur) ||
+    ts.isAsExpression(cur) ||
+    ts.isSatisfiesExpression(cur) ||
+    ts.isTypeAssertionExpression(cur)
+  ) {
+    cur = cur.expression;
+  }
+  return cur;
+}
+
+/** 冒烟脚本写 core-shim.mjs 的那一行——
+ *  writeFileSync(path.join(hooksDir, "core-shim.mjs"), [ … ].join("\n"))：
+ *  取数组字面量里的字符串项（每项是 shim 的一行）。取不到返回空数组 */
+function shimLines(script: string): string[] {
+  let lines: string[] = [];
+  const visit = (node: ts.Node): void => {
+    if (
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === "writeFileSync" &&
+      node.arguments[0] !== undefined &&
+      ts.isCallExpression(node.arguments[0]) &&
+      node.arguments[0].arguments.some(
+        (arg) => ts.isStringLiteral(arg) && arg.text === "core-shim.mjs",
+      ) &&
+      node.arguments[1] !== undefined
+    ) {
+      const joined = unwrapExpression(node.arguments[1]);
+      if (
+        ts.isCallExpression(joined) &&
+        ts.isPropertyAccessExpression(joined.expression) &&
+        joined.expression.name.text === "join"
+      ) {
+        const array = unwrapExpression(joined.expression.expression);
+        if (ts.isArrayLiteralExpression(array)) {
+          lines = array.elements.flatMap((el) =>
+            ts.isStringLiteral(el) ? [el.text] : [],
+          );
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(parseModule(ENTRY, script));
+  return lines;
+}
+
 describe("uitest E2E 冒烟的运行时模块图", () => {
   const script = fs.readFileSync(path.join(DESKTOP_ROOT, ENTRY), "utf8");
   const stubbed = new Set(
@@ -282,6 +502,46 @@ describe("uitest E2E 冒烟的运行时模块图", () => {
     );
     expect(unregistered).toEqual([]);
   });
+
+  it("运行时闭包对 @tianshu/core 主入口的具名导入都由 core shim 提供（缺导出 = node 链接期 SyntaxError，整套冒烟 0 条 PASS）", () => {
+    // 冒烟按 basename 把 copyCoreFile 的源文件落进 hooksDir，shim 的
+    // `export * from "./x.ts"` 即指那份拷贝件；拷贝件里再出现的相对再导出
+    // 回源码树解析（导出面与 import 改写无关）
+    const copyByBasename = new Map(
+      coreRoots.map((root) => [path.basename(root), root] as const),
+    );
+    const resolve = (fromFile: string, spec: string): string | null =>
+      fromFile === SHIM_FILE
+        ? (copyByBasename.get(path.basename(spec)) ?? null)
+        : resolveRelative(fromFile, spec);
+    // 自检：shim 源码取到了（冒烟改了写法而 shimLines 没跟上时，下面两条断言
+    // 会拿空提供面去比、整片假红——不如红在这里点名）
+    const lines = shimLines(script);
+    expect(
+      lines.length,
+      "没从冒烟脚本取到 core-shim.mjs 的源码（写法变了？shimLines 要跟着改）",
+    ).toBeGreaterThan(0);
+    const shim = lines.join("\n");
+    const { provided, unresolvedStars } = providedExports(
+      shim,
+      SHIM_FILE,
+      resolve,
+    );
+    // shim 链上出现指向裸包的 `export *`（或别的解析不出文件的说明符）：
+    // 这里不展开、提供面就少一截，断言会假红——点名让人来扩守卫
+    expect(
+      unresolvedStars,
+      "shim 链上有守卫不展开的 export * from（裸包说明符 / 解析落空）",
+    ).toEqual([]);
+    const unprovided = [...desktop.files, ...coreFiles]
+      .flatMap((file) => mainEntryImports(file).map((name) => ({ file, name })))
+      .filter(({ name }) => !provided.has(name))
+      .map(({ file, name }) => `${repoRel(file)} → ${name}`);
+    expect(
+      unprovided,
+      "闭包自 @tianshu/core 主入口具名导入、但 core shim 不提供的名字（导入方 → 名字）",
+    ).toEqual([]);
+  }, 30_000);
 
   it("redirects 指向的 .ts 拷贝件都在已知范围（core 拷贝件 ∪ COPIED_DESKTOP）", () => {
     const coreNames = new Set(coreRoots.map((root) => path.basename(root)));

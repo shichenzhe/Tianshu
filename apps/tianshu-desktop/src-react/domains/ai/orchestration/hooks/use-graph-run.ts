@@ -72,7 +72,7 @@ export interface GraphRunTracker {
     inputs: Record<string, unknown>,
     workspaceId: number,
   ) => Promise<void>;
-  /** 中断在途的手工试运行 */
+  /** 中断在途的手工运行（试运行或续跑） */
   abort: () => Promise<void>;
   /** 改为跟踪某一次运行（最近运行表点行） */
   track: (runId: number) => void;

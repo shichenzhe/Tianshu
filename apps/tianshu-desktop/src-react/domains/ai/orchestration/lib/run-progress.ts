@@ -146,7 +146,7 @@ export function progressRowsOf(args: ProgressArgs): ProgressRow[] {
 
 /** 库内 graphJson 的节点清单。开始节点不列：它是参数载体，执行核对它直通——不写
  *  轨迹条目与节点行，却照常推它的状态事件；它的 id 仍算「图里有」，事件才不会把它
- *  落进清单末尾。坏 JSON 按没有节点 */
+ *  落进清单末尾 */
 interface GraphNodes {
   /** 要列出的节点（开始节点除外），顺序即图内顺序 */
   nodes: GraphNodeRef[];
@@ -156,6 +156,7 @@ interface GraphNodes {
 
 const NO_NODES: GraphNodes = { nodes: [], ids: new Set() };
 
+/** 库内 graphJson → 节点清单（开始节点的处理见 GraphNodes）；坏 JSON 按没有节点 */
 function nodesOf(graphJson: string): GraphNodes {
   let nodes: unknown;
   try {

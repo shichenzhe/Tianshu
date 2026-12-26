@@ -28,7 +28,7 @@ const event = (
   status: RunNodeEvent["status"],
 ): RunNodeEvent => ({ runId, nodeId, status });
 
-/** 每张图都有的开始节点排在最前：执行核对它直通（不写轨迹与节点行），但照常推它的状态事件 */
+/** schema 归一时自动补的开始节点排在最前：执行核对它直通（不写轨迹与节点行），但照常推它的状态事件 */
 const GRAPH = JSON.stringify({
   nodes: [
     { id: "start", name: "开始", kind: "start" },

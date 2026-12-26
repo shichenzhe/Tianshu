@@ -3,7 +3,7 @@
  * GraphListView 表格化（工作流列表第 1 批，设计 §5 / §11 第 1–3 条）：表格各列与
  * 「最近运行」的各种表现；搜索框按名称过滤、只有空白等于没搜、输入法合成期间不过滤；
  * 行上各走各的通道；批量模式；远程主机。真实 i18n（zh-CN）据文案断言；IPC 整体
- * 替身（invoke 按通道回数据）；两个弹窗换成本地替身（只看打开与传入的图）。
+ * 替身（invoke 按通道回数据）；运行抽屉换成本地替身（只看打开、传入的图与初始定位）。
  */
 import {
   act,
@@ -35,25 +35,19 @@ const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/ipc", () => ({ invoke, on: () => () => {} }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock(
-  "../../src-react/domains/ai/orchestration/components/GraphTestRunDialog",
+  "../../src-react/domains/ai/orchestration/components/graph-run-drawer",
   () => ({
-    default: (props: { graphId: number }) => (
-      <div
-        role="dialog"
-        aria-label="test-run"
-      >{`test-run:${props.graphId}`}</div>
-    ),
-  }),
-);
-vi.mock(
-  "../../src-react/domains/ai/orchestration/components/GraphRunHistoryDialog",
-  () => ({
-    default: (props: { graphId: number }) => (
-      <div
-        role="dialog"
-        aria-label="run-history"
-      >{`run-history:${props.graphId}`}</div>
-    ),
+    // 同真抽屉的契约：open 为 false 时什么都不渲染
+    default: (props: {
+      graphId: number;
+      initialSection: string;
+      open: boolean;
+    }) =>
+      props.open ? (
+        <div role="dialog" aria-label="run-drawer">
+          {`run-drawer:${props.graphId}:${props.initialSection}`}
+        </div>
+      ) : null,
   }),
 );
 
@@ -114,6 +108,7 @@ function renderPage(rows: GraphRecord[]) {
       </MemoryRouter>
     </QueryClientProvider>,
   );
+  return client;
 }
 
 const rowOf = (id: number) => screen.getByTestId(`graph-row-${id}`);
@@ -200,7 +195,7 @@ describe("工作流列表表格", () => {
     expect(rowOf(2)).toBeTruthy();
   });
 
-  it("行上的操作各走各的通道：名称进编辑器、运行与运行记录打开对应弹窗、导出、启停、删除", async () => {
+  it("行上的操作各走各的通道：名称进编辑器、运行与运行记录打开运行抽屉、导出、启停、删除", async () => {
     renderPage([graph(7, "日报")]);
     await screen.findByRole("table");
     const row = rowOf(7);
@@ -209,10 +204,12 @@ describe("工作流列表表格", () => {
       "/module/ai/graphs/7",
     );
     fireEvent.click(within(row).getByRole("button", { name: "运行" }));
-    expect(screen.getByLabelText("test-run").textContent).toBe("test-run:7");
+    expect(screen.getByLabelText("run-drawer").textContent).toBe(
+      "run-drawer:7:input",
+    );
     fireEvent.click(within(row).getByRole("button", { name: "运行记录" }));
-    expect(screen.getByLabelText("run-history").textContent).toBe(
-      "run-history:7",
+    expect(screen.getByLabelText("run-drawer").textContent).toBe(
+      "run-drawer:7:history",
     );
     fireEvent.click(within(row).getByRole("button", { name: "导出 JSON" }));
     await waitFor(() =>
@@ -247,7 +244,7 @@ describe("工作流列表表格", () => {
     expect(screen.getByText("已选 0 个")).toBeTruthy();
   });
 
-  it("远程主机：最近运行一列是「—」、不出「导出 JSON」，其余照常", async () => {
+  it("远程主机：最近运行一列是「—」、不出「导出 JSON」「导入」「批量管理」，其余照常", async () => {
     renderPage([graph(1, "日报", { lastRun: lastRun() }), graph(2, "周报")]);
     await screen.findByRole("table");
     act(() =>
@@ -256,7 +253,48 @@ describe("工作流列表表格", () => {
     expect(within(rowOf(1)).getByText("—")).toBeTruthy();
     expect(within(rowOf(2)).getByText("—")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "导出 JSON" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "导入" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "批量管理" })).toBeNull();
     expect(within(rowOf(1)).getByRole("button", { name: "运行" })).toBeTruthy();
+  });
+
+  it("没有图时的空态：「导入」只在本地主机出，新建与模板照常", async () => {
+    renderPage([]);
+    expect(await screen.findByText("暂无工作流")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "导入" })).toBeTruthy();
+    cleanup();
+    useHostStore.setState({ activeHost: { kind: "remote", connId: "c1" } });
+    renderPage([]);
+    expect(await screen.findByText("暂无工作流")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "导入" })).toBeNull();
+    expect(screen.getByRole("button", { name: "去创建" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "从模板新建" })).toBeTruthy();
+  });
+
+  it("抽屉开着的时候列表重取（任何运行开始 / 结束）：抽屉不关", async () => {
+    const client = renderPage([graph(1, "日报")]);
+    await screen.findByRole("table");
+    fireEvent.click(within(rowOf(1)).getByRole("button", { name: "运行" }));
+    expect(screen.getByLabelText("run-drawer").textContent).toBe(
+      "run-drawer:1:input",
+    );
+    invoke.mockClear();
+    // 重取带回一行新图，让「界面已经换成重取结果」有一处看得见的地方
+    invoke.mockImplementation(async (channel: string) =>
+      channel === "orchestration:list"
+        ? [graph(1, "日报"), graph(2, "周报")]
+        : [],
+    );
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ["orchestration", "graphs"] });
+    });
+    // React Query 把变化通知给界面排在下一个宏任务：等到列表真的换成了重取的
+    // 数据再断言，否则「抽屉还在」只是界面还没重渲染
+    await screen.findByTestId("graph-row-2");
+    expect(invoke).toHaveBeenCalledWith("orchestration:list");
+    expect(screen.getByLabelText("run-drawer").textContent).toBe(
+      "run-drawer:1:input",
+    );
   });
 
   it("行里的控件都落在单元格里：<tr> 的直接子元素只有 <td>（开关、按钮不直接挂在行下），批量模式列数不变", async () => {

@@ -3,7 +3,8 @@
  * 编排图列表(spec §6；工作流列表第 1 批表格化)：表格(名称/节点/最近运行/启用/
  * 操作) + 工具栏(新建入口/批量管理/搜索)——新建直接进 graphs/new；模板下拉
  * navigate 时 state 携 graphTemplate 预填(Task 13 编辑器消费)。删除捕获
- * GRAPH_IN_USE 前缀展示引用任务清单。
+ * GRAPH_IN_USE 前缀展示引用任务清单。行上的「运行」与「运行记录」打开运行抽屉
+ * (工作流列表第 2 批)。
  */
 import { useDeferredValue, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -41,17 +42,16 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useHostStore } from "@/domains/ai/host-routing/host.store";
 import { useSearchInput } from "@/domains/ai/uitest/hooks/use-search-input";
-import { parseInputSchema } from "../api/graph.schema";
 import {
   GRAPH_IN_USE_ERROR,
   GraphApi,
   type GraphRecord,
 } from "../api/orchestration.api";
-import GraphRunHistoryDialog from "../components/GraphRunHistoryDialog";
-import GraphTestRunDialog from "../components/GraphTestRunDialog";
 import { GraphListToolbar } from "../components/graph-list-toolbar";
+import GraphRunDrawer from "../components/graph-run-drawer";
 import GraphTable from "../components/graph-table";
 import { useGraphExport } from "../hooks/use-graph-row-actions";
+import type { RunDrawerSection } from "../lib/run-progress";
 
 /** 图编辑器路由基址（:id 为数字或 new 新建态，Task 13 处理） */
 const GRAPHS_BASE = "/module/ai/graphs";
@@ -65,6 +65,13 @@ const TEMPLATE_ICONS: Record<string, typeof Workflow> = {
   database: Database,
   table: Table,
 };
+
+/** 运行抽屉的目标：存打开那一刻的图记录——列表重取不影响正在用的抽屉 */
+interface DrawerTarget {
+  graph: GraphRecord;
+  section: RunDrawerSection;
+  open: boolean;
+}
 
 /** 图列表 query（graphs-changed 事件失效在 app 级
  *  registerQueryInvalidation 常驻注册，不随组件卸载丢事件） */
@@ -148,12 +155,8 @@ export default function GraphListView({
   const exportGraph = useGraphExport();
   const [pendingDelete, setPendingDelete] = useState<GraphRecord>();
   const [deleting, setDeleting] = useState(false);
-  // 手动执行目标：非空即开试运行弹窗（传库内已存 graphJson，非编辑草稿）
-  const [pendingRun, setPendingRun] = useState<GraphRecord>();
-  // 运行记录目标：非空即开运行历史弹窗
-  const [pendingHistory, setPendingHistory] = useState<GraphRecord | null>(
-    null,
-  );
+  // 运行抽屉的目标：非空即挂着抽屉（跑库内已存 graphJson，非编辑草稿）
+  const [drawer, setDrawer] = useState<DrawerTarget | null>(null);
   // 批量导出：批量模式 + 选中集合（页面自包含，不入全局 store）
   const [batchMode, setBatchMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
@@ -268,19 +271,6 @@ export default function GraphListView({
     });
   }
 
-  /** 库内 graphJson → typed 输入字段清单（切片 D：parseInputSchema 归一；
-   *  容错：解析失败按无变量） */
-  function fieldsOf(record: GraphRecord) {
-    try {
-      const schema = JSON.parse(record.graphJson).inputSchema;
-      return schema && typeof schema === "object"
-        ? parseInputSchema(schema)
-        : [];
-    } catch {
-      return [];
-    }
-  }
-
   const term = useDeferredValue(search.trim().toLowerCase());
   const visible = term
     ? graphs.filter((g) => g.name.toLowerCase().includes(term))
@@ -328,10 +318,13 @@ export default function GraphListView({
             {t("chat:orchestration.emptyAction")}
           </Button>
           <TemplateMenuButton />
-          <Button variant="outline" onClick={() => void handleImport()}>
-            <Upload className="h-4 w-4 mr-1" />
-            {t("chat:orchestration.importAction")}
-          </Button>
+          {/* 导入是本机文件系统的事，远程主机下只会报错（同工具栏） */}
+          {!isRemote && (
+            <Button variant="outline" onClick={() => void handleImport()}>
+              <Upload className="h-4 w-4 mr-1" />
+              {t("chat:orchestration.importAction")}
+            </Button>
+          )}
         </div>
       </div>
     );
@@ -344,6 +337,7 @@ export default function GraphListView({
       {/* 新建入口：空白直接进编辑器；模板预填经路由 state 传递 */}
       <GraphListToolbar
         graphCount={graphs.length}
+        remote={isRemote}
         batchMode={batchMode}
         onCreate={() => navigate(`${GRAPHS_BASE}/new`)}
         onImport={() => void handleImport()}
@@ -404,8 +398,9 @@ export default function GraphListView({
           remote={isRemote}
           actions={{
             open: (graph) => navigate(`${GRAPHS_BASE}/${graph.id}`),
-            run: setPendingRun,
-            history: setPendingHistory,
+            run: (graph) => setDrawer({ graph, section: "input", open: true }),
+            history: (graph) =>
+              setDrawer({ graph, section: "history", open: true }),
             exportJson: (graph) => void exportGraph(graph),
             remove: setPendingDelete,
           }}
@@ -445,32 +440,19 @@ export default function GraphListView({
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* 手动执行：复用编辑器试运行弹窗，draftJson 传库内已存版本；
-       * 触发成功即切运行历史弹窗（running 徽标 + 收尾自动刷新，供结果查看） */}
-      {pendingRun && (
-        <GraphTestRunDialog
-          graphId={pendingRun.id}
-          draftJson={pendingRun.graphJson}
-          fields={fieldsOf(pendingRun)}
-          open={pendingRun !== undefined}
-          onOpenChange={(open) => {
-            if (!open) {
-              setPendingRun(undefined);
-            }
-          }}
-          onStarted={() => setPendingHistory(pendingRun)}
-        />
-      )}
-      {/* 运行记录：复用编辑器运行历史弹窗（分页 + 行展开轨迹） */}
-      {pendingHistory && (
-        <GraphRunHistoryDialog
-          graphId={pendingHistory.id}
-          open={pendingHistory !== null}
-          onOpenChange={(open) => {
-            if (!open) {
-              setPendingHistory(null);
-            }
-          }}
+      {/* 运行抽屉：关掉后组件留着（open=false 时它什么都不渲染），下一次打开
+       * 换目标；目标存的是打开那一刻的图记录，列表重取不动正在用的抽屉 */}
+      {drawer && (
+        <GraphRunDrawer
+          graphId={drawer.graph.id}
+          graphName={drawer.graph.name}
+          graphJson={drawer.graph.graphJson}
+          lastRun={drawer.graph.lastRun}
+          initialSection={drawer.section}
+          open={drawer.open}
+          onOpenChange={(open) =>
+            setDrawer((current) => (current ? { ...current, open } : current))
+          }
         />
       )}
     </div>

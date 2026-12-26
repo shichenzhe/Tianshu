@@ -1,17 +1,14 @@
 // src-react/domains/ai/orchestration/components/GraphTestRunDialog.tsx
 /** 试运行弹窗(spec §5 手动触发)：inputSchema 变量表单 + workspace
  * 下拉(共享 ["workspaces"] 缓存)→ GraphApi.runTest 触发即返回；编辑器传
- * 当前草稿 draftJson（试改后的图），列表页传库内已存 graphJson；错误映射
- * GRAPH_ALREADY_RUNNING/WORKSPACE_NOT_FOUND/兜底 failed。
+ * 当前草稿 draftJson（试改后的图）；错误映射 GRAPH_ALREADY_RUNNING/
+ * WORKSPACE_NOT_FOUND/兜底 failed。
  * typed 输入（切片 D）：fields（parseInputSchema 归一）按类型分流控件——
  * number 用 type=number、enum 用 Select、boolean 用 Switch、date 用日期
  * 控件（均项目既有组件零新依赖），default 预填；required 缺值禁跑（入口
  * 侧 runTest 归一双保险）。legacy variables（纯名称）按 string 字段兜底。
  * json（2026-11-05）：多行文本域编辑紧凑 JSON 文本，required 判满须可
  * parse 为容器（标量/非法禁跑），提交 parse 为容器原生值上送。
- * onStarted（触发成功即切历史）：runTest 成功后随关弹窗回调——列表页
- * 据此直接弹运行历史（running 徽标 + 收尾事件自动刷新，供结果查看）；
- * 编辑器调用点不传，行为不变。
  * 表单共用（工作流列表第 2 批）：变量表单与工作空间下拉抽成受控的
  * GraphRunInputForm，判满 / 缺省值 / 载荷构造与错误分流分别在
  * lib/graph-run-input、lib/run-test-error——列表页的运行抽屉共用同一份；
@@ -73,7 +70,6 @@ export default function GraphTestRunDialog({
   fields,
   open,
   onOpenChange,
-  onStarted,
 }: {
   graphId: number;
   draftJson: string;
@@ -83,8 +79,6 @@ export default function GraphTestRunDialog({
   fields?: NormalizedInputField[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** 触发成功回调（列表页切运行历史弹窗用；缺席不影响既有行为） */
-  onStarted?: () => void;
 }) {
   const { t } = useTranslation(["chat"]);
   const queryClient = useQueryClient();
@@ -110,7 +104,6 @@ export default function GraphTestRunDialog({
       await GraphApi.runTest(graphId, inputs, workspaceId, draftJson);
       toast.success(t("chat:orchestration.testRun.started"));
       onOpenChange(false);
-      onStarted?.();
       await queryClient.invalidateQueries({ queryKey: ["orchestration"] });
     } catch (e) {
       toast.error(mapRunTestError(e, t));

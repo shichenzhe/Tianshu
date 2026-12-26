@@ -4,7 +4,7 @@
  * launchTestRun 的返回值）。
  */
 import { describe, expect, it } from "vitest";
-import { trackedRunId } from "../../electron/domains/ai/orchestration/graph-inflight";
+import { trackedRunId } from "../../electron/domains/ai/orchestration/tracked-run-id";
 
 /** 等 unhandledRejection 的派发时机过去（Node 在本轮微队列排空后派发） */
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));

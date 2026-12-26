@@ -1362,14 +1362,20 @@ export default class GraphRepository {
         tracked.reject(e);
         return "failed";
       })
-      .finally(() => {
-        // NF-10：任务占位随收尾链提交后释放（executeGraphRun settle 时
-        // advanceTask 已落库——此后 tick 读到的相位已前进，窗口不存在）
-        if (task) {
-          inflight.delete(task.id);
-        }
-        graphTestInflight.delete(graph.id);
-      });
+      .finally(() => this.releaseResumeSlots(graph.id, task));
     return tracked.promise;
+  }
+
+  /** 断点续跑的两表释放（launchResumeRun 的 finally 段，review NF-10）：任务占位随
+   *  收尾链提交后释放（executeGraphRun settle 时 advanceTask 已落库——此后 tick 读到
+   *  的相位已前进，窗口不存在），再释放图占位。catch/异常路径均经 finally，无泄漏面 */
+  private releaseResumeSlots(
+    graphId: number,
+    task: AutomationTaskRow | null,
+  ): void {
+    if (task) {
+      inflight.delete(task.id);
+    }
+    graphTestInflight.delete(graphId);
   }
 }

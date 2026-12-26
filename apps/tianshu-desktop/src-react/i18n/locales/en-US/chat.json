@@ -1644,7 +1644,9 @@
       "progressTitle": "Progress and result",
       "traceTitle": "Node trace",
       "recentRuns": "Recent runs",
-      "inflightHint": "A manual run is in progress. You can start another one after it finishes."
+      "inflightHint": "A manual run is in progress. You can start another one after it finishes.",
+      "presetLimit": "Up to {{limit}} presets — delete one you no longer need first",
+      "presetInvalid": "The preset was not saved: the name is at most 50 characters and every input must be a valid value"
     }
   },
   "panel": {

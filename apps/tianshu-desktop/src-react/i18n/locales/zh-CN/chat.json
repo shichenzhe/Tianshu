@@ -1644,7 +1644,9 @@
       "progressTitle": "进度与结果",
       "traceTitle": "节点轨迹",
       "recentRuns": "最近运行",
-      "inflightHint": "有一次手工运行正在进行，结束后才能再次运行"
+      "inflightHint": "有一次手工运行正在进行，结束后才能再次运行",
+      "presetLimit": "预设最多 {{limit}} 组，先删掉不用的再存",
+      "presetInvalid": "预设没存上：名称最长 50 字，每个输入都得是合法的值"
     }
   },
   "panel": {

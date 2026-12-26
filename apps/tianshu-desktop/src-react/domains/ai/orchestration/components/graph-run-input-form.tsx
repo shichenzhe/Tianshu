@@ -32,6 +32,7 @@ import { parseJsonContainer } from "../lib/graph-run-input";
 
 export interface GraphRunInputFormProps {
   fields: NormalizedInputField[];
+  /** 表单态：json 字段的值必须是 JSON 文本（传容器会渲染成 [object Object]） */
   values: Record<string, GraphInputValue>;
   onValuesChange: (next: Record<string, GraphInputValue>) => void;
   workspaceId: number | null;

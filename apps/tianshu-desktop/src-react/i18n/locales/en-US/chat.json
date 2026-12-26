@@ -1638,7 +1638,8 @@
       "viewRun": "View",
       "prevPage": "Previous page",
       "nextPage": "Next page",
-      "pageIndicator": "Page {{page}} of {{total}}"
+      "pageIndicator": "Page {{page}} of {{total}}",
+      "historyLoadFailed": "Could not load recent runs: {{message}}"
     }
   },
   "panel": {

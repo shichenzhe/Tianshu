@@ -1638,7 +1638,8 @@
       "viewRun": "查看",
       "prevPage": "上一页",
       "nextPage": "下一页",
-      "pageIndicator": "第 {{page}} / {{total}} 页"
+      "pageIndicator": "第 {{page}} / {{total}} 页",
+      "historyLoadFailed": "运行记录读取失败：{{message}}"
     }
   },
   "panel": {

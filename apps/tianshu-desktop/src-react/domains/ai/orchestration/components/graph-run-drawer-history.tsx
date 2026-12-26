@@ -13,9 +13,9 @@
  * - 状态格同运行记录弹窗：失败的原因、挂起的说明挂在徽标的悬停上；轨迹里有节点
  *   降级过多一枚小标记（数据现算；远程主机的运行列表不带轨迹，就没有这枚标记）。
  * - 查询还没回来时什么都不出（不先闪一句空态）；没有记录出一句空态、不出表。
- * - 手头没有任何数据时取数失败，出一句原因（文案同右栏的出错提示，红字），不出表、
- *   不出空态句、不出翻页条；已经有一页数据时后台重取失败不换界面——表留在屏幕上
- *   （右栏是实时的跟踪视图，那里错误优先，口径不同）。
+ * - 手头没有任何数据时取数失败，出一句原因（红字），不出表、不出空态句、不出翻页条；
+ *   页码大于 1 时原因下面留一个「上一页」。已经有一页数据时后台重取失败不换界面——
+ *   表留在屏幕上（右栏是实时的跟踪视图，那里错误优先，口径不同）。
  * - 行 <tr data-testid="drawer-run-<id>" data-selected> 是页面测试的钩子。
  */
 import type { JSX, ReactNode } from "react";
@@ -73,7 +73,7 @@ export function GraphRunDrawerHistory(
   const { graphId, ...pick } = props;
   const { data, loadError, page, onPage } = useRunPages(graphId);
   if (loadError) {
-    return <HistoryLoadError message={loadError} />;
+    return <HistoryLoadError message={loadError} page={page} onPage={onPage} />;
   }
   if (!data) {
     return <></>;
@@ -95,14 +95,28 @@ function useRunPages(graphId: number) {
   return { data, loadError, page, onPage };
 }
 
-/** 手头没有数据时取数失败：一句原因（文案同右栏的出错提示），不出表、不出空态句、
- *  不出翻页条 */
-function HistoryLoadError({ message }: { message: string }) {
+interface HistoryLoadErrorProps {
+  message: string;
+  page: number;
+  onPage: (page: number) => void;
+}
+
+/** 手头没有数据时取数失败：一句原因，不出表、不出空态句、不出翻页条。页码大于 1
+ *  时原因下面留一个「上一页」——翻到没取过的那一页失败后，回得去有缓存的那一页；
+ *  第 1 页出错没有上一页可回，不出 */
+function HistoryLoadError({ message, page, onPage }: HistoryLoadErrorProps) {
   const { t } = useTranslation(["chat"]);
   return (
-    <p className="text-sm text-destructive">
-      {t("chat:orchestration.drawer.loadFailed", { message })}
-    </p>
+    <div className="flex flex-col items-start gap-2">
+      <p className="text-sm text-destructive">
+        {t("chat:orchestration.drawer.historyLoadFailed", { message })}
+      </p>
+      {page > 1 && (
+        <PagerButton onClick={() => onPage(page - 1)}>
+          {t("chat:orchestration.drawer.prevPage")}
+        </PagerButton>
+      )}
+    </div>
   );
 }
 
@@ -318,7 +332,8 @@ function PageIndicator({
 }
 
 interface PagerButtonProps {
-  disabled: boolean;
+  /** 到头的翻页按钮禁用；出错态里的「上一页」总能点，不传 */
+  disabled?: boolean;
   onClick: () => void;
   children: ReactNode;
 }

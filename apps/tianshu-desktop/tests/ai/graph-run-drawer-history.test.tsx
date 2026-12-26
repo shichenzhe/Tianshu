@@ -198,6 +198,8 @@ describe("GraphRunDrawerHistory", () => {
     expect(screen.queryByRole("table")).toBeNull();
     expect(screen.queryByText("暂无运行记录")).toBeNull();
     expect(screen.queryByRole("button", { name: "下一页" })).toBeNull();
+    // 第 1 页出错没有上一页可回：不出「上一页」
+    expect(screen.queryByRole("button", { name: "上一页" })).toBeNull();
   });
 
   it("翻页被拒：同样换成出错文案，不留着上一页的表充数", async () => {
@@ -229,5 +231,30 @@ describe("GraphRunDrawerHistory", () => {
     expect(tableRow(100)).toBeTruthy();
     expect(tableRow(99)).toBeTruthy();
     expect(screen.queryByText("运行记录读取失败：刷新断线")).toBeNull();
+    // 自证重取确实发生并且失败了——否则键写错或替身没生效时这条用例会空绿
+    expect(api.runs).toHaveBeenCalledTimes(2);
+    expect(client.getQueryState(["orchestration", "runs", 7, 1])?.status).toBe(
+      "error",
+    );
+  });
+
+  it("翻到第 2 页被拒：出错原因下面有「上一页」，点它回到第 1 页的表", async () => {
+    api.runs.mockResolvedValue({
+      total: 21,
+      items: Array.from({ length: 20 }, (_, i) => row(200 - i)),
+    });
+    api.runs.mockResolvedValueOnce({
+      total: 21,
+      items: Array.from({ length: 20 }, (_, i) => row(200 - i)),
+    });
+    api.runs.mockRejectedValueOnce(new Error("断线"));
+    mount();
+    await screen.findByRole("table");
+    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+    expect(await screen.findByText("运行记录读取失败：断线")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "上一页" }));
+    expect(await screen.findByRole("table")).toBeTruthy();
+    expect(tableRow(200)).toBeTruthy();
+    expect(screen.queryByText("运行记录读取失败：断线")).toBeNull();
   });
 });

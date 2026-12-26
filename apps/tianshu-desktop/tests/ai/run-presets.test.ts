@@ -11,11 +11,15 @@ vi.mock("../../electron/commons/Log", () => ({
 
 import zh from "../../src-react/i18n/locales/zh-CN/chat.json";
 import en from "../../src-react/i18n/locales/en-US/chat.json";
-import { PRESET_LIMIT as MAIN_LIMIT } from "../../electron/domains/ai/orchestration/graph-run-presets";
+import {
+  PRESET_LIMIT as MAIN_LIMIT,
+  PRESET_NAME_LIMIT as MAIN_NAME_LIMIT,
+} from "../../electron/domains/ai/orchestration/graph-run-presets";
 import type { NormalizedInputField } from "../../src-react/domains/ai/orchestration/api/graph.schema";
 import { initialValuesOf } from "../../src-react/domains/ai/orchestration/lib/graph-run-input";
 import {
   PRESET_LIMIT,
+  PRESET_NAME_LIMIT,
   formValuesOf,
   mapRunPresetError,
   newPresetId,
@@ -120,16 +124,28 @@ describe("mapRunPresetError", () => {
 });
 
 describe("两处常量与文案键", () => {
-  it("预设上限两处字面量相等", () => {
+  it("预设上限与名称上限：两处字面量相等", () => {
     expect(PRESET_LIMIT).toBe(MAIN_LIMIT);
+    expect(PRESET_NAME_LIMIT).toBe(MAIN_NAME_LIMIT);
   });
 
-  it("presetLimit / presetInvalid 两份语言包都有、不是空串", () => {
+  it("输入记忆的文案键两份语言包都有、不是空串", () => {
     for (const key of [
       "presetLimit",
       "presetInvalid",
       "presetSaved",
       "presetDeleted",
+      "presetLabel",
+      "presetPlaceholder",
+      "presetLastInput",
+      "presetSave",
+      "presetDelete",
+      "presetLimitHint",
+      "presetSaveTitle",
+      "presetNameLabel",
+      "presetNamePlaceholder",
+      "presetDeleteTitle",
+      "presetDeleteDesc",
     ] as const) {
       expect(zh.orchestration.drawer[key]).toBeTruthy();
       expect(en.orchestration.drawer[key]).toBeTruthy();

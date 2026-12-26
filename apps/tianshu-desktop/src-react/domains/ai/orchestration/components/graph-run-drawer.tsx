@@ -44,6 +44,7 @@ import {
   GraphRunInputForm,
   type GraphRunInputFormProps,
 } from "./graph-run-input-form";
+import { GraphRunPresetSelect } from "./graph-run-preset-select";
 import { GraphRunResult, type GraphRunResultProps } from "./graph-run-result";
 import GraphRunTraceView, { parseTrace } from "./GraphRunTraceView";
 
@@ -224,7 +225,7 @@ interface TrackedGraphProps extends TrackerProps {
 }
 
 /** 「输入」栏的入参：跟踪状态 + 表单（发起不带草稿，用不到 graphJson）+ 输入记忆
- *  （下拉与两个对话框在任务 8 接，这一步只把 prop 传下去） */
+ *  （预设下拉吃它；不可用时下拉什么都不出） */
 interface DrawerInputProps extends TrackerProps {
   form: GraphRunInputFormProps;
   memory: RunInputMemory;
@@ -250,11 +251,13 @@ function DrawerColumns({
   );
 }
 
-/** 左栏「输入」：表单 + 运行 / 中断；跑的是库内已存版本（不带草稿） */
-function DrawerInput({ form, tracker }: DrawerInputProps): JSX.Element {
+/** 左栏「输入」：预设下拉（带出上次输入与预设）+ 表单 + 运行 / 中断；跑的是库内
+ *  已存版本（不带草稿） */
+function DrawerInput({ form, memory, tracker }: DrawerInputProps): JSX.Element {
   const { t } = useTranslation(["chat"]);
   return (
     <DrawerSection title={t("chat:orchestration.drawer.inputTitle")}>
+      <GraphRunPresetSelect memory={memory} />
       <GraphRunInputForm {...form} />
       <DrawerRunButtons
         tracker={tracker}
@@ -265,8 +268,9 @@ function DrawerInput({ form, tracker }: DrawerInputProps): JSX.Element {
   );
 }
 
-/** 「运行」可点：输入判满，且没有在发起、在途的不是手工运行（手工运行在途时
- *  主进程会拒第二次，这时的入口是「中断运行」） */
+/** 「运行」可点：输入判满，且没有在发起、在途的不是能中断的那一种（不带任务的手工
+ *  运行——试运行或续跑；它在途时主进程会拒第二次，这时的入口是「中断运行」。
+ *  自动化页「立即运行」发起的运行带任务，不在此列） */
 function canRunOf(
   form: GraphRunInputFormProps,
   tracker: GraphRunTracker,
@@ -295,8 +299,8 @@ interface DrawerRunButtonsProps extends TrackerProps {
   onRun: () => void;
 }
 
-/** 运行 / 中断：在途的是手工运行时先出一行提示（「运行」因此禁用）；一排是「运行」
- *  与这时才出的「中断运行」 */
+/** 运行 / 中断：在途的是能中断的那一种（不带任务的手工运行——试运行或续跑）时先出
+ *  一行提示（「运行」因此禁用）；一排是「运行」与这时才出的「中断运行」 */
 function DrawerRunButtons({
   tracker,
   canRun,

@@ -2,7 +2,7 @@
 /**
  * 运行抽屉（工作流列表第 2 批，设计 §6）：工作流列表行上的「运行」与「运行记录」打开的那个右侧
  * 抽屉。API 整体替身；节点事件订阅不接（事件转发的判定在 use-graph-run-events.test）；轨迹视图
- * 换成本地替身（它自己有测试）；真实 i18n（zh-CN）据文案断言。
+ * 与预设下拉换成本地替身（它们自己有测试）；真实 i18n（zh-CN）据文案断言。
  */
 import type { ComponentProps } from "react";
 import {
@@ -72,10 +72,25 @@ vi.mock(
     },
   }),
 );
+vi.mock(
+  "../../src-react/domains/ai/orchestration/components/graph-run-preset-select",
+  () => ({
+    // 照真组件的契约：不可用（memory.visible 为假）时什么都不出
+    GraphRunPresetSelect: ({
+      memory,
+    }: {
+      memory: { visible: boolean; activeKey: string; hasLastInput: boolean };
+    }) =>
+      memory.visible ? (
+        <div data-testid="preset-stub">{`${memory.activeKey}:${memory.hasLastInput}`}</div>
+      ) : null,
+  }),
+);
 
 import "../../src-react/i18n";
 import type { AutomationRunDetail } from "@tianshu/protocol";
 import type { GraphLastRun } from "../../src-react/domains/ai/orchestration/api/orchestration.api";
+import { useHostStore } from "../../src-react/domains/ai/host-routing/host.store";
 import GraphRunDrawer from "../../src-react/domains/ai/orchestration/components/graph-run-drawer";
 
 /** 声明了一个必填变量 q 的图 */
@@ -129,7 +144,7 @@ function mount(props: Partial<Props> = {}) {
     </QueryClientProvider>
   );
   const { rerender } = render(element(props));
-  return { rerender, element, onOpenChange };
+  return { rerender, element, onOpenChange, client };
 }
 
 const dialog = () => screen.getByRole("dialog", { name: "日报" });
@@ -426,5 +441,51 @@ describe("GraphRunDrawer", () => {
     await workspaceReady();
     expect(queryInput().value).toBe("早报");
     expect(runButton().disabled).toBe(false);
+  });
+
+  it("输入记忆可用：左栏出预设下拉，带出之后选中项是「上次输入」", async () => {
+    api.runPresetsGet.mockResolvedValue({
+      lastInput: { inputs: { q: "早报" }, workspaceId: 3 },
+      presets: [],
+    });
+    mount();
+    await workspaceReady();
+    expect(screen.getByTestId("preset-stub").textContent).toBe("last:true");
+  });
+
+  it("输入记忆不可用（远程主机 / 读取失败）：不出预设下拉，表单从缺省值起", async () => {
+    useHostStore.setState({ activeHost: { kind: "remote", connId: "c1" } });
+    try {
+      mount();
+      await workspaceReady();
+      expect(screen.queryByTestId("preset-stub")).toBeNull();
+      expect(api.runPresetsGet).not.toHaveBeenCalled();
+    } finally {
+      useHostStore.setState({ activeHost: { kind: "local" } });
+    }
+    cleanup();
+    api.runPresetsGet.mockRejectedValue(new Error("库坏了"));
+    mount();
+    await workspaceReady();
+    expect(screen.queryByTestId("preset-stub")).toBeNull();
+    expect(queryInput().value).toBe("");
+  });
+
+  it("发起运行成功后重取输入记忆（主进程把这次输入记成了上次输入）", async () => {
+    api.runTest.mockResolvedValue({ runId: 77 });
+    api.runById.mockImplementation(async (id: number) => detail({ id }));
+    const { client } = mount();
+    await workspaceReady();
+    fireEvent.change(queryInput(), { target: { value: "早报" } });
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    fireEvent.click(runButton());
+    await waitFor(() =>
+      expect(api.runTest).toHaveBeenCalledWith(7, { q: "早报" }, 3),
+    );
+    await waitFor(() =>
+      expect(invalidate).toHaveBeenCalledWith({
+        queryKey: ["graphRunPresets", 7],
+      }),
+    );
   });
 });

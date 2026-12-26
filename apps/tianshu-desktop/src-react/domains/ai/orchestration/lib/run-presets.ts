@@ -17,6 +17,9 @@ import { initialFieldValue, type RunText } from "./graph-run-input";
  *  校验；run-presets.test 钉两处相等）。渲染层不能 import 主进程代码 */
 export const PRESET_LIMIT = 20;
 
+/** 预设名称的长度上限（字符）——与主进程的 PRESET_NAME_LIMIT 同值 */
+export const PRESET_NAME_LIMIT = 50;
+
 export function newPresetId(): string {
   return `p_${crypto.randomUUID().replaceAll("-", "").slice(0, 12)}`;
 }

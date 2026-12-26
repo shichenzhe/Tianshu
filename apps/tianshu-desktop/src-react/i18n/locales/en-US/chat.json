@@ -1648,7 +1648,18 @@
       "presetLimit": "Up to {{limit}} presets — delete one you no longer need first",
       "presetInvalid": "The preset was not saved: the name is at most 50 characters and every input must be a valid value",
       "presetSaved": "Saved as preset “{{name}}”",
-      "presetDeleted": "Preset “{{name}}” deleted"
+      "presetDeleted": "Preset “{{name}}” deleted",
+      "presetLabel": "Saved inputs",
+      "presetPlaceholder": "Load last inputs or a preset…",
+      "presetLastInput": "Last inputs",
+      "presetSave": "Save as preset…",
+      "presetDelete": "Delete selected preset",
+      "presetLimitHint": "Up to {{limit}} presets — delete one before saving another",
+      "presetSaveTitle": "Save as preset",
+      "presetNameLabel": "Name",
+      "presetNamePlaceholder": "e.g. Smoke test",
+      "presetDeleteTitle": "Delete preset?",
+      "presetDeleteDesc": "Preset “{{name}}” will be deleted. The inputs in the form stay as they are."
     }
   },
   "panel": {

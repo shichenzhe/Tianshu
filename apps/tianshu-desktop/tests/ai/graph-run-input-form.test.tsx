@@ -166,4 +166,20 @@ describe("GraphRunInputForm", () => {
     expect(screen.queryByRole("switch")).toBeNull();
     await waitFor(() => expect(workspaceBox()).toBeTruthy());
   });
+
+  it("带进来的工作空间不在清单里（被删了 / 没权限了——上次输入与预设里存的是当时的 id）：回到缺省选第一个", async () => {
+    const onPick = vi.fn();
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <GraphRunInputForm
+          fields={FIELDS}
+          values={INITIAL}
+          onValuesChange={() => {}}
+          workspaceId={99}
+          onWorkspaceIdChange={onPick}
+        />
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(onPick).toHaveBeenCalledWith(3));
+  });
 });

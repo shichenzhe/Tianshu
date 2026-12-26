@@ -1648,7 +1648,18 @@
       "presetLimit": "预设最多 {{limit}} 组，先删掉不用的再存",
       "presetInvalid": "预设没存上：名称最长 50 字，每个输入都得是合法的值",
       "presetSaved": "已存为预设「{{name}}」",
-      "presetDeleted": "已删除预设「{{name}}」"
+      "presetDeleted": "已删除预设「{{name}}」",
+      "presetLabel": "常用输入",
+      "presetPlaceholder": "带出上次输入或预设…",
+      "presetLastInput": "上次输入",
+      "presetSave": "存为预设…",
+      "presetDelete": "删除当前预设",
+      "presetLimitHint": "预设最多 {{limit}} 组，要存新的先删掉一组",
+      "presetSaveTitle": "存为预设",
+      "presetNameLabel": "名称",
+      "presetNamePlaceholder": "如：冒烟",
+      "presetDeleteTitle": "删除预设？",
+      "presetDeleteDesc": "预设「{{name}}」会被删除，表单里的输入不变。"
     }
   },
   "panel": {

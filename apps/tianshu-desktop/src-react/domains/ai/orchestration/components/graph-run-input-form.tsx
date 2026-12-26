@@ -4,7 +4,8 @@
  * 试运行弹窗与列表页的运行抽屉共用。受控——表单值与选中的工作空间由调用方持有，
  * 改动经回调回传；判满、缺省值、载荷构造在 lib/graph-run-input（纯函数）。渲染两块：
  * 变量块（没声明变量时只有一句说明）与工作空间块（共享 ["workspaces"] 缓存，
- * 没选时缺省选第一个）。标签与控件经 id / htmlFor 关联——控件有可访问名。
+ * 没选时缺省选第一个——带进来的工作空间已不在清单里时同样）。标签与控件经 id / htmlFor
+ * 关联——控件有可访问名。
  */
 import { useEffect, useId, type JSX } from "react";
 import { useTranslation } from "react-i18next";
@@ -253,7 +254,8 @@ type WorkspaceBlockProps = Pick<
   "workspaceId" | "onWorkspaceIdChange"
 >;
 
-/** 工作空间清单（共享 ["workspaces"] 缓存）；没选时缺省选第一个 */
+/** 工作空间清单（共享 ["workspaces"] 缓存）；没选时缺省选第一个（选中的不在清单里
+ *  同没选一样） */
 function useWorkspaceOptions(
   workspaceId: number | null,
   onSelect: (id: number) => void,
@@ -263,7 +265,9 @@ function useWorkspaceOptions(
     queryFn: () => WorkspaceApi.list(),
   });
   useEffect(() => {
-    if (workspaceId === null && workspaces.length > 0) {
+    // 选中的不在清单里同没选一样：被删了 / 没权限了（上次输入与预设里存的是当时的 id）
+    const missing = !workspaces.some((ws) => ws.id === workspaceId);
+    if (missing && workspaces.length > 0) {
       onSelect(workspaces[0].id);
     }
   }, [workspaces, workspaceId, onSelect]);

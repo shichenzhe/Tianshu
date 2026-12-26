@@ -13,6 +13,9 @@
  * 3. 改跟规则：跟踪中的运行在等审批（interrupted）时，本图出现了另一个 runId 的
  *    新运行（通过 / 拒绝之后接着跑的那次）就改跟它；其余情况不换——包括刚点了历史行、
  *    新记录还没到的时候（那时的记录快照仍是旧的挂起运行）。
+ * 4. 发起成功后重取一次输入记忆（工作流列表第 3 批）：主进程在发起成功后把这次输入
+ *    记成了上次输入；它的键 ["graphRunPresets", graphId] 不在 orchestration 前缀下
+ *    （见 use-run-presets 头注释），别的失效带不到它。
  * 节点事件的订阅见 use-graph-run-events.ts，缓冲与各条判定的纯函数见 lib/run-progress.ts。
  */
 import {
@@ -24,7 +27,11 @@ import {
   useState,
   type Dispatch,
 } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import type { AutomationRunDetail } from "@tianshu/protocol";
@@ -43,6 +50,7 @@ import {
 } from "../lib/run-progress";
 import { isAlreadyRunningError, mapRunTestError } from "../lib/run-test-error";
 import { useGraphRunEvents } from "./use-graph-run-events";
+import { runPresetsQueryKey } from "./use-run-presets";
 
 /** useGraphRun 的返回值 */
 export interface GraphRunTracker {
@@ -329,11 +337,13 @@ function useLatest<T>(value: T) {
 
 // ---- 发起 / 中断 ----
 
-/** 发起试运行的上下文：图、文案函数、跟踪中的 runId 的句柄 */
+/** 发起试运行的上下文：图、文案函数、跟踪中的 runId 的句柄、查询缓存（发起成功后
+ *  重取输入记忆） */
 interface LaunchContext {
   graphId: number;
   t: RunText;
   handle: RunIdHandle;
+  queryClient: QueryClient;
 }
 
 /** 发起 / 中断一组 */
@@ -349,12 +359,15 @@ function useRunStart(
   handle: RunIdHandle,
 ): Pick<GraphRunTracker, "starting" | "start"> {
   const { t } = useTranslation(["chat"]);
+  const queryClient = useQueryClient();
   const inFlight = useInFlight();
   const { wrap } = inFlight;
   const start = useCallback<GraphRunTracker["start"]>(
     (inputs, workspaceId) =>
-      wrap(() => launchRun({ graphId, t, handle }, inputs, workspaceId)),
-    [graphId, handle, t, wrap],
+      wrap(() =>
+        launchRun({ graphId, t, handle, queryClient }, inputs, workspaceId),
+      ),
+    [graphId, handle, t, queryClient, wrap],
   );
   return { starting: inFlight.value, start };
 }
@@ -385,7 +398,7 @@ async function cancelTestRun(graphId: number, t: RunText): Promise<void> {
 
 /** 发起库内已存版本的运行（runTest 不带草稿——带上草稿时远程态会先把草稿存回远端，
  *  抽屉手里的是打开那一刻抓下的副本，远端的图此后被改过就会被旧副本覆盖）：成功后
- *  跟踪返回的 runId；被拒时走 reportLaunchFailure */
+ *  跟踪返回的 runId 并重取输入记忆（afterLaunch）；被拒时走 reportLaunchFailure */
 async function launchRun(
   ctx: LaunchContext,
   inputs: Record<string, unknown>,
@@ -393,10 +406,20 @@ async function launchRun(
 ): Promise<void> {
   try {
     const { runId } = await GraphApi.runTest(ctx.graphId, inputs, workspaceId);
-    ctx.handle.track(runId);
+    afterLaunch(ctx, runId);
   } catch (e) {
     await reportLaunchFailure(e, ctx);
   }
+}
+
+/** 发起成功之后的两步：跟踪这次运行；重取输入记忆（工作流列表第 3 批）——主进程在
+ *  发起成功后把这次输入记成了上次输入，抽屉再打开时带出的就是它。键不在 orchestration
+ *  前缀下，别的失效带不到它 */
+function afterLaunch(ctx: LaunchContext, runId: number): void {
+  ctx.handle.track(runId);
+  void ctx.queryClient.invalidateQueries({
+    queryKey: runPresetsQueryKey(ctx.graphId),
+  });
 }
 
 /** 发起被拒：提示原因；是在途互斥就另取最新一条来跟 */

@@ -718,11 +718,13 @@ export async function ensureUitestDesktopUi(): Promise<void> {
 
 /** v21（工作流列表第 3 批，2026-12-26，设计 2026-12-24-graph-list-run-drawer-design §7
  *  与 §13 的已知限制）：automationRun 加 inputJson（当次输入）与 degraded（降级标记）、
- *  graphDefinition 加 runPresetsJson（上次输入与预设）；两条覆盖索引让「每个图 / 每个
- *  任务的最近一次运行」只扫索引；存量运行行的降级标记回填一次。全程幂等——补列 pragma
+ *  graphDefinition 加 runPresetsJson（上次输入与预设）；两条覆盖索引让工作流列表的
+ *  「每个图的最近一次运行」、自动化页运行入口分组的同一条（筛 taskId 为空）与「每个任务
+ *  的最近一次运行」只扫索引；存量运行行的降级标记回填一次。全程幂等——补列 pragma
  *  判缺、索引 IF NOT EXISTS、回填只看还没标的行；不走 v1 快照（同 v20 的理由：指纹变化
  *  会触发旧开发库 drop 重建）；只用不带绑定参数的裸 SQL、不调模型面（真库重放测试的
- *  Prisma 替身只有 raw 面） */
+ *  Prisma 替身只有 raw 面）。已经在分支上跑过 v21 的开发库不会重建四列那条索引
+ *  （IF NOT EXISTS 且版本号已是 21）——旧列序的那条留在库上，无害，不另加迁移步骤 */
 export async function ensureRunInputMemory(): Promise<void> {
   await addMissingColumns(RUN_INPUT_MEMORY_COLUMNS);
   await ensureRunListIndexes();
@@ -757,9 +759,12 @@ const RUN_INPUT_MEMORY_COLUMNS: ReadonlyArray<
   ],
 ];
 
+/** 四列那条把 taskId 排第二位：与 graphId 相邻，筛 taskId 为空的运行入口分组
+ *  （graphId IN (…) AND taskId IS NULL）才有两个等值项落进索引前缀、走覆盖索引；
+ *  排第三位时它用不上，规划器回到旧的单列索引加临时排序 */
 async function ensureRunListIndexes(): Promise<void> {
   await prisma.$executeRawUnsafe(
-    "CREATE INDEX IF NOT EXISTS automationRun_graphId_triggerType_taskId_startedAt_idx ON automationRun (graphId, triggerType, taskId, startedAt)",
+    "CREATE INDEX IF NOT EXISTS automationRun_graphId_taskId_triggerType_startedAt_idx ON automationRun (graphId, taskId, triggerType, startedAt)",
   );
   await prisma.$executeRawUnsafe(
     "CREATE INDEX IF NOT EXISTS automationRun_taskId_startedAt_idx ON automationRun (taskId, startedAt)",

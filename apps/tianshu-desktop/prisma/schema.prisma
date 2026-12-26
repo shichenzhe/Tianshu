@@ -286,8 +286,11 @@ model automationRun {
   @@index([taskId])
   @@index([graphId], map: "automationRun_graphId_index")
   @@index([startedAt])
-  // 「每个图的最近一次运行」与「每个任务的最近一次运行」只扫索引、不回表（工作流列表第 3 批 v21）
-  @@index([graphId, triggerType, taskId, startedAt])
+  // 三条取数都只扫索引、不回表（工作流列表第 3 批 v21）：工作流列表与自动化页
+  // 运行入口分组的「每个图的最近一次运行」（后者筛 taskId 为空）、以及「每个任务的
+  // 最近一次运行」（下面一条）。四列那条把 taskId 排第二位：taskId 与 graphId 相邻，
+  // 筛 taskId 为空的那条分组查询的等值条件才落得进索引前缀（graphId=? AND taskId=?）
+  @@index([graphId, taskId, triggerType, startedAt])
   @@index([taskId, startedAt])
 }
 

@@ -83,7 +83,7 @@ describe("v21 的三列（真库）", () => {
     );
     expect(rows.map((row) => row.name)).toEqual(
       expect.arrayContaining([
-        "automationRun_graphId_triggerType_taskId_startedAt_idx",
+        "automationRun_graphId_taskId_triggerType_startedAt_idx",
         "automationRun_taskId_startedAt_idx",
       ]),
     );

@@ -685,15 +685,16 @@ describe("prisma schema ↔ v21 代码步骤（工作流列表第 3 批：运行
 
   it("两条覆盖索引：automationRun 的 @@index ↔ steps.ts 的 CREATE INDEX（prisma 默认名 <表>_<列>_idx）", () => {
     // automationRun 另有存量的 @@index([taskId]) / @@index([startedAt])（无 map，
-    // 同样被 schemaIndexColumns 认领）——只断言含这两条，不比对整份清单
+    // 同样被 schemaIndexColumns 认领）——只断言含这两条，不比对整份清单。
+    // 四列那条 taskId 排第二位：筛 taskId 为空的运行入口分组也能用上它的前缀
     expect(schemaIndexColumns("automationRun")).toEqual(
       expect.arrayContaining([
-        ["graphId", "triggerType", "taskId", "startedAt"],
+        ["graphId", "taskId", "triggerType", "startedAt"],
         ["taskId", "startedAt"],
       ]),
     );
     for (const ddl of [
-      "CREATE INDEX IF NOT EXISTS automationRun_graphId_triggerType_taskId_startedAt_idx ON automationRun (graphId, triggerType, taskId, startedAt)",
+      "CREATE INDEX IF NOT EXISTS automationRun_graphId_taskId_triggerType_startedAt_idx ON automationRun (graphId, taskId, triggerType, startedAt)",
       "CREATE INDEX IF NOT EXISTS automationRun_taskId_startedAt_idx ON automationRun (taskId, startedAt)",
     ]) {
       expect(v21StepsText().includes(ddl), `steps.ts v21 缺：${ddl}`).toBe(

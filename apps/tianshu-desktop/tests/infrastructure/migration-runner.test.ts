@@ -548,14 +548,15 @@ describe.skipIf(!Database)("AR-T2 迁移 runner（真库重放）", () => {
         }>
       ).map((c) => c.name);
     expect(
-      indexColumns("automationRun_graphId_triggerType_taskId_startedAt_idx"),
-    ).toEqual(["graphId", "triggerType", "taskId", "startedAt"]);
+      indexColumns("automationRun_graphId_taskId_triggerType_startedAt_idx"),
+    ).toEqual(["graphId", "taskId", "triggerType", "startedAt"]);
     expect(indexColumns("automationRun_taskId_startedAt_idx")).toEqual([
       "taskId",
       "startedAt",
     ]);
-    // 列表取「每个图的最近一次运行」、运行入口分组取「每个任务的最近一次运行」：
-    // 都只扫索引、不回表
+    // 三条取数都只扫索引、不回表：工作流列表取「每个图的最近一次运行」、
+    // 自动化页运行入口分组取「每个图的最近一次运行」（筛 taskId 为空——
+    // taskId 在索引里排第二位，这个等值条件落进前缀）与「每个任务的最近一次运行」
     const plan = (sql: string) =>
       db
         .prepare(`EXPLAIN QUERY PLAN ${sql}`)
@@ -567,8 +568,16 @@ describe.skipIf(!Database)("AR-T2 迁移 runner（真库重放）", () => {
         "SELECT graphId, MAX(startedAt) FROM automationRun WHERE graphId IN (1, 2) AND triggerType <> 'subflow' GROUP BY graphId",
       ),
     ).toContain(
-      "USING COVERING INDEX automationRun_graphId_triggerType_taskId_startedAt_idx",
+      "USING COVERING INDEX automationRun_graphId_taskId_triggerType_startedAt_idx",
     );
+    const grouped = plan(
+      "SELECT graphId, MAX(startedAt) FROM automationRun WHERE taskId IS NULL AND graphId IN (1, 2) AND triggerType != 'subflow' GROUP BY graphId",
+    );
+    expect(grouped).toContain(
+      "USING COVERING INDEX automationRun_graphId_taskId_triggerType_startedAt_idx",
+    );
+    expect(grouped).toContain("graphId=? AND taskId=?");
+    expect(grouped).not.toContain("TEMP B-TREE");
     expect(
       plan(
         "SELECT taskId, MAX(startedAt) FROM automationRun WHERE taskId IN (7, 8) GROUP BY taskId",

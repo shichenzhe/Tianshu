@@ -158,7 +158,7 @@ export default function RunHistoryPanel({ taskId }: { taskId: number }) {
         </div>
       )}
 
-      {/* graph run 运行历史弹窗（复用编辑器/列表页弹窗：分页 + 行展开轨迹） */}
+      {/* graph run 运行历史弹窗（复用编辑器的弹窗；工作流列表页自运行抽屉起不挂它：分页 + 行展开轨迹） */}
       {graphHistoryId !== null && (
         <GraphRunHistoryDialog
           graphId={graphHistoryId}

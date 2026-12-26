@@ -6,7 +6,8 @@
  * 续跑」按钮(resumeRun,A1 批 Task 3——有 checkpoint 自断点重入,无 saver
  * 降级全新执行 attempt+1,受理即返回收尾事件自动刷新);成功的运行里有节点
  * 降级过时徽标旁标出「含降级节点」(悬停按节点列原因与次数,trace 现算)。
- * 编辑器与工作流列表页共用 */
+ * 挂载它的只有编辑器与自动化任务详情的运行历史(后者在不支持运行会话的
+ * 主机上点运行行才打开它);工作流列表页自运行抽屉起不再挂这个弹窗 */
 import { Fragment, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";

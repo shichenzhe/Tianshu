@@ -285,7 +285,7 @@ export default class GraphRepository {
         runId: await this.runTest(id, inputs, workspaceId, userId, draftJson),
       }),
     );
-    // 手工中断试运行（渲染端运行历史/画布「停止」入口；错误码
+    // 手工中断试运行（渲染端运行历史弹窗与运行抽屉的「中断运行」；错误码
     // GRAPH_NOT_RUNNING / GRAPH_NOT_FOUND 由渲染端映射文案）
     handleUser("orchestration:cancelTestRun", (_, userId, id: number) =>
       this.cancelTestRun(id, userId),
@@ -1025,12 +1025,12 @@ export default class GraphRepository {
 
   /** 试运行（spec §5 手动触发）：无任务上下文，workspace 行须自查归属
    * （任务运行经 assertTaskRefsOwned，此处试运行自行校验）；互斥
-   * GRAPH_ALREADY_RUNNING；触发即返回，执行 fire-and-forget。draftJson
+   * GRAPH_ALREADY_RUNNING；执行 fire-and-forget。draftJson
    * 为编辑器当前草稿（有则覆盖库内版本执行——试的是改后的图，运行
    * 记录仍归属原图；合法性由 executor parseGraphJson 兜底落库可见）。
    * 输入归一（切片 D）：按目标图（含草稿覆盖）inputSchema 做 required
    * 校验与 default 填充——缺参在此结构化报错，不再等模板渲染期才炸。
-   * 返回 runId：运行行创建后兑现（不等执行结束），创建之前失败则拒绝 */
+   * 返回的 runId 在运行行创建之后才回包（不等执行结束），创建之前失败则拒绝 */
   async runTest(
     id: number,
     rawInputs: Record<string, unknown>,

@@ -30,7 +30,11 @@ const SheetOverlay = React.forwardRef<
 ));
 SheetOverlay.displayName = SheetPrimitive.Overlay.displayName;
 
-/** 面板与遮罩。没有描述文字时不挂 aria-describedby（使用方给了就用它的） */
+/**
+ * 面板与遮罩。描述的关联（aria-describedby）由 Radix 自己挂——渲染了
+ * SheetDescription 才挂、不渲染就不挂，这里不传这个属性（传了会把 Radix
+ * 挂好的关联抹掉）；使用方显式传的属性经展开的 props 生效。
+ */
 const SheetContent = React.forwardRef<
   React.ElementRef<typeof SheetPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof SheetPrimitive.Content>
@@ -39,9 +43,8 @@ const SheetContent = React.forwardRef<
     <SheetOverlay />
     <SheetPrimitive.Content
       ref={ref}
-      aria-describedby={undefined}
       className={cn(
-        "sheet-panel fixed inset-y-0 right-0 z-[70] h-full w-[960px] max-w-[calc(100vw-96px)] overflow-y-auto border-l bg-background p-6 shadow-xl outline-none",
+        "sheet-panel fixed inset-y-0 right-0 z-[70] h-full w-[960px] max-w-[calc(100vw-96px)] overflow-y-auto border-l border-border/50 bg-background p-6 shadow-xl outline-none",
         className,
       )}
       {...props}

@@ -6,6 +6,8 @@
  * 2. 滑动 / 淡入淡出的类名在样式表里有定义——本仓没装 tw-animate-css，dialog.tsx 里那串
  *    animate-in / slide-in-from-* 类名并不生成 CSS，抽屉的关键帧与状态选择器在
  *    globals.css 里自写，两边的类名要对得上。
+ * 3. 渲染了 SheetDescription 时，aria-describedby 指到描述元素——关联由 Radix 自己挂，
+ *    基件不传 aria-describedby 去抹它（不渲染描述时 Radix 也不挂）。
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -22,6 +24,7 @@ import {
   Sheet,
   SheetClose,
   SheetContent,
+  SheetDescription,
   SheetTitle,
 } from "@/components/ui/sheet";
 
@@ -61,6 +64,21 @@ describe("Sheet 基件", () => {
     fireEvent.click(screen.getByRole("button", { name: "关" }));
     expect(onOpenChange).toHaveBeenCalledWith(false);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("渲染了 SheetDescription 时，aria-describedby 指到描述元素", async () => {
+    render(
+      <Sheet defaultOpen>
+        <SheetContent>
+          <SheetTitle>标题</SheetTitle>
+          <SheetDescription data-testid="desc">说明文字</SheetDescription>
+        </SheetContent>
+      </Sheet>,
+    );
+    const dialog = await screen.findByRole("dialog", { name: "标题" });
+    expect(dialog.getAttribute("aria-describedby")).toBe(
+      screen.getByTestId("desc").id,
+    );
   });
 
   it("滑动 / 淡入淡出的类名在样式表里有定义", () => {

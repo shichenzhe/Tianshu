@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
  * - TopBar 50（src-react/components/layout/TopBar.tsx）
  * - 会话右栏 DetailPanel 正常态 55 / 最大化 60（detail-panel/DetailPanel.tsx）
  *   ——模态遮罩须盖住它们
- * - 模态层 70：Dialog/AlertDialog Overlay+Content（本族）
+ * - 模态层 70：Dialog/AlertDialog/Sheet Overlay+Content（本族）
  * - 弹层族 75：DropdownMenu/Popover/Select 的 Content（dropdown-menu/
  *   popover/select.tsx）——高于模态层，因弹层可锚在 Dialog 内打开
  *   （GraphTestRunDialog 的 Select 等），须压过所在模态

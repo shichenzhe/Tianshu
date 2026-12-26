@@ -296,6 +296,16 @@ describe("GraphRunDrawer", () => {
     expect(scrollIntoView).toHaveBeenCalled();
   });
 
+  it("从「运行」打开：不滚到「最近运行」段，也不观察内容的高度（定位只在从「运行记录」打开时做）", async () => {
+    mount();
+    await workspaceReady();
+    // 等最近运行表的数据也到了：内容陆续到达期间同样不滚、不观察
+    expect(await within(dialog()).findByText("暂无运行记录")).toBeTruthy();
+    expect(scrollIntoView).not.toHaveBeenCalled();
+    expect(resizeObserver.observed).toEqual([]);
+    expect(resizeObserver.disconnect).not.toHaveBeenCalled();
+  });
+
   // —— 以下是控制器裁定补的：定位要在内容陆续到达期间生效（挂载后只滚一次等于没定位）——
 
   it("从「运行记录」打开后内容陆续到达：滚动容器里内容的高度一变，就把「最近运行」段再滚进视野", async () => {

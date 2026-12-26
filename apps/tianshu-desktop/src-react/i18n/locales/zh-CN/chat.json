@@ -1625,6 +1625,16 @@
       "neverRun": "没有运行记录",
       "noMatch": "没有匹配「{{search}}」的工作流",
       "degradedHint": "这次运行里有节点出错后按默认值继续，运行记录里可以看是哪些节点"
+    },
+    "drawer": {
+      "noRunYet": "发起运行后，在这里查看进度与结果",
+      "loadFailed": "运行记录读取失败：{{message}}",
+      "finalOutput": "最终输出",
+      "noOutput": "这次运行没有输出",
+      "failedNodes": "失败节点",
+      "failedNode": "{{name}}：{{reason}}",
+      "nodePending": "未开始",
+      "nodeNotRun": "未执行"
     }
   },
   "panel": {

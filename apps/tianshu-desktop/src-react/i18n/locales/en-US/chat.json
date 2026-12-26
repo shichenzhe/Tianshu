@@ -1625,6 +1625,16 @@
       "neverRun": "No runs on record",
       "noMatch": "No workflows match {{search}}",
       "degradedHint": "Some nodes continued with their default values after an error. Open the run history to see which ones."
+    },
+    "drawer": {
+      "noRunYet": "Start a run to see its progress and result here",
+      "loadFailed": "Could not load the run: {{message}}",
+      "finalOutput": "Final output",
+      "noOutput": "This run produced no output",
+      "failedNodes": "Failed nodes",
+      "failedNode": "{{name}}: {{reason}}",
+      "nodePending": "Not started",
+      "nodeNotRun": "Did not run"
     }
   },
   "panel": {

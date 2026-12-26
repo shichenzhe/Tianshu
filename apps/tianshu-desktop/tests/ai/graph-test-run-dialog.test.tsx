@@ -15,6 +15,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { toast } from "sonner";
 
 vi.mock("@/i18n", () => ({
   default: { t: (key: string) => key },
@@ -124,5 +125,55 @@ describe("GraphTestRunDialog json 字段", () => {
     await waitForWorkspace();
     const box = screen.getByRole("textbox") as HTMLTextAreaElement;
     expect(box.value).toBe('{"fallback":true}');
+  });
+});
+
+/** 工作空间下拉的可访问名（标签文案键——本文件的 t 回键名） */
+const WORKSPACE_NAME = "chat:orchestration.testRun.workspace";
+
+describe("GraphTestRunDialog 表单共用之后（工作流列表第 2 批）", () => {
+  afterEach(() => {
+    cleanup();
+    vi.mocked(GraphApi.runTest).mockReset();
+    vi.mocked(GraphApi.runTest).mockResolvedValue({} as never);
+  });
+
+  it("必填字段没填 → 运行按钮禁用；填上后可点，载荷只带填了的字段与缺省工作空间", async () => {
+    mount([
+      { key: "q", type: "string", required: true },
+      { key: "opt", type: "string", required: false },
+    ]);
+    // 工作空间缺省选第一个是异步的——等它选上再判按钮（本文件的 t 回键名，
+    // 控件的可访问名就是标签的键）
+    await waitFor(() =>
+      expect(
+        screen.getByRole("combobox", { name: WORKSPACE_NAME }).textContent,
+      ).toContain("ws"),
+    );
+    expect(runButton().disabled).toBe(true);
+    fireEvent.change(screen.getByRole("textbox", { name: /^q/ }), {
+      target: { value: "日报" },
+    });
+    expect(runButton().disabled).toBe(false);
+    fireEvent.click(runButton());
+    await waitFor(() =>
+      expect(GraphApi.runTest).toHaveBeenCalledWith(1, { q: "日报" }, 3, "{}"),
+    );
+  });
+
+  it("试运行被拒（GRAPH_ALREADY_RUNNING）→ 提示那一句，弹窗不关", async () => {
+    vi.mocked(GraphApi.runTest).mockRejectedValueOnce(
+      new Error("GRAPH_ALREADY_RUNNING"),
+    );
+    mount([{ key: "q", type: "string", required: false }]);
+    await screen.findByRole("combobox", { name: WORKSPACE_NAME });
+    await waitFor(() => expect(runButton().disabled).toBe(false));
+    fireEvent.click(runButton());
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        "chat:orchestration.testRun.alreadyRunning",
+      ),
+    );
+    expect(screen.getByText("chat:orchestration.testRun.title")).toBeTruthy();
   });
 });

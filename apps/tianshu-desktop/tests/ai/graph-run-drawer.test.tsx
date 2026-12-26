@@ -1,0 +1,282 @@
+// @vitest-environment jsdom
+/**
+ * 运行抽屉（工作流列表第 2 批，设计 §6）：工作流列表行上的「运行」与「运行记录」打开的那个右侧
+ * 抽屉。API 整体替身；节点事件订阅不接（事件转发的判定在 use-graph-run-events.test）；轨迹视图
+ * 换成本地替身（它自己有测试）；真实 i18n（zh-CN）据文案断言。
+ */
+import type { ComponentProps } from "react";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+
+const api = vi.hoisted(() => ({
+  runTest: vi.fn(),
+  cancelTestRun: vi.fn(),
+  runs: vi.fn(),
+  runNodes: vi.fn(),
+  runById: vi.fn(),
+}));
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+vi.mock("@/lib/ipc", () => ({ invoke: vi.fn(), on: () => () => {} }));
+vi.mock("sonner", () => ({ toast }));
+vi.mock(
+  "../../src-react/domains/ai/orchestration/api/orchestration.api",
+  () => ({
+    NODE_STATUS_EVENT: "orchestration:node-status",
+    GRAPH_CHANGED_EVENT: "orchestration:graphs-changed",
+    GraphApi: {
+      runTest: api.runTest,
+      cancelTestRun: api.cancelTestRun,
+      runs: api.runs,
+      runNodes: api.runNodes,
+    },
+  }),
+);
+vi.mock("../../src-react/domains/ai/automation/api/automation.api", () => ({
+  AutomationApi: { runById: api.runById },
+}));
+vi.mock("../../src-react/domains/ai/api/workspace.api", () => ({
+  WorkspaceApi: { list: vi.fn(async () => [{ id: 3, name: "ws-a" }]) },
+}));
+vi.mock(
+  "../../src-react/domains/ai/orchestration/components/GraphRunTraceView",
+  () => ({
+    default: ({ trace, runId }: { trace: unknown[]; runId?: number }) => (
+      <div data-testid="trace-view">{`trace:${runId ?? "none"}:${trace.length}`}</div>
+    ),
+    parseTrace: (raw: string | undefined): unknown[] => {
+      try {
+        const parsed: unknown = JSON.parse(raw ?? "[]");
+        return Array.isArray(parsed) ? parsed : [];
+      } catch {
+        return [];
+      }
+    },
+  }),
+);
+
+import "../../src-react/i18n";
+import type { AutomationRunDetail } from "@tianshu/protocol";
+import type { GraphLastRun } from "../../src-react/domains/ai/orchestration/api/orchestration.api";
+import GraphRunDrawer from "../../src-react/domains/ai/orchestration/components/graph-run-drawer";
+
+/** 声明了一个必填变量 q 的图 */
+const GRAPH = JSON.stringify({
+  inputSchema: { q: { type: "string", required: true } },
+  nodes: [{ id: "a", name: "取数" }],
+});
+const STARTED = "2026-12-26T08:00:00.000Z";
+
+const detail = (
+  over: Partial<AutomationRunDetail> = {},
+): AutomationRunDetail => ({
+  id: 5,
+  taskId: null,
+  taskName: "日报",
+  attempt: 1,
+  triggerType: "manual",
+  status: "running",
+  startedAt: STARTED,
+  ...over,
+});
+
+const lastRun = (over: Partial<GraphLastRun> = {}): GraphLastRun => ({
+  id: 5,
+  status: "success",
+  startedAt: STARTED,
+  durationMs: 1200,
+  error: null,
+  degraded: false,
+  ...over,
+});
+
+type Props = ComponentProps<typeof GraphRunDrawer>;
+
+function mount(props: Partial<Props> = {}) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const onOpenChange = vi.fn();
+  const element = (over: Partial<Props>) => (
+    <QueryClientProvider client={client}>
+      <GraphRunDrawer
+        graphId={7}
+        graphName="日报"
+        graphJson={GRAPH}
+        initialSection="input"
+        open
+        onOpenChange={onOpenChange}
+        {...over}
+      />
+    </QueryClientProvider>
+  );
+  const { rerender } = render(element(props));
+  return { rerender, element, onOpenChange };
+}
+
+const dialog = () => screen.getByRole("dialog", { name: "日报" });
+const runButton = () =>
+  within(dialog()).getByRole("button", { name: "运行" }) as HTMLButtonElement;
+const queryInput = () =>
+  within(dialog()).getByRole("textbox", { name: /^q/ }) as HTMLInputElement;
+const workspaceBox = () =>
+  within(dialog()).getByRole("combobox", { name: "工作空间" });
+/** 工作空间缺省选第一个是异步的——等它选上 */
+const workspaceReady = () =>
+  waitFor(() => expect(workspaceBox().textContent).toContain("ws-a"));
+
+const scrollIntoView = vi.fn();
+
+beforeAll(() => {
+  window.HTMLElement.prototype.scrollIntoView = scrollIntoView;
+});
+beforeEach(() => {
+  vi.clearAllMocks();
+  for (const mock of Object.values(api)) {
+    mock.mockReset();
+  }
+  api.runNodes.mockResolvedValue([]);
+  api.runs.mockResolvedValue({ total: 0, items: [] });
+});
+afterEach(cleanup);
+
+describe("GraphRunDrawer", () => {
+  it("打开：标题是工作流名；左栏是输入表单（必填没填时运行按钮禁用、工作空间缺省选第一个），右栏是空态", async () => {
+    mount();
+    await workspaceReady();
+    expect(within(dialog()).getByText("输入")).toBeTruthy();
+    expect(within(dialog()).getByText("进度与结果")).toBeTruthy();
+    expect(queryInput().value).toBe("");
+    expect(runButton().disabled).toBe(true);
+    expect(
+      within(dialog()).getByText("发起运行后，在这里查看进度与结果"),
+    ).toBeTruthy();
+    expect(api.runById).not.toHaveBeenCalled();
+  });
+
+  it("点运行：带已填的值、工作空间与库内 graphJson 调 runTest，随后跟踪返回的 runId（节点清单与轨迹出现）", async () => {
+    api.runTest.mockResolvedValue({ runId: 77 });
+    api.runById.mockImplementation(async (id: number) => detail({ id }));
+    mount();
+    await workspaceReady();
+    fireEvent.change(queryInput(), { target: { value: "早报" } });
+    expect(runButton().disabled).toBe(false);
+    fireEvent.click(runButton());
+    await waitFor(() =>
+      expect(api.runTest).toHaveBeenCalledWith(7, { q: "早报" }, 3, GRAPH),
+    );
+    expect(await within(dialog()).findByText("取数")).toBeTruthy();
+    expect(screen.getByTestId("trace-view").textContent).toBe("trace:77:0");
+  });
+
+  it("在途的是手工运行：打开即跟踪它，运行按钮禁用并提示，出「中断运行」；点了调 cancelTestRun", async () => {
+    api.runById.mockResolvedValue(detail({ status: "running" }));
+    mount({ lastRun: lastRun({ status: "running", durationMs: null }) });
+    expect(
+      await within(dialog()).findByText(
+        "有一次手工运行正在进行，结束后才能再次运行",
+      ),
+    ).toBeTruthy();
+    // 先把必填的 q 填上、等选中工作空间：这时的禁用只可能来自在途的手工运行
+    await workspaceReady();
+    fireEvent.change(queryInput(), { target: { value: "早报" } });
+    expect(runButton().disabled).toBe(true);
+    api.cancelTestRun.mockResolvedValue(undefined);
+    fireEvent.click(within(dialog()).getByRole("button", { name: "中断运行" }));
+    await waitFor(() => expect(api.cancelTestRun).toHaveBeenCalledWith(7));
+    expect(api.runTest).not.toHaveBeenCalled();
+  });
+
+  it("在途的是定时运行：跟踪它，运行按钮可点，不出「中断运行」", async () => {
+    api.runById.mockResolvedValue(
+      detail({ triggerType: "schedule", taskId: 3 }),
+    );
+    mount({ lastRun: lastRun({ status: "running", durationMs: null }) });
+    await within(dialog()).findByText("定时");
+    await workspaceReady();
+    fireEvent.change(queryInput(), { target: { value: "早报" } });
+    expect(runButton().disabled).toBe(false);
+    expect(
+      within(dialog()).queryByRole("button", { name: "中断运行" }),
+    ).toBeNull();
+  });
+
+  it("父组件重渲染（列表因别的运行开始 / 结束而重取）不丢已填的输入与工作空间", async () => {
+    const { rerender, element } = mount();
+    await workspaceReady();
+    fireEvent.change(queryInput(), { target: { value: "早报" } });
+    // 等价的 graphJson（新字符串）与新的最近运行——列表每次重取都给出新的图记录
+    rerender(
+      element({
+        graphJson: JSON.stringify(JSON.parse(GRAPH)),
+        lastRun: lastRun({ id: 6 }),
+      }),
+    );
+    expect(queryInput().value).toBe("早报");
+    expect(workspaceBox().textContent).toContain("ws-a");
+  });
+
+  it("从「运行记录」打开：跟踪最近一次运行、右栏出它的结果，「最近运行」段滚进视野", async () => {
+    api.runById.mockResolvedValue(
+      detail({
+        status: "success",
+        durationMs: 1500,
+        graphTrace: JSON.stringify([
+          {
+            id: "a",
+            name: "取数",
+            status: "success",
+            startedAt: STARTED,
+            durationMs: 800,
+            outputPreview: "ok",
+          },
+        ]),
+      }),
+    );
+    mount({ initialSection: "history", lastRun: lastRun() });
+    expect(await within(dialog()).findByText("1.5s")).toBeTruthy();
+    expect(within(dialog()).getByText("800ms")).toBeTruthy();
+    expect(scrollIntoView).toHaveBeenCalled();
+  });
+
+  it("运行失败（发射被拒）：提示原因，表单原样留着、按钮恢复可点", async () => {
+    api.runTest.mockRejectedValue(new Error("db locked"));
+    mount();
+    await workspaceReady();
+    fireEvent.change(queryInput(), { target: { value: "早报" } });
+    fireEvent.click(runButton());
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith("试运行失败：db locked"),
+    );
+    expect(runButton().disabled).toBe(false);
+    expect(queryInput().value).toBe("早报");
+  });
+
+  it("关闭：回调 onOpenChange(false)，受控关上后从文档卸载；再打开时表单回到缺省值", async () => {
+    const { rerender, element, onOpenChange } = mount();
+    await workspaceReady();
+    fireEvent.change(queryInput(), { target: { value: "早报" } });
+    fireEvent.click(within(dialog()).getByRole("button", { name: "关闭" }));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    rerender(element({ open: false }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    rerender(element({ open: true }));
+    await workspaceReady();
+    expect(queryInput().value).toBe("");
+  });
+});

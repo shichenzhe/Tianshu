@@ -1,0 +1,396 @@
+// src-react/domains/ai/orchestration/components/graph-run-drawer.tsx
+/**
+ * 运行抽屉（工作流列表第 2 批，设计 §6）：工作流列表行上的「运行」与「运行记录」打开的
+ * 右侧抽屉——左栏「输入」（表单 + 运行 / 中断），右栏「进度与结果」，下方「节点轨迹」
+ * （跟踪着运行时才出）与「最近运行」。列表页在运行相关的界面上只留这一个。
+ * - 内容随开关挂载 / 卸载（Sheet 基件的性质，见 components/ui/sheet.tsx 头注释），所以
+ *   这里的表单态每次打开都是新的，不需要「打开时重置」的 effect；工作空间从 null 起，
+ *   由表单里的 effect 缺省选第一个。
+ * - 字段清单按 graphJson 字符串记忆，不按图记录对象：列表每次重取都给出新的图记录
+ *   对象，按对象记忆会跟着重算。表单值只在挂载时取一次缺省，父组件重渲染不丢输入。
+ * - 打开时跟踪谁由 lib/run-progress 的 trackOnOpen 定：最近一次运行在运行中就跟它；
+ *   从「运行记录」打开（initialSection 为 history）跟踪最近一次运行，并把「最近运行」
+ *   段滚进视野。之后跟踪、发起、中断全在 hooks/use-graph-run；各栏只做组装。
+ */
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type JSX,
+  type ReactNode,
+  type RefObject,
+} from "react";
+import { useTranslation } from "react-i18next";
+import { Loader2, Play, Square, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import {
+  Sheet,
+  SheetClose,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
+import { HOVER_CLASS } from "@/domains/ai/uitest/components/ui-classes";
+import type { GraphInputValue } from "../api/graph.schema";
+import type { GraphLastRun } from "../api/orchestration.api";
+import { useGraphRun, type GraphRunTracker } from "../hooks/use-graph-run";
+import {
+  fieldsOfGraphJson,
+  initialValuesOf,
+  inputsComplete,
+  runInputsOf,
+} from "../lib/graph-run-input";
+import { trackOnOpen, type RunDrawerSection } from "../lib/run-progress";
+import { GraphRunDrawerHistory } from "./graph-run-drawer-history";
+import {
+  GraphRunInputForm,
+  type GraphRunInputFormProps,
+} from "./graph-run-input-form";
+import { GraphRunResult, type GraphRunResultProps } from "./graph-run-result";
+import GraphRunTraceView, { parseTrace } from "./GraphRunTraceView";
+
+export interface GraphRunDrawerProps {
+  graphId: number;
+  /** 标题 */
+  graphName: string;
+  /** 库内已存版本——抽屉跑的是它 */
+  graphJson: string;
+  /** 打开那一刻的最近运行：在运行中就跟踪它；从「运行记录」打开时跟踪它 */
+  lastRun?: GraphLastRun;
+  /** 从「运行记录」打开是 history：跟踪最近一次运行，并滚到「最近运行」段 */
+  initialSection: RunDrawerSection;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}
+
+/** 带跟踪状态的一组入参（各栏共用的形状） */
+interface TrackerProps {
+  tracker: GraphRunTracker;
+}
+
+export default function GraphRunDrawer(
+  props: GraphRunDrawerProps,
+): JSX.Element {
+  const { open, onOpenChange, graphName } = props;
+  return (
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetContent className="flex flex-col gap-6">
+        <DrawerHeader graphName={graphName} />
+        <DrawerBody {...props} />
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+/** 头：工作流名 + 右端的关闭钮（Sheet 基件不出关闭钮，由这里出） */
+function DrawerHeader({ graphName }: { graphName: string }): JSX.Element {
+  const { t } = useTranslation(["common"]);
+  return (
+    <SheetHeader className="flex-row items-center justify-between space-y-0">
+      <SheetTitle>{graphName}</SheetTitle>
+      <SheetClose asChild>
+        <Button variant="ghost" size="icon" aria-label={t("common:close")}>
+          <X />
+        </Button>
+      </SheetClose>
+    </SheetHeader>
+  );
+}
+
+/** 主体：左右两栏，下面是「节点轨迹」（跟踪着运行才出）与「最近运行」（始终出） */
+function DrawerBody(props: GraphRunDrawerProps): JSX.Element {
+  const { graphId, graphJson, initialSection } = props;
+  const form = useDrawerForm(graphJson);
+  const tracker = useDrawerTracker(props);
+  const historyRef = useRef<HTMLElement>(null);
+  useScrollIntoView(initialSection === "history", historyRef);
+  return (
+    <div className="flex flex-col gap-6">
+      <DrawerColumns graphJson={graphJson} form={form} tracker={tracker} />
+      {tracker.runId !== null && <DrawerTrace tracker={tracker} />}
+      <DrawerHistory
+        graphId={graphId}
+        tracker={tracker}
+        sectionRef={historyRef}
+      />
+    </div>
+  );
+}
+
+type FormValues = Record<string, GraphInputValue>;
+
+/** 表单态：字段清单按 graphJson 字符串记忆（头注释）；值只在挂载时取一次缺省，
+ *  工作空间从 null 起（表单里的 effect 缺省选第一个） */
+function useDrawerForm(graphJson: string): GraphRunInputFormProps {
+  const fields = useMemo(() => fieldsOfGraphJson(graphJson), [graphJson]);
+  const [values, onValuesChange] = useState<FormValues>(() =>
+    initialValuesOf(fields),
+  );
+  const [workspaceId, onWorkspaceIdChange] = useState<number | null>(null);
+  return { fields, values, onValuesChange, workspaceId, onWorkspaceIdChange };
+}
+
+/** 跟踪谁：打开那一刻的最近运行在运行中就跟它，从「运行记录」打开跟踪最近一次运行
+ *  （lib/run-progress 的 trackOnOpen）；useGraphRun 只在挂载时读这个初值 */
+function useDrawerTracker(props: GraphRunDrawerProps): GraphRunTracker {
+  return useGraphRun(
+    props.graphId,
+    trackOnOpen(props.lastRun, props.initialSection),
+  );
+}
+
+/** 从「运行记录」打开时把「最近运行」段滚进视野，只在这一段挂载后定位一次。
+ *  jsdom 没有 scrollIntoView 这个方法，所以用可选调用 */
+function useScrollIntoView(
+  shouldScroll: boolean,
+  ref: RefObject<HTMLElement | null>,
+): void {
+  useEffect(() => {
+    if (shouldScroll) {
+      ref.current?.scrollIntoView?.({ block: "start" });
+    }
+  }, [shouldScroll, ref]);
+}
+
+/** 跟踪状态 + 库内 graphJson（右栏要用图定节点的顺序与名称） */
+interface TrackedGraphProps extends TrackerProps {
+  graphJson: string;
+}
+
+interface DrawerColumnsProps extends TrackedGraphProps {
+  form: GraphRunInputFormProps;
+}
+
+/** 左右两栏：视口 ≥ 1024px 并排，否则上下排 */
+function DrawerColumns({
+  graphJson,
+  form,
+  tracker,
+}: DrawerColumnsProps): JSX.Element {
+  return (
+    <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+      <DrawerInput graphJson={graphJson} form={form} tracker={tracker} />
+      <DrawerProgress graphJson={graphJson} tracker={tracker} />
+    </div>
+  );
+}
+
+/** 左栏「输入」：表单 + 运行 / 中断；跑的是库内已存版本（graphJson） */
+function DrawerInput({
+  graphJson,
+  form,
+  tracker,
+}: DrawerColumnsProps): JSX.Element {
+  const { t } = useTranslation(["chat"]);
+  return (
+    <DrawerSection title={t("chat:orchestration.drawer.inputTitle")}>
+      <GraphRunInputForm {...form} />
+      <DrawerRunButtons
+        tracker={tracker}
+        canRun={canRunOf(form, tracker)}
+        onRun={() => launchRun(form, tracker, graphJson)}
+      />
+    </DrawerSection>
+  );
+}
+
+/** 「运行」可点：输入判满，且没有在发起、在途的不是手工运行（手工运行在途时
+ *  主进程会拒第二次，这时的入口是「中断运行」） */
+function canRunOf(
+  form: GraphRunInputFormProps,
+  tracker: GraphRunTracker,
+): boolean {
+  return (
+    inputsComplete(form.fields, form.values, form.workspaceId) &&
+    !tracker.starting &&
+    !tracker.abortable
+  );
+}
+
+/** 发起库内已存版本的运行：按钮可点时输入已判满、工作空间一定选上了（类型上仍要收窄） */
+function launchRun(
+  form: GraphRunInputFormProps,
+  tracker: GraphRunTracker,
+  graphJson: string,
+): void {
+  const { workspaceId } = form;
+  if (workspaceId !== null) {
+    void tracker.start(
+      runInputsOf(form.fields, form.values),
+      workspaceId,
+      graphJson,
+    );
+  }
+}
+
+interface DrawerRunButtonsProps extends TrackerProps {
+  canRun: boolean;
+  onRun: () => void;
+}
+
+/** 运行 / 中断：在途的是手工运行时先出一行提示（「运行」因此禁用）；一排是「运行」
+ *  与这时才出的「中断运行」 */
+function DrawerRunButtons({
+  tracker,
+  canRun,
+  onRun,
+}: DrawerRunButtonsProps): JSX.Element {
+  return (
+    <div className="flex flex-col gap-2">
+      {tracker.abortable && <InflightHint />}
+      <div className="flex items-center gap-2">
+        <RunButton
+          starting={tracker.starting}
+          disabled={!canRun}
+          onClick={onRun}
+        />
+        {tracker.abortable && <AbortButton tracker={tracker} />}
+      </div>
+    </div>
+  );
+}
+
+/** 在途提示：有一次手工运行正在进行 */
+function InflightHint(): JSX.Element {
+  const { t } = useTranslation(["chat"]);
+  return (
+    <p className="text-xs text-muted-foreground">
+      {t("chat:orchestration.drawer.inflightHint")}
+    </p>
+  );
+}
+
+interface RunButtonProps {
+  starting: boolean;
+  disabled: boolean;
+  onClick: () => void;
+}
+
+/** 「运行」：发起中图标转圈 */
+function RunButton({
+  starting,
+  disabled,
+  onClick,
+}: RunButtonProps): JSX.Element {
+  const { t } = useTranslation(["chat"]);
+  return (
+    <Button size="sm" disabled={disabled} onClick={onClick}>
+      {starting ? <Loader2 className="animate-spin" /> : <Play />}
+      {t("chat:orchestration.run")}
+    </Button>
+  );
+}
+
+/** 「中断运行」：中断请求在途时禁用 */
+function AbortButton({ tracker }: TrackerProps): JSX.Element {
+  const { t } = useTranslation(["chat"]);
+  return (
+    <Button
+      variant="outline"
+      size="sm"
+      className={HOVER_CLASS}
+      disabled={tracker.aborting}
+      onClick={() => void tracker.abort()}
+    >
+      <Square />
+      {t("chat:orchestration.testRun.cancelRun")}
+    </Button>
+  );
+}
+
+/** 右栏「进度与结果」：跟踪状态原样交给 GraphRunResult */
+function DrawerProgress({
+  graphJson,
+  tracker,
+}: TrackedGraphProps): JSX.Element {
+  const { t } = useTranslation(["chat"]);
+  return (
+    <DrawerSection title={t("chat:orchestration.drawer.progressTitle")}>
+      <GraphRunResult {...resultPropsOf(tracker, graphJson)} />
+    </DrawerSection>
+  );
+}
+
+/** 右栏的入参：loading 取 useGraphRun 的「首载未到」，不取查询的 isFetching——
+ *  失效重取不该把运行中的右栏闪成「加载中」 */
+function resultPropsOf(
+  tracker: GraphRunTracker,
+  graphJson: string,
+): GraphRunResultProps {
+  return {
+    tracked: tracker.runId !== null,
+    run: tracker.run,
+    loading: tracker.loading,
+    loadError: tracker.loadError,
+    live: tracker.live,
+    nodeRows: tracker.nodeRows,
+    graphJson,
+  };
+}
+
+/** 「节点轨迹」段：跟踪中的运行的轨迹（没跟踪时整段不出，见 DrawerBody） */
+function DrawerTrace({ tracker }: TrackerProps): JSX.Element {
+  const { t } = useTranslation(["chat"]);
+  const raw = tracker.run?.graphTrace;
+  const trace = useMemo(() => parseTrace(raw), [raw]);
+  return (
+    <DrawerSection title={t("chat:orchestration.drawer.traceTitle")}>
+      <GraphRunTraceView trace={trace} runId={tracker.runId ?? undefined} />
+    </DrawerSection>
+  );
+}
+
+interface DrawerHistoryProps extends TrackerProps {
+  graphId: number;
+  sectionRef: RefObject<HTMLElement | null>;
+}
+
+/** 「最近运行」段：始终出。表自持页码、不随 graphId 重置——换图时整段重建 */
+function DrawerHistory({
+  graphId,
+  tracker,
+  sectionRef,
+}: DrawerHistoryProps): JSX.Element {
+  const { t } = useTranslation(["chat"]);
+  const title = t("chat:orchestration.drawer.recentRuns");
+  return (
+    <DrawerSection title={title} sectionRef={sectionRef}>
+      <GraphRunDrawerHistory
+        key={graphId}
+        graphId={graphId}
+        selectedRunId={tracker.runId}
+        onPick={tracker.track}
+      />
+    </DrawerSection>
+  );
+}
+
+interface DrawerSectionProps {
+  title: string;
+  children: ReactNode;
+  /** 段的元素引用（「最近运行」段的滚动定位用） */
+  sectionRef?: RefObject<HTMLElement | null>;
+}
+
+/** 一段：小标题 + 内容；段的名称经 aria-labelledby 指向小标题 */
+function DrawerSection({
+  title,
+  children,
+  sectionRef,
+}: DrawerSectionProps): JSX.Element {
+  const id = useId();
+  return (
+    <section
+      ref={sectionRef}
+      aria-labelledby={id}
+      className="flex flex-col gap-3"
+    >
+      <h3 id={id} className="text-sm font-medium">
+        {title}
+      </h3>
+      {children}
+    </section>
+  );
+}

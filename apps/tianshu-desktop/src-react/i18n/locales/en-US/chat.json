@@ -1639,7 +1639,12 @@
       "prevPage": "Previous page",
       "nextPage": "Next page",
       "pageIndicator": "Page {{page}} of {{total}}",
-      "historyLoadFailed": "Could not load recent runs: {{message}}"
+      "historyLoadFailed": "Could not load recent runs: {{message}}",
+      "inputTitle": "Input",
+      "progressTitle": "Progress and result",
+      "traceTitle": "Node trace",
+      "recentRuns": "Recent runs",
+      "inflightHint": "A manual run is in progress. You can start another one after it finishes."
     }
   },
   "panel": {

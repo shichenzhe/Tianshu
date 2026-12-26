@@ -119,9 +119,10 @@ describe("打开时带出上次输入", () => {
     expect(memory(result).activeKey).toBe("");
   });
 
-  // —— 以下是实现者加的（不在简报里）：缓存热但已旧——挂载时就 ready、带的是旧的
-  // 「没有上次输入」，挂载后的后台重取才带回真正的上次输入（抽屉关着的时候在别处
-  // 跑过一次）。简报的 setup 给缓存与重取的是同一份值，这里要分开给 ——
+  // —— 以下是实现者加的（不在简报里）：带出跟着上次输入走——缓存热但已旧时（挂载就
+  // ready、带的是旧的；抽屉关着的时候在别处跑过一次），后台重取带回的新那份也带；用户
+  // 选了预设、或载入了某次运行的输入之后就不带。简报的 setup 给缓存与重取的是同一份
+  // 值，这里要分开给 ——
 
   /** 缓存里是旧值、后台重取带回新值 */
   function setupStale(cached: RunPresetsValue, fresh: RunPresetsValue) {
@@ -139,7 +140,24 @@ describe("打开时带出上次输入", () => {
     return { ...rendered, client };
   }
 
-  it("缓存热但已旧：后台重取带回的上次输入，用户没动过表单也带出", async () => {
+  /** 等挂载时那次后台重取落定——它的回包会盖掉随后塞进缓存的值 */
+  const refetchSettled = (client: QueryClient) =>
+    waitFor(() =>
+      expect(client.getQueryState(runPresetsQueryKey(7))?.fetchStatus).toBe(
+        "idle",
+      ),
+    );
+
+  /** 往缓存里放一份新的（发起运行后主进程记了新的上次输入） */
+  const cacheChangesTo = (client: QueryClient, value: RunPresetsValue) =>
+    act(() => client.setQueryData(runPresetsQueryKey(7), value));
+
+  const FRESH = {
+    inputs: { q: "刚跑的" },
+    workspaceId: 6,
+  };
+
+  it("缓存热但已旧（旧的没有）：后台重取带回的上次输入，用户没动过表单也带出", async () => {
     const { result } = setupStale(
       { lastInput: null, presets: [] },
       { lastInput: LAST, presets: [] },
@@ -151,24 +169,47 @@ describe("打开时带出上次输入", () => {
     expect(memory(result).activeKey).toBe(LAST_INPUT_KEY);
   });
 
-  it("带过一次之后缓存再变（发起运行后主进程记了新的）不再带", async () => {
-    const value = { lastInput: LAST, presets: [] };
-    const { result, client } = setupStale(value, value);
-    expect(form(result).values.q).toBe("上次");
-    // 等挂载时那次后台重取落定——它的回包会盖掉下面塞进缓存的值
-    await waitFor(() =>
-      expect(client.getQueryState(runPresetsQueryKey(7))?.fetchStatus).toBe(
-        "idle",
-      ),
+  it("缓存热且旧（旧的有、新到的更新）：旧的带过之后，新到的也跟着带（用户没动过、选中的还是上次输入）", async () => {
+    const { result } = setupStale(
+      { lastInput: LAST, presets: [] },
+      { lastInput: FRESH, presets: [] },
     );
-    act(() => {
-      client.setQueryData(runPresetsQueryKey(7), {
-        lastInput: { inputs: { q: "刚跑的" }, workspaceId: 3 },
-        presets: [preset("p_new", "新")],
-      });
+    // 缓存热：首帧就是旧的那份
+    expect(form(result).values.q).toBe("上次");
+    await waitFor(() =>
+      expect(form(result).workspaceId).toBe(FRESH.workspaceId),
+    );
+    expect(form(result).values.q).toBe("刚跑的");
+    expect(memory(result).activeKey).toBe(LAST_INPUT_KEY);
+  });
+
+  it("用户选了预设之后缓存再变：不带（不盖掉用户选的）", async () => {
+    const mounted = { lastInput: LAST, presets: [preset("p_a", "甲")] };
+    const { result, client } = setupStale(mounted, mounted);
+    await refetchSettled(client);
+    act(() => memory(result).pick("p_a"));
+    expect(form(result).values.q).toBe("甲");
+    cacheChangesTo(client, {
+      lastInput: FRESH,
+      presets: [preset("p_a", "甲"), preset("p_b", "乙")],
+    });
+    await waitFor(() => expect(memory(result).presets).toHaveLength(2));
+    expect(form(result).values.q).toBe("甲");
+    expect(memory(result).activeKey).toBe("p_a");
+  });
+
+  it("载入某次运行的输入之后缓存再变：不带", async () => {
+    const mounted = { lastInput: LAST, presets: [] };
+    const { result, client } = setupStale(mounted, mounted);
+    await refetchSettled(client);
+    act(() => memory(result).loadInputs({ q: "那次" }, 6));
+    cacheChangesTo(client, {
+      lastInput: { inputs: { q: "刚跑的" }, workspaceId: 3 },
+      presets: [preset("p_new", "新")],
     });
     await waitFor(() => expect(memory(result).presets).toHaveLength(1));
-    expect(form(result).values.q).toBe("上次");
+    expect(form(result).values.q).toBe("那次");
+    expect(form(result).workspaceId).toBe(6);
   });
 });
 

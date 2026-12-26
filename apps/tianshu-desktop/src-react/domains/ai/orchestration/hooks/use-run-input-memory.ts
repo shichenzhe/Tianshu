@@ -1,9 +1,12 @@
 /**
  * 抽屉的表单态 + 输入记忆的规则（工作流列表第 3 批，设计 §6）。表单态原是抽屉文件里的
- * useDrawerForm——多了一个「用户动过几次」的计数，带出 / 载入走整份替换、不计入。
+ * useDrawerForm——多了一个「用户动过几次」的计数：带出走整份替换、不计入；载入某次运行
+ * 的输入算用户动过。
  * 规则：
- * - 打开时带出上次输入：缓存热就直接当初值，缓存冷等数据到了再带——用户已经动过
- *   表单就不带，不盖掉用户的输入。
+ * - 带出上次输入，并跟着它走：打开时带——缓存热就直接当初值，缓存冷等数据到了再带；
+ *   之后缓存热但已旧（挂载就 ready、带的是旧的）、后台重取带回新的一份时也跟着带。
+ *   用户动过表单（改值、换工作空间、载入了某次运行的输入）或选了预设就不带，不盖掉
+ *   用户手里的。
  * - 下拉的选中项只在「选中之后用户没再动表单」时成立；动一下就清空。
  * - 存为预设带上当前表单的上送载荷与选中的工作空间；删除只动预设清单。上次输入
  *   不在这里写——主进程在发起运行成功后写。
@@ -82,7 +85,8 @@ export interface RunInputMemory {
   dialog: RunPresetDialog;
   /** 选下拉的一项：预设、上次输入，或两个动作哨兵 */
   pick(key: string): void;
-  /** 载入某次运行的输入（工作空间原样，可以是 null）；选中项清空 */
+  /** 载入某次运行的输入（工作空间原样，可以是 null）；选中项清空，并算用户动过——
+   *  之后不再自动带出上次输入 */
   loadInputs(inputs: Record<string, unknown>, workspaceId: number | null): void;
   /** 把当前表单存为一组预设；回 false = 没存上（原因已提示） */
   savePreset(name: string): Promise<boolean>;
@@ -95,13 +99,15 @@ export interface RunInputMemory {
 
 type Setter<T> = Dispatch<SetStateAction<T>>;
 
-/** 记忆规则要用的表单句柄：整份替换的两个 setter 与编辑次数 */
+/** 记忆规则要用的表单句柄：整份替换的两个 setter、编辑次数、把表单标成动过 */
 interface RunInputFormHandle {
   form: RunInputFormState;
   setValues: Setter<FormValues>;
   setWorkspaceId: Setter<number | null>;
-  /** 用户动过几次；带出 / 载入是整份替换，不计入 */
+  /** 用户动过几次；带出是整份替换、不计入（带出跟着上次输入走，见 useRestoreOnReady） */
   editCount: number;
+  /** 记一次「用户动过」（载入某次运行的输入时调——之后不再自动带出） */
+  markEdited(): void;
 }
 
 /** 用户的两个编辑入口与编辑次数：改值计一次；换工作空间时从 null 到第一个不算——
@@ -109,9 +115,14 @@ interface RunInputFormHandle {
  *  当前工作空间变）——表单的 effect 以它为依赖 */
 interface FormEdits {
   editCount: number;
+  /** 记一次「用户动过」（引用稳定） */
+  markEdited(): void;
   /** 给 GraphRunInputForm 的两个回调 */
   changes: Pick<RunInputFormState, "onValuesChange" | "onWorkspaceIdChange">;
 }
+
+/** 整份替换的两个 setter */
+type FormSetters = Pick<RunInputFormHandle, "setValues" | "setWorkspaceId">;
 
 /** 表单初值：缓存里有上次输入（缓存热）就从它起——值与工作空间；没有取缺省与 null */
 function formStartOf(
@@ -131,42 +142,52 @@ function formStartOf(
   };
 }
 
-/** 换工作空间：当前不是 null 才计一次编辑（从 null 到第一个是表单的缺省选择） */
+/** 改值：整份换掉，记一次「用户动过」。引用稳定（依赖的两个都稳定） */
+function useOnValuesChange(
+  setValues: Setter<FormValues>,
+  markEdited: () => void,
+): (next: FormValues) => void {
+  return useCallback(
+    (next: FormValues) => {
+      setValues(next);
+      markEdited();
+    },
+    [setValues, markEdited],
+  );
+}
+
+/** 换工作空间：当前不是 null 才算用户动的（从 null 到第一个是表单的缺省选择） */
 function useWorkspaceChange(
   workspaceId: number | null,
   setWorkspaceId: Setter<number | null>,
-  countEdit: Setter<number>,
+  markEdited: () => void,
 ): (id: number) => void {
   return useCallback(
     (id: number) => {
       if (workspaceId !== null) {
-        countEdit((n) => n + 1);
+        markEdited();
       }
       setWorkspaceId(id);
     },
-    [workspaceId, setWorkspaceId, countEdit],
+    [workspaceId, setWorkspaceId, markEdited],
   );
 }
 
-function useFormEdits(
-  workspaceId: number | null,
-  set: Pick<RunInputFormHandle, "setValues" | "setWorkspaceId">,
-): FormEdits {
+function useFormEdits(workspaceId: number | null, set: FormSetters): FormEdits {
   const { setValues, setWorkspaceId } = set;
-  const [editCount, countEdit] = useState(0);
-  const onValuesChange = useCallback(
-    (next: FormValues) => {
-      setValues(next);
-      countEdit((n) => n + 1);
-    },
-    [setValues],
-  );
+  const [editCount, bump] = useState(0);
+  const markEdited = useCallback(() => bump((n) => n + 1), [bump]);
+  const onValuesChange = useOnValuesChange(setValues, markEdited);
   const onWorkspaceIdChange = useWorkspaceChange(
     workspaceId,
     setWorkspaceId,
-    countEdit,
+    markEdited,
   );
-  return { editCount, changes: { onValuesChange, onWorkspaceIdChange } };
+  return {
+    editCount,
+    markEdited,
+    changes: { onValuesChange, onWorkspaceIdChange },
+  };
 }
 
 /** 表单态（原 useDrawerForm）+ 编辑次数：字段清单按 graphJson 字符串记忆；初值只算
@@ -182,9 +203,12 @@ function useRunInputForm(
   const [workspaceId, setWorkspaceId] = useState<number | null>(
     start.workspaceId,
   );
-  const edits = useFormEdits(workspaceId, { setValues, setWorkspaceId });
-  const form = { fields, values, workspaceId, ...edits.changes };
-  return { form, setValues, setWorkspaceId, editCount: edits.editCount };
+  const { editCount, markEdited, changes } = useFormEdits(workspaceId, {
+    setValues,
+    setWorkspaceId,
+  });
+  const form = { fields, values, workspaceId, ...changes };
+  return { form, setValues, setWorkspaceId, editCount, markEdited };
 }
 
 // ---- 选中项与载入 ----
@@ -208,7 +232,8 @@ interface Selection {
   select(key: string): void;
   /** 选中项清空（删掉选中的预设之后） */
   clear(): void;
-  /** 载入某次运行的输入（工作空间原样，可以是 null）；选中项清空 */
+  /** 载入某次运行的输入（工作空间原样，可以是 null）；选中项清空，并算用户动过——
+   *  之后不再自动带出上次输入 */
   loadInputs(inputs: Record<string, unknown>, workspaceId: number | null): void;
 }
 
@@ -233,32 +258,53 @@ function useSelection(input: RunInputFormHandle): Selection {
   };
   const loadInputs: Selection["loadInputs"] = (inputs, workspaceId) => {
     replaceForm(input, inputs, workspaceId);
+    input.markEdited();
     clear();
   };
   const activeKey = picked && picked.atEdits === editCount ? picked.key : "";
   return { activeKey, apply, select, clear, loadInputs };
 }
 
-/** 打开时带出上次输入：带过一次就不再带（之后缓存再变不带——用户正开着表单）；带的
- *  条件是数据到了（status ready 且有上次输入）且用户已经动过表单（编辑次数不为 0）
- *  就不带，不盖掉用户的输入。缓存热但已旧时（挂载就 ready、带的是旧的「没有上次
- *  输入」）后台重取带回来的那次同样算「数据到了」 */
+/** 这一拍要不要带出上次输入：数据到了（status ready 且有上次输入）、用户没动过表单
+ *  （编辑次数为 0）、表单里不是用户选的预设或载入的别的输入（选中项是空串或「上次
+ *  输入」），且上次输入与上一次带出的不是同一份——比的是引用：React Query 默认开结构
+ *  共享，重取回来的内容不变时引用不变，同值重取不会再带 */
+function shouldRestore(
+  status: RunPresetsStatus,
+  lastInput: RunInputSnapshot | null,
+  editCount: number,
+  activeKey: string,
+  restored: InputSnapshot | null,
+): lastInput is RunInputSnapshot {
+  if (status !== "ready" || !lastInput || editCount !== 0) {
+    return false;
+  }
+  const following = activeKey === "" || activeKey === LAST_INPUT_KEY;
+  return following && restored !== lastInput;
+}
+
+/** 带出上次输入，并跟着它走：打开时带（缓存热就直接当初值，缓存冷等数据到了再带）；
+ *  之后缓存热但已旧（挂载就 ready、带的是旧的——抽屉关着的时候在别处跑过一次）、后台
+ *  重取带回新的一份时也跟着带，下拉显示的与表单里的始终是同一份。用户动过表单、选了
+ *  预设或载入了别的输入就不带（判据见 shouldRestore）。带出不会盖掉用户手里的内容：
+ *  编辑次数为 0 且选中的不是预设时，表单里只可能是缺省值或上一次带出的那份 */
 function useRestoreOnReady(
   status: RunPresetsStatus,
   lastInput: RunInputSnapshot | null,
   editCount: number,
+  activeKey: string,
   apply: Selection["apply"],
 ): void {
-  const restored = useRef(false);
+  // 上一次带出的那份快照（null = 还没带过）
+  const restored = useRef<InputSnapshot | null>(null);
   useEffect(() => {
-    if (status !== "ready" || restored.current) {
+    const prev = restored.current;
+    if (!shouldRestore(status, lastInput, editCount, activeKey, prev)) {
       return;
     }
-    if (lastInput && editCount === 0) {
-      restored.current = true;
-      apply(lastInput, LAST_INPUT_KEY);
-    }
-  }, [status, lastInput, editCount, apply]);
+    restored.current = lastInput;
+    apply(lastInput, LAST_INPUT_KEY);
+  }, [status, lastInput, editCount, activeKey, apply]);
 }
 
 // ---- 下拉的选项、两个对话框、存与删 ----
@@ -438,13 +484,10 @@ export function useRunInputMemory(
   const { status, presets: stored, savePresets } = useRunPresets(graphId);
   const { t } = useTranslation(["chat"]);
   const selection = useSelection(input);
-  useRestoreOnReady(status, stored.lastInput, input.editCount, selection.apply);
-  const actions = usePresetActions(
-    { form: input.form, stored, savePresets, t },
-    selection,
-  );
-  return {
-    form: input.form,
-    memory: memoryOf(status, stored, selection, actions),
-  };
+  const { activeKey, apply } = selection;
+  const { form, editCount } = input;
+  useRestoreOnReady(status, stored.lastInput, editCount, activeKey, apply);
+  const actions = usePresetActions({ form, stored, savePresets, t }, selection);
+  const memory = memoryOf(status, stored, selection, actions);
+  return { form, memory };
 }

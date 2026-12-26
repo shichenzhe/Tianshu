@@ -125,7 +125,12 @@ describe("两处常量与文案键", () => {
   });
 
   it("presetLimit / presetInvalid 两份语言包都有、不是空串", () => {
-    for (const key of ["presetLimit", "presetInvalid"] as const) {
+    for (const key of [
+      "presetLimit",
+      "presetInvalid",
+      "presetSaved",
+      "presetDeleted",
+    ] as const) {
       expect(zh.orchestration.drawer[key]).toBeTruthy();
       expect(en.orchestration.drawer[key]).toBeTruthy();
     }

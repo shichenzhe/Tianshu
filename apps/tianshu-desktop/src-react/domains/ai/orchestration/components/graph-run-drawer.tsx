@@ -3,11 +3,9 @@
  * 运行抽屉（工作流列表第 2 批，设计 §6）：工作流列表行上的「运行」与「运行记录」打开的
  * 右侧抽屉——左栏「输入」（表单 + 运行 / 中断），右栏「进度与结果」，下方「节点轨迹」
  * （跟踪着运行时才出）与「最近运行」。列表页在运行相关的界面上只留这一个。
- * - 内容随开关挂载 / 卸载（Sheet 基件的性质，见 components/ui/sheet.tsx 头注释），所以
- *   这里的表单态每次打开都是新的，不需要「打开时重置」的 effect；工作空间从 null 起，
- *   由表单里的 effect 缺省选第一个。
- * - 字段清单按 graphJson 字符串记忆，不按图记录对象：列表每次重取都给出新的图记录
- *   对象，按对象记忆会跟着重算。表单值只在挂载时取一次缺省，父组件重渲染不丢输入。
+ * - 表单态与输入记忆（上次输入、预设）的规则在 hooks/use-run-input-memory；内容随
+ *   开关挂载 / 卸载（Sheet 基件的性质，见 components/ui/sheet.tsx 头注释），所以每次
+ *   打开表单都是新的，不需要「打开时重置」的 effect。
  * - 打开时跟踪谁由 lib/run-progress 的 trackOnOpen 定：最近一次运行在运行中就跟它；
  *   从「运行记录」打开（initialSection 为 history）跟踪最近一次运行，并把「最近运行」
  *   段滚进视野——内容陆续到达期间保持定位，见 useScrollIntoViewWhenSettled。之后跟踪、
@@ -18,7 +16,6 @@ import {
   useId,
   useMemo,
   useRef,
-  useState,
   type JSX,
   type ReactNode,
   type RefObject,
@@ -34,15 +31,13 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { HOVER_CLASS } from "@/domains/ai/uitest/components/ui-classes";
-import type { GraphInputValue } from "../api/graph.schema";
 import type { GraphLastRun } from "../api/orchestration.api";
 import { useGraphRun, type GraphRunTracker } from "../hooks/use-graph-run";
 import {
-  fieldsOfGraphJson,
-  initialValuesOf,
-  inputsComplete,
-  runInputsOf,
-} from "../lib/graph-run-input";
+  useRunInputMemory,
+  type RunInputMemory,
+} from "../hooks/use-run-input-memory";
+import { inputsComplete, runInputsOf } from "../lib/graph-run-input";
 import { trackOnOpen, type RunDrawerSection } from "../lib/run-progress";
 import { GraphRunDrawerHistory } from "./graph-run-drawer-history";
 import {
@@ -124,35 +119,21 @@ function DrawerHeader({ graphName }: { graphName: string }): JSX.Element {
 
 /** 主体：左右两栏，下面是「节点轨迹」（跟踪着运行才出）与「最近运行」（始终出） */
 function DrawerBody(props: GraphRunDrawerProps): JSX.Element {
-  const { graphId, graphJson, initialSection } = props;
-  const form = useDrawerForm(graphJson);
+  const { graphId, graphJson } = props;
+  const { form, memory } = useRunInputMemory(graphId, graphJson);
   const tracker = useDrawerTracker(props);
-  const historyRef = useRef<HTMLElement>(null);
-  useScrollIntoViewWhenSettled(initialSection === "history", historyRef);
   return (
     <div className="flex flex-col gap-6">
-      <DrawerColumns graphJson={graphJson} form={form} tracker={tracker} />
-      {tracker.runId !== null && <DrawerTrace tracker={tracker} />}
-      <DrawerHistory
-        graphId={graphId}
+      <DrawerColumns
+        graphJson={graphJson}
+        form={form}
+        memory={memory}
         tracker={tracker}
-        sectionRef={historyRef}
       />
+      {tracker.runId !== null && <DrawerTrace tracker={tracker} />}
+      <DrawerHistory drawer={props} tracker={tracker} />
     </div>
   );
-}
-
-type FormValues = Record<string, GraphInputValue>;
-
-/** 表单态：字段清单按 graphJson 字符串记忆（头注释）；值只在挂载时取一次缺省，
- *  工作空间从 null 起（表单里的 effect 缺省选第一个） */
-function useDrawerForm(graphJson: string): GraphRunInputFormProps {
-  const fields = useMemo(() => fieldsOfGraphJson(graphJson), [graphJson]);
-  const [values, onValuesChange] = useState<FormValues>(() =>
-    initialValuesOf(fields),
-  );
-  const [workspaceId, onWorkspaceIdChange] = useState<number | null>(null);
-  return { fields, values, onValuesChange, workspaceId, onWorkspaceIdChange };
 }
 
 /** 跟踪谁：打开那一刻的最近运行在运行中就跟它，从「运行记录」打开跟踪最近一次运行
@@ -242,24 +223,28 @@ interface TrackedGraphProps extends TrackerProps {
   graphJson: string;
 }
 
-/** 「输入」栏的入参：跟踪状态 + 表单（发起不带草稿，用不到 graphJson） */
+/** 「输入」栏的入参：跟踪状态 + 表单（发起不带草稿，用不到 graphJson）+ 输入记忆
+ *  （下拉与两个对话框在任务 8 接，这一步只把 prop 传下去） */
 interface DrawerInputProps extends TrackerProps {
   form: GraphRunInputFormProps;
+  memory: RunInputMemory;
 }
 
 interface DrawerColumnsProps extends TrackedGraphProps {
   form: GraphRunInputFormProps;
+  memory: RunInputMemory;
 }
 
 /** 左右两栏：视口 ≥ 1024px 并排，否则上下排 */
 function DrawerColumns({
   graphJson,
   form,
+  memory,
   tracker,
 }: DrawerColumnsProps): JSX.Element {
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-      <DrawerInput form={form} tracker={tracker} />
+      <DrawerInput form={form} memory={memory} tracker={tracker} />
       <DrawerProgress graphJson={graphJson} tracker={tracker} />
     </div>
   );
@@ -423,20 +408,20 @@ function DrawerTrace({ tracker }: TrackerProps): JSX.Element {
 }
 
 interface DrawerHistoryProps extends TrackerProps {
-  graphId: number;
-  sectionRef: RefObject<HTMLElement | null>;
+  /** 抽屉的入参：取 graphId 与 initialSection（定位只在从「运行记录」打开时做） */
+  drawer: GraphRunDrawerProps;
 }
 
-/** 「最近运行」段：始终出。表自持页码、不随 graphId 重置——换图时整段重建 */
-function DrawerHistory({
-  graphId,
-  tracker,
-  sectionRef,
-}: DrawerHistoryProps): JSX.Element {
+/** 「最近运行」段：始终出。表自持页码、不随 graphId 重置——换图时整段重建。段自己的
+ *  滚动定位也在这里（useScrollIntoViewWhenSettled） */
+function DrawerHistory({ drawer, tracker }: DrawerHistoryProps): JSX.Element {
+  const { graphId, initialSection } = drawer;
   const { t } = useTranslation(["chat"]);
   const title = t("chat:orchestration.drawer.recentRuns");
+  const historyRef = useRef<HTMLElement>(null);
+  useScrollIntoViewWhenSettled(initialSection === "history", historyRef);
   return (
-    <DrawerSection title={title} sectionRef={sectionRef}>
+    <DrawerSection title={title} sectionRef={historyRef}>
       <GraphRunDrawerHistory
         key={graphId}
         graphId={graphId}

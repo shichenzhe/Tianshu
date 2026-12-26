@@ -1646,7 +1646,9 @@
       "recentRuns": "最近运行",
       "inflightHint": "有一次手工运行正在进行，结束后才能再次运行",
       "presetLimit": "预设最多 {{limit}} 组，先删掉不用的再存",
-      "presetInvalid": "预设没存上：名称最长 50 字，每个输入都得是合法的值"
+      "presetInvalid": "预设没存上：名称最长 50 字，每个输入都得是合法的值",
+      "presetSaved": "已存为预设「{{name}}」",
+      "presetDeleted": "已删除预设「{{name}}」"
     }
   },
   "panel": {

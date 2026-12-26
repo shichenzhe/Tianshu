@@ -31,6 +31,7 @@ const api = vi.hoisted(() => ({
   runs: vi.fn(),
   runNodes: vi.fn(),
   runById: vi.fn(),
+  runPresetsGet: vi.fn(),
 }));
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock("@/lib/ipc", () => ({ invoke: vi.fn(), on: () => () => {} }));
@@ -45,6 +46,7 @@ vi.mock(
       cancelTestRun: api.cancelTestRun,
       runs: api.runs,
       runNodes: api.runNodes,
+      runPresetsGet: api.runPresetsGet,
     },
   }),
 );
@@ -189,6 +191,7 @@ beforeEach(() => {
   }
   api.runNodes.mockResolvedValue([]);
   api.runs.mockResolvedValue({ total: 0, items: [] });
+  api.runPresetsGet.mockResolvedValue({ lastInput: null, presets: [] });
   resizeObserver.callback = null;
   resizeObserver.observed = [];
 });
@@ -412,5 +415,16 @@ describe("GraphRunDrawer", () => {
     rerender(element({ open: true }));
     await workspaceReady();
     expect(queryInput().value).toBe("");
+  });
+
+  it("有上次输入：打开就带出值与工作空间，「运行」直接可点", async () => {
+    api.runPresetsGet.mockResolvedValue({
+      lastInput: { inputs: { q: "早报" }, workspaceId: 3 },
+      presets: [],
+    });
+    mount();
+    await workspaceReady();
+    expect(queryInput().value).toBe("早报");
+    expect(runButton().disabled).toBe(false);
   });
 });

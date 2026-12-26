@@ -289,13 +289,14 @@ export class GraphApi {
 
   /** 图试运行（触发即返回，结果经 graphs-changed 事件刷新）。draftJson
    * 为编辑器当前草稿——本地有则试改后的图；远程态先保存草稿再跑（适配
-   * 层收敛语义差异）。workspaceId 为所选空间（远程态=远端空间 id） */
+   * 层收敛语义差异）。workspaceId 为所选空间（远程态=远端空间 id）。
+   * 返回的 runId 给运行抽屉跟踪这一次运行（工作流列表第 2 批） */
   static async runTest(
     id: number,
     inputs: Record<string, unknown>,
     workspaceId: number,
     draftJson?: string,
-  ): Promise<void> {
+  ): Promise<{ runId: number }> {
     return routeInvoke(
       {
         ch: "orchestration:runTest",

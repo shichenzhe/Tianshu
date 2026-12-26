@@ -5,7 +5,7 @@
  * 的 mock 三件套隔离；graph-executor / automation-event-bus 重依赖链
  * （LangChain、chat.service）整体模块 mock。
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("electron", () => ({
   ipcMain: { handle: vi.fn() },
@@ -68,6 +68,15 @@ vi.mock("../../electron/domains/ai/orchestration/webhook-server", () => ({
   setWebhookDisabledTools: vi.fn(),
   parseBody: vi.fn(),
 }));
+/** 通道处理器登记表替身：按通道名取 handleUser 的内层处理器 */
+const channelHandlers = vi.hoisted(
+  () => new Map<string, (...args: unknown[]) => unknown>(),
+);
+vi.mock("../../electron/commons/ipc-user", () => ({
+  handleUser: (channel: string, handler: (...args: unknown[]) => unknown) => {
+    channelHandlers.set(channel, handler);
+  },
+}));
 
 import GraphRepository, {
   toGraphRecord,
@@ -83,6 +92,13 @@ import { unregisterWebhook } from "../../electron/domains/ai/orchestration/webho
 
 /** 测试用户 id（graphDefinition 按 userId 隔离，repo 方法末位参数） */
 const UID = 1;
+
+/** 执行核替身：像真的一样在运行行创建后回调 onRunId（runTest 等着它兑现——不回调
+ *  的话 await repo.runTest(...) 会一直挂着） */
+const runsOk = async (params: { onRunId?: (runId: number) => void }) => {
+  params.onRunId?.(1);
+  return "success" as const;
+};
 
 // 导入/导出用例以 mock 的 userData 为落盘工作目录（pid 隔离路径每轮
 // 新建）——真实 app 该目录必然存在，测试侧对齐前置（历史固定路径靠
@@ -476,7 +492,7 @@ describe("runTest 草稿试运行", () => {
       directoryPath: null,
     } as never);
     vi.mocked(executeGraphRun).mockClear();
-    vi.mocked(executeGraphRun).mockResolvedValue("success");
+    vi.mocked(executeGraphRun).mockImplementation(runsOk);
 
     const draftJson = JSON.stringify({
       ...JSON.parse(validGraphJson),
@@ -511,7 +527,7 @@ describe("runTest 草稿试运行", () => {
       directoryPath: null,
     } as never);
     vi.mocked(executeGraphRun).mockClear();
-    vi.mocked(executeGraphRun).mockResolvedValue("success");
+    vi.mocked(executeGraphRun).mockImplementation(runsOk);
 
     const repo = new GraphRepository();
     await repo.runTest(5, {}, 9, UID);
@@ -599,7 +615,7 @@ describe("resumeRun 失败断点续跑（A1 批 Task 3）", () => {
   beforeEach(() => {
     graphTestInflight.clear();
     vi.mocked(executeGraphRun).mockClear();
-    vi.mocked(executeGraphRun).mockResolvedValue("success");
+    vi.mocked(executeGraphRun).mockImplementation(runsOk);
   });
 
   it("失败 run → 快照覆盖发射：resumeFromRunId 透传、triggerType=retry、attempt 由 core 派生（params 传 1）", async () => {
@@ -926,7 +942,7 @@ describe("resumeRun 挂起审批恢复（A1 批 Task 4）", () => {
     graphTestInflight.clear();
     inflight.clear();
     vi.mocked(executeGraphRun).mockClear();
-    vi.mocked(executeGraphRun).mockResolvedValue("success");
+    vi.mocked(executeGraphRun).mockImplementation(runsOk);
     vi.mocked(prisma.automationRun.findUnique).mockResolvedValue(
       interruptedRun as never,
     );
@@ -1109,7 +1125,7 @@ describe("图变更广播的发送点（工作流列表第 1 批）", () => {
       id: 9,
       directoryPath: null,
     } as never);
-    vi.mocked(executeGraphRun).mockResolvedValue("success");
+    vi.mocked(executeGraphRun).mockImplementation(runsOk);
     const repo = new GraphRepository();
     await repo.runTest(5, {}, 9, UID);
     // 发射口是 fire-and-forget：等它的收尾链跑完
@@ -1155,5 +1171,55 @@ describe("listGraphs 带最近运行（工作流列表第 1 批）", () => {
     expect("lastRun" in rows[1]).toBe(false);
     expect(prisma.automationRun.groupBy).toHaveBeenCalledTimes(1);
     expect(prisma.automationRun.findMany).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("runTest 返回运行 id（工作流列表第 2 批）", () => {
+  function mockOwnedGraph() {
+    vi.mocked(prisma.graphDefinition.findFirst).mockResolvedValue(
+      graphRow as never,
+    );
+    vi.mocked(prisma.workspace.findFirst).mockResolvedValue({
+      id: 9,
+      directoryPath: null,
+    } as never);
+  }
+
+  afterEach(() => graphTestInflight.clear());
+
+  it("运行行创建后兑现：runTest 返回执行核回调的那个 runId", async () => {
+    mockOwnedGraph();
+    vi.mocked(executeGraphRun).mockImplementationOnce(async (params) => {
+      params.onRunId?.(42);
+      return "success";
+    });
+    const repo = new GraphRepository();
+    await expect(repo.runTest(5, {}, 9, UID)).resolves.toBe(42);
+  });
+
+  it("运行行创建之前失败：runTest 以那个原因拒绝，在途表清掉", async () => {
+    mockOwnedGraph();
+    const boom = new Error("db locked");
+    vi.mocked(executeGraphRun).mockImplementationOnce(async () => {
+      throw boom;
+    });
+    const repo = new GraphRepository();
+    await expect(repo.runTest(5, {}, 9, UID)).rejects.toBe(boom);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(graphTestInflight.has(5)).toBe(false);
+  });
+
+  it("通道 orchestration:runTest 的处理器返回 { runId }", async () => {
+    mockOwnedGraph();
+    vi.mocked(executeGraphRun).mockImplementationOnce(async (params) => {
+      params.onRunId?.(42);
+      return "success";
+    });
+    new GraphRepository();
+    const handler = channelHandlers.get("orchestration:runTest");
+    if (!handler) {
+      throw new Error("orchestration:runTest 没有登记处理器");
+    }
+    await expect(handler({}, UID, 5, {}, 9)).resolves.toEqual({ runId: 42 });
   });
 });

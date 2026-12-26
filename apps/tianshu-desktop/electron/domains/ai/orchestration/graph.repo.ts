@@ -60,7 +60,7 @@ import { executeGraphRun, polishNodePrompt } from "./graph-executor";
 import { notifyGraphsChanged } from "./graph-change-bus";
 import { lastRunsByGraph } from "./graph-last-run";
 import { listGraphTemplates, type GraphTemplate } from "./graph-templates";
-import { graphTestInflight } from "./graph-inflight";
+import { graphTestInflight, trackedRunId } from "./graph-inflight";
 import { publishAutomationEvent } from "../automation/automation-event-bus";
 import { inflight } from "../automation/automation-inflight";
 import type { AutomationTaskRow } from "../automation/automation-runner";
@@ -269,16 +269,20 @@ export default class GraphRepository {
         await import("../automation/automation-runner");
       return listToolCandidates();
     });
+    // 返回 { runId }（工作流列表第 2 批）：运行抽屉据此跟踪这一次运行——渲染层在
+    // 运行行创建之后才拿到回包，节点状态事件按 runId 缓冲（run-progress.ts）
     handleUser(
       "orchestration:runTest",
-      (
+      async (
         _,
         userId,
         id: number,
         inputs: Record<string, unknown>,
         workspaceId: number,
         draftJson?: string,
-      ) => this.runTest(id, inputs, workspaceId, userId, draftJson),
+      ) => ({
+        runId: await this.runTest(id, inputs, workspaceId, userId, draftJson),
+      }),
     );
     // 手工中断试运行（渲染端运行历史/画布「停止」入口；错误码
     // GRAPH_NOT_RUNNING / GRAPH_NOT_FOUND 由渲染端映射文案）
@@ -1024,14 +1028,15 @@ export default class GraphRepository {
    * 为编辑器当前草稿（有则覆盖库内版本执行——试的是改后的图，运行
    * 记录仍归属原图；合法性由 executor parseGraphJson 兜底落库可见）。
    * 输入归一（切片 D）：按目标图（含草稿覆盖）inputSchema 做 required
-   * 校验与 default 填充——缺参在此结构化报错，不再等模板渲染期才炸 */
+   * 校验与 default 填充——缺参在此结构化报错，不再等模板渲染期才炸。
+   * 返回 runId：运行行创建后兑现（不等执行结束），创建之前失败则拒绝 */
   async runTest(
     id: number,
     rawInputs: Record<string, unknown>,
     workspaceId: number,
     userId: number,
     draftJson?: string,
-  ): Promise<void> {
+  ): Promise<number> {
     const graph = await prisma.graphDefinition.findFirst({
       where: { id, userId },
     });
@@ -1052,7 +1057,7 @@ export default class GraphRepository {
         ? { ...graph, graphJson: draftJson }
         : graph;
     const inputs = this.normalizeInputsFor(target, rawInputs);
-    this.launchTestRun(target, inputs, workspace);
+    return this.launchTestRun(target, inputs, workspace);
   }
 
   /** 目标图 inputSchema → 入口归一（required 校验 + default 填充 + 类型
@@ -1084,13 +1089,16 @@ export default class GraphRepository {
    * 异常落库，catch 仅兜 create run 之前的意外；收尾清 inflight、发布
    * taskFinished(targetType=graph) 事件——T10 留的图试运行发布点（事件
    * 触发的图链式任务由此续上）。run_workflow 工具异步触发共用此发射口
-   * （工具侧仅前置互斥，互斥 set 在此收口） */
+   * （工具侧仅前置互斥，互斥 set 在此收口）。返回的 Promise 在运行行
+   * 创建后兑现 runId、创建之前失败则拒绝（工作流列表第 2 批）；
+   * run_workflow 工具的发射口不读它 */
   launchTestRun(
     graph: GraphRow,
     inputs: Record<string, GraphInputValue>,
     workspace: { id: number; directoryPath: string | null },
-  ): void {
+  ): Promise<number> {
     const abort = new AbortController();
+    const tracked = trackedRunId();
     graphTestInflight.set(graph.id, abort);
     void executeGraphRun({
       graph,
@@ -1101,28 +1109,36 @@ export default class GraphRepository {
       abort: abort.signal,
       workspace: { id: workspace.id, directoryPath: workspace.directoryPath },
       disabledTools: this.disabledTools,
+      onRunId: tracked.resolve,
     })
       .catch((e): "failed" => {
         Log.error("图试运行失败", graph.id, e);
+        tracked.reject(e);
         return "failed";
       })
-      .then((outcome) => {
-        // interrupted（A1 批 Task 4）：挂起等待审批非终态——不发
-        // taskFinished 链式事件（resume 通道从不发布该事件——T3 既有
-        // 语义，链式下游在挂起+恢复后错过该次事件，已知边界；此处发
-        // 即 outcome-agnostic 链双触发）
-        if (outcome !== "interrupted") {
-          void publishAutomationEvent({
-            source: "taskFinished",
-            targetType: "graph",
-            targetId: graph.id,
-            outcome,
-          });
-        }
-      })
+      .then((outcome) => this.publishTestOutcome(graph.id, outcome))
       .finally(() => {
         graphTestInflight.delete(graph.id);
       });
+    return tracked.promise;
+  }
+
+  /** 试运行的收尾发布（launchTestRun 的 then 段）：挂起等待审批不是终态，不发
+   * taskFinished 链式事件（resume 通道从不发布该事件——T3 既有语义，链式下游在
+   * 挂起+恢复后错过该次事件，已知边界；此处发即 outcome-agnostic 链双触发） */
+  private publishTestOutcome(
+    graphId: number,
+    outcome: Awaited<ReturnType<typeof executeGraphRun>>,
+  ): void {
+    if (outcome === "interrupted") {
+      return;
+    }
+    void publishAutomationEvent({
+      source: "taskFinished",
+      targetType: "graph",
+      targetId: graphId,
+      outcome,
+    });
   }
 
   /** 手工中断试运行：归属校验后 abort 在途控制器（reason=USER_CANCELLED

@@ -101,6 +101,20 @@ describe("编排页本地主机（零行为变化）", () => {
     invoke.mockResolvedValue("润色结果");
     await expect(GraphApi.polishPrompt(1, "p")).resolves.toBe("润色结果");
   });
+
+  it("runTest：invoke 原通道参数逐字，返回 { runId }", async () => {
+    invoke.mockResolvedValueOnce({ runId: 5 });
+    await expect(GraphApi.runTest(7, { a: 1 }, 4)).resolves.toEqual({
+      runId: 5,
+    });
+    expect(invoke).toHaveBeenCalledWith(
+      "orchestration:runTest",
+      7,
+      { a: 1 },
+      4,
+      undefined,
+    );
+  });
 });
 
 describe("编排页远程主机（适配器映射）", () => {
@@ -213,7 +227,9 @@ describe("编排页远程主机（适配器映射）", () => {
       records: [REMOTE_ROW],
     });
     remoteGraphApi.graphRun.mockResolvedValue({ runId: 99 });
-    await GraphApi.runTest(7, {}, 4, REMOTE_ROW.graphJson);
+    await expect(
+      GraphApi.runTest(7, {}, 4, REMOTE_ROW.graphJson),
+    ).resolves.toEqual({ runId: 99 });
     expect(remoteGraphApi.graphSave).not.toHaveBeenCalled();
     expect(remoteGraphApi.graphRun).toHaveBeenCalled();
   });

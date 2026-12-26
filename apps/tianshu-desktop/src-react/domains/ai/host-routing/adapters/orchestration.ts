@@ -126,7 +126,7 @@ export async function remoteGraphRunTest(
   workspaceId: number,
   draftJson: string | undefined,
   connId: string,
-): Promise<void> {
+): Promise<{ runId: number }> {
   const page = await RemoteGraphApi.graphList(
     { page: 1, pageSize: ORCH_LIST_PAGE_SIZE },
     connId,
@@ -147,7 +147,7 @@ export async function remoteGraphRunTest(
       connId,
     );
   }
-  await RemoteGraphApi.graphRun(
+  return RemoteGraphApi.graphRun(
     id,
     connId,
     inputs as Record<string, string>,

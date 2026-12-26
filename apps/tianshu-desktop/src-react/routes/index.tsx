@@ -96,7 +96,7 @@ const ServerConsoleView = lazy(
 const GraphEditorView = lazy(
   () => import("@/domains/ai/orchestration/views/GraphEditorView"),
 );
-// 工作流列表（侧边栏一级入口；automation 页 graphs tab 复用同组件）
+// 工作流列表（侧边栏一级入口，独立路由；自动化域只引它导出的 useGraphs）
 const GraphListView = lazy(
   () => import("@/domains/ai/orchestration/views/GraphListView"),
 );

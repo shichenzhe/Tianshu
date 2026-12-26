@@ -126,6 +126,8 @@
 
 ## 6. 运行抽屉
 
+（2026-12-26 第 2 批已落地；实现与本节的出入见 §14。预设、上次输入与「用相同输入再跑一次」仍属第 3 批，本节对应段落仍是它们的设计。）
+
 新组件 `DR/orchestration/components/GraphRunDrawer.tsx`。基件：新增 `components/ui/sheet.tsx`（shadcn 的 Sheet，建在已有的 Radix Dialog 上，不引入新依赖）。
 
 **布局**。抽屉宽 960px（视口不够时留 48px 边距）。视口 ≥ 1024px 时左右两栏，否则上下排。
@@ -181,7 +183,7 @@
 
 | 能力 | 远程主机下 |
 |---|---|
-| 表格、搜索、最近运行 | 可用。最近运行需要服务端 `graph/query` 返回该字段——这次不改服务端，远程显示「未运行」之外的状态需要后续补；先按「—」显示 |
+| 表格、搜索、最近运行 | 可用。最近运行需要服务端 `graph/query` 返回该字段——这次不改服务端，这一列显示「—」（订正见 §13 第 7、13 条） |
 | 抽屉：运行、进度、结果、中断 | 可用（`graph/run` 返回 id，`graph.run.updated` 事件带进度，`automation/runById` 取记录） |
 | 上次输入、预设、「用相同输入再跑一次」 | 不可用，抽屉里对应控件不显示 |
 
@@ -250,7 +252,7 @@
 
 ## 13. 执行期订正（2026-12-25，第 1 批）
 
-第 1 批（表格、搜索、最近运行）已按计划 `docs/superpowers/plans/2026-12-25-graph-list-table-search-last-run.md` 落地。实现与上面设计的出入共十三条，逐条记在这里——每条是设计原话 → 实况 → 取舍；§2、§5、§11、§12 里被订正的句子后面有指向这一节的提示。第 2、3 批（运行抽屉、输入记忆）未动：§6 到 §8，以及 §11、§12 里属于它们的条目，仍是对它们的设计。路径省略前缀同 §2。
+第 1 批（表格、搜索、最近运行）已按计划 `docs/superpowers/plans/2026-12-25-graph-list-table-search-last-run.md` 落地。实现与上面设计的出入共十三条，逐条记在这里——每条是设计原话 → 实况 → 取舍；§2、§5、§11、§12 里被订正的句子后面有指向这一节的提示。第 2 批（运行抽屉）已于 2026-12-26 落地，实现与设计的出入见 §14；第 3 批（输入记忆）未动，§6 的预设与「用相同输入再跑一次」、§7、以及 §11 里属于它的条目，仍是对它的设计。路径省略前缀同 §2。
 
 1. **最近运行的口径**。设计 §5：排除子运行，口径同运行入口分组（`DE/automation/run-session.service.ts:447-452`）。实况：只排除子运行（`triggerType` 为 `subflow`），**不**要求 `taskId` 为空（`DE/orchestration/graph-last-run.ts`）。取舍：运行入口分组那个条件会把调度器发起的运行（定时 / 补执行 / 重试 / 事件，`taskId` 都非空）全排除，与裁定 6「计入所有顶层触发方式」矛盾——设计原话照抄先例时没注意到这一点。
 2. **「批量查询只跑一次」的含义**。设计 §11 第 4 条：批量查询只跑一次。实况：一次批量步骤、两条查询——`groupBy` 取每个图的最近起始时间，`findMany` 按起始时间等值取整行，与 `run-session.service.ts` 的先例同形。取舍：取的是「查询次数与图的数量无关」这层意思。
@@ -283,3 +285,44 @@
 - **降级标记随轨迹置空而消失**（缺省 3 天）。`lastRun.degraded` 是从轨迹现算的，轨迹被保留策略置空之后它恒为 false——列表里的「含降级节点」小标记跟着消失，那次运行的记录其实还在。
 
 记为第 3 批（迁移 v21）的候选：迁移里加覆盖索引 `(graphId, triggerType, startedAt)`，或者在 `graphDefinition` 上落 `lastRunId` 一类的反范式列（收尾处写、列表直接取那一行）；降级标记位作为附带项（收尾处落、列表查询改查那一列，顺带解决上一条的时效）。广播加合并窗口只是次要缓解——减次数，不减单次成本。第 3 批不做的话这项就一直欠着。
+
+## 14. 执行期订正（2026-12-26，第 2 批）
+
+第 2 批（运行抽屉）已按计划 `docs/superpowers/plans/2026-12-26-graph-list-run-drawer.md` 落地。实现与上面设计的出入记在这里，每条都是原话 → 实况 → 取舍，分两段：先是计划期定下的十六条（设计原话 → 实况 → 取舍），再是执行期的再订正（计划写法 → 实况 → 取舍）。§6 标题下与 §13 引言里有指向这一节的提示。路径省略前缀同 §2。
+
+1. **预设、上次输入、「用相同输入再跑一次」不在本批**。设计 §6：左栏有预设下拉，「最近运行」每行可「用相同输入再跑一次」。实况：抽屉左栏没有预设下拉，「最近运行」表没有这个按钮；预设、上次输入连同 `runPresetsJson` 列、两个预设通道和迁移 v21 都留给第 3 批（§10）。取舍：照 §10 的批次划分——本批不动表、不动共享包与服务端。
+2. **`runTest` 自己返回运行 id，通道处理器包成 `{ runId }`**。设计 §6：`runTest` 与通道 `orchestration:runTest` 改为返回 `{ runId }`。实况：`runTest`（`DE/orchestration/graph.repo.ts`）返回 `Promise<number>`，由通道处理器包成 `{ runId }`——`runTest` 本已超过 20 行，再包一层会变长。渲染层 `GraphApi.runTest`（`DR/orchestration/api/orchestration.api.ts`）返回 `{ runId: number }`，与设计一致；远程适配 `remoteGraphRunTest`（`DR/host-routing/adapters/orchestration.ts`）把远端本来就返回的 `{ runId }` 透传（原来丢掉）。取舍：对渲染层与设计同形，包装放在通道处理器这一层。
+3. **运行 id 通路上挂了一个空的 catch；运行行创建之前的失败回传给调用方**。设计 §6：`launchTestRun` 返回一个在运行行创建后兑现的 Promise（运行行创建前出错则拒绝），既有的 void 调用方（`run_workflow` 工具等）不受影响。实况：`launchTestRun` 把执行核的 `onRunId` 回调接到一个延迟 promise 上（`DE/orchestration/tracked-run-id.ts` 的 `trackedRunId`），运行行创建后兑现 runId、创建之前失败则拒绝；这个 promise 上挂了一个空的 catch——`run_workflow` 工具的发射口（同文件装配 `makeRunWorkflowTool` 时注入的 launch）不读返回值，没有它，创建运行行之前的失败会变成 unhandledRejection。行为跟着变了一处：运行行创建之前的失败（运行行写不进库之类）以前只落日志、界面照旧说已触发，现在以拒绝到达渲染层，由试运行弹窗与抽屉的提示带出原因。取舍：设计说的「不受影响」在 `run_workflow` 那一头靠空 catch 成立；读返回值的调用方拿到失败。
+4. **表单是受控的 `GraphRunInputForm`，抽出时顺手修了三处**。设计 §6：从 `GraphTestRunDialog` 原样抽出 `GraphRunInputForm`（表单与工作空间选择），弹窗与抽屉共用；纯移动，行为不变。实况：`DR/orchestration/components/graph-run-input-form.tsx` 是受控的——表单值与选中的工作空间由调用方持有，改动经回调回传；「缺省选第一个工作空间」的 effect 与工作空间查询留在表单里。判满、缺省值、载荷构造是纯函数（`DR/orchestration/lib/graph-run-input.ts`）。不是纯移动的三处：标签与控件用 `id` / `htmlFor` 关联（原来是光秃的 Label，控件没有可访问名）；弹窗的 `onStarted` 入参删除（唯一的消费方是列表页，列表页改用抽屉后没有消费方）；错误分流抽成 `mapRunTestError`（`DR/orchestration/lib/run-test-error.ts`），「其余」一路经 `unwrapIpcError` 去掉 Electron invoke 拒绝时包在外面的调用串——渲染层拿到的拒绝消息形如 `Error invoking remote method '…': Error: <原因>`，弹窗原来把整串原样拼进「试运行失败」那句提示。取舍：受控是为了两个调用方共用同一个表单件（抽屉的表单值记在自己这里，不随列表重取重置）；其余三处是存量缺陷，抽出时一并修。
+5. **打开时跟踪谁**。设计 §6「打开时图正在运行」：抽屉查该图状态为运行中的记录（排除子运行），有就显示那一次的进度与结果；从列表行的「运行记录」打开时定位到「最近运行」段。实况：抽屉不另查，用列表行带来的 `lastRun`（最近一次顶层运行）——它在运行中就跟踪它；从「运行记录」打开时跟踪最近一次运行（有就跟踪）并把「最近运行」段滚进视野（用户点「运行记录」要看的就是上一次的结果）；从「运行」打开、而最近一次运行已经不在运行中时不跟踪任何运行，右栏是空态。远程主机没有 `lastRun`，打开时不跟踪。判据是纯函数 `trackOnOpen`（`DR/orchestration/lib/run-progress.ts`），跟踪、发起、中断在 `DR/orchestration/hooks/use-graph-run.ts`。取舍：列表本来就取了 `lastRun`，省一次查询；在途运行不是最近一次运行时抽屉不跟踪它，见本节末的已知限制。
+6. **改跟新运行的判据**。设计 §6：收到 `graphs-changed` 后重取这条记录，状态不是运行中即结束。实况：跟踪中的运行在等审批（`interrupted`）时，本图出现了另一个 `runId` 的节点状态事件（通过 / 拒绝之后接着跑的那次运行）就改跟它（`use-graph-run.ts` 的 `shouldRetrack`）。不用 `graphs-changed` 重新武装——那条广播不带 `runId`，只能靠查询去猜；节点状态事件自带 `runId`。其余情况不换：用户正在读一条历史运行的结果时，别的运行开始 / 结束不打断。节点事件的订阅在 `DR/orchestration/hooks/use-graph-run-events.ts`（本地 `orchestration:node-status`、远程 `graph.run.updated` 里带 `progress` 的那一条，归成同一个回调）。取舍：审批决议之后是另起新运行而不是原运行续跑，照设计的判据抽屉会把挂起的运行当成结束、停在旧运行上；改跟规则补上这一段。
+7. **结束靠 app 级失效，节点行结束后重取一次**。设计 §6：收到 `graphs-changed` 后用 `AutomationApi.runById(runId)` 重取这条记录。实况：跟踪中的运行记录是查询键 `["automation","run",runId]`；本地的 `graphs-changed` 与远程的 `graph.run.updated` 都已经让 app 级处理（`apps/tianshu-desktop/src-react/lib/query-invalidate-events.ts`）重取 `["automation","run"]` 前缀，抽屉不另订阅。节点行（`["orchestration","runNodes",runId]`）由抽屉在运行结束后重取一次（`use-graph-run.ts` 的 `useNodesRefetch`）：远程的 `graph.run.updated` 只重取运行会话那组键，节点行不在它的失效面里，而运行中取到的行只有已完成的节点，最终输出要靠结束后的这一份取全文。取舍：沿用 app 级失效、不另起订阅；本地主机下节点行因此在结束时取两次，见执行期再订正。
+8. **能中断的运行按运行记录判**。设计 §6：在途的是手工试运行或续跑（`triggerType` 为 `manual` / `retry`）时，运行按钮禁用并提示，出「中断」。实况：判据看跟踪中的运行记录（`run-progress.ts` 的 `isAbortableRun`）：`running`，且（`manual`，或 `retry` 且 `taskId` 为空）。主进程的在途表（`graphTestInflight`）只收手工试运行与它的续跑，而没有任何 IPC 暴露这张表；`retry` 不等于在表里（调度重试也是 `retry`）。中断仍走 `GraphApi.cancelTestRun(graphId)`。取舍：设计的 `manual` / `retry` 照此收紧成保守子集——带任务的续跑其实也登记在在途表里、也能被中断，这里不出中断按钮只是少一个入口。
+9. **被拒 `GRAPH_ALREADY_RUNNING` 之后取最新一条来跟**。设计 §6：在途的是手工试运行或续跑时主进程会拒第二次（`GRAPH_ALREADY_RUNNING`），运行按钮禁用并提示。实况：从抽屉发起而被这条拒了，照旧弹提示，并另取该图最新一条非子运行来跟（`GraphApi.runs(graphId, 1)` 的首条非 `subflow`，`use-graph-run.ts` 的 `trackNewestRun`）；取到之后按钮禁用与「中断运行」自然出现。取舍：被拒只发生在抽屉没跟住那次在途运行的时候（打开时在途运行还不是最近一次运行，或与别的入口撞车）；取最新一条来跟，比让用户关掉抽屉再打开省一步。
+10. **进度清单的三个来源**。设计 §6：右栏是节点状态清单——按 `runId` 过滤 `orchestration:node-status` 得到。实况（`run-progress.ts` 的 `progressRowsOf`）：运行中 = 图的节点顺序 + 实时事件（节点顺序与名称优先取运行记录自带的图快照，没有快照才用库内的图）；打开之前就已完成的节点取节点行（`GraphApi.runNodes`）——节点行是逐个节点结束时落库的，运行中就取得到，否则中途打开时已完成的节点会全显示成「未开始」；结束后 = 轨迹里每个节点的末次状态与耗时（环里的节点取末轮），图里没跑到的是「未执行」，没有轨迹不出行；事件里有、图里没有的节点排在末尾（编辑器里用未保存的草稿试运行时会有）。取舍：设计只说了过滤事件一条路，中途打开与环图两种情形都对不上；节点行在抽屉开始跟踪时取，结束后重取一次是为了最终输出（第 7 条）。
+11. **最终输出止于末个成功节点**。设计 §6：结束后显示最终输出（可复制）。实况（`run-progress.ts` 的 `finalOutputOf`）：取轨迹里末个成功节点（含降级）那一轮的节点行全文，没有节点行回落它自己的 200 字预览，都没有就显示一句「这次运行没有输出」；不往前找更早的成功节点。远程事件 `graph.run.updated` 里的 `output` 不用（与运行记录两套口径，以运行记录为准）。取舍：与执行核取最终输出的口径一致（`CORE/graph-executor/executor.ts` 的 `finalOutputOf` 取末个成功节点、空就是空）——末节点输出为空的成功运行在抽屉里显示没有输出，与运行记录自己的 `output` 一致，不拿中间节点的输出顶。
+12. **抽屉拆成四个文件，在途时「运行」与「中断运行」并排**。设计 §6：新组件 `DR/orchestration/components/GraphRunDrawer.tsx`；左栏「运行」按钮（运行中变成「中断」）。实况：同目录下 `graph-run-drawer.tsx`（壳：标题、左右两栏、下方两段、从「运行记录」打开时的定位）、`graph-run-result.tsx`（右栏：信息条、清单、结果区）、`graph-run-progress.tsx`（节点状态清单）、`graph-run-drawer-history.tsx`（最近运行表）四个文件，输入表单是共用的 `graph-run-input-form.tsx`；函数 20 行的上限下，一个文件装不下，文件名随仓里新文件的 kebab-case。在途的是手工运行时，左栏是「运行」（禁用，上面一行提示「有一次手工运行正在进行，结束后才能再次运行」）与「中断运行」并排。取舍：禁用的按钮连同提示说清楚了为什么不能再点，中断是另一个动作；设计的一句话只说了形态。Sheet 基件与设计 §6 的出入见执行期再订正。
+13. **最近运行表是新写的紧凑表格**。设计 §6：下方「最近运行」是运行记录表，点一行把它载入上面两块。实况：`graph-run-drawer-history.tsx` 是新写的紧凑表格——时间 / 触发方式 / 耗时 / 状态 / 查看，每页 20 条，超过一页才出上一页 / 下一页；点一行（或行里的「查看」）把那次运行载入上面的进度与结果，正在跟踪的那一行标出来。不复用运行记录弹窗（`GraphRunHistoryDialog.tsx`）里那张带展开与行内按钮的表；那个弹窗一行不动，继续服务编辑器与自动化页的运行面板。两处的查询键相同（`["orchestration","runs",graphId,page]`），缓存共用。取舍：弹窗那张表带着展开轨迹与中断 / 续跑按钮，抽屉的右栏已经在展示轨迹与结果。
+14. **运行发起成功不弹提示**。设计 §6 没有说发起成功要不要提示（§1 记的现状是弹窗关闭、弹一个提示）。实况：抽屉里发起成功不弹提示——抽屉自己就显示运行中；`testRun.started` 那句说的是「结束后在运行历史查看」，对抽屉不对。中断照旧弹「已发出中断请求」（`testRun.cancelSent`）；编辑器的试运行弹窗照旧弹那一句。取舍：提示与界面重复。
+15. **远程主机不出「导入」与「批量管理」**。设计 §8 只定了最近运行一列的口径（第 1 批订正第 9 条又定了行上不出「导出 JSON」）。实况：远程主机下工具栏的「导入」与「批量管理」都不出，空态里的导入按钮也不出（`DR/orchestration/components/graph-list-toolbar.tsx`、`DR/orchestration/views/GraphListView.tsx`）：导入与批量导出在远程态只会报错（`GraphApi.importWorkflow` / `exportWorkflows` 都是远程态拒绝），批量模式在远程态只剩一个只会报错的动作。取舍：与第 1 批「行上不出导出 JSON」同一条口径——不出一个只会报错的入口。
+16. **`orchestration:resumeRun` 进 invoke 白名单（存量缺陷）**。设计与 §2 的现状都没提：`DE/orchestration/graph.repo.ts` 用 `handleUser` 登记了 `orchestration:resumeRun` 的处理器，却不在 `electron/commons/ipc-channels.ts` 的 `IPC_INVOKE_ALLOWLIST` 里；preload 对非白名单的 invoke 一律拒绝（报 `IPC 通道未开放: orchestration:resumeRun`），所以本地的「从断点续跑」（失败的运行）与「通过 / 拒绝」（挂起运行的审批决议）在真应用里一定失败。抽屉的节点轨迹里带着审批决议按钮，这条不修，第 6 条的改跟规则无从发生。实况：补进白名单，加守卫测试（`apps/tianshu-desktop/tests/commons/ipc-channels.test.ts`）——主进程源码里用字面量登记的 invoke 通道都必须在白名单里。取舍：顺手修掉存量缺陷；守卫测试只认字面量登记的通道，主进程现有的九处非字面量登记它看不见。
+
+**已知限制**：
+
+- **进程异常退出后残留的运行中记录**要到下次启动才翻正（启动时 `recoverInterruptedRuns` 把状态为运行中的记录统一置为失败、原因 interrupted）。这期间列表把它当最近一次运行、状态是运行中，抽屉一打开就跟住它——残留的是手工运行的记录时「运行」禁用，从抽屉发不了手工试运行（在「最近运行」表里点另一行、改跟别的运行之后才可点）。编辑器的试运行弹窗不看运行记录，不受影响。
+- **在途运行不是最近一次运行时**（定时运行在途、之后发起的手工运行先结束），抽屉打开时不跟踪它；仍可发起手工运行，发起后跟住新发起的那一次。
+
+**执行期再订正**（实现期发现、由控制器裁定后按裁定实现；计划写法 → 实况 → 取舍）：
+
+1. **`trackedRunId` 单放一个文件**。计划写法：延迟 promise 放进 `DE/orchestration/graph-inflight.ts`。实况：单放桌面单侧的 `DE/orchestration/tracked-run-id.ts`（测试 `apps/tianshu-desktop/tests/ai/tracked-run-id.test.ts`）。取舍：`graph-inflight.ts` 与服务端那一对是漂移巡检（`npm run check:drift`）守护的零差异同构对，过账成单侧差异会永久打破一个可收敛的零差异对；这个延迟 promise 小工具与在途注册表没有内聚关系，服务端也没有对应物。
+2. **`runInputsOf` 对非法 JSON 文本按没填处理、不上送**。计划写法：计划的用例断言与函数注释都说 json 字段的文本解析不了时上送原文。实况（`DR/orchestration/lib/graph-run-input.ts`）：先按 `fieldFilled` 过滤，json 字段的文本解析不成容器就算没填、不上送——这是弹窗原来的行为（`fieldFilled` 对解析不了的 json 文本返回 false，原来那条回落原文的写法从来走不到）。表单里非法文本仍出一句提示，必填的 json 字段填了非法文本时「运行」不可点。取舍：保持弹窗原行为，用例断言与注释按这个说法订正；代价是可选 json 字段填了非法文本仍被静默丢弃（与此前一样）。
+3. **能中断的判据是保守子集，入参按形状收**。计划写法：`isAbortableRun(run: RunRecord)`，注释说主进程的在途表里只有它们。实况：入参是按形状收的 `AbortableRunView { status; triggerType; taskId }`（`run-progress.ts`）——跟踪中的运行记录是协议包的 `AutomationRunDetail`（`sessionId` 可为 null），与渲染层的 `RunRecord`（`sessionId` 不为 null）在 strict 下不互相可赋值；注释改成「保守子集」（第 8 条）。取舍：判据只读这三个字段，按形状收就不必为了一个判据造转换。
+4. **最终输出不往前找**。计划写法：计划给的 `finalOutputOf` 函数体在末个成功节点的输出为空时会回到更早的成功节点。实况：止于末个成功节点（第 11 条）。取舍：回头找会把中间节点的输出当「最终输出」显示，与执行核的口径和运行记录自己的 `output` 都不一致。
+5. **挂起的运行不出结果区**。计划写法：「结束后才有结果区」，判据是状态不是运行中。实况（`graph-run-result.tsx`）：结果区（最终输出、失败信息）只在运行到了终态（成功 / 失败 / 跳过）才出；挂起（等审批）不是终态——它在等人工决议、决议之后另起新运行。右栏的节点清单与信息条的耗时分用另一条判据「不再运行中」：挂起时清单按轨迹算，耗时也出一项（运行记录还没有耗时，显示一个短横）。取舍：用「不是运行中」判的话，挂起的运行会把到挂起为止的中间输出标成「最终输出」；代价是挂起时右栏少一块，节点输出仍可在轨迹段看。
+6. **复制按钮用现成的 `useCopyText`**。计划写法：照节点运行详情弹窗的 CopyButton 再写一份。实况：用 `DR/chat/hooks/use-copy-text.ts` 的 `useCopyText`——写剪贴板与成功 / 失败提示（`common:copied` / `common:copyFailed`）都在它里面，复制成功后 1.5 秒图标换成对勾、文字不变。取舍：仓里复制逻辑已有两份，第三份违反「重复 2 次及以上需抽取」。
+7. **失败信息整段只在运行状态是失败时出**。计划写法：轨迹里的失败条目非空就出，不看运行状态。实况（`graph-run-result.tsx` 的 `RunOutcome`）：失败信息收在「运行状态是失败」之后——轨迹里有失败的节点一行一个，一条都没有而出运行级的原因。取舍：执行核的出错策略只有中止与缺省值两种，成功的运行不会有失败条目，今天行为无差别；若以后出错策略让成功的运行带上失败条目，右栏不出那份清单。
+8. **「最近运行」段的出错态，与右栏的口径不同**。计划写法：没给这一段的出错态（查询失败是无声的空白）；按裁定的第一版复用右栏的 `drawer.loadFailed`、错误优先。实况（`graph-run-drawer-history.tsx`）：手头没有任何数据时取数失败出一句原因（红字，文案键 `orchestration.drawer.historyLoadFailed`，原因取 `mapIpcError`），不出表、不出空态句、不出翻页条；页码大于 1 时原因下面留一个「上一页」——翻到没取过的那一页失败后，回得去有缓存的那一页。已经有一页数据时后台重取失败不换界面，表留在屏幕上。右栏的运行记录查询保持「错误优先」（刷新失败时出原因）。取舍：最近运行是偏静态的列表，本地每次顶层运行的开始 / 结束都会让它重取，一次失败就把表换成红字太扰人；右栏是实时跟踪视图，记录声称「运行中」而刷新失败时应当让用户看到。另用一个文案键是因为 `drawer.loadFailed` 指代单次运行。代价是最近运行的表在重取失败后短暂偏旧（下一次重取成功即恢复）。
+9. **从「运行记录」打开时的定位在内容陆续到达期间生效**。设计 §6：打开抽屉并定位到「最近运行」段。计划写法：内容挂载后滚一次。实况（`graph-run-drawer.tsx` 的 `useScrollIntoViewWhenSettled`）：挂载时滚一次，之后用 ResizeObserver 盯滚动容器里内容的高度，一变就把「最近运行」段再滚进视野，从打开算起最多 2 秒；用户自己动了（滚轮 / 触摸 / 滚动键）立刻停；卸载时断开观察、清定时器、摘监听。环境里没有 ResizeObserver（jsdom）就只有挂载那一次。取舍：运行记录与最近运行表都是异步到的，只滚一次的话那会儿整页还很矮、滚不动，数据到了段落又被推到下面、视口停在顶上；代价是这 2 秒内用户自己滚动时视口可能再跳一次，以交互即停兜住。
+10. **Sheet 基件的五处**（`apps/tianshu-desktop/src-react/components/ui/sheet.tsx`）。设计与计划写法：shadcn 的 Sheet、建在 Radix Dialog 上、不引入新依赖；抽屉宽 960px，视口不够时留 48px 边距；计划给 `SheetContent` 传 `aria-describedby={undefined}`，类名里只有 `border-l`。实况：接口照 shadcn 的 Sheet 一族、零新依赖，但滑入 / 滑出与遮罩淡入 / 淡出的关键帧自写在 `globals.css`（本仓没装 tw-animate-css，shadcn 那串 `animate-in` 类名不生成 CSS）；面板不带关闭钮，由使用方出。窄视口下抽屉贴着右边、左侧留 96px，不是字面的「留 48px 边距」——右侧抽屉贴着右边是它的形态，右边不留边，96px 比 48px 多露出一点页面、仍能看出这是抽屉。`SheetContent` 不传 `aria-describedby`：描述的关联由 Radix 自己挂（渲染了 `SheetDescription` 才挂），传 `undefined` 会把 Radix 挂好的关联抹掉（本仓 `dialog.tsx` 也是这么做的）。面板左缘的边框带主题边框色 `border-border/50`：Tailwind 4 preflight 的缺省边框色是 currentColor，光写 `border-l` 画出来是文字色。层级上 Overlay 与 Content 同在模态层 70（与 Dialog 同层，谁后挂载谁在上面；`dialog.tsx` 头注释的 z 层级表补了 Sheet）。取舍：视口小于 1056px 时抽屉比设计的字面窄 48px；描述关联与边框色是计划缺陷的订正，关键帧自写与 z 层级表是照实况补齐。
+11. **本地主机下运行结束时节点行取两次**。计划写法：节点行在结束后由抽屉重取一次（第 7 条）。实况：本地主机下是两次——app 级处理对 `graphs-changed` 按 `["orchestration"]` 前缀失效一次（节点行的键在这个前缀下），抽屉自己再失效一次；远程主机下 `graph.run.updated` 的失效面不含节点行，只有抽屉那一次。取舍：抽屉自己的失效让它不依赖 app 级失效的语义（远程本来就要靠它）；代价是本地每个跟到结束的运行多一次 `orchestration:runNodes` 读，可忽略。
+12. **试运行弹窗的表单重置挪到渲染期间**。计划写法：「缺省选第一个工作空间」的 effect 随表单挪走，弹窗的重置 effect 不动（纯移动）。实况（`GraphTestRunDialog.tsx` 的 `useRunFormState`）：重置放在渲染期间做（React「按上一个 prop 调整状态」的写法），不放进 effect——表单那头「没选就选第一个」是 passive effect，重置若也是 effect，两者一旦落到同一轮 commit，子组件的先跑、刚选上的工作空间随即被重置盖回 null 且不再触发，「运行」一直禁用。此前没出事只是因为 Radix Portal 晚一轮才挂内容。行为不变（打开时、打开期间字段清单变了都回到缺省），缓存已预热 / 关掉再打开 / 打开期间字段清单变化三条路径有用例。取舍：结构隐患由构造消除，不依赖表单何时挂载、缓存冷热。抽屉不受这条影响——它的内容随开关挂载 / 卸载，表单态每次打开都是新的。

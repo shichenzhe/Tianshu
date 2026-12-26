@@ -37,8 +37,8 @@ GraphJson（zod DSL，graphDefinition.graphJson 存库）
 前端入口（`src-react/routes/index.tsx` 239/247 行注册，75 行懒加载）：
 
 - `/module/ai/graphs` — 图列表 `views/GraphListView.tsx`（一级侧边栏入口；工作流已独立，不再占用自动化页的 tab——自动化域只引它导出的 `useGraphs`，见 `AutomationView.tsx` 头注释）。2026-12-25 工作流列表第 1 批起是表格（`components/graph-table.tsx`，取代自定义行 `GraphRow.tsx`）：
-  - 五列：名称 / 节点 / 最近运行 / 启用 / 操作；批量管理模式下最左多一列复选框。平时整行不可点——只有名称是按钮（进编辑器），行也不出悬停底色；批量模式整行点击切换选中，名称退回文字，启用格与操作格是空格。操作列的图标按钮常显：运行、运行记录、导出 JSON、删除；导出 JSON 只在本机出（`GraphApi.exportWorkflow` 远程态拒绝）。
-  - 工具栏（`components/graph-list-toolbar.tsx`）：新建入口三段、有图才出的「批量管理」、右端的搜索框。搜索词是页面自持的 state，不读写 `useAutomationStore.search`（那个字段与自动化任务列表、自动化页头的搜索框共用，写它两页的搜索词会串）；去首尾空格、不分大小写，按名称过滤，只有空白字符等于没搜。搜索框与输入法合成处理引 uitest 域的 `SearchBox` 与 `useSearchInput`。
+  - 五列：名称 / 节点 / 最近运行 / 启用 / 操作；批量管理模式下最左多一列复选框。平时整行不可点——只有名称是按钮（进编辑器），行也不出悬停底色；批量模式整行点击切换选中，名称退回文字，启用格与操作格是空格。操作列的图标按钮常显：运行、运行记录、导出 JSON、删除；导出 JSON 只在本机出（`GraphApi.exportWorkflow` 远程态拒绝）。行上的「运行」与「运行记录」自 2026-12-26 工作流列表第 2 批起打开运行抽屉（`components/graph-run-drawer.tsx`，右侧 Sheet——左栏输入表单与运行 / 中断，右栏进度与结果，下方节点轨迹与最近运行；跟踪规则在 `lib/run-progress.ts` 与 `hooks/use-graph-run.ts`），列表页不再挂试运行弹窗与运行记录弹窗。
+  - 工具栏（`components/graph-list-toolbar.tsx`）：新建入口三段、有图才出的「批量管理」、右端的搜索框；远程主机不出「导入」与「批量管理」（两者在远程态只会报错）。搜索词是页面自持的 state，不读写 `useAutomationStore.search`（那个字段与自动化任务列表、自动化页头的搜索框共用，写它两页的搜索词会串）；去首尾空格、不分大小写，按名称过滤，只有空白字符等于没搜。搜索框与输入法合成处理引 uitest 域的 `SearchBox` 与 `useSearchInput`。
   - 最近运行一列：状态徽标加开始时间；失败的原因挂在徽标悬停上；有节点降级过时多一枚「含降级节点」小标记；没有还留着的运行记录显示「没有运行记录」（运行记录会被保留策略清掉，所以不说「从未运行」）；远程主机显示「—」（`lastRun` 只做桌面端，见 §3.5）。徽标与小标记与运行记录弹窗共用 `components/graph-run-status.tsx`（`GraphRunStatusBadge` / `DegradedMarker`），状态到徽标变体的映射引 `automation/lib/run-display.ts` 的 `runBadgeVariant`（自动化任务的 `RunStatusBadge` 也引它；`automation/views/RunHistoryView.tsx` 里另有一份早于这一批的内联映射，未动）。
   - 页面容器是「工具栏固定、表格自己滚」：页面根 `h-full` + `overflow-hidden`，表格的 `TABLE_FRAME_CLASS` 外框是真正的滚动容器，表头粘住——做法与类名串照 uitest 的用例表（`uitest/components/ui-classes.ts`）。
 - `/module/ai/graphs/:id` — 编辑器 `views/GraphEditorView.tsx`（1663 行；`:id=new` 新建保存后 replace 到真实 id）
@@ -171,7 +171,7 @@ schema 单源 `apps/tianshu-desktop/prisma/schema.prisma`；server 侧 `apps/tia
   - `focusNodeId` 变化 setCenter 定位+选中（校验错误条目点击定位节点）；试运行中节点挂 `node-running` class（globals.css 描边脉冲）
 - **双模式**：canvas（默认主模式）⇄ JSON 源码（GraphJsonEditor/LargeEditorDialog），两模式共用 validateGraph 出口；结构化编辑纯函数收口 `lib/graph-editor-model.ts`（改节点 id 同步边引用、删节点级联删边、模板预填、保存可用性判定 DraftSnapshot）；右侧选中驱动 `NodePropertiesPanel`（节点属性面板）+ `HighlightTextarea`（prompt-highlight.ts 模板占位符高亮）；节点属性面板对除 `start`、`approve` 外的全部类型显示「异常处理方式」；入边数 ≥ 2 的节点显示「等所有上游分支完成」开关（已开着的即使入边不足也显示），开了这个开关的节点在画布上带「等齐」小标记（2026-12-25 并行汇合批 3）
 - **保存**：校验通过 + 相对基线有变更；update 携 version 乐观锁，`VERSION_CONFLICT` toast + 失效重拉；保存过的节点 id 锁定（重命名牵连边引用）；校验摘要行默认收起，保存被拦自动展开
-- **试运行**：`GraphTestRunDialog`（inputSchema 变量表单 + workspace 下拉 + **可携 draftJson 试改后草稿**——runTest 覆盖库内版本执行，运行记录仍归属原图，合法性由 executor parseGraphJson 兜底）；`GraphRunHistoryDialog`（分页 RUN_PAGE_SIZE=20 + 行展开节点轨迹 GraphRunTraceView + runNodes 三层下钻）；cancelTestRun 手工中断在途试运行
+- **试运行**：`GraphTestRunDialog`（inputSchema 变量表单 + workspace 下拉 + **可携 draftJson 试改后草稿**——runTest 覆盖库内版本执行，运行记录仍归属原图，合法性由 executor parseGraphJson 兜底）；`GraphRunHistoryDialog`（分页 RUN_PAGE_SIZE=20 + 行展开节点轨迹 GraphRunTraceView + runNodes 三层下钻）；cancelTestRun 手工中断在途试运行。试运行的输入表单抽成 `components/graph-run-input-form.tsx`（编辑器弹窗与运行抽屉共用）；`orchestration:runTest` 自 2026-12-26 起返回 `{ runId }`（`launchTestRun` 返回在运行行创建后兑现的 Promise，运行行创建之前失败则拒绝）；`orchestration:resumeRun` 同日补进 preload 白名单（此前漏登，本地的续跑与审批决议一定失败）
 - **单节点测试**：`orchestration:testNode`——轻量构造 ctx 单跑该节点 handler，返回输出或错误，**不落 run**（Coze 式节点调试；executor 3482 行附近）
 - **导入导出**：`workflow-bundle.ts`——单图包裹格式 `{kind:"tianshu-workflow", version:1, name, description, graphJson}`，兼容裸 graphJson、文件名兜底名称；多图 bundle 批量建库（dedupeName 名称冲突加后缀、10MB 上限、逐项 validateGraph 前置校验失败列入 failed）；批量导出选中图聚合落盘
 - **提示词 AI 润色**：`orchestration:polishPrompt(modelId, prompt)`（用当前节点所选模型改写，`{{}}` 占位符保留）；**HTTP binary 请求体文件选择** `orchestration:pickBinaryFile`（选择即固化——拷贝到 userData/workflow-assets/，源文件后续移动不影响执行，Coze 云上传同款语义）
@@ -191,7 +191,7 @@ schema 单源 `apps/tianshu-desktop/prisma/schema.prisma`；server 侧 `apps/tia
 |---|---|---|
 | `orchestration:list/create/update/delete/toggle` | 216-232 | CRUD（`list` 每行带最近一次顶层运行 `lastRun`，见本节末）；update 乐观锁；delete 先查任务引用拒悬空（`GRAPH_IN_USE:<任务名>` 前缀，前端解析清单提示先解除引用） |
 | `orchestration:templates` | 235 | 静态模板，匿名（渲染端 token 被忽略） |
-| `orchestration:runTest` | 238 | 试运行（互斥 GRAPH_ALREADY_RUNNING；draftJson 草稿覆盖；normalizeInputsFor 归一） |
+| `orchestration:runTest` | 238 | 试运行（互斥 GRAPH_ALREADY_RUNNING；draftJson 草稿覆盖；normalizeInputsFor 归一；返回 `{ runId }`） |
 | `orchestration:cancelTestRun` | 251 | 手工中断（GRAPH_NOT_RUNNING/GRAPH_NOT_FOUND 渲染端映射文案） |
 | `orchestration:runs` / `orchestration:runNodes` | 254/262 | 运行历史分页 / 节点详情行（三层下钻第三层） |
 | `orchestration:polishPrompt` / `pickBinaryFile` | 266/274 | 润色 / binary 固化 |

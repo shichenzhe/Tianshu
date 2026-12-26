@@ -1,0 +1,252 @@
+/**
+ * 运行抽屉的跟踪规则（工作流列表第 2 批）：抽屉怎么跟住一次运行的判定全收在这里，
+ * 纯计算、零 React、零副作用，hook 与界面件只消费不重算。四条规则：
+ * 1. 事件缓冲——节点状态事件按 runId 分组缓冲（首节点的推送常早于拿到 runId），
+ *    最多留 6 个 runId，超出丢最早的；
+ * 2. 能中断的运行——运行中，且是手工试运行或它的续跑（retry 且不挂任务）；
+ * 3. 进度清单两阶段——运行中按图的节点顺序，打开之前就完成的取节点行、之后的取
+ *    实时事件、其余未开始，事件里有、图里没有的排末尾；结束后取轨迹里每个节点的
+ *    末次状态与耗时（环里的节点取末轮），图里没跑到的排「未执行」，没有轨迹不出行；
+ * 4. 最终输出——取末个成功节点那一轮的节点行全文，没有节点行回落轨迹的输出预览。
+ */
+import type { RunRecord } from "@/domains/ai/automation/api/automation.api";
+import { matchNodeRunRow } from "@/domains/ai/automation/lib/node-run-round";
+import type { GraphLastRun, GraphRunNodeRow } from "../api/orchestration.api";
+import type { TraceEntry } from "../components/GraphRunTraceView";
+import { rowTone } from "./trace-degrade";
+
+/** 单节点的运行状态（事件缓冲与进度行共用；降级由节点行的 fallbackJson 派生） */
+export type NodeRunStatus = "running" | "success" | "failed" | "degraded";
+
+/** 单个节点的状态事件（按 runId 缓冲的载荷） */
+export interface RunNodeEvent {
+  runId: number;
+  nodeId: string;
+  status: NodeRunStatus;
+}
+
+/** 事件缓冲：order 是 runId 的新旧序，runs 是各 runId 的节点状态表 */
+export interface RunProgressState {
+  order: number[];
+  runs: Record<number, Record<string, NodeRunStatus>>;
+}
+
+export const EMPTY_RUN_PROGRESS: RunProgressState = { order: [], runs: {} };
+
+/** 抽屉打开时的初始段：输入（跟着当前一次运行）或历史（运行记录） */
+export type RunDrawerSection = "input" | "history";
+
+/** 进度行的状态：节点四态之外，轨迹侧的跳过 / 中断，以及未开始 / 未执行 */
+export type ProgressStatus =
+  NodeRunStatus | "skipped" | "interrupted" | "pending" | "notRun";
+
+/** 进度清单的一行（一个节点） */
+export interface ProgressRow {
+  id: string;
+  name: string;
+  status: ProgressStatus;
+  durationMs?: number;
+}
+
+/** 进度清单的输入：图定义、实时事件、节点行（结束后）、轨迹与结束标记 */
+export interface ProgressArgs {
+  graphJson: string;
+  live: Record<string, NodeRunStatus>;
+  nodeRows?: GraphRunNodeRow[];
+  trace: TraceEntry[];
+  finished: boolean;
+}
+
+/** isAbortableRun 只看这三个字段：运行列表的 RunRecord 与单次运行的 AutomationRunDetail
+ *  形状略有出入（后者的 sessionId 可为 null，前者不行——两者不能互相顶替），所以按形状收 */
+export interface AbortableRunView {
+  status: string;
+  triggerType: string;
+  taskId: number | null;
+}
+
+/** 最多缓冲几个 runId：跟踪中的那一次，加上前后几次（续跑、并发的别的触发）足够 */
+const RUN_BUFFER_LIMIT = 6;
+
+export function applyNodeEvent(
+  state: RunProgressState,
+  event: RunNodeEvent,
+): RunProgressState {
+  const order = state.order.includes(event.runId)
+    ? state.order
+    : [...state.order, event.runId].slice(-RUN_BUFFER_LIMIT);
+  const runs = Object.fromEntries(
+    order.map((runId) => [
+      runId,
+      runId === event.runId
+        ? { ...state.runs[runId], [event.nodeId]: event.status }
+        : state.runs[runId],
+    ]),
+  );
+  return { order, runs };
+}
+
+export function liveStatusOf(
+  state: RunProgressState,
+  runId: number | null,
+): Record<string, NodeRunStatus> {
+  if (runId === null) {
+    return {};
+  }
+  return state.runs[runId] ?? {};
+}
+
+/** 能中断的运行：运行中，且是手工试运行、或它的续跑（retry 且不挂任务）——主进程的
+ *  在途表里只有它们；调度重试也是 retry，所以不能只看 retry */
+export function isAbortableRun(run: AbortableRunView | undefined): boolean {
+  if (run?.status !== "running") {
+    return false;
+  }
+  return (
+    run.triggerType === "manual" ||
+    (run.triggerType === "retry" && run.taskId === null)
+  );
+}
+
+export function trackOnOpen(
+  lastRun: GraphLastRun | undefined,
+  initialSection: RunDrawerSection,
+): number | null {
+  if (lastRun?.status === "running") {
+    return lastRun.id;
+  }
+  return initialSection === "history" ? (lastRun?.id ?? null) : null;
+}
+
+export function newestTopLevelRun(
+  page: { items: RunRecord[] } | undefined,
+): RunRecord | undefined {
+  return page?.items.find((run) => run.triggerType !== "subflow");
+}
+
+export function progressRowsOf(args: ProgressArgs): ProgressRow[] {
+  const nodes = nodesOf(args.graphJson);
+  if (args.finished) {
+    return finishedRows(args.trace, nodes);
+  }
+  const done = nodeRowStatus(args.nodeRows);
+  const seen = new Set(nodes.map((node) => node.id));
+  const liveOnly = Object.keys(args.live)
+    .filter((id) => !seen.has(id))
+    .map((id) => ({ id, name: id }));
+  return [...nodes, ...liveOnly].map((node) => ({
+    id: node.id,
+    name: node.name,
+    status: args.live[node.id] ?? done[node.id] ?? "pending",
+  }));
+}
+
+/** 库内 graphJson 的节点清单（顺序即图内顺序）；坏 JSON 按没有节点 */
+function nodesOf(graphJson: string): GraphNodeRef[] {
+  let nodes: unknown;
+  try {
+    nodes = (JSON.parse(graphJson) as { nodes?: unknown }).nodes;
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(nodes)) {
+    return [];
+  }
+  return nodes.flatMap(toNodeRef);
+}
+
+/** 单个节点声明 → 引用；缺 id 的丢弃，缺名 / 空名用 id 顶 */
+function toNodeRef(node: unknown): GraphNodeRef[] {
+  const { id, name } = node as { id?: unknown; name?: unknown };
+  if (id === undefined || id === null) {
+    return [];
+  }
+  return [
+    {
+      id: String(id),
+      name: typeof name === "string" && name !== "" ? name : String(id),
+    },
+  ];
+}
+
+/** 节点行 → 每个节点的状态。行序是最新一轮在前（allRoundsLatestFirst），所以同一个
+ *  节点取第一行；成功且带降级标记的是降级 */
+function nodeRowStatus(
+  rows: GraphRunNodeRow[] | undefined,
+): Record<string, NodeRunStatus> {
+  const result: Record<string, NodeRunStatus> = {};
+  for (const row of rows ?? []) {
+    if (row.nodeId in result) {
+      continue;
+    }
+    result[row.nodeId] =
+      row.status === "success" && row.fallbackJson
+        ? "degraded"
+        : (row.status as NodeRunStatus);
+  }
+  return result;
+}
+
+/** 结束后：轨迹里每个节点的末次状态与耗时（首次出现的顺序）。没有轨迹（老运行、
+ *  或一开始就失败）不出行——全标成未执行是错的 */
+function finishedRows(
+  trace: TraceEntry[],
+  nodes: GraphNodeRef[],
+): ProgressRow[] {
+  if (trace.length === 0) {
+    return [];
+  }
+  const byId = new Map<string, ProgressRow>();
+  for (const entry of trace) {
+    byId.set(entry.id, {
+      id: entry.id,
+      name: entry.name,
+      status: rowTone(entry),
+      durationMs: entry.durationMs,
+    });
+  }
+  const ran = [...byId.values()];
+  return [...ran, ...notRunRows(nodes, ran)];
+}
+
+/** 图里没跑到的节点排「未执行」，追加在轨迹行之后 */
+function notRunRows(nodes: GraphNodeRef[], ran: ProgressRow[]): ProgressRow[] {
+  const seen = new Set(ran.map((row) => row.id));
+  return nodes
+    .filter((node) => !seen.has(node.id))
+    .map((node) => ({
+      id: node.id,
+      name: node.name,
+      status: "notRun" as const,
+    }));
+}
+
+/** 最终输出：轨迹里末个成功节点（含降级）——同一轮有节点行取全文，没有回落 200 字预览 */
+export function finalOutputOf(
+  trace: TraceEntry[],
+  nodeRows?: GraphRunNodeRow[],
+): string | null {
+  let preview: string | null = null;
+  for (let index = trace.length - 1; index >= 0; index -= 1) {
+    const entry = trace[index];
+    if (entry.status !== "success") {
+      continue;
+    }
+    const full = matchNodeRunRow(nodeRows, trace, index)?.output;
+    if (full) {
+      return full;
+    }
+    preview ??= entry.outputPreview || null;
+  }
+  return preview;
+}
+
+export function failedEntriesOf(trace: TraceEntry[]): TraceEntry[] {
+  return trace.filter((entry) => entry.status === "failed");
+}
+
+/** 模块私有的节点引用：图 JSON 解析后的最小形状 */
+interface GraphNodeRef {
+  id: string;
+  name: string;
+}

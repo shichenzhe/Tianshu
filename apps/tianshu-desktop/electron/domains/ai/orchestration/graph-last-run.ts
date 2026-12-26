@@ -3,14 +3,13 @@
  * 查询，与图的数量无关——groupBy 取每个图的最近起始时间，findMany 取整行。
  * 口径：只排除子运行（triggerType 为 subflow）；定时 / 事件 / webhook / 工具触发
  * 的运行都算——不要求 taskId 为空（那是运行入口分组的口径，会把调度器发起的
- * 运行全排除）。同一起始时间有多条时取 id 大的。降级标记按与渲染层同一条规则
- * 从轨迹现算（isDegradedEntry）。
+ * 运行全排除）。同一起始时间有多条时取 id 大的。降级标记读列
+ * （`automationRun.degraded`，v21 起由执行核在收尾时写；轨迹被保留策略置空后
+ * 仍在，v21 之前的行由迁移回填）。
  */
 import prisma from "../../../commons/prisma-client";
 import type { RunStatus } from "../../../../src-react/domains/ai/automation/api/automation.api";
 import type { GraphLastRun } from "../../../../src-react/domains/ai/orchestration/api/orchestration.api";
-import type { TraceEntry } from "../../../../src-react/domains/ai/orchestration/components/GraphRunTraceView";
-import { isDegradedEntry } from "../../../../src-react/domains/ai/orchestration/lib/trace-degrade";
 
 /** 某个图的最近一次起始时间（groupBy 的一行） */
 interface GraphStart {
@@ -26,7 +25,7 @@ interface LastRunRow {
   startedAt: Date;
   durationMs: number | null;
   error: string | null;
-  graphTrace: string | null;
+  degraded: boolean;
 }
 
 /**
@@ -80,7 +79,7 @@ async function latestRows(starts: GraphStart[]): Promise<LastRunRow[]> {
       startedAt: true,
       durationMs: true,
       error: true,
-      graphTrace: true,
+      degraded: true,
     },
   });
 }
@@ -93,25 +92,6 @@ function toLastRun(row: LastRunRow): GraphLastRun {
     startedAt: row.startedAt.toISOString(),
     durationMs: row.durationMs,
     error: row.error,
-    degraded: traceDegraded(row.graphTrace),
+    degraded: row.degraded,
   };
-}
-
-/** 轨迹里是否有降级条目：没有轨迹 / 坏 JSON / 不是数组 → false；只看数组里
- *  是对象的条目（混进 null 这类坏条目不炸列表） */
-function traceDegraded(raw: string | null): boolean {
-  if (!raw) return false;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return false;
-  }
-  if (!Array.isArray(parsed)) return false;
-  return parsed.some(
-    (entry) =>
-      entry !== null &&
-      typeof entry === "object" &&
-      isDegradedEntry(entry as TraceEntry),
-  );
 }

@@ -125,6 +125,16 @@ function countNodes(graphJson: string): number {
   }
 }
 
+/** 运行行上可空的两列 → 记录上的可选成员（没有就不带键） */
+function optionalRunColumns(
+  row: RunRow,
+): Pick<RunRecord, "workspaceId" | "inputJson"> {
+  return {
+    ...(row.workspaceId != null && { workspaceId: row.workspaceId }),
+    ...(row.inputJson != null && { inputJson: row.inputJson }),
+  };
+}
+
 /** run 行 → RunRecord（图运行历史视图）。taskName 复用图名——试运行与
  * 任务挂图运行同口径（automation.repo toRunRecord 的图侧轻量版，
  * taskName 字段沿用 RunRecord 形态） */
@@ -135,6 +145,7 @@ function toGraphRunRecord(row: RunRow, graphName: string): RunRecord {
     taskName: graphName,
     graphId: row.graphId ?? undefined,
     graphTrace: row.graphTrace ?? undefined,
+    ...optionalRunColumns(row),
     sessionId: row.sessionId ?? undefined,
     attempt: row.attempt,
     triggerType: row.triggerType as RunRecord["triggerType"],

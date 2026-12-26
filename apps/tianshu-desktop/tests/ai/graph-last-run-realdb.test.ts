@@ -60,7 +60,7 @@ afterAll(async () => {
 });
 
 describe("lastRunsByGraph（真库）", () => {
-  it("每个图取最近的那一条：起始时间早的不算、子运行不算、定时任务的运行算、同一时刻取 id 大的、降级从轨迹现算", async () => {
+  it("每个图取最近的那一条：起始时间早的不算、子运行不算、定时任务的运行算、同一时刻取 id 大的、降级读列", async () => {
     const [parent, scheduled, never] = await Promise.all([
       graphId("带子运行的图"),
       graphId("定时跑过的图"),
@@ -95,13 +95,10 @@ describe("lastRunsByGraph（真库）", () => {
         startedAt: AT,
         durationMs: 5,
         error: "node:a x: y",
+        // 降级标记读列：轨迹故意不带 fallback——按轨迹现算的旧口径会在这里红
+        degraded: true,
         graphTrace: JSON.stringify([
-          {
-            id: "a",
-            name: "甲",
-            status: "success",
-            fallback: { code: "http_500", message: "x" },
-          },
+          { id: "a", name: "甲", status: "success" },
         ]),
       },
     });

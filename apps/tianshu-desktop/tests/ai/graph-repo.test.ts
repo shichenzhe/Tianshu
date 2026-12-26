@@ -232,6 +232,53 @@ describe("listGraphRuns 顶层筛选", () => {
   });
 });
 
+/** 最小的一行运行记录（toGraphRunRecord 读到的每个字段都有） */
+const runRow = (over: Partial<Record<string, unknown>>) => ({
+  id: 1,
+  taskId: null,
+  graphId: 5,
+  graphTrace: null,
+  sessionId: null,
+  attempt: 1,
+  triggerType: "manual",
+  status: "success",
+  durationMs: 1,
+  promptTokens: null,
+  completionTokens: null,
+  error: null,
+  startedAt: new Date("2026-12-26T08:00:00.000Z"),
+  finishedAt: null,
+  workspaceId: null,
+  inputJson: null,
+  ...over,
+});
+
+describe("listGraphRuns 带当次输入（工作流列表第 3 批）", () => {
+  it("每行带 inputJson 与 workspaceId；没有的行不带这两个键", async () => {
+    vi.mocked(prisma.graphDefinition.findFirst).mockResolvedValue(
+      graphRow as never,
+    );
+    vi.mocked(prisma.automationRun.count).mockResolvedValue(2);
+    vi.mocked(prisma.automationRun.findMany).mockResolvedValue([
+      runRow({ id: 1, inputJson: '{"q":"x"}', workspaceId: 9 }),
+      runRow({ id: 2 }),
+    ] as never);
+    vi.mocked(prisma.graphDefinition.findUnique).mockResolvedValue({
+      name: "日报",
+    } as never);
+    const repo = new GraphRepository();
+    const page = await repo.listGraphRuns(5, 1, UID);
+    expect(page.items[0]).toMatchObject({
+      id: 1,
+      inputJson: '{"q":"x"}',
+      workspaceId: 9,
+    });
+    expect(page.items[1]).toMatchObject({ id: 2 });
+    expect(page.items[1]).not.toHaveProperty("inputJson");
+    expect(page.items[1]).not.toHaveProperty("workspaceId");
+  });
+});
+
 describe("deleteGraph 删除引用检查", () => {
   it("被本人 graph 任务引用 → GRAPH_IN_USE:引用任务名清单，不进事务", async () => {
     vi.mocked(prisma.graphDefinition.findFirst).mockResolvedValue(
@@ -1152,7 +1199,7 @@ describe("listGraphs 带最近运行（工作流列表第 1 批）", () => {
         startedAt: new Date("2026-12-25T08:00:00.000Z"),
         durationMs: 12,
         error: "node:collect x: y",
-        graphTrace: null,
+        degraded: false,
       },
     ] as never);
     // 这个文件的 mock 历史跨用例累积（先例：断言次数前先 mockClear）

@@ -156,6 +156,9 @@ export interface RunRecord {
   /** uitest 二期聚合数组 JSON 序列（UitestResultItem[]，截 64KB）——仅
    *  uitest 任务 run 有值；64KB 截断可致非法 JSON，消费端防御性解析 */
   uitestResultJson?: string | null;
+  /** 当次输入的 JSON（automationRun.inputJson，v21 起才有；超 64KB 截断后可能
+   * 不是合法 JSON，消费端防御性解析）；没有就是没有这个键 */
+  inputJson?: string;
   sessionId?: number;
   attempt: number;
   triggerType: TriggerType;

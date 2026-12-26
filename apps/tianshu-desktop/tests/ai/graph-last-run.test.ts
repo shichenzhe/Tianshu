@@ -14,7 +14,7 @@ interface RunRow {
   startedAt: Date;
   durationMs: number | null;
   error: string | null;
-  graphTrace: string | null;
+  degraded: boolean;
 }
 type Where = Record<string, unknown>;
 
@@ -52,7 +52,7 @@ const run = (over: Partial<RunRow>): RunRow => ({
   startedAt: new Date("2026-12-25T08:00:00.000Z"),
   durationMs: 100,
   error: null,
-  graphTrace: null,
+  degraded: false,
   ...over,
 });
 
@@ -134,25 +134,19 @@ describe("lastRunsByGraph", () => {
     expect((await lastRunsByGraph([1])).get(1)).toMatchObject({ id: 9 });
   });
 
-  it("降级：轨迹里有 success + fallback 的条目 → degraded；坏轨迹 / 没有轨迹 → false", async () => {
-    const entry = (extra: object) =>
-      JSON.stringify([{ id: "a", name: "甲", status: "success", ...extra }]);
+  it("降级读列：行上的 degraded 原样映射；取整行时不再取轨迹", async () => {
     fixture.runs = [
-      run({
-        id: 1,
-        graphTrace: entry({ fallback: { code: "http_500", message: "x" } }),
-      }),
-      run({ id: 2, graphId: 2, graphTrace: "{not-json" }),
-      run({ id: 3, graphId: 3, graphTrace: JSON.stringify([null]) }),
-      run({ id: 4, graphId: 4 }),
+      run({ id: 1, graphId: 1, degraded: true }),
+      run({ id: 2, graphId: 2, degraded: false }),
     ];
-    const result = await lastRunsByGraph([1, 2, 3, 4]);
-    expect([1, 2, 3, 4].map((id) => result.get(id)?.degraded)).toEqual([
-      true,
-      false,
-      false,
-      false,
-    ]);
+    const result = await lastRunsByGraph([1, 2]);
+    expect(result.get(1)?.degraded).toBe(true);
+    expect(result.get(2)?.degraded).toBe(false);
+    const { select } = db.automationRun.findMany.mock.calls[0]![0] as {
+      select: Record<string, boolean>;
+    };
+    expect(select).toMatchObject({ id: true, status: true, degraded: true });
+    expect(select).not.toHaveProperty("graphTrace");
   });
 
   it("没有图时不查库；有图时两条查询各一次，与图的数量无关", async () => {

@@ -562,8 +562,10 @@ const UITEST_DESKTOP_UI_COLUMNS: ReadonlyArray<
 /**
  * v20 建表段（DR56）：testFolder 用例目录（可嵌套，parentId=0 为根；同一
  * 父目录下不重名——@@unique 四列）与 testCaseVersion 用例版本历史（每
- * 用例每版一行完整快照——@@unique (caseId, version)）。索引名沿 prisma
- * 默认约定（<表>_<列串>_key / _index），与 schema @@unique / @@index
+ * 用例每版一行完整快照——@@unique (caseId, version)）。索引名：唯一索引沿
+ * Prisma 缺省 `_key`；普通索引用 `_index` 是本仓脚本的叫法、不是 Prisma 缺省
+ * （Prisma 对无 map: 的 @@index 缺省后缀是 `_idx`；本仓脚本自 v1 起把普通索引
+ * 叫 `_index`，v22 的 graphDefinitionVersion 沿用），与 schema @@unique / @@index
  * 逐名对齐（db-sql-consistency 互钉）。两表只存在于桌面端，不随团队同步。
  */
 async function ensureUitestDesktopUiTables(): Promise<void> {
@@ -724,7 +726,8 @@ export async function ensureUitestDesktopUi(): Promise<void> {
  *  判缺、索引 IF NOT EXISTS、回填只看还没标的行；不走 v1 快照（同 v20 的理由：指纹变化
  *  会触发旧开发库 drop 重建）；只用不带绑定参数的裸 SQL、不调模型面（真库重放测试的
  *  Prisma 替身只有 raw 面）。已经在分支上跑过 v21 的开发库不会重建四列那条索引
- *  （IF NOT EXISTS 且版本号已是 21）——旧列序的那条留在库上，无害，不另加迁移步骤 */
+ *  ——真正的闸是版本号（本步骤对库内版本已是 21 的库不再跑；IF NOT EXISTS 只是
+ *  建索引语句自己的幂等写法）——旧列序的那条留在库上，无害，不另加迁移步骤 */
 export async function ensureRunInputMemory(): Promise<void> {
   await addMissingColumns(RUN_INPUT_MEMORY_COLUMNS);
   await ensureRunListIndexes();

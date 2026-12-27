@@ -124,7 +124,8 @@ export function makeWorkflowTools(deps: {
 
   const GRAPH_ISSUE_HINTS: Record<string, string> = {
     duplicateNodeId: '节点 id 重复——每个节点 id 必须唯一（kebab-case）',
-    reservedNodeId: '节点 id 占用了保留字（inputs/nodes/route）——换一个 id',
+    reservedNodeId:
+      '节点 id 占用了保留字（inputs/nodes/route/constructor）——换一个 id',
     uniqueEntry:
       '入口不唯一——全图必须恰有一个无入边的节点（start→首业务节点），请检查连线',
     danglingEdge:

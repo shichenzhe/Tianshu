@@ -27,9 +27,9 @@ GraphJson（zod DSL，graphDefinition.graphJson 存库）
 
 分层架构（单源与副本）：
 
-- **共享单源**：`packages/tianshu-core/src/graph-schema.ts`（DSL 37 个 zod schema + validateGraph）、`graph-compiler.ts`（LangGraph 编译器）、`graph-http-guard.ts`（SSRF 守卫）、`graph-prompt.ts`（模板渲染）、`graph-inputs.ts`（typed 输入归一）；`packages/tianshu-protocol/src/graph-contract.ts`（HTTP 端点契约）+ `server-event.ts`（graph.run.updated 事件载荷）
-- **桌面执行权威**：`electron/domains/ai/orchestration/`（17 文件），渲染层 `src-react/domains/ai/orchestration/`（22 文件）
-- **server 执行副本**：`apps/tianshu-server/src/core/graph/graph-executor.ts`（自 mirror 摘取 + `executor-runtime.ts` 无头化装配）
+- **共享单源**：`packages/tianshu-core/src/graph-schema.ts`（DSL 37 个 zod schema + validateGraph）、`graph-compiler.ts`（LangGraph 编译器）、`graph-http-guard.ts`（SSRF 守卫）、`graph-prompt.ts`（模板渲染）、`graph-inputs.ts`（typed 输入归一）、`graph-executor/`（执行器本体 + 各节点 handler + `TraceEntry` 等类型——2026-11-25 起 A3 批收编为单份，桌面与 server 的 `graph-executor.ts` 都只是端口装配层）；`packages/tianshu-protocol/src/graph-contract.ts`（HTTP 端点契约）+ `server-event.ts`（graph.run.updated 事件载荷）
+- **桌面执行权威**：`electron/domains/ai/orchestration/`，渲染层 `src-react/domains/ai/orchestration/`（两处的文件数以 `git ls-files` 实况为准，这里不写数字）
+- **server 无头装配层**：`apps/tianshu-server/src/core/graph/graph-executor.ts`（构造 `GraphExecutorPorts` 委托 server 既有模块；运行时句柄经 `executor-runtime.ts` 进程级注入。2026-11-25 之前是自 mirror 手动摘取的副本，已随 A3 批收编退役）
 - **移动端纯遥控**：`src/transport/graph-api.ts`，无编辑器（2026-10-27 裁定「不做编排页，编排通过对话完成」）
 
 关键演进批次：GA 批（schema/compiler 收编 @tianshu/core + server 无头端 GA-T3/T4/T5/T6/T7/T8 摘取链）→ 2026-10-28 去会话化（graphRunNode 取代节点消息对）→ 2026-10-29 数据源引用/typed 输入/会话应用作用域切片 → 2026-11-02/04 图 HTTP 守卫与逃生口。
@@ -134,7 +134,7 @@ schema 单源 `apps/tianshu-desktop/prisma/schema.prisma`；server 侧 `apps/tia
 
 **typed 输入**（切片 D 2026-10-29）：`inputFieldSchema` strict 对象——type ∈ string/number/boolean/enum/date（date 归一 yyyy-MM-dd），required/default/enumValues（仅 enum 可带且必非空不重复）/description ≤200；default 与类型自洽 superRefine 校验；旧字符串简写 `"string"` 双形态并存由 `parseInputSchema` 归一。runTest 期 `normalizeGraphInputs` 做 required 校验+default 填充+类型归一，缺参结构化报错（不再等模板渲染期才炸）。
 
-**校验与自愈**：`validateGraph(json)` 跨节点检查产出结构化 GraphIssue：`duplicateNodeId`、`reservedNodeId`（id 撞 LangGraph 通道名 `inputs/nodes/route`——撞名编译期报晦涩 "already being used"，保存期前置拦截）、iterate 三模式必填（iterateCountRequired/iterateBreakRequired/iterateItemsRequired）、`uniqueEntry`（无入边节点恰 1 个）、`duplicateStartNode`/`startIncomingEdge`、`danglingEdge`（from/to 不存在；to=END 豁免）、`conditionNotBranchable`/`conditionValueOutOfRange`/`waitForAllOnCycle`（勾了「等所有上游分支完成」的节点在环上）。zod union 失败经 `expandNodeUnionIssues` 按「最少错误的分支」展开为字段级 issue（每节点至多 4 条；kind 探针直选唯一分支防最少错误启发式误选宽容分支）。`normalizeGraph()` = `ensureStartNode()`（AI 生成图常省略无执行语义的 start——注入 `{id:"start",kind:"start"}` + start→唯一入口无条件边）+ `ensureEndEdges()`（无出边叶子补 to:END；**branch 节点不补**——无条件 END 边会与路由条件边双触发破坏分支语义，未命中分支由编译层 __fallback__→END 兜底）——保存统一自愈口（graph.repo parseGraphJson 内调用）。
+**校验与自愈**：`validateGraph(json)` 跨节点检查产出结构化 GraphIssue：`duplicateNodeId`、`reservedNodeId`（id 撞 LangGraph 通道名 `inputs/nodes/route/constructor`——撞名编译期报晦涩 "already being used"，保存期前置拦截；`constructor` 过 kebab 正则但被 `key in channels` 拒，2026-12-28 清欠批补进保留名单）、iterate 三模式必填（iterateCountRequired/iterateBreakRequired/iterateItemsRequired）、`uniqueEntry`（无入边节点恰 1 个）、`duplicateStartNode`/`startIncomingEdge`、`danglingEdge`（from/to 不存在；to=END 豁免）、`conditionNotBranchable`/`conditionValueOutOfRange`/`waitForAllOnCycle`（勾了「等所有上游分支完成」的节点在环上）。zod union 失败经 `expandNodeUnionIssues` 按「最少错误的分支」展开为字段级 issue（每节点至多 4 条；kind 探针直选唯一分支防最少错误启发式误选宽容分支）。`normalizeGraph()` = `ensureStartNode()`（AI 生成图常省略无执行语义的 start——注入 `{id:"start",kind:"start"}` + start→唯一入口无条件边）+ `ensureEndEdges()`（无出边叶子补 to:END；**branch 节点不补**——无条件 END 边会与路由条件边双触发破坏分支语义，未命中分支由编译层 __fallback__→END 兜底）——保存统一自愈口（graph.repo parseGraphJson 内调用）。
 
 ### 3.2 执行引擎：LangGraph StateGraph（确认使用 LangGraph，非自研）
 
@@ -168,7 +168,7 @@ schema 单源 `apps/tianshu-desktop/prisma/schema.prisma`；server 侧 `apps/tia
   - 背景（头注释）：HTTP 节点 URL 可被 webhook 输入与 LLM 输出模板化（`{{input.x}}`）且响应体可经 responseTemplate 回显——不设守卫即完整 SSRF read-back，agent fetch 工具的 SSRF 清单曾被图节点整面旁路
   - 面上拦截：协议白名单（仅 http/https）+ 云 metadata 三元组（169.254.169.254 / metadata.google.internal / metadata.azure.com）+ 字面 IP 分类（环回 127/8、私网 A/B/C、CGNAT 100.64/10、192.0.x、保留段）+ **编码 IP 形态**（十进制 http://2130706433 与 0x 十六进制）+ IPv6（ULA fc/fd、v4 映射 ::ffff:）+ **DNS 解析级** `graphHttpUrlErrorDns()`（域名解析到内网即拒，多记录任一命中即拒，防 internal.corp→10.0.0.5 与 rebinding 基础面；解析失败放行，功能可用优先）
   - **逃生口两通道**：`allowPrivateNetwork`（内网面整体放开）或 `allowlist`（精确 IP/精确域名/IPv4 CIDR 如 192.168.1.0/24）；任一放行即放行；**硬边界白名单也不豁免**——协议白名单、metadata 三元组、链路本地段（IPv4 169.254/16 与 IPv6 fe8-eb，metadata 所在段，防云桌面场景偷凭证）
-  - **两端差异化接线**：桌面执行器恒传 `allowPrivateNetwork: true`（graph-executor.ts 1163-1166 行注释「桌面端=用户本人机器，内网全权」）；server 部署态缺省严拦，经 `config.yml` **`tianshu.graph` 段**显式配 `allowPrivateNetwork: false`（缺省）/`allowlist` 列表——由 `src/core/chat-core.module.ts` 76 行 `installGraphHttpUrlPolicy()` 装配进 server 副本 executor 的 seam（`httpUrlPolicy` 闭包 228 行定义、`installGraphHttpUrlPolicy` 231 行装配、HTTP handler 1288 行 `graphHttpUrlErrorDns(url, httpUrlPolicy())` 消费）
+  - **两端差异化接线**：桌面端不注入 `httpUrlPolicy`，沿用 core 缺省 `{ allowPrivateNetwork: true }`（`graph-executor.ts` 的 httpUrlPolicy 装配处注释——桌面端口对象末尾「httpUrlPolicy 缺席：core 缺省与原实现 http 节点 URL 守卫字面量一致，S5 裁定桌面端内网全权，无需注入」）；server 部署态缺省严拦，经 `config.yml` **`tianshu.graph` 段**显式配 `allowPrivateNetwork: false`（缺省）/`allowlist` 列表——由 `src/core/chat-core.module.ts` 的 `installGraphHttpGuardPolicy()` 调 `installGraphHttpUrlPolicy()` 装配进 server 装配层的 seam（`httpUrlPolicy` 闭包与 `installGraphHttpUrlPolicy` 都在 `src/core/graph/graph-executor.ts`，经 ports 的 `httpUrlPolicy` getter 注入、每个 http 节点求值时实时读；消费点在 core 的 `graph-executor/node-handlers/http.ts`——`graphHttpUrlErrorDns(url, httpUrlPolicy ?? { allowPrivateNetwork: true })`）。文中不记行号，以源码实况为准
 - **code/fileWrite 授权**：`GraphRunParams.codeAuthorized`——试运行（用户显式触发，task=null）或任务 `accessMode=full` 才放行；default 任务的代码节点拒执行（对齐 bash write 审批语义）；webhook 等外部触发显式传 false 对齐 default 无人值守，图级 `fullAccess`（webhook 注册时用户显式授权）放行
 - **workspace 沙箱**：fileRead/fileWrite/docExtract/excel*/csv*/sqlite database 均相对 workspacePath resolve 后校验前缀（`file_outside_workspace` / sqlite 限工作空间内文件），防 `../` 越界；未绑定目录的工作空间执行文件类节点报 `file_workspace_missing`
 - **工具禁用统一口径**：`disabledTools` 闭包（Application 注入实时读安全配置，SP6 裁定 2）——调度/手动/事件/webhook 四触发路径同一注入层过滤（禁用=对模型不存在）
@@ -225,7 +225,7 @@ schema 单源 `apps/tianshu-desktop/prisma/schema.prisma`；server 侧 `apps/tia
   - `{{nodes.<id>.output}}` 取上游节点输出（state.nodes 经 reducer merge 的终值）；`{{nodes.<id>.errorOutput}}` 取循环节点死信；`{{nodes.<id>.hits}}` 检索类结构化候选（模板取值不受影响）
   - `now` 执行时刻（variable 节点日期算子消费）
   - 未定义引用抛 `GraphTemplateError`（varName）→ `toNodeFailure` 映射 `template_ref_missing`——**编辑期不校验引用存在性**（引用的是运行态值），失败发生在执行期并落在该节点的 graphRunNode 行
-- **节点上下文 NodeContext**（executor 241-261 行）：runId（null=单节点测试即席不落库）/abort/workspacePath/workspace/userId/codeAuthorized/disabledTools/subflowStack（顶层执行以自身 id 起栈，直接自引用第一层即拦）/skills（loadRunSkills：工作空间 skills 目录 + 数据根技能目录合并）/agent（AgentStreamOptions 权限四件+数据安全+unattended）/now/trace/modelCache（Map<number, Promise<ModelRuntime>> 模型行缓存，多节点同模型不重复查库）/deps（GraphExecutorDeps 注入 seam：createChatModel/toLangChainTools/compileStateGraph 三件，测试经模块 mock 替换）
+- **节点上下文 NodeContext**（定义在共享包 `packages/tianshu-core/src/graph-executor/node-support.ts`，不记行号）：runId（null=单节点测试即席不落库）/abort/workspacePath/workspace/userId/codeAuthorized/disabledTools/subflowStack（顶层执行以自身 id 起栈，直接自引用第一层即拦）/skills（loadRunSkills：工作空间 skills 目录 + 数据根技能目录合并）/agent（AgentStreamOptions 权限四件+数据安全+unattended）/now/trace/modelCache（Map<number, Promise<ModelRuntime>> 模型行缓存，多节点同模型不重复查库）/deps（GraphExecutorDeps 注入 seam：createChatModel/toLangChainTools/compileStateGraph 三件，测试经模块 mock 替换）
 - **imageGen 产物**：落 workflowAssetsDir（数据根 workflow-assets/），graphRunNode 存相对数据根路径（outputImage），trace 内缩略图展示——与聊天多模态 ImageBlock 的相对路径约定同源
 - **monitor 埋点** `recordGraphMonitorEvents` 已退役（C2 批 Task 2，2026-11-29）：它原是 run 尾把 trace 一次性转 llmCallEvent（tokens/duration）+ toolCallEvent（toolCalls 摘要）的派生录制（fire-and-forget 吞错），保留即与 §3.2 第 10 步的逐事件口径双计；用量监控页（/module/ai/monitor）聚合消费的是逐事件记录
 
@@ -260,7 +260,7 @@ server 摘取了 graph CRUD + run 行写入原语（createRun/finishRun 自 mirr
 | 端 | 角色 | 关键路径 |
 |---|---|---|
 | 桌面 | **编辑 + 执行权威**（IPC 通道） | `electron/domains/ai/orchestration/` + `src-react/domains/ai/orchestration/` |
-| 无头 server | 执行 + HTTP 遥控（**远程编排专属**） | `src/modules/graph/` + 执行副本 `src/core/graph/` |
+| 无头 server | 执行 + HTTP 遥控（**远程编排专属**） | `src/modules/graph/` + 执行装配层 `src/core/graph/` |
 | 移动端 | 纯遥控（无编辑器） | `src/transport/graph-api.ts` |
 
 ### 4.1 无头 server 端（apps/tianshu-server）
@@ -272,7 +272,7 @@ server 摘取了 graph CRUD + run 行写入原语（createRun/finishRun 自 mirr
   - `graph/run`（**202 受理即返回 {runId}**：graphTestInflight 互斥 GRAPH_ALREADY_RUNNING；executor createRun 后即回调 onRunId；执行流经 **graph.run.updated 事件**回传）
   - `graph/runAbort`（runId 反查 graphId 归属后经 inflight abort，reason=USER_CANCELLED 归一 user_aborted/aborted 投影）
 - **userId 伴生写死 `COMPANION_USER_ID`**（tianshu-config.entity，单伴生用户面）；workspace 解析：缺省取用户最近空间（id desc），显式传入校验归属
-- **executor 副本装配** `src/core/graph/executor-runtime.ts`：`installGraphExecutorRuntime(rt)` 进程级注入 PrismaService、run 落库原语 GraphRunStore（createRun/finishRun）、`publishRunUpdated` 事件出口（未注入不发——纯落库模式）、notify 桌面通知替代（无头端缺省无通道）、monitor 埋点（可选）、数据目录三件（skills/library/workflow-assets 缺省自数据根派生——`~/.tianshu-server`，TIANSHU_DATA_ROOT 优先）
+- **executor 运行时装配** `src/core/graph/executor-runtime.ts`：`installGraphExecutorRuntime(rt)` 进程级注入 PrismaService、run 落库原语 GraphRunStore（createRun/finishRun）、`publishRunUpdated` 事件出口（未注入不发——纯落库模式）、notify 桌面通知替代（无头端缺省无通道）、数据目录三件（skills/library/workflow-assets 缺省自数据根派生——`~/.tianshu-server`，TIANSHU_DATA_ROOT 优先）；monitor 埋点注入面已随 `recordGraphMonitorEvents` 退役（C2 批 Task 2，2026-11-29——图面事件改为装配层经 `recordLlmStep` / `recordToolStep` 两个端口直写事件表，见 §3.2 第 10 步与 §3.6 的「monitor 埋点」条）
 - **GA-T6 审查修**：run 发射单链收口（catch 落终点后 finally 恒清 inflight）——分叉三链会让无 handler 的分支在拒绝时触发 unhandledRejection，Node 15+ 默认进程崩溃，无人值守端把一次 DB 抖动放大为整机重启
 - e2e：`npm run test:e2e:graph`（`tests/ai/console/e2e-graph-smoke.ts` 本机起 server 打 HTTP 链）、`test:e2e:graphPg`（PG 变体）；桌面单测 30+ 文件（tests/ai/graph-*.test.ts：schema/compiler/executor 各节点族/http-guard/webhook 同步异步/run-nodes 端点/templates/intent-node/hybrid 等）
 
@@ -288,8 +288,8 @@ server 摘取了 graph CRUD + run 行写入原语（createRun/finishRun 自 mirr
 ### 4.3 共享层与双份纪律
 
 - `@tianshu/protocol`：graph-contract.ts（端点契约 + GraphRecord/AutomationRunNodeRecord 等 wire 类型）、server-event.ts（graph.run.updated/automation.changed 载荷 + CAPABILITIES/DESKTOP_CAPABILITIES）
-- `@tianshu/core`：graph-schema/graph-compiler/graph-http-guard/graph-prompt/graph-inputs（GA-T2 收编；桌面经 alias 直引 `packages/*/src` 源码，server 消费 dist——改包源码后须 sync:core 重建）
-- 双份同构守护：`npm run check:drift`（基线 `packages/tianshu-core/scripts/drift-manifest.json`）守护 desktop↔server 双份文件；graph-executor 目前是**手动摘取 + 改造点登记**模式（server 副本头注释逐条登记），不在 drift 基线内（见 §6.5）
+- `@tianshu/core`：graph-schema/graph-compiler/graph-http-guard/graph-prompt/graph-inputs（GA-T2 收编）与 graph-executor/（执行器本体，A3 批 Task 1 于 2026-11-25 收编为单份——桌面 `electron/domains/ai/orchestration/graph-executor.ts` 与 server `src/core/graph/graph-executor.ts` 自此都只是端口装配层）；桌面经 alias 直引 `packages/*/src` 源码，server 消费 dist——改包源码后须 sync:core 重建
+- 双份同构守护：`npm run check:drift`（基线 `packages/tianshu-core/scripts/drift-manifest.json`）守护 desktop↔server 双份文件（图仓储 `graph.repository.ts`、在途注册表 `graph-inflight.ts`、automation-retention 等仍在册）；执行器本体自 2026-11-25 起单份在 `@tianshu/core`，两端只剩端口装配层，不再是「手动摘取 + 改造点登记」的副本——server 装配层头注释改为逐条登记 GA-T4 九条 server 分歧经注入收口的落点（见 §6 第 5 条）
 
 ## 5. 业界主流做法对比
 
@@ -326,7 +326,7 @@ server 摘取了 graph CRUD + run 行写入原语（createRun/finishRun 自 mirr
 2. **HITL/Interrupt 缺位**：delay 节点注释已立项待做（「人在环审批需待审中心+持久化支撑，后续单独立项」）；审批类工作流（生成→人审→发布）当前只能拆两图 + taskFinished 事件链拼接，链深上限 5（MAX_CHAIN_DEPTH）。
 3. ~~**版本化与运行绑定**~~ ✅ 已落地（批1C，2026-11-05）：run 落执行时快照——automationRun 新增 `graphJsonSnapshot String?` 列（桌面 v1 快照直改 + 指纹重放；server schema/PG 派生 + `1_automation_run_graph_snapshot` 双端成对迁移 + SQLite 存量库启动幂等补列 `ensureAutomationRunGraphSnapshotColumn`），createRunRow 写入截 64KB（对齐 graphRunNode input/output 上限）。未做 graphVersion 语义版（快照已可对照当时结构，发布/回滚语义仍不存在）。
 4. ~~**webhook 触发无互斥**~~ ✅ 已落地（批1C）：`runForWebhook` 入口 check→set 相邻同步占位（launchTestRun 先例）新增图级 `graphWebhookInflight` 注册表（graph-inflight.ts，桌面/server 双份），同图并发 POST 第二个拒 `graph_inflight`（500，graph_not_available 同 code 形态）；同步/异步面同径，finally 全路径释放；中止仍走 activeRuns（runId 键）。
-5. **双 executor 副本漂移风险**：桌面 4843 行与 server 副本是手动摘取+改造点登记模式（GA-T4 起 11 类授权面装配），drift-manifest 守护的是 automation-retention 等文件——executor 体量大、30 种节点持续增改，建议纳入 check:drift 基线或继续抽公共段入 @tianshu/core。
+5. ~~**双 executor 副本漂移风险**~~ ✅ 已消解（A3 批 Task 1–3，2026-11-25）：执行器本体自那日起单份在 `packages/tianshu-core/src/graph-executor/`（执行器、各节点 handler、`TraceEntry` 等类型都在这里），两端各只剩一层端口装配——桌面 `electron/domains/ai/orchestration/graph-executor.ts` 从原实现同源的宿主模块 import 构造 `GraphExecutorPorts`、模块加载时 `installGraphExecutor` 一次并 re-export core 导出面；server `apps/tianshu-server/src/core/graph/graph-executor.ts` 是无头装配层（GA-T4 的 server 分歧全部经注入收口，九条逐条登记在文件头）。两层都很小（行数以 `wc -l` 实况为准，这里不写数字），不再有需要手动摘取同步的副本。drift-manifest 继续守护的是图仓储、在途注册表、automation-retention 等仍是双份的文件。
 6. **编辑器体验**：旧图无 position 仅 autoLayout 兜底，缺 dag 自动布局；连线校验保存期才报（画布连线时可前置预检）；iterate/subflow 引用的子图不可视化展开（只能下拉选 graphId，GraphPanel/编辑器均无子图下钻）。
 7. **移动端遥控深度**：GraphPanel/移动端只能触发与中止，图结构与 graphRunNode 节点详情在移动端不可见——协议面已备（graph/query 只读 + automation/runNodes），UI 未做展开，属低成本补齐项。
 8. **图 HTTP 守卫 allowlist 无管理面**：server 侧 `tianshu.graph.allowlist` 只能手改 config.yml 重启生效；可考虑运维端点热载或图级白名单覆盖（当前只有全局 allowPrivateNetwork/allowlist 两档）。

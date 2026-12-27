@@ -43,7 +43,7 @@ LangChain 流（usage_metadata 多轮记账，agent-chunk-emitter）
 | 职责 | 单一权威源 | 消费方 |
 | --- | --- | --- |
 | 协议类型 `MonitorScene` / `MonitorStats` | `packages/tianshu-protocol/src/monitor-contract.ts` | 三端 |
-| 埋点函数 `recordLlmCall` / `recordToolCall` / `recordGraphMonitorEvents` / `usageFromBlocks` | `packages/tianshu-core/src/monitor-events.ts` | 桌面 + server 埋点共六处 |
+| 埋点函数 `recordLlmCall` / `recordToolCall` / `usageFromBlocks`（`recordGraphMonitorEvents` 已退役——C2 批 Task 2，2026-11-29，全仓已无此函数，只在注释里留名） | `packages/tianshu-core/src/monitor-events.ts` | 桌面 + server，调用处以 grep 为准（这里不写个数） |
 | 聚合纯函数 `computeMonitorStats` | `packages/tianshu-core/src/monitor-stats.ts` | 桌面 `monitor.repo` + server `monitor.service` |
 | 桌面仓储与 IPC | `apps/tianshu-desktop/electron/domains/ai/monitor/monitor.repo.ts` | 桌面本地 + 桌面被控面（A6） |
 | server 聚合接口 | `apps/tianshu-server/src/modules/monitor/` | 移动端等遥控方 |
@@ -87,7 +87,7 @@ LangChain 流（usage_metadata 多轮记账，agent-chunk-emitter）
 事件表**不存任何入参出参**——无 prompt/completion 文本、无工具 args/output、无错误 message、无 errorCode。这是有意的最小化设计：原文另有归属，事件表只做度量计数：
 
 - chat 轮次原文（含 usage 块本身）在 `message.blocks`（`UsageBlock { type: "usage"; input: number; output: number }` 定义于 `packages/tianshu-protocol/src/chat-contract.ts:78`）；
-- graph 执行明细在 `automationRun.graphTrace` JSON（`TraceEntry` 含 tokens/toolCalls/error/outputPreview 等，桌面定义于 `electron/domains/ai/orchestration/graph-executor.ts:107`）与 `graphRunNode` 节点级详情表（runId/nodeId/status/promptTokens/completionTokens 等列）；
+- graph 执行明细在 `automationRun.graphTrace` JSON（`TraceEntry` 含 tokens/toolCalls/error/outputPreview 等，定义于共享包 `packages/tianshu-core/src/graph-executor/node-support.ts`——桌面 `electron/domains/ai/orchestration/graph-executor.ts` 只是 re-export，2026-11-25 起执行器本体单份在 core）与 `graphRunNode` 节点级详情表（runId/nodeId/status/promptTokens/completionTokens 等列）；
 - 工具调用的拒绝原因在 `securityAuditLog`（见 §7）。
 
 ### 2.4 建表与保留期（双端不一致，如实记录）

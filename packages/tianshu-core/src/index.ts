@@ -174,3 +174,12 @@ export * from "./uitest/page-events";
 // 值导入（uitest:caseVersions 出变化摘要、版本历史页现算对照）；这一行
 // barrel 导出目前没有消费者
 export * from "./uitest/version-diff";
+// 工作流版本历史 Task 2（2026-12-27，方案 A：完整快照表）：两版对比的纯函数
+// （diffGraphVersions 图信息 / 节点按 id 逐顶层字段 / 连线按起终点与分支端口
+// 配对——值按 JSON 规范形比、两份图先过 normalizeGraph；条件变化是没配上的
+// 一删一加配成 changed；summarizeGraphVersionDiff 按 op 计数——读取时现算
+// 不落库；运行时只依赖 graph-schema 的 normalizeGraph）——桌面主进程与
+// 渲染层都按子路径 graph-version-diff 值导入（版本列表每行与上一行比出
+// 摘要、版本对话框现算差异；canonicalJsonValue 另供渲染层比输入变量）；
+// 这一行 barrel 导出目前没有消费者
+export * from "./graph-version-diff";

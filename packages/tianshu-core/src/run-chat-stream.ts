@@ -185,7 +185,9 @@ export interface ChatStreamOptions<
   /**
    * 本轮事件 tag（streamEvents config.tags 随根 run 下传子 run）：嵌套
    * agent 循环标注 NESTED_AGENT_EVENT_TAG 供外层过滤（见常量注释）；
-   * 缺省不标不过滤，既有调用方行为零变化
+   * 缺省不标不过滤，既有调用方行为零变化。输出长度上限批起每层
+   * runChatStream 自带 callbacks，这条路径上嵌套事件实际不再漏出，过滤
+   * 留作防线；`StopReasonTracker` 按同一标签跳过
    */
   eventTags?: string[];
   /** 历史图片块 → dataUrl 读取器（多模态回喂）；缺省时 image 块降级占位 */
@@ -476,7 +478,7 @@ export async function runChatStream<
     model: BaseChatModel,
     messages: Awaited<ReturnType<typeof buildAttemptMessages>>,
     annotateBreakpoints = false,
-    /** 这次尝试实际用的输出上限（主模型或备用模型各自的合并结果）；没配置为 undefined */
+    /** 调用方声明的输出上限（主模型或备用模型各自的合并结果——与构造模型时的上限同源，由调用方保证一致）；没配置为 undefined */
     outputLimit: number | undefined,
   ): Promise<ChatStreamResult> => {
     // resume 形态（A2 批 Task 4）：null 重入三件齐备才生效——缺任一按

@@ -70,6 +70,18 @@ describe("StopReasonTracker（设计 §8.2）", () => {
     expect(tracker.truncated).toBe(true);
   });
 
+  it("带嵌套标签的 handleLLMStart 不清零", () => {
+    const outer = new StopReasonTracker({ nestedTag: NESTED_AGENT_EVENT_TAG });
+    outer.handleLLMEnd(end(LENGTH), "run-1");
+    expect(outer.truncated).toBe(true);
+    // 嵌套循环的开始不归本轮：不能把这一轮已标上的截断清掉
+    outer.handleLLMStart({}, [], "run-2", undefined, undefined, NESTED);
+    expect(outer.truncated).toBe(true);
+    // 本轮自己的新一轮开始照常清零
+    outer.handleLLMStart({}, [], "run-3");
+    expect(outer.truncated).toBe(false);
+  });
+
   it("④ name 是固定字符串（BaseCallbackHandler 的抽象成员）", () => {
     expect(
       new StopReasonTracker({ nestedTag: NESTED_AGENT_EVENT_TAG }).name,

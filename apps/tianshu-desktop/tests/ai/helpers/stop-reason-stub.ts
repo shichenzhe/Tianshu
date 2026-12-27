@@ -166,24 +166,53 @@ function ollamaReply(stream: unknown, truncated: boolean): Reply {
   };
 }
 
-function googleReply(truncated: boolean): Reply {
+const googleFinish = (truncated: boolean) =>
+  truncated ? "MAX_TOKENS" : "STOP";
+
+/** Gemini 应答里的候选：给定 parts 与结束原因（流式的正文帧不带结束原因） */
+function googleCandidate(
+  parts: Array<{ text: string }>,
+  finishReason?: string,
+): Record<string, unknown> {
+  return {
+    content: { parts, role: "model" },
+    ...(finishReason ? { finishReason } : {}),
+    index: 0,
+  };
+}
+
+/** Gemini 应答的一帧（非流式的整份与流式的每帧同形）：候选 + 版本 + 用量 */
+function googleFrame(candidate: Record<string, unknown>): string {
+  return json({
+    candidates: [candidate],
+    modelVersion: "m",
+    usageMetadata: {
+      promptTokenCount: 10,
+      candidatesTokenCount: 5,
+      totalTokenCount: 15,
+    },
+  });
+}
+
+/**
+ * Gemini 应答：流式（带 alt=sse）照真实服务的形状分两帧——正文先到（不带
+ * 结束原因），结束原因在后面一帧 parts 为空的块上；非流式是整份 JSON
+ */
+function googleReply(stream: boolean, truncated: boolean): Reply {
+  const finishReason = googleFinish(truncated);
+  if (stream) {
+    const frames = [
+      googleFrame(googleCandidate([{ text: TEXT }])),
+      googleFrame(googleCandidate([], finishReason)),
+    ];
+    return {
+      type: "sse",
+      body: frames.map((frame) => `data: ${frame}\n\n`).join(""),
+    };
+  }
   return {
     type: "json",
-    body: json({
-      candidates: [
-        {
-          content: { parts: [{ text: TEXT }], role: "model" },
-          finishReason: truncated ? "MAX_TOKENS" : "STOP",
-          index: 0,
-        },
-      ],
-      usageMetadata: {
-        promptTokenCount: 10,
-        candidatesTokenCount: 5,
-        totalTokenCount: 15,
-      },
-      modelVersion: "m",
-    }),
+    body: googleFrame(googleCandidate([{ text: TEXT }], finishReason)),
   };
 }
 
@@ -204,9 +233,7 @@ function replyTo(
     return ollamaReply(body.stream, truncated);
   }
   if (/generateContent/i.test(pathname)) {
-    return search.includes("alt=sse")
-      ? { type: "sse", body: `data: ${googleReply(truncated).body}\n\n` }
-      : googleReply(truncated);
+    return googleReply(search.includes("alt=sse"), truncated);
   }
   return null;
 }

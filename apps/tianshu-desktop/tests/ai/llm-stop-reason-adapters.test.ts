@@ -81,7 +81,7 @@ beforeAll(async () => {
   stub = await startStopReasonStub();
 });
 afterAll(async () => {
-  await stub.close();
+  await stub?.close();
 });
 
 describe.each(adapters)("%s", (_name, make) => {
@@ -92,7 +92,8 @@ describe.each(adapters)("%s", (_name, make) => {
       params: { maxTokens: 4096 },
     });
     expect(chat.errorCode).toBeUndefined();
-    expect(chat.blocks[0]).toStrictEqual({
+    // soft：聊天块断言红了也不吞掉下面节点断言的结果（共享判定被改坏时两处一起红）
+    expect.soft(chat.blocks[0]).toStrictEqual({
       type: "text",
       text: "回答正文",
       truncated: true,
@@ -116,7 +117,10 @@ describe.each(adapters)("%s", (_name, make) => {
       params: { maxTokens: 4096 },
     });
     expect(chat.errorCode).toBeUndefined();
-    expect(chat.blocks[0]).toStrictEqual({ type: "text", text: "回答正文" });
+    // soft：同上，节点断言独立可见
+    expect
+      .soft(chat.blocks[0])
+      .toStrictEqual({ type: "text", text: "回答正文" });
     const node = await runPlainNode(
       NODE,
       ADHOC_CTX,
@@ -129,6 +133,13 @@ describe.each(adapters)("%s", (_name, make) => {
   }, 20_000);
 });
 
-it("桩服务确实被四家问到（四家 × 两种形态 × 聊天 / 节点各一次，至少 16 个请求）", () => {
+it("桩服务确实被四家按各自的路径问到（四家 × 两种形态 × 聊天 / 节点各一次，至少 16 个请求）", () => {
+  const count = (pattern: string) =>
+    stub.requests.filter((request) => request.includes(pattern)).length;
   expect(stub.requests.length).toBeGreaterThanOrEqual(16);
+  expect(count("/chat/completions")).toBeGreaterThanOrEqual(4);
+  expect(count("/v1/messages")).toBeGreaterThanOrEqual(4);
+  expect(count("/api/chat")).toBeGreaterThanOrEqual(4);
+  expect(count(":generateContent")).toBeGreaterThanOrEqual(2);
+  expect(count(":streamGenerateContent")).toBeGreaterThanOrEqual(2);
 });

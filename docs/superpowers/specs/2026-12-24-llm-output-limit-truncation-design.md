@@ -194,7 +194,7 @@ outputLimit?: number;
 
 ### 5.9 直达模型设置
 
-服务商设置页（`provider/views/ProviderSettingsView.tsx`）现在不读地址参数。加一个：地址里带 `?model=<编号>` 时，等模型列表就绪，选中这个模型所属的服务商、打开它的编辑弹窗，然后把这个参数从地址里去掉（不留在历史里）。出入注：实际落地与这里的出入见 §11 第 2 条——聊天提示的链接经 `fileWindow:openRoute` 让主窗跳到这个地址，主窗与文件窗走同一个出口。先例是专家页的 `?tab=`（`ExpertsView.tsx:22-36`）。
+服务商设置页（`provider/views/ProviderSettingsView.tsx`）现在不读地址参数。加一个：地址里带 `?model=<编号>` 时，等模型列表就绪，选中这个模型所属的服务商、打开它的编辑弹窗，然后把这个参数从地址里去掉（不留在历史里）。出入注：实际落地与这里的出入见 §11 第 2、11 条——聊天提示的链接经 `fileWindow:openRoute` 让主窗跳到这个地址，主窗与文件窗走同一个出口。先例是专家页的 `?tab=`（`ExpertsView.tsx:22-36`）。
 
 ### 5.10 服务端与移动端
 

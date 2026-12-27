@@ -30,6 +30,7 @@ import { type GraphNode } from "../api/graph.schema";
 import { GraphApi, type TestNodeOutcome } from "../api/orchestration.api";
 import { isWindowsHost, toClipboardText } from "../lib/clipboard-text";
 import FallbackNotice from "./trace-fallback-notice";
+import TruncatedNotice from "./trace-truncated-notice";
 
 /** 从节点任意字符串字段提取占位符（{{input.x}} / {{nodes.y.output}}），
  * 返回去重变量名列表（input.x 原样、nodes.y.output 原样作表单标签） */
@@ -125,8 +126,8 @@ function TestFallbackNotice({
 }
 
 /** 单节点测试弹窗（Coze 式）：占位符表单（input.* / nodes.*.output 值由
- * 用户填）+ workspace 下拉 → GraphApi.testNode 轻量单跑；输出、错误与降级
- * 提示内联展示（不落运行记录） */
+ * 用户填）+ workspace 下拉 → GraphApi.testNode 轻量单跑；输出、错误、降级
+ * 与截断提示内联展示（不落运行记录） */
 export default function NodeTestDialog({
   node,
   open,
@@ -262,6 +263,7 @@ export default function NodeTestDialog({
                   {result.fallback && (
                     <TestFallbackNotice fallback={result.fallback} />
                   )}
+                  {result.truncated && <TruncatedNotice />}
                   <pre className="max-h-48 overflow-y-auto whitespace-pre-wrap break-all font-mono text-xs text-foreground">
                     {result.output}
                   </pre>

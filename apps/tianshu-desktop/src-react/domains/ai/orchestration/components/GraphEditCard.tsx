@@ -41,6 +41,10 @@ import {
 } from "lucide-react";
 
 import type { MessageRecord } from "@/domains/ai/api/session.api";
+import {
+  truncatedMarkOfJson,
+  type TruncatedMark,
+} from "@/domains/ai/chat/lib/truncated-notice";
 import type { GraphJson } from "@/domains/ai/orchestration/api/graph.schema";
 import {
   buildRetryHint,
@@ -860,14 +864,29 @@ function RetrySection(props: RetrySectionProps) {
   );
 }
 
+/** 判了「被截断」的卡片上的原因那一行（输出长度上限设计 §5.7）：标记只在
+ *  这里出场——不触发卡片、不触发重做（判定与重做照旧只看文本形态） */
+function TruncatedReasonLine({ truncated }: { truncated: TruncatedMark }) {
+  const { t } = useTranslation(["chat"]);
+  return (
+    <p className="text-xs text-muted-foreground">
+      {truncated.outputLimit !== undefined
+        ? t(`${AI_KEY}.truncatedByLimit`, { limit: truncated.outputLimit })
+        : t(`${AI_KEY}.truncatedByLimitUnset`)}
+    </p>
+  );
+}
+
 /** 回复里没有可识别的变更单。模型明确在改图却没写对 → 红色失败说明；
  *  只是在举例（不像变更单也不像整图）→ 中性说明，不摆出失败的架势 */
 function UnparsedReceipt({
   failure,
   retry,
+  truncated,
 }: {
   failure: GraphEditFailure;
   retry: RetrySectionProps;
+  truncated?: TruncatedMark;
 }) {
   const { t } = useTranslation(["chat"]);
   const illustration = failure.reason === "format" && !failure.editIntent;
@@ -883,6 +902,9 @@ function UnparsedReceipt({
           {"· "}
           {t(`${AI_KEY}.${reasonKey}`)}
         </p>
+      )}
+      {failure.reason === "truncated" && truncated && (
+        <TruncatedReasonLine truncated={truncated} />
       )}
       <RetrySection {...retry} />
     </>
@@ -967,11 +989,14 @@ function CardBody({
   flow,
   graphJson,
   hasRetry,
+  truncated,
 }: {
   parsed: ParsedReply;
   flow: Flow;
   graphJson: string;
   hasRetry: boolean;
+  /** 消息块上的截断标记（没有则缺席）：只给判了「被截断」的卡片补一行原因 */
+  truncated?: TruncatedMark;
 }) {
   const retry: RetrySectionProps = {
     plan: flow.plan,
@@ -981,7 +1006,13 @@ function CardBody({
     onAskRetry: flow.askRetry,
   };
   if (parsed.kind === "unparsed") {
-    return <UnparsedReceipt failure={parsed.failure} retry={retry} />;
+    return (
+      <UnparsedReceipt
+        failure={parsed.failure}
+        retry={retry}
+        truncated={truncated}
+      />
+    );
   }
   // 走到这里 parsed.kind === "edit"（应用判定只会为可应用的改动发起）
   if (parsed.kind !== "edit") return null;
@@ -1038,6 +1069,9 @@ export default function GraphEditCard(props: GraphEditCardProps) {
   if (parsed.kind === "edit" && flow.attempt === null && !flow.gateRequired) {
     return null;
   }
+  // 消息块上的截断标记只在这里读：卡片不渲染的回复（纯问答、不归本次打开
+  // 处理的历史消息）在上面已经返回，不解析
+  const truncated = truncatedMarkOfJson(props.message.blocks);
   return (
     <div data-testid="graph-edit-card" className={CARD_CLASS}>
       <CardBody
@@ -1045,6 +1079,7 @@ export default function GraphEditCard(props: GraphEditCardProps) {
         flow={flow}
         graphJson={props.graphJson}
         hasRetry={Boolean(props.onRetry)}
+        truncated={truncated}
       />
     </div>
   );

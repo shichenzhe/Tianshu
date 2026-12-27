@@ -31,6 +31,9 @@
  * 降级条目（并行汇合批 4，设计 §8）：success + fallback 的行，行头用降级
  * 色并带「降级继续」小字（判定单源 lib/trace-degrade），展开后的降级提示
  * 块与两处弹窗共用 components/trace-fallback-notice。
+ * 截断条目（输出长度上限设计 §5.5）：LLM 节点末轮被长度上限截断的行
+ * 仍是 success、行头不变色，展开后输出预览下方出灰底提示块
+ * （components/trace-truncated-notice，与单节点测试弹窗共用）。
  */
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -62,6 +65,7 @@ import {
   TEXT_CLASSES,
 } from "../lib/trace-degrade";
 import FallbackNotice from "./trace-fallback-notice";
+import TruncatedNotice from "./trace-truncated-notice";
 
 export interface TraceEntry {
   id: string;
@@ -92,6 +96,8 @@ export interface TraceEntry {
   /** 挂起审批（A1 批 Task 4，与 executor 同构）：approve 节点 interrupt
    * payload——summary 已模板渲染，审批卡展示；决议走恢复通道 */
   interrupt?: { nodeId: string; summary: string };
+  /** 输出被长度上限截断（LLM 节点末轮被截断，节点仍 success），与执行核同构 */
+  truncated?: boolean;
 }
 
 /** graphTrace JSON 列 → 轨迹数组;空/非法容错为空集(老 run 无 trace) */
@@ -441,6 +447,7 @@ function TraceDetail({
           </div>
         )
       )}
+      {entry.truncated && <TruncatedNotice />}
       {entry.fallback && <FallbackNotice fallback={entry.fallback} />}
       {entry.errorOutput && (
         <div className="flex flex-col gap-0.5 rounded-md bg-destructive/5 p-1.5">

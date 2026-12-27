@@ -255,6 +255,23 @@ describe("NodeTestDialog 降级提示", () => {
       screen.queryByText("chat:orchestration.editor.testNodeFallback"),
     ).toBeNull();
   });
+
+  it("输出被长度上限截断：输出上方出提示块，输出照常显示", async () => {
+    await runOnce({ ok: true, output: "半截回答", truncated: true }, () =>
+      screen.findByText("chat:orchestration.trace.truncated"),
+    );
+    expect(
+      screen.getByText("chat:orchestration.trace.truncatedHint"),
+    ).toBeTruthy();
+    expect(screen.getByText("半截回答")).toBeTruthy();
+  });
+
+  it("没带 truncated：不出提示块", async () => {
+    await runOnce({ ok: true, output: "完整回答" }, () =>
+      screen.findByText("完整回答"),
+    );
+    expect(screen.queryByText("chat:orchestration.trace.truncated")).toBeNull();
+  });
 });
 
 describe("降级提示的文案", () => {

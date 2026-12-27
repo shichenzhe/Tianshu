@@ -719,3 +719,54 @@ describe("降级条目（并行汇合批 4，设计 §8）", () => {
     ).toBeNull();
   });
 });
+
+describe("输出被长度上限截断的条目（输出长度上限设计 §5.5）", () => {
+  afterEach(cleanup);
+
+  const truncated: TraceEntry[] = [
+    {
+      id: "writer",
+      name: "生成",
+      status: "success",
+      startedAt: "2026-12-27T08:00:00.000Z",
+      durationMs: 120,
+      outputPreview: "半截回答",
+      truncated: true,
+    },
+  ];
+
+  it("展开后在输出预览下面出提示块（原因 + 去处）；行头不是失败色", () => {
+    renderView(<GraphRunTraceView trace={truncated} />);
+    const name = screen.getByText("生成");
+    expect(name.className).not.toContain("text-destructive");
+    fireEvent.click(name);
+    expect(
+      screen.getByText("chat:orchestration.trace.truncated").className,
+    ).toContain("text-muted-foreground");
+    expect(
+      screen.getByText("chat:orchestration.trace.truncatedHint"),
+    ).toBeTruthy();
+  });
+
+  it("没带 truncated 的条目不出提示块", () => {
+    renderView(
+      <GraphRunTraceView trace={[{ ...truncated[0], truncated: undefined }]} />,
+    );
+    fireEvent.click(screen.getByText("生成"));
+    expect(screen.queryByText("chat:orchestration.trace.truncated")).toBeNull();
+    expect(
+      screen.queryByText("chat:orchestration.trace.truncatedHint"),
+    ).toBeNull();
+  });
+
+  it("文案：两份语言包都有这两个键（提示点名节点那一栏）", () => {
+    expect(zhChat.orchestration.trace.truncated).toContain("长度上限");
+    expect(zhChat.orchestration.trace.truncatedHint).toContain(
+      "最大输出 Token",
+    );
+    expect(enChat.orchestration.trace.truncated).toContain("length limit");
+    expect(enChat.orchestration.trace.truncatedHint).toContain(
+      "Max output tokens",
+    );
+  });
+});

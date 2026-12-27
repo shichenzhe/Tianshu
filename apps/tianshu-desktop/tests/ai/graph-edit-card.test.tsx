@@ -333,6 +333,54 @@ describe("GraphEditCard 没应用时让模型重做", () => {
   const truncated =
     '改好了：\n```json\n{"ops": [{"op": "updateNode", "id": "node-1", "pat';
 
+  function truncatedMessage(text: string, outputLimit?: number): MessageRecord {
+    return {
+      ...assistantMessage(text),
+      blocks: JSON.stringify([
+        {
+          type: "text",
+          text,
+          truncated: true,
+          ...(outputLimit !== undefined ? { outputLimit } : {}),
+        },
+      ]),
+    };
+  }
+
+  it("有标记、文本里没有 JSON：不出卡片、不重做（标记本身不触发，设计 §5.7）", async () => {
+    const onRetry = vi.fn();
+    const { container } = renderCard(truncatedMessage("这是一段被截断的问答"), {
+      onRetry,
+    });
+    expect(container.firstChild).toBeNull();
+    expect(onRetry).not.toHaveBeenCalled();
+  });
+
+  it("有标记且文本是半截 JSON：卡片判「被截断」并多出原因那一行（带当时生效的上限）", async () => {
+    const onRetry = vi.fn((): Promise<GraphRetryOutcome> =>
+      Promise.resolve("started"),
+    );
+    renderCard(truncatedMessage(truncated, 4096), { onRetry });
+    const text = await cardText();
+    expect(text).toContain(`${AI_KEY}.unparsedTruncated`);
+    expect(text).toContain(`${AI_KEY}.truncatedByLimit{"limit":4096}`);
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it("有标记但没记到数值：原因那一行只说达到了输出上限", async () => {
+    renderCard(truncatedMessage(truncated), {});
+    const text = await cardText();
+    expect(text).toContain(`${AI_KEY}.truncatedByLimitUnset{}`);
+    expect(text).not.toContain(`${AI_KEY}.truncatedByLimit{`);
+  });
+
+  it("没标记的半截 JSON：原有文本猜测照旧、没有原因那一行", async () => {
+    renderCard(assistantMessage(truncated), {});
+    const text = await cardText();
+    expect(text).toContain(`${AI_KEY}.unparsedTruncated`);
+    expect(text).not.toContain(`${AI_KEY}.truncatedByLimit`);
+  });
+
   it("输出被截断：卡片说明原因，并自动带提示让模型重做一次", async () => {
     const onRetry = vi.fn((): Promise<GraphRetryOutcome> =>
       Promise.resolve("started"),

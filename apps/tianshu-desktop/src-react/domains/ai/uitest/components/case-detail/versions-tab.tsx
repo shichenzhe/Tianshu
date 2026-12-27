@@ -509,7 +509,9 @@ function useRollback(
   return { rolling, requestRollback, confirmDialog: dialog };
 }
 
-/** 右栏底部的「回滚到这一版」；在途时看着禁用、转圈，但仍然可聚焦（关框后焦点还给它） */
+/** 右栏底部的「回滚到这一版」；在途时看着禁用、转圈，但仍然可聚焦（关框后焦点还给它）。
+ *  aria-disabled / aria-busy 只在途时挂——空闲时整个属性不出（不渲染 "false"，照
+ *  GraphVersionsDialog 的恢复按钮） */
 function RollbackBar({
   rolling,
   onClick,
@@ -525,8 +527,8 @@ function RollbackBar({
         variant="outline"
         size="sm"
         data-testid="versions-rollback"
-        aria-disabled={rolling}
-        aria-busy={rolling}
+        aria-disabled={rolling || undefined}
+        aria-busy={rolling || undefined}
         className={cn(
           "h-7",
           HOVER_CLASS,

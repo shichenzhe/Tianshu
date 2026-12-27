@@ -1083,7 +1083,7 @@ describe("VersionsTab 回滚（DR47、B3-11）", () => {
     );
   });
 
-  it("其余失败：toast「操作失败：原因」；onRolledBack 没被调、不失效", async () => {
+  it("其余失败：toast「操作失败：原因」；onRolledBack 没被调、不失效、按钮恢复可用", async () => {
     vi.mocked(UitestApi.caseRollback).mockRejectedValue(
       new Error("版本不存在或已被清理"),
     );
@@ -1101,8 +1101,8 @@ describe("VersionsTab 回滚（DR47、B3-11）", () => {
     );
     expect(onRolledBack).not.toHaveBeenCalled();
     expect(invalidateSpy).not.toHaveBeenCalled();
-    // 失败后按钮恢复可用
-    expect(rollbackButton().getAttribute("aria-disabled")).toBe("false");
+    // 失败后按钮恢复可用：空闲时 aria-disabled 整个属性不出（不是 "false"）
+    expect(rollbackButton().getAttribute("aria-disabled")).toBeNull();
   });
 
   it("在途防重：回滚在途时按钮看着禁用（aria-disabled），再点不开确认框、不发第二个请求", async () => {

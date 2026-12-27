@@ -1,11 +1,13 @@
 import * as React from "react";
 
+import { useFieldLabelling } from "@/components/ui/field-label";
 import { cn } from "@/lib/utils";
 
 export type InputProps = React.InputHTMLAttributes<HTMLInputElement>;
 
 const Input = React.forwardRef<HTMLInputElement, InputProps>(
   ({ className, type, ...props }, ref) => {
+    const labelling = useFieldLabelling(props);
     return (
       <input
         type={type}
@@ -15,6 +17,7 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
         )}
         ref={ref}
         {...props}
+        {...labelling}
       />
     );
   },

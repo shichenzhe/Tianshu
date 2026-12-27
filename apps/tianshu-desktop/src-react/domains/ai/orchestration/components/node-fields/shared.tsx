@@ -11,6 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { FieldLabelProvider } from "@/components/ui/field-label";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -26,7 +27,7 @@ import { modelDisplayName, ModelType } from "@/domains/ai/api/model.api";
 import { ProviderApi } from "@/domains/ai/api/provider.api";
 import { useQuery } from "@tanstack/react-query";
 import { X } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useParams } from "react-router-dom";
 import {
@@ -295,7 +296,8 @@ export function ModelSelect({
 }
 
 /** 卡片内字段布局：标签 + 控件 + 可选提示（className 控栅格跨度）。
- * Task 3 起属性面板复用（GraphNodeEditor 卡壳退役进 T4） */
+ * Task 3 起属性面板复用（GraphNodeEditor 卡壳退役进 T4）。标签带 id，经
+ * FieldLabelProvider 交给字段里的控件引用（aria-labelledby，见 ui/field-label） */
 
 export function Field({
   label,
@@ -308,14 +310,17 @@ export function Field({
   className?: string;
   children: ReactNode;
 }) {
+  const labelId = useId();
   return (
     <div
       className={
         className ? `flex flex-col gap-1 ${className}` : "flex flex-col gap-1"
       }
     >
-      <Label className="text-xs">{label}</Label>
-      {children}
+      <Label id={labelId} className="text-xs">
+        {label}
+      </Label>
+      <FieldLabelProvider id={labelId}>{children}</FieldLabelProvider>
       {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
     </div>
   );

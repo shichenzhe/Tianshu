@@ -41,11 +41,20 @@
 - **R2 聊天提示的链接在主窗与文件窗走同一个出口**：`MessageItem` 没有 Router（六个现有测试都不包 Router），文件窗是独立窗口、跳设置页必须经跨窗通道 `fileWindow:openRoute`（聚焦主窗并让主窗路由跳转）。新助手 `openRouteInMainWindow(hash)` 包这个通道，主窗内调用等价于原地导航（经主进程转发一跳）；`FileChatPanel` 现有的 `handleOpenSettings` 改用它（两处重复收成一处）。
 - **R3 模型编辑弹窗的说明文字**：设计说「字段下面的说明文字（`:281-288`）」，实况是输出上限字段下面**没有**说明文字，`TokenLimitField` 的 `hint` 只按红色（校验失败）渲染——新说明作为一段 `text-xs text-muted-foreground` 放在「输入 / 输出」两栏的下方。
 - **R4 模型与助手的字段名是 `maxTokens`**，`outputLimit` 只是弹窗里的标签键 `ai:model.outputLimit`；协议块上的新字段仍按设计叫 `outputLimit`。
-- **R5 追踪器按嵌套标签跳过不是保险而是必需**：2026-12-27 的探针（core 1.3.2 / langgraph 1.6.0）里外层 `streamEvents` 配置的回调**收得到**嵌套 `runChatStream` 的模型调用（带 `tianshu-nested-agent` 标签）——与 2026-12-24「外层收不到」的记录相反（那次内层经工具发起、外层显式挂了回调，这次形态相同但结果不同；以这次为准）。
+- **R5 追踪器按嵌套标签跳过不是保险而是必需**：2026-12-27 的探针（core 1.3.2 / langgraph 1.6.0）里外层 `streamEvents` 配置的回调**收得到**嵌套 `runChatStream` 的模型调用（带 `tianshu-nested-agent` 标签）——与 2026-12-24「外层收不到」的记录相反（那次内层经工具发起、外层显式挂了回调，这次形态相同但结果不同；以这次为准）。——**已被执行期实证推翻，见下方「执行期勘误」**
 - **R6 渲染层的 `TraceEntry` 副本在 `GraphRunTraceView.tsx:66-95`**（不是设计写的 55-83），且比 core 少三个字段（`hitsPreview` / `hitsTruncated` / `inheritedRunId`，存量，不在本批补）。
 - **R7 `UnparsedReceipt` 在 `GraphEditCard.tsx:865-890`**（设计写 866-890）。
 - **R8 `TestSingleNodeResult` 的渲染层手抄副本 `TestNodeOutcome`（`orchestration.api.ts:216-227`）必须与 core 同一个提交里改**——`tests/ai/graph-test-node-outcome-binding.test.ts` 在 `typecheck:witness` 里钉住两个方向；所以任务 3（core）顺手改这一行类型，界面消费在任务 6。
-- **R9 已知限制（进台账，不在本批做）**：末轮连思考块都没有（截在工具调用的参数里）时没有可挂的块、不标（设计 §6 裁定 3）；节点运行详情弹窗（`node-run-dialog.tsx`）读的是 `graphRunNode` 行不是轨迹，看不到截断标注。
+- **R9 已知限制（进台账，不在本批做）**：末轮连思考块都没有（截在工具调用的参数里）时没有可挂的块、不标（设计 §6 裁定 3）；节点运行详情弹窗（`node-run-dialog.tsx`）读的是 `graphRunNode` 行不是轨迹，看不到截断标注。——**后半句有误，见下方「执行期勘误」**
+
+### 执行期勘误（2026-12-28，整分支终审后订正；原文保留作记录，以本节与设计 §11 为准）
+
+- **R5 被执行期实证推翻**：每层 `runChatStream` 都向 `streamEvents` 传显式 `callbacks`，LangChain 让显式配置覆盖继承配置——嵌套 `runChatStream` 的模型调用到不了外层追踪器；`ownTags` 豁免对内层自己的追踪器是必需的（内层调用自带嵌套标签），「按标签跳过」是防线（裁定 T2-1；设计 §11 第 5 条）。
+- **R9 的后半句有误**：节点运行详情弹窗以 `trace[occurrence]` 从轨迹取条目、能看到标注——终审修复波已在它的摘要页加同一块提示；原 P3-198 撤销，原 P3-199（`NESTED_AGENT_EVENT_TAG` / `filterNestedEvents` 在该路径闲置）顺移为 P3-198，新增 P3-199（备用模型产出的消息记主模型编号）。下文任务 8 的 P3-197 文本「聊天消息与工作流节点都不标截断」应为「聊天消息不标；工作流节点不受影响（标注取自步级回调、落在轨迹条目上）」，P3-198 里的 `nodeRecordDataOf` 实名 `nodeRecordData`。
+- **任务 4 Step 4** 的变异预期应为「四家『被截断』用例红 + 请求计数哨兵级联红」；终审修复波起聊天侧断言改为 `expect.soft`，变异下节点侧断言也一起红。
+- **任务 5**：纯函数测试实为 5 条（「6 + 8」应为「5 + 8」）；语言包 `numstat` 实为 `6 1`；Step 4 第 6 点的子串过滤 `tests/ai/file-chat-panel` 匹配不到文件（FileChatPanel 的测试在 `tests/ai/file-window/` 下，按文件名显式跑）；`OutputTruncatedNotice` 的简报代码过不了根 typecheck（裁定 T5-1）且 42 行超限（修复轮拆成四个函数）；链接去向的判定次序按终审 B-I-1 改为「助手设了上限只按助手判、助手清单没回包前只出文字」（裁定 F-1；设计 §11 第 6 条）。
+- **任务 6**：「有标记、文本里没有 JSON」那条测试的原写法在任何正确实现下都过不了（裁定 T6-1）；`CardBody` 以窄 prop `truncated` 接收标记（裁定 T6-2）；终审修复波给轨迹行头加了「输出被截断」短标记（裁定 F-3）。
+- **任务 7** Step 5 的 `git add` 把新测试写成 `provider-settings-deep-link.test.ts`，实为 `.tsx`（裁定 T7-1）；终审修复波把「上下文窗口」预填的同款静默写入一并修掉（裁定 F-4）。
 
 
 ---

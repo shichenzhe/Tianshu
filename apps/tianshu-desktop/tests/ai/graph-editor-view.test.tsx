@@ -16,6 +16,7 @@ import {
   render,
   screen,
   waitFor,
+  type RenderResult,
 } from "@testing-library/react";
 import {
   afterEach,
@@ -38,6 +39,7 @@ const {
   aiPanelProps,
   routeParams,
   graphsList,
+  versionsDialogProps,
 } = vi.hoisted(() => ({
   invokeMock: vi.fn(),
   navigateMock: vi.fn(),
@@ -61,6 +63,15 @@ const {
   // 路由参数与图列表可按用例覆写（缺省 = 新建图 + 空列表，既有用例零变化）
   routeParams: { current: "new" as string },
   graphsList: { current: [] as unknown[] },
+  // GraphVersionsDialog 替身捕获到的最近一次入参（历史版本入口的接线）
+  versionsDialogProps: {
+    current: null as {
+      graphId?: number;
+      open?: boolean;
+      canRestore?: boolean;
+      expectedVersion?: number;
+    } | null,
+  },
 }));
 
 vi.mock("react-i18next", () => ({
@@ -102,6 +113,30 @@ vi.mock("@/domains/ai/orchestration/components/GraphAiPanel", async () => {
     },
   };
 });
+// GraphVersionsDialog 桩：视图测试只验证编辑器的接线（入口按钮 / open /
+// canRestore / expectedVersion），对话框行为有组件级单测
+// （graph-versions-dialog.test.tsx）
+vi.mock(
+  "@/domains/ai/orchestration/components/GraphVersionsDialog",
+  async () => {
+    const { createElement } = await import("react");
+    return {
+      default: (props: {
+        graphId?: number;
+        open?: boolean;
+        canRestore?: boolean;
+        expectedVersion?: number;
+      }) => {
+        versionsDialogProps.current = props;
+        return createElement(
+          "div",
+          { "data-testid": "graph-versions-dialog" },
+          "历史版本对话框",
+        );
+      },
+    };
+  },
+);
 vi.mock("react-router-dom", () => ({
   useNavigate: () => navigateMock,
   useLocation: () => ({
@@ -136,6 +171,7 @@ import {
   serializeGraph,
 } from "@/domains/ai/orchestration/lib/graph-editor-model";
 import { applyGraphOps } from "@/domains/ai/orchestration/lib/graph-ai-ops";
+import { useHostStore } from "@/domains/ai/host-routing/host.store";
 import {
   normalizeGraph,
   validateGraph,
@@ -241,6 +277,7 @@ beforeAll(() => {
 afterEach(() => {
   locationState.current = null;
   aiPanelProps.current = null;
+  versionsDialogProps.current = null;
   routeParams.current = "new";
   graphsList.current = [];
   // 模板预填快照跨测试清空（readTemplatePrefill 命中即删，防串场）
@@ -1174,5 +1211,251 @@ describe("GraphEditorView AI 改动应用与落库", () => {
     expect(toast.error).toHaveBeenCalledWith(
       "chat:orchestration.editor.ai.applyBlocked",
     );
+  });
+});
+
+describe("GraphEditorView 历史版本入口", () => {
+  const versionsButtonName = "chat:orchestration.versions.open";
+  const versionsButton = () =>
+    screen.getByRole("button", {
+      name: versionsButtonName,
+    }) as HTMLButtonElement;
+  /** JSON 源码模式的文本框（aria-label 与模式切换钮同一句话） */
+  const jsonBox = () =>
+    screen.getByRole("textbox", {
+      name: "chat:orchestration.editor.modeJson",
+    }) as HTMLTextAreaElement;
+  const undoButton = () =>
+    screen.getByRole("button", {
+      name: "chat:orchestration.editor.undo",
+    }) as HTMLButtonElement;
+  const nameInput = () =>
+    screen.getByPlaceholderText(
+      "chat:orchestration.editor.namePlaceholder",
+    ) as HTMLInputElement;
+
+  /** 既有图（id=42，version=1）打开编辑器，等记录装载完（名称到位） */
+  async function renderSavedGraph(): Promise<RenderResult> {
+    routeParams.current = "42";
+    graphsList.current = [savedRecord];
+    const view = render(<GraphEditorView />);
+    await waitFor(() => expect(nameInput().value).toBe(savedRecord.name));
+    return view;
+  }
+
+  /** 列表换成新版本的记录（图内容换成 graphJson）→ 编辑器按 id:version 重载 */
+  async function reloadWith(
+    view: RenderResult,
+    graphJson: string,
+    version: number,
+  ): Promise<void> {
+    graphsList.current = [{ ...savedRecord, version, graphJson }];
+    view.rerender(<GraphEditorView />);
+    await act(async () => {});
+  }
+
+  /** 文本框里的图改一处提示词后的 JSON 文本（两空格缩进）。从编辑器写进文本框
+   *  的那一份出发改——已是规范形，重载后文本框里该是同一段文本 */
+  function withCollectPrompt(source: string, prompt: string): string {
+    const parsed = JSON.parse(source) as {
+      nodes: Array<{ id: string; prompt?: string }>;
+    };
+    const collect = parsed.nodes.find((node) => node.id === "collect");
+    if (!collect) {
+      throw new Error("夹具里没有 collect 节点");
+    }
+    collect.prompt = prompt;
+    return JSON.stringify(parsed, null, 2);
+  }
+
+  /** 同一份图、两空格缩进、顶层键换个次序——内容相同，文本不同 */
+  function twoSpaceReordered(text: string): string {
+    const { nodes, edges, inputSchema, version } = JSON.parse(text) as {
+      nodes: unknown;
+      edges: unknown;
+      inputSchema: unknown;
+      version: unknown;
+    };
+    return JSON.stringify({ nodes, edges, inputSchema, version }, null, 2);
+  }
+
+  beforeEach(() => {
+    invokeMock.mockImplementation(
+      (
+        channel: string,
+        _id: number,
+        params: { graphJson?: string; name?: string },
+      ) => {
+        if (channel === "orchestration:webhookStatus") {
+          return Promise.resolve({ enabled: false, url: "" });
+        }
+        // 保存的回包：库里存的就是送上去的那一份，版本 +1
+        if (channel === "orchestration:update") {
+          return Promise.resolve({
+            ...savedRecord,
+            name: params.name ?? savedRecord.name,
+            version: 2,
+            graphJson: params.graphJson,
+          });
+        }
+        return Promise.resolve(undefined);
+      },
+    );
+  });
+
+  // 远程用例的断言失败、漏了在用例末切回时，不把远程态串给后面的用例
+  afterEach(() => {
+    useHostStore.getState().switchHost({ kind: "local" });
+  });
+
+  it("已有图出「历史版本」按钮，点开把 open 交给对话框；新建图时按钮禁用", async () => {
+    const view = await renderSavedGraph();
+    expect(versionsButton().disabled).toBe(false);
+    expect(versionsDialogProps.current?.open).toBe(false);
+    fireEvent.click(versionsButton());
+    expect(versionsDialogProps.current?.open).toBe(true);
+    view.unmount();
+    versionsDialogProps.current = null;
+
+    // 新建图：按钮在但禁用，对话框不挂
+    routeParams.current = "new";
+    graphsList.current = [];
+    render(<GraphEditorView />);
+    expect(versionsButton().disabled).toBe(true);
+    expect(versionsDialogProps.current).toBeNull();
+  });
+
+  it("远程主机下不出这颗按钮", async () => {
+    // 远程主机的 webhook 状态走 server:* 信封
+    invokeMock.mockImplementation((channel: string) =>
+      Promise.resolve(
+        channel === "server:webhookStatus"
+          ? { body: { success: true, data: { enabled: false, url: "" } } }
+          : undefined,
+      ),
+    );
+    useHostStore.getState().switchHost({ kind: "remote", connId: "c1" });
+    await renderSavedGraph();
+    expect(
+      screen.queryByRole("button", { name: versionsButtonName }),
+    ).toBeNull();
+    // 旁边的「运行历史」照旧——只有这一颗跟着主机隐藏
+    expect(
+      screen.getByRole("button", { name: "chat:orchestration.runs.title" }),
+    ).toBeTruthy();
+    act(() => useHostStore.getState().switchHost({ kind: "local" }));
+    // 切回本机：按钮回来
+    expect(versionsButton().disabled).toBe(false);
+  });
+
+  it("canRestore：没有未保存的修改为真；改了名称为假；保存成功后回到真", async () => {
+    await renderSavedGraph();
+    expect(versionsDialogProps.current?.canRestore).toBe(true);
+    fireEvent.change(nameInput(), { target: { value: "改个名" } });
+    expect(versionsDialogProps.current?.canRestore).toBe(false);
+    fireEvent.click(saveButton());
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(
+        "chat:orchestration.editor.saved",
+      ),
+    );
+    await waitFor(() =>
+      expect(versionsDialogProps.current?.canRestore).toBe(true),
+    );
+  });
+
+  it("expectedVersion 是图记录的版本号", async () => {
+    const view = await renderSavedGraph();
+    expect(versionsDialogProps.current?.expectedVersion).toBe(1);
+    await reloadWith(view, savedRecord.graphJson, 3);
+    expect(versionsDialogProps.current?.expectedVersion).toBe(3);
+  });
+
+  it("JSON 模式下外部改动到来（含恢复）：文本框换成重载后的内容，保存钮回到禁用", async () => {
+    const view = await renderSavedGraph();
+    fireEvent.click(screen.getByText("chat:orchestration.editor.modeJson"));
+    const reloaded = withCollectPrompt(jsonBox().value, "别处改过的提示词");
+    // 别处落库的图常是紧凑的 JSON（对话助手 / 导入）；文本框里换成的是它的规范形
+    const stored = JSON.stringify(JSON.parse(reloaded));
+    expect(stored).not.toBe(reloaded);
+    await reloadWith(view, stored, 2);
+    expect(jsonBox().value).toBe(reloaded);
+    expect(saveButton().disabled).toBe(true);
+  });
+
+  it("JSON 模式下自己保存成功后：重载不改文本框的排版", async () => {
+    const view = await renderSavedGraph();
+    // 画布上先做一步进撤销栈的改动：重载会清撤销栈——用它证明重载确实发生了
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "chat:orchestration.editor.autoLayout",
+      }),
+    );
+    expect(undoButton().disabled).toBe(false);
+    fireEvent.click(screen.getByText("chat:orchestration.editor.modeJson"));
+    fireEvent.change(jsonBox(), {
+      target: { value: withCollectPrompt(jsonBox().value, "自己改的提示词") },
+    });
+    // 保存的回包是紧凑的 JSON
+    const saved = { sent: "", response: "" };
+    invokeMock.mockImplementation(
+      (channel: string, _id: number, params: { graphJson?: string }) => {
+        if (channel === "orchestration:update") {
+          saved.sent = params.graphJson ?? "";
+          saved.response = JSON.stringify(JSON.parse(saved.sent));
+          return Promise.resolve({
+            ...savedRecord,
+            version: 2,
+            graphJson: saved.response,
+          });
+        }
+        return Promise.resolve(
+          channel === "orchestration:webhookStatus"
+            ? { enabled: false, url: "" }
+            : undefined,
+        );
+      },
+    );
+    fireEvent.click(saveButton());
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(
+        "chat:orchestration.editor.saved",
+      ),
+    );
+    await act(async () => {});
+    const afterSave = jsonBox().value;
+    // 保存回包进了文本框——编辑器把它写成规范形（两空格缩进），不是回包的原文
+    expect(afterSave).toBe(saved.sent);
+    expect(afterSave).not.toBe(saved.response);
+
+    // 随后列表重取：同一份图、两空格缩进（键序与文本框里那一份不同），版本 +1
+    const listed = twoSpaceReordered(afterSave);
+    expect(listed).not.toBe(afterSave);
+    await reloadWith(view, listed, 2);
+    expect(undoButton().disabled).toBe(true);
+    expect(jsonBox().value).toBe(afterSave);
+  });
+
+  it("JSON 模式下文本框有未保存的修改时来了外部改动：文本框被换成重载后的内容", async () => {
+    const view = await renderSavedGraph();
+    fireEvent.click(screen.getByText("chat:orchestration.editor.modeJson"));
+    const loaded = jsonBox().value;
+    fireEvent.change(jsonBox(), {
+      target: { value: withCollectPrompt(loaded, "没保存的改动") },
+    });
+    expect(saveButton().disabled).toBe(false);
+    const external = withCollectPrompt(loaded, "别处改过的提示词");
+    await reloadWith(view, external, 2);
+    expect(jsonBox().value).toBe(external);
+    // 不留下「看着能保存、一保存写回旧内容」的状态
+    expect(saveButton().disabled).toBe(true);
+
+    // 文本框解析不了时同样被换成重载后的内容
+    fireEvent.change(jsonBox(), { target: { value: "不是 JSON" } });
+    expect(saveButton().disabled).toBe(false);
+    const externalAgain = withCollectPrompt(loaded, "别处又改了一次的提示词");
+    await reloadWith(view, externalAgain, 3);
+    expect(jsonBox().value).toBe(externalAgain);
+    expect(saveButton().disabled).toBe(true);
   });
 });

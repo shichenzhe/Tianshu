@@ -11,6 +11,9 @@
  * 归属，用户自行换）；保存过的节点 id 锁定（重命名牵连边引用）。
  * Task 14：顶栏加「试运行」（inputSchema 变量表单 + workspace 下拉）与
  * 「运行历史」（分页 + 行展开节点轨迹）两弹窗——均仅已保存图可用。
+ * 「历史版本」（工作流版本历史批）：工具栏入口在「运行历史」旁——弹窗列出
+ * 版本、看两版差异、恢复到某一版；仅已保存图、本机主机可用，有未保存的修改
+ * 时不能恢复（canRestore）。图重载时 JSON 模式的文本框跟着换（内容不同才换）。
  */
 // @xyflow/react 样式已由 GraphCanvas 组件自持（运行详情等非编辑器路由
 // 也依赖画布渲染），此处不再重复引入
@@ -28,6 +31,7 @@ import {
   ChevronsRight,
   Copy,
   FlaskConical,
+  GitBranch,
   History,
   Loader2,
   Maximize2,
@@ -63,6 +67,7 @@ import {
 } from "@/components/ui/tooltip";
 import { Switch } from "@/components/ui/switch";
 import { usePageHeader } from "@/components/layout/page-header.store";
+import { useHostStore } from "@/domains/ai/host-routing/host.store";
 import {
   normalizeGraph,
   validateGraph,
@@ -80,6 +85,7 @@ import GraphJsonEditor from "../components/GraphJsonEditor";
 import GraphAiPanel from "../components/GraphAiPanel";
 import GraphRunHistoryDialog from "../components/GraphRunHistoryDialog";
 import GraphTestRunDialog from "../components/GraphTestRunDialog";
+import GraphVersionsDialog from "../components/GraphVersionsDialog";
 import HighlightTextarea from "../components/HighlightTextarea";
 import { GraphHasStartContext } from "../components/AddNodeMenu";
 import NodePropertiesPanel, {
@@ -151,6 +157,7 @@ import {
   readTemplatePrefill,
   removeNode as removeNodeFromGraph,
   renameNode,
+  reloadedJsonText,
   serializeGraph,
   switchNodeKind,
   templateGraph,
@@ -200,6 +207,26 @@ function issueNodeId(issue: GraphIssue, graph: GraphJson): string | null {
   return null;
 }
 
+/** 库内记录 → 装载态：画布上的图与基线取同一份自愈后的图。存量图自愈——
+ * AI 技能早期落库的图可能缺 start 节点/末节点断头（画布「开始/END」
+ * 连线缺失），装载时归一补齐显示；baseline 同步补以免误报未保存 */
+function loadedStateOf(record: GraphRecord): {
+  healed: GraphJson;
+  baseline: DraftSnapshot;
+} {
+  const healed = normalizeGraph(
+    parseOrKeep(record.graphJson).parsed ?? emptyGraph(),
+  );
+  return {
+    healed,
+    baseline: {
+      name: record.name,
+      description: record.description ?? "",
+      graphJson: canonicalJson(JSON.stringify(healed)),
+    },
+  };
+}
+
 export default function GraphEditorView() {
   const { id } = useParams<{ id: string }>();
   const isNew = id === "new";
@@ -212,6 +239,8 @@ export default function GraphEditorView() {
   const record: GraphRecord | undefined = isNew
     ? undefined
     : graphs.find((item) => item.id === graphId);
+  // 远程主机没有版本历史（三个通道都拒）：入口按钮整颗不出
+  const isRemoteHost = useHostStore((s) => s.activeHost.kind === "remote");
   // 模板预填一次性捕获：StrictMode 双挂载下预填消费 effect 已 replace
   // 清掉路由 state，重挂载的 useState 初始化器须靠 sessionStorage 快照
   // 兜底（readTemplatePrefill 内处理），否则「从模板新建却是空图」
@@ -368,6 +397,7 @@ export default function GraphEditorView() {
   const [saving, setSaving] = useState(false);
   const [testOpen, setTestOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [versionsOpen, setVersionsOpen] = useState(false);
   // 校验清单默认收起（常驻红字清单占画布空间）；保存被拦时自动展开
   const [issuesOpen, setIssuesOpen] = useState(false);
 
@@ -529,7 +559,11 @@ export default function GraphEditorView() {
   // currentJson 之后 memo）——试的是改后的图，变量表单同步草稿
 
   // 既有图装载：以 id:version 为装载键（create 后列表带回新行 / 冲突重拉
-  // 皆视为新基线），防止重复装载抹掉用户后续编辑
+  // 皆视为新基线），防止重复装载抹掉用户后续编辑。deps 里的 mode 与 jsonRaw
+  // 只为读到当下最新的值：装载键没变的那几次都在守卫处直接返回。
+  // JSON 模式下文本框跟着换——不换的话基线已是新内容、文本框还是旧的，保存
+  // 钮亮着、一点就把旧内容写回去；与画布同口径，未保存的草稿被重载覆盖
+  // （内容相同就不换：自己保存触发的那次重载不改排版）
   const initKeyRef = useRef<string | null>(null);
   useEffect(() => {
     if (isNew || !record) {
@@ -540,21 +574,16 @@ export default function GraphEditorView() {
       return;
     }
     initKeyRef.current = initKey;
-    // 存量图自愈：AI 技能早期落库的图可能缺 start 节点/末节点断头
-    // （画布「开始/END」连线缺失），装载时归一补齐显示；baseline
-    // 同步补以免误报未保存
-    const healed = normalizeGraph(
-      parseOrKeep(record.graphJson).parsed ?? emptyGraph(),
-    );
+    const { healed, baseline } = loadedStateOf(record);
     resetGraph(healed);
-    setName(record.name);
-    setDescription(record.description ?? "");
-    setBaseline({
-      name: record.name,
-      description: record.description ?? "",
-      graphJson: canonicalJson(JSON.stringify(healed)),
-    });
-  }, [record, isNew]);
+    setName(baseline.name);
+    setDescription(baseline.description);
+    setBaseline(baseline);
+    const next = mode === "json" ? reloadedJsonText(healed, jsonRaw) : null;
+    if (next !== null) {
+      setJsonRaw(next);
+    }
+  }, [record, isNew, mode, jsonRaw]);
 
   // 模板预填一次性消费：replace 清掉路由 state（刷新/后退不重复预填，
   // 先例 AutomationView 的 libraryPrefill）
@@ -637,11 +666,14 @@ export default function GraphEditorView() {
     return parsed ? parseInputSchema(parsed.inputSchema) : [];
   }, [currentJson]);
 
+  // 有没有未保存的修改：保存钮与「历史版本」的恢复闸（canRestore）共用
+  const draftDirty = draftChanged(
+    { name, description, graphJson: currentJson },
+    baseline,
+  );
   // 保存钮不看校验问题（有问题时点保存 → toast + 展开清单提示），仅
   // 保存中/无变更禁用
-  const canSave =
-    !saving &&
-    draftChanged({ name, description, graphJson: currentJson }, baseline);
+  const canSave = !saving && draftDirty;
 
   // 基线节点 id 集合：保存过的节点 id 锁定（新节点首次保存前可改）
   const baselineNodeIds = useMemo(() => {
@@ -1337,6 +1369,19 @@ export default function GraphEditorView() {
             <History className="h-4 w-4" />
             {t("chat:orchestration.runs.title")}
           </Button>
+          {/* 历史版本：远程主机没有（通道都拒），整颗不出 */}
+          {!isRemoteHost && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 px-3 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+              disabled={isNew}
+              onClick={() => setVersionsOpen(true)}
+            >
+              <GitBranch className="h-4 w-4" />
+              {t("chat:orchestration.versions.open")}
+            </Button>
+          )}
           <Button
             size="sm"
             className="h-7 px-3"
@@ -1610,6 +1655,13 @@ export default function GraphEditorView() {
             open={historyOpen}
             onOpenChange={setHistoryOpen}
             focusRunId={deepLinkRunId ?? undefined}
+          />
+          <GraphVersionsDialog
+            graphId={graphId}
+            open={versionsOpen}
+            onOpenChange={setVersionsOpen}
+            canRestore={!draftDirty}
+            expectedVersion={record?.version ?? 0}
           />
         </>
       )}

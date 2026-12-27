@@ -18,6 +18,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
+import { BUILTIN_MARKER_FILE } from "./builtin-skills";
 import {
   DEFAULTS,
   locateSkillRoot,
@@ -406,6 +407,9 @@ export class SkillInstaller {
       if (!entry.name.startsWith(rootPrefix)) continue;
       const rel = entry.name.slice(rootPrefix.length);
       if (!rel || rel === "/") continue; // 技能根目录条目本身
+      // 导入包自带的内置标记不落地:标记只有内置安装器能写(builtin-skills 据此
+      // 判定「内置装的」);只丢技能根下这一个,子目录里的同名文件不碰
+      if (rel === BUILTIN_MARKER_FILE) continue;
       const dest = path.join(stagingDir, rel);
       // resolve 型兜底:堵 T1 normalize 后仍放行的 ".."(单级组合段)与 Windows 盘符原语
       if (!isInsideDir(dest, stagingDir) || DRIVE_LETTER_RE.test(rel)) {

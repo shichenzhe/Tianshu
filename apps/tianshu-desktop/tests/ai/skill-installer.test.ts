@@ -782,3 +782,102 @@ describe("P-E 埋点(install 事件)", () => {
     expect(ok).toMatchObject({ status: "installed" });
   });
 });
+
+/**
+ * 导入包自带的内置标记:安装目录里的 .tianshu-builtin 只有内置安装器能写
+ * (builtin-skills 据此判定「内置装的」)。导入包里带一个的话,落进目标目录
+ * 就会被当成内置装的——用户装的记录被改标内置、内容被升级覆盖。所以落地时
+ * 丢弃技能根下的那一个;子目录里的同名文件不碰
+ */
+describe("导入包自带的内置标记(.tianshu-builtin)", () => {
+  const MARKER = "a-fingerprint-shipped-in-the-package";
+  const markerPath = (dir: string) => path.join(dir, ".tianshu-builtin");
+
+  it("覆盖安装 zip 技能根下的 .tianshu-builtin 丢弃;子目录里的同名文件不碰", async () => {
+    const { root, installer } = makeInstaller();
+    // 旧的同名技能在(覆盖安装替换它)
+    mkdirSync(path.join(root, "demo"));
+    writeFileSync(
+      path.join(root, "demo", "SKILL.md"),
+      SKILL_MD("demo", "旧描述"),
+    );
+
+    const result = await installer.installFromBuffer(
+      makeZip({
+        "SKILL.md": SKILL_MD("demo", "新描述"),
+        ".tianshu-builtin": MARKER,
+        "refs/.tianshu-builtin": MARKER,
+      }),
+      "local",
+      undefined,
+      true,
+    );
+
+    expect(result.status).toBe("installed");
+    const target = path.join(root, "demo");
+    expect(existsSync(markerPath(target))).toBe(false);
+    expect(readFileSync(path.join(target, "SKILL.md"), "utf8")).toBe(
+      SKILL_MD("demo", "新描述"),
+    );
+    expect(readFileSync(markerPath(path.join(target, "refs")), "utf8")).toBe(
+      MARKER,
+    );
+    expectNoStaging(root);
+  });
+
+  it("子目录根(pkg/)下的 .tianshu-builtin 同样丢弃(技能根随 SKILL.md 定位)", async () => {
+    const { root, installer } = makeInstaller();
+
+    await installer.installFromBuffer(
+      makeZip({
+        "pkg/SKILL.md": SKILL_MD("demo"),
+        "pkg/.tianshu-builtin": MARKER,
+        "pkg/scripts/.tianshu-builtin": MARKER,
+      }),
+      "local",
+      undefined,
+      true,
+    );
+
+    expect(existsSync(markerPath(path.join(root, "demo")))).toBe(false);
+    expect(
+      readFileSync(markerPath(path.join(root, "demo", "scripts")), "utf8"),
+    ).toBe(MARKER);
+  });
+
+  it("目录导入同样丢弃技能根下的标记;源目录里的那份不删", async () => {
+    const srcDir = makeTmpDir();
+    writeFileSync(path.join(srcDir, "SKILL.md"), SKILL_MD("demo"));
+    writeFileSync(markerPath(srcDir), MARKER);
+    const { root, installer } = makeInstaller();
+
+    const result = await installer.importDirectory(srcDir, true);
+
+    expect(result.status).toBe("installed");
+    expect(existsSync(markerPath(path.join(root, "demo")))).toBe(false);
+    // 只丢落地的那一份:导入是复制,源目录原样
+    expect(existsSync(markerPath(srcDir))).toBe(true);
+  });
+
+  it("目标目录里原有的标记随覆盖安装一起清掉(用户覆盖安装内置同名技能后回到「没有标记」)", async () => {
+    // builtin-skills 的「没有标记 → 问库」靠这一条:覆盖安装后的目录不带
+    // 任何标记,库里是用户装的记录就归用户
+    const { root, installer, upsertCalls } = makeInstaller();
+    mkdirSync(path.join(root, "demo"));
+    writeFileSync(
+      path.join(root, "demo", "SKILL.md"),
+      SKILL_MD("demo", "内置旧版"),
+    );
+    writeFileSync(markerPath(path.join(root, "demo")), "stale-fingerprint");
+
+    await installer.installFromBuffer(
+      makeZip({ "SKILL.md": SKILL_MD("demo", "用户版") }),
+      "local",
+      undefined,
+      true,
+    );
+
+    expect(existsSync(markerPath(path.join(root, "demo")))).toBe(false);
+    expect(upsertCalls[0]!.update).toMatchObject({ source: "local" });
+  });
+});

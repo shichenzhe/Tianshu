@@ -109,7 +109,9 @@ const EXPERT_SCENARIOS: ReadonlySet<string> = new Set(["experts"]);
  * workflowCreatorEnabled 三信号取或（chat.service 装配）：会话内
  * read_skill 读过 workflow-creator（使用即意图）/ 用户侧安装
  * （source!=="builtin"）且启用 —— f49349d7 自愈纠存量 source 后
- * 内置态恒 builtin，第二信号对普通用户永假，第一信号恢复可达性；
+ * 内置装的恒 builtin，第二信号对只用内置版的用户为假（用户自己装
+ * 的同名技能自 2026-12-28 清欠批起不再被自愈纠回，第二信号照常
+ * 可达），第一信号让只用内置版的用户仍可达；
  * skillGroups = 会话挂载技能 frontmatter `tools` 声明并集（per-skill
  * 工具声明批——「技能即开关」泛化，skillDeclaredGroups 产出）。
  */

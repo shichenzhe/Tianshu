@@ -1780,13 +1780,16 @@ export default class ChatService {
 
   /**
    * 工作流组挂载依据（spec §20 项 B，三信号取或）：① 会话内 read_skill
-   * 读过 workflow-creator（使用即意图——f49349d7 自愈纠 source 后技能
-   * 永为 builtin，② 对普通用户永假，本信号恢复可达性）；② 技能**用户侧
-   * 安装**且启用——source!=="builtin"（内置技能启动自愈安装且 enabled
-   * 默认 true，若只看启用态则 daily/design 会话恒开门、门控失效，F1
-   * 裁定）；③ 场景信号（automation/coding，filterToolsBySession 内判）。
-   * 单查询（listGateStatus 三列清单）完成判定；repo/方法缺席（测试窄
-   * stub）视为未启用（查不到=不挂载——场景门控是产品语义非安全语义）
+   * 读过 workflow-creator（使用即意图——内置装的技能经 f49349d7 自愈纠
+   * source 后恒为 builtin，② 对只用内置版的用户为假，本信号恢复可达性）；
+   * ② 技能**用户侧安装**且启用——source!=="builtin"（内置技能启动自愈
+   * 安装且 enabled 默认 true，若只看启用态则 daily/design 会话恒开门、
+   * 门控失效，F1 裁定；用户自己装的同名 workflow-creator，2026-12-28
+   * 清欠批起记录跨重启保持用户装的形态、本信号持续可达——此前每次重启
+   * 被自愈纠回 builtin、信号失效）；③ 场景信号（automation/coding，
+   * filterToolsBySession 内判）。单查询（listGateStatus 三列清单）完成
+   * 判定；repo/方法缺席（测试窄 stub）视为未启用（查不到=不挂载——场景
+   * 门控是产品语义非安全语义）
    */
   private async resolveWorkflowCreatorEnabled(
     sessionId: number,

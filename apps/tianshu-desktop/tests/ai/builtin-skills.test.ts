@@ -1,13 +1,16 @@
 /**
  * builtin-skills 单测：内置技能启动自愈安装与升级
  * 纯 Node：临时目录模拟 builtinRoot/skillsRoot + 内存 stub prisma。
- * 升级路径靠目标目录里的标记文件（内容 = 安装那一刻内置版 SKILL.md 的指纹）：
- * 目录缺 / 当前内容读不到 → 复制 + 写标记 + upsert 全量；没有标记 → 问库，
- * 记录是用户装的（source 非 builtin 或带版本 / slug）就归用户、文件与记录都
- * 不碰，否则视作本批之前装的、同上覆盖；标记 = 当前内容 ≠ 内置 → 落后，同上
- * 升级；当前内容 ≠ 标记 → 用户改过，文件一律不动；其余情况（最新 / 用户改
- * 过 / 内置资源缺失而目录在）只 upsert 纠 source。逐技能隔离：一个出错不阻断
- * 其余，循环后上抛第一个错。禁用记录不阻判定，卸载(目录被删)后重启恢复(重装)。
+ * 升级路径靠目标目录里的标记文件（内容 = 安装那一刻内置版 SKILL.md 的指纹）。
+ * 目录在时按次序判定：有标记且内容 ≠ 标记 ≠ 当前内置 → 用户改过，文件不动；
+ * 没有标记 → 问库，记录是用户装的（source 非 builtin 或带版本 / slug）就归
+ * 用户、文件与记录都不碰，否则视作本批之前装的、覆盖一次；然后才看内置资源
+ * 在不在（缺失 → 只纠 source）；内容就是当前内置版 → 已是最新，不复制，标记
+ * 缺失 / 过时才补写；标记 = 当前内容 ≠ 内置 → 落后，升级；SKILL.md 缺失
+ * （ENOENT）→ 视同目录缺。只有 ENOENT 算缺失：读失败原样上抛。其余情况
+ * （最新 / 用户改过 / 内置资源缺失而目录在）只 upsert 纠 source。逐技能隔离：
+ * 一个出错不阻断其余，循环后上抛第一个错。禁用记录不阻判定，卸载(目录被删)
+ * 后重启恢复(重装)。
  */
 import { createHash } from "node:crypto";
 import {
@@ -23,7 +26,32 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+// 「读失败不等于缺失」的用例要让对某一个 SKILL.md 的读取按给定错误码失败。
+// node:fs 的模块命名空间 spyOn 不了（vitest 4：Module namespace is not
+// configurable in ESM），改走部分 mock：readFileSync 包一层，命中 fsFault.file
+// 才抛 fsFault.error，其余调用原样透传（其余用例零感知；afterEach 清）
+const fsFault = vi.hoisted(() => ({
+  file: null as string | null,
+  error: null as Error | null,
+}));
+
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  // readFileSync 是重载签名,按「任意参数」转一道再调,免得逐个重载对类型
+  const read = actual.readFileSync as unknown as AnyFn;
+  const readFileSync = ((file: unknown, options: unknown) => {
+    if (fsFault.file !== null && String(file) === fsFault.file) {
+      throw fsFault.error;
+    }
+    return read(file, options);
+  }) as unknown as typeof actual.readFileSync;
+  return { ...actual, readFileSync };
+});
+
+type AnyFn = (...args: unknown[]) => unknown;
+
 import {
   BUILTIN_MARKER_FILE,
   ensureBuiltinSkills,
@@ -136,7 +164,21 @@ function makeTmpDir(): string {
   return dir;
 }
 
+/** 让对 file 的 readFileSync 抛给定错误码的错误（带 code，像真实的 fs 错误） */
+function failReadsOf(file: string, code: string): void {
+  fsFault.file = file;
+  fsFault.error = Object.assign(new Error(`${code}: 读不了（用例注入）`), {
+    code,
+  });
+}
+
+function clearReadFault(): void {
+  fsFault.file = null;
+  fsFault.error = null;
+}
+
 afterEach(() => {
+  clearReadFault();
   for (const dir of tmpDirs.splice(0)) {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -313,6 +355,25 @@ describe("fingerprintOf", () => {
     expect(fingerprintOf(path.join(root, "empty"))).toBeNull();
     expect(fingerprintOf(path.join(root, "no-such-dir"))).toBeNull();
   });
+
+  it("SKILL.md 读失败(非 ENOENT)：原样上抛，不当成缺失", () => {
+    const root = makeTmpDir();
+    const dir = writeInstalled(root, "a", SKILL_MD);
+    failReadsOf(skillFile(dir), "EACCES");
+
+    expect(() => fingerprintOf(dir)).toThrow("EACCES");
+
+    clearReadFault();
+    expect(fingerprintOf(dir)).toBe(sha256(SKILL_MD)); // 故障撤掉即恢复
+  });
+
+  it("SKILL.md 是个目录(真实的非 ENOENT 读错误 EISDIR)：同样上抛", () => {
+    const root = makeTmpDir();
+    const dir = path.join(root, "a");
+    mkdirSync(skillFile(dir), { recursive: true });
+
+    expect(() => fingerprintOf(dir)).toThrow("EISDIR");
+  });
 });
 
 describe("ensureBuiltinSkills 自愈安装与升级", () => {
@@ -487,6 +548,25 @@ describe("ensureBuiltinSkills 自愈安装与升级", () => {
     },
   );
 
+  it("没有标记 + 内容恰好与内置版逐字节相同 + 记录是用户装的：仍归用户（问库先于「已是最新」），不补写标记、不 upsert", async () => {
+    // 用户装的就是内置版的一份拷贝:归属看库,不看内容像不像内置版
+    const builtinRoot = makeBuiltinRoot();
+    const { deps, skillsRoot, upsertCalls, findFirstCalls } = makeDeps(
+      builtinRoot,
+      [{ name: "skill-creator", source: "local" }],
+    );
+    const installed = writeInstalled(skillsRoot, "skill-creator", SKILL_MD);
+    pinMtime(skillFile(installed));
+
+    await expect(ensureBuiltinSkills(deps)).resolves.toBeUndefined();
+
+    expectUserOwned(installed, SKILL_MD);
+    expect(upsertCalls.map((call) => call.where.name)).not.toContain(
+      "skill-creator",
+    );
+    expect(findFirstCalls).toEqual(["skill-creator"]);
+  });
+
   it("没有标记 + 当前内容读不到 + 记录是用户装的：同样不动(问库先于「视同目录缺」)", async () => {
     const builtinRoot = makeBuiltinRoot();
     const { deps, skillsRoot, upsertCalls, findFirstCalls } = makeDeps(
@@ -574,6 +654,57 @@ describe("ensureBuiltinSkills 自愈安装与升级", () => {
     expectNotRewritten(...pristine);
   });
 
+  // 「内容已是当前内置版」而标记不对的两种形态:标记是旧指纹(升级时复制成功、
+  // 写标记失败)/ 标记缺失(写标记前进程被杀)
+  const HEAL_CASES: Array<[string, string | undefined]> = [
+    ["是旧指纹", sha256(LEGACY_MD)],
+    ["缺失", undefined],
+  ];
+
+  it.each(HEAL_CASES)(
+    "内容已是当前内置版但标记%s：不复制、标记补写成当前指纹、upsert 仍是 source-only 形状",
+    async (_label, marker) => {
+      const builtinRoot = makeBuiltinRoot();
+      const { deps, skillsRoot, upsertCalls, findFirstCalls } = makeDeps(
+        builtinRoot,
+        [{ name: "skill-creator", source: "builtin", description: "旧版描述" }],
+      );
+      // 升级的复制已把内容换成当前内置版,标记却没写成。不认「内容 = 当前内置」
+      // 就会因「内容 ≠ 旧标记」被当成用户改过,永远不再升级
+      const healed = writeInstalled(
+        skillsRoot,
+        "skill-creator",
+        SKILL_MD,
+        marker,
+      );
+      const latest = bundledFingerprint(builtinRoot, "skill-creator");
+      pinMtime(skillFile(healed));
+
+      await ensureBuiltinSkills(deps);
+
+      expectBytes(skillFile(healed), SKILL_MD);
+      expectNotRewritten(skillFile(healed));
+      expectBytes(markerFile(healed), latest);
+      // source-only 形状:update 只写 source(描述等用户状态原样保留)
+      expect(callFor(upsertCalls, "skill-creator").update).toEqual({
+        source: "builtin",
+      });
+      // 记录是内置形态、标记在:不问库(标记缺失那一形态才问)
+      expect(findFirstCalls).toEqual(
+        marker === undefined ? ["skill-creator"] : [],
+      );
+
+      // 标记已是对的:再启动一次不重写它(只在缺失 / 过时才补写)
+      pinMtime(markerFile(healed));
+      upsertCalls.length = 0;
+      await ensureBuiltinSkills(deps);
+      expectNotRewritten(skillFile(healed), markerFile(healed));
+      expect(callFor(upsertCalls, "skill-creator").update).toEqual({
+        source: "builtin",
+      });
+    },
+  );
+
   it("内置资源缺失且目录在：不炸、只纠 source", async () => {
     // 资源缺失:若走了复制,readFileSync 会抛 ENOENT
     const builtinRoot = makeTmpDir();
@@ -597,6 +728,33 @@ describe("ensureBuiltinSkills 自愈安装与升级", () => {
     expect(existsSync(markerFile(legacy))).toBe(false);
     expectBytes(skillFile(outdated), LEGACY_WORKFLOW_MD);
     expectBytes(markerFile(outdated), sha256(LEGACY_WORKFLOW_MD));
+  });
+
+  it("内置资源缺失 + 没有标记 + 记录是用户装的：问库先于「资源缺失」——不 upsert、不复制", async () => {
+    // 资源缺失时若抢先走「只纠 source」,用户装的记录会被改标内置(之后重启
+    // 再按内置处理它)
+    const builtinRoot = makeTmpDir();
+    const { deps, skillsRoot, upsertCalls, findFirstCalls } = makeDeps(
+      builtinRoot,
+      [
+        { name: "skill-creator", source: "local" },
+        { name: "workflow-creator", source: "market", version: "1.0.0" },
+      ],
+    );
+    const installed = writeInstalled(skillsRoot, "skill-creator", USER_MD);
+    const installedWorkflow = writeInstalled(
+      skillsRoot,
+      "workflow-creator",
+      USER_WORKFLOW_MD,
+    );
+    pinMtime(skillFile(installed), skillFile(installedWorkflow));
+
+    await expect(ensureBuiltinSkills(deps)).resolves.toBeUndefined();
+
+    expectUserOwned(installed, USER_MD);
+    expectUserOwned(installedWorkflow, USER_WORKFLOW_MD);
+    expect(upsertCalls).toHaveLength(0);
+    expect(findFirstCalls).toEqual(["skill-creator", "workflow-creator"]);
   });
 
   it("目录在但当前内容读不到(SKILL.md 缺失)：视同目录缺，复制 + 写标记 + upsert 全量", async () => {
@@ -678,5 +836,52 @@ describe("ensureBuiltinSkills 自愈安装与升级", () => {
     expect(error?.message).toContain("skill-creator");
     expect(error?.message).not.toContain("workflow-creator");
     expect(upsertCalls).toHaveLength(0);
+  });
+
+  it("SKILL.md 读失败(非 ENOENT)：不复制、不 upsert，错误上抛（逐技能隔离接住，下次启动再试）", async () => {
+    const builtinRoot = makeBuiltinRoot();
+    const { deps, skillsRoot, upsertCalls } = makeDeps(builtinRoot);
+    // 用户改过的技能(内容 ≠ 标记 ≠ 内置),SKILL.md 这一刻读不了(无权限 / 被占用):
+    // 读不到不等于没有,当成缺失会走复制覆盖、无提示丢掉用户改动
+    const edited = writeInstalled(
+      skillsRoot,
+      "skill-creator",
+      USER_MD,
+      sha256(LEGACY_MD),
+    );
+    writeUpToDate(builtinRoot, skillsRoot, "workflow-creator");
+    pinMtime(skillFile(edited), markerFile(edited));
+    failReadsOf(skillFile(edited), "EACCES");
+
+    const error = await rejectionOf(ensureBuiltinSkills(deps));
+
+    clearReadFault();
+    expect(error).toMatchObject({ code: "EACCES" });
+    expectBytes(skillFile(edited), USER_MD);
+    expectBytes(markerFile(edited), sha256(LEGACY_MD));
+    expectNotRewritten(skillFile(edited), markerFile(edited));
+    // workflow-creator 没被牵连:照常只纠 source
+    expect(upsertCalls.map((call) => call.where.name)).toEqual([
+      "workflow-creator",
+    ]);
+  });
+
+  it("SKILL.md 读失败(非 ENOENT) + 没有标记 + 记录是用户装的：同样不动、不报错（问库先于读内容）", async () => {
+    // 归用户的技能读不了也不该每次启动报错:它本来就不归这里管
+    const builtinRoot = makeBuiltinRoot();
+    const { deps, skillsRoot, upsertCalls } = makeDeps(builtinRoot, [
+      { name: "skill-creator", source: "local" },
+    ]);
+    const installed = writeInstalled(skillsRoot, "skill-creator", USER_MD);
+    pinMtime(skillFile(installed));
+    failReadsOf(skillFile(installed), "EACCES");
+
+    await expect(ensureBuiltinSkills(deps)).resolves.toBeUndefined();
+
+    clearReadFault();
+    expectUserOwned(installed, USER_MD);
+    expect(upsertCalls.map((call) => call.where.name)).not.toContain(
+      "skill-creator",
+    );
   });
 });

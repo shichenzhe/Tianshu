@@ -247,7 +247,7 @@ model mcpServer {
 
 - `skill.repo.ts`（`SkillRepository`）：IPC `skill:list`（自愈对账）/`skill:setEnabled`/`skill:setScenarios`/`skill:batchSetEnabled`/`skill:uninstall`/`skill:batchUninstall`/`skill:import`/`skill:pickImport`/`skill:stats`/`skill:readSkill`；卸载仅允许 skillsDir 内路径（`isInsideDir` 防越界）且拒绝系统内置技能（重启自愈重装，UI 系统组本就无卸载入口）。
 - 安装编排委托 `skill-installer.ts`（`SkillInstaller`，deps 注入可测）：市场下载 zip / 本地导入（zip 或目录，dryRun 走预检）/ 系统文件选择器三通道；市场请求全走 `skillhub-client.ts`（`SkillHubClient`：X-API-Key 鉴权 + 退避重试 + 下载量计入团队 Key 归因），hub 数据映射 `skillhub-mapping.ts`（`mapHubSkill/mapHubDetail`）。
-- 内置自愈 `builtin-skills.ts`（`ensureBuiltinSkills`）：`BUILTIN_SKILL_NAMES = ["skill-creator", "workflow-creator"]` 启动逐个确保已安装且 source 正确（目录缺 → `cpSync` 递归复制 + upsert 全量；目录在 → 仅 upsert 纠 source，启停/描述等用户状态原样保留）。
+- 内置自愈 `builtin-skills.ts`（`ensureBuiltinSkills`）：`BUILTIN_SKILL_NAMES = ["skill-creator", "workflow-creator"]` 启动逐个确保已安装、尽量新且 source 正确。目录缺 → `cpSync` 递归复制 + 写标记 `.tianshu-builtin`（内容 = 安装那一刻内置版 `SKILL.md` 的 sha256）+ upsert 全量；目录在 → 按标记与库判定：原样的（内容 = 标记）自动升到内置新版并刷新标记；用户改过的（内容 ≠ 标记）文件保留、只 upsert 纠 source（启停/描述等用户状态原样保留）；没有标记 → 问库，记录是用户装的（source 非 builtin 或带版本 / slug）就跳过、文件与记录都不碰，记录是内置形态或没有记录 → 视作 2026-12-28 清欠批之前的存量安装，首次启动覆盖一次。标记只有内置安装器写（`skill-installer` 落地时丢弃导入包自带的标记）；一个技能出错不阻断其余技能。
 - 对话式创建 `create-skill.ts`（`create_skill` 工具：落盘用户技能目录、不依赖工作空间未绑目录也放行、write 审批；与 create_expert 同批的「AI 自举能力面」设计）。
 - 归档 `skill-archive.ts`（zip 导入解包）。
 

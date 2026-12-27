@@ -333,11 +333,18 @@ const EQ_BRANCH = {
   conditions: [{ source: "", operator: "eq", value: "" }],
 };
 
+/** 一条日期偏移操作（单位下拉只在这一种操作下出） */
+const DATE_ADD_ASSIGNMENT = {
+  name: "d",
+  source: "",
+  ops: [{ type: "dateAdd", amount: 1, unit: "days" }],
+};
+
 /** 复合编辑器（一个 Field 里并排多个控件）：Field 的 aria-labelledby 会铺到
  *  每个控件上、盖掉各自的占位符，于是读屏全念字段总标签。这些控件逐个写了
  *  显式 aria-label（复用占位符 / 语义最近的既有键，先例 iterate 的终止条件
  *  行）——按可访问名找：自己的名字找得到，字段总标签名下的文本框一个不剩
- *  （条件分支 / 变量赋值的下拉另有两把专用键） */
+ *  （条件分支 / 变量赋值的下拉另有专用键） */
 describe("复合编辑器：控件各有自己的可访问名", () => {
   beforeEach(() => {
     invokeMock.mockResolvedValue([]);
@@ -435,6 +442,31 @@ describe("复合编辑器：控件各有自己的可访问名", () => {
     ).toBeTruthy();
     expect(
       screen.queryAllByRole("combobox", { name: editorKey("condBranches") }),
+    ).toHaveLength(0);
+  });
+
+  it("变量赋值：日期偏移的单位下拉有专用键的名字，不念「变量赋值」", () => {
+    renderPanel(
+      g(
+        [
+          {
+            ...named(FACTORY.variable("v")),
+            assignments: [DATE_ADD_ASSIGNMENT],
+          },
+        ],
+        [],
+      ),
+      "v",
+    );
+    // 与操作类型下拉同一种退化（原先念自身文字、选中的单位名）——专用键
+    expect(
+      screen.getByRole("combobox", { name: editorKey("varDateUnitLabel") }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("combobox", { name: editorKey("varOpType") }),
+    ).toBeTruthy();
+    expect(
+      screen.queryAllByRole("combobox", { name: editorKey("varAssignments") }),
     ).toHaveLength(0);
   });
 });

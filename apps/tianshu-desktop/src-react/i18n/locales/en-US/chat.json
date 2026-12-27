@@ -1487,6 +1487,7 @@
       "emailSubject": "Subject",
       "emailBody": "Body",
       "emailBodyHint": "Plain text; {{nodes.x.output}} placeholders supported",
+      "varDateUnitLabel": "Offset unit",
       "varDateUnit": {
         "minutes": "minutes",
         "hours": "hours",

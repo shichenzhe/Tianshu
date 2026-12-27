@@ -237,7 +237,14 @@ export function VariableNodeFields({
                             })
                           }
                         >
-                          <SelectTrigger className="h-7 w-[6.5rem] shrink-0 text-xs">
+                          <SelectTrigger
+                            className="h-7 w-[6.5rem] shrink-0 text-xs"
+                            // 同操作类型下拉：原先靠自身文字（选中的单位名）当
+                            // 名字，接上字段的 aria-labelledby 后念成「变量赋值」
+                            aria-label={t(
+                              "chat:orchestration.editor.varDateUnitLabel",
+                            )}
+                          >
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent className="rounded-lg border border-border/50 shadow-lg">

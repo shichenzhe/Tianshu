@@ -1487,6 +1487,7 @@
       "panelCollapse": "收起面板",
       "panelExpand": "展开面板",
       "panelEdge": "边",
+      "varDateUnitLabel": "偏移单位",
       "varDateUnit": {
         "minutes": "分钟",
         "hours": "小时",

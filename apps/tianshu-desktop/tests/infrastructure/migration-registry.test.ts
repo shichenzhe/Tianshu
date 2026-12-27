@@ -4,7 +4,7 @@
  * 压过全局隔离根 + electron mock（registry→SqlFileExecutor→prisma-client
  * 的 import 链有顶层连库副作用，须前置定值）。
  */
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -58,11 +58,15 @@ const { MIGRATIONS } =
   await import("../../electron/infrastructure/migrations/registry");
 import { Constants } from "../../electron/Constants";
 
+/** beforeAll 开的那个真库句柄；describe 被 skipIf 跳过时保持 null */
+let openedDb: import("better-sqlite3").Database | null = null;
+
 describe.skipIf(!Database)("AR-T2 迁移注册表结构不变量", () => {
   beforeAll(async () => {
     const dbFile = path.join(dataRoot, "app", "database", "local.db");
     await fs.mkdir(path.dirname(dbFile), { recursive: true });
     realDb.current = new Database(dbFile);
+    openedDb = realDb.current;
   });
 
   it("版本号从 1 起严格连续递增、无空洞无重复", () => {
@@ -99,4 +103,17 @@ describe.skipIf(!Database)("AR-T2 迁移注册表结构不变量", () => {
     // testCase 归 v2（步骤职责边界即回归护栏）
     expect(tables).toEqual(["option", "session"]);
   });
+});
+
+// 本文件的 dataRoot 压过了全局 setup 的隔离根，而 setup 的 afterAll 只删它自己
+// 那一个——这里不删，每跑一轮就漏一个目录。删之前先关真库句柄：Windows 上
+// SQLite 打开的文件不许删（EBUSY），不关的话 rm 整个目录被拒、目录照漏。挂在
+// describe 外：describe 被 skipIf 跳过时数据根仍由 import 链的 ensureTianshuData
+// 建了出来，一样要删
+afterAll(async () => {
+  openedDb?.close();
+  // 删不掉只是多留一个临时目录，不该让测试文件报红
+  await fs
+    .rm(dataRoot, { recursive: true, force: true })
+    .catch(() => undefined);
 });

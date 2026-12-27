@@ -5,7 +5,7 @@
  * 绑定真库——db_version 表由 runner 的 initTable 落，与 v1 快照职责
  * 分界一致）。
  */
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -107,11 +107,31 @@ const currentVersion = (): number | null => {
   return rows.length ? rows[0]!.version : null;
 };
 
+/** 本文件开过的真库句柄。openFreshDb 每次换一个新库、不关旧的（用例只认
+ *  realDb.current）——都记在这里，收尾时逐个关 */
+const openedDbs: Array<import("better-sqlite3").Database> = [];
+
 const openFreshDb = async (suffix: string): Promise<void> => {
   const dbFile = path.join(dataRoot, suffix, "database", "local.db");
   await fs.mkdir(path.dirname(dbFile), { recursive: true });
   realDb.current = new Database(dbFile);
+  openedDbs.push(realDb.current);
 };
+
+// 本文件的 dataRoot 压过了全局 setup 的隔离根，而 setup 的 afterAll 只删它自己
+// 那一个——这里不删，每跑一轮就漏一个目录。删之前先关真库句柄：Windows 上
+// SQLite 打开的文件不许删（EBUSY），不关的话 rm 整个目录被拒、目录照漏。挂在
+// describe 外：describe 被 skipIf 跳过时数据根仍由 import 链的 ensureTianshuData
+// 建了出来，一样要删
+afterAll(async () => {
+  for (const db of openedDbs) {
+    db.close();
+  }
+  // 删不掉只是多留一个临时目录，不该让测试文件报红
+  await fs
+    .rm(dataRoot, { recursive: true, force: true })
+    .catch(() => undefined);
+});
 
 describe.skipIf(!Database)("AR-T2 迁移 runner（真库重放）", () => {
   it("全新库：0 → 终版全量重放，逐步落账、v2 产物在场", async () => {

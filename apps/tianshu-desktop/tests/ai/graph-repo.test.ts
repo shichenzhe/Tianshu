@@ -100,6 +100,7 @@ import path from "node:path";
 import { graphTestInflight } from "../../electron/domains/ai/orchestration/graph-inflight";
 import { inflight } from "../../electron/domains/ai/automation/automation-inflight";
 import { unregisterWebhook } from "../../electron/domains/ai/orchestration/webhook-server";
+import { publishAutomationEvent } from "../../electron/domains/ai/automation/automation-event-bus";
 import { buildWorkflowBundle } from "../../electron/domains/ai/orchestration/workflow-bundle";
 import { normalizeGraph, validateGraph } from "@tianshu/core/graph-schema";
 
@@ -1769,5 +1770,55 @@ describe("输入记忆的通道接线（工作流列表第 3 批）", () => {
       presets: [],
     });
     expect(channelHandlers.get("orchestration:runPresetsSave")).toBeDefined();
+  });
+});
+
+describe("试运行收尾发布 taskFinished（launchTestRun 的 then 段）", () => {
+  function mockOwnedGraph() {
+    vi.mocked(prisma.graphDefinition.findFirst).mockResolvedValue(
+      graphRow as never,
+    );
+    vi.mocked(prisma.workspace.findFirst).mockResolvedValue({
+      id: 9,
+      directoryPath: null,
+    } as never);
+  }
+
+  beforeEach(() => {
+    mockOwnedGraph();
+    // 这个文件的替身历史跨用例累积：发布面的「没被调过」要先清
+    vi.mocked(publishAutomationEvent).mockClear();
+  });
+  afterEach(() => graphTestInflight.clear());
+
+  it("试运行成功收尾：发布 taskFinished（targetType graph、outcome success）", async () => {
+    vi.mocked(executeGraphRun).mockImplementationOnce(async (params) => {
+      params.onRunId?.(42);
+      return "success";
+    });
+    const repo = new GraphRepository();
+    await expect(repo.runTest(5, {}, 9, UID)).resolves.toBe(42);
+    // 发射口是 fire-and-forget：等它的收尾链跑完（then 段发布、finally 段放互斥）
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(publishAutomationEvent).toHaveBeenCalledTimes(1);
+    expect(publishAutomationEvent).toHaveBeenCalledWith({
+      source: "taskFinished",
+      targetType: "graph",
+      targetId: 5,
+      outcome: "success",
+    });
+  });
+
+  it("试运行挂起（interrupted）：不发 taskFinished", async () => {
+    vi.mocked(executeGraphRun).mockImplementationOnce(async (params) => {
+      params.onRunId?.(43);
+      return "interrupted";
+    });
+    const repo = new GraphRepository();
+    await expect(repo.runTest(5, {}, 9, UID)).resolves.toBe(43);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // 收尾链确实跑完了（finally 段已放互斥占位）——「没发」不是因为还没轮到 then 段
+    expect(graphTestInflight.has(5)).toBe(false);
+    expect(publishAutomationEvent).not.toHaveBeenCalled();
   });
 });

@@ -338,6 +338,27 @@ function registeredInvokeChannels(): Map<string, string> {
   return registered;
 }
 
+/** 扫描器看不见的一类登记：通道名经常量传入（handleUser(SOME_CONST, …)），正则只认
+ *  字面量。主进程现有两处——commons/window.service.ts 的 TOGGLE_FULL_SCREEN_CHANNEL，
+ *  与 domains/ai/file-window/file-window.service.ts 的 FILE_WINDOW_IPC（只列其中作
+ *  invoke 登记的九个；deliver / closeRequest / navigate 走 webContents.send，归 EVENT
+ *  白名单）。值逐字抄自两处常量的定义。**清单靠人维护**：新增常量登记、或常量改值
+ *  时在此同步——漏了这里，下面那条「字面量登记都在白名单里」恒绿而功能静默死亡 */
+const NON_LITERAL_INVOKE_CHANNELS = [
+  // commons/window.service.ts：TOGGLE_FULL_SCREEN_CHANNEL
+  "window:toggleFullScreen",
+  // domains/ai/file-window/file-window.service.ts：FILE_WINDOW_IPC（作 invoke 登记的九个）
+  "fileWindow:open",
+  "fileWindow:setSessionState",
+  "fileWindow:getSessionState",
+  "fileWindow:close-ready",
+  "fileWindow:confirmClose",
+  "fileWindow:cancelClose",
+  "fileWindow:pickFile",
+  "fileWindow:focusMain",
+  "fileWindow:openRoute",
+] as const;
+
 describe("IPC invoke 通道白名单守卫（工作流列表第 2 批）", () => {
   it("续跑通道放行：此前的「从断点续跑」「通过 / 拒绝」在真应用里一定失败", () => {
     expect(isInvokeAllowed("orchestration:resumeRun")).toBe(true);
@@ -366,5 +387,22 @@ describe("IPC invoke 通道白名单守卫（工作流列表第 2 批）", () =>
       .sort()
       .map((channel) => `${channel} @ ${registered.get(channel)}`);
     expect(missing).toEqual([]);
+  });
+
+  it("扫描器自检：跨行形态的登记也扫得到（orchestration:resumeRun @ graph.repo.ts）", () => {
+    // 上面那条守卫拿 registeredInvokeChannels() 的结果去比。它的正则若悄悄失配
+    //（比如吞不下「handleUser( 换行 再写通道名」），它拿空集去比、恒绿——
+    // 钉一个已知的跨行登记在扫描结果里，失配就在这里点名
+    const where = registeredInvokeChannels().get("orchestration:resumeRun");
+    expect(where).toBeDefined();
+    expect(where?.endsWith("domains/ai/orchestration/graph.repo.ts")).toBe(
+      true,
+    );
+  });
+
+  it("非字面量登记的 invoke 通道在白名单里（扫描器看不见这一类，清单靠人维护）", () => {
+    for (const channel of NON_LITERAL_INVOKE_CHANNELS) {
+      expect(isInvokeAllowed(channel), channel).toBe(true);
+    }
   });
 });

@@ -7,9 +7,9 @@
  * 放宽为 string（同 HookRunRecord 的 event / decision / hookType 先例），
  * 全量反向不成立——反向断言按 Omit("event") 钉住其余 14 字段；其余三型主进程
  * → 渲染层单向（渲染层另放宽 hooks 为 unknown[]）。expectTypeOf 运行时为空
- * 操作，文件里仍留一个 it。
+ * 操作：运行时不留用例，牙在 typecheck:witness。
  */
-import { describe, expect, expectTypeOf, it } from "vitest";
+import { describe, expectTypeOf, it } from "vitest";
 
 import type {
   HookConfigFile,
@@ -27,10 +27,6 @@ import type { HookConfigErrorCode } from "@tianshu/core/hooks";
 import type { ERROR_CODES } from "../app-settings/hooks-i18n.test";
 
 describe("Hook 契约类型 witness（渲染层 ↔ 主进程编译期绑定）", () => {
-  it("运行时占位：类型断言的牙在 typecheck:witness", () => {
-    expect(true).toBe(true);
-  });
-
   it("HookListItem：主进程 → 渲染层全量；反向除 event（渲染层放宽 string）外钉住", () => {
     expectTypeOf<MainHookListItem>().toMatchTypeOf<HookListItem>();
     expectTypeOf<Omit<HookListItem, "event">>().toMatchTypeOf<

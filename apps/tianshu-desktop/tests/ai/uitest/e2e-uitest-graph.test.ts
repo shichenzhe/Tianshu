@@ -108,8 +108,17 @@ interface WalkResult {
   misses: UnresolvedImport[];
 }
 
-const repoRel = (file: string): string => path.relative(MIRROR_ROOT, file);
-const desktopRel = (file: string): string => path.relative(DESKTOP_ROOT, file);
+/** 路径归一到 `/` 分隔。本文件比对的两边——清单（PINNED / WATCH / COPIED_DESKTOP）
+ *  与冒烟脚本里的字面量——都是 `/` 形态；Windows 上 path.relative /
+ *  path.normalize 产出反斜杠，不归一就永远比不上：「闭包遍历有效」常红，而
+ *  「不含 WATCH」空真。凡是拿相对路径去比清单的地方都过这一道（含 isBlocked
+ *  的 stubbed 表——那边漏了，被 stub 的模块会整个进闭包，另四条用例跟着红） */
+const slashPath = (p: string): string => p.split(path.sep).join("/");
+
+const repoRel = (file: string): string =>
+  slashPath(path.relative(MIRROR_ROOT, file));
+const desktopRel = (file: string): string =>
+  slashPath(path.relative(DESKTOP_ROOT, file));
 
 /** 冒烟脚本里 `hookFileUrl("…")` 的全部字面量文件名。实参前后可能换行、
  *  实参后也可能带尾逗号再闭合（prettier 的两种折行形态）——都要认 */
@@ -435,11 +444,11 @@ describe("uitest E2E 冒烟的运行时模块图", () => {
   const script = fs.readFileSync(path.join(DESKTOP_ROOT, ENTRY), "utf8");
   const stubbed = new Set(
     [...script.matchAll(/desktopFileUrl\(\s*"([^"]+)"/g)].map((m) =>
-      path.normalize(m[1]),
+      slashPath(path.normalize(m[1])),
     ),
   );
   const copiedSources = new Set(
-    Object.values(COPIED_DESKTOP).map((rel) => path.normalize(rel)),
+    Object.values(COPIED_DESKTOP).map((rel) => slashPath(path.normalize(rel))),
   );
   const registered = new Set(
     [...script.matchAll(/"(@tianshu\/core\/[^"]+)":\s*hookFileUrl/g)].map(
@@ -564,7 +573,7 @@ describe("uitest E2E 冒烟的运行时模块图", () => {
     // 键路径改了而表没改时，上面两条拷贝件用例全绿，而源文件因不再被
     // 重定向而进了闭包
     const orphaned = Object.values(COPIED_DESKTOP).filter(
-      (rel) => !stubbed.has(path.normalize(rel)),
+      (rel) => !stubbed.has(slashPath(path.normalize(rel))),
     );
     expect(orphaned).toEqual([]);
   });

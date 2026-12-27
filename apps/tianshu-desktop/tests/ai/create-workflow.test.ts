@@ -391,18 +391,35 @@ describe("workflow_write 落库后记一版（工作流版本历史批）", () =
     expect(notify).toHaveBeenCalledTimes(1);
   });
 
-  it("更新成功 → onSaved 恰一次；版本冲突不调", async () => {
+  it("更新成功 → onSaved 恰一次，且先于 notify；版本冲突不调", async () => {
     const stubs = createStubs();
     await makeWorkflowWriteTool(stubs as never).execute(CTX, {
       name: "uv-flow",
       graphJson: VALID_GRAPH,
     });
-    const onSaved = vi.fn(async () => {});
-    const update = makeWorkflowWriteTool({ ...stubs, onSaved } as never);
-    const ok = await update.execute(CTX, { id: 1, version: 1, name: "改名" });
-    expect(ok).toContain("成功");
+    // 记一版悬着不兑现：广播要等它（与创建分支对称）——两条路径共用 afterGraphWritten
+    let finishRecord: () => void = () => {};
+    const onSaved = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finishRecord = resolve;
+        }),
+    );
+    const notify = vi.fn();
+    const update = makeWorkflowWriteTool({
+      ...stubs,
+      notify,
+      onSaved,
+    } as never);
+    const updating = update.execute(CTX, { id: 1, version: 1, name: "改名" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(onSaved).toHaveBeenCalledTimes(1);
     expect(onSaved).toHaveBeenCalledWith({ id: 1, userId: 7 });
+    expect(notify).not.toHaveBeenCalled();
+    finishRecord();
+    const ok = await updating;
+    expect(ok).toContain("成功");
+    expect(notify).toHaveBeenCalledTimes(1);
 
     const conflict = await update.execute(CTX, {
       id: 1,

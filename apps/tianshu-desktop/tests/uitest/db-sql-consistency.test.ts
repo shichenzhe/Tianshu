@@ -707,7 +707,7 @@ describe("prisma schema ↔ v21 代码步骤（工作流列表第 3 批：运行
 });
 
 describe("prisma schema ↔ v22 代码步骤（工作流版本历史：graphDefinitionVersion 表与两个索引）", () => {
-  it("建表列逐列对齐（列名序列 / 类型 / 可空性 / 自增主键 / 默认值）；两个索引的列组与建索引语句对齐（prisma 默认名）", () => {
+  it("建表列逐列对齐（列名序列 / 类型 / 可空性 / 自增主键 / 默认值）；两个索引的列组与建索引语句对齐（唯一索引是 Prisma 缺省名 _key、非唯一索引沿 v20 testCaseVersion 的先例叫 _index——Prisma 对无 map: 的 @@index 缺省是 _idx）", () => {
     expectColumnsAligned("graphDefinitionVersion", stepsText);
     expect(schemaUniqueColumns("graphDefinitionVersion")).toEqual([
       ["graphId", "version"],

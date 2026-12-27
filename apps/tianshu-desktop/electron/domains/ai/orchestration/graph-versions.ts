@@ -5,7 +5,7 @@
  * 两个写入点（仓库的 createGraph / updateGraph、对话里的 workflow_write 工具）落库
  * 后各调一次 recordGraphVersion，并且等它兑现才回包 / 广播——连着两次保存靠它
  * 排成先后，否则两次读到同一个最大值、撞唯一索引丢一版。
- * 读取也是三个通道（列表 / 某一版 / 恢复）都在这里，仓库构造函数调一次
+ * 读取的三个通道（列表 / 某一版 / 恢复）都在这里，仓库构造函数调一次
  * registerGraphVersionHandlers 登记、把 updateGraph 交进来：恢复 = 经它再保存
  * 一次（带乐观锁、来源 rollback），不删后面的版本。摘要与差异读取时现算。
  */
@@ -63,6 +63,8 @@ async function readSnapshot(
 ): Promise<GraphSnapshot | null> {
   const row = await prisma.graphDefinition.findFirst({
     where: { id: graphId, userId },
+    // 只选记进版本的三样——appendVersion 把这一行展开在版本行的字面量之后，
+    // 图行自己的 version / userId 若被选进来会盖掉算出来的那两个键
     select: { name: true, description: true, graphJson: true },
   });
   if (!row) {
@@ -76,11 +78,12 @@ async function readSnapshot(
   return { row, latest };
 }
 
-/** 三样逐字节相同 */
+/** 名称与 graphJson 逐字节相同；描述按语义比——workflow_write 与恢复会存空串、
+ *  编辑器存 null，字节比会让一次什么都没改的保存记出一个「没有变化」的版本 */
 function sameContent(a: VersionContent, b: VersionContent): boolean {
   return (
     a.name === b.name &&
-    a.description === b.description &&
+    (a.description ?? "") === (b.description ?? "") &&
     a.graphJson === b.graphJson
   );
 }
@@ -97,7 +100,8 @@ async function appendVersion(
     return null;
   }
   const { row, latest } = snapshot;
-  if (latest !== null && sameContent(latest, row)) {
+  // 替身库可能回 undefined：与 null 同样当作「还没有版本」（不走告警分支）
+  if (latest != null && sameContent(latest, row)) {
     return null;
   }
   const version = (latest?.version ?? 0) + 1;
@@ -256,8 +260,20 @@ function loadVersion(row: VersionRow): LoadedVersion {
   };
 }
 
+/** 算得出就给；算的过程里抛错回 null——两版的对比与摘要都走它：数组的 nodes /
+ *  edges 里有非对象条目（如 null）的快照能过 parseSnapshot 的判形，但 core 的
+ *  normalizeGraph 会抛 TypeError。契约是「解析不出 → null」，那一版的摘要与
+ *  差异都是 null，列表与详情照常返回 */
+function computeOrNull<T>(compute: () => T): T | null {
+  try {
+    return compute();
+  } catch {
+    return null;
+  }
+}
+
 /** 这一版相对上一版的差异：没有上一版、上一版不是紧邻的前一版（漏记过一版）、
- *  任一版解析不出 → null */
+ *  任一版解析不出（含对比时抛错） → null */
 function diffAgainstPrev(
   prev: LoadedVersion | null,
   cur: LoadedVersion,
@@ -268,7 +284,9 @@ function diffAgainstPrev(
   if (prev.row.version !== cur.row.version - 1) {
     return null;
   }
-  return diffGraphVersions(prev.content, cur.content);
+  const before = prev.content;
+  const after = cur.content;
+  return computeOrNull(() => diffGraphVersions(before, after));
 }
 
 /** 这一版的元信息（列表行与详情共用） */
@@ -315,10 +333,11 @@ function toListItem(
   v: LoadedVersion,
   diff: GraphVersionDiff | null,
 ): GraphVersionListItem {
-  return {
-    ...versionMeta(v),
-    summary: diff && summarizeGraphVersionDiff(diff),
-  };
+  if (!diff) {
+    return { ...versionMeta(v), summary: null };
+  }
+  const summary = computeOrNull(() => summarizeGraphVersionDiff(diff));
+  return { ...versionMeta(v), summary };
 }
 
 /** 某个图的版本列表，新的在前；每行带相对上一版的摘要（通道

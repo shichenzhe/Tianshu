@@ -835,8 +835,9 @@ const GRAPH_VERSION_TABLE_DDL = `
 /** v22（工作流版本历史，2026-12-27，设计 2026-12-24-graph-version-history-design §5.1）：
  *  工作流版本历史表 graphDefinitionVersion——每变一次存一份完整快照（名称 / 描述 / 整份
  *  图；记录在保存路径里，不在迁移里）；唯一索引 (graphId, version) 挡同图重复编号，索引
- *  (userId, graphId) 供按图取版本列表；索引名照 prisma 默认约定（<表>_<列串>_key /
- *  _index），与 schema @@unique / @@index 逐名对齐（db-sql-consistency 互钉）。全程幂等
+ *  (userId, graphId) 供按图取版本列表；索引名：唯一索引沿 Prisma 缺省名（<表>_<列串>_key），
+ *  非唯一索引沿 v20 testCaseVersion 的先例叫 _index（Prisma 对无 map: 的 @@index 缺省是
+ *  _idx），与 schema @@unique / @@index 逐名对齐（db-sql-consistency 互钉）。全程幂等
  *  ——建表与索引都 IF NOT EXISTS；不走 v1 快照（同 v20 的理由：指纹变化会触发旧开发库
  *  drop 重建）；只用不带绑定参数的裸 SQL、不调模型面（真库重放测试的 Prisma 替身只有
  *  raw 面）。不回填存量图（计划期裁定 13：未对外发版，不做存量数据的迁移——升级前已有

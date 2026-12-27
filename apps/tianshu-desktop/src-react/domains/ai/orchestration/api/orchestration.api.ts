@@ -236,7 +236,17 @@ export class GraphApi {
   static async create(params: GraphCreateParams): Promise<GraphRecord> {
     return routeInvoke(
       { ch: "orchestration:create", args: [params] },
-      (connId) => remoteGraphSave(params, connId),
+      // 请求体逐字段组（与 update 同款）：saveSource 只是给本机主进程记版本用的
+      // 标签，无头端没有这个字段
+      (connId) =>
+        remoteGraphSave(
+          {
+            name: params.name,
+            description: params.description,
+            graphJson: params.graphJson,
+          },
+          connId,
+        ),
     );
   }
 

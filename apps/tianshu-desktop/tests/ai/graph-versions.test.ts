@@ -136,6 +136,37 @@ describe("recordGraphVersion", () => {
     }
   });
 
+  it("描述的空串与 null 等价：名称与图相同就不记（workflow_write 与恢复存空串、编辑器存 null）", async () => {
+    // 最新一版存的是空串、图行是 null（再反过来一次）：按语义相同——不记
+    for (const [kept, current] of [
+      ["", null],
+      [null, ""],
+    ] as Array<[string | null, string | null]>) {
+      latest(3, { description: kept });
+      prisma.graphDefinition.findFirst.mockResolvedValue(
+        stored({ description: current }),
+      );
+      await recordGraphVersion(GRAPH_ID, UID, "human");
+    }
+    expect(prisma.graphDefinitionVersion.create).not.toHaveBeenCalled();
+
+    // 描述真的变了（空 → 有字）才记：记下的仍是图行上原样的值
+    latest(3, { description: "" });
+    prisma.graphDefinition.findFirst.mockResolvedValue(
+      stored({ description: "补了描述" }),
+    );
+    await recordGraphVersion(GRAPH_ID, UID, "human");
+    expect(created()).toEqual({
+      data: {
+        userId: UID,
+        graphId: GRAPH_ID,
+        version: 4,
+        source: "human",
+        ...stored({ description: "补了描述" }),
+      },
+    });
+  });
+
   it("图不在本人名下（或已删）：不记、不抛、不告警", async () => {
     prisma.graphDefinition.findFirst.mockResolvedValue(null);
     await expect(
@@ -374,6 +405,35 @@ describe("三个通道：列表 / 某一版 / 恢复", () => {
       expect((await getGraphVersion(GRAPH_ID, 104, UID))?.diff).toBeNull();
       expect((await getGraphVersion(GRAPH_ID, 102, UID))?.diff).toBeNull();
     });
+
+    it("有一版过了判形但对比时会抛错（nodes 里有 null）：那一版的摘要与差异都是 null，列表与详情照常返回", async () => {
+      // nodes / edges 都是数组，parseSnapshot 放它过；但 core 的 normalizeGraph 读
+      // null 的 kind 会抛 TypeError——今天不接住的话整次列表 / 详情调用都报错
+      stubVersionRows([
+        versionRow(1),
+        versionRow(2, {
+          graphJson: '{"version":1,"inputSchema":{},"nodes":[null],"edges":[]}',
+        }),
+        versionRow(3),
+      ]);
+      const items = await listGraphVersions(GRAPH_ID, UID);
+      // 第 2 版自己解析得出（节点数取快照里的 1），但与上一版、下一版都比不了：
+      // 三行的摘要都是 null（第 1 版本来就没有上一版）
+      expect(
+        items.map((item) => [item.version, item.summary, item.nodeCount]),
+      ).toEqual([
+        [3, null, 3],
+        [2, null, 1],
+        [1, null, 3],
+      ]);
+      // 详情同理：第 2 版自己、拿它当上一版的第 3 版，差异都是 null
+      expect(await getGraphVersion(GRAPH_ID, 102, UID)).toMatchObject({
+        version: 2,
+        nodeCount: 1,
+        diff: null,
+      });
+      expect((await getGraphVersion(GRAPH_ID, 103, UID))?.diff).toBeNull();
+    });
   });
 
   describe("某一版（orchestration:graphVersionGet）", () => {
@@ -399,18 +459,30 @@ describe("三个通道：列表 / 某一版 / 恢复", () => {
         diff: {
           graph: [],
           nodes: [{ op: "added", after: next.nodes[2] }],
+          // 连线条目带两端的名字：这份快照里节点的名字与 id 同名、开始节点叫「开始」
           edges: [
             {
               op: "added",
               from: "collect",
               to: "report",
+              fromName: "collect",
+              toName: "report",
               after: next.edges[1],
             },
-            { op: "added", from: "report", to: "END", after: next.edges[2] },
+            {
+              op: "added",
+              from: "report",
+              to: "END",
+              fromName: "report",
+              toName: "END",
+              after: next.edges[2],
+            },
             {
               op: "removed",
               from: "collect",
               to: "END",
+              fromName: "collect",
+              toName: "END",
               before: prev.edges[1],
             },
           ],

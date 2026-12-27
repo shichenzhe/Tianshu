@@ -101,6 +101,7 @@ import { graphTestInflight } from "../../electron/domains/ai/orchestration/graph
 import { inflight } from "../../electron/domains/ai/automation/automation-inflight";
 import { unregisterWebhook } from "../../electron/domains/ai/orchestration/webhook-server";
 import { buildWorkflowBundle } from "../../electron/domains/ai/orchestration/workflow-bundle";
+import { normalizeGraph, validateGraph } from "@tianshu/core/graph-schema";
 
 /** 测试用户 id（graphDefinition 按 userId 隔离，repo 方法末位参数） */
 const UID = 1;
@@ -768,6 +769,37 @@ describe("落库后记一版（工作流版本历史批）", () => {
 });
 
 describe("版本历史的三个通道（工作流版本历史批）", () => {
+  /** 与仓库落库同一条链（校验 → 规范化 → 紧凑序列化）算出的规范形：版本行里的快照
+   *  都是这么存下来的——手搭的图过一遍 schema 会补上缺省字段与开始节点，字节会变 */
+  function storedForm(graph: object): string {
+    const validated = validateGraph(graph);
+    if (!validated.ok) {
+      throw new Error(validated.issues.map((issue) => issue.code).join(","));
+    }
+    return JSON.stringify(normalizeGraph(validated.value));
+  }
+
+  /** 那一版存下的图：开始 → collect → END（比图当前这一行少一个节点 report），已是
+   *  落库的规范形——恢复写回的必须是这一份快照、逐字节 */
+  const snapshotJson = storedForm({
+    version: 1,
+    inputSchema: {},
+    nodes: [
+      { id: "start", name: "开始", kind: "start" },
+      {
+        id: "collect",
+        name: "collect",
+        kind: "llm",
+        modelId: 3,
+        prompt: "汇总要点",
+      },
+    ],
+    edges: [
+      { from: "start", to: "collect" },
+      { from: "collect", to: "END" },
+    ],
+  });
+
   /** 恢复到的那一版：名称与描述都是旧的（与图当前这一行不同），图合法 */
   const versionRow = {
     id: 103,
@@ -777,7 +809,7 @@ describe("版本历史的三个通道（工作流版本历史批）", () => {
     source: "human",
     name: "旧名字",
     description: "旧备注",
-    graphJson: validGraphJson,
+    graphJson: snapshotJson,
     createdAt: new Date("2026-12-20T00:00:00Z"),
   };
 
@@ -841,7 +873,8 @@ describe("版本历史的三个通道（工作流版本历史批）", () => {
     expect(prisma.graphDefinitionVersion.create).not.toHaveBeenCalled();
 
     // 乐观锁对得上：名称与描述取那一版、带 expectedVersion 落库，再记一版来源
-    // rollback；回包是 updateGraph 给的图记录
+    // rollback；回包是 updateGraph 给的图记录。图写回的是那一版的快照串、逐字节
+    // （不是图当前这一行的图——它多一个节点 report）
     vi.mocked(prisma.graphDefinition.updateMany).mockResolvedValue({
       count: 1,
     });
@@ -855,6 +888,7 @@ describe("版本历史的三个通道（工作流版本历史批）", () => {
         data: expect.objectContaining({
           name: "旧名字",
           description: "旧备注",
+          graphJson: snapshotJson,
           version: { increment: 1 },
         }),
       }),

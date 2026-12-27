@@ -3,8 +3,8 @@
  * GraphApi 的保存来源与版本历史通道（工作流版本历史批）：
  * - 本机主机：update 原样把 saveSource 交给主进程（主进程按它给这一版标来源）；
  *   三个版本通道放行、走 invoke 原通道
- * - 远程主机：update 的请求体逐字段组、不带 saveSource（无头端没有这个字段——
- *   计划期裁定 7）；三个版本通道显式拒绝（无头端没有对应端点），不落本地通道
+ * - 远程主机：update 与 create 的请求体逐字段组、不带 saveSource（无头端没有这个
+ *   字段——计划期裁定 7）；三个版本通道显式拒绝（无头端没有对应端点），不落本地通道
  * 替身：@/lib/ipc 的 invoke、host-routing/remote-catalog 的 remoteGraphSave；
  * 主机用 useHostStore.getState().switchHost 切（同 orchestration-route.test.ts）
  */
@@ -36,6 +36,14 @@ const AI_SAVED = {
   saveSource: "ai",
 } as const;
 
+/** 新建的入参：AI 编排面板新建工作流时同样带 saveSource */
+const AI_CREATED = {
+  name: "调研成文",
+  description: "备注",
+  graphJson: '{"nodes":[]}',
+  saveSource: "ai",
+} as const;
+
 /** 保存后主进程回的图记录 */
 const RECORD = {
   id: 5,
@@ -58,7 +66,7 @@ beforeEach(() => {
   useHostStore.getState().switchHost({ kind: "local" });
 });
 
-describe("GraphApi.update 的保存来源", () => {
+describe("GraphApi.update / create 的保存来源", () => {
   it("本机：update 原样把 saveSource 交给主进程", async () => {
     invoke.mockResolvedValue(RECORD);
     await expect(GraphApi.update(5, AI_SAVED)).resolves.toBe(RECORD);
@@ -73,6 +81,22 @@ describe("GraphApi.update 的保存来源", () => {
     // 与加 saveSource 之前逐字段相同：名称、描述、图、乐观锁版本号、id
     expect(remoteCatalog.remoteGraphSave).toHaveBeenCalledWith(
       { name: AI_SAVED.name, graphJson: AI_SAVED.graphJson, version: 2, id: 5 },
+      CONN_ID,
+    );
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("远程：create 的请求体同样逐字段组、不带 saveSource", async () => {
+    switchRemote();
+    remoteCatalog.remoteGraphSave.mockResolvedValue(RECORD);
+    await expect(GraphApi.create(AI_CREATED)).resolves.toBe(RECORD);
+    // 新建只有名称、描述、图三样——没有 id 与乐观锁版本号，也没有 saveSource
+    expect(remoteCatalog.remoteGraphSave).toHaveBeenCalledWith(
+      {
+        name: AI_CREATED.name,
+        description: AI_CREATED.description,
+        graphJson: AI_CREATED.graphJson,
+      },
       CONN_ID,
     );
     expect(invoke).not.toHaveBeenCalled();

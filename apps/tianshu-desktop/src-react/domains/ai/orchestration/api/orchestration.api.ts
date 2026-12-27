@@ -94,10 +94,18 @@ export interface GraphRecord {
   lastRun?: GraphLastRun;
 }
 
+/** 工作流版本历史的来源（版本行 source 列的值集；类型单份在这里，主进程
+ *  graph-versions.ts import type 后再导出） */
+export type GraphVersionSource =
+  "human" | "ai" | "tool" | "import" | "rollback";
+
 export interface GraphCreateParams {
   name: string;
   description?: string;
   graphJson: string;
+  /** 保存来源：只有 AI 编排面板带 "ai"，不填就是手工。它只是版本历史里显示的
+   *  来源标签（主进程按它记版本），不影响保存本身 */
+  saveSource?: "ai";
 }
 
 export interface GraphUpdateParams extends GraphCreateParams {

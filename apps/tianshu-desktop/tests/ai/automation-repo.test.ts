@@ -35,6 +35,9 @@ vi.mock("../../electron/commons/prisma-client", () => ({
     },
     // deleteTasks 级联（去会话化 2026-10-28：run 行删前连带删 graphRunNode）
     graphRunNode: { deleteMany: vi.fn() },
+    // deleteGraph 级联（工作流版本历史批）：版本行随图在同一事务里删——$transaction
+    // 把 prisma 自己当 tx 交回去，tx.graphDefinitionVersion 走的就是它
+    graphDefinitionVersion: { deleteMany: vi.fn() },
     session: {
       findMany: vi.fn(),
       findFirst: vi.fn(),

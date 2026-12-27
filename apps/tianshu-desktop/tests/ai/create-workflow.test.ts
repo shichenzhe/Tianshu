@@ -352,6 +352,84 @@ describe("workflow_write 更新模式（带 id）", () => {
   });
 });
 
+describe("workflow_write 落库后记一版（工作流版本历史批）", () => {
+  it("创建成功 → onSaved 恰一次带 { id, userId }，且先于 notify；失败路径（校验不过、重名）不调", async () => {
+    const stubs = createStubs();
+    // 记一版悬着不兑现：广播要等它——广播会让界面来取版本列表，次序不能反
+    let finishRecord: () => void = () => {};
+    const onSaved = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finishRecord = resolve;
+        }),
+    );
+    const notify = vi.fn();
+    const tool = makeWorkflowWriteTool({
+      ...stubs,
+      notify,
+      onSaved,
+    } as never);
+    const creating = tool.execute(CTX, {
+      name: "v-flow",
+      graphJson: VALID_GRAPH,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(onSaved).toHaveBeenCalledTimes(1);
+    expect(onSaved).toHaveBeenCalledWith({ id: 1, userId: 7 });
+    expect(notify).not.toHaveBeenCalled();
+    finishRecord();
+    const created = await creating;
+    expect(created).toContain("成功");
+    expect(notify).toHaveBeenCalledTimes(1);
+    // 校验不过（不落库）与重名冲突（不落库）都不记
+    await tool.execute(CTX, {
+      name: "bad",
+      graphJson: { version: 1, inputSchema: {}, nodes: [], edges: [] },
+    });
+    await tool.execute(CTX, { name: "v-flow", graphJson: VALID_GRAPH });
+    expect(onSaved).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledTimes(1);
+  });
+
+  it("更新成功 → onSaved 恰一次；版本冲突不调", async () => {
+    const stubs = createStubs();
+    await makeWorkflowWriteTool(stubs as never).execute(CTX, {
+      name: "uv-flow",
+      graphJson: VALID_GRAPH,
+    });
+    const onSaved = vi.fn(async () => {});
+    const update = makeWorkflowWriteTool({ ...stubs, onSaved } as never);
+    const ok = await update.execute(CTX, { id: 1, version: 1, name: "改名" });
+    expect(ok).toContain("成功");
+    expect(onSaved).toHaveBeenCalledTimes(1);
+    expect(onSaved).toHaveBeenCalledWith({ id: 1, userId: 7 });
+
+    const conflict = await update.execute(CTX, {
+      id: 1,
+      version: 9,
+      name: "x",
+    });
+    expect(toolResultText(conflict)).toContain("版本冲突");
+    expect(onSaved).toHaveBeenCalledTimes(1);
+  });
+
+  it("没注入 onSaved：照常成功，不抛", async () => {
+    const stubs = createStubs();
+    const tool = makeWorkflowWriteTool(stubs as never);
+    const created = await tool.execute(CTX, {
+      name: "no-hook-flow",
+      graphJson: VALID_GRAPH,
+    });
+    expect(created).toContain("成功");
+    const updated = await tool.execute(CTX, {
+      id: 1,
+      version: 1,
+      name: "改名",
+    });
+    expect(updated).toContain("成功");
+  });
+});
+
 describe("workflow_read（无参=清单；id/name=详情）", () => {
   it("清单态：返回用户已有图清单（id/name——iterate/subflow 引用 graphId 用）", async () => {
     const stubs = createStubs();

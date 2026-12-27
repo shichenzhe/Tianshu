@@ -8,7 +8,8 @@
  * 问题（带节点定位）回传给模型自纠重试。workflow_read 清单态供
  * iterate/subflow 引用已有图时查真实 graphId。纯 Node（禁 import
  * electron），prisma 注入可测；userId 经 ctx.sessionId 反查 session
- * （工具上下文无 userId）。落库成功经注入的 notify 广播 graphs-changed
+ * （工具上下文无 userId）。落库成功先经注入的 onSaved 记一版版本历史（工作流
+ * 版本历史批），再经注入的 notify 广播 graphs-changed
  * （渲染层列表缓存失效——工具写库绕过 IPC CRUD 的调用方 invalidate 链路）。
  * 2026-10-29 并行批并入（合并双线）：会话应用作用域（切片 C——run/read/
  * write 按会话 appId 收窄，新建图自动入应用集合）、typed 输入链（切片 D
@@ -411,7 +412,8 @@ export async function userIdOf(
   return row?.userId ?? null;
 }
 
-export function makeWorkflowWriteTool(deps: {
+/** workflow_write 的依赖（repo 构造时注入；测试注内存 stub） */
+export interface WorkflowWriteDeps {
   graphDefinition: WorkflowGraphPrismaLike;
   session: SessionPrismaLike;
   /** 会话应用作用域（切片 C）：应用会话内新建的图自动入应用集合 */
@@ -420,7 +422,25 @@ export function makeWorkflowWriteTool(deps: {
    *  全局 staleTime 30s 失效驱动，工具写库无此广播则列表页 30s 内
    *  不见新图；纯 Node 禁 electron 故经注入） */
   notify?: () => void;
-}): ToolDefinition<z.infer<typeof workflowWriteSchema>> {
+  /** 落库成功后记一版版本历史（repo 注 recordGraphVersion，来源 tool）：
+   *  新建与修改各落库成功后调一次，等它兑现后才广播。注入的函数不得抛
+   *  （记版本失败不挡保存——落库此时已经成功） */
+  onSaved?: (info: { id: number; userId: number }) => Promise<void>;
+}
+
+/** 落库成功后的两步：先等记一版，再广播。次序不能反——广播会让界面来取版本
+ *  列表，那一版还没记上就取不到 */
+async function afterGraphWritten(
+  deps: WorkflowWriteDeps,
+  info: { id: number; userId: number },
+): Promise<void> {
+  await deps.onSaved?.(info);
+  deps.notify?.();
+}
+
+export function makeWorkflowWriteTool(
+  deps: WorkflowWriteDeps,
+): ToolDefinition<z.infer<typeof workflowWriteSchema>> {
   return {
     name: "workflow_write",
     description: `新建或修改工作流（无 id=新建，name+graphJson 必填；id+version=修改，先 workflow_read 取 version；校验失败按节点/字段返回可自纠问题清单；应用会话内创建会自动加入该应用）；写操作需批准。\n${WORKFLOW_NODE_COOKBOOK}`,
@@ -471,7 +491,7 @@ export function makeWorkflowWriteTool(deps: {
             });
             appNote = `；已加入应用「${scope.name}」`;
           }
-          deps.notify?.();
+          await afterGraphWritten(deps, { id: row.id, userId });
           const hints = descriptionHints({
             description: args.description,
             inputSchema: result.value.inputSchema,
@@ -541,7 +561,7 @@ export function makeWorkflowWriteTool(deps: {
             )
           : toolError("工作流不存在（可先用 workflow_read 查询核对 id）");
       }
-      deps.notify?.();
+      await afterGraphWritten(deps, { id: args.id, userId });
       return `成功: 工作流 id=${args.id} 已更新（新 version=${args.version + 1}）${hints.length ? `\n${hints.join("\n")}` : ""}`;
     },
   };

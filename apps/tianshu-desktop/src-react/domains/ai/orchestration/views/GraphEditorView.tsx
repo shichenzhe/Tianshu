@@ -804,7 +804,8 @@ export default function GraphEditorView() {
     }
   }
 
-  /** 落库成功：带版本号 update → 基线更新 → 刷新列表（保存钮同口径） */
+  /** 落库成功：带版本号 update → 基线更新 → 刷新列表（保存钮同口径）；带
+   *  saveSource——主进程把这一版记成 AI 编排改的 */
   async function persistAiApplied(
     next: GraphJson,
     version: number,
@@ -812,6 +813,7 @@ export default function GraphEditorView() {
     const saved = await GraphApi.update(graphId, {
       ...draftSaveParams(serializeGraph(next)),
       version,
+      saveSource: "ai",
     });
     setBaseline({
       name: saved.name,

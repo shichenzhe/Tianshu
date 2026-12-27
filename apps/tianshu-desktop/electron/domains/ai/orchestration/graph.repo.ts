@@ -6,6 +6,9 @@
  * 事件（T10 留的图试运行发布点）；刷新信号由装配层在运行行创建 / 收尾后
  * 广播（graph-change-bus）；
  * cancelTestRun 手工中断在途试运行（executor 侧归一 user_aborted）。
+ * 版本历史（工作流版本历史批）：两个写入点 createGraph / updateGraph 落库后各记
+ * 一版（graph-versions.ts；对话里的 workflow_write 工具经 onSaved 记），删图连带
+ * 删版本行。
  * server twin: apps/tianshu-server/src/modules/graph/graph.repository.ts
  * （drift 守护对 graph-repository——改本文件前后跑 `npm run check:drift`，
  * 语义改动须双侧同构或显式过账基线）。
@@ -59,6 +62,11 @@ import type { GraphLastRun } from "../../../../src-react/domains/ai/orchestratio
 import { executeGraphRun, polishNodePrompt } from "./graph-executor";
 import { notifyGraphsChanged } from "./graph-change-bus";
 import { lastRunsByGraph } from "./graph-last-run";
+import {
+  recordGraphVersion,
+  saveSourceOf,
+  type GraphVersionSource,
+} from "./graph-versions";
 import {
   getRunPresets,
   recordLastInput,
@@ -168,6 +176,9 @@ export interface GraphCreateParams {
   name: string;
   description?: string;
   graphJson: string;
+  /** 保存来源：只有 AI 编排面板带 "ai"，不填就是手工。它只是版本历史里显示的
+   *  来源标签（记版本时按它标），不影响保存本身 */
+  saveSource?: "ai";
 }
 
 export interface GraphUpdateParams extends GraphCreateParams {
@@ -219,6 +230,8 @@ export default class GraphRepository {
         app: appDelegate,
         // 对话建图无前端调用方 invalidate，落库即广播列表失效
         notify: () => notifyGraphsChanged(),
+        // 对话里的新建与修改各记一版版本历史（来源 tool）；工具会等它兑现才广播
+        onSaved: (info) => recordGraphVersion(info.id, info.userId, "tool"),
       }),
       makeWorkflowReadTool({
         graphDefinition: graphDelegate,
@@ -606,6 +619,7 @@ export default class GraphRepository {
             graphJson: JSON.stringify(validated.value),
           },
           userId,
+          "import",
         );
         imported.push(item.name);
       }
@@ -721,9 +735,12 @@ export default class GraphRepository {
     }));
   }
 
+  /** 新建图落库后记第 1 版。来源缺省取参数里的 saveSource（只有 AI 面板带
+   *  "ai"）；批量包导入由 importWorkflow 显式传 "import" */
   private async createGraph(
     p: GraphCreateParams,
     userId: number,
+    source: GraphVersionSource = saveSourceOf(p),
   ): Promise<GraphRecord> {
     const graphJson = parseGraphJson(p.graphJson);
     const row = await prisma.graphDefinition.create({
@@ -734,6 +751,7 @@ export default class GraphRepository {
         userId,
       },
     });
+    await recordGraphVersion(row.id, userId, source);
     return toGraphRecord(row);
   }
 
@@ -780,15 +798,15 @@ export default class GraphRepository {
     }
   }
 
-  /** 乐观锁：前端携带的 version 与库内不符（他人已改/基于旧版编辑）→
+  /** 乐观锁落库：校验并规范化 graphJson → 带版本条件 updateMany → 读回落库后的行。
+   * 乐观锁：前端携带的 version 与库内不符（他人已改/基于旧版编辑）→
    * VERSION_CONFLICT；通过则 version+1 落库（updateMany 支持 where 带
    * 非唯一字段 version，count=0 即冲突或已不归本人） */
-  private async updateGraph(
+  private async writeGraphUpdate(
     id: number,
     p: GraphUpdateParams,
     userId: number,
-  ): Promise<GraphRecord> {
-    await this.assertGraphOwned(id, userId);
+  ): Promise<GraphRow> {
     const graphJson = parseGraphJson(p.graphJson);
     const res = await prisma.graphDefinition.updateMany({
       where: { id, userId, version: p.version },
@@ -802,9 +820,22 @@ export default class GraphRepository {
     if (res.count === 0) {
       throw new Error("VERSION_CONFLICT");
     }
-    const row = await prisma.graphDefinition.findUniqueOrThrow({
-      where: { id },
-    });
+    return prisma.graphDefinition.findUniqueOrThrow({ where: { id } });
+  }
+
+  /** 全量覆盖更新：归属校验 → 乐观锁落库 → 记一版（工作流版本历史）→ 回包。
+   *  来源缺省取参数里的 saveSource（只有 AI 面板带 "ai"）；恢复到某一版由主进程
+   *  显式传 "rollback"。记版本等完才回包：连着两次保存靠它排成先后（记不上不影响
+   *  保存——recordGraphVersion 永不抛） */
+  private async updateGraph(
+    id: number,
+    p: GraphUpdateParams,
+    userId: number,
+    source: GraphVersionSource = saveSourceOf(p),
+  ): Promise<GraphRecord> {
+    await this.assertGraphOwned(id, userId);
+    const row = await this.writeGraphUpdate(id, p, userId);
+    await recordGraphVersion(id, userId, source);
     return toGraphRecord(row);
   }
 
@@ -831,7 +862,7 @@ export default class GraphRepository {
 
   /** 删除引用检查：被本人 graph 任务 / 其他图 subflow·iterate 节点 /
    * 任务 eventJson（taskFinished→graph）引用 → GRAPH_IN_USE:清单（渲染端
-   * 按码映射文案）；无引用则先清 webhook 注册再事务先删节点行/run 后删图
+   * 按码映射文案）；无引用则先清 webhook 注册再事务先删节点行/run/版本行后删图
    * （应用层级联，SQLite 无外键，先例 automation delete）。归属前置必须
    * 有——automationRun 无 userId 列，否则他人图 id 会先删光其全部 run */
   private async deleteGraph(id: number, userId: number): Promise<void> {
@@ -881,6 +912,8 @@ export default class GraphRepository {
       await clearRunSessionOwners(tx, runIds, { graphIds: [id] });
       await tx.graphRunNode.deleteMany({ where: { runId: { in: runIds } } });
       await tx.automationRun.deleteMany({ where: { graphId: id } });
+      // 版本历史行同样手工级联（工作流版本历史批）
+      await tx.graphDefinitionVersion.deleteMany({ where: { graphId: id } });
       await tx.graphDefinition.deleteMany({ where: { id, userId } });
     });
     // run 级外置清理（A1 批 Task 2）：本图全部 run 的 checkpoint thread

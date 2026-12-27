@@ -40,6 +40,13 @@ vi.mock("../../electron/commons/prisma-client", () => ({
       groupBy: vi.fn(),
     },
     graphRunNode: { findMany: vi.fn(), deleteMany: vi.fn() },
+    // 版本历史表（工作流版本历史批）：记一版的读 / 写；删图连带删——$transaction 把
+    // prisma 自己当 tx 交回去，删除级联的 tx.graphDefinitionVersion.deleteMany 走的就是它
+    graphDefinitionVersion: {
+      findFirst: vi.fn(),
+      create: vi.fn(),
+      deleteMany: vi.fn(),
+    },
     session: { updateMany: vi.fn() },
     workspace: { findFirst: vi.fn() },
     $transaction: vi.fn(async (callback) => callback(prisma)),
@@ -81,8 +88,11 @@ vi.mock("../../electron/commons/ipc-user", () => ({
 
 import GraphRepository, {
   toGraphRecord,
+  type GraphCreateParams,
+  type GraphUpdateParams,
 } from "../../electron/domains/ai/orchestration/graph.repo";
 import prisma from "../../electron/commons/prisma-client";
+import Log from "../../electron/commons/Log";
 import { executeGraphRun } from "../../electron/domains/ai/orchestration/graph-executor";
 import { app, BrowserWindow, dialog } from "electron";
 import fs from "node:fs/promises";
@@ -90,6 +100,7 @@ import path from "node:path";
 import { graphTestInflight } from "../../electron/domains/ai/orchestration/graph-inflight";
 import { inflight } from "../../electron/domains/ai/automation/automation-inflight";
 import { unregisterWebhook } from "../../electron/domains/ai/orchestration/webhook-server";
+import { buildWorkflowBundle } from "../../electron/domains/ai/orchestration/workflow-bundle";
 
 /** 测试用户 id（graphDefinition 按 userId 隔离，repo 方法末位参数） */
 const UID = 1;
@@ -341,6 +352,7 @@ describe("deleteGraph 删除引用检查", () => {
     ] as never);
     vi.mocked(prisma.graphRunNode.deleteMany).mockClear();
     vi.mocked(prisma.automationRun.deleteMany).mockClear();
+    vi.mocked(prisma.graphDefinitionVersion.deleteMany).mockClear();
     const repo = new GraphRepository();
     await repo["deleteGraph"](5, UID);
     // 节点行先取 id 集合再同事务删除（graphRunNode 无 graphId 列）
@@ -358,6 +370,16 @@ describe("deleteGraph 删除引用检查", () => {
       where: { id: 5, userId: UID },
     });
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    // 版本行随图在同一事务里删，排在删图行之前（没有外键，手工级联）
+    expect(prisma.graphDefinitionVersion.deleteMany).toHaveBeenCalledWith({
+      where: { graphId: 5 },
+    });
+    expect(
+      vi.mocked(prisma.graphDefinitionVersion.deleteMany).mock
+        .invocationCallOrder[0],
+    ).toBeLessThan(
+      vi.mocked(prisma.graphDefinition.deleteMany).mock.invocationCallOrder[0],
+    );
     // 级联顺序：节点行删除先于 run 删除（run 删后 id 集合即失效）
     expect(
       vi.mocked(prisma.graphRunNode.deleteMany).mock.invocationCallOrder[0],
@@ -541,6 +563,207 @@ describe("createGraph 校验拒绝（保存期即拒）", () => {
         userId: UID,
       }),
     });
+  });
+});
+
+describe("落库后记一版（工作流版本历史批）", () => {
+  /** 归属校验与记版本读到的图行都是这一行；这个图还没有版本 */
+  function mockSavedGraph() {
+    vi.mocked(prisma.graphDefinition.findFirst).mockResolvedValue(
+      graphRow as never,
+    );
+    vi.mocked(prisma.graphDefinition.findUniqueOrThrow).mockResolvedValue(
+      graphRow as never,
+    );
+    vi.mocked(prisma.graphDefinitionVersion.findFirst).mockResolvedValue(null);
+  }
+
+  /** 记版本那一步 create 恰好被调一次时它收到的 data */
+  function recorded() {
+    const calls = vi.mocked(prisma.graphDefinitionVersion.create).mock.calls;
+    expect(calls).toHaveLength(1);
+    return calls[0][0].data;
+  }
+
+  /** 撤掉挂到版本表替身上的实现——这个文件的替身历史跨用例累积，挂起的 Promise
+   *  （「回包在记版本之后」那条用的）不能留到后面的用例 */
+  function resetVersionMocks() {
+    for (const mock of [
+      prisma.graphDefinitionVersion.findFirst,
+      prisma.graphDefinitionVersion.create,
+      prisma.graphDefinitionVersion.deleteMany,
+    ]) {
+      vi.mocked(mock).mockReset();
+    }
+  }
+
+  beforeEach(() => {
+    resetVersionMocks();
+    mockSavedGraph();
+    vi.mocked(prisma.graphDefinition.create).mockClear();
+    vi.mocked(prisma.graphDefinition.create).mockResolvedValue(
+      graphRow as never,
+    );
+    vi.mocked(prisma.graphDefinition.updateMany).mockResolvedValue({
+      count: 1,
+    });
+  });
+
+  afterEach(resetVersionMocks);
+
+  it("createGraph：合法图落库后记第 1 版、来源 human；带 saveSource: ai 的参数来源是 ai；别的值按 human", async () => {
+    const repo = new GraphRepository();
+    await repo["createGraph"](
+      { name: "调研成文", graphJson: validGraphJson },
+      UID,
+    );
+    expect(recorded()).toMatchObject({
+      userId: UID,
+      graphId: 5,
+      version: 1,
+      source: "human",
+      name: "调研成文",
+      description: null,
+      graphJson: validGraphJson,
+    });
+
+    vi.mocked(prisma.graphDefinitionVersion.create).mockClear();
+    await repo["createGraph"](
+      { name: "调研成文", graphJson: validGraphJson, saveSource: "ai" },
+      UID,
+    );
+    expect(recorded()).toMatchObject({ version: 1, source: "ai" });
+
+    // 渲染层只该带 ai；带了别的值一律按手工（它只是版本历史里的来源标签）
+    vi.mocked(prisma.graphDefinitionVersion.create).mockClear();
+    const rogueSource = {
+      name: "调研成文",
+      graphJson: validGraphJson,
+      saveSource: "tool",
+    } as unknown as GraphCreateParams;
+    await repo["createGraph"](rogueSource, UID);
+    expect(recorded()).toMatchObject({ version: 1, source: "human" });
+  });
+
+  it("updateGraph：不传来源记 human；saveSource: ai 记 ai；显式传 rollback 记 rollback（恢复要用的那个口）", async () => {
+    const repo = new GraphRepository();
+    await repo["updateGraph"](
+      5,
+      { name: "调研成文", graphJson: validGraphJson, version: 1 },
+      UID,
+    );
+    expect(recorded()).toMatchObject({
+      userId: UID,
+      graphId: 5,
+      version: 1,
+      source: "human",
+    });
+
+    vi.mocked(prisma.graphDefinitionVersion.create).mockClear();
+    await repo["updateGraph"](
+      5,
+      {
+        name: "调研成文",
+        graphJson: validGraphJson,
+        version: 1,
+        saveSource: "ai",
+      },
+      UID,
+    );
+    expect(recorded()).toMatchObject({ source: "ai" });
+
+    // 第四个参数是主进程内部的口（恢复用）：updateGraph 是私有方法，经类型断言调
+    vi.mocked(prisma.graphDefinitionVersion.create).mockClear();
+    const withSource = repo as unknown as {
+      updateGraph: (
+        id: number,
+        p: GraphUpdateParams,
+        userId: number,
+        source: string,
+      ) => Promise<unknown>;
+    };
+    await withSource.updateGraph(
+      5,
+      { name: "调研成文", graphJson: validGraphJson, version: 1 },
+      UID,
+      "rollback",
+    );
+    expect(recorded()).toMatchObject({ source: "rollback" });
+  });
+
+  it("VERSION_CONFLICT 与校验不过：不记版本", async () => {
+    const repo = new GraphRepository();
+    vi.mocked(prisma.graphDefinition.updateMany).mockResolvedValue({
+      count: 0,
+    });
+    await expect(
+      repo["updateGraph"](
+        5,
+        { name: "调研成文", graphJson: validGraphJson, version: 1 },
+        UID,
+      ),
+    ).rejects.toThrowError("VERSION_CONFLICT");
+    // 校验在落库之前：不合法的图连库都不进，更不记版本
+    await expect(
+      repo["updateGraph"](
+        5,
+        { name: "调研成文", graphJson: "{oops", version: 1 },
+        UID,
+      ),
+    ).rejects.toThrowError("graphJson 不是合法 JSON");
+    await expect(
+      repo["createGraph"]({ name: "坏图", graphJson: "{oops" }, UID),
+    ).rejects.toThrowError("graphJson 不是合法 JSON");
+    expect(prisma.graphDefinitionVersion.create).not.toHaveBeenCalled();
+  });
+
+  it("记版本出错不挡保存：记版本的 create 拒绝，createGraph 照旧回记录、Log.warn 被调", async () => {
+    vi.mocked(prisma.graphDefinitionVersion.create).mockRejectedValueOnce(
+      new Error("database is locked"),
+    );
+    vi.mocked(Log.warn).mockClear();
+    const repo = new GraphRepository();
+    await expect(
+      repo["createGraph"]({ name: "调研成文", graphJson: validGraphJson }, UID),
+    ).resolves.toMatchObject({ id: 5, name: "调研成文" });
+    expect(prisma.graphDefinition.create).toHaveBeenCalledTimes(1);
+    expect(Log.warn).toHaveBeenCalledTimes(1);
+  });
+
+  it("保存的回包在记版本之后：记版本没兑现之前保存不回包（连着两次保存靠它排成先后）", async () => {
+    let finishRecord: (value: unknown) => void = () => {};
+    vi.mocked(prisma.graphDefinitionVersion.create).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishRecord = resolve;
+        }) as never,
+    );
+    const repo = new GraphRepository();
+    const savings = [
+      () =>
+        repo["createGraph"](
+          { name: "调研成文", graphJson: validGraphJson },
+          UID,
+        ),
+      () =>
+        repo["updateGraph"](
+          5,
+          { name: "调研成文", graphJson: validGraphJson, version: 1 },
+          UID,
+        ),
+    ];
+    for (const saving of savings) {
+      let settled = false;
+      const pending = saving().then((record) => {
+        settled = true;
+        return record;
+      });
+      // 落库那几步都已兑现（各自的 await 都放行了），只差记版本
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(settled).toBe(false);
+      finishRecord(undefined);
+      await expect(pending).resolves.toMatchObject({ id: 5 });
+    }
   });
 });
 
@@ -985,6 +1208,55 @@ describe("exportWorkflow / importWorkflow（导入导出）", () => {
     expect(result).toMatchObject({ ok: false });
     expect((result as { reason: string }).reason).toContain("图校验未通过");
     await fs.rm(invalid, { force: true });
+  });
+
+  it("导入：批量包里的图落库后记第 1 版、来源 import（版本历史的来源标签）", async () => {
+    const bundle = path.join(
+      app.getPath("userData"),
+      `bundle-${Date.now()}.json`,
+    );
+    await fs.writeFile(
+      bundle,
+      JSON.stringify(
+        buildWorkflowBundle([{ name: "包里的图", graphJson: validGraphJson }]),
+      ),
+      "utf-8",
+    );
+    vi.mocked(dialog.showOpenDialog).mockResolvedValue({
+      canceled: false,
+      filePaths: [bundle],
+    } as never);
+    // 名称去重要读现有图名；记版本读回的是刚建的那一行，这个图还没有版本
+    vi.mocked(prisma.graphDefinition.findMany).mockResolvedValue([] as never);
+    const importedRow = { ...graphRow, id: 61, name: "包里的图" };
+    vi.mocked(prisma.graphDefinition.create).mockResolvedValue(
+      importedRow as never,
+    );
+    vi.mocked(prisma.graphDefinition.findFirst).mockResolvedValue(
+      importedRow as never,
+    );
+    vi.mocked(prisma.graphDefinitionVersion.findFirst).mockResolvedValue(null);
+    vi.mocked(prisma.graphDefinitionVersion.create).mockReset();
+    try {
+      const repo = new GraphRepository();
+      const result = await repo.importWorkflow(UID);
+      expect(result).toMatchObject({
+        ok: true,
+        kind: "bundle",
+        imported: ["包里的图"],
+      });
+      expect(prisma.graphDefinitionVersion.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          userId: UID,
+          graphId: 61,
+          version: 1,
+          source: "import",
+          name: "包里的图",
+        }),
+      });
+    } finally {
+      await fs.rm(bundle, { force: true });
+    }
   });
 });
 

@@ -660,6 +660,12 @@ describe("GraphEditorView 保存时序", () => {
       "/module/ai/graphs/42",
       expect.anything(),
     );
+    // 保存钮的保存不带来源：只有 AI 面板带 saveSource，主进程把它按手工记版本
+    const createCall = invokeMock.mock.calls.find(
+      ([channel]) => channel === "orchestration:create",
+    );
+    expect(createCall).toBeTruthy();
+    expect(createCall![1]).not.toHaveProperty("saveSource");
 
     act(() => finishInvalidate?.());
     await waitFor(() =>
@@ -799,6 +805,8 @@ describe("GraphEditorView AI 改动应用与落库", () => {
     expect(channel).toBe("orchestration:update");
     expect(id).toBe(42);
     expect(params.version).toBe(1);
+    // AI 面板的保存带来源 ai（只是版本历史里显示的来源标签）
+    expect(params.saveSource).toBe("ai");
     const saved = JSON.parse(params.graphJson as string);
     expect(
       saved.nodes.find((node: { id: string }) => node.id === "collect").prompt,

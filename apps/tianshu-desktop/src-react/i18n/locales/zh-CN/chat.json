@@ -201,7 +201,12 @@
     "remember": "存入记忆",
     "rememberHint": "把这条消息存入长期记忆",
     "rememberDone": "已存入记忆",
-    "rememberFailed": "存入记忆失败"
+    "rememberFailed": "存入记忆失败",
+    "truncatedLimited": "输出达到长度上限（{{limit}} tokens），后面的内容被截断了。",
+    "truncatedUnlimited": "没有设置输出上限，用的是服务商的默认上限，后面的内容被截断了。",
+    "truncatedFromAssistant": "上限来自助手设置。",
+    "truncatedAdjust": "调整输出上限",
+    "truncatedSetup": "设置输出上限"
   },
   "codeBlock": {
     "copy": "复制代码",

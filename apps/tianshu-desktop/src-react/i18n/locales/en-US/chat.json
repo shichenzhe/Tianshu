@@ -201,7 +201,12 @@
     "remember": "Save to memory",
     "rememberHint": "Save this message to long-term memory",
     "rememberDone": "Saved to memory",
-    "rememberFailed": "Failed to save to memory"
+    "rememberFailed": "Failed to save to memory",
+    "truncatedLimited": "The output hit the length limit ({{limit}} tokens) and the rest was cut off.",
+    "truncatedUnlimited": "No output limit is set, so the provider's default limit applied and the rest was cut off.",
+    "truncatedFromAssistant": "The limit comes from the assistant's settings.",
+    "truncatedAdjust": "Adjust output limit",
+    "truncatedSetup": "Set output limit"
   },
   "codeBlock": {
     "copy": "Copy code",

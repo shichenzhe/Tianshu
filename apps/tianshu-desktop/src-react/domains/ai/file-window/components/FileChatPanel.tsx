@@ -31,6 +31,7 @@ import ChatPane, {
   type SessionResolverResult,
 } from "@/domains/ai/chat/components/ChatPane";
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
+import { openRouteInMainWindow } from "@/domains/ai/chat/lib/open-main-route";
 import {
   blobToBase64,
   isOverLimit,
@@ -176,12 +177,11 @@ export default function FileChatPanel({ tabId }: { tabId: string }) {
     [tab?.contentKind, t],
   );
 
-  // ChatPane 设置类入口（跨窗导航）：聚焦主窗跳对应路由（失败静默）
+  // ChatPane 设置类入口（跨窗导航）：聚焦主窗跳对应路由（失败静默；出口与
+  // 聊天消息的截断提示同一份 open-main-route）
   const handleOpenSettings = useCallback(
     (target: "providers" | "assistants" | "mcp") => {
-      void invoke("fileWindow:openRoute", {
-        hash: SETTINGS_ROUTE[target],
-      }).catch(() => undefined);
+      openRouteInMainWindow(SETTINGS_ROUTE[target]);
     },
     [],
   );

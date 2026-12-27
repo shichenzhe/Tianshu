@@ -28,6 +28,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import AssistantApi from "../../api/assistant.api";
 import { ModelApi } from "../../api/model.api";
 import { MemoryApi } from "@/domains/app-settings/api/memory.api";
 import { parseBlocks, type MessageBlock } from "../model/blocks";
@@ -37,7 +38,9 @@ import { formatMessageTime } from "../lib/message-time";
 import { renderHitMarks } from "../lib/search-highlight";
 import type { BlockHit, HitRange } from "../lib/hit-positions";
 import { detectPseudoToolCallText } from "../lib/pseudo-tool-call";
+import { planTruncatedNotice, truncatedMarkOf } from "../lib/truncated-notice";
 import { useSessionSearchStore } from "../../store/session-search.store";
+import { useHostStore } from "../../host-routing/host.store";
 import type { MessageRecord } from "../../api/session.api";
 import ThinkingPanel from "./ThinkingPanel";
 import MarkdownView from "./MarkdownView";
@@ -50,6 +53,7 @@ import ChartViewCard from "./ChartViewCard";
 import ConfirmFormCard from "./ConfirmFormCard";
 import MemberReportCard from "./MemberReportCard";
 import PseudoToolCallNotice from "./PseudoToolCallNotice";
+import OutputTruncatedNotice from "./OutputTruncatedNotice";
 import { MessageImage } from "./MessageImage";
 import MessageFileRef from "./MessageFileRef";
 import SkillRefCard from "./SkillRefCard";
@@ -316,6 +320,23 @@ function MessageItemImpl({
       message.modelId !== undefined,
     staleTime: 300_000,
   });
+  // 输出截断提示（输出长度上限设计 §5.4）：标记在收尾时才有（记在块上），
+  // 流式中不出；链接去向按模型 / 助手当前设置判断，远程主机只出文字
+  const remoteHost = useHostStore((s) => s.activeHost.kind === "remote");
+  const blocks =
+    message.role === "assistant"
+      ? (parsedBlocks ?? parseBlocks(message.blocks))
+      : [];
+  const truncatedMark = truncatedMarkOf(blocks);
+  const assistantsQuery = useQuery({
+    queryKey: ["assistants"],
+    queryFn: () => AssistantApi.list(),
+    enabled:
+      truncatedMark !== undefined &&
+      !remoteHost &&
+      message.assistantId !== undefined,
+    staleTime: 60_000,
+  });
   const modelName =
     (message.modelId !== undefined
       ? remoteModelName?.(message.modelId)
@@ -512,7 +533,6 @@ function MessageItemImpl({
     );
   }
 
-  const blocks = parsedBlocks ?? parseBlocks(message.blocks);
   const grouped = groupBlocks(blocks);
   const showRegenerate = !streaming && Boolean(onRegenerate);
 
@@ -536,6 +556,20 @@ function MessageItemImpl({
       hitsByBlock.set(hit.blockIdx, [hit]);
     }
   }
+
+  const truncatedPlan =
+    truncatedMark && !streaming
+      ? planTruncatedNotice({
+          remote: remoteHost,
+          outputLimit: truncatedMark.outputLimit,
+          modelMaxTokens: modelsQuery.data?.find(
+            (model) => model.id === message.modelId,
+          )?.maxTokens,
+          assistantMaxTokens: assistantsQuery.data?.find(
+            (assistant) => assistant.id === message.assistantId,
+          )?.maxTokens,
+        })
+      : null;
 
   const handleCopy = () =>
     copyText(grouped.texts.map((block) => block.text).join("\n"));
@@ -636,6 +670,13 @@ function MessageItemImpl({
             />
           );
         })}
+        {truncatedPlan && (
+          <OutputTruncatedNotice
+            plan={truncatedPlan}
+            limit={truncatedMark?.outputLimit}
+            modelId={message.modelId}
+          />
+        )}
         {grouped.usage && (
           <UsageBlockView
             input={grouped.usage.input}

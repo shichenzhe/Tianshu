@@ -25,6 +25,7 @@ import {
   pasteGraphSlice,
   readGraphClipboard,
   readTemplatePrefill,
+  reloadedJsonText,
   saveGraphClipboard,
   suggestHttpBodyType,
   SWITCHABLE_NODE_KINDS,
@@ -191,6 +192,44 @@ describe("序列化与规范化", () => {
 
   it("canonicalJson 解析失败原样返回（保守视为有变更）", () => {
     expect(canonicalJson("not-json")).toBe("not-json");
+  });
+});
+
+describe("reloadedJsonText（重载后 JSON 文本框换不换）", () => {
+  /** 重载后的图：与编辑器装载同一个来路——过一遍 parseOrKeep（zod 补默认值、定键序） */
+  const loaded = parseOrKeep(JSON.stringify(validJson)).parsed!;
+
+  it("reloadedJsonText：内容相同（排版不同）回 null；内容不同回重载后的图", () => {
+    // 紧凑串、两格缩进串：解析后内容相同，不算不同
+    expect(reloadedJsonText(loaded, JSON.stringify(validJson))).toBeNull();
+    expect(reloadedJsonText(loaded, serializeGraph(loaded))).toBeNull();
+    // 顶层键序不同：解析后内容相同，也不换
+    const reordered = JSON.stringify({
+      edges: validJson.edges,
+      nodes: validJson.nodes,
+      inputSchema: validJson.inputSchema,
+      version: validJson.version,
+    });
+    expect(reloadedJsonText(loaded, reordered)).toBeNull();
+    // 内容不同：回重载后的图，两格缩进（文本框平时的写法；与规范形态同一串）
+    const changed = parseOrKeep(
+      JSON.stringify({
+        ...validJson,
+        nodes: validJson.nodes.slice(0, 1),
+        edges: [],
+      }),
+    ).parsed!;
+    expect(reloadedJsonText(changed, serializeGraph(loaded))).toBe(
+      serializeGraph(changed),
+    );
+    expect(reloadedJsonText(changed, serializeGraph(loaded))).toBe(
+      canonicalJson(JSON.stringify(changed)),
+    );
+  });
+
+  it("文本框解析不了回重载后的图", () => {
+    expect(reloadedJsonText(loaded, "{not json")).toBe(serializeGraph(loaded));
+    expect(reloadedJsonText(loaded, "")).toBe(serializeGraph(loaded));
   });
 });
 

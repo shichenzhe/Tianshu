@@ -509,6 +509,17 @@ export function canonicalJson(raw: string): string {
   return parsed ? serializeGraph(parsed) : raw;
 }
 
+/** 重载后 JSON 文本框该不该换：文本框的内容（按解析后的内容比，不看排版）与重载后的图不同
+ *  才换，返回该换成的文本；相同回 null。next 与装载时的基线同一算式；文本框解析不了时
+ *  canonicalJson 原样返回，自然算不同 */
+export function reloadedJsonText(
+  loaded: GraphJson,
+  jsonRaw: string,
+): string | null {
+  const next = canonicalJson(JSON.stringify(loaded));
+  return canonicalJson(jsonRaw) === next ? null : next;
+}
+
 const TEMPLATE_PREFILL_KEY = "tianshu:graph-template-prefill";
 
 /** 预填快照存储抽象（注入便于单测；组件传 sessionStorage） */

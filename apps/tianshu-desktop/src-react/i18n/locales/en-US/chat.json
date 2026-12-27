@@ -1664,6 +1664,70 @@
       "rerunWithInput": "Rerun with same inputs",
       "inputLoaded": "Inputs from that run loaded",
       "resumeSent": "Resume started"
+    },
+    "versions": {
+      "open": "Version history",
+      "title": "Version history",
+      "loading": "Loading version history…",
+      "loadFailed": "Failed to load version history: {{message}}",
+      "empty": "This workflow has no versions yet",
+      "versionLabel": "Version {{version}}",
+      "current": "Current",
+      "noSummary": "—",
+      "first": "This is the first version — there is no earlier version to compare with",
+      "noCompare": "One of the two versions cannot be parsed, so they cannot be compared",
+      "detailFailed": "Failed to load this version: {{message}}",
+      "versionGone": "This version no longer exists; the list has been refreshed",
+      "restore": "Restore this version",
+      "restoreLatest": "This is the current content",
+      "restoreSaveFirst": "Save or discard your changes first",
+      "restoreTitle": "Restore version {{version}}?",
+      "restoreBody": "The current content will be replaced by version {{version}} and saved as a new version. Earlier versions are kept.",
+      "restoreConfirm": "Restore",
+      "restored": "Restored version {{version}}",
+      "restoreInvalid": "This version no longer passes validation and cannot be restored",
+      "changeRow": "{{field}}: {{before}} → {{after}}",
+      "edgeLine": "{{from}} → {{to}}",
+      "source": {
+        "human": "Saved",
+        "ai": "AI panel",
+        "tool": "Chat assistant",
+        "import": "Imported",
+        "rollback": "Restored"
+      },
+      "summary": {
+        "nodesAdded": "{{n}} nodes added",
+        "nodesRemoved": "{{n}} nodes removed",
+        "nodesChanged": "{{n}} nodes changed",
+        "edgesAdded": "{{n}} connections added",
+        "edgesRemoved": "{{n}} connections removed",
+        "edgesChanged": "{{n}} connections re-routed",
+        "graph": "Changed: {{fields}}",
+        "none": "No changes",
+        "sep": ", ",
+        "listSep": ", "
+      },
+      "field": {
+        "name": "Name",
+        "description": "Description",
+        "inputSchema": "Input variables",
+        "endPosition": "END node position"
+      },
+      "diff": {
+        "graphTitle": "Graph info",
+        "nodesTitle": "Node changes",
+        "edgesTitle": "Connection changes",
+        "added": "Added",
+        "removed": "Removed",
+        "changed": "Changed",
+        "edgeAdded": "Added",
+        "edgeRemoved": "Removed",
+        "edgeChanged": "Condition {{before}} → {{after}}",
+        "inputsAdded": "Added: {{names}}",
+        "inputsRemoved": "Removed: {{names}}",
+        "inputsChanged": "Changed: {{names}}",
+        "none": "No changes"
+      }
     }
   },
   "panel": {

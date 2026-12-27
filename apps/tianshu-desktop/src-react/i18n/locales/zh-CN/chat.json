@@ -1664,6 +1664,70 @@
       "rerunWithInput": "用相同输入再跑一次",
       "inputLoaded": "已载入那次运行的输入",
       "resumeSent": "已发起断点续跑"
+    },
+    "versions": {
+      "open": "历史版本",
+      "title": "历史版本",
+      "loading": "正在读取版本历史…",
+      "loadFailed": "版本历史读取失败：{{message}}",
+      "empty": "这个工作流还没有版本记录",
+      "versionLabel": "第 {{version}} 版",
+      "current": "当前",
+      "noSummary": "—",
+      "first": "这是第一个版本，没有可对照的上一版",
+      "noCompare": "有一版的内容解析不了，无法对照",
+      "detailFailed": "这一版的差异读取失败：{{message}}",
+      "versionGone": "这一版已不在了，列表已刷新",
+      "restore": "恢复到此版本",
+      "restoreLatest": "这就是当前内容",
+      "restoreSaveFirst": "先保存或放弃当前修改",
+      "restoreTitle": "恢复到第 {{version}} 版？",
+      "restoreBody": "当前内容会被第 {{version}} 版替换，并记为一个新版本；已有的版本记录都还在。",
+      "restoreConfirm": "恢复",
+      "restored": "已恢复到第 {{version}} 版",
+      "restoreInvalid": "这一版的内容按现在的规则校验不通过，恢复不了",
+      "changeRow": "{{field}}：{{before}} → {{after}}",
+      "edgeLine": "{{from}} → {{to}}",
+      "source": {
+        "human": "手工保存",
+        "ai": "AI 编排",
+        "tool": "对话中的助手",
+        "import": "导入",
+        "rollback": "恢复"
+      },
+      "summary": {
+        "nodesAdded": "新增 {{n}} 个节点",
+        "nodesRemoved": "删除 {{n}} 个节点",
+        "nodesChanged": "修改 {{n}} 个节点",
+        "edgesAdded": "新增 {{n}} 条连线",
+        "edgesRemoved": "删除 {{n}} 条连线",
+        "edgesChanged": "{{n}} 条连线条件变化",
+        "graph": "改了{{fields}}",
+        "none": "没有变化",
+        "sep": "，",
+        "listSep": "、"
+      },
+      "field": {
+        "name": "名称",
+        "description": "描述",
+        "inputSchema": "输入变量",
+        "endPosition": "END 节点位置"
+      },
+      "diff": {
+        "graphTitle": "图信息",
+        "nodesTitle": "节点变化",
+        "edgesTitle": "连线变化",
+        "added": "新增",
+        "removed": "删除",
+        "changed": "修改",
+        "edgeAdded": "新增",
+        "edgeRemoved": "删除",
+        "edgeChanged": "条件 {{before}} → {{after}}",
+        "inputsAdded": "新增 {{names}}",
+        "inputsRemoved": "删除 {{names}}",
+        "inputsChanged": "改动 {{names}}",
+        "none": "没有变化"
+      }
     }
   },
   "panel": {

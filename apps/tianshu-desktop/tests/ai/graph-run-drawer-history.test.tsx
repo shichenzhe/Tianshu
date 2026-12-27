@@ -3,7 +3,7 @@
  * 运行抽屉的「最近运行」表（工作流列表第 2 批）：紧凑表格——时间 / 触发方式 / 耗时 / 状态 / 查看；
  * 点行（或「查看」）把那次运行交给抽屉载入；选中的行标出来；超过一页才出翻页条。
  * 带输入的行多一个「用相同输入再跑一次」（第 3 批），只把输入交给抽屉、不触发行点击。
- * 「带着输入」看这一行的输入里有没有当前声明的字段带着可载入的值（合并后补充修复，
+ * 「带着输入」看这一行的输入里有没有当前声明的字段带着值（合并后补充修复，
  * 2026-12-27）：事件 / webhook 触发的运行存的往往不是工作流的变量，这样的行不出按钮。
  * 真实 i18n（zh-CN）据文案断言。
  */
@@ -34,9 +34,12 @@ import type { GraphRunPage } from "../../src-react/domains/ai/orchestration/api/
 import type { NormalizedInputField } from "../../src-react/domains/ai/orchestration/api/graph.schema";
 import { GraphRunDrawerHistory } from "../../src-react/domains/ai/orchestration/components/graph-run-drawer-history";
 
-/** 图声明的一个必填字符串变量 q（字段对象的形状同 NormalizedInputField） */
+/** 图声明的变量：必填字符串 q、数字 n（字段对象的形状同 NormalizedInputField）。
+ *  第二轮起声明字段的值按入口归一的规则转回——字符串字段遇上数字值（{"q":1}）会转成
+ *  "1" 而算带着输入，「转不回」的行要用数字字段配非数字文本 */
 const FIELDS: NormalizedInputField[] = [
   { key: "q", type: "string", required: true },
+  { key: "n", type: "number", required: false },
 ];
 
 const row = (id: number, over: Partial<RunRecord> = {}): RunRecord => ({
@@ -319,12 +322,12 @@ describe("GraphRunDrawerHistory", () => {
 
   // —— 以下合并后补充修复（2026-12-27）：按钮出不出看这一行的输入对不对得上当前声明的字段 ——
 
-  it("输入对不上工作流变量的行不出「用相同输入再跑一次」：事件触发的运行存的是事件载荷、值的类型对不上的也不算", async () => {
+  it("输入对不上工作流变量的行不出「用相同输入再跑一次」：事件触发的运行存的是事件载荷、转不回的值也不算", async () => {
     api.runs.mockResolvedValue({
       total: 2,
       items: [
         row(1, { triggerType: "event", inputJson: '{"outcome":"success"}' }),
-        row(2, { inputJson: '{"q":1}' }),
+        row(2, { inputJson: '{"n":"abc"}' }),
       ],
     });
     mount(null, { onRerunInputs: vi.fn() });

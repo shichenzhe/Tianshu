@@ -8,9 +8,10 @@ import {
   mapIpcError,
   unwrapIpcError,
 } from "@/domains/ai/chat/lib/error-message";
-import type {
-  GraphInputValue,
-  NormalizedInputField,
+import {
+  normalizeGraphInputs,
+  type GraphInputValue,
+  type NormalizedInputField,
 } from "../api/graph.schema";
 import { initialFieldValue, type RunText } from "./graph-run-input";
 
@@ -64,8 +65,8 @@ function formValueOf(
 }
 
 /** 载荷里的值类型对得上字段的类型：json 收容器（对象或数组）、boolean 收布尔、number 收
- *  有限数、其余（string / enum / date）收字符串。回填（typedFormValueOf）与判「这一行带着
- *  输入」（rerunInputsOf）共用这一条——两处只差空串：回填时照收，判带着输入时不算 */
+ *  有限数、其余（string / enum / date）收字符串。回填（typedFormValueOf）按它收；判「这一行
+ *  带着输入」（rerunInputsOf）另按入口归一的规则把值转回类型，转回的值本来就对得上这里 */
 function isTypedValue(
   field: NormalizedInputField,
   value: unknown,
@@ -119,12 +120,16 @@ export function parseRunInputs(
 }
 
 /** 这一行算不算「带着输入」——「用相同输入再跑一次」出不出（合并后补充修复，2026-12-27）：
- *  运行行的 inputJson 里至少有一个当前声明的字段带着可载入的值，才回解析出的整个对象
- *  （交给 formValuesOf 去挑）；否则回 null。可载入 = 键是载荷的自有属性（下标读会读到
- *  继承属性——字段键是 __proto__ 而载荷里没有时会读到 Object.prototype）、值的类型对得上
- *  字段类型（isTypedValue，与回填同源）、且不是空串。执行核给每次运行都存输入：事件触发
- *  存的是事件载荷（{outcome}）、webhook 触发存的是请求体——图没有声明同名变量时这些行
- *  原先也出按钮，点了表单一点没变却提示「已载入那次运行的输入」 */
+ *  运行行的 inputJson 里至少有一个当前声明的字段带着值，才回 `{ ...解析出的原对象,
+ *  ...转回后的声明字段 }`（交给 formValuesOf 去挑）；否则回 null。
+ *  - 声明字段的值先按入口归一的规则转回类型（normalizeGraphInputs，规则单份）：webhook
+ *    触发的运行把请求体的非字符串值 JSON 化成字符串存（`{"n": 1}` 存成 `{"n":"1"}`），那次
+ *    运行用的就是转回后的值——数字 / 布尔 / 容器 / 归一后的日期串 / 字符串；
+ *  - 键不是载荷的自有属性（下标读会读到继承属性——字段键是 __proto__ 而载荷里没有时会
+ *    读到 Object.prototype）、值是空串 / null / undefined（归一对缺值会填默认值，这里不要）、
+ *    或归一不通过：这个字段不算带着输入。没在载荷里的声明字段不补默认值。
+ *  执行核给每次运行都存输入：事件触发存的是事件载荷（{outcome}）——图没有声明同名变量时
+ *  这些行原先也出按钮，点了表单一点没变却提示「已载入那次运行的输入」 */
 export function rerunInputsOf(
   fields: readonly NormalizedInputField[],
   raw: string | null | undefined,
@@ -133,19 +138,41 @@ export function rerunInputsOf(
   if (!inputs) {
     return null;
   }
-  return fields.some((field) => carriesInput(field, inputs)) ? inputs : null;
+  const carried = carriedInputsOf(fields, inputs);
+  return carried ? { ...inputs, ...carried } : null;
 }
 
-/** 字段在载荷里带着可载入的值（判据见 rerunInputsOf） */
-function carriesInput(
+/** 声明字段里在载荷中带着值的那些（键 → 转回后的值，判据见 carriedValueOf）；一个都没有
+ *  是 null。用 Object.fromEntries 落键——字段键是 __proto__ 时下标赋值会改掉原型 */
+function carriedInputsOf(
+  fields: readonly NormalizedInputField[],
+  inputs: Record<string, unknown>,
+): Record<string, GraphInputValue> | null {
+  const carried: [string, GraphInputValue][] = [];
+  for (const field of fields) {
+    const value = carriedValueOf(field, inputs);
+    if (value !== undefined) {
+      carried.push([field.key, value]);
+    }
+  }
+  return carried.length > 0 ? Object.fromEntries(carried) : null;
+}
+
+/** 声明字段在载荷里带着的值（按入口归一的规则转回类型）；不算带着输入时是 undefined
+ *  （判据见 rerunInputsOf） */
+function carriedValueOf(
   field: NormalizedInputField,
   inputs: Record<string, unknown>,
-): boolean {
+): GraphInputValue | undefined {
   if (!Object.hasOwn(inputs, field.key)) {
-    return false;
+    return undefined;
   }
-  const value = inputs[field.key];
-  return value !== "" && isTypedValue(field, value);
+  const raw = inputs[field.key];
+  if (raw === "" || raw === null || raw === undefined) {
+    return undefined;
+  }
+  const result = normalizeGraphInputs([field], { [field.key]: raw });
+  return result.ok ? result.inputs[field.key] : undefined;
 }
 
 /** 对象（数组不算——inputs 是键值记录） */

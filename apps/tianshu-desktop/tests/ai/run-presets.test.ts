@@ -4,7 +4,8 @@
  * 执行日开关（第 3 批终审修复）：带出上次输入与载入预设时，默认值是 today 的日期字段
  * 取当天而不是载荷里的。
  * rerunInputsOf（合并后补充修复，2026-12-27）：「用相同输入再跑一次」出不出——这一行的
- * 输入里至少有一个当前声明的字段带着可载入的值才算带着输入。
+ * 输入里至少有一个当前声明的字段带着值才算带着输入。第二轮：声明字段的值先按入口归一的
+ * 规则转回类型（webhook 触发的运行把非字符串值 JSON 化成字符串存）。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -19,7 +20,10 @@ import {
   PRESET_LIMIT as MAIN_LIMIT,
   PRESET_NAME_LIMIT as MAIN_NAME_LIMIT,
 } from "../../electron/domains/ai/orchestration/graph-run-presets";
-import type { NormalizedInputField } from "../../src-react/domains/ai/orchestration/api/graph.schema";
+import {
+  normalizeGraphInputs,
+  type NormalizedInputField,
+} from "../../src-react/domains/ai/orchestration/api/graph.schema";
 import { initialValuesOf } from "../../src-react/domains/ai/orchestration/lib/graph-run-input";
 import {
   PRESET_LIMIT,
@@ -156,11 +160,12 @@ describe("rerunInputsOf（这一行算不算带着输入）", () => {
     });
   });
 
-  it("值的类型对不上字段类型的不算（与回填时收下的条件同源）", () => {
-    expect(rerunInputsOf([q], '{"q":1}')).toBeNull();
+  it("转不回的不算（与入口归一的结论相同）", () => {
     expect(rerunInputsOf([field("n")], '{"n":"不是数"}')).toBeNull();
     expect(rerunInputsOf([field("flag")], '{"flag":"是"}')).toBeNull();
     expect(rerunInputsOf([field("obj")], '{"obj":"标量"}')).toBeNull();
+    // 枚举不在值域
+    expect(rerunInputsOf([field("mode")], '{"mode":"zzz"}')).toBeNull();
     // 载荷里是 null：哪种类型都收不下
     expect(rerunInputsOf([q], '{"q":null}')).toBeNull();
   });
@@ -208,6 +213,67 @@ describe("rerunInputsOf（这一行算不算带着输入）", () => {
       required: false,
     };
     expect(rerunInputsOf([proto], '{"outcome":"success"}')).toBeNull();
+  });
+
+  // —— 第二轮（2026-12-27）：webhook 触发的运行存的值是 JSON 化过的字符串，读回来按入口归一的规则转回 ——
+
+  /** webhook-server 的 parseInputs 存下来的形状：非字符串值 JSON 化成字符串 */
+  const WEBHOOK_ROW = JSON.stringify({
+    n: "1",
+    flag: "true",
+    data: JSON.stringify({ a: 1 }),
+    d: "2026-12-27",
+    q: "x",
+  });
+  const DECLARED: NormalizedInputField[] = [
+    { key: "n", type: "number", required: false },
+    { key: "flag", type: "boolean", required: false },
+    { key: "data", type: "json", required: false },
+    { key: "d", type: "date", required: false },
+    q,
+  ];
+
+  it("webhook 形态的值按入口归一的规则转回：数字串 → 数字、true 串 → 布尔、容器文本 → 容器、日期串 → 归一后的日期、字符串照旧", () => {
+    expect(rerunInputsOf(DECLARED, WEBHOOK_ROW)).toEqual({
+      n: 1,
+      flag: true,
+      data: { a: 1 },
+      d: "2026-12-27",
+      q: "x",
+    });
+  });
+
+  it("只声明数字字段、行是 {n: 1 的文本}：出（回对象，n 是数字 1）", () => {
+    expect(rerunInputsOf([field("n")], '{"n":"1"}')).toEqual({ n: 1 });
+  });
+
+  it("转不回的不算：{n: abc} → null；{flag: 1} → null", () => {
+    expect(rerunInputsOf([field("n")], '{"n":"abc"}')).toBeNull();
+    expect(rerunInputsOf([field("flag")], '{"flag":"1"}')).toBeNull();
+  });
+
+  it("空串不算、不被默认值顶上：字段 n 的 default 是 7、行是 {n: 空串} → null", () => {
+    const n7: NormalizedInputField = {
+      key: "n",
+      type: "number",
+      required: false,
+      default: 7,
+    };
+    expect(rerunInputsOf([n7], '{"n":""}')).toBeNull();
+  });
+
+  it("没在载荷里的声明字段不补默认值：行是 {q: x}、另声明带默认值的 n，回的对象里没有 n 这个键", () => {
+    expect(rerunInputsOf([q, field("n")], '{"q":"x"}')).toEqual({ q: "x" });
+  });
+
+  it("字符串字段遇上数字值（旧运行行）：与 normalizeGraphInputs 的结论相同（规则单份，不在测试里另猜）", () => {
+    const expected = normalizeGraphInputs([q], { q: 123 });
+    const actual = rerunInputsOf([q], '{"q":123}');
+    if (!expected.ok) {
+      expect(actual).toBeNull();
+      return;
+    }
+    expect(actual?.q).toBe(expected.inputs.q);
   });
 });
 

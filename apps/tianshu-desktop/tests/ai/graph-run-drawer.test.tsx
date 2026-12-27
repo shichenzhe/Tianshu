@@ -100,6 +100,11 @@ const GRAPH = JSON.stringify({
   inputSchema: { q: { type: "string", required: true } },
   nodes: [{ id: "a", name: "取数" }],
 });
+/** 只声明一个必填数字变量 n 的图（webhook 行转回类型的用例用） */
+const GRAPH_NUMBER = JSON.stringify({
+  inputSchema: { n: { type: "number", required: true } },
+  nodes: [{ id: "a", name: "取数" }],
+});
 const STARTED = "2026-12-26T08:00:00.000Z";
 
 const detail = (
@@ -553,6 +558,39 @@ describe("GraphRunDrawer", () => {
     expect(
       within(eventRow).queryByRole("button", { name: "用相同输入再跑一次" }),
     ).toBeNull();
+  });
+
+  it("「最近运行」里 webhook 触发的运行（存的值是 JSON 化过的字符串）出「用相同输入再跑一次」：点了左栏载入的是那次运行用的值（数字字段是数字）", async () => {
+    api.runs.mockResolvedValue({
+      total: 1,
+      items: [
+        {
+          id: 6,
+          taskId: null,
+          taskName: "日报",
+          attempt: 1,
+          triggerType: "webhook",
+          status: "success",
+          durationMs: 1200,
+          startedAt: STARTED,
+          inputJson: '{"n":"1"}',
+          workspaceId: 3,
+        },
+      ],
+    });
+    mount({ graphJson: GRAPH_NUMBER });
+    await workspaceReady();
+    fireEvent.click(
+      await within(dialog()).findByRole("button", {
+        name: "用相同输入再跑一次",
+      }),
+    );
+    const n = within(dialog()).getByRole("spinbutton", {
+      name: /^n/,
+    }) as HTMLInputElement;
+    expect(n.value).toBe("1");
+    expect(toast.success).toHaveBeenCalledWith("已载入那次运行的输入");
+    expect(api.runTest).not.toHaveBeenCalled();
   });
 
   it("跟踪的运行失败了：出「从断点续跑」；点了调 resumeRun(那次)，随后跟踪接着跑的那一次", async () => {

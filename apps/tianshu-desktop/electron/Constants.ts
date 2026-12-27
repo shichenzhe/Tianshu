@@ -61,5 +61,9 @@ export class Constants {
   // §7 / §13：automationRun 的 inputJson / degraded、graphDefinition 的
   // runPresetsJson 三列 + 两条只扫索引的索引 + 降级标记回填；代码步骤
   // steps.ensureRunInputMemory 幂等补列/建索引/回填）
-  static readonly DATABASE_VERSION: number = 21;
+  // v22 = 工作流版本历史批（2026-12-27，设计 2026-12-24-graph-version-history §5.1：
+  // graphDefinitionVersion 版本历史表 + 唯一索引 (graphId, version) + 索引 (userId,
+  // graphId)；只建表与索引、不回填——升级前已有的图在下一次保存时才记第 1 版；代码
+  // 步骤 steps.ensureGraphVersionHistory 幂等建表/建索引）
+  static readonly DATABASE_VERSION: number = 22;
 }

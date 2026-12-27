@@ -182,6 +182,11 @@ export type artifactFavorite = Prisma.artifactFavoriteModel
  */
 export type graphDefinition = Prisma.graphDefinitionModel
 /**
+ * Model graphDefinitionVersion
+ * 
+ */
+export type graphDefinitionVersion = Prisma.graphDefinitionVersionModel
+/**
  * Model vectorChunk
  * 
  */

@@ -425,6 +425,7 @@ export const ModelName = {
   libraryItem: 'libraryItem',
   artifactFavorite: 'artifactFavorite',
   graphDefinition: 'graphDefinition',
+  graphDefinitionVersion: 'graphDefinitionVersion',
   vectorChunk: 'vectorChunk',
   llmCallEvent: 'llmCallEvent',
   toolCallEvent: 'toolCallEvent',
@@ -453,7 +454,7 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
     omit: GlobalOmitOptions
   }
   meta: {
-    modelProps: "user" | "db_version" | "option" | "provider" | "model" | "assistant" | "workspace" | "session" | "message" | "mcpServer" | "toolPermission" | "skillRecord" | "skillStat" | "automationTask" | "automationRun" | "graphRunNode" | "automationStat" | "artifact" | "project" | "projectMember" | "projectBinding" | "planItem" | "planView" | "planItemAttachment" | "securityAuditLog" | "libraryItem" | "artifactFavorite" | "graphDefinition" | "vectorChunk" | "llmCallEvent" | "toolCallEvent" | "approvalPending" | "dataSourceConfig" | "appDefinition" | "testCase" | "testRun" | "testStepResult" | "credentialRecord" | "llmCalibration" | "testFolder" | "testCaseVersion"
+    modelProps: "user" | "db_version" | "option" | "provider" | "model" | "assistant" | "workspace" | "session" | "message" | "mcpServer" | "toolPermission" | "skillRecord" | "skillStat" | "automationTask" | "automationRun" | "graphRunNode" | "automationStat" | "artifact" | "project" | "projectMember" | "projectBinding" | "planItem" | "planView" | "planItemAttachment" | "securityAuditLog" | "libraryItem" | "artifactFavorite" | "graphDefinition" | "graphDefinitionVersion" | "vectorChunk" | "llmCallEvent" | "toolCallEvent" | "approvalPending" | "dataSourceConfig" | "appDefinition" | "testCase" | "testRun" | "testStepResult" | "credentialRecord" | "llmCalibration" | "testFolder" | "testCaseVersion"
     txIsolationLevel: TransactionIsolationLevel
   }
   model: {
@@ -2529,6 +2530,80 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
         }
       }
     }
+    graphDefinitionVersion: {
+      payload: Prisma.$graphDefinitionVersionPayload<ExtArgs>
+      fields: Prisma.graphDefinitionVersionFieldRefs
+      operations: {
+        findUnique: {
+          args: Prisma.graphDefinitionVersionFindUniqueArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$graphDefinitionVersionPayload> | null
+        }
+        findUniqueOrThrow: {
+          args: Prisma.graphDefinitionVersionFindUniqueOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$graphDefinitionVersionPayload>
+        }
+        findFirst: {
+          args: Prisma.graphDefinitionVersionFindFirstArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$graphDefinitionVersionPayload> | null
+        }
+        findFirstOrThrow: {
+          args: Prisma.graphDefinitionVersionFindFirstOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$graphDefinitionVersionPayload>
+        }
+        findMany: {
+          args: Prisma.graphDefinitionVersionFindManyArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$graphDefinitionVersionPayload>[]
+        }
+        create: {
+          args: Prisma.graphDefinitionVersionCreateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$graphDefinitionVersionPayload>
+        }
+        createMany: {
+          args: Prisma.graphDefinitionVersionCreateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        createManyAndReturn: {
+          args: Prisma.graphDefinitionVersionCreateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$graphDefinitionVersionPayload>[]
+        }
+        delete: {
+          args: Prisma.graphDefinitionVersionDeleteArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$graphDefinitionVersionPayload>
+        }
+        update: {
+          args: Prisma.graphDefinitionVersionUpdateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$graphDefinitionVersionPayload>
+        }
+        deleteMany: {
+          args: Prisma.graphDefinitionVersionDeleteManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateMany: {
+          args: Prisma.graphDefinitionVersionUpdateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateManyAndReturn: {
+          args: Prisma.graphDefinitionVersionUpdateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$graphDefinitionVersionPayload>[]
+        }
+        upsert: {
+          args: Prisma.graphDefinitionVersionUpsertArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$graphDefinitionVersionPayload>
+        }
+        aggregate: {
+          args: Prisma.GraphDefinitionVersionAggregateArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.AggregateGraphDefinitionVersion>
+        }
+        groupBy: {
+          args: Prisma.graphDefinitionVersionGroupByArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.GraphDefinitionVersionGroupByOutputType>[]
+        }
+        count: {
+          args: Prisma.graphDefinitionVersionCountArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.GraphDefinitionVersionCountAggregateOutputType> | number
+        }
+      }
+    }
     vectorChunk: {
       payload: Prisma.$vectorChunkPayload<ExtArgs>
       fields: Prisma.vectorChunkFieldRefs
@@ -3993,6 +4068,21 @@ export const GraphDefinitionScalarFieldEnum = {
 export type GraphDefinitionScalarFieldEnum = (typeof GraphDefinitionScalarFieldEnum)[keyof typeof GraphDefinitionScalarFieldEnum]
 
 
+export const GraphDefinitionVersionScalarFieldEnum = {
+  id: 'id',
+  userId: 'userId',
+  graphId: 'graphId',
+  version: 'version',
+  source: 'source',
+  name: 'name',
+  description: 'description',
+  graphJson: 'graphJson',
+  createdAt: 'createdAt'
+} as const
+
+export type GraphDefinitionVersionScalarFieldEnum = (typeof GraphDefinitionVersionScalarFieldEnum)[keyof typeof GraphDefinitionVersionScalarFieldEnum]
+
+
 export const VectorChunkScalarFieldEnum = {
   id: 'id',
   userId: 'userId',
@@ -4454,6 +4544,7 @@ export type GlobalOmitConfig = {
   libraryItem?: Prisma.libraryItemOmit
   artifactFavorite?: Prisma.artifactFavoriteOmit
   graphDefinition?: Prisma.graphDefinitionOmit
+  graphDefinitionVersion?: Prisma.graphDefinitionVersionOmit
   vectorChunk?: Prisma.vectorChunkOmit
   llmCallEvent?: Prisma.llmCallEventOmit
   toolCallEvent?: Prisma.toolCallEventOmit

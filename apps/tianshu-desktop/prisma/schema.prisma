@@ -496,6 +496,23 @@ model graphDefinition {
   @@index([userId], map: "graphDefinition_userId_index")
 }
 
+// 工作流版本历史（每变一次一份完整快照，每图留最近 50 版；version 是图内从 1 起的历史版本号，
+// 不是乐观锁）。本地数据，不随团队同步。工作流版本历史批 v22
+model graphDefinitionVersion {
+  id          Int      @id @default(autoincrement())
+  userId      Int?
+  graphId     Int
+  version     Int
+  source      String // human | ai | tool | import | rollback
+  name        String
+  description String?
+  graphJson   String
+  createdAt   DateTime @default(now())
+
+  @@unique([graphId, version])
+  @@index([userId, graphId])
+}
+
 // 向量块（向量管线 v1）：embedding 分块落库，vector 存 JSON number[]，
 // 检索全量载入内存余弦（桌面单机万级 chunk 够用；sqlite-vec 为后续
 // 升级路径——同库加扩展，VectorStore 接口不变）

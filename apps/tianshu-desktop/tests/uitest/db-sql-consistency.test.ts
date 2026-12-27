@@ -13,7 +13,9 @@
  * 唯一索引 / 索引）与八个新列（testCase 五列 + testRun 三列的 ALTER 与
  * pragma 列守卫）、v21（工作流列表第 3 批）三个新列（automationRun 的
  * inputJson / degraded 与 graphDefinition 的 runPresetsJson）与
- * automationRun 两条覆盖索引（对照在文件末尾的 describe）——prisma/
+ * automationRun 两条覆盖索引、v22（工作流版本历史批）graphDefinitionVersion
+ * 新表（建表列逐列对齐 + 唯一索引 / 索引；v21 与 v22 的对照在文件末尾的
+ * describe）——prisma/
  * schema.prisma 与 electron/
  * infrastructure/script/vN/upgrade-table.sql 必须逐列对齐——列名序列 /
  * 类型映射 / 可空性（`?` ↔ NULL|NOT NULL）/ 默认值存在性（@default ↔
@@ -700,6 +702,24 @@ describe("prisma schema ↔ v21 代码步骤（工作流列表第 3 批：运行
       expect(v21StepsText().includes(ddl), `steps.ts v21 缺：${ddl}`).toBe(
         true,
       );
+    }
+  });
+});
+
+describe("prisma schema ↔ v22 代码步骤（工作流版本历史：graphDefinitionVersion 表与两个索引）", () => {
+  it("建表列逐列对齐（列名序列 / 类型 / 可空性 / 自增主键 / 默认值）；两个索引的列组与建索引语句对齐（prisma 默认名）", () => {
+    expectColumnsAligned("graphDefinitionVersion", stepsText);
+    expect(schemaUniqueColumns("graphDefinitionVersion")).toEqual([
+      ["graphId", "version"],
+    ]);
+    expect(schemaIndexColumns("graphDefinitionVersion")).toEqual([
+      ["userId", "graphId"],
+    ]);
+    for (const ddl of [
+      "CREATE UNIQUE INDEX IF NOT EXISTS graphDefinitionVersion_graphId_version_key ON graphDefinitionVersion (graphId, version)",
+      "CREATE INDEX IF NOT EXISTS graphDefinitionVersion_userId_graphId_index ON graphDefinitionVersion (userId, graphId)",
+    ]) {
+      expect(stepsText.includes(ddl), `steps.ts v22 缺：${ddl}`).toBe(true);
     }
   });
 });

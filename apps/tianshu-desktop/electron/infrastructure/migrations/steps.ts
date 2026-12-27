@@ -814,3 +814,39 @@ function traceHasDegraded(raw: string): boolean {
     )
   );
 }
+
+/** v22 建表语句：列与 schema 的 model graphDefinitionVersion 逐列对齐（可空列显式写
+ *  NULL、createdAt 带 DEFAULT CURRENT_TIMESTAMP）。以 `);` 收尾——db-sql-consistency 的
+ *  列解析靠它截取建表段 */
+const GRAPH_VERSION_TABLE_DDL = `
+  CREATE TABLE IF NOT EXISTS graphDefinitionVersion (
+    id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+    userId INTEGER NULL,
+    graphId INTEGER NOT NULL,
+    version INTEGER NOT NULL,
+    source TEXT NOT NULL,
+    name TEXT NOT NULL,
+    description TEXT NULL,
+    graphJson TEXT NOT NULL,
+    createdAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+`;
+
+/** v22（工作流版本历史，2026-12-27，设计 2026-12-24-graph-version-history-design §5.1）：
+ *  工作流版本历史表 graphDefinitionVersion——每变一次存一份完整快照（名称 / 描述 / 整份
+ *  图；记录在保存路径里，不在迁移里）；唯一索引 (graphId, version) 挡同图重复编号，索引
+ *  (userId, graphId) 供按图取版本列表；索引名照 prisma 默认约定（<表>_<列串>_key /
+ *  _index），与 schema @@unique / @@index 逐名对齐（db-sql-consistency 互钉）。全程幂等
+ *  ——建表与索引都 IF NOT EXISTS；不走 v1 快照（同 v20 的理由：指纹变化会触发旧开发库
+ *  drop 重建）；只用不带绑定参数的裸 SQL、不调模型面（真库重放测试的 Prisma 替身只有
+ *  raw 面）。不回填存量图（计划期裁定 13：未对外发版，不做存量数据的迁移——升级前已有
+ *  的图在下一次保存时才记第 1 版）。表只在本地库（桌面端本地数据，不随团队同步） */
+export async function ensureGraphVersionHistory(): Promise<void> {
+  await prisma.$executeRawUnsafe(GRAPH_VERSION_TABLE_DDL);
+  await prisma.$executeRawUnsafe(
+    "CREATE UNIQUE INDEX IF NOT EXISTS graphDefinitionVersion_graphId_version_key ON graphDefinitionVersion (graphId, version)",
+  );
+  await prisma.$executeRawUnsafe(
+    "CREATE INDEX IF NOT EXISTS graphDefinitionVersion_userId_graphId_index ON graphDefinitionVersion (userId, graphId)",
+  );
+}

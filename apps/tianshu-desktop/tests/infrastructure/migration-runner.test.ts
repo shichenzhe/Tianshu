@@ -245,7 +245,7 @@ describe.skipIf(!Database)("AR-T2 迁移 runner（真库重放）", () => {
         .all()
         .map((r) => (r as { name: string }).name),
     ).not.toContain("configJson");
-    // 升级到终版（v19、v20、v21）
+    // 升级到终版（v19、v20、v21、v22）
     const upgraded = await runMigrations(FINAL, RUNNABLE);
     expect(upgraded.applied).toEqual(MIGRATIONS.slice(18).map((m) => m.id));
     const col = (
@@ -286,7 +286,7 @@ describe.skipIf(!Database)("AR-T2 迁移 runner（真库重放）", () => {
     expect(currentVersion()).toBe(FINAL);
   });
 
-  it("v20（DR 批1）：v19 库升级两步（v20、v21）——两张新表、八个新列、三类回填，重跑幂等", async () => {
+  it("v20（DR 批1）：v19 库升级三步（v20–v22）——两张新表、八个新列、三类回填，重跑幂等", async () => {
     await openFreshDb("app-v20");
     await runMigrations(19, RUNNABLE);
     const db = realDb.current;
@@ -368,7 +368,11 @@ describe.skipIf(!Database)("AR-T2 迁移 runner（真库重放）", () => {
 
     expect(upgraded.from).toBe(19);
     expect(upgraded.applied).toEqual(MIGRATIONS.slice(19).map((m) => m.id));
-    expect(upgraded.applied).toEqual(["uitest-desktop-ui", "run-input-memory"]);
+    expect(upgraded.applied).toEqual([
+      "uitest-desktop-ui",
+      "run-input-memory",
+      "graph-version-history",
+    ]);
     const col = (table: string, name: string) =>
       (
         db.prepare(`PRAGMA table_info(${table})`).all() as Array<{
@@ -473,7 +477,7 @@ describe.skipIf(!Database)("AR-T2 迁移 runner（真库重放）", () => {
     expect(currentVersion()).toBe(FINAL);
   });
 
-  it("v21（工作流列表第 3 批）：v20 存量库升级恰一步——三列、两条只扫索引的索引、降级标记回填，重跑幂等", async () => {
+  it("v21（工作流列表第 3 批）：v20 存量库升级两步（v21、v22）——三列、两条只扫索引的索引、降级标记回填，重跑幂等", async () => {
     await openFreshDb("app-v21");
     await runMigrations(20, RUNNABLE);
     const db = realDb.current;
@@ -518,7 +522,7 @@ describe.skipIf(!Database)("AR-T2 迁移 runner（真库重放）", () => {
     const upgraded = await runMigrations(FINAL, RUNNABLE);
 
     expect(upgraded.from).toBe(20);
-    expect(upgraded.applied).toEqual([MIGRATIONS[20]!.id]);
+    expect(upgraded.applied).toEqual(MIGRATIONS.slice(20).map((m) => m.id));
     // 三列：inputJson / runPresetsJson 可空无默认；degraded 非空、默认 0
     const col = (table: string, name: string) =>
       (
@@ -611,6 +615,51 @@ describe.skipIf(!Database)("AR-T2 迁移 runner（真库重放）", () => {
     await expect(MIGRATIONS[20]!.up()).resolves.toBeUndefined();
     expect(degradedOf(3)).toBe(1);
     expect(degradedOf(1)).toBe(0);
+    expect(currentVersion()).toBe(FINAL);
+  });
+
+  it("v22（工作流版本历史）：v21 存量库升级恰一步——只建版本表与两个索引，已有的图不产生版本行，重跑幂等", async () => {
+    await openFreshDb("app-v22");
+    await runMigrations(21, RUNNABLE);
+    const db = realDb.current;
+    expect(tableExists("graphDefinitionVersion")).toBe(false);
+    const insertGraph = db.prepare(
+      "INSERT INTO graphDefinition (name, description, graphJson, version, enabled, userId, createdAt, updatedAt) VALUES (?, ?, ?, 3, 1, ?, '2026-12-01 00:00:00', ?)",
+    );
+    insertGraph.run(
+      "早报",
+      "每天早上",
+      '{"nodes":[]}',
+      7,
+      "2026-12-10 08:00:00",
+    );
+    insertGraph.run("无描述", null, '{"nodes":[1]}', 8, "2026-12-11 09:00:00");
+
+    const upgraded = await runMigrations(FINAL, RUNNABLE);
+
+    expect(upgraded.from).toBe(21);
+    expect(upgraded.applied).toEqual([MIGRATIONS[21]!.id]);
+    expect(tableExists("graphDefinitionVersion")).toBe(true);
+    const indexes = db
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='graphDefinitionVersion'",
+      )
+      .all()
+      .map((r) => (r as { name: string }).name)
+      .sort();
+    expect(indexes).toEqual([
+      "graphDefinitionVersion_graphId_version_key",
+      "graphDefinitionVersion_userId_graphId_index",
+    ]);
+    // 不回填（未对外发版）：升级前已有的图没有版本行——下一次保存时才记第 1 版
+    expect(
+      db.prepare("SELECT COUNT(*) AS n FROM graphDefinitionVersion").get(),
+    ).toEqual({ n: 0 });
+    // 幂等：直跑第二遍不抛、仍没有版本行
+    await MIGRATIONS[21]!.up();
+    expect(
+      db.prepare("SELECT COUNT(*) AS n FROM graphDefinitionVersion").get(),
+    ).toEqual({ n: 0 });
     expect(currentVersion()).toBe(FINAL);
   });
 

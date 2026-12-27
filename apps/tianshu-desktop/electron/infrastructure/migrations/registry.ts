@@ -112,4 +112,11 @@ export const MIGRATIONS: readonly Migration[] = [
     id: "run-input-memory",
     up: steps.ensureRunInputMemory,
   },
+  // v22（工作流版本历史批，2026-12-27）：graphDefinitionVersion 版本历史表 + 唯一索引
+  // (graphId, version) + 索引 (userId, graphId)；只建表，不回填存量图
+  {
+    version: 22,
+    id: "graph-version-history",
+    up: steps.ensureGraphVersionHistory,
+  },
 ];

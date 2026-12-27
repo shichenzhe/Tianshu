@@ -79,6 +79,7 @@ export const ModelName = {
   libraryItem: 'libraryItem',
   artifactFavorite: 'artifactFavorite',
   graphDefinition: 'graphDefinition',
+  graphDefinitionVersion: 'graphDefinitionVersion',
   vectorChunk: 'vectorChunk',
   llmCallEvent: 'llmCallEvent',
   toolCallEvent: 'toolCallEvent',
@@ -571,6 +572,21 @@ export const GraphDefinitionScalarFieldEnum = {
 } as const
 
 export type GraphDefinitionScalarFieldEnum = (typeof GraphDefinitionScalarFieldEnum)[keyof typeof GraphDefinitionScalarFieldEnum]
+
+
+export const GraphDefinitionVersionScalarFieldEnum = {
+  id: 'id',
+  userId: 'userId',
+  graphId: 'graphId',
+  version: 'version',
+  source: 'source',
+  name: 'name',
+  description: 'description',
+  graphJson: 'graphJson',
+  createdAt: 'createdAt'
+} as const
+
+export type GraphDefinitionVersionScalarFieldEnum = (typeof GraphDefinitionVersionScalarFieldEnum)[keyof typeof GraphDefinitionVersionScalarFieldEnum]
 
 
 export const VectorChunkScalarFieldEnum = {

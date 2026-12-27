@@ -767,6 +767,109 @@ describe("落库后记一版（工作流版本历史批）", () => {
   });
 });
 
+describe("版本历史的三个通道（工作流版本历史批）", () => {
+  /** 恢复到的那一版：名称与描述都是旧的（与图当前这一行不同），图合法 */
+  const versionRow = {
+    id: 103,
+    graphId: 5,
+    userId: UID,
+    version: 3,
+    source: "human",
+    name: "旧名字",
+    description: "旧备注",
+    graphJson: validGraphJson,
+    createdAt: new Date("2026-12-20T00:00:00Z"),
+  };
+
+  /** 归属校验与记版本读到的图行都是这一行；版本表的单行查询：按 id 取到恢复目标
+   *  那一行，记版本时读「最新一版」的查询（不带 id）回 null——这个图还没有版本 */
+  function mockVersionTable() {
+    vi.mocked(prisma.graphDefinition.findFirst).mockResolvedValue(
+      graphRow as never,
+    );
+    vi.mocked(prisma.graphDefinition.findUniqueOrThrow).mockResolvedValue(
+      graphRow as never,
+    );
+    vi.mocked(prisma.graphDefinitionVersion.findFirst).mockImplementation(
+      (async (args: { where?: { id?: number } }) =>
+        args?.where?.id === versionRow.id
+          ? (versionRow as never)
+          : null) as never,
+    );
+  }
+
+  // 这个文件的替身历史跨用例累积：挂上去的实现不能留给后面的用例
+  function resetVersionMocks() {
+    for (const mock of [
+      prisma.graphDefinitionVersion.findFirst,
+      prisma.graphDefinitionVersion.create,
+      prisma.graphDefinitionVersion.deleteMany,
+    ]) {
+      vi.mocked(mock).mockReset();
+    }
+  }
+
+  afterEach(resetVersionMocks);
+
+  it("三个版本通道登记在案；恢复走仓库的 updateGraph（库里版本号过期时 VERSION_CONFLICT 原样上抛；成功时记一版来源 rollback）", async () => {
+    mockVersionTable();
+    new GraphRepository();
+    for (const channel of [
+      "orchestration:graphVersions",
+      "orchestration:graphVersionGet",
+      "orchestration:graphVersionRollback",
+    ]) {
+      expect(channelHandlers.get(channel)).toBeDefined();
+    }
+    const rollback = channelHandlers.get(
+      "orchestration:graphVersionRollback",
+    ) as (
+      event: unknown,
+      userId: number,
+      ...args: unknown[]
+    ) => Promise<unknown>;
+
+    // 库里的版本号已过期（入参的 expectedVersion 对不上）：updateGraph 的
+    // VERSION_CONFLICT 原样上抛，不记版本
+    vi.mocked(prisma.graphDefinition.updateMany).mockResolvedValue({
+      count: 0,
+    });
+    vi.mocked(prisma.graphDefinitionVersion.create).mockClear();
+    await expect(rollback({}, UID, 5, 103, 1)).rejects.toThrowError(
+      "VERSION_CONFLICT",
+    );
+    expect(prisma.graphDefinitionVersion.create).not.toHaveBeenCalled();
+
+    // 乐观锁对得上：名称与描述取那一版、带 expectedVersion 落库，再记一版来源
+    // rollback；回包是 updateGraph 给的图记录
+    vi.mocked(prisma.graphDefinition.updateMany).mockResolvedValue({
+      count: 1,
+    });
+    await expect(rollback({}, UID, 5, 103, 1)).resolves.toMatchObject({
+      id: 5,
+      name: "调研成文",
+    });
+    expect(prisma.graphDefinition.updateMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        where: { id: 5, userId: UID, version: 1 },
+        data: expect.objectContaining({
+          name: "旧名字",
+          description: "旧备注",
+          version: { increment: 1 },
+        }),
+      }),
+    );
+    expect(prisma.graphDefinitionVersion.create).toHaveBeenCalledTimes(1);
+    expect(prisma.graphDefinitionVersion.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        graphId: 5,
+        version: 1,
+        source: "rollback",
+      }),
+    });
+  });
+});
+
 describe("runTest 草稿试运行", () => {
   it("draftJson 覆盖库内版本执行（试改后的图），运行仍归属原图", async () => {
     vi.mocked(prisma.graphDefinition.findFirst).mockResolvedValue(

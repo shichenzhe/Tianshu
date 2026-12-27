@@ -16,6 +16,8 @@
  *   =「文件在控制端、库在远端」跨端组合，待专项设计）
  * - polishPrompt/testNode：依赖本地 provider 配置与本地 executor 单跑
  *   （远端等价需 server 补端点，挂账）
+ * - 版本历史三通道（工作流版本历史批）：版本行只在本地主机的库里，无头端没有
+ *   对应端点
  * templates 为静态预填清单（无数据面），本地清单远程态直接复用。
  */
 import { invoke } from "@/lib/ipc";
@@ -36,6 +38,10 @@ import type {
   RunRecord,
   RunStatus,
 } from "@/domains/ai/automation/api/automation.api";
+import type {
+  GraphVersionDiff,
+  GraphVersionSummary,
+} from "@tianshu/core/graph-version-diff";
 import { remoteConnId } from "@/domains/ai/host-routing/host-route";
 
 /** 远程态深水功能门控（统一文案出口——i18n 由 toast 层消费 Error message） */
@@ -110,6 +116,33 @@ export interface GraphCreateParams {
 
 export interface GraphUpdateParams extends GraphCreateParams {
   version: number;
+}
+
+/** 两版的差异与摘要——实现在共享包；类型单份在这里转一手（主进程 import type 后用） */
+export type { GraphVersionDiff, GraphVersionSummary };
+
+/** 列表的一行（最新在前）。summary：相对前一版的变化摘要；第 1 版、上一版不是紧邻的前一版、
+ *  或有一版解析不了时为 null */
+export interface GraphVersionListItem {
+  id: number;
+  version: number;
+  source: GraphVersionSource;
+  name: string;
+  description: string | null;
+  createdAt: string; // ISO
+  nodeCount: number;
+  summary: GraphVersionSummary | null;
+}
+/** 某一版：元信息与相对前一版的完整差异（diff 为 null 的三种情况同上） */
+export interface GraphVersionDetail {
+  id: number;
+  version: number;
+  source: GraphVersionSource;
+  name: string;
+  description: string | null;
+  createdAt: string;
+  nodeCount: number;
+  diff: GraphVersionDiff | null;
 }
 
 /** 图运行历史分页（taskName 取图名，试运行 taskId 为 null） */
@@ -213,8 +246,18 @@ export class GraphApi {
   ): Promise<GraphRecord> {
     return routeInvoke(
       { ch: "orchestration:update", args: [id, params] },
+      // 请求体逐字段组：saveSource 只是给本机主进程记版本用的标签，无头端没有这个字段
       (connId) =>
-        remoteGraphSave({ ...params, id, version: params.version }, connId),
+        remoteGraphSave(
+          {
+            name: params.name,
+            description: params.description,
+            graphJson: params.graphJson,
+            version: params.version,
+            id,
+          },
+          connId,
+        ),
     );
   }
 
@@ -254,6 +297,43 @@ export class GraphApi {
   ): Promise<RunPresetsValue> {
     rejectOnRemote("输入预设");
     return invoke<RunPresetsValue>("orchestration:runPresetsSave", id, presets);
+  }
+
+  /** 版本历史：某个图的版本列表，新的在前——本地主机的库，远程态门控
+   *  （无头端没有版本历史的端点） */
+  static async graphVersions(id: number): Promise<GraphVersionListItem[]> {
+    rejectOnRemote("版本历史");
+    return invoke<GraphVersionListItem[]>("orchestration:graphVersions", id);
+  }
+
+  /** 某一版：元信息与相对前一版的完整差异；不在（或不是本人的）回 null */
+  static async graphVersionGet(
+    id: number,
+    versionId: number,
+  ): Promise<GraphVersionDetail | null> {
+    rejectOnRemote("版本历史");
+    return invoke<GraphVersionDetail | null>(
+      "orchestration:graphVersionGet",
+      id,
+      versionId,
+    );
+  }
+
+  /** 恢复到某一版 = 再保存一次（带乐观锁版本号 expectedVersion、来源 rollback），
+   *  返回更新后的图；版本不在抛 GRAPH_VERSION_NOT_FOUND，快照按现在的规则过不了
+   *  校验抛 GRAPH_VERSION_INVALID:<码>，版本号过期抛 VERSION_CONFLICT */
+  static async graphVersionRollback(
+    id: number,
+    versionId: number,
+    expectedVersion: number,
+  ): Promise<GraphRecord> {
+    rejectOnRemote("版本历史");
+    return invoke<GraphRecord>(
+      "orchestration:graphVersionRollback",
+      id,
+      versionId,
+      expectedVersion,
+    );
   }
 
   static async templates(): Promise<GraphTemplate[]> {

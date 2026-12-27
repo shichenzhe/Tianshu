@@ -348,6 +348,17 @@ describe("IPC invoke 通道白名单守卫（工作流列表第 2 批）", () =>
     expect(isInvokeAllowed("orchestration:runPresetsSave")).toBe(true);
   });
 
+  it("版本历史的三个通道放行（工作流版本历史批）", () => {
+    for (const channel of [
+      "orchestration:graphVersions",
+      "orchestration:graphVersionGet",
+      "orchestration:graphVersionRollback",
+    ]) {
+      expect(IPC_INVOKE_ALLOWLIST).toContain(channel);
+      expect(isInvokeAllowed(channel)).toBe(true);
+    }
+  });
+
   it("主进程里用字面量登记的 invoke 通道都在白名单里（缺项 = preload 拒绝 = 功能静默死亡）", () => {
     const registered = registeredInvokeChannels();
     const missing = [...registered.keys()]

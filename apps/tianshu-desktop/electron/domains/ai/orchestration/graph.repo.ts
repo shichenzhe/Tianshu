@@ -64,6 +64,7 @@ import { notifyGraphsChanged } from "./graph-change-bus";
 import { lastRunsByGraph } from "./graph-last-run";
 import {
   recordGraphVersion,
+  registerGraphVersionHandlers,
   saveSourceOf,
   type GraphVersionSource,
 } from "./graph-versions";
@@ -257,6 +258,12 @@ export default class GraphRepository {
       }),
     ]);
     this.registerHandlers();
+    // 版本历史的三个通道登记在 graph-versions.ts；写面留在类里才够得着私有的
+    // updateGraph（恢复复用它的乐观锁）
+    registerGraphVersionHandlers({
+      updateGraph: (id, p, userId, source) =>
+        this.updateGraph(id, p, userId, source),
+    });
   }
 
   private registerHandlers(): void {

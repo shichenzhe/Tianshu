@@ -328,6 +328,11 @@ export const IPC_INVOKE_ALLOWLIST = [
   // 运行输入的记忆（工作流列表第 3 批）：上次输入与预设，本地主机的库
   "orchestration:runPresetsGet",
   "orchestration:runPresetsSave",
+  // 版本历史三通道（工作流版本历史批）：列表（带摘要）/ 某一版（带差异）/ 恢复到
+  // 某一版（带乐观锁、来源 rollback）——本地主机的库，远程态门控
+  "orchestration:graphVersions",
+  "orchestration:graphVersionGet",
+  "orchestration:graphVersionRollback",
   "orchestration:runs",
   "orchestration:runNodes",
   // 运行 trace 导出（C2 批 Task 4）：OTel span 树落 tracesDir/{runId}.json

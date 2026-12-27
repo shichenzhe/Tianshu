@@ -165,10 +165,11 @@ async function overwriteFailureRow(
   await upsertNodeRecord({ ...data, errorJson: null });
 }
 
-/** 单节点测试的成功结果：output 取本节点的状态更新；fallback 取 trace
- *  末条（末条属于本节点时才带——降级只在那里留痕）；errorOutput 是循环节
- *  点 handler 返回的死信（onItemError=continue 跳过的失败项清单），有才
- *  带——与节点配置里的 errorOutput（降级用的默认值）不是一回事 */
+/** 单节点测试的成功结果：output 取本节点的状态更新；fallback 与 truncated
+ *  取 trace 末条（末条属于本节点时才带——降级只在那里留痕；带 truncated =
+ *  末轮被长度上限截断，节点仍成功）；errorOutput 是循环节点 handler 返回
+ *  的死信（onItemError=continue 跳过的失败项清单），有才带——与节点配置里
+ *  的 errorOutput（降级用的默认值）不是一回事 */
 export function singleNodeOutcome(
   nodeId: string,
   update: Partial<GraphRunState>,
@@ -176,12 +177,13 @@ export function singleNodeOutcome(
 ): TestSingleNodeResult {
   const output = update.nodes?.[nodeId]?.output ?? "";
   const errorOutput = update.nodes?.[nodeId]?.errorOutput;
-  const last = trace[trace.length - 1];
-  const fallback = last?.id === nodeId ? last.fallback : undefined;
+  const own = trace[trace.length - 1];
+  const last = own?.id === nodeId ? own : undefined;
   return {
     ok: true,
     output,
-    ...(fallback ? { fallback } : {}),
+    ...(last?.fallback ? { fallback: last.fallback } : {}),
+    ...(last?.truncated ? { truncated: true } : {}),
     ...(errorOutput !== undefined ? { errorOutput } : {}),
   };
 }

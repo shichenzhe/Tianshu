@@ -76,6 +76,8 @@ export interface TraceEntry {
   /** 挂起条目（A1 批 Task 4）：approve 节点 interrupt 挂起——payload 的
    * nodeId/summary（summary 已模板渲染），UI 审批卡据此展示 + 决议 */
   interrupt?: { nodeId: string; summary: string };
+  /** 输出被长度上限截断（LLM 节点末轮被截断，节点仍 success）——轨迹视图与单节点测试弹窗据此提示；渲染层副本同构 */
+  truncated?: boolean;
 }
 
 /** 降级判定住在叶子模块 trace-degraded.ts（零运行时依赖——桌面 uitest E2E 的
@@ -237,6 +239,8 @@ export interface NodeOutput {
   route?: string;
   usage?: NodeResult["usage"];
   toolCalls?: TraceEntry["toolCalls"];
+  /** 输出撞到长度上限（LLM 节点末轮被截断）：节点照常成功，只标注 */
+  truncated?: boolean;
 }
 
 /** 节点失败行的定位标记（失败转降级据此原地改写失败行）：失败行落库
@@ -793,6 +797,7 @@ export function traceSuccess(
     ...(done.hitsTruncated ? { hitsTruncated: done.hitsTruncated } : {}),
     ...(done.errorOutput ? { errorOutput: done.errorOutput } : {}),
     ...(done.notifySkipped ? { notifySkipped: done.notifySkipped } : {}),
+    ...(done.truncated ? { truncated: true } : {}),
   };
 }
 

@@ -4,6 +4,10 @@ import { anthropicSystemBreakpoint } from "../../cache-breakpoint";
 import { type NodeHandler, type NodeResult } from "../../graph-compiler";
 import { renderNodePrompt } from "../../graph-prompt";
 import { type LlmNode } from "../../graph-schema";
+import {
+  firstGenerationSource,
+  isOutputTruncated,
+} from "../../llm-stop-reason";
 import { modelSupportsTools } from "../../model-catalog";
 import {
   GraphExecutorPorts,
@@ -150,6 +154,11 @@ export async function runNode(
   return await runPlainNode(node, ctx, model, prompt, signal, anthropicCache);
 }
 
+/** 输出撞到长度上限时带 truncated（设计 §5.5）——节点照常成功，只标注 */
+function withTruncated(output: NodeOutput, truncated: boolean): NodeOutput {
+  return truncated ? { ...output, truncated: true } : output;
+}
+
 /** 无工具节点：branch 走 JSON 提示词 + 响应解析（单一受测路径——
  * withStructuredOutput 依赖模型实例方法形态，协议差异大且 mock 不可覆盖）。
  * C2 批 Task 2：单轮 LLM 调用经 per-step 采集器落一条 llm 事件（round 1
@@ -170,7 +179,10 @@ export async function runPlainNode(
   );
   const usage = extractTokenUsage(raw);
   if (node.outputMode !== "branch") {
-    return { output: extractText(raw), usage };
+    return withTruncated(
+      { output: extractText(raw), usage },
+      recorder.truncated,
+    );
   }
   return branchOutcome(node, raw, options, usage);
 }
@@ -285,7 +297,10 @@ export async function runToolNode(
   const final = lastAgentMessage(result);
   const usage = extractTokenUsage(final);
   if (node.outputMode !== "branch") {
-    return { output: extractText(final), usage, toolCalls };
+    return withTruncated(
+      { output: extractText(final), usage, toolCalls },
+      recorder.truncated,
+    );
   }
   return { ...branchOutcome(node, final, options, usage), toolCalls };
 }
@@ -339,6 +354,7 @@ export interface LlmRoundOutput {
 export function makeStepRecorder(node: LlmNode, ctx: NodeContext) {
   let round = 0;
   let llmStartAt = Date.now();
+  let truncated = false;
   const emitLlmStep = (event: GraphLlmStepEvent): void => {
     try {
       void graphExecutor().recordLlmStep?.(event);
@@ -359,6 +375,8 @@ export function makeStepRecorder(node: LlmNode, ctx: NodeContext) {
       llmStartAt = Date.now();
     }
     handleLLMEnd(output: LLMResult): void {
+      // 末轮说了算（设计 §5.5）：OpenAI 兼容与 Gemini 的信号只在回调的 generationInfo 里，智能体节点的末条消息上没有——两条路径都从这里取
+      truncated = isOutputTruncated(firstGenerationSource(output));
       round += 1;
       // 结构读取（ChatGeneration.message）——usage_metadata 在该轮
       // AIMessage 上，extractTokenUsage 与节点末消息同款提取口径
@@ -393,6 +411,9 @@ export function makeStepRecorder(node: LlmNode, ctx: NodeContext) {
   return {
     /** LangChain 回调处理器（agent.invoke / model.invoke config 传播） */
     handler,
+    get truncated(): boolean {
+      return truncated;
+    },
     /** 工具步事件（onToolCall 完成回调点调用；durationMs 为近似值）。
      * 归属轮=请求该工具的 LLM 响应轮——响应完成即轮次就位（round 在
      * handleLLMEnd 自增），工具执行先于下一轮 LLM 开始，时序单调 */

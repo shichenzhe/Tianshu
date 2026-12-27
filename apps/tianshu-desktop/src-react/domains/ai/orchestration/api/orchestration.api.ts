@@ -222,6 +222,7 @@ export type TestNodeOutcome =
       ok: true;
       output: string;
       fallback?: { code: string; message: string };
+      truncated?: boolean;
       errorOutput?: string;
     }
   | { ok: false; code: string; message: string; detail?: string };

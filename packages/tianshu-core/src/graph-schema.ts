@@ -958,8 +958,8 @@ function toGraphIssue(i: ZodIssueLike, json: unknown): GraphIssue {
 /** LangGraph 执行状态通道名：节点 id 与通道共享命名空间，撞名会在
  * 编译期报晦涩的 "already being used"——保存期在此前置拦截。
  *  `constructor` 过得了 kebab 正则，但 StateGraph.addNode 用 `key in channels`
- *  判撞名，继承属性算命中——报错同样晦涩（"already being used as a state
- *  attribute"），一并拦 */
+ *  判撞名，继承属性算命中——报错同样晦涩
+ *  （"already being used as a state attribute"），一并拦 */
 const RESERVED_NODE_IDS = new Set(["inputs", "nodes", "route", "constructor"]);
 
 /** approve 节点分支通道（A1 批 Task 4）：Command resume 决议 true/false →

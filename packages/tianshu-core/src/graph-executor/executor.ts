@@ -422,8 +422,11 @@ async function createRunRow(params: GraphRunParams): Promise<number> {
 
 /** 运行行的当次输入：原始 inputs 非空才存，JSON 截 64KB（与 graphJsonSnapshot
  *  同一把尺——截断后可能不再是合法 JSON，读的一侧防御性解析）。
- *  绝不向调用方抛：本函数在执行器的吞错区之前被调用（createRunRow），序列化
- *  抛出（循环引用等）会让整次运行连 run 行都没有——记一条告警、当次输入不带 */
+ *  序列化抛错时不向调用方抛：本函数在执行器的吞错区之前被调用（createRunRow），
+ *  序列化抛出（循环引用等）会让整次运行连 run 行都没有——记一条告警、当次运行
+ *  不带 inputJson。兜底只管序列化这一步：inputs 在运行期不是对象是调用方的
+ *  契约违反、不在兜底范围（现有调用点都传对象）——例如传了 undefined 时
+ *  JSON.stringify 不抛而回 undefined，随后的 clipNodeIo 在 try 之外抛 TypeError */
 function runInputJson(inputs: Record<string, GraphInputValue>): {
   inputJson?: string;
 } {

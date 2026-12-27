@@ -213,7 +213,8 @@ export interface GraphRunCreateData {
   startedAt: Date;
   graphJsonSnapshot: string;
   /** 当次输入的 JSON（原始 inputs；空对象不带；截 64KB——截断后可能不再是
-   *  合法 JSON，读的一侧防御性解析）。宿主逐字段取值的实现可以不落这一列 */
+   *  合法 JSON，读的一侧防御性解析；序列化失败时不带）。宿主逐字段取值的
+   *  实现可以不落这一列 */
   inputJson?: string;
 }
 

@@ -285,8 +285,8 @@ export interface ChatStreamResult {
 
 /**
  * 输出撞到长度上限（设计 §5.2）：标记挂在本轮最后一块内容上（文本 / 思考 /
- * 工具调用——末轮截在工具调用的参数里时挂在工具调用块上，P3-197）。上限有值时
- * 再记 outputLimit（模型没设上限时不带这个键）
+ * 工具调用——末轮截在工具调用的参数里时挂在工具调用块上，P3-197）。
+ * 上限有值时再记 outputLimit（模型没设上限时不带这个键）
  */
 function markTruncated(
   blocks: MessageBlock[],

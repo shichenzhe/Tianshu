@@ -6,12 +6,7 @@
 // ——真 MemorySaver 挂上后带 thread_id invoke 全程跑通直证。
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemorySaver, END, StateGraph } from "@langchain/langgraph";
-import {
-  graphJsonSchema,
-  normalizeGraph,
-  validateGraph,
-  type GraphJson,
-} from "./graph-schema";
+import { normalizeGraph, validateGraph, type GraphJson } from "./graph-schema";
 import {
   compileStateGraph,
   withNodeRoute,
@@ -19,36 +14,39 @@ import {
   type NodeHandler,
 } from "./graph-compiler";
 
-/** 测试图经生产路径构造（parseGraphJson 同款 validateGraph）：z.infer
- * 输出类型带 default 字段，字面量直配不可行，校验构造零 cast */
-const twoNodeJson: GraphJson = (() => {
-  const validated = validateGraph({
-    version: 1,
-    inputSchema: { topic: "string" },
-    nodes: [
-      { id: "start", name: "开始", kind: "start", variables: [] },
-      {
-        id: "llm",
-        name: "生成",
-        kind: "llm",
-        modelId: 1,
-        prompt: "就 {{input.topic}} 写一句问候",
-        tools: false,
-        outputMode: "text",
-      },
-    ],
-    edges: [
-      { from: "start", to: "llm" },
-      { from: "llm", to: "END" },
-    ],
-  });
+/** 测试图经生产路径构造（parseGraphJson 同款 validateGraph，含跨节点校验）：
+ *  z.infer 输出类型带 default 字段，字面量直配不可行，校验构造零 cast。
+ *  夹具不合规即抛——是测试自己的图坏了，不是被测代码的问题 */
+function fixtureGraphOf(json: unknown): GraphJson {
+  const validated = validateGraph(json);
   if (!validated.ok) {
     throw new Error(
       `test fixture graph invalid: ${validated.issues.map((i) => i.code).join("; ")}`,
     );
   }
   return validated.value;
-})();
+}
+
+const twoNodeJson: GraphJson = fixtureGraphOf({
+  version: 1,
+  inputSchema: { topic: "string" },
+  nodes: [
+    { id: "start", name: "开始", kind: "start", variables: [] },
+    {
+      id: "llm",
+      name: "生成",
+      kind: "llm",
+      modelId: 1,
+      prompt: "就 {{input.topic}} 写一句问候",
+      tools: false,
+      outputMode: "text",
+    },
+  ],
+  edges: [
+    { from: "start", to: "llm" },
+    { from: "llm", to: "END" },
+  ],
+});
 
 const handlers: Record<string, NodeHandler> = {
   start: async () => ({ nodes: {} }),
@@ -203,7 +201,7 @@ describe("withNodeRoute（并行汇合批 2）", () => {
 });
 
 /** start → c（条件，只有分支值 a → b 一条映射）→ b → END */
-const branchJson: GraphJson = graphJsonSchema.parse({
+const branchJson: GraphJson = fixtureGraphOf({
   version: 1,
   inputSchema: { choice: "string" },
   nodes: [

@@ -3,20 +3,25 @@
  * 从应用资源复制到 userData/skills 并落库(source: builtin)。纯 Node
  * (禁 import electron),builtinRoot/skillsRoot/prisma 全注入可测。
  * 升级路径靠目标目录里的标记文件:内容 = 安装/升级那一刻内置版 SKILL.md 的
- * 指纹。目录缺 / 当前内容读不到 / 没有标记(本批之前装的)→ 复制 + 写标记 +
- * upsert 全量;标记 = 当前内容 ≠ 内置 → 原样但落后,同上升级;当前内容 ≠
- * 标记 → 用户改过,文件一律不动;内置资源缺失时目录缺照旧抛 ENOENT。
+ * 指纹。目录缺 / 当前内容读不到 → 复制 + 写标记 + upsert 全量;没有标记 →
+ * 问库:记录是用户装的(source 非 builtin 或带版本 / slug)就归用户,文件与
+ * 记录都不碰,否则(没有记录 / 记录是内置形态)视作本批之前装的,同上覆盖;
+ * 标记 = 当前内容 ≠ 内置 → 原样但落后,同上升级;当前内容 ≠ 标记 → 用户
+ * 改过,文件一律不动;内置资源缺失时目录缺照旧抛 ENOENT。
  * 其余情况(最新 / 用户改过 / 内置资源缺失而目录在)只 upsert 纠 source
- * (update 只写 source,启停/描述等用户状态原样保留)——自愈机制上线前的
- * 存量记录可能以 local 落库,不纠会混入「用户技能」组(分组/卸载拦截/
- * Badge 均按 source 判定);禁用记录不阻判定,卸载(目录被删)后重启恢复
- * 重装(内置语义,spec §6 决策 3)。
+ * (update 只写 source,启停/描述等用户状态原样保留)——有标记的目录必是
+ * 内置装的,其存量记录可能以 local 落库,不纠会混入「用户技能」组(分组/
+ * 卸载拦截/Badge 均按 source 判定);禁用记录不阻判定,卸载(目录被删)后
+ * 重启恢复重装(内置语义,spec §6 决策 3)。
  */
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parseFrontmatter } from "../agent/skill-loader";
-import type { SkillRecordPrismaLike } from "./skill-installer";
+import type {
+  SkillRecordDbRow,
+  SkillRecordPrismaLike,
+} from "./skill-installer";
 
 /** 内置技能清单(资源目录名 = frontmatter name,与 target 目录名一致) */
 const BUILTIN_SKILL_NAMES = ["skill-creator", "workflow-creator"];
@@ -49,18 +54,45 @@ function readMarker(targetDir: string): string | null {
   }
 }
 
-type InstallPlan = "full" | "source-only";
+type InstallPlan = "full" | "source-only" | "skip";
+
+/** 用户装的记录:source 不是 builtin,或带版本 / slug(内置写的记录三者皆空) */
+function isUserInstalledRow(row: SkillRecordDbRow | null): boolean {
+  return (
+    row !== null &&
+    (row.source !== "builtin" || row.version !== null || row.slug !== null)
+  );
+}
 
 /**
- * 目录在时的分支判定(取舍表 P0-2)。有标记时先认「用户改过」再看落后:
- * 当前内容改过,哪怕标记指向的内置版已经更新也不覆盖
+ * 没有标记的目录问库定归属。记录是用户装的(安装器覆盖安装会先删掉旧目录
+ * 连同标记)→ 归用户,文件与记录都不碰——纠正 source 会把用户技能错标成
+ * 内置,那正是它每次重启都被覆盖的根子;没有记录或记录是内置形态 → 视作
+ * 本批之前装的,覆盖成内置版
  */
-function planInstall(targetDir: string, bundled: string | null): InstallPlan {
+async function planLegacy(
+  name: string,
+  prisma: SkillRecordPrismaLike,
+): Promise<InstallPlan> {
+  const row = await prisma.findFirst({ where: { name } });
+  return isUserInstalledRow(row) ? "skip" : "full";
+}
+
+/**
+ * 目录在时的分支判定(取舍表 P0-2)。没有标记先问库;有标记时先认「用户
+ * 改过」再看落后:当前内容改过,哪怕标记指向的内置版已经更新也不覆盖
+ */
+async function planInstall(
+  name: string,
+  targetDir: string,
+  bundled: string | null,
+  prisma: SkillRecordPrismaLike,
+): Promise<InstallPlan> {
   if (bundled === null) return "source-only"; // 内置资源缺失:只纠 source
+  const marker = readMarker(targetDir);
+  if (marker === null) return planLegacy(name, prisma); // 没有标记:问库定归属
   const installed = fingerprintOf(targetDir);
   if (installed === null) return "full"; // 当前内容读不到:视同目录缺
-  const marker = readMarker(targetDir);
-  if (marker === null) return "full"; // 没有标记:本批之前装的,视作原样
   if (installed !== marker) return "source-only"; // 用户改过:不动文件
   return marker === bundled ? "source-only" : "full"; // 原样:最新 / 落后
 }
@@ -78,16 +110,24 @@ function builtinRecord(targetDir: string, description?: string) {
 
 /**
  * 逐个确保内置技能已安装、尽量新且 source 正确:目录缺 / 需要安装或升级 →
- * cpSync 递归复制 + 写标记 + upsert(全量);其余 → 仅 upsert 纠 source
+ * cpSync 递归复制 + 写标记 + upsert(全量);其余 → 仅 upsert 纠 source。
+ * 逐技能隔离:一个技能出错(目标只读 / 被占用、内置资源缺失)不阻断其余
+ * 技能,循环结束再上抛第一个错(调用方记日志,本模块不引日志)
  */
 export async function ensureBuiltinSkills(deps: {
   builtinRoot: string;
   skillsRoot: string;
   prisma: SkillRecordPrismaLike;
 }): Promise<void> {
+  const errors: unknown[] = [];
   for (const name of BUILTIN_SKILL_NAMES) {
-    await ensureOne(name, deps);
+    try {
+      await ensureOne(name, deps);
+    } catch (error) {
+      errors.push(error);
+    }
   }
+  if (errors.length > 0) throw errors[0];
 }
 
 async function ensureOne(
@@ -100,14 +140,14 @@ async function ensureOne(
 ): Promise<void> {
   const sourceDir = path.join(deps.builtinRoot, name);
   const targetDir = path.join(deps.skillsRoot, name);
-  const plan: InstallPlan = existsSync(targetDir)
-    ? planInstall(targetDir, fingerprintOf(sourceDir))
+  const plan = existsSync(targetDir)
+    ? await planInstall(name, targetDir, fingerprintOf(sourceDir), deps.prisma)
     : "full";
-  if (plan === "source-only") {
+  if (plan === "full") {
+    await installBundled(name, sourceDir, targetDir, deps.prisma);
+  } else if (plan === "source-only") {
     await upsertSourceOnly(name, targetDir, deps.prisma);
-    return;
   }
-  await installBundled(name, sourceDir, targetDir, deps.prisma);
 }
 
 /**

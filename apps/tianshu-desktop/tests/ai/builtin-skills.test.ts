@@ -1,22 +1,31 @@
 /**
- * builtin-skills 单测：内置技能启动自愈安装
+ * builtin-skills 单测：内置技能启动自愈安装与升级
  * 纯 Node：临时目录模拟 builtinRoot/skillsRoot + 内存 stub prisma。
- * 核心语义：目录在 → 不复制(用户内容原样)但纠 source 为 builtin(存量
- * 记录可能以 local 落库)；目录缺 → 复制重装。禁用记录不阻判定，
- * 卸载(目录被删)后重启恢复(重装)。
+ * 升级路径靠目标目录里的标记文件（内容 = 安装那一刻内置版 SKILL.md 的指纹）：
+ * 目录缺 / 当前内容读不到 / 没有标记 → 复制 + 写标记 + upsert 全量；标记 =
+ * 当前内容 ≠ 内置 → 落后，同上升级；当前内容 ≠ 标记 → 用户改过，文件一律
+ * 不动；其余情况（最新 / 用户改过 / 内置资源缺失而目录在）只 upsert 纠
+ * source。禁用记录不阻判定，卸载(目录被删)后重启恢复(重装)。
  */
+import { createHash } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { ensureBuiltinSkills } from "../../electron/domains/ai/skill/builtin-skills";
+import {
+  BUILTIN_MARKER_FILE,
+  ensureBuiltinSkills,
+  fingerprintOf,
+} from "../../electron/domains/ai/skill/builtin-skills";
 import type {
   SkillRecordDbRow,
   SkillRecordPrismaLike,
@@ -41,6 +50,29 @@ description: 指导创建工作流
 # 工作流创作指南
 
 正文内容`;
+
+const WORKFLOW_DESCRIPTION = "指导创建工作流";
+
+/** 本批之前装的旧版内置内容（与内置资源不同，用来区分覆盖前 / 覆盖后） */
+const LEGACY_MD =
+  "---\nname: skill-creator\ndescription: 旧版内置\n---\n\n旧版正文";
+
+const LEGACY_WORKFLOW_MD =
+  "---\nname: workflow-creator\ndescription: 旧版内置工作流\n---\n\n旧版正文";
+
+/** 用户手动改过的内容 */
+const USER_MD =
+  "---\nname: skill-creator\ndescription: 用户手动改过的版本\n---\n\n用户正文";
+
+const USER_WORKFLOW_MD =
+  "---\nname: workflow-creator\ndescription: 用户手动改过的版本\n---\n\n用户正文";
+
+const sha256 = (text: string): string =>
+  createHash("sha256").update(text).digest("hex");
+
+const skillFile = (dir: string): string => path.join(dir, "SKILL.md");
+
+const markerFile = (dir: string): string => path.join(dir, BUILTIN_MARKER_FILE);
 
 interface UpsertArgs {
   where: { name: string };
@@ -73,7 +105,7 @@ function createPrismaStub(
       return rows.get(args.where.name) ?? null;
     },
     async upsert(args) {
-      upsertCalls.push(args as UpsertArgs);
+      upsertCalls.push(args as unknown as UpsertArgs);
       const existing = rows.get(args.where.name);
       if (existing) return existing;
       const created: SkillRecordDbRow = {
@@ -132,8 +164,106 @@ function makeDeps(
   };
 }
 
-describe("ensureBuiltinSkills 自愈安装", () => {
-  it("缺失：复制目录 + upsert(source builtin、description 取自 frontmatter)", async () => {
+/** 在 skillsRoot 下造一个已存在的技能目录（SKILL.md + 可选标记），返回目录 */
+function writeInstalled(
+  skillsRoot: string,
+  name: string,
+  content: string,
+  marker?: string,
+): string {
+  const dir = path.join(skillsRoot, name);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(skillFile(dir), content, "utf8");
+  if (marker !== undefined) {
+    writeFileSync(markerFile(dir), marker, "utf8");
+  }
+  return dir;
+}
+
+/** 内置版指纹（夹具里 builtinRoot 必有该技能的 SKILL.md，取不到即夹具搭错） */
+function bundledFingerprint(builtinRoot: string, name: string): string {
+  const fingerprint = fingerprintOf(path.join(builtinRoot, name));
+  if (fingerprint === null) {
+    throw new Error(`夹具缺内置资源: ${name}`);
+  }
+  return fingerprint;
+}
+
+/**
+ * 造一个「装好且是最新」的内置技能目录：SKILL.md 与内置版逐字节相同，
+ * 标记 = 内置版指纹（即 ensureBuiltinSkills 装完之后的样子）
+ */
+function writeUpToDate(
+  builtinRoot: string,
+  skillsRoot: string,
+  name: string,
+): string {
+  return writeInstalled(
+    skillsRoot,
+    name,
+    readFileSync(path.join(builtinRoot, name, "SKILL.md"), "utf8"),
+    bundledFingerprint(builtinRoot, name),
+  );
+}
+
+function callFor(upsertCalls: UpsertArgs[], name: string): UpsertArgs {
+  return upsertCalls.find((call) => call.where.name === name)!;
+}
+
+/** 逐字节比对：盘上字节 = 文本按 utf8 编码后的字节 */
+function expectBytes(file: string, content: string): void {
+  expect(readFileSync(file)).toEqual(Buffer.from(content, "utf8"));
+}
+
+/**
+ * 「没动文件」的正面证据：内容逐字节相同分辨不出「复制了一份相同的」，
+ * 所以把 mtime 钉到固定的过去时刻——被复制 / 重写后 mtime 变成当下
+ */
+const PINNED_MTIME = new Date("2020-01-01T00:00:00Z");
+
+function pinMtime(...files: string[]): void {
+  for (const file of files) {
+    utimesSync(file, PINNED_MTIME, PINNED_MTIME);
+  }
+}
+
+function expectNotRewritten(...files: string[]): void {
+  for (const file of files) {
+    expect(statSync(file).mtimeMs).toBeLessThan(PINNED_MTIME.getTime() + 1000);
+  }
+}
+
+const FULL_UPDATE = (dir: string, description: string) => ({
+  slug: null,
+  version: null,
+  source: "builtin",
+  dir,
+  description,
+});
+
+describe("fingerprintOf", () => {
+  it("取 <dir>/SKILL.md 字节的 sha256 十六进制；内容不同则指纹不同", () => {
+    const root = makeTmpDir();
+    writeInstalled(root, "a", SKILL_MD);
+    writeInstalled(root, "b", `${SKILL_MD}多一行`);
+
+    expect(fingerprintOf(path.join(root, "a"))).toBe(sha256(SKILL_MD));
+    expect(fingerprintOf(path.join(root, "b"))).not.toBe(
+      fingerprintOf(path.join(root, "a")),
+    );
+  });
+
+  it("SKILL.md 缺失或目录不存在 → null，不抛", () => {
+    const root = makeTmpDir();
+    mkdirSync(path.join(root, "empty"));
+
+    expect(fingerprintOf(path.join(root, "empty"))).toBeNull();
+    expect(fingerprintOf(path.join(root, "no-such-dir"))).toBeNull();
+  });
+});
+
+describe("ensureBuiltinSkills 自愈安装与升级", () => {
+  it("缺失：复制目录 + 写标记 + upsert(source builtin、description 取自 frontmatter)", async () => {
     const builtinRoot = makeBuiltinRoot();
     const { deps, skillsRoot, upsertCalls } = makeDeps(builtinRoot);
 
@@ -155,47 +285,64 @@ describe("ensureBuiltinSkills 自愈安装", () => {
       dir: path.join(skillsRoot, "skill-creator"),
       description: DESCRIPTION,
     });
+    // 标记 = 内置版指纹（两个内置技能都写）：之后启动据此分辨原样与用户改过
+    for (const name of ["skill-creator", "workflow-creator"]) {
+      const marker = markerFile(path.join(skillsRoot, name));
+      expect(existsSync(marker)).toBe(true);
+      expect(readFileSync(marker, "utf8")).toBe(
+        bundledFingerprint(builtinRoot, name),
+      );
+    }
   });
 
-  it("存在:不复制文件(用户内容原样),但纠 source 为 builtin(update 只碰 source)", async () => {
-    // builtinRoot 不含资源:若未短路,复制会抛错,可反证"不复制"先于资源访问
-    const builtinRoot = makeTmpDir();
+  it("存在 + 标记在 + 用户改过(当前指纹 ≠ 标记)：不覆盖、只纠 source", async () => {
+    const builtinRoot = makeBuiltinRoot();
     const { deps, skillsRoot, upsertCalls } = makeDeps(builtinRoot, [
       { name: "skill-creator", source: "local", enabled: false },
     ]);
-    const existing = path.join(skillsRoot, "skill-creator");
-    mkdirSync(existing, { recursive: true });
-    writeFileSync(
-      path.join(existing, "SKILL.md"),
-      "---\nname: skill-creator\ndescription: 用户手动改过的版本\n---\n",
-      "utf8",
+    // 两种「改过」都不得被覆盖：标记是某个旧版内置的指纹（先比「标记 ≠ 内置」
+    // 会误判成落后）；标记就是当前内置版的指纹（装了最新版再手改——「标记是
+    // 最新、内容却不是内置版」不是坏了，是用户改的，不能据此重装）
+    const editedSkill = writeInstalled(
+      skillsRoot,
+      "skill-creator",
+      USER_MD,
+      sha256(LEGACY_MD),
     );
-    const existingWorkflow = path.join(skillsRoot, "workflow-creator");
-    mkdirSync(existingWorkflow, { recursive: true });
-    writeFileSync(
-      path.join(existingWorkflow, "SKILL.md"),
-      "---\nname: workflow-creator\ndescription: 用户手动改过的版本\n---\n",
-      "utf8",
+    const latestMarker = bundledFingerprint(builtinRoot, "workflow-creator");
+    const editedWorkflow = writeInstalled(
+      skillsRoot,
+      "workflow-creator",
+      USER_WORKFLOW_MD,
+      latestMarker,
     );
+    const untouched = [editedSkill, editedWorkflow].flatMap((dir) => [
+      skillFile(dir),
+      markerFile(dir),
+    ]);
+    pinMtime(...untouched);
 
     await ensureBuiltinSkills(deps);
 
-    // 存量 local 记录(自愈机制上线前落库)被纠正为 builtin,目录内容不动
+    // 存量 local 记录(自愈机制上线前落库)被纠正为 builtin;文件一律不动
     expect(upsertCalls).toHaveLength(2);
-    const target = upsertCalls.find((c) => c.where.name === "skill-creator")!;
-    expect(target.update).toEqual({ source: "builtin" });
-    expect(readFileSync(path.join(existing, "SKILL.md"), "utf8")).toContain(
-      "用户手动改过的版本",
-    );
+    for (const call of upsertCalls) {
+      expect(call.update).toEqual({ source: "builtin" });
+    }
+    expectBytes(skillFile(editedSkill), USER_MD);
+    expectBytes(markerFile(editedSkill), sha256(LEGACY_MD));
+    expectBytes(skillFile(editedWorkflow), USER_WORKFLOW_MD);
+    expectBytes(markerFile(editedWorkflow), latestMarker);
+    expectNotRewritten(...untouched);
   });
 
-  it("禁用记录 + 目录在：纠 source 不碰启停态(update 不含 enabled)", async () => {
+  it("禁用记录 + 目录在且已是最新：纠 source 不碰启停态(update 不含 enabled)", async () => {
     const builtinRoot = makeBuiltinRoot();
     const { deps, skillsRoot, upsertCalls } = makeDeps(builtinRoot, [
       { name: "skill-creator", source: "builtin", enabled: false },
     ]);
-    mkdirSync(path.join(skillsRoot, "skill-creator"), { recursive: true });
-    mkdirSync(path.join(skillsRoot, "workflow-creator"), { recursive: true });
+    writeUpToDate(builtinRoot, skillsRoot, "skill-creator");
+    writeUpToDate(builtinRoot, skillsRoot, "workflow-creator");
 
     await ensureBuiltinSkills(deps);
 
@@ -223,5 +370,159 @@ describe("ensureBuiltinSkills 自愈安装", () => {
     );
     expect(upsertCalls).toHaveLength(2);
     expect(upsertCalls[0]!.create).toMatchObject({ source: "builtin" });
+  });
+
+  it("本批之前装的(没有标记)：覆盖成内置版并写标记，upsert 全量", async () => {
+    const builtinRoot = makeBuiltinRoot();
+    const { deps, skillsRoot, upsertCalls } = makeDeps(builtinRoot, [
+      { name: "skill-creator", description: "旧描述" },
+    ]);
+    const legacy = writeInstalled(skillsRoot, "skill-creator", LEGACY_MD);
+
+    await ensureBuiltinSkills(deps);
+
+    expectBytes(skillFile(legacy), SKILL_MD);
+    expectBytes(
+      markerFile(legacy),
+      bundledFingerprint(builtinRoot, "skill-creator"),
+    );
+    expect(callFor(upsertCalls, "skill-creator").update).toEqual(
+      FULL_UPDATE(legacy, DESCRIPTION),
+    );
+    expect(callFor(upsertCalls, "skill-creator").create).toMatchObject({
+      name: "skill-creator",
+      description: DESCRIPTION,
+    });
+  });
+
+  it("内置版更新(标记 = 当前内容 ≠ 内置)：升级、刷新标记与描述", async () => {
+    const builtinRoot = makeBuiltinRoot();
+    const { deps, skillsRoot, upsertCalls } = makeDeps(builtinRoot, [
+      { name: "skill-creator", description: "旧版描述" },
+    ]);
+    // 装的时候是旧版内置：内容与标记都是旧版的；之后应用升级带来了新内置版
+    const outdated = writeInstalled(
+      skillsRoot,
+      "skill-creator",
+      LEGACY_MD,
+      sha256(LEGACY_MD),
+    );
+    const outdatedWorkflow = writeInstalled(
+      skillsRoot,
+      "workflow-creator",
+      LEGACY_WORKFLOW_MD,
+      sha256(LEGACY_WORKFLOW_MD),
+    );
+
+    await ensureBuiltinSkills(deps);
+
+    expectBytes(skillFile(outdated), SKILL_MD);
+    expectBytes(
+      markerFile(outdated),
+      bundledFingerprint(builtinRoot, "skill-creator"),
+    );
+    expect(callFor(upsertCalls, "skill-creator").update).toEqual(
+      FULL_UPDATE(outdated, DESCRIPTION),
+    );
+    expectBytes(skillFile(outdatedWorkflow), WORKFLOW_MD);
+    expectBytes(
+      markerFile(outdatedWorkflow),
+      bundledFingerprint(builtinRoot, "workflow-creator"),
+    );
+    expect(callFor(upsertCalls, "workflow-creator").update).toEqual(
+      FULL_UPDATE(outdatedWorkflow, WORKFLOW_DESCRIPTION),
+    );
+  });
+
+  it("已是最新(标记 = 当前 = 内置)：不复制，只纠 source", async () => {
+    const builtinRoot = makeBuiltinRoot();
+    const { deps, skillsRoot, upsertCalls } = makeDeps(builtinRoot);
+    await ensureBuiltinSkills(deps); // 首次启动：装好并写下标记
+    const pristine = ["skill-creator", "workflow-creator"].flatMap((name) => {
+      const dir = path.join(skillsRoot, name);
+      return [skillFile(dir), markerFile(dir)];
+    });
+    const before = pristine.map((file) => readFileSync(file));
+    pinMtime(...pristine);
+    upsertCalls.length = 0;
+
+    await ensureBuiltinSkills(deps); // 下一次启动
+
+    expect(upsertCalls).toHaveLength(2);
+    for (const call of upsertCalls) {
+      expect(call.update).toEqual({ source: "builtin" });
+    }
+    // SKILL.md 与标记逐字节不变,且没被重写(mtime 仍是钉住的过去时刻)
+    pristine.forEach((file, index) => {
+      expect(readFileSync(file)).toEqual(before[index]);
+    });
+    expectNotRewritten(...pristine);
+  });
+
+  it("内置资源缺失且目录在：不炸、只纠 source", async () => {
+    // 资源缺失:若走了复制,readFileSync 会抛 ENOENT
+    const builtinRoot = makeTmpDir();
+    const { deps, skillsRoot, upsertCalls } = makeDeps(builtinRoot);
+    // 两个目录若在资源齐全时都会走全量:一个没标记(存量)、一个标记落后
+    const legacy = writeInstalled(skillsRoot, "skill-creator", LEGACY_MD);
+    const outdated = writeInstalled(
+      skillsRoot,
+      "workflow-creator",
+      LEGACY_WORKFLOW_MD,
+      sha256("更旧的内置版本"),
+    );
+
+    await expect(ensureBuiltinSkills(deps)).resolves.toBeUndefined();
+
+    expect(upsertCalls).toHaveLength(2);
+    for (const call of upsertCalls) {
+      expect(call.update).toEqual({ source: "builtin" });
+    }
+    expectBytes(skillFile(legacy), LEGACY_MD);
+    expect(existsSync(markerFile(legacy))).toBe(false);
+    expectBytes(skillFile(outdated), LEGACY_WORKFLOW_MD);
+    expectBytes(markerFile(outdated), sha256("更旧的内置版本"));
+  });
+
+  it("目录在但当前内容读不到(SKILL.md 缺失)：视同目录缺，复制 + 写标记 + upsert 全量", async () => {
+    const builtinRoot = makeBuiltinRoot();
+    const { deps, skillsRoot, upsertCalls } = makeDeps(builtinRoot);
+    // 一个空目录;一个删了 SKILL.md 只剩旧标记
+    const empty = path.join(skillsRoot, "skill-creator");
+    mkdirSync(empty);
+    const markerOnly = path.join(skillsRoot, "workflow-creator");
+    mkdirSync(markerOnly);
+    writeFileSync(markerFile(markerOnly), sha256(LEGACY_WORKFLOW_MD));
+
+    await ensureBuiltinSkills(deps);
+
+    expectBytes(skillFile(empty), SKILL_MD);
+    expectBytes(
+      markerFile(empty),
+      bundledFingerprint(builtinRoot, "skill-creator"),
+    );
+    expectBytes(skillFile(markerOnly), WORKFLOW_MD);
+    expectBytes(
+      markerFile(markerOnly),
+      bundledFingerprint(builtinRoot, "workflow-creator"),
+    );
+    expect(callFor(upsertCalls, "skill-creator").update).toEqual(
+      FULL_UPDATE(empty, DESCRIPTION),
+    );
+    expect(callFor(upsertCalls, "workflow-creator").update).toEqual(
+      FULL_UPDATE(markerOnly, WORKFLOW_DESCRIPTION),
+    );
+  });
+
+  it("内置资源缺失且目录缺失：与原行为一致(读 frontmatter 抛 ENOENT,不留半成品)", async () => {
+    const builtinRoot = makeTmpDir();
+    const { deps, skillsRoot, upsertCalls } = makeDeps(builtinRoot);
+
+    await expect(ensureBuiltinSkills(deps)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+
+    expect(existsSync(path.join(skillsRoot, "skill-creator"))).toBe(false);
+    expect(upsertCalls).toHaveLength(0);
   });
 });

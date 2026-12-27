@@ -155,8 +155,11 @@ export async function runNode(
 }
 
 /** 输出撞到长度上限时带 truncated（设计 §5.5）——节点照常成功，只标注 */
-function withTruncated(output: NodeOutput, truncated: boolean): NodeOutput {
-  return truncated ? { ...output, truncated: true } : output;
+function withTruncated(
+  output: NodeOutput,
+  recorder: ReturnType<typeof makeStepRecorder>,
+): NodeOutput {
+  return recorder.truncated ? { ...output, truncated: true } : output;
 }
 
 /** 无工具节点：branch 走 JSON 提示词 + 响应解析（单一受测路径——
@@ -179,10 +182,7 @@ export async function runPlainNode(
   );
   const usage = extractTokenUsage(raw);
   if (node.outputMode !== "branch") {
-    return withTruncated(
-      { output: extractText(raw), usage },
-      recorder.truncated,
-    );
+    return withTruncated({ output: extractText(raw), usage }, recorder);
   }
   return branchOutcome(node, raw, options, usage);
 }
@@ -299,7 +299,7 @@ export async function runToolNode(
   if (node.outputMode !== "branch") {
     return withTruncated(
       { output: extractText(final), usage, toolCalls },
-      recorder.truncated,
+      recorder,
     );
   }
   return { ...branchOutcome(node, final, options, usage), toolCalls };

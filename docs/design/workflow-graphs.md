@@ -90,7 +90,7 @@ schema 单源 `apps/tianshu-desktop/prisma/schema.prisma`；server 侧 `apps/tia
 
 | 字段 | 类型 | 语义 |
 |---|---|---|
-| `graphId` / `userId` / `version` | Int | `version` 是**图内流水号**（现有最大值加一），不是乐观锁的 `graphDefinition.version`；每个图只留最近 50 版（记完第 N 版后删编号 ≤ N−50 的） |
+| `graphId` / `userId` / `version` | Int / Int? / Int | `version` 是**图内流水号**（现有最大值加一），不是乐观锁的 `graphDefinition.version`；每个图只留最近 50 版（记完第 N 版后删编号 ≤ N−50 的） |
 | `source` | String | 来源：`human` / `ai` / `tool` / `import` / `rollback`（对话框里的徽标） |
 | `name` / `description` / `graphJson` | String / String? / String | 这一版的完整快照（落库时已校验并规范化） |
 | `createdAt` | DateTime | 记版本的时间 |

@@ -59,6 +59,7 @@
     "inputLimit": "Input",
     "outputLimit": "Output",
     "exceedsContext": "Total exceeds model limit: output must stay below the context window",
+    "outputLimitHint": "Leave empty to use the provider's default limit. Third-party models on the Anthropic protocol default to only 4,096 tokens, which the answer and the reasoning share and easily exhaust.",
     "positiveIntRequired": "Please enter a positive integer",
     "positiveNumberRequired": "Please enter a positive number",
     "test": "Test",
@@ -97,6 +98,7 @@
     "summary": {
       "context": "Context {{value}}",
       "output": "Output {{value}}",
+      "outputUnset": "Output limit not set",
       "temperature": "T {{value}}",
       "topP": "topP {{value}}"
     }

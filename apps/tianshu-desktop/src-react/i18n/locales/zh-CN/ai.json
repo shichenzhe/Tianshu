@@ -59,6 +59,7 @@
     "inputLimit": "输入",
     "outputLimit": "输出",
     "exceedsContext": "总长度超出模型限制：输出不应达到或超过输入窗口",
+    "outputLimitHint": "留空时用服务商的默认上限。走 Anthropic 协议的第三方模型默认只有 4096，回答和推理合计很容易不够。",
     "positiveIntRequired": "请输入正整数",
     "positiveNumberRequired": "请输入正数",
     "test": "测试",
@@ -97,6 +98,7 @@
     "summary": {
       "context": "上下文 {{value}}",
       "output": "输出 {{value}}",
+      "outputUnset": "输出上限未设置",
       "temperature": "T {{value}}",
       "topP": "topP {{value}}"
     }

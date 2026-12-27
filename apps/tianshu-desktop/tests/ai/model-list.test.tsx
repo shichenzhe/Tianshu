@@ -153,6 +153,36 @@ describe("ModelList", () => {
       within(rowOf(container, "deepseek-v3")).queryByText(/model\.type\./),
     ).toBeNull();
   });
+
+  it("摘要：LLM 模型没设输出上限显示「输出上限未设置」，非 LLM 模型显示「默认参数」", () => {
+    const { container } = render(
+      <ModelList
+        models={[
+          makeModel({
+            id: 1,
+            modelId: "llm-x",
+            type: "llm",
+            contextWindow: 32768,
+          }),
+          makeModel({ id: 2, modelId: "embed-x", type: "embedding" }),
+        ]}
+        testingModelId={null}
+        onToggle={() => {}}
+        onTest={() => {}}
+        onEdit={() => {}}
+        onDelete={() => {}}
+        onAdd={() => {}}
+      />,
+    );
+    expect(
+      within(rowOf(container, "llm-x")).getByText(
+        /上下文 32K · 输出上限未设置/,
+      ),
+    ).toBeTruthy();
+    expect(
+      within(rowOf(container, "embed-x")).getByText(/默认参数/),
+    ).toBeTruthy();
+  });
 });
 
 // ---------- 批5：测速展示与排序 ----------

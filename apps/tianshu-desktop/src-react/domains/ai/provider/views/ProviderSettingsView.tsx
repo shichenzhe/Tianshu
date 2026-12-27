@@ -5,6 +5,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { Plus, ShieldAlert } from "lucide-react";
 
@@ -97,6 +98,9 @@ export default function ProviderSettingsView() {
     [models],
   );
   const selected = providers.find((p) => p.id === selectedId) ?? null;
+  // 入口直达参数（?model=<编号>）：消费后由下方 effect 从地址里清掉
+  const [searchParams, setSearchParams] = useSearchParams();
+  const deepLinkModelId = searchParams.get("model");
 
   // 默认选中：数据就绪且未选中（或选中项已不存在）→ 首个
   useEffect(() => {
@@ -149,6 +153,24 @@ export default function ProviderSettingsView() {
       }
       return action(...args);
     };
+
+  // 入口直达（输出长度上限设计 §5.9）：?model=<编号> → 等模型列表就绪，选中
+  // 其服务商并打开编辑弹窗（远程只读按 guardWrite 口径 toast），然后把这个参数
+  // 从地址里去掉（replace，不留在历史里）；指向不存在的模型不打开、参数照样
+  // 清掉（免得地址一直挂着一个每次挂载都重触发的参数）
+  useEffect(() => {
+    if (deepLinkModelId === null || modelsQuery.data === undefined) {
+      return;
+    }
+    const target = models.find((m) => m.id === Number(deepLinkModelId));
+    if (target) {
+      setSelectedId(target.providerId);
+      guardWrite(openEditModel)(target);
+    }
+    const next = new URLSearchParams(searchParams);
+    next.delete("model");
+    setSearchParams(next, { replace: true });
+  }, [deepLinkModelId, modelsQuery.data]);
 
   const toggleEnabled = async (provider: ProviderRecord, enabled: boolean) => {
     if (remoteReadOnly) {

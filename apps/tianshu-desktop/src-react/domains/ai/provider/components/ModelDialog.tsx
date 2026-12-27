@@ -87,7 +87,15 @@ export default function ModelDialog({
         editing?.temperature === undefined ? "" : String(editing.temperature),
       );
       setTopP(editing?.topP === undefined ? "" : String(editing.topP));
-      setMaxTokens(String(editing?.maxTokens ?? DEFAULT_MAX_TOKENS));
+      // 没设输出上限的模型显示为空——只改别的字段保存不再把 65536 写进去；
+      // 新建模型仍预填默认值
+      setMaxTokens(
+        editing
+          ? editing.maxTokens === undefined
+            ? ""
+            : String(editing.maxTokens)
+          : String(DEFAULT_MAX_TOKENS),
+      );
       setContextWindow(
         String(editing?.contextWindow ?? DEFAULT_CONTEXT_WINDOW),
       );
@@ -287,6 +295,9 @@ export default function ModelDialog({
                   hint={exceedsLimit ? t("ai:model.exceedsContext") : undefined}
                 />
               </div>
+              <p className="text-xs text-muted-foreground">
+                {t("ai:model.outputLimitHint")}
+              </p>
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1.5">
                   <Label>{t("ai:model.temperature")}</Label>

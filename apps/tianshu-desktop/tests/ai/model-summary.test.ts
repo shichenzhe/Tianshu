@@ -37,3 +37,22 @@ describe("buildModelSummary", () => {
     ]);
   });
 });
+
+describe("没设输出上限的模型（输出长度上限设计 §5.8）", () => {
+  it("LLM 模型显示「输出上限未设置」一段（位置同输出数值段）；已有上限的照旧显示数值", () => {
+    expect(buildModelSummary({ type: "llm" })).toEqual([
+      { key: "outputUnset", value: "" },
+    ]);
+    expect(buildModelSummary({ type: "llm", contextWindow: 32768 })).toEqual([
+      { key: "context", value: "32K" },
+      { key: "outputUnset", value: "" },
+    ]);
+    expect(buildModelSummary({ type: "llm", maxTokens: 8192 })).toEqual([
+      { key: "output", value: "8K" },
+    ]);
+  });
+
+  it("非 LLM 模型没有输出上限的概念，不出这一段", () => {
+    expect(buildModelSummary({ type: "embedding" })).toEqual([]);
+  });
+});

@@ -296,3 +296,62 @@ describe("ModelDialog 能力矩阵/价格/备用模型（批5）", () => {
     ).toBeNull();
   });
 });
+
+describe("ModelDialog 输出上限一栏（输出长度上限设计 §5.8）", () => {
+  const editingLlm = (over: Partial<ModelRecord>): ModelRecord =>
+    ({
+      id: 5,
+      providerId: 1,
+      modelId: "m-5",
+      enabled: true,
+      type: "llm",
+      createdAt: "",
+      updatedAt: "",
+      ...over,
+    }) as ModelRecord;
+  /** 输出上限输入框：按标签文本「输出」（ai:model.outputLimit）找同组的数字输入框 */
+  function outputLimitInput(): HTMLInputElement {
+    const label = screen.getByText("输出");
+    return label.parentElement!.querySelector("input") as HTMLInputElement;
+  }
+  beforeEach(() => {
+    vi.clearAllMocks();
+    create.mockResolvedValue({});
+    update.mockResolvedValue({});
+  });
+  afterEach(cleanup);
+
+  it("新建模型：输出一栏预填 65536；两栏下方有说明文字", () => {
+    renderDialog();
+    expect(outputLimitInput().value).toBe("65536");
+    expect(
+      screen.getByText(/留空时用服务商的默认上限|model\.outputLimitHint/),
+    ).toBeTruthy();
+  });
+
+  it("编辑没设输出上限的模型：一栏为空；只改名字保存不写入 65536（Review Focus 4）", async () => {
+    renderDialog(editingLlm({}));
+    expect(outputLimitInput().value).toBe("");
+    fillModelId("m-5-renamed");
+    fireEvent.click(screen.getByRole("button", { name: /确定|confirm/ }));
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    expect(update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 5,
+        modelId: "m-5-renamed",
+        maxTokens: undefined,
+      }),
+    );
+  });
+
+  it("已有上限的模型把一栏清空保存：传 null 真正清掉（Review Focus 4）", async () => {
+    renderDialog(editingLlm({ maxTokens: 4096 }));
+    expect(outputLimitInput().value).toBe("4096");
+    fireEvent.change(outputLimitInput(), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: /确定|confirm/ }));
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    expect(update).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 5, maxTokens: null }),
+    );
+  });
+});

@@ -1,7 +1,9 @@
 // src-react/domains/ai/provider/lib/model-summary.ts
 /** 模型参数摘要（spec §3.1）：仅显示非默认项——与 ModelDialog 新建
- *  缺省值同源（128K/64K）；value 格式化，label 由渲染端 i18n 拼 */
-import type { ModelRecord } from "../../api/model.api";
+ *  缺省值同源（128K/64K）；value 格式化，label 由渲染端 i18n 拼。
+ *  没设输出上限的 LLM 模型显示『输出上限未设置』（输出长度上限设计 §5.8）；
+ *  非 LLM 类型没有输出上限的概念 */
+import type { ModelRecord, ModelType } from "../../api/model.api";
 
 const DEFAULT_CONTEXT_WINDOW = 131072;
 const DEFAULT_MAX_TOKENS = 65536;
@@ -9,6 +11,7 @@ const DEFAULT_MAX_TOKENS = 65536;
 export type ModelSummarySegment =
   | { key: "context"; value: string }
   | { key: "output"; value: string }
+  | { key: "outputUnset"; value: string }
   | { key: "temperature"; value: string }
   | { key: "topP"; value: string };
 
@@ -27,7 +30,7 @@ export function buildModelSummary(
   model: Pick<
     ModelRecord,
     "temperature" | "topP" | "maxTokens" | "contextWindow"
-  >,
+  > & { type?: ModelType },
 ): ModelSummarySegment[] {
   const segments: ModelSummarySegment[] = [];
   if (
@@ -36,7 +39,12 @@ export function buildModelSummary(
   ) {
     segments.push({ key: "context", value: formatTokens(model.contextWindow) });
   }
-  if (model.maxTokens !== undefined && model.maxTokens !== DEFAULT_MAX_TOKENS) {
+  if (model.type === "llm" && model.maxTokens === undefined) {
+    segments.push({ key: "outputUnset", value: "" });
+  } else if (
+    model.maxTokens !== undefined &&
+    model.maxTokens !== DEFAULT_MAX_TOKENS
+  ) {
     segments.push({ key: "output", value: formatTokens(model.maxTokens) });
   }
   if (model.temperature !== undefined) {

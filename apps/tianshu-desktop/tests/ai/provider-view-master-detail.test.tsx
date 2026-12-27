@@ -11,6 +11,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter } from "react-router-dom";
 
 const providerList = vi.fn(async () => [
   {
@@ -83,7 +84,10 @@ function renderView() {
   });
   return render(
     <QueryClientProvider client={client}>
-      <ProviderSettingsView />
+      {/* 组件读了地址参数（?model= 直达），没有 Router 会直接抛 */}
+      <MemoryRouter>
+        <ProviderSettingsView />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }

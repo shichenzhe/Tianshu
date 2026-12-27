@@ -17,6 +17,7 @@ import { buildModelSummary } from "../lib/model-summary";
 const SEGMENT_LABEL: Record<string, string> = {
   context: "ai:model.summary.context",
   output: "ai:model.summary.output",
+  outputUnset: "ai:model.summary.outputUnset",
   temperature: "ai:model.summary.temperature",
   topP: "ai:model.summary.topP",
 };

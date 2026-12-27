@@ -86,19 +86,38 @@ const PLACEHOLDER = "—";
 /** 差异里长值的显示上限（字符）：照失败详情截断的做法留首尾各半，取适合差异行阅读的长度 */
 const DEFAULT_CLIP_MAX = 80;
 
-/** 差异里一个值的显示文本：单行 JSON；超过 max 个字符留首尾（各半）、中间用省略号；
- *  undefined（没有 JSON 形态）显示「—」 */
+/** 高代理：代理对（emoji、CJK 扩展区这类四字节字符在 UTF-16 里拆成的两个码元）的前一个 */
+const isHighSurrogate = (unit: number): boolean =>
+  unit >= 0xd800 && unit <= 0xdbff;
+/** 低代理：代理对的后一个码元 */
+const isLowSurrogate = (unit: number): boolean =>
+  unit >= 0xdc00 && unit <= 0xdfff;
+
+/** 头部留 head 个码元：切点落在一个高代理之后（把代理对切成了两半）就退一个码元 */
+function clipHead(text: string, head: number): string {
+  const cut = isHighSurrogate(text.charCodeAt(head - 1)) ? head - 1 : head;
+  return text.slice(0, cut);
+}
+
+/** 尾部留最后 tail 个码元：起点落在一个低代理上（另一半在前头）就进一个码元 */
+function clipTail(text: string, tail: number): string {
+  const start = text.length - tail;
+  return text.slice(isLowSurrogate(text.charCodeAt(start)) ? start + 1 : start);
+}
+
+/** 差异里一个值的显示文本：单行 JSON；超过 max 个字符留首尾（各半）、中间用省略号，
+ *  切点不落在代理对中间（不切出半个 emoji）；没有内容的值（undefined / null / 空串）
+ *  显示「—」——描述从 null 变成有字时，改前那一头是「—」而不是 null */
 export function clipDiffValue(value: unknown, max = DEFAULT_CLIP_MAX): string {
-  if (value === undefined) {
+  if (value === undefined || value === null || value === "") {
     return PLACEHOLDER;
   }
   const text = JSON.stringify(value) ?? PLACEHOLDER;
   if (text.length <= max) {
     return text;
   }
-  const head = Math.ceil(max / 2);
-  const tail = Math.floor(max / 2);
-  return `${text.slice(0, head)}…${text.slice(text.length - tail)}`;
+  const head = clipHead(text, Math.ceil(max / 2));
+  return `${head}…${clipTail(text, Math.floor(max / 2))}`;
 }
 
 type Values = Record<string, unknown>;
@@ -149,12 +168,13 @@ function restoreFailure(e: unknown): RestoreFailure {
   return "other";
 }
 
-/** 恢复失败的文案：冲突沿用编辑器现有的那一句；快照过不了校验、版本已不在各一句；
- *  其余交 mapIpcError（归属失败的原样透传，业务码照 chat:errors） */
+/** 恢复失败的文案：冲突一句专用的（保存冲突那句的结尾是「再次保存」，恢复撞上冲突后
+ *  要做的是重新选择再恢复）；快照过不了校验、版本已不在各一句；其余交 mapIpcError
+ *  （归属失败的原样透传，业务码照 chat:errors） */
 export function mapRestoreError(e: unknown, t: TFunction): string {
   switch (restoreFailure(e)) {
     case "conflict":
-      return t("chat:orchestration.editor.versionConflict");
+      return t(`${VERSIONS_KEY}.restoreConflict`);
     case "invalid":
       return t(`${VERSIONS_KEY}.restoreInvalid`);
     case "gone":

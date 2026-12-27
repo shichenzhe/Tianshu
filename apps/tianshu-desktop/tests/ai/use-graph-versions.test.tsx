@@ -241,6 +241,7 @@ describe("useGraphVersions", () => {
     );
     let settled = false;
     let restoring: Promise<void> = Promise.resolve();
+    expect(result.current.lastRestore).toBeNull();
     await act(async () => {
       restoring = result.current.restore();
       void restoring.then(() => {
@@ -268,6 +269,8 @@ describe("useGraphVersions", () => {
     });
     expect(settled).toBe(true);
     expect(result.current.restoring).toBe(false);
+    // 成功记在失效等完之后：带的是刷新后列表的第一行（恢复产生的那一版）
+    expect(result.current.lastRestore).toEqual({ newestId: 40 });
     expect(client.getQueryData(graphVersionsKey(GRAPH_ID))).toEqual(
       AFTER_RESTORE,
     );
@@ -311,7 +314,7 @@ describe("useGraphVersions", () => {
   });
 });
 
-describe("恢复失败：冲突文案 + 失效；快照校验不通过：只 toast、不失效；恢复途中连点只发一次", () => {
+describe("恢复失败：冲突文案 + 失效；版本已不在：文案 + 失效、选中回第一行；快照校验不通过：只 toast、不失效；恢复途中连点只发一次", () => {
   it("撞上版本冲突：冲突文案 + 失效；选中项不动", async () => {
     const { result, invalidate } = await setupPicked(MIDDLE.id);
     api.graphVersionRollback.mockRejectedValue(new Error("VERSION_CONFLICT"));
@@ -320,7 +323,7 @@ describe("恢复失败：冲突文案 + 失效；快照校验不通过：只 toa
       await result.current.restore();
     });
     expect(toast.error).toHaveBeenCalledWith(
-      "工作流已在其他位置被修改，已为你重新加载最新版本，请确认后再次保存。",
+      "工作流已在其他位置被修改，已为你重新加载最新版本，请重新选择要恢复的版本再试。",
     );
     expect(toast.success).not.toHaveBeenCalled();
     expect(invalidate).toHaveBeenCalledTimes(1);
@@ -328,6 +331,31 @@ describe("恢复失败：冲突文案 + 失效；快照校验不通过：只 toa
     expect(result.current.restoring).toBe(false);
     await waitFor(() => expect(result.current.versions.data).toEqual(LIST));
     expect(selectedId(result)).toBe(MIDDLE.id);
+  });
+
+  it("撞上版本已不在（GRAPH_VERSION_NOT_FOUND）：toast 版本已不在的文案 + 失效；重取后那一行不在了，选中回到第一行", async () => {
+    const { result, invalidate } = await setupPicked(MIDDLE.id);
+    // 重取回的列表里第 2 版已经不在（被清理）
+    api.graphVersions.mockResolvedValue([LATEST, OLDEST]);
+    api.graphVersionRollback.mockRejectedValue(
+      new Error("GRAPH_VERSION_NOT_FOUND"),
+    );
+
+    await act(async () => {
+      await result.current.restore();
+    });
+    expect(toast.error).toHaveBeenCalledWith("这一版已不在了，列表已刷新");
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["orchestration"] });
+    expect(result.current.restoring).toBe(false);
+    // 没恢复成：不记成功
+    expect(result.current.lastRestore).toBeNull();
+    // 「另选」的那一行在刷新后的列表里找不到了：选中回到第一行
+    await waitFor(() =>
+      expect(result.current.versions.data).toEqual([LATEST, OLDEST]),
+    );
+    expect(selectedId(result)).toBe(LATEST.id);
+    expect(result.current.selectedIsLatest).toBe(true);
   });
 
   it("快照校验不通过：只 toast、不失效", async () => {

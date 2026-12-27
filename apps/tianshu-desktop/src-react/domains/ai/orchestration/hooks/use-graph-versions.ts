@@ -9,6 +9,8 @@
  *   不删后面的版本）。成功后提示、选中回到最新一版（刚恢复完最想看的正是「上一版 →
  *   恢复后的版本」）、失效 ["orchestration"]（图与版本的查询都跟着刷新；对话框不关）。
  *   失败按 mapRestoreError 提示，冲突 / 版本已不在时同样失效（界面要重新加载）。
+ *   成功后记一笔 lastRestore（带刷新完之后列表的第一行）：对话框据此把焦点移到新选中
+ *   的「当前」行——恢复按钮在详情取数期间被卸载，确认框还回来的焦点会掉。
  * - expectedVersion 用入参不用缓存：编辑器传图记录的版本号，图重载后它跟着新。
  */
 import { useCallback, useRef, useState } from "react";
@@ -29,6 +31,12 @@ import {
   shouldRefreshAfterRestoreError,
 } from "../lib/graph-version-view";
 
+/** 一次恢复成功的记录：刷新完之后列表的第一行（恢复产生的那一版；列表没到位或空是 0）。
+ *  每次成功都是一个新的对象——对话框按对象身份认出「新的一次」 */
+export interface RestoreSuccess {
+  newestId: number;
+}
+
 export interface GraphVersionsState {
   versions: UseQueryResult<GraphVersionListItem[]>;
   detail: UseQueryResult<GraphVersionDetail | null>;
@@ -39,6 +47,8 @@ export interface GraphVersionsState {
   select: (id: number) => void;
   restoring: boolean;
   restore: () => Promise<void>;
+  /** 最近一次恢复成功的记录（没恢复成过是 null） */
+  lastRestore: RestoreSuccess | null;
 }
 
 // ---- 选中项 ----
@@ -144,7 +154,7 @@ function useVersionData(graphId: number, open: boolean): VersionData {
 
 // ---- 恢复 ----
 
-/** 一次恢复的上下文：恢复通道的三个入参、文案函数、查询缓存、清「另选」的入口 */
+/** 一次恢复的上下文：恢复通道的三个入参、文案函数、查询缓存、清「另选」与记成功的入口 */
 interface RestoreContext {
   graphId: number;
   expectedVersion: number;
@@ -152,6 +162,7 @@ interface RestoreContext {
   t: TFunction;
   queryClient: QueryClient;
   clearPicked(): void;
+  onRestored(newestId: number): void;
 }
 
 /** 恢复被拒：按 mapRestoreError 提示；冲突 / 版本已不在时同样失效（界面要重新加载） */
@@ -176,8 +187,17 @@ function finishRestore(ctx: RestoreContext): Promise<void> {
   return ctx.queryClient.invalidateQueries({ queryKey: ["orchestration"] });
 }
 
-/** 一次恢复：try 只罩着通道调用——成功后的收尾（提示、清「另选」、失效）在 try 之外，
- *  它若抛错向上传，不算恢复失败 */
+/** 刷新完之后列表的第一行（恢复产生的那一版）；列表没到位或空是 0 */
+function newestRowId(client: QueryClient, graphId: number): number {
+  const list = client.getQueryData<GraphVersionListItem[]>(
+    graphVersionsKey(graphId),
+  );
+  return list?.[0]?.id ?? 0;
+}
+
+/** 一次恢复：try 只罩着通道调用——成功后的收尾（提示、清「另选」、失效、记成功）在 try
+ *  之外，它若抛错向上传，不算恢复失败。成功记在失效等完之后：那时缓存里的列表已是
+ *  新的，记下的第一行才是恢复产生的那一版（记早了会落在旧列表的第一行上） */
 async function runRestore(ctx: RestoreContext): Promise<void> {
   try {
     await GraphApi.graphVersionRollback(
@@ -190,6 +210,7 @@ async function runRestore(ctx: RestoreContext): Promise<void> {
     return;
   }
   await finishRestore(ctx);
+  ctx.onRestored(newestRowId(ctx.queryClient, ctx.graphId));
 }
 
 /** 在途标记（use-graph-run 里发起 / 中断 / 续跑用的那个同款；那边不导出，这里各留一份） */
@@ -221,12 +242,13 @@ function useInFlight(): InFlight {
   return { value, wrap };
 }
 
-/** 恢复的目标：恢复哪个图的哪一版、带哪个乐观锁版本号、成功后清「另选」的入口 */
+/** 恢复的目标：恢复哪个图的哪一版、带哪个乐观锁版本号、成功后清「另选」与记成功的入口 */
 interface RestoreTarget {
   graphId: number;
   expectedVersion: number;
   selected: GraphVersionListItem | undefined;
   clearPicked(): void;
+  onRestored(newestId: number): void;
 }
 
 /** 恢复动作与在途标记：没有选中行不发请求；在途时再调直接返回（防连点） */
@@ -251,11 +273,13 @@ export function useGraphVersions(
   expectedVersion: number,
 ): GraphVersionsState {
   const { clearPicked, ...data } = useVersionData(graphId, open);
+  const [lastRestore, setLastRestore] = useState<RestoreSuccess | null>(null);
   const actions = useVersionRestore({
     graphId,
     expectedVersion,
     selected: data.selected,
     clearPicked,
+    onRestored: (newestId) => setLastRestore({ newestId }),
   });
-  return { ...data, ...actions };
+  return { ...data, ...actions, lastRestore };
 }

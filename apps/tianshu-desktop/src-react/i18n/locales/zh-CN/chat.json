@@ -1676,16 +1676,18 @@
       "noSummary": "—",
       "first": "这是第一个版本，没有可对照的上一版",
       "noCompare": "有一版的内容解析不了，无法对照",
+      "noPrevKept": "更早的版本已被清理，没有可对照的上一版（每个工作流只留最近 50 版）",
       "detailFailed": "这一版的差异读取失败：{{message}}",
       "versionGone": "这一版已不在了，列表已刷新",
       "restore": "恢复到此版本",
       "restoreLatest": "这就是当前内容",
-      "restoreSaveFirst": "先保存或放弃当前修改",
+      "restoreSaveFirst": "先保存当前修改，再恢复",
       "restoreTitle": "恢复到第 {{version}} 版？",
       "restoreBody": "当前内容会被第 {{version}} 版替换，并记为一个新版本；已有的版本记录都还在。",
       "restoreConfirm": "恢复",
       "restored": "已恢复到第 {{version}} 版",
       "restoreInvalid": "这一版的内容按现在的规则校验不通过，恢复不了",
+      "restoreConflict": "工作流已在其他位置被修改，已为你重新加载最新版本，请重新选择要恢复的版本再试。",
       "changeRow": "{{field}}：{{before}} → {{after}}",
       "edgeLine": "{{from}} → {{to}}",
       "source": {
@@ -1723,9 +1725,9 @@
         "edgeAdded": "新增",
         "edgeRemoved": "删除",
         "edgeChanged": "条件 {{before}} → {{after}}",
-        "inputsAdded": "新增 {{names}}",
-        "inputsRemoved": "删除 {{names}}",
-        "inputsChanged": "改动 {{names}}",
+        "inputsAdded": "{{label}}：新增 {{names}}",
+        "inputsRemoved": "{{label}}：删除 {{names}}",
+        "inputsChanged": "{{label}}：改动 {{names}}",
         "none": "没有变化"
       }
     }

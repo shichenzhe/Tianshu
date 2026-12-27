@@ -1676,16 +1676,18 @@
       "noSummary": "—",
       "first": "This is the first version — there is no earlier version to compare with",
       "noCompare": "One of the two versions cannot be parsed, so they cannot be compared",
+      "noPrevKept": "Earlier versions have been cleaned up, so there is no earlier version to compare with (each workflow keeps the latest 50)",
       "detailFailed": "Failed to load this version: {{message}}",
       "versionGone": "This version no longer exists; the list has been refreshed",
       "restore": "Restore this version",
       "restoreLatest": "This is the current content",
-      "restoreSaveFirst": "Save or discard your changes first",
+      "restoreSaveFirst": "Save your changes before restoring",
       "restoreTitle": "Restore version {{version}}?",
       "restoreBody": "The current content will be replaced by version {{version}} and saved as a new version. Earlier versions are kept.",
       "restoreConfirm": "Restore",
       "restored": "Restored version {{version}}",
       "restoreInvalid": "This version no longer passes validation and cannot be restored",
+      "restoreConflict": "This workflow was changed elsewhere. The latest version has been reloaded — pick the version to restore again.",
       "changeRow": "{{field}}: {{before}} → {{after}}",
       "edgeLine": "{{from}} → {{to}}",
       "source": {
@@ -1696,13 +1698,13 @@
         "rollback": "Restored"
       },
       "summary": {
-        "nodesAdded": "{{n}} nodes added",
-        "nodesRemoved": "{{n}} nodes removed",
-        "nodesChanged": "{{n}} nodes changed",
-        "edgesAdded": "{{n}} connections added",
-        "edgesRemoved": "{{n}} connections removed",
-        "edgesChanged": "{{n}} connections re-routed",
-        "graph": "Changed: {{fields}}",
+        "nodesAdded": "Added {{n}} node(s)",
+        "nodesRemoved": "Removed {{n}} node(s)",
+        "nodesChanged": "Changed {{n}} node(s)",
+        "edgesAdded": "Added {{n}} connection(s)",
+        "edgesRemoved": "Removed {{n}} connection(s)",
+        "edgesChanged": "Changed condition on {{n}} connection(s)",
+        "graph": "Edited graph info",
         "none": "No changes",
         "sep": ", ",
         "listSep": ", "
@@ -1723,9 +1725,9 @@
         "edgeAdded": "Added",
         "edgeRemoved": "Removed",
         "edgeChanged": "Condition {{before}} → {{after}}",
-        "inputsAdded": "Added: {{names}}",
-        "inputsRemoved": "Removed: {{names}}",
-        "inputsChanged": "Changed: {{names}}",
+        "inputsAdded": "{{label}}: added {{names}}",
+        "inputsRemoved": "{{label}}: removed {{names}}",
+        "inputsChanged": "{{label}}: changed {{names}}",
         "none": "No changes"
       }
     }

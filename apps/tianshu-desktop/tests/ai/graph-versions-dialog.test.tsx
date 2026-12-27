@@ -189,30 +189,37 @@ const DIFF_2: GraphVersionDiff = {
   edges: [
     {
       op: "changed",
-      from: "n_cond",
-      to: "n_sum",
-      before: edge("n_cond", "n_sum"),
-      after: edge("n_cond", "n_sum", "yes"),
+      from: "node-1",
+      to: "node-2",
+      fromName: "判断",
+      toName: "总结",
+      before: edge("node-1", "node-2"),
+      after: edge("node-1", "node-2", "yes"),
     },
     {
       op: "removed",
-      from: "n_draft",
-      to: "n_old",
-      before: edge("n_draft", "n_old"),
+      from: "node-3",
+      to: "node-4",
+      fromName: "写稿",
+      toName: "清洗",
+      before: edge("node-3", "node-4"),
     },
   ],
 };
 
-/** 第 3 版相对第 2 版的差异：加了一个节点与它的一条连线（图信息没变） */
+/** 第 3 版相对第 2 版的差异：加了一个节点与它的一条连线（图信息没变）。连线的 id 是
+ *  编辑器手建节点的样子（node-<n>）——行里显示的是两端的名字 */
 const DIFF_3: GraphVersionDiff = {
   graph: [],
-  nodes: [{ op: "added", after: node("n_extra", "补充") }],
+  nodes: [{ op: "added", after: node("node-6", "补充") }],
   edges: [
     {
       op: "added",
-      from: "n_sum",
-      to: "n_extra",
-      after: edge("n_sum", "n_extra"),
+      from: "node-5",
+      to: "node-6",
+      fromName: "总结",
+      toName: "补充",
+      after: edge("node-5", "node-6"),
     },
   ],
 };
@@ -402,10 +409,11 @@ describe("GraphVersionsDialog", () => {
     expect(rowOf(2).getAttribute("aria-current")).toBeNull();
     expect(rowOf(3).className).toContain("bg-primary/10");
     expect(await screen.findByText("补充")).toBeTruthy();
-    // 新增的连线：「起点 → 终点」带「新增」徽标
-    const addedEdge = screen.getByText("n_sum → n_extra").closest("li")!;
+    // 新增的连线：「起点 → 终点」带「新增」徽标——两端显示的是节点名字，不是 node-<n>
+    const addedEdge = screen.getByText("总结 → 补充").closest("li")!;
     expect(addedEdge.textContent).toContain("新增");
     expect(addedEdge.textContent).not.toContain("条件");
+    expect(addedEdge.textContent).not.toContain("node-");
     fireEvent.click(rowOf(2));
     expect(await screen.findByText("写稿")).toBeTruthy();
     // 选中行换了（底色跟着换）
@@ -414,24 +422,25 @@ describe("GraphVersionsDialog", () => {
     expect(rowOf(2).className).toContain("bg-primary/10");
     expect(rowOf(3).className).not.toContain("bg-primary/10");
     expect(screen.queryByText("补充")).toBeNull();
-    // 三段
-    expect(screen.getByText("图信息")).toBeTruthy();
-    expect(screen.getByText("节点变化")).toBeTruthy();
-    expect(screen.getByText("连线变化")).toBeTruthy();
-    // 图信息：字段名走文案，值是单行 JSON；「输入变量」换成三组（名字用「、」连），
-    // 次序是新增、删除、改动
+    // 三段；段标题是 h3（对话框标题是 h2，不跳级）
+    expect(screen.getByText("图信息").tagName).toBe("H3");
+    expect(screen.getByText("节点变化").tagName).toBe("H3");
+    expect(screen.getByText("连线变化").tagName).toBe("H3");
+    // 图信息：字段名走文案，值是单行 JSON；「输入变量」换成三组（行首带「输入变量：」，
+    // 不带的话读起来像加了两个节点），次序是新增、删除、改动
     const info = sectionOf("图信息");
     const infoText = info.textContent!;
     expect(within(info).getByText('名称："日报" → "每日日报"')).toBeTruthy();
-    expect(within(info).getByText("新增 topic、limit")).toBeTruthy();
-    expect(within(info).getByText("删除 old")).toBeTruthy();
-    expect(within(info).getByText("改动 q")).toBeTruthy();
-    expect(infoText.indexOf("新增 topic、limit")).toBeLessThan(
-      infoText.indexOf("删除 old"),
+    expect(within(info).getByText("输入变量：新增 topic、limit")).toBeTruthy();
+    expect(within(info).getByText("输入变量：删除 old")).toBeTruthy();
+    expect(within(info).getByText("输入变量：改动 q")).toBeTruthy();
+    expect(infoText.indexOf("输入变量：新增 topic、limit")).toBeLessThan(
+      infoText.indexOf("输入变量：删除 old"),
     );
-    expect(infoText.indexOf("删除 old")).toBeLessThan(
-      infoText.indexOf("改动 q"),
+    expect(infoText.indexOf("输入变量：删除 old")).toBeLessThan(
+      infoText.indexOf("输入变量：改动 q"),
     );
+    expect(within(info).queryByText(/^新增 /)).toBeNull();
     // 节点变化：新增 / 修改 / 删除各一条；修改的下面每个字段一行，字段名原样
     const addedNode = screen.getByText("总结").closest("li")!;
     expect(addedNode.textContent).toContain("新增");
@@ -449,12 +458,13 @@ describe("GraphVersionsDialog", () => {
         'position：{"x":120,"y":40} → {"x":160,"y":80}',
       ),
     ).toBeTruthy();
-    // 连线变化：起点 → 终点；条件变化带改前改后的分支值（改前没有条件显示「—」）；
-    // 删除的连线带「删除」徽标、没有条件说明
+    // 连线变化：起点 → 终点显示节点名字；条件变化带改前改后的分支值（改前没有条件显示
+    // 「—」）；删除的连线带「删除」徽标、没有条件说明
     const edges = sectionOf("连线变化");
-    expect(edges.textContent).toContain("n_cond → n_sum");
+    expect(edges.textContent).toContain("判断 → 总结");
+    expect(edges.textContent).not.toContain("node-");
     expect(screen.getByText("条件 — → yes")).toBeTruthy();
-    const removedEdge = screen.getByText("n_draft → n_old").closest("li")!;
+    const removedEdge = screen.getByText("写稿 → 清洗").closest("li")!;
     expect(removedEdge.textContent).toContain("删除");
     expect(removedEdge.textContent).not.toContain("条件");
     // 详情取的是第 2 版那一行（行 id 20）
@@ -468,7 +478,7 @@ describe("GraphVersionsDialog", () => {
     const button = await findRestoreButton();
     expect(button.disabled).toBe(true);
     expect(within(dialog()).getByText("这就是当前内容")).toBeTruthy();
-    expect(within(dialog()).queryByText("先保存或放弃当前修改")).toBeNull();
+    expect(within(dialog()).queryByText("先保存当前修改，再恢复")).toBeNull();
     // 禁用原因不靠原生 title；不在恢复途中就不挂 aria-disabled——原生 disabled 的按钮上
     // 再挂 aria-disabled="false" 是自相矛盾的标记（辅助技术会报成「可用」）
     expect(button.getAttribute("title")).toBeNull();
@@ -476,11 +486,15 @@ describe("GraphVersionsDialog", () => {
     expect(button.getAttribute("aria-busy")).toBeNull();
   });
 
-  it("canRestore 为假：按钮禁用，旁边是「先保存或放弃当前修改」", async () => {
+  it("canRestore 为假：按钮禁用，旁边是「先保存当前修改，再恢复」，原因经 aria-describedby 与按钮关联", async () => {
     mount({ canRestore: false });
     const button = await selectSecond();
     expect(button.disabled).toBe(true);
-    expect(within(dialog()).getByText("先保存或放弃当前修改")).toBeTruthy();
+    const reason = within(dialog()).getByText("先保存当前修改，再恢复");
+    expect(reason).toBeTruthy();
+    // 读屏走到禁用按钮时连原因一起念：aria-describedby 指向旁边那一段
+    expect(reason.id).not.toBe("");
+    expect(button.getAttribute("aria-describedby")).toBe(reason.id);
     expect(within(dialog()).queryByText("这就是当前内容")).toBeNull();
     expect(button.getAttribute("title")).toBeNull();
     expect(button.getAttribute("aria-disabled")).toBeNull();
@@ -631,14 +645,15 @@ describe("GraphVersionsDialog", () => {
     expect(within(rowOf(4)).getByTestId("version-source-4").textContent).toBe(
       "恢复",
     );
-    // 右栏随即是「上一版 → 恢复后的版本」的差异；在途结束，最新一版的按钮是原生禁用
-    expect(await screen.findByText('描述：null → "每天早上跑"')).toBeTruthy();
+    // 右栏随即是「上一版 → 恢复后的版本」的差异（描述改前是 null，显示「—」）；
+    // 在途结束，最新一版的按钮是原生禁用
+    expect(await screen.findByText('描述：— → "每天早上跑"')).toBeTruthy();
     await waitFor(() => expect(restoreButton().disabled).toBe(true));
     expect(restoreButton().getAttribute("aria-disabled")).toBeNull();
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
-  it("恢复撞上版本冲突：toast「工作流已在其他位置被修改…」；快照校验不通过：toast「这一版的内容按现在的规则校验不通过，恢复不了」", async () => {
+  it("恢复撞上版本冲突：toast 是专用的那一句（结尾是重新选择再恢复，不是再次保存）；快照校验不通过：toast「这一版的内容按现在的规则校验不通过，恢复不了」", async () => {
     // Electron invoke 拒绝时的包装串：文案函数自己去壳再认业务码
     api.graphVersionRollback.mockRejectedValueOnce(
       new Error(
@@ -650,7 +665,7 @@ describe("GraphVersionsDialog", () => {
     await confirmRestore(button);
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith(
-        "工作流已在其他位置被修改，已为你重新加载最新版本，请确认后再次保存。",
+        "工作流已在其他位置被修改，已为你重新加载最新版本，请重新选择要恢复的版本再试。",
       ),
     );
     expect(toast.success).not.toHaveBeenCalled();
@@ -798,7 +813,7 @@ describe("GraphVersionsDialog", () => {
     await listReady();
     await waitFor(() => expect(restoreButton().disabled).toBe(true));
     expect(within(dialog()).getByText("这就是当前内容")).toBeTruthy();
-    expect(within(dialog()).queryByText("先保存或放弃当前修改")).toBeNull();
+    expect(within(dialog()).queryByText("先保存当前修改，再恢复")).toBeNull();
   });
 
   it("确认框开着时主对话框被关掉：确认框随之关上，重开时不留着、也没调过通道", async () => {
@@ -813,5 +828,92 @@ describe("GraphVersionsDialog", () => {
     await listReady();
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(api.graphVersionRollback).not.toHaveBeenCalled();
+  });
+
+  // —— 修复波（终审 A-M1、B-M1 / M7、B-I1 的面板防御）——
+
+  it("列表最低是第 51 版（更早的已被清理）：选中最后一行，右栏出「更早的版本已被清理…」而不是「无法对照」", async () => {
+    // 每个工作流只留最近 50 版：第 51 版是清理后最旧的一行，上一版（第 50 版）已经不在
+    const day = "2026-11-01T";
+    const v51 = row(510, 51, "human", null, `${day}07:30:00.000Z`);
+    const v52 = row(
+      520,
+      52,
+      "human",
+      summary({ graphChanged: true }),
+      `${day}08:30:00.000Z`,
+    );
+    const v53 = row(
+      530,
+      53,
+      "ai",
+      summary({ nodesAdded: 1 }),
+      `${day}09:30:00.000Z`,
+    );
+    api.graphVersions.mockResolvedValue([v53, v52, v51]);
+    api.graphVersionGet.mockImplementation(async (_id, versionId) =>
+      versionId === 510 ? detailOf(v51, null) : (DETAILS[versionId] ?? null),
+    );
+    mount();
+    await screen.findByTestId("version-row-51");
+    fireEvent.click(rowOf(51));
+    const notice = await screen.findByTestId("versions-notice");
+    expect(notice.textContent).toBe(
+      "更早的版本已被清理，没有可对照的上一版（每个工作流只留最近 50 版）",
+    );
+    expect(screen.queryByText("有一版的内容解析不了，无法对照")).toBeNull();
+    // 内容在手、又不是最新一版：恢复按钮照出、可点
+    expect((await findRestoreButton()).disabled).toBe(false);
+  });
+
+  it("右栏是一个以对话框标题为名的区域；列表行的 aria-controls 指向它", async () => {
+    mount();
+    await listReady();
+    const scope = within(dialog());
+    const title = scope.getByRole("heading", { name: "历史版本" });
+    const region = scope.getByRole("region", { name: "历史版本" });
+    expect(title.id).not.toBe("");
+    expect(region.getAttribute("aria-labelledby")).toBe(title.id);
+    for (const version of [3, 2, 1]) {
+      expect(rowOf(version).getAttribute("aria-controls")).toBe(region.id);
+    }
+    // 对话框自己的可访问名字仍指着标题（标题的 id 是对话框自己生成的，
+    // aria-labelledby 跟着指过来——只改标题的 id 会让对话框没有名字）
+    expect(dialog().getAttribute("aria-labelledby")).toBe(title.id);
+  });
+
+  it("恢复成功后焦点落在新的「当前」行上（恢复按钮在详情取数期间被卸载，焦点不再掉到对话框容器）", async () => {
+    // 恢复成功后的重取回多了一版的列表
+    api.graphVersions
+      .mockResolvedValueOnce(LIST)
+      .mockResolvedValue(AFTER_RESTORE);
+    mount();
+    const button = await selectSecond();
+    act(() => {
+      button.focus();
+    });
+    await confirmRestore(button);
+    // 新的一版选中、它的详情到位（恢复栏回来了）之后：焦点在第一行上（行按钮永不禁用）
+    await screen.findByTestId("version-row-4");
+    await screen.findByText('描述：— → "每天早上跑"');
+    expect(rowOf(4).getAttribute("aria-current")).toBe("true");
+    await waitFor(() => expect(document.activeElement).toBe(rowOf(4)));
+    expect(document.activeElement).not.toBe(restoreButton());
+  });
+
+  it("早先的差异数据没有连线两端的名字（fromName / toName 缺席）：行里回退成 id", async () => {
+    const legacy = {
+      op: "added",
+      from: "node-9",
+      to: "END",
+      after: edge("node-9", "END"),
+    } as GraphVersionDiff["edges"][number];
+    api.graphVersionGet.mockImplementation(async (_id, versionId) =>
+      versionId === 30
+        ? detailOf(V3, { ...DIFF_3, edges: [legacy] })
+        : (DETAILS[versionId] ?? null),
+    );
+    mount();
+    expect(await screen.findByText("node-9 → END")).toBeTruthy();
   });
 });

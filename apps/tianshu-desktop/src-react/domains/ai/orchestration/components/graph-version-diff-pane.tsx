@@ -5,12 +5,14 @@
  * GraphVersionsDialog 持有它，只做组装。
  * - 图信息：每个变了图级字段一行「字段：改前 → 改后」，字段名走文案（名称 / 描述 /
  *   END 节点位置）；「输入变量」那一项换成三组——新增 / 删除 / 改动了哪些变量
- *   （describeInputSchemaChange 现算，各只出非空的，名字用 summary.listSep 连）。
+ *   （describeInputSchemaChange 现算，各只出非空的，行首带「输入变量：」，名字用
+ *   summary.listSep 连）。
  * - 节点变化：新增 / 删除各一条（状态徽标 + 节点名），修改的在下面每个变了的字段
  *   一行「字段：改前 → 改后」，字段名原样（设计 §5.4：不做字段名的本地化）。
  * - 连线变化：每条一行「起点 → 终点」加状态——新增 / 删除是徽标；条件变化的出
- *   「条件 旧 → 新」（分支端口的取值，没有的那一头显示「—」）。起点与终点是节点 id
- *   ——差异条目里没有节点名。
+ *   「条件 旧 → 新」（分支端口的取值，没有的那一头显示「—」）。起点与终点显示节点
+ *   的名字（条目的 fromName / toName，core 解析好：终点 END 显示 END、解析不到回退
+ *   id——编辑器手建的节点 id 是 node-<n>，按 id 显示读不出来）。
  * - 值一律经 clipDiffValue：单行 JSON、长了留首尾、没有的显示「—」。
  * - 没有变化的段不出；三段都没有变化只出一句「没有变化」。
  * - 没有可对照的上一版（diff 为 null）的说明不在这里——对话框出（它才知道是第几版）。
@@ -104,7 +106,7 @@ function Section({ title, count, children }: SectionProps): JSX.Element | null {
   }
   return (
     <section className="space-y-1">
-      <h4 className="text-xs font-medium text-muted-foreground">{title}</h4>
+      <h3 className="text-xs font-medium text-muted-foreground">{title}</h3>
       <ul className={LIST_CLASS}>{children}</ul>
     </section>
   );
@@ -169,7 +171,8 @@ function graphFieldLabel(t: TFunction, field: string): string {
   return key === undefined ? field : t(key);
 }
 
-/** 「输入变量」的变化：新增 / 删除 / 改动各一行（空的不出），名字用 listSep 连 */
+/** 「输入变量」的变化：新增 / 删除 / 改动各一行（空的不出），行首带「输入变量：」——
+ *  不带的话「新增 topic、limit」读起来像加了两个节点；名字用 listSep 连 */
 function inputSchemaRows(t: TFunction, change: FieldChange): Row[] {
   const groups = describeInputSchemaChange(change.before, change.after);
   const parts: readonly (readonly [string, string[]])[] = [
@@ -178,10 +181,16 @@ function inputSchemaRows(t: TFunction, change: FieldChange): Row[] {
     ["inputsChanged", groups.changed],
   ];
   const sep = t(`${KEYS}.summary.listSep`);
+  const label = t(`${KEYS}.field.inputSchema`);
   return parts.flatMap(([key, names]) =>
     names.length === 0
       ? []
-      : [{ key, text: t(`${KEYS}.diff.${key}`, { names: names.join(sep) }) }],
+      : [
+          {
+            key,
+            text: t(`${KEYS}.diff.${key}`, { label, names: names.join(sep) }),
+          },
+        ],
   );
 }
 
@@ -324,9 +333,17 @@ function EdgeEntryRow({ entry, t }: EntryProps<EdgeEntry>): JSX.Element {
 const branchValue = (edge: Edge | undefined): string =>
   edge?.condition?.value ?? NONE;
 
+/** 连线一头显示的名字：core 解析好放在 fromName / toName（终点 END 显示 END、名字为空
+ *  或解析不到回退 id）。早先的差异数据没有这两个字段——空缺时也回退成 id */
+const endpointName = (name: string | undefined, id: string): string =>
+  name || id;
+
 /** 连线条目的文字：新增 / 删除是「起点 → 终点」加徽标；条件变化的另出一句 */
 function edgeText(t: TFunction, entry: EdgeEntry): EdgeText {
-  const line = t(`${KEYS}.edgeLine`, { from: entry.from, to: entry.to });
+  const line = t(`${KEYS}.edgeLine`, {
+    from: endpointName(entry.fromName, entry.from),
+    to: endpointName(entry.toName, entry.to),
+  });
   if (entry.op === "changed") {
     const detail = t(`${KEYS}.diff.edgeChanged`, {
       before: branchValue(entry.before),

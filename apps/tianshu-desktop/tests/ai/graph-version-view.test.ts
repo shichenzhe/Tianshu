@@ -7,9 +7,9 @@
  *   全零出「没有变化」。图信息那一段只有「变没变」（GraphVersionSummary 的
  *   graphChanged 是布尔、不带变了哪些字段），所以 fields 位置出的是这一类的名字
  *   「图信息」；具体改了哪个字段在右栏差异的「图信息」一段里看。
- * - 带 {{n}} 的键不走复数形式（两份语言文件的键集合必须相同）：en 的 1 也是
- *   「1 nodes added」。
- * - 文案键：表里的 54 个键在 zh-CN 与 en-US 都是非空字符串，orchestration.versions
+ * - 带 {{n}} 的键不走复数形式（两份语言文件的键集合必须相同）：英文摘要是数中立的
+ *   措辞（"Added {{n}} node(s)"，uitest 版本差异的先例）。
+ * - 文案键：表里的 56 个键在 zh-CN 与 en-US 都是非空字符串，orchestration.versions
  *   下两份语言的键集合相同、且恰好是表里的那些键。
  */
 import type { TFunction } from "i18next";
@@ -107,31 +107,48 @@ describe("describeVersionSummary", () => {
     );
     // 全零
     expect(describeVersionSummary(t, summary())).toBe("没有变化");
-    // en-US 一条：分隔符是逗号加空格
+    // en-US 一条：分隔符是逗号加空格；数中立、句中不大写
     const enUs: TFunction = i18n.getFixedT("en-US");
     expect(
       describeVersionSummary(
         enUs,
         summary({ nodesAdded: 2, nodesChanged: 1, graphChanged: true }),
       ),
-    ).toBe("2 nodes added, 1 nodes changed, Changed: Graph info");
+    ).toBe("Added 2 node(s), Changed 1 node(s), Edited graph info");
   });
 
-  it("en-US 带 {{n}} 的键不走复数形式：1 也是 nodes added；全零 No changes", () => {
+  it("en-US 带 {{n}} 的键是数中立的措辞：1 与 2 都是 node(s)；连线三类；全零 No changes", () => {
     const enUs: TFunction = i18n.getFixedT("en-US");
     expect(describeVersionSummary(enUs, summary({ nodesAdded: 1 }))).toBe(
-      "1 nodes added",
+      "Added 1 node(s)",
+    );
+    expect(describeVersionSummary(enUs, summary({ nodesAdded: 2 }))).toBe(
+      "Added 2 node(s)",
+    );
+    expect(describeVersionSummary(enUs, summary({ nodesRemoved: 1 }))).toBe(
+      "Removed 1 node(s)",
+    );
+    expect(describeVersionSummary(enUs, summary({ nodesChanged: 1 }))).toBe(
+      "Changed 1 node(s)",
+    );
+    expect(describeVersionSummary(enUs, summary({ edgesAdded: 1 }))).toBe(
+      "Added 1 connection(s)",
+    );
+    expect(describeVersionSummary(enUs, summary({ edgesRemoved: 1 }))).toBe(
+      "Removed 1 connection(s)",
+    );
+    expect(describeVersionSummary(enUs, summary({ edgesChanged: 1 }))).toBe(
+      "Changed condition on 1 connection(s)",
     );
     expect(describeVersionSummary(enUs, summary())).toBe("No changes");
   });
 });
 
 describe("clipDiffValue", () => {
-  it("clipDiffValue：短值原样；长值留首尾；undefined 显示占位", () => {
+  it("clipDiffValue：短值原样；长值留首尾；没有内容的值（undefined / null / 空串）显示占位", () => {
     // 短值：单行 JSON（字符串带引号；对象不带空白；换行转义）
     expect(clipDiffValue(3)).toBe("3");
     expect(clipDiffValue("abc")).toBe('"abc"');
-    expect(clipDiffValue(null)).toBe("null");
     expect(clipDiffValue({ b: 1, a: [1, 2] })).toBe('{"b":1,"a":[1,2]}');
     expect(clipDiffValue("两行\n文本")).toBe('"两行\\n文本"');
     // 长度恰好是上限：不截
@@ -146,9 +163,34 @@ describe("clipDiffValue", () => {
     expect(clipped).toHaveLength(81);
     expect(clipped.startsWith('"xxxx')).toBe(true);
     expect(clipped.endsWith('xxxx"')).toBe(true);
-    // undefined（以及其余没有 JSON 形态的值）显示占位
+    // 没有内容的值显示占位：描述从 null 变成有字时，改前那一头是「—」不是 null
     expect(clipDiffValue(undefined)).toBe("—");
+    expect(clipDiffValue(null)).toBe("—");
+    expect(clipDiffValue("")).toBe("—");
     expect(clipDiffValue(() => 1)).toBe("—");
+  });
+
+  it("截断不切在代理对中间：切点落在 emoji 上时退 / 进一个码元，两边都不剩半个", () => {
+    const emoji = "😀";
+    // 单独的代理码元（半个 emoji）
+    const loneSurrogate =
+      /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+    // 显示文本是带引号的 JSON 串：首 40 尾 40。两个 emoji 分别摆在首尾两个切点上
+    // （文本下标 39–40 与 61–62）——头部切点前一个码元是高代理，退一个；尾部切点上
+    // 是低代理，进一个：emoji 整个不出现，结果里没有任何代理码元
+    const onCut = clipDiffValue(
+      "a".repeat(38) + emoji + "b".repeat(20) + emoji + "c".repeat(38),
+    );
+    expect(onCut).toBe(`"${"a".repeat(38)}…${"c".repeat(38)}"`);
+    expect(loneSurrogate.test(onCut)).toBe(false);
+    // 对照：emoji 不在切点上（各往里一个码元）时整段留着
+    const inside = clipDiffValue(
+      "a".repeat(37) + emoji + "b".repeat(20) + emoji + "c".repeat(37),
+    );
+    expect(inside).toBe(
+      `"${"a".repeat(37)}${emoji}…${emoji}${"c".repeat(37)}"`,
+    );
+    expect(loneSurrogate.test(inside)).toBe(false);
   });
 });
 
@@ -217,9 +259,10 @@ describe("describeInputSchemaChange", () => {
 
 describe("mapRestoreError / shouldRefreshAfterRestoreError", () => {
   it("mapRestoreError：冲突、校验不通过、版本已不在各一句，其余是通用映射", () => {
-    // 冲突（去壳后匹配）：沿用编辑器现有的冲突文案
+    // 冲突（去壳后匹配）：专用的那一句——保存冲突那句的结尾是「再次保存」，恢复撞上
+    // 冲突后要做的是重新选择再恢复
     expect(mapRestoreError(invokeRejected("VERSION_CONFLICT"), t)).toBe(
-      "工作流已在其他位置被修改，已为你重新加载最新版本，请确认后再次保存。",
+      "工作流已在其他位置被修改，已为你重新加载最新版本，请重新选择要恢复的版本再试。",
     );
     // 快照过不了校验：只认前缀，错误码清单不进文案
     expect(mapRestoreError(new Error("GRAPH_VERSION_INVALID:schema"), t)).toBe(
@@ -265,7 +308,7 @@ describe("mapRestoreError / shouldRefreshAfterRestoreError", () => {
   });
 });
 
-/** 表里的 54 个键（点路径） */
+/** 表里的 56 个键（点路径） */
 const KEYS: readonly string[] = [
   "open",
   "title",
@@ -277,6 +320,7 @@ const KEYS: readonly string[] = [
   "noSummary",
   "first",
   "noCompare",
+  "noPrevKept",
   "detailFailed",
   "versionGone",
   "restore",
@@ -287,6 +331,7 @@ const KEYS: readonly string[] = [
   "restoreConfirm",
   "restored",
   "restoreInvalid",
+  "restoreConflict",
   "changeRow",
   "edgeLine",
   "source.human",

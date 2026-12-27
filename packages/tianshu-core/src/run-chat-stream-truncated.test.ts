@@ -1,6 +1,6 @@
 /**
  * runChatStream 的截断标注（设计 §5.2 / §8.3）：末轮模型调用撞到输出长度上限
- * 时，本轮最后一块内容（文本 / 思考）带 truncated（上限有配置时再记
+ * 时，本轮最后一块内容（文本 / 思考 / 工具调用）带 truncated（上限有配置时再记
  * outputLimit）。夹具同 run-chat-stream-first-run.test.ts（脚本化 BaseChatModel
  * 子类 port 注入；信号挂在 chunk 的 response_metadata——回调 handleLLMEnd 看
  * 得到，agent-chunk-emitter 不读它）。
@@ -9,7 +9,7 @@ import { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import { AIMessageChunk, type BaseMessage } from "@langchain/core/messages";
 import { ChatGenerationChunk } from "@langchain/core/outputs";
 import { DynamicTool } from "@langchain/core/tools";
-import type { MessageBlock } from "@tianshu/protocol";
+import type { ChatModelParams, MessageBlock } from "@tianshu/protocol";
 import { describe, expect, it } from "vitest";
 import {
   runChatStream,
@@ -128,6 +128,31 @@ const toolBinding = {
 const marked = (blocks: MessageBlock[]) =>
   blocks.filter((block) => "truncated" in block);
 
+/** 末轮只发了一个工具调用就被截断：maxSteps 1 → recursionLimit 2，模型 + 工具两个
+ *  super-step 后触顶，保险丝吞错、已生成内容保留（2026-12-27 探针：blocks 只有
+ *  一条 tool_call、无错误码） */
+function runTruncatedToolRound(params: ChatModelParams) {
+  return runChatStream({
+    model: new StopReasonScriptModel([
+      { tool: { id: "call-1", name: "echo", input: "ping" }, truncated: true },
+    ]),
+    history,
+    params,
+    maxSteps: 1,
+    ...toolBinding,
+  });
+}
+
+/** 末轮那个工具调用的块：工具照常跑完（done / pong），触顶发生在下一次模型调用之前 */
+const truncatedCall = {
+  type: "tool_call",
+  toolCallId: "call-1",
+  toolName: "echo",
+  args: {},
+  state: "done",
+  output: "pong",
+} as const;
+
 describe("runChatStream 的截断标注（设计 §8.3）", () => {
   it("① 末轮被截断：最后一块文本带 truncated 与当时生效的 outputLimit", async () => {
     const result = await runChatStream({
@@ -201,24 +226,20 @@ describe("runChatStream 的截断标注（设计 §8.3）", () => {
     });
   });
 
-  it("⑥ 末轮没有产出内容（最后一块是工具调用）→ 不标", async () => {
-    // maxSteps 1 → recursionLimit 2：模型 + 工具两个 super-step 后触顶，保险丝
-    // 吞错、已生成内容保留（2026-12-27 探针：blocks 只有一条 tool_call、无错误码）
-    const result = await runChatStream({
-      model: new StopReasonScriptModel([
-        {
-          tool: { id: "call-1", name: "echo", input: "ping" },
-          truncated: true,
-        },
-      ]),
-      history,
-      params: { maxTokens: 4096 },
-      maxSteps: 1,
-      ...toolBinding,
-    });
+  it("⑥ 末轮最后一块是工具调用、被截断 → 工具调用块带 truncated 与当时生效的 outputLimit", async () => {
+    const result = await runTruncatedToolRound({ maxTokens: 4096 });
     expect(result.errorCode).toBeUndefined();
-    expect(result.blocks.at(-1)?.type).toBe("tool_call");
-    expect(marked(result.blocks)).toEqual([]);
+    expect(result.blocks).toStrictEqual([
+      { ...truncatedCall, truncated: true, outputLimit: 4096 },
+    ]);
+  });
+
+  it("⑥-b 没配上限：工具调用块带 truncated、不带 outputLimit 键", async () => {
+    const result = await runTruncatedToolRound({});
+    expect(result.errorCode).toBeUndefined();
+    expect(result.blocks).toStrictEqual([
+      { ...truncatedCall, truncated: true },
+    ]);
   });
 
   // 嵌套场景的结果守卫（内层标自己的块、外层不标）；过滤器本身的逻辑由

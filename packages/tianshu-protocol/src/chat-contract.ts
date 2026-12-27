@@ -147,6 +147,11 @@ export interface ToolCallBlock {
   state:
     "ready" | "awaiting-approval" | "running" | "done" | "denied" | "error";
   output?: unknown;
+  /** 这一块内容因达到输出长度上限被截断（缺席 = 没截断；旧块没有字段）——
+   *  末轮截在工具调用的参数里时，标记挂在这一块上 */
+  truncated?: boolean;
+  /** 截断时生效的输出上限（tokens）；模型没设上限时缺席 */
+  outputLimit?: number;
 }
 
 /**

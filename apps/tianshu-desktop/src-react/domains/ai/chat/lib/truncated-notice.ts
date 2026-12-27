@@ -2,26 +2,37 @@
  * 输出截断的标记读取与提示方案（输出长度上限设计 §5.4）：标记记在内容块上
  * （随消息落库）；提示的文案与链接去向在显示时按模型 / 助手当前的设置判断
  */
-import { parseBlocks, type MessageBlock } from "../model/blocks";
+import {
+  parseBlocks,
+  type MessageBlock,
+  type TextBlock,
+  type ThinkingBlock,
+  type ToolCallBlock,
+} from "../model/blocks";
 
 /** 被截断的那一块内容：outputLimit = 当时生效的上限（模型没设上限时缺席） */
 export interface TruncatedMark {
   outputLimit?: number;
 }
 
-function isMarked(block: MessageBlock): boolean {
+/** 带截断标记的内容块（文本 / 思考 / 工具调用）——类型守卫，认出来即已收窄 */
+function isMarked(
+  block: MessageBlock,
+): block is TextBlock | ThinkingBlock | ToolCallBlock {
   return (
-    (block.type === "text" || block.type === "thinking") &&
+    (block.type === "text" ||
+      block.type === "thinking" ||
+      block.type === "tool_call") &&
     block.truncated === true
   );
 }
 
-/** 消息的块里第一块带 truncated 的文本 / 思考块；没有就 undefined */
+/** 消息的块里第一块带 truncated 的文本 / 思考 / 工具调用块；没有就 undefined */
 export function truncatedMarkOf(
   blocks: MessageBlock[],
 ): TruncatedMark | undefined {
   const marked = blocks.find(isMarked);
-  if (!marked || (marked.type !== "text" && marked.type !== "thinking")) {
+  if (!marked) {
     return undefined;
   }
   return {

@@ -284,9 +284,9 @@ export interface ChatStreamResult {
 }
 
 /**
- * 输出撞到长度上限（设计 §5.2）：标记挂在本轮最后一块内容上；末轮截在工具
- * 调用的参数里、最后一块不是文本 / 思考时没有可挂的块，不标（设计 §6 裁定 3，
- * 复杂度台账）。上限有值时再记 outputLimit（模型没设上限时不带这个键）
+ * 输出撞到长度上限（设计 §5.2）：标记挂在本轮最后一块内容上（文本 / 思考 /
+ * 工具调用——末轮截在工具调用的参数里时挂在工具调用块上，P3-197）。上限有值时
+ * 再记 outputLimit（模型没设上限时不带这个键）
  */
 function markTruncated(
   blocks: MessageBlock[],
@@ -295,7 +295,13 @@ function markTruncated(
 ): void {
   if (!truncated) return;
   const last = blocks[blocks.length - 1];
-  if (last?.type !== "text" && last?.type !== "thinking") return;
+  if (
+    last?.type !== "text" &&
+    last?.type !== "thinking" &&
+    last?.type !== "tool_call"
+  ) {
+    return;
+  }
   last.truncated = true;
   if (outputLimit !== undefined) {
     last.outputLimit = outputLimit;

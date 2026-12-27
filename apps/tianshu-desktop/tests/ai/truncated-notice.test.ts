@@ -11,7 +11,7 @@ import zhChat from "../../src-react/i18n/locales/zh-CN/chat.json";
 import enChat from "../../src-react/i18n/locales/en-US/chat.json";
 
 describe("truncatedMarkOf / truncatedMarkOfJson", () => {
-  it("取第一块带 truncated 的文本 / 思考块；outputLimit 有值才带键", () => {
+  it("取第一块带 truncated 的文本 / 思考 / 工具调用块；outputLimit 有值才带键", () => {
     expect(
       truncatedMarkOf([
         { type: "text", text: "a" },
@@ -24,6 +24,22 @@ describe("truncatedMarkOf / truncatedMarkOfJson", () => {
         { type: "text", text: "c", truncated: true, outputLimit: 4096 },
       ]),
     ).toStrictEqual({ outputLimit: 4096 });
+  });
+
+  it("只有工具调用块带标记也能读到", () => {
+    expect(
+      truncatedMarkOf([
+        {
+          type: "tool_call",
+          toolCallId: "c1",
+          toolName: "x",
+          args: {},
+          state: "error",
+          truncated: true,
+          outputLimit: 4096,
+        },
+      ]),
+    ).toEqual({ outputLimit: 4096 });
   });
 
   it("没有标记（含 truncated: false）→ undefined；JSON 解析失败也 → undefined", () => {

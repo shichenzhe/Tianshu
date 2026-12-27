@@ -1207,6 +1207,7 @@
       "condRemoveBranch": "删除分支",
       "condAddCond": "+ 添加条件",
       "condRemoveCond": "删除条件",
+      "condOperator": "比较符",
       "condBranchCount": "{{count}} 个分支",
       "kindFileWrite": "文件写入",
       "kindDocExtract": "文档提取",
@@ -1301,6 +1302,7 @@
       "varOpAdd": "添加操作",
       "varOpFind": "查找",
       "varOpReplacement": "替换为",
+      "varOpType": "操作类型",
       "varOp": {
         "trim": "去首尾空格",
         "upper": "转大写",

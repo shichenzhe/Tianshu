@@ -118,7 +118,12 @@ export function VariableNodeFields({
                         } as VariableTransform)
                       }
                     >
-                      <SelectTrigger className="h-7 w-[7.5rem] shrink-0 text-xs">
+                      <SelectTrigger
+                        className="h-7 w-[7.5rem] shrink-0 text-xs"
+                        // 原先靠自身文字（选中的操作名）当名字，接上字段的
+                        // aria-labelledby 后念成「变量赋值」——专用键
+                        aria-label={t("chat:orchestration.editor.varOpType")}
+                      >
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent className="rounded-lg border border-border/50 shadow-lg">

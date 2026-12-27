@@ -117,7 +117,12 @@ export function ConditionNodeFields({
                       })
                     }
                   >
-                    <SelectTrigger className="h-7 w-[110px] shrink-0 text-xs">
+                    <SelectTrigger
+                      className="h-7 w-[110px] shrink-0 text-xs"
+                      // 原先靠自身文字（选中的运算符）当名字，接上字段的
+                      // aria-labelledby 后念成「分支」——专用键
+                      aria-label={t("chat:orchestration.editor.condOperator")}
+                    >
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent className="rounded-lg border border-border/50 shadow-lg">

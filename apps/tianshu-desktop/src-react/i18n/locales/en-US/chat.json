@@ -1207,6 +1207,7 @@
       "condRemoveBranch": "Remove branch",
       "condAddCond": "+ Add condition",
       "condRemoveCond": "Remove condition",
+      "condOperator": "Operator",
       "condBranchCount": "{{count}} branches",
       "kindFileWrite": "File write",
       "kindDocExtract": "Doc extract",
@@ -1444,6 +1445,7 @@
       "varOpAdd": "Add op",
       "varOpFind": "Find",
       "varOpReplacement": "Replace with",
+      "varOpType": "Operation type",
       "varOp": {
         "trim": "Trim",
         "upper": "Uppercase",

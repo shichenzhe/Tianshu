@@ -336,7 +336,8 @@ const EQ_BRANCH = {
 /** 复合编辑器（一个 Field 里并排多个控件）：Field 的 aria-labelledby 会铺到
  *  每个控件上、盖掉各自的占位符，于是读屏全念字段总标签。这些控件逐个写了
  *  显式 aria-label（复用占位符 / 语义最近的既有键，先例 iterate 的终止条件
- *  行）——按可访问名找：自己的名字找得到，字段总标签名下的文本框一个不剩 */
+ *  行）——按可访问名找：自己的名字找得到，字段总标签名下的文本框一个不剩
+ *  （条件分支 / 变量赋值的下拉另有两把专用键） */
 describe("复合编辑器：控件各有自己的可访问名", () => {
   beforeEach(() => {
     invokeMock.mockResolvedValue([]);
@@ -375,7 +376,7 @@ describe("复合编辑器：控件各有自己的可访问名", () => {
     ).toHaveLength(0);
   });
 
-  it("变量赋值：变量名 / 来源 / 查找 / 替换为各有其名，不念「变量赋值」", () => {
+  it("变量赋值：变量名 / 来源 / 操作类型 / 查找 / 替换为各有其名，不念「变量赋值」", () => {
     renderPanel(
       g(
         [
@@ -401,9 +402,17 @@ describe("复合编辑器：控件各有自己的可访问名", () => {
     expect(
       screen.queryAllByRole("textbox", { name: editorKey("varAssignments") }),
     ).toHaveLength(0);
+    // 操作类型下拉：批 7 之前念的是自身文字（选中的操作名），之后被字段总标签
+    // 盖掉——补了专用键
+    expect(
+      screen.getByRole("combobox", { name: editorKey("varOpType") }),
+    ).toBeTruthy();
+    expect(
+      screen.queryAllByRole("combobox", { name: editorKey("varAssignments") }),
+    ).toHaveLength(0);
   });
 
-  it("条件分支：分支名 / 条件来源 / 比较值各有其名，不念「分支」", () => {
+  it("条件分支：分支名 / 条件来源 / 运算符 / 比较值各有其名，不念「分支」", () => {
     renderPanel(
       g([{ ...named(FACTORY.condition("c")), branches: [EQ_BRANCH] }], []),
       "c",
@@ -419,6 +428,13 @@ describe("复合编辑器：控件各有自己的可访问名", () => {
     }
     expect(
       screen.queryAllByRole("textbox", { name: editorKey("condBranches") }),
+    ).toHaveLength(0);
+    // 运算符下拉：同变量赋值的操作类型下拉，专用键
+    expect(
+      screen.getByRole("combobox", { name: editorKey("condOperator") }),
+    ).toBeTruthy();
+    expect(
+      screen.queryAllByRole("combobox", { name: editorKey("condBranches") }),
     ).toHaveLength(0);
   });
 });

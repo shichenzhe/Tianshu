@@ -48,6 +48,7 @@ import {
   type AnthropicCacheControl,
 } from "./cache-breakpoint";
 import { classifyError, type ChatErrorCode } from "./error-classify";
+import { StopReasonTracker } from "./agent-stop-reason";
 import { consumeAgentStream, type EmitterUsage } from "./agent-chunk-emitter";
 import { canonicalToolName } from "./tool-alias";
 
@@ -277,6 +278,25 @@ export interface ChatStreamResult {
   fallbackUsed?: boolean;
 }
 
+/**
+ * 输出撞到长度上限（设计 §5.2）：标记挂在本轮最后一块内容上；末轮截在工具
+ * 调用的参数里、最后一块不是文本 / 思考时没有可挂的块，不标（设计 §6 裁定 3，
+ * 复杂度台账）。上限有值时再记 outputLimit（模型没设上限时不带这个键）
+ */
+function markTruncated(
+  blocks: MessageBlock[],
+  truncated: boolean,
+  outputLimit: number | undefined,
+): void {
+  if (!truncated) return;
+  const last = blocks[blocks.length - 1];
+  if (last?.type !== "text" && last?.type !== "thinking") return;
+  last.truncated = true;
+  if (outputLimit !== undefined) {
+    last.outputLimit = outputLimit;
+  }
+}
+
 /** text/thinking 增量：无开放块则新起一块（工具调用后的文本另起新块，保序） */
 function appendDelta<T extends TextBlock | ThinkingBlock>(
   blocks: MessageBlock[],
@@ -453,6 +473,8 @@ export async function runChatStream<
     model: BaseChatModel,
     messages: Awaited<ReturnType<typeof buildAttemptMessages>>,
     annotateBreakpoints = false,
+    /** 这次尝试实际用的输出上限（主模型或备用模型各自的合并结果）；没配置为 undefined */
+    outputLimit: number | undefined,
   ): Promise<ChatStreamResult> => {
     // resume 形态（A2 批 Task 4）：null 重入三件齐备才生效——缺任一按
     // 普通形态走（输入形态不变，既有调用方零变化）
@@ -467,6 +489,12 @@ export async function runChatStream<
     let usage: EmitterUsage | undefined;
     let errorCode: string | undefined;
     let errorMessage: string | undefined;
+    // 输出撞到长度上限（设计 §5.2）：只读追踪器挂在回调上，四家适配器的
+    // 结束原因都看得到；嵌套成员循环的调用按标签跳过
+    const stopReason = new StopReasonTracker({
+      ownTags: options.eventTags,
+      nestedTag: NESTED_AGENT_EVENT_TAG,
+    });
 
     const { agent, toolDefinitions, toTools } = options;
     // d.ts 核对：createReactAgent 的 tools 为必填（undefined 不可），空集传 []。
@@ -524,6 +552,7 @@ export async function runChatStream<
           signal: options.abortSignal,
           // 本轮事件 tag（根 run 下传子 run；嵌套自标见 NESTED_AGENT_EVENT_TAG）
           tags: options.eventTags,
+          callbacks: [stopReason],
           // thread_id 透传（A2 批 Task 3）：checkpointer 在座才挂——无 saver
           // 的 thread_id 无意义（带 saver 的图按 thread 读写 checkpoint）
           ...(options.checkpointer && options.threadId
@@ -600,6 +629,7 @@ export async function runChatStream<
       () => options.abortSignal?.aborted === true,
     );
     finalizeInterruptedToolBlocks(toolBlocks);
+    markTruncated(blocks, stopReason.truncated, outputLimit);
 
     if (usage) {
       // 缓存计量面（B4 T5）：任一缓存字段 > 0 才携带新可选字段——旧块
@@ -669,7 +699,12 @@ export async function runChatStream<
     options.calibrationModel,
   );
   let retried = false;
-  let result = await attemptOnce(options.model, mainMessages, mainCacheFamily);
+  let result = await attemptOnce(
+    options.model,
+    mainMessages,
+    mainCacheFamily,
+    options.params.maxTokens,
+  );
 
   // —— 瞬态同模型重试 1 次（流建立前失败；同模型沿用主预算）——
   if (
@@ -685,7 +720,12 @@ export async function runChatStream<
     if (!options.abortSignal?.aborted) {
       retried = true;
       await resetThreadForReattempt();
-      result = await attemptOnce(options.model, mainMessages, mainCacheFamily);
+      result = await attemptOnce(
+        options.model,
+        mainMessages,
+        mainCacheFamily,
+        options.params.maxTokens,
+      );
     }
   }
 
@@ -717,6 +757,7 @@ export async function runChatStream<
       plan.chatModel,
       fallbackMessages,
       fallbackCacheFamily,
+      (plan.params ?? options.params).maxTokens,
     );
   }
 

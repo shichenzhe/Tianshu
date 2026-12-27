@@ -1,7 +1,7 @@
 # 输出长度上限（maxTokens）：识别并明说 — 设计
 
 - 日期：2026-12-24
-- 状态：用户已批准（2026-12-24），待写实现计划
+- 状态：已实现（2026-12-27），执行期补充见 §11
 - 规模：项目级（三个批次，不动表）
 - 来源：「输出长度上限（maxTokens）」三条路里选定的 A 路「识别并明说」
 - 依赖：排在「测试节点异常结果显示不全」之后——本设计给单节点测试弹窗加一行提示，沿用那次抽出来的组件
@@ -266,3 +266,20 @@ outputLimit?: number;
 - 聊天界面判断「远程主机」用现成的哪个入口。
 - 轨迹提示块与聊天提示组件的类名，照 `GraphRunTraceView.tsx:434-442` 的降级块。
 - 联测桩服务的四份应答格式：OpenAI 兼容的分行事件、Anthropic 的事件流（含 `content_block_stop`）、Ollama 的逐行 JSON、Gemini 的 `finishReason: "MAX_TOKENS"`；非流式时 Anthropic 与 OpenAI 兼容各回一份整体 JSON。
+
+## 11. 执行期补充（2026-12-27）
+
+与本设计的出入（实现以本小节为准；裁定全文见计划 `docs/superpowers/plans/2026-12-27-llm-output-limit-truncation.md` 的「与设计的出入」）：
+
+1. **节点侧从步级回调取信号**（§5.5）：plain 节点与 tools 节点都读 `makeStepRecorder` 回调里 `handleLLMEnd` 的载荷，不是返回消息——OpenAI 兼容与 Gemini 的信号在智能体节点的输出消息上是丢的，只在回调的 `generationInfo` 里（§2.2 的表）。
+2. **聊天提示的链接在主窗与文件窗走同一个出口**（§5.4 / §5.9）：`openRouteInMainWindow("/module/ai/providers?model=<编号>")` 经 `fileWindow:openRoute` 让主窗跳转——`MessageItem` 没有 Router，文件窗是独立窗口。
+3. **模型编辑弹窗的说明文字**（§5.8）：输出上限字段下面原本没有说明；新说明是「输入 / 输出」两栏下方的一段灰色小字。
+4. **列表摘要的「输出上限未设置」只对 LLM 模型出**（§5.8）：向量 / TTS 等类型的模型没有输出上限的概念。
+5. **追踪器对嵌套调用的处理**（§5.2）：内层 `runChatStream` 自带 callbacks，LangChain 让显式 callbacks 覆盖异步上下文继承来的管理器（2026-12-27 实证）——嵌套成员循环的模型调用到不了外层追踪器；`ownTags` 豁免对内层自己的追踪器是必需的（内层的模型调用自带嵌套标签），「带嵌套标签的事件跳过」是防线。副作用：`NESTED_AGENT_EVENT_TAG` 自标的事件也不再漏进外层事件流，`filterNestedEvents` 在这条路径上闲置（复杂度台账 P3-199）。
+
+已知限制：
+
+- 末轮连思考块都没有（截在工具调用参数里）时没有可挂的块，不标（§6 裁定 3；复杂度台账 P3-197）。
+- 节点运行详情弹窗（`node-run-dialog.tsx`）读的是 `graphRunNode` 行不是轨迹，不带截断标注（P3-198）。
+- tools 节点 × 真适配器没有联测（联测覆盖聊天流与 plain 节点；tools 节点要装配执行器端口，只有脚本化模型的核心单测）。
+- 远程主机的助手清单不带 `maxTokens`、远程消息不带 `assistantId`——远程只出文字，不受影响。

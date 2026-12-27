@@ -401,12 +401,12 @@ import { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import { AIMessageChunk, type BaseMessage } from "@langchain/core/messages";
 import { ChatGenerationChunk } from "@langchain/core/outputs";
 import { DynamicTool } from "@langchain/core/tools";
+import type { MessageBlock } from "@tianshu/protocol";
 import { describe, expect, it } from "vitest";
 import {
   runChatStream,
   NESTED_AGENT_EVENT_TAG,
   type FallbackAttemptPlan,
-  type MessageBlock,
 } from "./run-chat-stream";
 
 interface Round {

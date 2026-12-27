@@ -3,6 +3,8 @@
  * 防御性解析、预设 id、错误映射、两处常量与文案键。不渲染组件。
  * 执行日开关（第 3 批终审修复）：带出上次输入与载入预设时，默认值是 today 的日期字段
  * 取当天而不是载荷里的。
+ * rerunInputsOf（合并后补充修复，2026-12-27）：「用相同输入再跑一次」出不出——这一行的
+ * 输入里至少有一个当前声明的字段带着可载入的值才算带着输入。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -26,6 +28,7 @@ import {
   mapRunPresetError,
   newPresetId,
   parseRunInputs,
+  rerunInputsOf,
 } from "../../src-react/domains/ai/orchestration/lib/run-presets";
 
 const fields: NormalizedInputField[] = [
@@ -131,6 +134,80 @@ describe("parseRunInputs", () => {
     ]) {
       expect(parseRunInputs(raw)).toBeNull();
     }
+  });
+});
+
+describe("rerunInputsOf（这一行算不算带着输入）", () => {
+  /** 清单里按 key 取一个字段（夹具见文件头） */
+  const field = (key: string): NormalizedInputField => {
+    const found = fields.find((f) => f.key === key);
+    if (!found) {
+      throw new Error(`夹具里没有字段 ${key}`);
+    }
+    return found;
+  };
+  const q = field("q");
+
+  it("事件载荷对不上声明的字段 → null；至少一个字段对得上就回整个对象（多出来的键留给回填去挑）", () => {
+    expect(rerunInputsOf([q], '{"outcome":"success"}')).toBeNull();
+    expect(rerunInputsOf([q], '{"body":"x","q":"早报"}')).toEqual({
+      body: "x",
+      q: "早报",
+    });
+  });
+
+  it("值的类型对不上字段类型的不算（与回填时收下的条件同源）", () => {
+    expect(rerunInputsOf([q], '{"q":1}')).toBeNull();
+    expect(rerunInputsOf([field("n")], '{"n":"不是数"}')).toBeNull();
+    expect(rerunInputsOf([field("flag")], '{"flag":"是"}')).toBeNull();
+    expect(rerunInputsOf([field("obj")], '{"obj":"标量"}')).toBeNull();
+    // 载荷里是 null：哪种类型都收不下
+    expect(rerunInputsOf([q], '{"q":null}')).toBeNull();
+  });
+
+  it("空串不算（回填时空串照收，判「带着输入」时不算）；同一行里别的字段带着值仍算", () => {
+    expect(rerunInputsOf([q], '{"q":""}')).toBeNull();
+    const topic: NormalizedInputField = {
+      key: "topic",
+      type: "string",
+      required: false,
+    };
+    expect(rerunInputsOf([q, topic], '{"q":"","topic":"x"}')).toEqual({
+      q: "",
+      topic: "x",
+    });
+  });
+
+  it("布尔 / 数字 / json（对象或数组）各类型对得上 → 回对象（false 也算带着值）", () => {
+    expect(rerunInputsOf([field("flag")], '{"flag":false}')).toEqual({
+      flag: false,
+    });
+    expect(rerunInputsOf([field("n")], '{"n":2.5}')).toEqual({ n: 2.5 });
+    expect(rerunInputsOf([field("obj")], '{"obj":{"k":1}}')).toEqual({
+      obj: { k: 1 },
+    });
+    expect(rerunInputsOf([field("obj")], '{"obj":[1,2]}')).toEqual({
+      obj: [1, 2],
+    });
+  });
+
+  it("没有声明字段（清单为空）→ null", () => {
+    expect(rerunInputsOf([], '{"q":"早报"}')).toBeNull();
+  });
+
+  it("坏 JSON、null、空对象 → null", () => {
+    for (const raw of [null, undefined, "", "{截断的", "{}", "[]", "null"]) {
+      expect(rerunInputsOf([q], raw)).toBeNull();
+    }
+  });
+
+  it("只认载荷的自有属性：字段键是 __proto__ 而载荷里没有 → null（不读到继承属性）", () => {
+    const proto: NormalizedInputField = {
+      key: "__proto__",
+      type: "json",
+      required: false,
+    };
+    expect(rerunInputsOf([proto], '{"outcome":"success"}')).toBeNull();
   });
 });
 

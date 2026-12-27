@@ -10,9 +10,11 @@
  *   页，一行不动）：这里每行都有「查看」，而且它只是行点击的另一个入口——按钮
  *   自己不带 onClick，点它（或键盘触发）冒泡到行的点击，onPick 只触发一次；行不
  *   在 Tab 序里，这个按钮就是这一行的键盘入口。
- * - 带输入的行末列多一个「用相同输入再跑一次」——只把输入交给抽屉载入左栏，不发起
- *   运行，也不改跟踪的那一次（点它不冒泡到行点击）。共享的运行记录弹窗没有这个
- *   按钮——它没有可载入的表单。
+ * - 带着输入的行末列多一个「用相同输入再跑一次」——只把输入交给抽屉载入左栏，不发起
+ *   运行，也不改跟踪的那一次（点它不冒泡到行点击）。「带着输入」看这一行的输入里有没有
+ *   当前声明的字段带着可载入的值（lib/run-presets 的 rerunInputsOf）：执行核给每次运行
+ *   都存输入，事件 / webhook 触发的运行存的往往不是工作流的变量，这样的行不出按钮。
+ *   共享的运行记录弹窗没有这个按钮——它没有可载入的表单。
  * - 状态格同运行记录弹窗：失败的原因、挂起的说明挂在徽标的悬停上；轨迹里有节点
  *   降级过多一枚小标记（数据现算；远程主机的运行列表不带轨迹，就没有这枚标记）。
  * - 查询还没回来时什么都不出（不先闪一句空态）；没有记录出一句空态、不出表。
@@ -50,13 +52,17 @@ import {
   TABLE_HEAD_ROW_CLASS,
 } from "@/domains/ai/uitest/components/ui-classes";
 import { GraphApi, type GraphRunPage } from "../api/orchestration.api";
-import { parseRunInputs } from "../lib/run-presets";
+import type { NormalizedInputField } from "../api/graph.schema";
+import { rerunInputsOf } from "../lib/run-presets";
 import { degradedNodes, degradedTooltip } from "../lib/trace-degrade";
 import { DegradedMarker, GraphRunStatusBadge } from "./graph-run-status";
 import { parseTrace } from "./GraphRunTraceView";
 
 export interface GraphRunDrawerHistoryProps {
   graphId: number;
+  /** 当前工作流声明的输入字段：这一行的输入里至少有一个字段带着可载入的值，才算
+   *  「带着输入」而出「用相同输入再跑一次」（lib/run-presets 的 rerunInputsOf） */
+  fields: readonly NormalizedInputField[];
   /** 当前跟踪的运行：对应的那一行标出来 */
   selectedRunId: number | null;
   /** 点行（或行里的「查看」） */
@@ -134,6 +140,7 @@ interface HistorySectionProps {
   data: GraphRunPage;
   page: number;
   onPage: (page: number) => void;
+  fields: readonly NormalizedInputField[];
   selectedRunId: number | null;
   onPick: (runId: number) => void;
   onRerunInputs?: GraphRunDrawerHistoryProps["onRerunInputs"];
@@ -168,18 +175,20 @@ function HistoryEmpty() {
 
 interface HistoryTableProps {
   items: RunRecord[];
+  fields: readonly NormalizedInputField[];
   selectedRunId: number | null;
   onPick: (runId: number) => void;
   onRerunInputs?: GraphRunDrawerHistoryProps["onRerunInputs"];
 }
 
 /** 外框是真正的滚动容器（同工作流列表表格），表头 / 行 / 格用表格基件。其余入参
- *  原样交给每一行；表头末列的宽度看这一页有没有可再跑的行 */
+ *  原样交给每一行；表头末列的宽度看这一页有没有可再跑的行——带着输入（rerunInputsOf）
+ *  且调用方要这个入口 */
 function HistoryTable({ items, ...rowProps }: HistoryTableProps) {
-  const { onRerunInputs } = rowProps;
+  const { fields, onRerunInputs } = rowProps;
   const rerunnable =
     onRerunInputs !== undefined &&
-    items.some((run) => parseRunInputs(run.inputJson) !== null);
+    items.some((run) => rerunInputsOf(fields, run.inputJson) !== null);
   return (
     <div className={TABLE_FRAME_CLASS}>
       <table className={cn(NO_WRAP_CLASS, BARE_TABLE_CLASS)}>
@@ -213,6 +222,8 @@ function HistoryHead({ wide }: { wide: boolean }) {
 
 interface HistoryRowProps {
   run: RunRecord;
+  /** 当前工作流声明的输入字段：判这一行带着不带输入（rerunClickOf） */
+  fields: readonly NormalizedInputField[];
   /** 当前跟踪的运行：是这一行就标出来 */
   selectedRunId: number | null;
   onPick: (runId: number) => void;
@@ -231,7 +242,7 @@ function rowClassName(selected: boolean): string {
 
 /** 一行：整行可点（把这次运行交给抽屉）；跟踪着的那一行标出来 */
 function HistoryRow(props: HistoryRowProps) {
-  const { run, selectedRunId, onPick, onRerunInputs } = props;
+  const { run, fields, selectedRunId, onPick, onRerunInputs } = props;
   const selected = run.id === selectedRunId;
   return (
     <TableRow
@@ -241,7 +252,11 @@ function HistoryRow(props: HistoryRowProps) {
       onClick={() => onPick(run.id)}
     >
       <HistoryCells run={run} />
-      <HistoryActionsCell run={run} onRerunInputs={onRerunInputs} />
+      <HistoryActionsCell
+        run={run}
+        fields={fields}
+        onRerunInputs={onRerunInputs}
+      />
     </TableRow>
   );
 }
@@ -291,14 +306,21 @@ function statusTitle(run: RunRecord, t: Translate): string | undefined {
   return undefined;
 }
 
-type HistoryActionsCellProps = Pick<HistoryRowProps, "run" | "onRerunInputs">;
+type HistoryActionsCellProps = Pick<
+  HistoryRowProps,
+  "run" | "fields" | "onRerunInputs"
+>;
 
 /** 末格：靠右的一行按钮。「查看」自己不带 onClick——点它（或键盘触发）冒泡到行的
- *  点击，onPick 只触发一次；这一行能「用相同输入再跑一次」（rerunClickOf）时，
- *  「查看」之前多一个 */
-function HistoryActionsCell({ run, onRerunInputs }: HistoryActionsCellProps) {
+ *  点击，onPick 只触发一次；这一行带着输入、能「用相同输入再跑一次」（rerunClickOf）
+ *  时，「查看」之前多一个 */
+function HistoryActionsCell({
+  run,
+  fields,
+  onRerunInputs,
+}: HistoryActionsCellProps) {
   const { t } = useTranslation(["chat"]);
-  const rerun = rerunClickOf(run, onRerunInputs);
+  const rerun = rerunClickOf(run, fields, onRerunInputs);
   return (
     <TableCell className="text-right">
       <div className="flex items-center justify-end gap-1">
@@ -312,13 +334,15 @@ function HistoryActionsCell({ run, onRerunInputs }: HistoryActionsCellProps) {
 }
 
 /** 这一行的「用相同输入再跑一次」点了做什么：不冒泡到行点击（不改跟踪的那一次），
- *  把输入与工作空间交给抽屉。输入解析不出对象、或调用方不要这个入口时是 null
- *  （按钮不出） */
+ *  把输入与工作空间交给抽屉。这一行的输入里没有一个当前声明的字段带着可载入的值
+ *  （rerunInputsOf——事件 / webhook 触发的运行存的不是工作流的变量时就是如此）、或
+ *  调用方不要这个入口时是 null（按钮不出） */
 function rerunClickOf(
   run: RunRecord,
+  fields: readonly NormalizedInputField[],
   onRerunInputs: GraphRunDrawerHistoryProps["onRerunInputs"],
 ): MouseEventHandler<HTMLButtonElement> | null {
-  const inputs = onRerunInputs && parseRunInputs(run.inputJson);
+  const inputs = onRerunInputs && rerunInputsOf(fields, run.inputJson);
   if (!inputs || !onRerunInputs) {
     return null;
   }

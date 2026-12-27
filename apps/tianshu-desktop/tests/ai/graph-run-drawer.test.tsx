@@ -524,6 +524,37 @@ describe("GraphRunDrawer", () => {
     expect(api.runTest).not.toHaveBeenCalled();
   });
 
+  it("「最近运行」里事件触发的运行（存的输入对不上工作流的变量）没有「用相同输入再跑一次」；同一页里手工触发的运行有", async () => {
+    const runRow = (id: number, triggerType: string, inputJson: string) => ({
+      id,
+      taskId: null,
+      taskName: "日报",
+      attempt: 1,
+      triggerType,
+      status: "success",
+      durationMs: 1200,
+      startedAt: STARTED,
+      inputJson,
+    });
+    api.runs.mockResolvedValue({
+      total: 2,
+      items: [
+        runRow(6, "event", '{"outcome":"success"}'),
+        runRow(5, "manual", '{"q":"那次的"}'),
+      ],
+    });
+    mount();
+    // 运行记录是异步到的：先等那一行出来
+    const manualRow = await within(dialog()).findByTestId("drawer-run-5");
+    expect(
+      within(manualRow).getByRole("button", { name: "用相同输入再跑一次" }),
+    ).toBeTruthy();
+    const eventRow = within(dialog()).getByTestId("drawer-run-6");
+    expect(
+      within(eventRow).queryByRole("button", { name: "用相同输入再跑一次" }),
+    ).toBeNull();
+  });
+
   it("跟踪的运行失败了：出「从断点续跑」；点了调 resumeRun(那次)，随后跟踪接着跑的那一次", async () => {
     api.runById.mockImplementation(async (id: number) =>
       detail({ id, status: id === 5 ? "failed" : "running", error: "x" }),

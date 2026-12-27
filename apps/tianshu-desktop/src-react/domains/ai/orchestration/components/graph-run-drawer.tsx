@@ -36,6 +36,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { HOVER_CLASS } from "@/domains/ai/uitest/components/ui-classes";
+import type { NormalizedInputField } from "../api/graph.schema";
 import type { GraphLastRun } from "../api/orchestration.api";
 import { useGraphRun, type GraphRunTracker } from "../hooks/use-graph-run";
 import {
@@ -128,13 +129,15 @@ function DrawerHeader({ graphName }: { graphName: string }): JSX.Element {
 
 /** 主体：左右两栏，下面是「节点轨迹」（跟踪着运行才出）与「最近运行」（始终出）。
  *  「输入」段的引用在这里建——左栏挂它，「最近运行」里「用相同输入再跑一次」载入后
- *  滚到它；与输入记忆一起作为 inputSection 交给左栏和「最近运行」段 */
+ *  滚到它；与输入记忆一起作为 inputSection 交给左栏和「最近运行」段。「最近运行」另收
+ *  表单的字段清单——表拿它判哪一行的输入对得上当前声明的变量 */
 function DrawerBody(props: GraphRunDrawerProps): JSX.Element {
   const { graphId, graphJson } = props;
   const { form, memory } = useRunInputMemory(graphId, graphJson);
   const tracker = useDrawerTracker(props);
   const inputRef = useRef<HTMLElement>(null);
   const inputSection = { memory, inputRef };
+  const history = { drawer: props, tracker, fields: form.fields };
   return (
     <div className="flex flex-col gap-6">
       <DrawerColumns
@@ -144,7 +147,7 @@ function DrawerBody(props: GraphRunDrawerProps): JSX.Element {
         {...inputSection}
       />
       {tracker.runId !== null && <DrawerTrace tracker={tracker} />}
-      <DrawerHistory drawer={props} tracker={tracker} {...inputSection} />
+      <DrawerHistory {...history} {...inputSection} />
     </div>
   );
 }
@@ -442,6 +445,8 @@ function DrawerTrace({ tracker }: TrackerProps): JSX.Element {
 interface DrawerHistoryProps extends TrackerProps, InputSectionProps {
   /** 抽屉的入参：取 graphId 与 initialSection（定位只在从「运行记录」打开时做） */
   drawer: GraphRunDrawerProps;
+  /** 当前工作流声明的输入字段：表拿它判哪一行的输入对得上（rerunInputsOf） */
+  fields: readonly NormalizedInputField[];
 }
 
 /** 「最近运行」段：始终出。表自持页码、不随 graphId 重置——换图时整段重建。段自己的
@@ -466,21 +471,25 @@ function DrawerHistory({
 
 interface DrawerHistoryTableProps extends TrackerProps, InputSectionProps {
   graphId: number;
+  /** 当前工作流声明的输入字段：表拿它判哪一行的输入对得上（rerunInputsOf） */
+  fields: readonly NormalizedInputField[];
 }
 
 /** 「最近运行」表：选中与点行跟着跟踪器；行里的「用相同输入再跑一次」把那次运行的
- *  输入载入左栏（useOnRerunInputs） */
+ *  输入载入左栏（useOnRerunInputs）——只有输入对得上当前声明的字段的行才出这个按钮 */
 function DrawerHistoryTable({
   graphId,
   tracker,
   memory,
   inputRef,
+  fields,
 }: DrawerHistoryTableProps): JSX.Element {
   const onRerunInputs = useOnRerunInputs(memory, inputRef);
   return (
     <GraphRunDrawerHistory
       key={graphId}
       graphId={graphId}
+      fields={fields}
       selectedRunId={tracker.runId}
       onPick={tracker.track}
       onRerunInputs={onRerunInputs}

@@ -1,7 +1,8 @@
 /**
  * 运行输入记忆的纯函数（工作流列表第 3 批，设计 §6）：上送载荷 → 表单态、运行行
- * inputJson 的防御性解析、预设 id、错误映射。表单态里 json 字段的值是 JSON 文本
- * （GraphRunInputForm 的约定），载荷里是容器——两边的换算只在这里做。
+ * inputJson 的防御性解析、这一行算不算带着输入（「用相同输入再跑一次」出不出）、预设 id、
+ * 错误映射。表单态里 json 字段的值是 JSON 文本（GraphRunInputForm 的约定），载荷里是
+ * 容器——两边的换算只在这里做。
  */
 import {
   mapIpcError,
@@ -62,38 +63,39 @@ function formValueOf(
     : typedFormValueOf(field, value);
 }
 
+/** 载荷里的值类型对得上字段的类型：json 收容器（对象或数组）、boolean 收布尔、number 收
+ *  有限数、其余（string / enum / date）收字符串。回填（typedFormValueOf）与判「这一行带着
+ *  输入」（rerunInputsOf）共用这一条——两处只差空串：回填时照收，判带着输入时不算 */
+function isTypedValue(
+  field: NormalizedInputField,
+  value: unknown,
+): value is GraphInputValue {
+  if (field.type === "json") {
+    return value !== null && typeof value === "object";
+  }
+  if (field.type === "boolean") {
+    return typeof value === "boolean";
+  }
+  if (field.type === "number") {
+    return typeof value === "number" && Number.isFinite(value);
+  }
+  return typeof value === "string";
+}
+
 /** 载荷里有值时按类型回填：json 容器转文本，标量类型对得上原样收、对不上取缺省 */
 function typedFormValueOf(
   field: NormalizedInputField,
   value: unknown,
 ): GraphInputValue {
-  if (field.type === "json") {
-    return jsonFormValueOf(field, value);
+  if (!isTypedValue(field, value)) {
+    return initialFieldValue(field);
   }
-  if (field.type === "boolean") {
-    return typeof value === "boolean" ? value : initialFieldValue(field);
-  }
-  if (field.type === "number") {
-    return typeof value === "number" && Number.isFinite(value)
-      ? value
-      : initialFieldValue(field);
-  }
-  return typeof value === "string" ? value : initialFieldValue(field);
+  return field.type === "json" ? JSON.stringify(value) : value;
 }
 
 /** 默认值是执行日（"today"）的日期字段——展开为当天（initialFieldValue） */
 function isExecDateField(field: NormalizedInputField): boolean {
   return field.type === "date" && field.default === "today";
-}
-
-/** json 字段的表单值：容器转紧凑 JSON 文本，标量（含 null）取缺省 */
-function jsonFormValueOf(
-  field: NormalizedInputField,
-  value: unknown,
-): GraphInputValue {
-  return value !== null && typeof value === "object"
-    ? JSON.stringify(value)
-    : initialFieldValue(field);
 }
 
 /** 运行行的 inputJson → 输入对象。列是 64KB 截断过的，可能不再是合法 JSON；
@@ -114,6 +116,36 @@ export function parseRunInputs(
   } catch {
     return null;
   }
+}
+
+/** 这一行算不算「带着输入」——「用相同输入再跑一次」出不出（合并后补充修复，2026-12-27）：
+ *  运行行的 inputJson 里至少有一个当前声明的字段带着可载入的值，才回解析出的整个对象
+ *  （交给 formValuesOf 去挑）；否则回 null。可载入 = 键是载荷的自有属性（下标读会读到
+ *  继承属性——字段键是 __proto__ 而载荷里没有时会读到 Object.prototype）、值的类型对得上
+ *  字段类型（isTypedValue，与回填同源）、且不是空串。执行核给每次运行都存输入：事件触发
+ *  存的是事件载荷（{outcome}）、webhook 触发存的是请求体——图没有声明同名变量时这些行
+ *  原先也出按钮，点了表单一点没变却提示「已载入那次运行的输入」 */
+export function rerunInputsOf(
+  fields: readonly NormalizedInputField[],
+  raw: string | null | undefined,
+): Record<string, unknown> | null {
+  const inputs = parseRunInputs(raw);
+  if (!inputs) {
+    return null;
+  }
+  return fields.some((field) => carriesInput(field, inputs)) ? inputs : null;
+}
+
+/** 字段在载荷里带着可载入的值（判据见 rerunInputsOf） */
+function carriesInput(
+  field: NormalizedInputField,
+  inputs: Record<string, unknown>,
+): boolean {
+  if (!Object.hasOwn(inputs, field.key)) {
+    return false;
+  }
+  const value = inputs[field.key];
+  return value !== "" && isTypedValue(field, value);
 }
 
 /** 对象（数组不算——inputs 是键值记录） */

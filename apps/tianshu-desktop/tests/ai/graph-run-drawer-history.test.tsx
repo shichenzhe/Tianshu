@@ -3,6 +3,8 @@
  * 运行抽屉的「最近运行」表（工作流列表第 2 批）：紧凑表格——时间 / 触发方式 / 耗时 / 状态 / 查看；
  * 点行（或「查看」）把那次运行交给抽屉载入；选中的行标出来；超过一页才出翻页条。
  * 带输入的行多一个「用相同输入再跑一次」（第 3 批），只把输入交给抽屉、不触发行点击。
+ * 「带着输入」看这一行的输入里有没有当前声明的字段带着可载入的值（合并后补充修复，
+ * 2026-12-27）：事件 / webhook 触发的运行存的往往不是工作流的变量，这样的行不出按钮。
  * 真实 i18n（zh-CN）据文案断言。
  */
 import type { ComponentProps } from "react";
@@ -29,7 +31,13 @@ vi.mock(
 import "../../src-react/i18n";
 import type { RunRecord } from "../../src-react/domains/ai/automation/api/automation.api";
 import type { GraphRunPage } from "../../src-react/domains/ai/orchestration/api/orchestration.api";
+import type { NormalizedInputField } from "../../src-react/domains/ai/orchestration/api/graph.schema";
 import { GraphRunDrawerHistory } from "../../src-react/domains/ai/orchestration/components/graph-run-drawer-history";
+
+/** 图声明的一个必填字符串变量 q（字段对象的形状同 NormalizedInputField） */
+const FIELDS: NormalizedInputField[] = [
+  { key: "q", type: "string", required: true },
+];
 
 const row = (id: number, over: Partial<RunRecord> = {}): RunRecord => ({
   id,
@@ -68,6 +76,7 @@ function mount(
     <QueryClientProvider client={client}>
       <GraphRunDrawerHistory
         graphId={7}
+        fields={FIELDS}
         selectedRunId={selectedRunId}
         onPick={onPick}
         {...extra}
@@ -306,5 +315,67 @@ describe("GraphRunDrawerHistory", () => {
         name: "用相同输入再跑一次",
       }),
     ).toBeNull();
+  });
+
+  // —— 以下合并后补充修复（2026-12-27）：按钮出不出看这一行的输入对不对得上当前声明的字段 ——
+
+  it("输入对不上工作流变量的行不出「用相同输入再跑一次」：事件触发的运行存的是事件载荷、值的类型对不上的也不算", async () => {
+    api.runs.mockResolvedValue({
+      total: 2,
+      items: [
+        row(1, { triggerType: "event", inputJson: '{"outcome":"success"}' }),
+        row(2, { inputJson: '{"q":1}' }),
+      ],
+    });
+    mount(null, { onRerunInputs: vi.fn() });
+    await screen.findByTestId("drawer-run-1");
+    for (const id of [1, 2]) {
+      expect(
+        within(tableRow(id)).queryByRole("button", {
+          name: "用相同输入再跑一次",
+        }),
+      ).toBeNull();
+    }
+  });
+
+  it("这一页全是输入对不上的行：表头末列不加宽（宽度跟着这一页有没有可再跑的行走）", async () => {
+    api.runs.mockResolvedValue({
+      total: 1,
+      items: [
+        row(1, { triggerType: "event", inputJson: '{"outcome":"success"}' }),
+      ],
+    });
+    mount(null, { onRerunInputs: vi.fn() });
+    const table = await screen.findByRole("table");
+    expect(table.querySelector("thead th:last-child")?.className).not.toContain(
+      "w-64",
+    );
+  });
+
+  it("webhook 形态的行（请求体的键里正好有声明的变量）照出按钮：点了交给 onRerunInputs 的是整个对象与那一行的工作空间；表头末列加宽", async () => {
+    api.runs.mockResolvedValue({
+      total: 1,
+      items: [
+        row(1, {
+          triggerType: "webhook",
+          inputJson: '{"body":"x","q":"早报"}',
+          workspaceId: 9,
+        }),
+      ],
+    });
+    const onRerunInputs = vi.fn();
+    const { onPick } = mount(null, { onRerunInputs });
+    await screen.findByTestId("drawer-run-1");
+    fireEvent.click(
+      within(tableRow(1)).getByRole("button", {
+        name: "用相同输入再跑一次",
+      }),
+    );
+    expect(onRerunInputs).toHaveBeenCalledWith({ body: "x", q: "早报" }, 9);
+    expect(onPick).not.toHaveBeenCalled();
+    const table = screen.getByRole("table");
+    expect(table.querySelector("thead th:last-child")?.className).toContain(
+      "w-64",
+    );
   });
 });

@@ -42,7 +42,7 @@
 - Test: `apps/tianshu-desktop/tests/ai/memory-scheduler.test.ts:477-524`（「超限文件」用例的泵循环）
 
 **Interfaces:**
-- Produces: 模块私有 `renameWithRetry(temp: string, filePath: string): Promise<void>`；导出常量 `RENAME_RETRY_DELAYS_MS: readonly number[] = [20, 50, 100, 200]` 与 `RETRYABLE_RENAME_CODES: ReadonlySet<string> = new Set(["EPERM", "EBUSY"])`（测试用）。
+- Produces: 模块私有 `renameWithRetry(temp: string, filePath: string): Promise<void>`；导出常量 `RENAME_RETRY_DELAYS_MS: readonly number[] = [20, 50, 100, 200]`（测试用它推调用次数）；模块私有常量 `RETRYABLE_RENAME_CODES: ReadonlySet<string> = new Set(["EPERM", "EBUSY"])`（执行期订正：计划原文把它也写成导出、注「测试用」——没有任何测试 import 它，终审修复波去掉了导出）。
 - `writeMemoryProfile` / `ensureMemoryFile` / `backfillMemoryFiles` 的签名与失败语义不变（文件写失败仍上抛；临时文件仍清理）。
 
 **背景**：Windows 上 `fs.rename` 覆盖已有文件时，目标或刚写完的临时文件被别的进程短暂占用（典型是杀毒软件扫描）会报 `EPERM`；本轮复现 `memory-scheduler.test.ts`「超限文件」单跑 4 败 3、全是这一处。等待用 `node:timers/promises` 的 `setTimeout`（真实时间——vitest 的 `vi.useFakeTimers()` 不接管它；本轮探针过：`vi.spyOn(fsp, "rename")` 拦得到本模块的改名调用）。
@@ -111,7 +111,7 @@ git commit -m "fix(personalization): 记忆文件原子写在改名被占用（E
 - Test: `apps/tianshu-desktop/tests/ai/builtin-skills.test.ts`
 
 **Interfaces:**
-- Produces（导出，供测试）: `BUILTIN_MARKER_FILE = ".tianshu-builtin"`；`fingerprintOf(dir: string): string | null`（`<dir>/SKILL.md` 的 sha256 十六进制；文件读不到返回 null）。
+- Produces（导出，供测试）: `BUILTIN_MARKER_FILE = ".tianshu-builtin"`；`fingerprintOf(dir: string): string | null`（`<dir>/SKILL.md` 的 sha256 十六进制；文件不存在（ENOENT）返回 null——执行期订正：计划原文写「文件读不到返回 null」，终审修复波起其他读错误原样上抛、不当成缺失而覆盖，标记文件 `readMarker` 同一口径）。
 - `ensureBuiltinSkills(deps)` 签名不变；`SkillRecordPrismaLike` 不变；资源目录 `electron/resources/builtin-skills/<name>/` 每个只有一份 `SKILL.md`（技能加载器只读 `SKILL.md`，标记文件不影响扫描）。
 
 **决定（取舍表 P0-2）**：目标目录里写一个标记文件 `.tianshu-builtin`，内容是**安装 / 升级那一刻内置版 `SKILL.md` 的指纹**。启动自愈时：
@@ -533,11 +533,24 @@ git commit -m "docs: 清欠批——设计文档与手册的旧话订正、术�
 1. 内置技能升级：在 `~/.tianshu/<分组>/skills/workflow-creator/` 手改 `SKILL.md` 一行，重启应用后改动的行还在、`.tianshu-builtin` 内容不变；把它删掉重启，恢复成内置版。
 2. 聊天里让模型在工具调用参数中途被截断（把「最大输出」调到很小），回复下方的灰底截断提示出现、位置与文本被截断时一致。
 3. 工作流列表：最近一次运行失败且含降级节点的行不再出「含降级节点」小标记；成功行照出。
-4. 自动化页的运行记录列表：成功徽标换成工作流列表同款（不再是指定的 emerald 底色），挂起 / 失败 / 跳过徽标外观不变；橙色主题与暗色模式下看一眼。
+4. 自动化页的运行记录列表：徽标换成工作流列表同款的共用组件 `GraphRunStatusBadge`，外观应与改前一致或极接近（共用徽标的成功色仍是存量的 emerald，本批没有换成主题变量），挂起 / 失败 / 跳过徽标外观不变；橙色主题与暗色模式下看一眼。
 5. 节点编辑器属性面板：每个字段的标签外观不变（只是多了 `id`）；Windows 读屏（讲述人）走到输入框时念出字段名。
 6. Windows 上从聊天代码块复制多行代码粘到记事本：换行正常（CRLF）。
 7. 服务商设置页在模型列表读取失败时从 `?model=` 进来：地址里的参数被清掉、不弹窗。
+8. 节点编辑器的复合编辑器（开始节点的候选值 / 默认值、意图清单、变量赋值、条件分支）：Windows 讲述人走到每个控件时各念自己的名字（候选值、默认值、比较符、操作类型、偏移单位……），不再全念字段名；变量赋值里截取起始 / 结束下标、日期格式串、偏移量、兜底值这五个框念「变量赋值」（它们没有自己的名字，已知）。
+9. 用「覆盖安装」导入一个与内置技能同名、包里自带 `.tianshu-builtin` 的技能，重启应用：它仍是用户装的（分组 / 徽标 / 可卸载都不变，没有被换成内置版）。
 
-## 执行期勘误
+## 执行期勘误（2026-12-28）
 
-（执行中发现的计划错误与裁定记在 SDD 台账 `Temp/tianshu-graph-ai/batch-clean-progress.md`；需要回写计划的订正追加在这里。）
+计划写错或漏掉、执行期按代码实况改准的（裁定全文在 SDD 台账）：
+
+1. 任务 1：调度器回归用例的 EPERM 是用例自己的紧轮询 `readFileSync` 占着目标文件造成的——职责收窄为「用例自己不再制造 EPERM」；生产重试保留（杀软 / 索引短暂占用是 Windows 上改名覆盖的常见形态）。`RETRYABLE_RENAME_CODES` 不是导出（见任务 1 的 Interfaces）。
+2. 任务 2：`vi.spyOn(fs, "cpSync")` 拦不到具名导入——测试按 `upsert.update` 形状与文件内容断言。计划的「没有标记 → 覆盖」与安装器的覆盖导入组合后，会把用户导入的同名技能每次重启盖回内置版——改走「没有标记先问库」（记录是用户装的形态就跳过）。评审与终审修复波又补了四处：资源缺失的分支排到问库之后；升级后标记写入失败的自愈（内容 = 当前内置版即视为最新）；安装器落地时丢掉导入包自带的 `.tianshu-builtin`；`fingerprintOf` / `readMarker` 只认 ENOENT（其他读错误上抛，不再当成缺失而覆盖用户改动）。
+3. 任务 3：简报的 `blocks.at(-1)` 与「core 测试也别用 `Array.at`」冲突——改成对整个 `result.blocks` `toStrictEqual`。
+4. 任务 4：日期样本 `2026-12-28T00:30:00+08:00` 命中没改的字面前缀分支——换成 `2026/12/28 00:30:00`；保留名提示文本要桌面与 server 两份同改。
+5. 任务 6：简报里修复 5 的 `Object.hasOwn(inputs ?? {}, key)` 在 strict 下过不了类型检查——抽 `ownValueOf` 与 `carriedValueOf` 共用。
+6. 任务 7：计划的上下文不准（`graph-run-input-form.tsx` / `graph-version-diff-pane.tsx` 不用 orchestration 的 `Field`）。终审发现 `FieldLabelProvider` 把字段标签铺到了复合编辑器的每个控件上（读屏回退：原本按占位符各有名字的框全念字段名）——修复波给 14 个控件写了显式 `aria-label`（新增三把键 `condOperator` / `varOpType` / `varDateUnitLabel`），变量赋值里五个输入框仍念字段标签（记账后手）。
+7. 任务 8：简报的 `git add -A <路径>` 违反全局约束、且搬走的旧路径列进 pathspec 会让整条命令中止——只 `git add` 现存路径。
+8. 任务 9：简报的 `afterAll` 片段在 Windows 上静默空转（SQLite 句柄未关 → `fs.rm` EBUSY 被吞）——先关句柄再删；只归一 `repoRel` / `desktopRel` 会连带打红四条——抽 `slashPath` 三处共用。
+9. 任务 10：测试文件在 `tests/uitest/db-sql-consistency.test.ts`（计划写成 `tests/infrastructure/`）；桌面端并不「恒传」`allowPrivateNetwork: true`（装配层不注入、沿用 core 缺省）；「见 §15 第 3 条」应为第 3、4 条；三处锚点已是现状、未改。任务评审与终审又订正了更新日志与术语表里的十几处陈述（术语表「恢复通道第二个参数」是版本行主键不是历史版本号；更新日志里内置技能、原型名、复制范围、日期例子四条）。
+10. 人眼清单第 4 条的措辞订正（共用徽标的成功色仍是存量 emerald、外观不变），并补了第 8、9 条。

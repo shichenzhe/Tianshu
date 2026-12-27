@@ -1,7 +1,8 @@
 /**
  * 图运行的状态徽标与降级小标记（工作流列表第 1 批从 GraphRunHistoryDialog
  * 抽出）：运行记录弹窗与工作流列表共用同一套样式与文案（chat:automation.runs.*），
- * 同一次运行在两处看起来是同一个样子。徽标的文案键与变体映射都在
+ * 同一次运行在两处看起来是同一个样子（清欠批 2026-12-28 起自动化页的运行记录
+ * 列表 RunHistoryView 也用它，原先那份内联徽标随之退役）。徽标的文案键与变体映射都在
  * automation/lib/run-display（runStatusKey / runBadgeVariant），与
  * RunStatusBadge 同一份。降级小标记的文案有两个层级：运行级缺省
  * 「含降级节点」（整次运行里有节点降级过），节点级「降级继续」（这个

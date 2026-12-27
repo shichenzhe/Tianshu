@@ -1101,8 +1101,10 @@ describe("VersionsTab 回滚（DR47、B3-11）", () => {
     );
     expect(onRolledBack).not.toHaveBeenCalled();
     expect(invalidateSpy).not.toHaveBeenCalled();
-    // 失败后按钮恢复可用：空闲时 aria-disabled 整个属性不出（不是 "false"）
+    // 失败后按钮恢复可用：空闲时 aria-disabled / aria-busy 整个属性不出（不是
+    // "false"）
     expect(rollbackButton().getAttribute("aria-disabled")).toBeNull();
+    expect(rollbackButton().getAttribute("aria-busy")).toBeNull();
   });
 
   it("在途防重：回滚在途时按钮看着禁用（aria-disabled），再点不开确认框、不发第二个请求", async () => {

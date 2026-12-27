@@ -138,6 +138,11 @@ export function StartNodeFields({
                     {field.type === "enum" && (
                       <Input
                         className="h-7 text-xs"
+                        // 同一字段里并排多个控件：显式名字让各框各念各的（Field 的
+                        // aria-labelledby 会盖掉占位符），键复用占位符的那把
+                        aria-label={t(
+                          "chat:orchestration.editor.varEnumValues",
+                        )}
                         placeholder={t(
                           "chat:orchestration.editor.varEnumValues",
                         )}
@@ -155,6 +160,7 @@ export function StartNodeFields({
                     )}
                     <Input
                       className="h-7 text-xs"
+                      aria-label={t("chat:orchestration.editor.varDefault")}
                       placeholder={t("chat:orchestration.editor.varDefault")}
                       value={defaultTextOf(field)}
                       onChange={(e) => {

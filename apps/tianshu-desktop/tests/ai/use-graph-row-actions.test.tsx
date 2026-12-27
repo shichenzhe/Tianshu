@@ -5,7 +5,9 @@
  * - 导出被取消（主进程另存对话框回 null）→ 什么提示都不弹；
  * - 导出落盘 → 成功提示带路径。
  * API 整体替身、sonner 的 toast 换成可断言的桩；文案走真 i18n
- * （use-graph-run.test.tsx 同款）——断言的是 zh-CN 的成句，用的是哪个键由此钉住。
+ * （use-graph-run.test.tsx 同款）——断言的是 zh-CN 的成句，钉的是句子不是键：
+ * 「读取失败：{{message}}」这句在 zh-CN 里有两个父级（orchestration.loadFailed
+ * 与 automation.toast.loadFailed），分不出 hook 用的是哪一把。
  */
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

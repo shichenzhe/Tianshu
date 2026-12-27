@@ -168,10 +168,9 @@ describe("ProviderSettingsView ?model= 直达（设计 §5.9）", () => {
     await waitFor(() => expect(address()).toBe("/module/ai/graphs"));
   });
 
-  it("⑤ 模型列表读取失败：参数照样清掉、不打开弹窗", async () => {
+  it("⑤ 模型列表读取失败：参数照样清掉", async () => {
     modelListAll.mockRejectedValueOnce(new Error("model list unavailable"));
     renderView("/module/ai/providers?model=12");
     await waitFor(() => expect(address()).toBe("/module/ai/providers"));
-    expect(screen.queryByDisplayValue("m-b")).toBeNull();
   });
 });

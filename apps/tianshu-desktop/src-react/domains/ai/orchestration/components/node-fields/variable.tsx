@@ -70,8 +70,13 @@ export function VariableNodeFields({
           {node.assignments.map((assignment, index) => (
             <div key={index} className="rounded-lg border border-border/50 p-2">
               <div className="flex items-center gap-1">
+                {/* 同一字段里并排多个控件：显式名字让各框各念各的（Field 的
+                    aria-labelledby 会盖掉占位符）。变量名 / 查找 / 替换为复用
+                    占位符的键；来源框的占位符是模板示例、没有自己的键，借
+                    语义最近的 jsonSource（「来源表达式」） */}
                 <Input
                   className="h-7 w-28 shrink-0 font-mono text-xs"
+                  aria-label={t("chat:orchestration.editor.varName")}
                   placeholder={t("chat:orchestration.editor.varName")}
                   value={assignment.name}
                   onChange={(e) =>
@@ -80,6 +85,7 @@ export function VariableNodeFields({
                 />
                 <Input
                   className="h-7 min-w-0 flex-1 font-mono text-xs"
+                  aria-label={t("chat:orchestration.editor.jsonSource")}
                   placeholder="{{input.x}}"
                   value={assignment.source}
                   onChange={(e) =>
@@ -131,6 +137,7 @@ export function VariableNodeFields({
                       <>
                         <Input
                           className="h-7 w-24 font-mono text-xs"
+                          aria-label={t("chat:orchestration.editor.varOpFind")}
                           placeholder={t("chat:orchestration.editor.varOpFind")}
                           value={op.find}
                           onChange={(e) =>
@@ -142,6 +149,9 @@ export function VariableNodeFields({
                         />
                         <Input
                           className="h-7 min-w-0 flex-1 font-mono text-xs"
+                          aria-label={t(
+                            "chat:orchestration.editor.varOpReplacement",
+                          )}
                           placeholder={t(
                             "chat:orchestration.editor.varOpReplacement",
                           )}

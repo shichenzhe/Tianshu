@@ -3,12 +3,21 @@
  * 节点公共字段区单测（并行汇合批 3，设计 §7）：出错策略对除 start / approve
  * 外的全部节点类型显示；「等所有上游分支完成」开关按入边数显示、关掉时
  * 删键。经属性面板 NodePropertiesPanel 直渲（nodeFieldsOf 的生产消费方），
- * 壳把补丁应用回图再重渲，断言用户看得到的联动。
+ * 壳把补丁应用回图再重渲，断言用户看得到的联动。末尾一组钉复合编辑器里
+ * 各控件的可访问名（清欠批终审修复波）。
  */
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState } from "react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 afterEach(cleanup);
 
@@ -103,8 +112,9 @@ function renderPanel(graph: GraphJson, selectedId: string) {
   return patches;
 }
 
-/** 出错策略字段的 label（Radix 触发器没有可访问名，getByRole 的 name
- *  匹配不到——出现与否看 label，取值看触发器的 textContent） */
+/** 出错策略字段的 label。Radix 触发器自 Field 接上 aria-labelledby 起有了
+ *  可访问名（getByRole 的 name 匹配得到），这个 helper 仍可用：出现与否看
+ *  label，取值看触发器的 textContent */
 function onErrorLabel(): HTMLElement | undefined {
   return screen.queryAllByText(ON_ERROR).find((el) => el.tagName === "LABEL");
 }
@@ -304,5 +314,111 @@ describe("等所有上游分支完成：按入边数显示的开关", () => {
     renderPanel(fanIn({}, "approve"), "j");
     expect(screen.getByRole("switch", { name: WAIT_FOR_ALL })).toBeTruthy();
     expect(onErrorLabel()).toBeUndefined();
+  });
+});
+
+/** editor 命名空间下的键（替身 t 原样返回键名——控件的可访问名就是它） */
+const editorKey = (name: string) => `chat:orchestration.editor.${name}`;
+
+/** 带一个替换操作的变量赋值（「查找」「替换为」两个框只在这一种操作下出） */
+const REPLACE_ASSIGNMENT = {
+  name: "a",
+  source: "",
+  ops: [{ type: "replace", find: "", replacement: "" }],
+};
+
+/** 一条带比较值的条件（运算符 eq 才出「比较值」框） */
+const EQ_BRANCH = {
+  name: "b1",
+  conditions: [{ source: "", operator: "eq", value: "" }],
+};
+
+/** 复合编辑器（一个 Field 里并排多个控件）：Field 的 aria-labelledby 会铺到
+ *  每个控件上、盖掉各自的占位符，于是读屏全念字段总标签。这些控件逐个写了
+ *  显式 aria-label（复用占位符 / 语义最近的既有键，先例 iterate 的终止条件
+ *  行）——按可访问名找：自己的名字找得到，字段总标签名下的文本框一个不剩 */
+describe("复合编辑器：控件各有自己的可访问名", () => {
+  beforeEach(() => {
+    invokeMock.mockResolvedValue([]);
+  });
+
+  it("开始节点：候选值 / 默认值两个框各有其名，不念「变量类型」", () => {
+    renderPanel(
+      {
+        ...g([named(FACTORY.start("s"))], []),
+        inputSchema: { q: { type: "enum", enumValues: [] } },
+      },
+      "s",
+    );
+    expect(
+      screen.getByRole("textbox", { name: editorKey("varEnumValues") }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("textbox", { name: editorKey("varDefault") }),
+    ).toBeTruthy();
+    expect(
+      screen.queryAllByRole("textbox", { name: editorKey("varTypeLabel") }),
+    ).toHaveLength(0);
+  });
+
+  it("意图清单：意图名 / 描述各有其名，不念「意图清单」", () => {
+    renderPanel(g([named(FACTORY.intent("i"))], []), "i");
+    // 出厂两个意图：两种框各两个
+    expect(
+      screen.getAllByRole("textbox", { name: editorKey("intentName") }),
+    ).toHaveLength(2);
+    expect(
+      screen.getAllByRole("textbox", { name: editorKey("intentDesc") }),
+    ).toHaveLength(2);
+    expect(
+      screen.queryAllByRole("textbox", { name: editorKey("intentList") }),
+    ).toHaveLength(0);
+  });
+
+  it("变量赋值：变量名 / 来源 / 查找 / 替换为各有其名，不念「变量赋值」", () => {
+    renderPanel(
+      g(
+        [
+          {
+            ...named(FACTORY.variable("v")),
+            assignments: [REPLACE_ASSIGNMENT],
+          },
+        ],
+        [],
+      ),
+      "v",
+    );
+    for (const name of [
+      "varName",
+      "jsonSource",
+      "varOpFind",
+      "varOpReplacement",
+    ]) {
+      expect(
+        screen.getByRole("textbox", { name: editorKey(name) }),
+      ).toBeTruthy();
+    }
+    expect(
+      screen.queryAllByRole("textbox", { name: editorKey("varAssignments") }),
+    ).toHaveLength(0);
+  });
+
+  it("条件分支：分支名 / 条件来源 / 比较值各有其名，不念「分支」", () => {
+    renderPanel(
+      g([{ ...named(FACTORY.condition("c")), branches: [EQ_BRANCH] }], []),
+      "c",
+    );
+    for (const name of [
+      "branchPlaceholder",
+      "iterateBreakSource",
+      "iterateBreakValue",
+    ]) {
+      expect(
+        screen.getByRole("textbox", { name: editorKey(name) }),
+      ).toBeTruthy();
+    }
+    expect(
+      screen.queryAllByRole("textbox", { name: editorKey("condBranches") }),
+    ).toHaveLength(0);
   });
 });

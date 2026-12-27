@@ -66,14 +66,18 @@ export function IntentNodeFields({
         <div className="flex flex-col gap-1.5">
           {node.intents.map((intent, index) => (
             <div key={index} className="flex items-center gap-1">
+              {/* 同一字段里并排多个控件：显式名字让各框各念各的（Field 的
+                  aria-labelledby 会盖掉占位符），键复用占位符的那把 */}
               <Input
                 className="h-7 w-36 shrink-0 font-mono text-xs"
+                aria-label={t("chat:orchestration.editor.intentName")}
                 placeholder={t("chat:orchestration.editor.intentName")}
                 value={intent.name}
                 onChange={(e) => patchIntent(index, { name: e.target.value })}
               />
               <Input
                 className="h-7 min-w-0 flex-1 text-xs"
+                aria-label={t("chat:orchestration.editor.intentDesc")}
                 placeholder={t("chat:orchestration.editor.intentDesc")}
                 value={intent.description}
                 onChange={(e) =>

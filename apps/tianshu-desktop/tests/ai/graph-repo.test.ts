@@ -175,6 +175,21 @@ const graphRow = {
   updatedAt: new Date("2026-10-01T00:00:00Z"),
 };
 
+/** 试运行各组共用的图归属替身：runTest 自查工作空间归属——本文件自备这两行，
+ *  不靠别的用例留下的替身实现（原先两个 describe 里各有一份逐字相同的） */
+function mockOwnedGraph() {
+  vi.mocked(prisma.graphDefinition.findFirst).mockResolvedValue(
+    graphRow as never,
+  );
+  vi.mocked(prisma.workspace.findFirst).mockResolvedValue({
+    id: 9,
+    directoryPath: null,
+  } as never);
+}
+
+/** 试运行占的在途互斥不跨用例残留（原先三个 describe 里各挂一份） */
+afterEach(() => graphTestInflight.clear());
+
 describe("toGraphRecord 派生", () => {
   it("nodeCount 由 graphJson.nodes 派生；description null → undefined", () => {
     const rec = toGraphRecord(graphRow);
@@ -1675,18 +1690,6 @@ describe("listGraphs 带最近运行（工作流列表第 1 批）", () => {
 });
 
 describe("runTest 返回运行 id（工作流列表第 2 批）", () => {
-  function mockOwnedGraph() {
-    vi.mocked(prisma.graphDefinition.findFirst).mockResolvedValue(
-      graphRow as never,
-    );
-    vi.mocked(prisma.workspace.findFirst).mockResolvedValue({
-      id: 9,
-      directoryPath: null,
-    } as never);
-  }
-
-  afterEach(() => graphTestInflight.clear());
-
   it("运行行创建后兑现：runTest 返回执行核回调的那个 runId", async () => {
     mockOwnedGraph();
     vi.mocked(executeGraphRun).mockImplementationOnce(async (params) => {
@@ -1729,16 +1732,8 @@ describe("输入记忆的通道接线（工作流列表第 3 批）", () => {
     "UPDATE graphDefinition SET runPresetsJson = ? WHERE id = ? AND userId = ?";
 
   beforeEach(() => {
-    vi.mocked(prisma.graphDefinition.findFirst).mockResolvedValue(
-      graphRow as never,
-    );
-    // runTest 自查工作空间归属——本组自备这一行，不靠前面用例留下的替身实现
-    vi.mocked(prisma.workspace.findFirst).mockResolvedValue({
-      id: 9,
-      directoryPath: null,
-    } as never);
+    mockOwnedGraph();
   });
-  afterEach(() => graphTestInflight.clear());
 
   it("试运行受理后先记上次输入、再回包；回包里带运行 id", async () => {
     vi.mocked(executeGraphRun).mockImplementation(async (params) => {
@@ -1774,22 +1769,11 @@ describe("输入记忆的通道接线（工作流列表第 3 批）", () => {
 });
 
 describe("试运行收尾发布 taskFinished（launchTestRun 的 then 段）", () => {
-  function mockOwnedGraph() {
-    vi.mocked(prisma.graphDefinition.findFirst).mockResolvedValue(
-      graphRow as never,
-    );
-    vi.mocked(prisma.workspace.findFirst).mockResolvedValue({
-      id: 9,
-      directoryPath: null,
-    } as never);
-  }
-
   beforeEach(() => {
     mockOwnedGraph();
     // 这个文件的替身历史跨用例累积：发布面的「没被调过」要先清
     vi.mocked(publishAutomationEvent).mockClear();
   });
-  afterEach(() => graphTestInflight.clear());
 
   it("试运行成功收尾：发布 taskFinished（targetType graph、outcome success）", async () => {
     vi.mocked(executeGraphRun).mockImplementationOnce(async (params) => {

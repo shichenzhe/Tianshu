@@ -49,8 +49,14 @@ export function ConditionNodeFields({
               className="flex flex-col gap-1.5 rounded-lg border border-border/50 p-2"
             >
               <div className="flex items-center gap-1">
+                {/* 同一字段里并排多个控件：显式名字让各框各念各的（Field 的
+                    aria-labelledby 会盖掉占位符）。这几框的占位符是模板示例、
+                    没有自己的键，借语义最近的既有键——分支名借分支选项的
+                    「分支标签」，条件行照 iterate 终止条件的「条件来源」
+                    「比较值」 */}
                 <Input
                   className="h-7 flex-1 text-xs"
+                  aria-label={t("chat:orchestration.editor.branchPlaceholder")}
                   value={branch.name}
                   onChange={(e) =>
                     patchBranch(branchIndex, {
@@ -78,6 +84,9 @@ export function ConditionNodeFields({
                 <div key={condIndex} className="flex items-center gap-1">
                   <Input
                     className="h-7 flex-[2] font-mono text-xs"
+                    aria-label={t(
+                      "chat:orchestration.editor.iterateBreakSource",
+                    )}
                     placeholder="{{nodes.x.output}}"
                     value={cond.source}
                     onChange={(e) =>
@@ -122,6 +131,9 @@ export function ConditionNodeFields({
                   {CONDITION_NEED_VALUE.has(cond.operator) ? (
                     <Input
                       className="h-7 flex-[2] font-mono text-xs"
+                      aria-label={t(
+                        "chat:orchestration.editor.iterateBreakValue",
+                      )}
                       placeholder="{{input.threshold}}"
                       value={cond.value ?? ""}
                       onChange={(e) =>

@@ -2,7 +2,9 @@
  * 文本复制 hook（消息操作行/代码块工具条/运行查看器/图运行结果/单节点测试
  * 弹窗共用）：写入剪贴板 + 对勾 1500ms 复位 + 成功/失败 toast（common 命名空间
  * 文案）。写剪贴板前按宿主平台归并换行（Windows → CRLF，见 lib/clipboard-text）
- * ——所有复制入口共用这一处，调用方只管传显示用的 LF 文本。
+ * ——经 useCopyText 的调用点共用这一处，调用方只管传显示用的 LF 文本；
+ * src-react 下另有直接写 navigator.clipboard.writeText 的地方（如
+ * MessageItem.tsx、node-run-dialog.tsx），不在这个 helper 的覆盖面内。
  */
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";

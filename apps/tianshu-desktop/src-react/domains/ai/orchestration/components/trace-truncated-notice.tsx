@@ -6,18 +6,16 @@
  */
 import { useTranslation } from "react-i18next";
 
-export default function TruncatedNotice({
-  titleKey = "chat:orchestration.trace.truncated",
-  hintKey = "chat:orchestration.trace.truncatedHint",
-}: {
-  titleKey?: string;
-  hintKey?: string;
-}) {
+export default function TruncatedNotice() {
   const { t } = useTranslation("chat");
   return (
     <div className="flex flex-col gap-0.5 rounded-md bg-muted/60 p-1.5">
-      <p className="text-xs font-medium text-muted-foreground">{t(titleKey)}</p>
-      <p className="text-xs text-muted-foreground">{t(hintKey)}</p>
+      <p className="text-xs font-medium text-muted-foreground">
+        {t("chat:orchestration.trace.truncated")}
+      </p>
+      <p className="text-xs text-muted-foreground">
+        {t("chat:orchestration.trace.truncatedHint")}
+      </p>
     </div>
   );
 }

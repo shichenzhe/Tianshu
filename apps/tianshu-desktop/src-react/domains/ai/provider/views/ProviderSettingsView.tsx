@@ -157,12 +157,18 @@ export default function ProviderSettingsView() {
   // 入口直达（输出长度上限设计 §5.9）：?model=<编号> → 等模型列表就绪，选中
   // 其服务商并打开编辑弹窗（远程只读按 guardWrite 口径 toast），然后把这个参数
   // 从地址里去掉（replace，不留在历史里）；指向不存在的模型不打开、参数照样
-  // 清掉（免得地址一直挂着一个每次挂载都重触发的参数）
+  // 清掉（免得地址一直挂着一个每次挂载都重触发的参数）。模型列表读取失败时
+  // 同样清掉——不清的话它会一直挂在地址上，等之后某次重取成功时突然弹出弹窗
   useEffect(() => {
-    if (deepLinkModelId === null || modelsQuery.data === undefined) {
+    if (deepLinkModelId === null) {
       return;
     }
-    const target = models.find((m) => m.id === Number(deepLinkModelId));
+    if (modelsQuery.data === undefined && !modelsQuery.isError) {
+      return;
+    }
+    const target = modelsQuery.data?.find(
+      (m) => m.id === Number(deepLinkModelId),
+    );
     if (target) {
       setSelectedId(target.providerId);
       guardWrite(openEditModel)(target);
@@ -170,7 +176,7 @@ export default function ProviderSettingsView() {
     const next = new URLSearchParams(searchParams);
     next.delete("model");
     setSearchParams(next, { replace: true });
-  }, [deepLinkModelId, modelsQuery.data]);
+  }, [deepLinkModelId, modelsQuery.data, modelsQuery.isError]);
 
   const toggleEnabled = async (provider: ProviderRecord, enabled: boolean) => {
     if (remoteReadOnly) {

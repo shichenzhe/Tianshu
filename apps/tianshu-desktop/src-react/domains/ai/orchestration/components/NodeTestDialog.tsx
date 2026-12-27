@@ -28,7 +28,6 @@ import { WorkspaceApi } from "@/domains/ai/api/workspace.api";
 import { useCopyText } from "@/domains/ai/chat/hooks/use-copy-text";
 import { type GraphNode } from "../api/graph.schema";
 import { GraphApi, type TestNodeOutcome } from "../api/orchestration.api";
-import { isWindowsHost, toClipboardText } from "../lib/clipboard-text";
 import FallbackNotice from "./trace-fallback-notice";
 import TruncatedNotice from "./trace-truncated-notice";
 
@@ -44,12 +43,11 @@ function collectNodePlaceholders(node: GraphNode): string[] {
   return [...seen];
 }
 
-/** 右上角的复制按钮：复制时按宿主平台换行（Windows 用 CRLF） */
+/** 右上角的复制按钮：按宿主平台归并换行（Windows 写 CRLF）收在 useCopyText 里 */
 function CopyButton({ text }: { text: string }) {
   const { t } = useTranslation(["chat", "common"]);
   const { copyText } = useCopyText();
-  const windows = isWindowsHost(navigator.userAgent);
-  const copy = () => void copyText(toClipboardText(text, windows));
+  const copy = () => void copyText(text);
   return (
     <IconTooltip label={t("common:copy")}>
       <Button

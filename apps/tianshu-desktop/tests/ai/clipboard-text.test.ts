@@ -1,10 +1,7 @@
 /** 复制文本的换行（并行汇合批 4）：Windows 的换行是 CRLF——LF 文本粘进只认
  *  CRLF 的编辑器会挤成一行；界面显示仍用 LF，只有写剪贴板时转换 */
 import { describe, expect, it } from "vitest";
-import {
-  isWindowsHost,
-  toClipboardText,
-} from "@/domains/ai/orchestration/lib/clipboard-text";
+import { isWindowsHost, toClipboardText } from "@/lib/clipboard-text";
 
 describe("toClipboardText", () => {
   it("Windows：换行换成 CRLF（已是 CRLF 的不重复）；其他平台原样", () => {

@@ -99,11 +99,19 @@ export type ChatStreamChunk =
 export interface TextBlock {
   type: "text";
   text: string;
+  /** 这一块内容因达到输出长度上限被截断（缺席 = 没截断；旧块没有字段） */
+  truncated?: boolean;
+  /** 截断时生效的输出上限（tokens）；模型没设上限时缺席 */
+  outputLimit?: number;
 }
 
 export interface ThinkingBlock {
   type: "thinking";
   text: string;
+  /** 同 TextBlock：推理型模型把额度花在思考上、正文一个字没出的情形恰恰最需要提示 */
+  truncated?: boolean;
+  /** 同 TextBlock */
+  outputLimit?: number;
 }
 
 export interface UsageBlock {

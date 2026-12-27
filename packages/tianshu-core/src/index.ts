@@ -48,6 +48,9 @@ export * from "./request-context";
 // 双面消费，desktop factory anthropicCacheControl 装配辅助单源
 export * from "./cache-breakpoint";
 export * from "./scenario-prompt";
+// 输出长度上限「识别并明说」（2026-12-27）：模型输出结束原因的归一函数——
+// 四家适配器字段名与取值各不相同，聊天回调追踪器与工作流 LLM 节点共用；零依赖
+export * from "./llm-stop-reason";
 export * from "./agent-chunk-emitter";
 export * from "./run-chat-stream";
 export * from "./run-session";

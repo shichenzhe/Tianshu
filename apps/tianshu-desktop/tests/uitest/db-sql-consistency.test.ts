@@ -245,7 +245,8 @@ function expectIndexesAligned(table: string, text: string): void {
   for (const cols of indexes) {
     // 名称按本仓脚本约定 <table>_<列依次_>_index（v2/v4 文件即此风格）——不是
     // Prisma 缺省：唯一索引沿 Prisma 缺省 _key，Prisma 对无 map: 的 @@index 缺省
-    // 后缀是 _idx；普通索引叫 _index 是本仓脚本自 v1 起的叫法（v20 / v22 沿用）
+    // 后缀是 _idx；普通索引多数叫 _index（本仓脚本自 v1 起的惯例，v20 / v22
+    // 沿用；少数沿 Prisma 缺省叫 _idx）
     const expected = `CREATE INDEX IF NOT EXISTS ${table}_${cols.join("_")}_index ON ${table} (${cols.join(", ")})`;
     expect(text.includes(expected), `SQL 缺索引: ${expected}`).toBe(true);
   }

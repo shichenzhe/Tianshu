@@ -155,12 +155,13 @@ export class SkillRepository {
   /**
    * 启动自愈安装与升级内置技能(skill-creator / workflow-creator):从应用资源
    * 复制到数据根技能目录并落库(source builtin).目录在时按目标目录里的
-   * .tianshu-builtin 指纹标记判定:原样的自动升到内置新版,用户改过的保留文件,
-   * 库里是用户装的记录(source 非 builtin / version 或 slug 非空)则跳过;
-   * 2026-12-28 清欠批之前装的无标记文件,首次启动覆盖一次(幂等).分支表见
-   * builtin-skills.ts 头注释.资源定位沿用 Application.ts 的 __dirname 先例
-   * (与 script/docs 同构,asar 内读取 Electron 已 patch):prod 取 main.js 同级
-   * 的 builtin-skills(syncElectronAssets 复制),dev 直读源码 resources
+   * .tianshu-builtin 指纹标记判定:原样的自动升到内置新版,用户改过的保留文件;
+   * 没有标记时问库——库里是用户装的记录(source 非 builtin / version 或 slug
+   * 非空)则文件与记录都不碰,记录是内置形态(source 为 builtin 且无版本无
+   * slug)或没有记录,才算 2026-12-28 清欠批之前装的,首次启动覆盖一次(幂等).
+   * 分支表见 builtin-skills.ts 头注释.资源定位沿用 Application.ts 的 __dirname
+   * 先例(与 script/docs 同构,asar 内读取 Electron 已 patch):prod 取 main.js
+   * 同级的 builtin-skills(syncElectronAssets 复制),dev 直读源码 resources
    */
   async ensureBuiltinSkills(): Promise<void> {
     const builtinRoot = app.isPackaged

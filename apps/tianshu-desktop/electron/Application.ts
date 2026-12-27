@@ -741,9 +741,10 @@ export default class Application {
         securityService.getConfigValue().fileBackupEnabled,
     });
     // 内置技能自愈安装与升级：按目标目录里的 .tianshu-builtin 指纹标记判定——
-    // 目录缺或原样而落后就复制 / 升级，用户改过的保留，库里是用户装的记录
-    // （source 非 builtin / version 或 slug 非空）则跳过；2026-12-28 清欠批之前
-    // 装的没有标记文件，首次启动覆盖一次（分支表见 builtin-skills.ts 头注释）；
+    // 目录缺或原样而落后就复制 / 升级，用户改过的保留；没有标记时问库，库里是
+    // 用户装的记录（source 非 builtin / version 或 slug 非空）则跳过，记录是内置
+    // 形态（source 为 builtin、无版本无 slug）或没有记录才算 2026-12-28 清欠批
+    // 之前装的，首次启动覆盖一次（分支表见 builtin-skills.ts 头注释）；
     // fire-and-forget，失败仅日志不阻塞启动（P-D §2）
     void skillRepo
       .ensureBuiltinSkills()

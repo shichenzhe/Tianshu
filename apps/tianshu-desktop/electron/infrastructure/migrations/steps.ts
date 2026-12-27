@@ -563,10 +563,11 @@ const UITEST_DESKTOP_UI_COLUMNS: ReadonlyArray<
  * v20 建表段（DR56）：testFolder 用例目录（可嵌套，parentId=0 为根；同一
  * 父目录下不重名——@@unique 四列）与 testCaseVersion 用例版本历史（每
  * 用例每版一行完整快照——@@unique (caseId, version)）。索引名：唯一索引沿
- * Prisma 缺省 `_key`；普通索引用 `_index` 是本仓脚本的叫法、不是 Prisma 缺省
- * （Prisma 对无 map: 的 @@index 缺省后缀是 `_idx`；本仓脚本自 v1 起把普通索引
- * 叫 `_index`，v22 的 graphDefinitionVersion 沿用），与 schema @@unique / @@index
- * 逐名对齐（db-sql-consistency 互钉）。两表只存在于桌面端，不随团队同步。
+ * Prisma 缺省 `_key`；普通索引多数叫 `_index`（本仓脚本自 v1 起的惯例，v22 的
+ * graphDefinitionVersion 沿用），不是 Prisma 缺省（Prisma 对无 map: 的 @@index
+ * 缺省后缀是 `_idx`——本仓自 v1 起也有少数沿它，如 automationRun_startedAt_idx），
+ * 与 schema @@unique / @@index 逐名对齐（db-sql-consistency 互钉）。两表只存在于
+ * 桌面端，不随团队同步。
  */
 async function ensureUitestDesktopUiTables(): Promise<void> {
   await prisma.$executeRawUnsafe(`

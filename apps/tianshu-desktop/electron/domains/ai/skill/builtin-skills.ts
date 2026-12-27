@@ -8,7 +8,8 @@
  * (内置资源缺失时读 SKILL.md 照旧抛 ENOENT);目录在时按次序判定:
  * 1. 有标记且内容 ≠ 标记 ≠ 当前内置 → 用户改过,文件一律不动;
  * 2. 没有标记 → 问库:记录是用户装的(source 非 builtin 或带版本 / slug)就
- *    归用户,文件与记录都不碰;否则视作 2026-12-28 清欠批之前装的,覆盖一次;
+ *    归用户,文件与记录都不碰;否则视作 2026-12-28 清欠批之前装的,覆盖一次
+ *    (标记文件读得到才算没有标记;读失败上抛);
  * 3. 内置资源缺失 → 不复制(归属已由 1 / 2 定,资源缺失不抢先判定);
  * 4. 内容就是当前内置版 → 已是最新,不复制;标记缺失 / 过时才补写(自愈:
  *    升级时复制成功而写标记失败,下次启动内容 ≠ 旧标记,不补就会被当成用户
@@ -18,8 +19,8 @@
  * source,启停/描述等用户状态原样保留)——存量记录可能以 local 落库,不纠会
  * 混入「用户技能」组(分组/卸载拦截/Badge 均按 source 判定);禁用记录不阻
  * 判定,卸载(目录被删)后重启恢复重装(内置语义,spec §6 决策 3)。SKILL.md
- * 读不到不等于缺失:只有 ENOENT 返回 null,其余读错误上抛,由逐技能隔离接住、
- * 下次启动再试(当成缺失会走覆盖、无提示丢掉用户改动)。
+ * 与标记文件读不到都不等于缺失:只有 ENOENT 返回 null,其余读错误上抛,由逐
+ * 技能隔离接住、下次启动再试(当成缺失会走覆盖、无提示丢掉用户改动)。
  */
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -41,6 +42,11 @@ function sha256Hex(bytes: Buffer): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
+/** 只有「文件不存在」(ENOENT) 算读不到;其余读错误由调用方原样上抛 */
+function isNotFound(error: unknown): boolean {
+  return (error as { code?: unknown } | null)?.code === "ENOENT";
+}
+
 /**
  * `<dir>/SKILL.md` 字节的 sha256 十六进制。只有文件缺失(ENOENT)返回 null;
  * 其余读错误(无权限 / 被占用 / 是个目录)原样上抛——读不到不等于没有,
@@ -50,17 +56,22 @@ export function fingerprintOf(dir: string): string | null {
   try {
     return sha256Hex(readFileSync(path.join(dir, "SKILL.md")));
   } catch (error) {
-    if ((error as { code?: unknown } | null)?.code === "ENOENT") return null;
+    if (isNotFound(error)) return null;
     throw error;
   }
 }
 
-/** 读目标目录的标记(安装那一刻的内置版指纹);标记文件缺失返回 null */
-function readMarker(targetDir: string): string | null {
+/**
+ * 读目标目录的标记(安装那一刻的内置版指纹)。只有标记文件缺失(ENOENT)
+ * 返回 null——标记在但读不了(无权限 / 被占用)不算没有标记:当成没有会去
+ * 问库,内置形态的记录被当存量走 full 覆盖,用户改过的内容丢。导出供测试
+ */
+export function readMarker(targetDir: string): string | null {
   try {
     return readFileSync(path.join(targetDir, BUILTIN_MARKER_FILE), "utf8");
-  } catch {
-    return null;
+  } catch (error) {
+    if (isNotFound(error)) return null;
+    throw error;
   }
 }
 
@@ -98,7 +109,7 @@ async function isUserInstalled(
 /**
  * 目录在时的分支判定(取舍表 P0-2)。次序:先读标记——有标记的目录不问库;
  * 没有标记先问库(用户装的记录归用户,连 SKILL.md 都不读);之后才看内置
- * 资源在不在
+ * 资源在不在。标记文件读失败在第一步就上抛,不落到「没有标记」那条路
  */
 async function planInstall(
   name: string,
@@ -156,9 +167,9 @@ interface BuiltinSkillsDeps {
 /**
  * 逐个确保内置技能已安装、尽量新且 source 正确:目录缺 / 需要安装或升级 →
  * cpSync 递归复制 + 写标记 + upsert(全量);其余 → 仅 upsert 纠 source。
- * 逐技能隔离:一个技能出错(目标只读 / 被占用、内置资源缺失、SKILL.md 读
- * 失败)不阻断其余技能,循环结束再上抛第一个错(调用方记日志,本模块不引
- * 日志)
+ * 逐技能隔离:一个技能出错(目标只读 / 被占用、内置资源缺失、SKILL.md 或
+ * 标记文件读失败)不阻断其余技能,循环结束再上抛第一个错(调用方记日志,
+ * 本模块不引日志)
  */
 export async function ensureBuiltinSkills(
   deps: BuiltinSkillsDeps,

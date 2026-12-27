@@ -7,7 +7,8 @@
  * 用户、文件与记录都不碰，否则视作本批之前装的、覆盖一次；然后才看内置资源
  * 在不在（缺失 → 只纠 source）；内容就是当前内置版 → 已是最新，不复制，标记
  * 缺失 / 过时才补写；标记 = 当前内容 ≠ 内置 → 落后，升级；SKILL.md 缺失
- * （ENOENT）→ 视同目录缺。只有 ENOENT 算缺失：读失败原样上抛。其余情况
+ * （ENOENT）→ 视同目录缺。SKILL.md 与标记文件都只有 ENOENT 算缺失：标记
+ * 文件读得到才算没有标记，读失败原样上抛。其余情况
  * （最新 / 用户改过 / 内置资源缺失而目录在）只 upsert 纠 source。逐技能隔离：
  * 一个出错不阻断其余，循环后上抛第一个错。禁用记录不阻判定，卸载(目录被删)
  * 后重启恢复(重装)。
@@ -28,10 +29,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-// 「读失败不等于缺失」的用例要让对某一个 SKILL.md 的读取按给定错误码失败。
-// node:fs 的模块命名空间 spyOn 不了（vitest 4：Module namespace is not
-// configurable in ESM），改走部分 mock：readFileSync 包一层，命中 fsFault.file
-// 才抛 fsFault.error，其余调用原样透传（其余用例零感知；afterEach 清）
+// 「读失败不等于缺失」的用例要让对某一个文件（SKILL.md / 标记文件）的读取按
+// 给定错误码失败。node:fs 的模块命名空间 spyOn 不了（vitest 4：Module
+// namespace is not configurable in ESM），改走部分 mock：readFileSync 包一层，
+// 命中 fsFault.file 才抛 fsFault.error，其余调用原样透传（其余用例零感知；
+// afterEach 清）
 const fsFault = vi.hoisted(() => ({
   file: null as string | null,
   error: null as Error | null,
@@ -56,6 +58,7 @@ import {
   BUILTIN_MARKER_FILE,
   ensureBuiltinSkills,
   fingerprintOf,
+  readMarker,
 } from "../../electron/domains/ai/skill/builtin-skills";
 import type {
   SkillRecordDbRow,
@@ -373,6 +376,28 @@ describe("fingerprintOf", () => {
     mkdirSync(skillFile(dir), { recursive: true });
 
     expect(() => fingerprintOf(dir)).toThrow("EISDIR");
+  });
+});
+
+describe("readMarker", () => {
+  it("读出标记文件内容；没有标记文件 → null，不抛", () => {
+    const root = makeTmpDir();
+    const marked = writeInstalled(root, "a", SKILL_MD, sha256(LEGACY_MD));
+    const unmarked = writeInstalled(root, "b", SKILL_MD);
+
+    expect(readMarker(marked)).toBe(sha256(LEGACY_MD));
+    expect(readMarker(unmarked)).toBeNull();
+  });
+
+  it("标记文件读失败(非 ENOENT)：原样上抛，不当成没有标记；撤掉故障即恢复", () => {
+    const root = makeTmpDir();
+    const dir = writeInstalled(root, "a", SKILL_MD, sha256(LEGACY_MD));
+    failReadsOf(markerFile(dir), "EACCES");
+
+    expect(() => readMarker(dir)).toThrow("EACCES");
+
+    clearReadFault();
+    expect(readMarker(dir)).toBe(sha256(LEGACY_MD));
   });
 });
 
@@ -883,5 +908,39 @@ describe("ensureBuiltinSkills 自愈安装与升级", () => {
     expect(upsertCalls.map((call) => call.where.name)).not.toContain(
       "skill-creator",
     );
+  });
+
+  it("标记文件读失败(非 ENOENT) + 用户改过的目录：不复制、不 upsert、不重写标记与文件，错误上抛", async () => {
+    // 内置装的技能被用户改过(内容 ≠ 标记),标记这一刻读不了(无权限 / 被占用)。
+    // 当成「没有标记 → 问库」会因记录是内置形态被当成本批之前的存量,走 full
+    // 覆盖——用户改过的内容无提示丢掉
+    const builtinRoot = makeBuiltinRoot();
+    const { deps, skillsRoot, upsertCalls, findFirstCalls } = makeDeps(
+      builtinRoot,
+      [{ name: "skill-creator", source: "builtin", description: "旧版描述" }],
+    );
+    const edited = writeInstalled(
+      skillsRoot,
+      "skill-creator",
+      USER_MD,
+      sha256(LEGACY_MD),
+    );
+    writeUpToDate(builtinRoot, skillsRoot, "workflow-creator");
+    pinMtime(skillFile(edited), markerFile(edited));
+    failReadsOf(markerFile(edited), "EACCES");
+
+    const error = await rejectionOf(ensureBuiltinSkills(deps));
+
+    clearReadFault();
+    expect(error).toMatchObject({ code: "EACCES" });
+    // 没有落到「没有标记 → 问库」那条路
+    expect(findFirstCalls).toEqual([]);
+    expectBytes(skillFile(edited), USER_MD);
+    expectBytes(markerFile(edited), sha256(LEGACY_MD));
+    expectNotRewritten(skillFile(edited), markerFile(edited));
+    // workflow-creator 没被牵连:照常只纠 source
+    expect(upsertCalls.map((call) => call.where.name)).toEqual([
+      "workflow-creator",
+    ]);
   });
 });

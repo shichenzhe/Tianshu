@@ -536,12 +536,15 @@ function RestoreButton({ view, block }: RestoreButtonProps): JSX.Element {
   );
 }
 
-/** 按钮的禁用与在途态：有原因且不在途才真禁用；在途中 aria-disabled、aria-busy */
+/** 按钮的禁用与在途态：有原因且不在途才真禁用；在途中才挂 aria-disabled、aria-busy。
+ *  不在途时这两个属性不出（给 undefined）——原生 disabled 的按钮上再挂一个
+ *  aria-disabled="false" 是自相矛盾的标记，照 Core-AAM 显式属性优先，辅助技术会把
+ *  一颗点不动的按钮报成可用 */
 function restoreButtonState(block: RestoreBlock | null, restoring: boolean) {
   return {
     disabled: block !== null && !restoring,
-    "aria-disabled": restoring,
-    "aria-busy": restoring,
+    "aria-disabled": restoring || undefined,
+    "aria-busy": restoring || undefined,
   };
 }
 

@@ -469,9 +469,11 @@ describe("GraphVersionsDialog", () => {
     expect(button.disabled).toBe(true);
     expect(within(dialog()).getByText("这就是当前内容")).toBeTruthy();
     expect(within(dialog()).queryByText("先保存或放弃当前修改")).toBeNull();
-    // 禁用原因不靠原生 title
+    // 禁用原因不靠原生 title；不在恢复途中就不挂 aria-disabled——原生 disabled 的按钮上
+    // 再挂 aria-disabled="false" 是自相矛盾的标记（辅助技术会报成「可用」）
     expect(button.getAttribute("title")).toBeNull();
-    expect(button.getAttribute("aria-disabled")).toBe("false");
+    expect(button.getAttribute("aria-disabled")).toBeNull();
+    expect(button.getAttribute("aria-busy")).toBeNull();
   });
 
   it("canRestore 为假：按钮禁用，旁边是「先保存或放弃当前修改」", async () => {
@@ -481,6 +483,7 @@ describe("GraphVersionsDialog", () => {
     expect(within(dialog()).getByText("先保存或放弃当前修改")).toBeTruthy();
     expect(within(dialog()).queryByText("这就是当前内容")).toBeNull();
     expect(button.getAttribute("title")).toBeNull();
+    expect(button.getAttribute("aria-disabled")).toBeNull();
   });
 
   it("详情读取失败：右栏出原因与重试、不出恢复按钮；点重试再取一次", async () => {
@@ -557,6 +560,9 @@ describe("GraphVersionsDialog", () => {
     mount();
     const button = await selectSecond();
     expect(button.disabled).toBe(false);
+    // 可用的时候不挂在途的两个属性
+    expect(button.getAttribute("aria-disabled")).toBeNull();
+    expect(button.getAttribute("aria-busy")).toBeNull();
     act(() => {
       button.focus();
     });
@@ -628,7 +634,7 @@ describe("GraphVersionsDialog", () => {
     // 右栏随即是「上一版 → 恢复后的版本」的差异；在途结束，最新一版的按钮是原生禁用
     expect(await screen.findByText('描述：null → "每天早上跑"')).toBeTruthy();
     await waitFor(() => expect(restoreButton().disabled).toBe(true));
-    expect(restoreButton().getAttribute("aria-disabled")).toBe("false");
+    expect(restoreButton().getAttribute("aria-disabled")).toBeNull();
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
@@ -651,9 +657,9 @@ describe("GraphVersionsDialog", () => {
     // 冲突：失效（界面要重新加载）；对话框还开着，选中项不动
     expect(invalidatedKeys()).toContainEqual(["orchestration"]);
     expect(rowOf(2).getAttribute("aria-current")).toBe("true");
-    // 恢复按钮回到可用
+    // 恢复按钮回到可用（在途的 aria-disabled 摘掉）
     await waitFor(() =>
-      expect(restoreButton().getAttribute("aria-disabled")).toBe("false"),
+      expect(restoreButton().getAttribute("aria-disabled")).toBeNull(),
     );
     // 快照校验不通过：只提示、不失效
     const invalidations = invalidatedKeys().length;

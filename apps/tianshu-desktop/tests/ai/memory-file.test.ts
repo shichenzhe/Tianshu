@@ -6,6 +6,7 @@
  * - 整理输入取全文、带安全帽、缺席回落（RM34）
  * - 读叠加：loadPersonalization 与 settings:getAll 两入口（RM15）
  * - 启动回填与确保文件在场（RM16）；Application 装配绑定
+ * - 原子写：改名被占用时退避重试（Windows EPERM / EBUSY）
  */
 import {
   existsSync,
@@ -17,6 +18,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -80,6 +82,7 @@ import { loadPersonalization } from "../../electron/domains/ai/personalization/p
 import {
   MEMORY_COMPILE_INPUT_LIMIT,
   MEMORY_PROFILE_LIMIT,
+  RENAME_RETRY_DELAYS_MS,
   applyMemoryProfileFile,
   backfillMemoryFiles,
   effectiveMemoryText,
@@ -382,5 +385,56 @@ describe("Application 装配绑定（漏注册时文件面静默关闭，RM17）
       1,
     );
     expect(source).toContain("save: persistPersonalizationOption");
+  });
+});
+
+/** 改名的真实实现：模块加载时先存（早于任何 spy），重试用例放行时装回去 */
+const original = fsp.rename.bind(fsp);
+/** 带 code 属性的 Error（Node 系统错误的形状；改名被占用时报 EPERM / EBUSY） */
+const codeError = (code: string) => Object.assign(new Error(code), { code });
+/** 该用户记忆目录下残留的临时文件（原子写成功与失败都不该留） */
+const tmpFilesOf = (userId: number) =>
+  readdirSync(path.dirname(fileOf(userId))).filter((name) =>
+    name.endsWith(".tmp"),
+  );
+/** 文件写失败不落影子行（RM14）：影子行的两个写通道都没被调 */
+const expectNoShadowRowWrite = () => {
+  expect(optionStub.updateMany).not.toHaveBeenCalled();
+  expect(optionStub.create).not.toHaveBeenCalled();
+};
+
+describe("原子写：改名被占用时重试（Windows EPERM / EBUSY）", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("前两次 EPERM、第三次放行：写入成功，rename 调了 3 次，不留临时文件", async () => {
+    const spy = vi.spyOn(fsp, "rename");
+    spy
+      .mockRejectedValueOnce(codeError("EPERM"))
+      .mockRejectedValueOnce(codeError("EPERM"));
+    spy.mockImplementation(original);
+    await writeMemoryProfile(7, "hello");
+    expect(spy).toHaveBeenCalledTimes(3);
+    expect(readFileSync(fileOf(7), "utf8")).toBe("hello");
+    expect(optionRows.get(PROFILE_KEY)).toBe("hello");
+    expect(tmpFilesOf(7)).toEqual([]);
+  });
+
+  it("不是 EPERM / EBUSY（ENOENT）：立即上抛，rename 恰 1 次", async () => {
+    const spy = vi.spyOn(fsp, "rename");
+    spy.mockRejectedValueOnce(codeError("ENOENT"));
+    await expect(writeMemoryProfile(7, "hello")).rejects.toThrow(/ENOENT/);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expectNoShadowRowWrite();
+  });
+
+  it("重试耗尽（四次都 EBUSY）：上抛最后一个错，rename 调 1 + RENAME_RETRY_DELAYS_MS.length 次，临时文件已清", async () => {
+    const spy = vi.spyOn(fsp, "rename");
+    spy.mockRejectedValue(codeError("EBUSY"));
+    await expect(writeMemoryProfile(7, "hello")).rejects.toThrow(/EBUSY/);
+    expect(spy).toHaveBeenCalledTimes(1 + RENAME_RETRY_DELAYS_MS.length);
+    expect(tmpFilesOf(7)).toEqual([]);
+    expectNoShadowRowWrite();
   });
 });

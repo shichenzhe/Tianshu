@@ -16,6 +16,7 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { setTimeout as realSleep } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("electron", () => ({
@@ -500,13 +501,15 @@ describe("整理输入取记忆文件全文（RM34，生产装配）", () => {
       await vi.advanceTimersByTimeAsync(90_000);
       // 记忆文件面的读写是真实 fs I/O，fake timers 的异步推进只在每个伪定时器
       // 之间让出一个真实事件循环轮次——链路收尾需要轮询补足（收尾用轮询，
-      // 不写固定 sleep；泵到整理产物整写回文件为止）
+      // 不写固定 sleep；泵到整理产物整写回文件为止）；真实等待是为了改名重试的
+      // 退避（vi.advanceTimersByTimeAsync(0) 不让真实时间过去）
       for (
         let i = 0;
-        i < 200 && readFileSync(file, "utf8") !== COMPILED_MD;
+        i < 400 && readFileSync(file, "utf8") !== COMPILED_MD;
         i += 1
       ) {
         await vi.advanceTimersByTimeAsync(0);
+        await realSleep(5);
       }
       expect(compileMemoryMock).toHaveBeenCalledTimes(1);
       expect(

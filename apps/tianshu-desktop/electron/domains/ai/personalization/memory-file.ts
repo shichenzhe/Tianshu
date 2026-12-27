@@ -17,6 +17,7 @@
  */
 import fs from "node:fs/promises";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import prisma from "../../../commons/prisma-client";
 import Log from "../../../commons/Log";
 import {
@@ -43,6 +44,16 @@ export const MEMORY_COMPILE_INPUT_LIMIT = MEMORY_PROFILE_LIMIT * 2;
 
 const DIR_MODE = 0o700;
 const FILE_MODE = 0o600;
+
+/** 改名重试的退避间隔（毫秒，逐次放慢）：首试失败后最多再试这么多轮 */
+export const RENAME_RETRY_DELAYS_MS: readonly number[] = [20, 50, 100, 200];
+
+/** 值得重试的改名错误码：Windows 上目标或刚写完的临时文件被别的进程短暂占用
+ *  （典型是杀毒软件扫描）时 rename 报 EPERM / EBUSY，片刻后再试即成 */
+export const RETRYABLE_RENAME_CODES: ReadonlySet<string> = new Set([
+  "EPERM",
+  "EBUSY",
+]);
 
 /** 记忆文件信息（设置页记忆文件行 / 打开 / 显示位置的前置） */
 export interface MemoryFileInfo {
@@ -168,8 +179,38 @@ export async function readMemoryCompileText(
   return readMemoryTextThrough(userId, fallback, compileInputText);
 }
 
-/** 原子整写：目录懒建（0700）→ 临时文件收紧 0600 → rename；任一步失败都
- *  清理临时文件后再抛（临时文件名对齐 core file-store 先例，备份遍历不残留） */
+/** 取错误对象上的错误码（Node 系统错误的 code 属性）；取不到返回 undefined */
+function codeOf(error: unknown): string | undefined {
+  return (error as { code?: string } | undefined)?.code;
+}
+
+/**
+ * 改名（临时文件 → 目标）被占用时退避重试。Windows 上 rename 覆盖已有文件时，
+ * 目标或刚写完的临时文件被别的进程短暂占用（典型是杀毒软件扫描）会报
+ * EPERM / EBUSY，片刻后再试即成：首试 + RENAME_RETRY_DELAYS_MS 各一轮（每轮
+ * 失败先等那一档再试）；错误码不可重试或余量用尽即上抛最后一个错。
+ * 等待走真实时间（node:timers/promises）——假定时器接管不了它
+ */
+async function renameWithRetry(temp: string, filePath: string): Promise<void> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await fs.rename(temp, filePath);
+      return;
+    } catch (error) {
+      const delay = RENAME_RETRY_DELAYS_MS[attempt];
+      const code = codeOf(error);
+      // 这一轮之后没有退避余量、或不是占用类错误：原样上抛
+      if (delay === undefined || !RETRYABLE_RENAME_CODES.has(code ?? "")) {
+        throw error;
+      }
+      await sleep(delay);
+    }
+  }
+}
+
+/** 原子整写：目录懒建（0700）→ 临时文件收紧 0600 → rename（被占用时退避重试，
+ *  见 renameWithRetry）；任一步失败都清理临时文件后再抛（临时文件名对齐 core
+ *  file-store 先例，备份遍历不残留） */
 async function writeFileAtomically(
   filePath: string,
   text: string,
@@ -179,7 +220,7 @@ async function writeFileAtomically(
   try {
     await fs.writeFile(temp, text, { mode: FILE_MODE });
     await fs.chmod(temp, FILE_MODE);
-    await fs.rename(temp, filePath);
+    await renameWithRetry(temp, filePath);
   } catch (error) {
     await fs.rm(temp, { force: true }).catch(() => undefined);
     throw error;

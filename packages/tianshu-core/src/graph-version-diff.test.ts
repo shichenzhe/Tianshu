@@ -200,13 +200,22 @@ describe("diffGraphVersions / summarizeGraphVersionDiff（工作流版本历史�
     // 次序：这一版里的新增与修改在前（start→b、a→b、c→d、d→END），
     // 上一版里的删除跟在后面（a→END、c→d 的 x）
     expect(diff?.edges).toStrictEqual([
-      // 加连线
-      { op: "added", from: "start", to: "b", after: edge("start", "b") },
+      // 加连线（这份夹具里节点的名字与 id 同名，start 的名字是「开始」）
+      {
+        op: "added",
+        from: "start",
+        to: "b",
+        fromName: "开始",
+        toName: "b",
+        after: edge("start", "b"),
+      },
       // 条件变化：分支值 yes → no
       {
         op: "changed",
         from: "a",
         to: "b",
+        fromName: "a",
+        toName: "b",
         before: edge("a", "b", "yes"),
         after: edge("a", "b", "no"),
       },
@@ -215,6 +224,8 @@ describe("diffGraphVersions / summarizeGraphVersionDiff（工作流版本历史�
         op: "changed",
         from: "c",
         to: "d",
+        fromName: "c",
+        toName: "d",
         before: edge("c", "d", "yes"),
         after: edge("c", "d", "no"),
       },
@@ -223,12 +234,28 @@ describe("diffGraphVersions / summarizeGraphVersionDiff（工作流版本历史�
         op: "changed",
         from: "d",
         to: "END",
+        fromName: "d",
+        toName: "END",
         before: edge("d", "END"),
         after: edge("d", "END", "no"),
       },
       // 删连线
-      { op: "removed", from: "a", to: "END", before: edge("a", "END") },
-      { op: "removed", from: "c", to: "d", before: edge("c", "d", "x") },
+      {
+        op: "removed",
+        from: "a",
+        to: "END",
+        fromName: "a",
+        toName: "END",
+        before: edge("a", "END"),
+      },
+      {
+        op: "removed",
+        from: "c",
+        to: "d",
+        fromName: "c",
+        toName: "d",
+        before: edge("c", "d", "x"),
+      },
     ]);
 
     // a → b 的分支值由 yes 改成 no：恰是一条 changed，
@@ -386,6 +413,146 @@ describe("diffGraphVersions / summarizeGraphVersionDiff（工作流版本历史�
     expect(diffGraphVersions(version(graph([a], [])), withStart)).toStrictEqual(
       NO_DIFF,
     );
+
+    // 镜像：这一版也过 normalizeGraph——上一版带 a→END、这一版的 a 悬空（没连
+    // END），归一后补上，同样没有差异（只归一上一版的话 a→END 会算成被删）
+    expect(
+      diffGraphVersions(
+        withStart,
+        version(graph([start, a], [edge("start", "a")])),
+      ),
+    ).toStrictEqual(NO_DIFF);
+  });
+
+  it("连线两端带节点名字：新增看这一版、删除看上一版、条件变化先这一版；END、空名与解析不到回退 id", () => {
+    // 编辑器手建的节点 id 是 node-<n>，用户认得的是名字
+    const node = (id: string, name: string) => llm(id, { name });
+    const prev = version(
+      graph(
+        [
+          start,
+          node("node-1", "写稿"),
+          node("node-2", "审稿"),
+          node("node-3", "发布"),
+        ],
+        [
+          edge("start", "node-1"),
+          edge("node-1", "node-2", "yes"),
+          edge("node-2", "node-3"),
+          edge("node-3", "END"),
+          edge("node-1", "END", "no"),
+        ],
+      ),
+    );
+    // node-2 在这一版改了名；node-3 连同它的两条连线一起被删；node-4 新加；
+    // node-5 新加、名字是空串
+    const next = version(
+      graph(
+        [
+          start,
+          node("node-1", "写稿"),
+          node("node-2", "复核"),
+          node("node-4", "归档"),
+          node("node-5", ""),
+        ],
+        [
+          edge("start", "node-1"),
+          edge("node-1", "node-2", "no"),
+          edge("node-2", "node-4"),
+          edge("node-4", "END"),
+          edge("node-5", "END"),
+        ],
+      ),
+    );
+    expect(diffGraphVersions(prev, next)?.edges).toStrictEqual([
+      // 条件变化：两端都从这一版解析——node-2 显示它新的名字
+      {
+        op: "changed",
+        from: "node-1",
+        to: "node-2",
+        fromName: "写稿",
+        toName: "复核",
+        before: edge("node-1", "node-2", "yes"),
+        after: edge("node-1", "node-2", "no"),
+      },
+      // 新增：从这一版解析
+      {
+        op: "added",
+        from: "node-2",
+        to: "node-4",
+        fromName: "复核",
+        toName: "归档",
+        after: edge("node-2", "node-4"),
+      },
+      // 终点是 END：显示 END
+      {
+        op: "added",
+        from: "node-4",
+        to: "END",
+        fromName: "归档",
+        toName: "END",
+        after: edge("node-4", "END"),
+      },
+      // 名字是空串：回退成 id
+      {
+        op: "added",
+        from: "node-5",
+        to: "END",
+        fromName: "node-5",
+        toName: "END",
+        after: edge("node-5", "END"),
+      },
+      // 删除：从上一版解析——node-3 已经不在这一版里，名字只有上一版有；
+      // node-2 显示它在上一版的名字
+      {
+        op: "removed",
+        from: "node-2",
+        to: "node-3",
+        fromName: "审稿",
+        toName: "发布",
+        before: edge("node-2", "node-3"),
+      },
+      {
+        op: "removed",
+        from: "node-3",
+        to: "END",
+        fromName: "发布",
+        toName: "END",
+        before: edge("node-3", "END"),
+      },
+      {
+        op: "removed",
+        from: "node-1",
+        to: "END",
+        fromName: "写稿",
+        toName: "END",
+        before: edge("node-1", "END", "no"),
+      },
+    ]);
+
+    // 条件变化的连线先看这一份、取不到再看上一份：b 已不在这一版的图里，名字
+    // 只剩上一版有；解析不到（两份图里都没有这个 id）回退成 id
+    const dangling = diffGraphVersions(
+      version(
+        graph(
+          [start, node("a", "甲"), node("b", "乙")],
+          [edge("start", "a"), edge("a", "b", "yes"), edge("b", "END")],
+        ),
+      ),
+      version(
+        graph(
+          [start, node("a", "甲")],
+          [edge("start", "a"), edge("a", "b", "no"), edge("a", "ghost")],
+        ),
+      ),
+    );
+    expect(
+      dangling?.edges.map(({ op, fromName, toName }) => [op, fromName, toName]),
+    ).toStrictEqual([
+      ["changed", "甲", "乙"],
+      ["added", "甲", "ghost"],
+      ["removed", "乙", "END"],
+    ]);
   });
 
   it("第 1 版返回 null；摘要的计数与差异条目数一致", () => {

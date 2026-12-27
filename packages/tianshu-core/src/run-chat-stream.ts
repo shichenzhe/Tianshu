@@ -58,10 +58,13 @@ export const DEFAULT_MAX_STEPS = 50;
 /**
  * 嵌套 agent 事件 tag（A2 批 Task 2）：嵌套 agent 循环（成员循环在
  * dispatch 工具执行内经 runChatStream 再入）在 streamEvents config.tags
- * 自标——LangChain 回调管理器经 async 上下文继承把嵌套模型/工具事件
- * 挂进外层 trace，外层消费不滤则嵌套产出漏进外层流（文本串流/工具卡
- * 重复/usage 双计）。外层 runChatStream 对带本 tag 的事件全部丢弃
- * （自标者除外——嵌套循环自身照常消费自己的事件）
+ * 自标——内层不传 callbacks 时 LangChain 回调管理器经 async 上下文继承把
+ * 嵌套模型/工具事件挂进外层 trace，外层消费不滤则嵌套产出漏进外层流
+ * （文本串流/工具卡重复/usage 双计）。外层 runChatStream 对带本 tag 的事件
+ * 全部丢弃（自标者除外——嵌套循环自身照常消费自己的事件）。输出长度上限批
+ * （2026-12-27）起每层 runChatStream 都向 streamEvents 传显式 callbacks，
+ * 显式数组覆盖继承的管理器——「runChatStream 套 runChatStream」这条路径上
+ * 嵌套事件实际不再漏出，filterNestedEvents 留作防线
  */
 export const NESTED_AGENT_EVENT_TAG = "tianshu-nested-agent";
 
@@ -490,7 +493,8 @@ export async function runChatStream<
     let errorCode: string | undefined;
     let errorMessage: string | undefined;
     // 输出撞到长度上限（设计 §5.2）：只读追踪器挂在回调上，四家适配器的
-    // 结束原因都看得到；嵌套成员循环的调用按标签跳过
+    // 结束原因都看得到；嵌套成员循环的调用实际到不了这里（内层自带
+    // callbacks 不继承外层管理器），按标签跳过是防线
     const stopReason = new StopReasonTracker({
       ownTags: options.eventTags,
       nestedTag: NESTED_AGENT_EVENT_TAG,

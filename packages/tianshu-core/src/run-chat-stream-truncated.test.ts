@@ -221,6 +221,9 @@ describe("runChatStream 的截断标注（设计 §8.3）", () => {
     expect(marked(result.blocks)).toEqual([]);
   });
 
+  // 嵌套场景的结果守卫（内层标自己的块、外层不标）；过滤器本身的逻辑由
+  // agent-stop-reason.test.ts ② 钉住（内层不继承外层管理器，外层追踪器在这
+  // 里本来就收不到嵌套调用）
   it("⑦ 嵌套成员循环里被截断 → 外层不标（内层自己标）", async () => {
     let innerBlocks: MessageBlock[] = [];
     const result = await runChatStream({

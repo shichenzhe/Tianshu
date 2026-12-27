@@ -405,8 +405,12 @@ export class SkillInstaller {
     for (const entry of entries) {
       // 只落技能根下的条目:子目录根定位时,压缩包顶层的散落条目不属技能内容
       if (!entry.name.startsWith(rootPrefix)) continue;
-      const rel = entry.name.slice(rootPrefix.length);
-      if (!rel || rel === "/") continue; // 技能根目录条目本身
+      const raw = entry.name.slice(rootPrefix.length);
+      if (!raw || raw === "/") continue; // 技能根目录条目本身
+      // 比对与落盘都用归一后的相对路径(条目名是 posix 分隔符;归一要在上一行
+      // 之后——空串会归一成 ".")。条目名写成 `./x`、`a/../x` 时原始字符串比对
+      // 会漏:标记过滤就能被 `./.tianshu-builtin` 绕过
+      const rel = path.posix.normalize(raw);
       // 导入包自带的内置标记不落地:标记只有内置安装器能写(builtin-skills 据此
       // 判定「内置装的」);只丢技能根下这一个,子目录里的同名文件不碰
       if (rel === BUILTIN_MARKER_FILE) continue;

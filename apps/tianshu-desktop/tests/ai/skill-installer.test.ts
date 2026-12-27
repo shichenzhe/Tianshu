@@ -845,16 +845,50 @@ describe("导入包自带的内置标记(.tianshu-builtin)", () => {
     ).toBe(MARKER);
   });
 
-  it("目录导入同样丢弃技能根下的标记;源目录里的那份不删", async () => {
+  // 条目名换个写法、落盘位置不变:`./x` 与 `a/../x` 经 path.join 归一后都是
+  // 技能根下的那一个。过滤若比对原始字符串就会被这两种写法绕过
+  it.each([
+    ["./.tianshu-builtin", "SKILL.md", "refs/.tianshu-builtin"],
+    ["a/../.tianshu-builtin", "SKILL.md", "refs/.tianshu-builtin"],
+    ["pkg/./.tianshu-builtin", "pkg/SKILL.md", "pkg/refs/.tianshu-builtin"],
+  ])(
+    "zip 条目名写成 %s(落盘位置同技能根那一个)同样丢弃:比对的是归一后的相对路径",
+    async (entryName, skillMd, subdirMarker) => {
+      const { root, installer } = makeInstaller();
+      // addFile 会归一条目名(./x 存成 x),须入站后改写再序列化——同 zip-slip 用例
+      const result = await installer.installFromBuffer(
+        makeZipWithEntryName("marker.txt", entryName, {
+          [skillMd]: SKILL_MD("demo"),
+          "marker.txt": MARKER,
+          [subdirMarker]: MARKER,
+        }),
+        "local",
+        undefined,
+        true,
+      );
+
+      expect(result.status).toBe("installed");
+      const target = path.join(root, "demo");
+      expect(existsSync(markerPath(target))).toBe(false);
+      expect(readFileSync(markerPath(path.join(target, "refs")), "utf8")).toBe(
+        MARKER,
+      );
+    },
+  );
+
+  it("目录导入同样丢弃技能根下的标记;源目录里的那份不删,子目录里的不碰", async () => {
     const srcDir = makeTmpDir();
     writeFileSync(path.join(srcDir, "SKILL.md"), SKILL_MD("demo"));
     writeFileSync(markerPath(srcDir), MARKER);
+    mkdirSync(path.join(srcDir, "refs"));
+    writeFileSync(markerPath(path.join(srcDir, "refs")), MARKER);
     const { root, installer } = makeInstaller();
 
     const result = await installer.importDirectory(srcDir, true);
 
     expect(result.status).toBe("installed");
     expect(existsSync(markerPath(path.join(root, "demo")))).toBe(false);
+    expect(existsSync(markerPath(path.join(root, "demo", "refs")))).toBe(true);
     // 只丢落地的那一份:导入是复制,源目录原样
     expect(existsSync(markerPath(srcDir))).toBe(true);
   });

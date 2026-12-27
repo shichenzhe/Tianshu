@@ -57,6 +57,7 @@ import {
   mapRunTestError,
 } from "../lib/run-test-error";
 import { useGraphRunEvents } from "./use-graph-run-events";
+import { useInFlight } from "./use-in-flight";
 import { runPresetsQueryKey } from "./use-run-presets";
 
 /** useGraphRun 的返回值 */
@@ -484,33 +485,4 @@ async function trackNewestRun(ctx: LaunchContext): Promise<void> {
   if (newest && newest.id !== ctx.handle.currentRunId()) {
     ctx.handle.track(newest.id);
   }
-}
-
-/** 在途标记（发起 / 中断 / 续跑共用） */
-interface InFlight {
-  /** 在途中（给渲染用：禁按钮、出转圈） */
-  value: boolean;
-  /** 把 task 包进在途标记：已在途就直接返回（不发第二个请求）；task 不论
-   *  成败结束都落回不在途 */
-  wrap: (task: () => Promise<void>) => Promise<void>;
-}
-
-/** 在途标记：ref 同步可读——同一轮渲染里连点两次也挡得住；value 给渲染用 */
-function useInFlight(): InFlight {
-  const [value, setValue] = useState(false);
-  const inFlight = useRef(false);
-  const wrap = useCallback(async (task: () => Promise<void>) => {
-    if (inFlight.current) {
-      return;
-    }
-    inFlight.current = true;
-    setValue(true);
-    try {
-      await task();
-    } finally {
-      inFlight.current = false;
-      setValue(false);
-    }
-  }, []);
-  return useMemo(() => ({ value, wrap }), [value, wrap]);
 }

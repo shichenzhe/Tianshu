@@ -8,9 +8,10 @@
  *   分离边框模型，边框挂在单元格上。类名串都引 ui-classes 的常量。
  * - 平时整行不可点，只有名称进编辑器（按钮，键盘可达）；批量模式整行点击切换
  *   选中，名称退回文字，启用格与操作格是空格（列数不变）。
- * - 最近运行：状态徽标加开始时间；失败的原因挂在徽标的悬停上；有节点降级过多一枚
- *   小标记；没有还留着的运行记录显示「没有运行记录」（不说「未运行」——运行记录
- *   会被保留策略清掉）；远程主机显示「—」（服务端这次不返回最近运行）。
+ * - 最近运行：状态徽标加开始时间；失败的原因挂在徽标的悬停上；最近一次成功且有节点
+ *   降级过多一枚小标记（失败那次不出——与运行记录弹窗同口径）；没有还留着的运行记录
+ *   显示「没有运行记录」（不说「未运行」——运行记录会被保留策略清掉）；远程主机显示
+ *   「—」（服务端这次不返回最近运行）。
  * - 行 <tr data-testid="graph-row-<id>"> 是页面测试的钩子。
  * - 操作列的图标按钮常显（不做悬停才露出——触屏与键盘够不着）；远程主机不出
  *   「导出 JSON」（导出是本地文件系统能力，远程态门控）。
@@ -318,7 +319,8 @@ function GraphLastRunCell({ lastRun, remote }: GraphLastRunCellProps) {
   );
 }
 
-/** 状态徽标（出错的原因挂在悬停上）与降级小标记（有节点降级过才出） */
+/** 状态徽标（出错的原因挂在悬停上）与降级小标记（最近一次成功且有节点降级过才出
+ *  ——与运行记录弹窗同口径：那边只在成功行的状态格里出，失败的那次看失败原因就够了） */
 function LastRunBadges({ lastRun }: { lastRun: GraphLastRun }) {
   const { t } = useTranslation(["chat"]);
   return (
@@ -327,7 +329,7 @@ function LastRunBadges({ lastRun }: { lastRun: GraphLastRun }) {
         status={lastRun.status}
         title={lastRun.error ? localizeRunError(lastRun.error, t) : undefined}
       />
-      {lastRun.degraded && (
+      {lastRun.degraded && lastRun.status === "success" && (
         <DegradedMarker title={t("chat:orchestration.list.degradedHint")} />
       )}
     </div>

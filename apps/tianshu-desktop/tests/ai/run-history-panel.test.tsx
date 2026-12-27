@@ -10,6 +10,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
@@ -206,5 +207,52 @@ describe("RunHistoryPanel 行点击三分支（graph run 弹运行历史）", ()
     );
     expect(await screen.findByTestId("graph-run-trace")).toBeTruthy();
     expect(navigateMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("RunHistoryView 状态徽标（复用 orchestration 的 GraphRunStatusBadge）", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useHostStore.setState({
+      activeHost: { kind: "local" },
+      caps: LOCAL_HOST_CAPS,
+    });
+  });
+  afterEach(() => cleanup());
+
+  it("失败原因挂在徽标 title 上；成功 / 失败 / 挂起三行的徽标文案按 chat:automation.runs.status* 出", async () => {
+    taskRuns.mockResolvedValue({
+      total: 3,
+      items: [
+        run({ id: 1, taskName: "成功任务", status: "success" }),
+        run({
+          id: 2,
+          taskName: "失败任务",
+          status: "failed",
+          error: "attachment_missing: 简历.pdf",
+        }),
+        run({ id: 3, taskName: "挂起任务", status: "interrupted" }),
+      ],
+    });
+    renderView();
+
+    const rowOf = async (taskName: string) =>
+      (await screen.findByText(taskName)).closest("tr") as HTMLTableRowElement;
+    const success = within(await rowOf("成功任务")).getByText(
+      "chat:automation.runs.statusSuccess",
+    );
+    const failed = within(await rowOf("失败任务")).getByText(
+      "chat:automation.runs.statusFailed",
+    );
+    const interrupted = within(await rowOf("挂起任务")).getByText(
+      "chat:automation.runs.statusInterrupted",
+    );
+    // 失败的原因经 localizeRunError（attachment_missing 转成文案键）挂在 title 上；
+    // 成功与挂起不带 title
+    expect(failed.getAttribute("title")).toBe(
+      "chat:automation.create.attachmentMissing",
+    );
+    expect(success.getAttribute("title")).toBeNull();
+    expect(interrupted.getAttribute("title")).toBeNull();
   });
 });

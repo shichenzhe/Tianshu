@@ -36,7 +36,8 @@ export interface FormFillOptions {
 }
 
 /** 上送载荷 → 表单态：载荷里有、清单里也有、类型对得上的才回填；缺的取缺省；
- *  多出来的键丢掉（预设或上次输入是字段改掉之前存的）。开关见 FormFillOptions */
+ *  多出来的键丢掉、enum 的存值不在当前候选里也不回填（预设或上次输入是字段改掉
+ *  之前存的）。开关见 FormFillOptions */
 export function formValuesOf(
   fields: readonly NormalizedInputField[],
   inputs: Record<string, unknown> | null | undefined,
@@ -46,7 +47,7 @@ export function formValuesOf(
   return Object.fromEntries(
     fields.map((field) => [
       field.key,
-      formValueOf(field, inputs?.[field.key], execDateAsToday),
+      formValueOf(field, ownValueOf(inputs, field.key), execDateAsToday),
     ]),
   );
 }
@@ -59,9 +60,30 @@ function formValueOf(
   if (execDateAsToday && isExecDateField(field)) {
     return initialFieldValue(field);
   }
-  return value === undefined
-    ? initialFieldValue(field)
-    : typedFormValueOf(field, value);
+  if (value === undefined || enumValueGone(field, value)) {
+    return initialFieldValue(field);
+  }
+  return typedFormValueOf(field, value);
+}
+
+/** enum 字段的存值是字符串、却不在当前候选里（预设或上次输入存下之后候选改过）：
+ *  那个旧值不回填。判据与入口归一（normalizeGraphInputs）同款——没有候选也算不在 */
+function enumValueGone(field: NormalizedInputField, value: unknown): boolean {
+  return (
+    field.type === "enum" &&
+    typeof value === "string" &&
+    !field.enumValues?.includes(value)
+  );
+}
+
+/** 载荷里这个键自己的值：没给载荷、或载荷里没有这个键是 undefined。只认自有键——
+ *  下标读会读到继承属性（字段键是 __proto__ 而载荷里没有时读到 Object.prototype，
+ *  json 字段会被填成 "{}"）。回填与判「带着输入」共用这一处读法 */
+function ownValueOf(
+  inputs: Record<string, unknown> | null | undefined,
+  key: string,
+): unknown {
+  return inputs && Object.hasOwn(inputs, key) ? inputs[key] : undefined;
 }
 
 /** 载荷里的值类型对得上字段的类型：json 收容器（对象或数组）、boolean 收布尔、number 收
@@ -164,10 +186,7 @@ function carriedValueOf(
   field: NormalizedInputField,
   inputs: Record<string, unknown>,
 ): GraphInputValue | undefined {
-  if (!Object.hasOwn(inputs, field.key)) {
-    return undefined;
-  }
-  const raw = inputs[field.key];
+  const raw = ownValueOf(inputs, field.key);
   if (raw === "" || raw === null || raw === undefined) {
     return undefined;
   }

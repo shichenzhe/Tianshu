@@ -24,7 +24,10 @@ import {
   normalizeGraphInputs,
   type NormalizedInputField,
 } from "../../src-react/domains/ai/orchestration/api/graph.schema";
-import { initialValuesOf } from "../../src-react/domains/ai/orchestration/lib/graph-run-input";
+import {
+  initialFieldValue,
+  initialValuesOf,
+} from "../../src-react/domains/ai/orchestration/lib/graph-run-input";
 import {
   PRESET_LIMIT,
   PRESET_NAME_LIMIT,
@@ -81,6 +84,31 @@ describe("formValuesOf", () => {
         obj: "标量",
       }),
     ).toEqual(DEFAULTS);
+  });
+
+  it("载荷里没有的键不下标读（__proto__ 作键名时 json 字段回缺省）", () => {
+    const proto: NormalizedInputField = {
+      key: "__proto__",
+      type: "json",
+      required: false,
+    };
+    const values = formValuesOf([proto], {});
+    expect(Object.hasOwn(values, "__proto__")).toBe(true);
+    // 此前 {}["__proto__"] 读到 Object.prototype，json 字段被填成 "{}"
+    expect(values["__proto__"]).toBe(initialFieldValue(proto));
+  });
+
+  it("enum 候选值改过之后，存值不在候选里就不回填", () => {
+    const mode: NormalizedInputField = {
+      key: "mode",
+      type: "enum",
+      required: false,
+      enumValues: ["a", "b"],
+      default: "a",
+    };
+    expect(formValuesOf([mode], { mode: "c" })).toEqual({ mode: "a" });
+    // 在候选里的照常回填
+    expect(formValuesOf([mode], { mode: "b" })).toEqual({ mode: "b" });
   });
 });
 

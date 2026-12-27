@@ -1,18 +1,20 @@
 // src-react/domains/ai/automation/views/RunHistoryView.tsx
 /** 运行记录:状态筛选 pill(全部/成功/失败/跳过,spec §6)+ 分页 20/页。
  * 支持 runSessions 时按任务优先/顶层图归属进入固定深链；旧远程主机仍
- * 就地展开图运行轨迹或进入普通会话，保持既有远程行为。 */
+ * 就地展开图运行轨迹或进入普通会话，保持既有远程行为。
+ * 状态徽标复用 orchestration 的 GraphRunStatusBadge（与运行记录弹窗、工作流列表
+ * 同一个样子）；失败的原因挂在徽标的悬停上，其余状态不带。 */
 import { Fragment, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronLeft, ChevronRight, History } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { AutomationApi } from "../api/automation.api";
 import GraphRunTraceView, {
   parseTrace,
 } from "@/domains/ai/orchestration/components/GraphRunTraceView";
+import { GraphRunStatusBadge } from "@/domains/ai/orchestration/components/graph-run-status";
 import {
   formatDateTime,
   formatDuration,
@@ -160,37 +162,14 @@ export default function RunHistoryView() {
                         {formatDuration(run.durationMs)}
                       </td>
                       <td className="px-4 py-2">
-                        {run.status === "success" && (
-                          <Badge className="bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300 border-0">
-                            {t("chat:automation.runs.statusSuccess")}
-                          </Badge>
-                        )}
-                        {run.status === "failed" && (
-                          <Badge
-                            variant="destructive"
-                            title={localizeRunError(run.error, t)}
-                          >
-                            {t("chat:automation.runs.statusFailed")}
-                          </Badge>
-                        )}
-                        {run.status === "skipped" && (
-                          <Badge variant="secondary">
-                            {t("chat:automation.runs.statusSkipped")}
-                          </Badge>
-                        )}
-                        {run.status === "running" && (
-                          <Badge variant="outline">
-                            {t("chat:automation.runs.statusRunning")}
-                          </Badge>
-                        )}
-                        {run.status === "interrupted" && (
-                          <Badge
-                            variant="outline"
-                            className="border-primary-active/40 text-primary-active"
-                          >
-                            {t("chat:automation.runs.statusInterrupted")}
-                          </Badge>
-                        )}
+                        <GraphRunStatusBadge
+                          status={run.status}
+                          title={
+                            run.status === "failed" && run.error
+                              ? localizeRunError(run.error, t)
+                              : undefined
+                          }
+                        />
                       </td>
                       <td className="px-4 py-2 text-muted-foreground">
                         {run.promptTokens !== undefined

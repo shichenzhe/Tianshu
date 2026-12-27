@@ -119,7 +119,8 @@ export async function remoteGraphRunNodes(
 /** 试运行：远端只跑库内版本——draftJson 与库内不一致时先保存再跑
  * （远程态「试跑=保存后跑」，与本地「试跑草稿不落库」的语义差异在
  * 此收敛；workspaceId 为远端空间 id——GraphTestRunDialog 的空间选择
- * 已走路由化 workspace api，天然取到远端 id） */
+ * 已走路由化 workspace api，天然取到远端 id）。图行取自 remoteGraphList
+ * （续页到取完——此前只取第一页 200 张，图排在后面时误报 GRAPH_NOT_FOUND） */
 export async function remoteGraphRunTest(
   id: number,
   inputs: Record<string, unknown>,
@@ -127,11 +128,7 @@ export async function remoteGraphRunTest(
   draftJson: string | undefined,
   connId: string,
 ): Promise<{ runId: number }> {
-  const page = await RemoteGraphApi.graphList(
-    { page: 1, pageSize: ORCH_LIST_PAGE_SIZE },
-    connId,
-  );
-  const row = page.records.find((r) => r.id === id);
+  const row = (await remoteGraphList(connId)).find((r) => r.id === id);
   if (!row) {
     throw new Error("GRAPH_NOT_FOUND");
   }

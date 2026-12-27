@@ -13,7 +13,7 @@
  *   的「当前」行——恢复按钮在详情取数期间被卸载，确认框还回来的焦点会掉。
  * - expectedVersion 用入参不用缓存：编辑器传图记录的版本号，图重载后它跟着新。
  */
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 import type { TFunction } from "i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { QueryClient, UseQueryResult } from "@tanstack/react-query";
@@ -30,6 +30,7 @@ import {
   mapRestoreError,
   shouldRefreshAfterRestoreError,
 } from "../lib/graph-version-view";
+import { useInFlight } from "./use-in-flight";
 
 /** 一次恢复成功的记录：刷新完之后列表的第一行（恢复产生的那一版；列表没到位或空是 0）。
  *  每次成功都是一个新的对象——对话框按对象身份认出「新的一次」 */
@@ -211,35 +212,6 @@ async function runRestore(ctx: RestoreContext): Promise<void> {
   }
   await finishRestore(ctx);
   ctx.onRestored(newestRowId(ctx.queryClient, ctx.graphId));
-}
-
-/** 在途标记（use-graph-run 里发起 / 中断 / 续跑用的那个同款；那边不导出，这里各留一份） */
-interface InFlight {
-  /** 在途中（给渲染用：按钮的 aria-disabled） */
-  value: boolean;
-  /** 把 task 包进在途标记：已在途就直接返回（不发第二个请求）；task 不论成败
-   *  结束都落回不在途 */
-  wrap: (task: () => Promise<void>) => Promise<void>;
-}
-
-/** 在途标记：ref 同步可读——同一轮渲染里连点两次也挡得住；value 给渲染用 */
-function useInFlight(): InFlight {
-  const [value, setValue] = useState(false);
-  const inFlight = useRef(false);
-  const wrap = useCallback(async (task: () => Promise<void>) => {
-    if (inFlight.current) {
-      return;
-    }
-    inFlight.current = true;
-    setValue(true);
-    try {
-      await task();
-    } finally {
-      inFlight.current = false;
-      setValue(false);
-    }
-  }, []);
-  return { value, wrap };
 }
 
 /** 恢复的目标：恢复哪个图的哪一版、带哪个乐观锁版本号、成功后清「另选」与记成功的入口 */

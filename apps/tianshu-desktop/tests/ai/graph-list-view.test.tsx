@@ -170,6 +170,33 @@ describe("工作流列表表格", () => {
     expect(within(rowOf(3)).getByText("已跳过")).toBeTruthy();
   });
 
+  it("最近运行成功且含降级节点：出降级小标记", async () => {
+    renderPage([graph(1, "日报", { lastRun: lastRun({ degraded: true }) })]);
+    await screen.findByRole("table");
+    expect(within(rowOf(1)).getByTitle(DEGRADED_HINT).textContent).toBe(
+      "含降级节点",
+    );
+  });
+
+  it("最近运行失败且含降级节点：不出降级小标记（与运行记录弹窗同口径）", async () => {
+    renderPage([
+      graph(1, "日报", {
+        lastRun: lastRun({
+          status: "failed",
+          degraded: true,
+          error: "node:a x: y",
+        }),
+      }),
+    ]);
+    await screen.findByRole("table");
+    // 失败的原因仍挂在状态徽标上；降级小标记不出
+    expect(within(rowOf(1)).getByText("失败").getAttribute("title")).toBe(
+      "node:a x: y",
+    );
+    expect(within(rowOf(1)).queryByTitle(DEGRADED_HINT)).toBeNull();
+    expect(within(rowOf(1)).queryByText("含降级节点")).toBeNull();
+  });
+
   it("搜索框按名称过滤；只有空白字符等于没搜；没有匹配时给提示、不出表", async () => {
     renderPage([graph(1, "日报"), graph(2, "周报")]);
     await screen.findByRole("table");

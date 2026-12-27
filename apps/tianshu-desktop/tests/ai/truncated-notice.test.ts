@@ -4,6 +4,7 @@ import {
   planTruncatedNotice,
   truncatedMarkOf,
   truncatedMarkOfJson,
+  truncatedNoticeLink,
 } from "@/domains/ai/chat/lib/truncated-notice";
 
 describe("truncatedMarkOf / truncatedMarkOfJson", () => {
@@ -97,5 +98,28 @@ describe("planTruncatedNotice（设计 §5.4「链接去哪，在显示时判断
         modelMaxTokens: 4096,
       }),
     ).toEqual({ text: "limited", link: "none", fromAssistant: false });
+  });
+});
+
+describe("truncatedNoticeLink（链接有无与种类）", () => {
+  const plan = {
+    text: "limited",
+    link: "adjust",
+    fromAssistant: false,
+  } as const;
+
+  it("方案给了链接且消息记了模型 → 带种类与模型编号", () => {
+    expect(truncatedNoticeLink(plan, 7)).toStrictEqual({
+      kind: "adjust",
+      modelId: 7,
+    });
+  });
+
+  it("没记模型 → null（只出文字）", () => {
+    expect(truncatedNoticeLink(plan, undefined)).toBeNull();
+  });
+
+  it("方案没给链接（none）→ null", () => {
+    expect(truncatedNoticeLink({ ...plan, link: "none" }, 7)).toBeNull();
   });
 });

@@ -76,3 +76,15 @@ export function planTruncatedNotice(
     fromAssistant: !remote && input.assistantMaxTokens === outputLimit,
   };
 }
+
+/** 提示上的链接：方案给了链接、且消息记了模型才有（没记模型只出文字）——
+ *  种类与模型编号一起返回，类型一起收窄 */
+export function truncatedNoticeLink(
+  plan: TruncatedNoticePlan,
+  modelId: number | undefined,
+): { kind: "adjust" | "setup"; modelId: number } | null {
+  if (plan.link === "none" || modelId === undefined) {
+    return null;
+  }
+  return { kind: plan.link, modelId };
+}

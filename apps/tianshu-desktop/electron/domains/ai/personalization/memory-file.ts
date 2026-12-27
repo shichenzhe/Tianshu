@@ -50,10 +50,7 @@ export const RENAME_RETRY_DELAYS_MS: readonly number[] = [20, 50, 100, 200];
 
 /** 值得重试的改名错误码：Windows 上目标或刚写完的临时文件被别的进程短暂占用
  *  （典型是杀毒软件扫描）时 rename 报 EPERM / EBUSY，片刻后再试即成 */
-export const RETRYABLE_RENAME_CODES: ReadonlySet<string> = new Set([
-  "EPERM",
-  "EBUSY",
-]);
+const RETRYABLE_RENAME_CODES: ReadonlySet<string> = new Set(["EPERM", "EBUSY"]);
 
 /** 记忆文件信息（设置页记忆文件行 / 打开 / 显示位置的前置） */
 export interface MemoryFileInfo {

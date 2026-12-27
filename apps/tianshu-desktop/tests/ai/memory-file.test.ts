@@ -111,6 +111,11 @@ const putFile = (userId: number, text: string) => {
   mkdirSync(path.dirname(fileOf(userId)), { recursive: true });
   writeFileSync(fileOf(userId), text);
 };
+/** 文件写失败不落影子行（RM14）：影子行的两个写通道都没被调 */
+const expectNoShadowRowWrite = () => {
+  expect(optionStub.updateMany).not.toHaveBeenCalled();
+  expect(optionStub.create).not.toHaveBeenCalled();
+};
 
 beforeEach(() => {
   root = mkdtempSync(path.join(os.tmpdir(), "memory-file-"));
@@ -206,8 +211,7 @@ describe("writeMemoryProfile / readMemoryProfile（RM11 / RM14）", () => {
     writeFileSync(path.join(root, "blocker"), "");
     installMemoryFile({ userDir: () => path.join(root, "blocker", "7") });
     await expect(writeMemoryProfile(7, "画像")).rejects.toThrow();
-    expect(optionStub.updateMany).not.toHaveBeenCalled();
-    expect(optionStub.create).not.toHaveBeenCalled();
+    expectNoShadowRowWrite();
   });
 });
 
@@ -397,11 +401,6 @@ const tmpFilesOf = (userId: number) =>
   readdirSync(path.dirname(fileOf(userId))).filter((name) =>
     name.endsWith(".tmp"),
   );
-/** 文件写失败不落影子行（RM14）：影子行的两个写通道都没被调 */
-const expectNoShadowRowWrite = () => {
-  expect(optionStub.updateMany).not.toHaveBeenCalled();
-  expect(optionStub.create).not.toHaveBeenCalled();
-};
 
 describe("原子写：改名被占用时重试（Windows EPERM / EBUSY）", () => {
   afterEach(() => {
@@ -421,15 +420,16 @@ describe("原子写：改名被占用时重试（Windows EPERM / EBUSY）", () =
     expect(tmpFilesOf(7)).toEqual([]);
   });
 
-  it("不是 EPERM / EBUSY（ENOENT）：立即上抛，rename 恰 1 次", async () => {
+  it("不是 EPERM / EBUSY（ENOENT）：立即上抛，rename 恰 1 次，不留临时文件", async () => {
     const spy = vi.spyOn(fsp, "rename");
     spy.mockRejectedValueOnce(codeError("ENOENT"));
     await expect(writeMemoryProfile(7, "hello")).rejects.toThrow(/ENOENT/);
     expect(spy).toHaveBeenCalledTimes(1);
+    expect(tmpFilesOf(7)).toEqual([]);
     expectNoShadowRowWrite();
   });
 
-  it("重试耗尽（四次都 EBUSY）：上抛最后一个错，rename 调 1 + RENAME_RETRY_DELAYS_MS.length 次，临时文件已清", async () => {
+  it("四次重试都 EBUSY：上抛最后一个错，rename 调 1 + RENAME_RETRY_DELAYS_MS.length 次，临时文件已清", async () => {
     const spy = vi.spyOn(fsp, "rename");
     spy.mockRejectedValue(codeError("EBUSY"));
     await expect(writeMemoryProfile(7, "hello")).rejects.toThrow(/EBUSY/);

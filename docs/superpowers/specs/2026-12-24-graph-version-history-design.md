@@ -1,8 +1,8 @@
 # 工作流版本历史（完整快照表）— 设计
 
 - 日期：2026-12-24
-- 状态：用户已批准（2026-12-24），待写实现计划
-- 规模：项目级（三个批次，含一次数据库迁移）
+- 状态：用户已批准（2026-12-24）。实现计划：`docs/superpowers/plans/2026-12-27-graph-version-history.md`（2026-12-27 已落地，出入见执行期补充）
+- 规模：项目级（一次数据库迁移 v22；原拟三个批次，实际按计划的九个任务依次做完）
 - 来源：「工作流版本历史」三条路里选定的 A 路「完整快照表」
 - 依赖：排在「列表页运行抽屉」之后——两者的迁移先后落地，这份是后一步
 
@@ -286,16 +286,16 @@ export function summarizeGraphVersionDiff(diff: GraphVersionDiff): {
 6. **恢复成功后不关对话框，选中回到最新一版。** 设计 §10 把「要不要顺手关对话框」留给实现者。实况：不关。为什么：刚恢复完最想看的正是「上一版 → 恢复后的版本」（uitest 用例版本历史 DR 批 3 裁定 B3-20 同款）。
 7. **`GraphApi.update` 的远程分支不把 `saveSource` 带给服务端。** 设计 §5.2：渲染层经 `saveSource` 传来源。实况：远程分支改成逐字段组请求体，与改动前逐字段相同。为什么：`saveSource` 只是给本机主进程记版本用的标签，无头端没有这个字段。
 8. **解析不了的快照：摘要与差异都是 `null`。** 设计没写这种情形（库里不该发生）。实况：那一版的列表摘要与详情差异都是 `null`，界面按「无法对照」说明。为什么：不把它当空图，免得显成「全部节点被删」。
-9. **存量超长函数只加接线的那几行，不拆。** 实况：`GraphRepository` 的构造函数与 `registerHandlers`、`importWorkflow`、`deleteGraph`、`makeWorkflowWriteTool` 的 `execute`、`GraphEditorView` 本体都只加接线行；本批实质改动的两个函数拆到 20 行内——`updateGraph`（乐观锁落库与读回抽成私有的 `writeGraphUpdate`）、编辑器的装载 effect（「库内记录 → 装载态」抽成 `loadedStateOf`，「JSON 文本框换不换」抽成 `reloadedJsonText`）；工具落库后的「记一版 + 广播」收成私有助手 `afterGraphWritten`（`DE/create-workflow.ts`），替换原来两处 `deps.notify?.()`——先等记一版、再广播，次序不能反（广播会让界面来取版本列表，那一版还没记上就取不到）。为什么：本批是加功能，不顺手重构存量超长函数，也不往已超 20 行上限的函数里再加行。
+9. **存量超长函数只加接线的那几行，不拆。** 实况：`GraphRepository` 的构造函数、`importWorkflow`、`deleteGraph`、`makeWorkflowWriteTool` 的 `execute`、`GraphEditorView` 本体都只加接线行；本批实质改动的两个函数拆到 20 行内——`updateGraph`（乐观锁落库与读回抽成私有的 `writeGraphUpdate`）、编辑器的装载 effect（「库内记录 → 装载态」抽成 `loadedStateOf`，「JSON 文本框换不换」抽成 `reloadedJsonText`）；工具落库后的「记一版 + 广播」收成私有助手 `afterGraphWritten`（`DE/create-workflow.ts`），替换原来两处 `deps.notify?.()`——先等记一版、再广播，次序不能反（广播会让界面来取版本列表，那一版还没记上就取不到）。为什么：本批是加功能，不顺手重构存量超长函数，也不往已超 20 行上限的函数里再加行。
 10. **新图未保存时入口按钮禁用，不是不出。** 设计 §5.5：新图未保存时禁用；远程主机下不显示。实况：照做——禁用与旁边的「运行历史」同一处理，只有远程主机下整颗不出。为什么：位置稳定、与邻钮一致；远程主机下三个通道都拒绝，出一颗只会报错的按钮没有意义。
-11. **连线按节点 id 显示。** 设计 §5.5：连线变化写「谁到谁」。实况：`collect → report`，终点显示 `END`。为什么：差异条目只带 id；节点 id 是用户自己起的 kebab-case 名字，读得出来。
+11. **连线按 id 配对、按节点名字显示。** 设计 §5.5：连线变化写「谁到谁」。实况：行里显示「名字 → 名字」（如「写稿 → 审稿」），终点是 `END` 显示 `END`。条目的 `from` / `to` 仍是节点 id（配对靠它），另带两个只用于显示的字段 `fromName` / `toName`（`CORE/graph-version-diff.ts` 的 `EdgeDiffEntry`）：新增的连线从这一版的图按 id 解析名字、删除的从上一版（节点可能也被删了，只有上一版有它）、条件变化先这一版、取不到再上一版；名字为空串或解析不到回退成 id。为什么（终审 B-I1，订正计划期的裁定）：计划期的前提「节点 id 是用户自己起的 kebab-case 名字」只对对话助手建的图成立——编辑器手建的节点 id 是自动的 `node-<n>`，按 id 显示读不出来，删掉的节点更要在对话框外面一个个点开才对得上；「谁到谁」要给人看的是名字。
 12. **对比模块进主 barrel，消费者都走子路径。** 实况：`CORE/index.ts` 对 `./graph-version-diff` 加一行 `export *` 重导出（与 `uitest/version-diff` 一致）；桌面主进程与渲染层都从 `@tianshu/core/graph-version-diff` 值导入。为什么：与共享包其余模块同一写法；barrel 那一行目前没有消费者，留着只为一致。
 13. **不为存量图回填基线。** 设计 §5.1 让迁移给每个已有的图插入第 1 版（来源 `baseline`、内容取图当前这一行、时间取图的更新时间）。实况：迁移 v22 只建表与两个索引；升级前已有的图在下一次保存时才记第 1 版（内容是那次保存之后的），来源值集是 `human` / `ai` / `tool` / `import` / `rollback`。为什么：用户 2026-12-27 裁定——未对外发版，不做存量数据的迁移与回填。**上文这些地方不再成立**：§5.1 迁移两条里的「基线回填」一条；§5.1 表里与 §5.2 类型里的来源值 `baseline`；§5.5 左栏来源徽标里的「初始版本」（只有五种）；§7 批次 1 内容里的「含基线回填」；§8 验证 1 的后半句（升级后每个已有的图各有一条来源 `baseline` 的第 1 版）；§6 裁定 7 里远程主机要做的「补基线」同理不需要。
 
 ### 执行期的事实（控制器裁定）
 
-1. **非唯一索引名照 v20 的先例，不照 Prisma 对无 `map:` 索引的缺省名。** 索引 (userId, graphId) 叫 `graphDefinitionVersion_userId_graphId_index`（v20 的 `testCaseVersion` 同款，schema 里没有 `map:`）；Prisma 对没有 `map:` 的 `@@index` 的缺省名以 `_idx` 结尾。所以 §5.1 的「索引名照 Prisma 的默认名」只对唯一索引 `graphDefinitionVersion_graphId_version_key` 成立。迁移从不跑 `prisma migrate`，名字不进生成客户端；代价是 schema 与库里的索引名是潜在漂移（存量，v20 已如此），`steps.ts` 里「prisma 默认约定 … / _index」那句头注释措辞不准（延后项）。
-2. **列表行的摘要说「改了图信息」，不点名图级的字段。** §5.5 的例句是「加 2 个节点、改 1 个节点、删 1 条连线」，计划期的例句点名到「改了名称、输入变量」。实况（`DR/lib/graph-version-view.ts` 的 `describeVersionSummary`）：句子是「新增 N 个节点」「修改 N 个节点」「删除 N 个节点」「新增 N 条连线」「删除 N 条连线」「N 条连线条件变化」「改了图信息」里非零的几段，用逗号连，一段都没有出「没有变化」。为什么：core 的 `GraphVersionSummary` 对图级只带一个布尔 `graphChanged`，产不出字段清单；§5.3 对列表摘要只要求「差异摘要」，字段级明细由右栏的差异面板承担；给摘要加字段清单要回头动对比模块与通道的接口。
+1. **非唯一索引名照 v20 的先例，不照 Prisma 对无 `map:` 索引的缺省名。** 索引 (userId, graphId) 叫 `graphDefinitionVersion_userId_graphId_index`（v20 的 `testCaseVersion` 同款，schema 里没有 `map:`）；Prisma 对没有 `map:` 的 `@@index` 的缺省名以 `_idx` 结尾。所以 §5.1 的「索引名照 Prisma 的默认名」只对唯一索引 `graphDefinitionVersion_graphId_version_key` 成立。迁移从不跑 `prisma migrate`，名字不进生成客户端；代价是 schema 与库里的索引名是潜在漂移（存量，v20 已如此），`steps.ts` 的头注释已照此订正（终审修复波：唯一索引沿 Prisma 缺省名、非唯一索引沿 v20 先例）。
+2. **列表行的摘要说「改了图信息」，不点名图级的字段。** §5.5 的例句是「加 2 个节点、改 1 个节点、删 1 条连线」，计划期的例句点名到「改了名称、输入变量」。实况（`DR/lib/graph-version-view.ts` 的 `describeVersionSummary`）：句子是「新增 N 个节点」「删除 N 个节点」「修改 N 个节点」「新增 N 条连线」「删除 N 条连线」「N 条连线条件变化」「改了图信息」里非零的几段，用逗号连，一段都没有出「没有变化」。为什么：core 的 `GraphVersionSummary` 对图级只带一个布尔 `graphChanged`，产不出字段清单；§5.3 对列表摘要只要求「差异摘要」，字段级明细由右栏的差异面板承担；给摘要加字段清单要回头动对比模块与通道的接口。
 3. **`inputSchema` 只按规范形比。** 缺 `required` 与 `required: true` 会报成一处变化；差异面板的输入变量三组（`describeInputSchemaChange`）同样不做显示上的归一。为什么：`required` 在 schema 里是 `optional()`、没有缺省，编辑器写显式布尔，AI 编排 / 导入 / JSON 模式可能省略；§6 裁定 5 的原则是如实显示不过滤——归一猜错就是不显示真实变化，不归一最坏是多一行看得懂的变化。
 4. **JSON 模式的文本框同步对每次重载都成立，不只恢复。** §5.5 只说了恢复。实况：编辑器的装载 effect（`DR/views/GraphEditorView.tsx`）在图记录的「编号:版本号」键变化时重载——恢复、撞上版本冲突（保存被拒后失效并重取）、别处改了这个图都走这一条——当前是 JSON 模式就调 `reloadedJsonText(healed, jsonRaw)`：文本框的内容（按解析后的内容比、不看排版）与重载后的图不同才换，相同不动；文本框解析不了时 `canonicalJson` 原样返回、自然算不同，会被换成重载后的图。这顺带堵了一个存量漏洞：以前 JSON 模式下外部改动到来后文本框还是旧的，而基线已是新内容——保存钮亮着，切回画布就把旧图提交回去。返回的文本是 `serializeGraph(loaded)`（两空格缩进，与文本框平时写入的形态一致）；`reloadedJsonText` 用渲染层现成的 `canonicalJson`（串进串出），不引 core 的 `canonicalJsonValue`（两者签名不同）——两处「规范形」实现并存是存量，非本批新增。
 5. **对话框的几处行为**（`DR/components/GraphVersionsDialog.tsx` 与差异面板 `graph-version-diff-pane.tsx`）：
@@ -308,17 +308,30 @@ export function summarizeGraphVersionDiff(diff: GraphVersionDiff): {
 6. **`recordGraphVersion` 在保存路径里等待、永不抛。** 两个写入点落库后都等它兑现才回包 / 广播（`updateGraph` = 归属校验 → `writeGraphUpdate` → 记一版 → 回包；`workflow_write` 经 `onSaved` → `afterGraphWritten`）。为什么：连着两次保存（AI 面板连续应用）靠它排成先后，否则两次读到同一个最大值、撞唯一索引丢一版。记版本出错只 `Log.warn`，保存照常成功；失败的这一次在编号上留下一个缺口，后面的编号与对比不受影响——每个存下来的版本都与它的前一版不同。缺口之后那一版（以及解析不出的那一版）在列表里摘要格是「—」、右栏是一句「有一版的内容解析不了，无法对照」（第 1 版是「这是第一个版本，没有可对照的上一版」），不报错、不显示错误的差异。
 7. **恢复的失败路径与查询键**（`DR/hooks/use-graph-versions.ts`）。恢复失败后选中不动（用户多半想看同一版再试一次）；冲突与「版本已不在」两种会让 `orchestration` 前缀下的查询失效（界面要重新加载最新版本），快照校验不通过与其余错误不动界面。两个查询键都挂在 `orchestration` 前缀下（列表：`versions` 加图 id；详情：`version` 加图 id 加版本行 id）：对话框开着时别处改了这个图（比如对话里的助手），列表自动多出一版、选中的那一版不变，恢复带的 `expectedVersion` 是最新的。恢复成功后按「清选中 → 等失效」的次序，刷新过程中选中会经过「原来选的那一版 → 上一版的最新行 → 新行」，多两次详情调用（本地 IPC，可忽略）。
 8. **列表通道的查询带 `userId`。** 取版本行的条件是 `{ graphId, userId }`——归属已先验过，带上更稳。
-9. **`GraphApi.create` 的远程分支不改。** 裁定 7 只点了 `update`；`create` 的远程分支仍整份转发 `params`。今天没有调用方在新建时带 `saveSource`；将来有人带，服务端会多收到一个被忽略的键（延后项）。
-10. **删图的唯一入口与版本行的来源。** 主进程里删图只有 `deleteGraph` 一处，没有旁路——不会留下已删图的孤儿版本行（事务里手工级联一句 `tx.graphDefinitionVersion.deleteMany`）。版本行都来自过了 `validateGraph` 的图（`createGraph` / `updateGraph` / `workflow_write` / 批量导入 / 恢复），所以通道解析快照只看 `nodes` / `edges` 是不是数组，不防数组里的非对象条目。
+9. **`GraphApi.create` 的远程分支也不带 `saveSource`。** 裁定 7 只点了 `update`；终审修复波（终审 C 延后 9）起 `create` 同样逐字段组请求体（名称 / 描述 / 图），与 `update` 同款。
+10. **删图的唯一入口与版本行的来源。** 主进程里删图只有 `deleteGraph` 一处，没有旁路——不会留下已删图的孤儿版本行（事务里手工级联一句 `tx.graphDefinitionVersion.deleteMany`）。版本行都来自过了 `validateGraph` 的图（`createGraph` / `updateGraph` / `workflow_write` / 批量导入 / 恢复），所以通道解析快照只看 `nodes` / `edges` 是不是数组，不防数组里的非对象条目；对比时抛错的情形在终审修复波里接住了——那一版的摘要与差异回 `null`（见第 11 条）。
+11. **终审修复波（2026-12-27，整分支终审 A / B / C 之后）的几处订正**，其中与前文设计的出入：
+   - **差异为 `null` 且不是第 1 版时的说明分三种**（`DR/components/GraphVersionsDialog.tsx` 的 `noDiffNoticeKey`）：选中的是列表最后一行、又不是第 1 版——留 50 版清理后最旧的一行，上一版已被清理——出「更早的版本已被清理，没有可对照的上一版（每个工作流只留最近 50 版）」；其余（编号缺口、有一版解析不了）出「有一版的内容解析不了，无法对照」；第 1 版照旧「这是第一个版本」。判据是渲染层按列表位置判的，不做数据侧的原因字段：最旧一行若恰好是漏记造成的缺口，也显示成「已清理」（两种情形对用户是同一件事——更早的版本不在了）。事实 6 里「缺口之后那一版…右栏是一句无法对照」对清理后最旧的一行不再成立。
+   - **算摘要 / 差异时抛错回 `null`**（`DE/graph-versions.ts` 的 `computeOrNull`，对比与摘要两个调用都走它）：数组的 `nodes` / `edges` 里有非对象条目（如 `null`）的快照能过判形、但 core 的 `normalizeGraph` 会抛 TypeError——此前整次列表 / 详情调用报错，「解析不出 → `null`」的契约对这种行不完整；现在那一版的摘要与差异都是 `null`，列表与详情照常返回。
+   - **`sameContent` 的描述按语义比**（与 §6 裁定 2「逐字节相同则跳过」的出入，只对描述）：名称与 `graphJson` 仍逐字节比，描述是「空串与 `null` 等价」——`workflow_write` 与恢复会存空串、编辑器存 `null`，字节比会让一次什么都没改的保存记出一个「没有变化」的版本。
+   - **恢复撞冲突用专用句**（与 §5.5「沿用现有的冲突处理与文案」的出入）：新文案键 `restoreConflict`「工作流已在其他位置被修改，已为你重新加载最新版本，请重新选择要恢复的版本再试。」——保存冲突那句以「请确认后再次保存」结尾，恢复失败后要做的是重新选择再恢复；处理（提示 + 失效）不变。
+   - **「先保存或放弃当前修改」改成「先保存当前修改，再恢复」**（与 §5.5 文案的出入）：编辑器没有「放弃」动作（名称与描述的修改不在撤销栈上），原句照字面做不到；加一个「放弃修改」动作超出本批，想放弃的人退出编辑器再进来（手册里说明）。
+   - **英文摘要改成数中立的措辞**（`Added {{n}} node(s)`、`Changed condition on {{n}} connection(s)`、`Edited graph info`）：「1 nodes added」是最常见路径上的语法错；计划禁的是 `_one` / `_other` 复数键，不是数中立措辞（uitest 先例是 `Added {{n}} step(s)`）。中文的「改了{{fields}}」不动，英文不再用 `{{fields}}`。
+   - **输入变量的三行带「输入变量：」前缀**（消费 `field.inputSchema`）：不带的话「新增 topic、limit」在版本对话框里读起来像加了两个节点。
+   - **恢复成功后焦点移到新选中的「当前」行**（`DR/components/GraphVersionsDialog.tsx` 的 `useRestoredRowFocus`）：恢复按钮在详情取数期间被卸载，确认框关框还回来的焦点此前掉到对话框容器上，键盘与读屏用户得从第一行重新找。hook 的 `lastRestore` 记录在失效等完之后才写、带着刷新后列表的第一行；对话框等选中落到那一行、它的详情到位再移——记早了会落在旧列表的第一行上。
+   - **对话框的几处可访问性与排版**：右栏标成区域（`role=region`，以对话框标题为名——标题的 id 与对话框的 `aria-labelledby` 一起指到自己生成的 id 上，只改标题的 id 会让对话框没有可访问的名字），列表行 `aria-controls` 指向它；恢复按钮的禁用原因经 `aria-describedby` 与按钮关联；行里的两个徽标是 `span` 套 `badgeVariants`（`Badge` 渲染成 `div`，嵌不进按钮）；列表行的摘要允许两行（此前一刀截断，英文三段就放不下）；差异面板的段标题是 `h3`（对话框标题是 `h2`）。
+   - **`clipDiffValue`**：`null` 与空串也显示「—」（描述从 `null` 变成有字时，改前那一头不再是 `null` 字样）；截断不切在代理对中间（头部切点落在高代理之后退一个码元、尾部切点落在低代理之前进一个码元）。
+   - 真库用例补齐（`tests/ai/graph-versions-realdb.test.ts`）：记三版 → 列表的次序与摘要 → 经 `GraphRepository` 的 `updateGraph` 恢复、新版本行与图行逐字节等于目标版本 → `deleteGraph` 后版本行全没了。
 
-**已知限制**（延后项由控制器记在复杂度台账；这里只列改变用户所见或契约的那几条）：
+**已知限制**（延后项由控制器记在台账 `workflow-backlog-tracker.md` 与 `Temp/tianshu-graph-ai/batch-vh-{rulings,deferred-raw}.txt`；这里只列改变用户所见或契约的那几条）：
 
-- 快照的 `nodes` / `edges` 数组里若有非对象条目（今天的写入路径产生不了），算摘要 / 差异时 `normalizeGraph` 会抛 TypeError、那一次列表 / 详情调用报错——「解析不出 → `null`」的契约对这种行不完整。
 - `inputSchema` 的变化三组全空时（如 `null` → `{}`），core 按规范形算它变了，差异面板的图信息段却一行都不出，而摘要说「改了图信息」。
-- 编号缺口（中间漏记一版）之后那一版的右栏说明，与「有一版解析不出」是同一句「有一版的内容解析不了，无法对照」——都按「差异为 `null` 且不是第 1 版」出，说的不是实际原因（上一版没记上）。
-- 恢复撞冲突沿用保存冲突那一句（末尾是「请确认后再次保存」），恢复失败后的动作其实是「再恢复一次」——§5.5 明写沿用现有文案，要专用句得加表键。
+- 差异为 `null` 且不是第 1 版的情形有三种，右栏的说明分两句（见第 11 条）：编号缺口（中间漏记一版）与解析不了（有一版的内容读不出来）出「有一版的内容解析不了，无法对照」——缺口那种说的原因不是真原因（实际是上一版没记上）；最常见的「留 50 版清理后的最旧一行」（第 51 版起列表最后一行）出「更早的版本已被清理…」。
+- 最新一次保存的记版本失败时（只告警、保存照常成功），列表第一行带着「当前」却显示上一份内容，那次改动不能从对话框恢复——「第一行就是当前内容」是界面按列表位置推定的，数据侧没有保证。
 - `deleteGraph` 的事务若在记版本的「读图行 → 写版本行」之间提交，会留一条已删图的孤儿版本行（没有外键的窄竞态，无害、占一点空间）。
-- 英文文案的数与大小写：「1 nodes added」数不一致，摘要句里的「Changed: Graph info」在句中大写（计划规定带 `{{n}}` 的键不走复数形式）；`clipDiffValue` 按 UTF-16 码元截断，边界落在代理对中间会出一个替换字符（emoji / CJK 扩展 B 的提示词能碰到）。
+- 恢复只换名称、描述与图（版本的定义如此），不动启停、AI 会话绑定与输入预设（`enabled` / `aiSessionId` / `runPresetsJson`）——预设可能指向已不存在的输入键。
+- 恢复可能把快照里指向「快照之后被删的图」的 subflow / iterate 引用带回来（`validateGraph` 不查跨图引用，删图时的引用检查只读当前图的内容）。
+- 大图的列表成本：主进程一次列表、逐行与上一行比（留 50 版时 49 次对比），摘要读取时现算（§6 的选择）——150 个节点的图 × 50 版约 85 ms，每节点 4 KB 提示词的同规模约 295 ms；一般的图只有几毫秒。
 
 ### 三个通道的最终形态、错误码、迁移与验证口径
 
@@ -332,4 +345,4 @@ export function summarizeGraphVersionDiff(diff: GraphVersionDiff): {
 - 通道的处理器与登记函数都在 `DE/graph-versions.ts`（`registerGraphVersionHandlers({ updateGraph })`，仓库构造函数调一次、把私有的 `updateGraph` 交进去）；记录（`recordGraphVersion`、`saveSourceOf`、`GRAPH_VERSION_KEEP = 50`）与对比的调用也在这个文件，仓库只留接线。
 - 错误码：恢复的目标版本不在本人名下抛 `GRAPH_VERSION_NOT_FOUND`；快照按现在的规则过不了 `validateGraph`（含解析不出的快照）抛 `GRAPH_VERSION_INVALID:<错误码，逗号连接>`——这两种都不碰图；`expectedVersion` 过期由 `updateGraph` 原样抛 `VERSION_CONFLICT`。渲染层 `mapRestoreError` 对前缀码只认 `GRAPH_VERSION_INVALID:` 的前缀，清单不进文案。
 - 迁移：`registry.ts` 里版本 22、id `graph-version-history`、`up: steps.ensureGraphVersionHistory`；`Constants.DATABASE_VERSION = 22`。只用不带绑定参数的裸 SQL（`$executeRawUnsafe`）、建表与两个索引都 `IF NOT EXISTS`、不调模型面；**只建表，不回填**（裁定 13）。表是桌面端本地数据，随备份走、不随团队同步。
-- 验证口径（2026-12-27 的约定，替代 §8 末尾的收尾清单）：只跑改动面的门——改动到的测试文件、仓库根的 `npm run typecheck` 与 `npm run lint`、共享包的单测与 `npm --prefix packages/tianshu-core run build`、`npm run check:drift`；**不再跑**桌面全量 vitest 对照与真浏览器 E2E（本批不改它们守的那一面）。`graph.repo.ts` 是漂移清单里 `graph-repository` 这一对的桌面半边，本批是有意的桌面单侧增量（服务端没有版本历史）——基线 948→969 过账、逐行复核无逻辑漂移。§10 留给实现者的最后一项已由守卫确认：新模块没进 uitest E2E 的模块图（`tests/ai/uitest/e2e-uitest-graph.test.ts`），`coreSubpaths` 不用登记。
+- 验证口径（2026-12-27 的约定，替代 §8 末尾的收尾清单）：只跑改动面的门——改动到的测试文件、仓库根的 `npm run typecheck` 与 `npm run lint`、共享包的单测与 `npm --prefix packages/tianshu-core run build`、`npm run check:drift`；**不再跑**桌面全量 vitest 对照与真浏览器 E2E（本批不改它们守的那一面）。`graph.repo.ts` 是漂移清单里 `graph-repository` 这一对的桌面半边，本批是有意的桌面单侧增量（服务端没有版本历史）——基线 948→969 过账、逐行复核无逻辑漂移。§10 留给实现者的第四项（共享包的新文件要不要在 `coreSubpaths` 登记）已由守卫确认：新模块没进 uitest E2E 的模块图（`tests/ai/uitest/e2e-uitest-graph.test.ts`），`coreSubpaths` 不用登记。

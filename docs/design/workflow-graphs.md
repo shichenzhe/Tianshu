@@ -46,7 +46,7 @@ GraphJson（zod DSL，graphDefinition.graphJson 存库）
 
 ## 2. 数据模型
 
-三张物理表 + 一组启动幂等建表函数构成持久层。图运行与自动化任务**共用 automationRun/automationStat**（姊妹文档 §2 详述字段语义），graphRunNode 为图专属。
+四张物理表 + 一组启动幂等建表函数构成持久层。图运行与自动化任务**共用 automationRun/automationStat**（姊妹文档 §2 详述字段语义），graphRunNode 为图专属。
 
 schema 单源 `apps/tianshu-desktop/prisma/schema.prisma`；server 侧 `apps/tianshu-server/prisma/schema.prisma` 用 PascalCase 模型（`GraphDefinition`/`AutomationRun`/`GraphRunNode`）经 `@@map` 映射到**同名物理表**（本仓建表走 db push，GA-T3 摘表先例），两端口径逐字段一致。
 
@@ -83,6 +83,19 @@ schema 单源 `apps/tianshu-desktop/prisma/schema.prisma`；server 侧 `apps/tia
 | `fallbackJson` | 节点 `onError=defaultValue` 降级继续标记 `{code, message}`——实际执行失败但以默认输出继续，保留失败原因 |
 
 建表不走 v1 快照（快照 sha256 指纹变化会触发旧库 drop 重建），由 `ensureGraphRunNodeTable()` 启动幂等补建（`CREATE TABLE IF NOT EXISTS` 原生 SQL + runId 索引）：桌面在 `electron/commons/prisma-client.ts` 127 行，server 在 `src/commons/database/ensure-graph-run-node-table.ts`。老 run 无节点行——`orchestration:runNodes` 返回空集，前端回落 trace 预览。
+
+### 2.4 graphDefinitionVersion（版本历史）
+
+2026-12-27 工作流版本历史批新增（迁移 v22：`steps.ensureGraphVersionHistory`，只建表与两个索引、**不回填**存量图——升级前已有的图在下一次保存时才记第 1 版）。图每变一次记一份完整快照；记录在保存路径里（仓库的 `createGraph` / `updateGraph` 落库后、对话里 `workflow_write` 的 `onSaved` 各调一次 `recordGraphVersion`，等它兑现才回包 / 广播；内容没变不记），不在迁移或触发器里。桌面端本地数据，随备份走、不随团队同步；服务端没有这张表。设计与执行期出入见 `docs/superpowers/specs/2026-12-24-graph-version-history-design.md`。
+
+| 字段 | 类型 | 语义 |
+|---|---|---|
+| `graphId` / `userId` / `version` | Int | `version` 是**图内流水号**（现有最大值加一），不是乐观锁的 `graphDefinition.version`；每个图只留最近 50 版（记完第 N 版后删编号 ≤ N−50 的） |
+| `source` | String | 来源：`human` / `ai` / `tool` / `import` / `rollback`（对话框里的徽标） |
+| `name` / `description` / `graphJson` | String / String? / String | 这一版的完整快照（落库时已校验并规范化） |
+| `createdAt` | DateTime | 记版本的时间 |
+
+索引两条：唯一索引 `graphDefinitionVersion_graphId_version_key (graphId, version)` 挡同图重复编号（沿 Prisma 缺省名）；非唯一索引 `graphDefinitionVersion_userId_graphId_index (userId, graphId)` 供按图取版本列表（沿 v20 `testCaseVersion` 的先例叫 `_index`——Prisma 对无 `map:` 的 `@@index` 缺省是 `_idx`；迁移从不跑 `prisma migrate`，名字不进生成客户端）。没有外键：删图在 `deleteGraph` 的事务里手工级联删版本行；记版本失败只告警、不挡保存。两版对比的算法单份在共享包 `packages/tianshu-core/src/graph-version-diff.ts`（读取时现算，不落库）。
 
 ## 3. 核心技术方案
 
@@ -182,6 +195,7 @@ schema 单源 `apps/tianshu-desktop/prisma/schema.prisma`；server 侧 `apps/tia
   - `makeRunWorkflowTool`（fire-and-forget 经 `launchTestRun` 发射，输入按 inputSchema 归一校验）
   - `makeGetWorkflowRunTool`（graphRunNode 反查终点完整输出——trace 预览 200 字不够）
   - 模型按 workflow-creator 技能规范生成 graphJson（`graph-cookbook.ts` WORKFLOW_NODE_COOKBOOK）；会话应用作用域按 appId 收窄（切片 C）；写库经注入 notify 广播 graphs-changed（绕过 IPC CRUD 的 invalidate 链路）
+- **历史版本对话框与 JSON 模式的重载**（2026-12-27 工作流版本历史批）：工具栏「运行历史」旁的「历史版本」打开 `components/GraphVersionsDialog.tsx`（左栏版本列表、右栏相对上一版的差异与「恢复到此版本」；数据面在 `hooks/use-graph-versions.ts`，查询键挂 `orchestration` 前缀；新图未保存时按钮禁用，远程主机下不出）。图记录重载时（恢复、别处改了这个图、撞上版本冲突），JSON 模式下的文本框跟着换成最新内容——与画布同一口径；此前它停在旧内容而基线已是新的，保存钮亮着、一点就把旧内容写回去。
 
 ### 3.5 仓储与 IPC（graph.repo.ts，966 行）
 
@@ -201,6 +215,8 @@ schema 单源 `apps/tianshu-desktop/prisma/schema.prisma`；server 侧 `apps/tia
 `launchTestRun()`（915 行）：**check→set 间无 await 防并发双跑**（graph-inflight 单图互斥 Map）；fire-and-forget；收尾清 inflight + 发布 `taskFinished(targetType=graph)` 事件（T10 留的图试运行发布点，链式任务由此续上）；run_workflow 工具异步触发共用此发射口。2026-12-26 起它返回在运行行创建后兑现的 Promise（运行行创建之前失败则拒绝），`orchestration:runTest` 通道回 `{ runId }`——运行抽屉据此跟踪这一次运行；不读返回值的调用方（run_workflow 工具）不受影响。`listRunNodes()`（824 行）归属两段校验：run.graphId → graph.userId 精确匹配；prompt run/老 run/不属于本人一律空集（**不暴露存在性**）。`toGraphRunRecord()` 图侧轻量版（taskName 沿用图名）。
 
 **列表的最近运行与刷新信号**（2026-12-25 工作流列表第 1 批）：`listGraphs` 查完图之后经 `graph-last-run.ts` 的 `lastRunsByGraph` 给每行挂 `lastRun?: { id, status, startedAt, durationMs, error, degraded }`——一次批量步骤、两条查询（`groupBy` 取每个图的最近起始时间，`findMany` 按起始时间等值取整行），查询次数与图的数量无关；只排除子运行（`triggerType` 为 `subflow`），定时 / 事件 / webhook / 工具触发的运行都算，**不**照运行入口分组那样要求 `taskId` 为空（`automation/run-session.service.ts` 的那个条件会把调度器发起的运行全排除）；`degraded` 自 2026-12-27 工作流列表第 3 批起读列（`automationRun.degraded`，v21 由执行核在收尾时写、迁移对存量行回填一次；此前按与渲染层同一条规则从轨迹现算，列表取数因此不再读 `graphTrace`），`error` 供徽标悬停出原因。没有运行记录的图不带这个键。`lastRun` 只做桌面端——服务端的图查询不返回它（远程主机下那一列显示「—」）。`graphs-changed` 的发送收在 `graph-change-bus.ts`（先例 `automation-change-bus.ts`；推送尽力而为，不向调用方抛），两个发送方：对话里的 `workflow_write` 写完图（本仓储装配时注入的 notify）、桌面装配层 `createRunRow` / `finishRunRow` 之后（运行行创建与收尾各一次，子运行不发）；`launchTestRun` / `launchResumeRun` 收尾不再自己广播；图的 CRUD 响应即回不推（IPC 调用方自失效）。
+
+**版本历史的三个本地通道**（2026-12-27 工作流版本历史批）：`orchestration:graphVersions`（`graphId` → 最新在前的列表，每行带相对上一版的摘要）、`orchestration:graphVersionGet`（`graphId`、`versionId` → 某一版的元信息与相对上一版的完整差异）、`orchestration:graphVersionRollback`（`graphId`、`versionId`、`expectedVersion` → 恢复：经仓库私有的 `updateGraph` 带乐观锁再保存一次，来源 `rollback`，不删后面的版本）。三者的处理器与登记函数 `registerGraphVersionHandlers` 都在 `graph-versions.ts`（记录 `recordGraphVersion` 也在那里），仓库构造函数调一次并把 `updateGraph` 交进去，仓储只留接线；数字入参须为正整数，图不在本人名下一律按不存在拒绝。渲染层 `GraphApi` 的三个方法在远程主机下拒绝（无头端没有版本历史）。
 
 ### 3.6 模板渲染与节点上下文
 

@@ -65,7 +65,18 @@ export interface GraphInputIssue {
   message: string;
 }
 
-/** date 归一：yyyy-MM-dd 或可解析日期串 → yyyy-MM-dd；非法返回 null */
+/** 按进程时区的日历日拼 yyyy-MM-dd（本地 getter）：date 归一与执行日
+ *  "today" 共用。此前带时间的日期串按 UTC 日期取——东八区 00:30 归一成
+ *  前一天是存量缺陷 */
+function localDateIso(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(
+    date.getDate(),
+  )}`;
+}
+
+/** date 归一：yyyy-MM-dd 或可解析日期串 → yyyy-MM-dd；非法返回 null。
+ *  可解析日期串按进程时区的日历日算（见 localDateIso） */
 function normalizeDate(value: string): string | null {
   const trimmed = value.trim();
   if (/^\d{4}-\d{2}-\d{2}/.test(trimmed)) {
@@ -75,17 +86,13 @@ function normalizeDate(value: string): string | null {
   if (Number.isNaN(parsed)) {
     return null;
   }
-  return new Date(parsed).toISOString().slice(0, 10);
+  return localDateIso(new Date(parsed));
 }
 
 /** 执行日的日期 yyyy-MM-dd，按本地（进程时区）的日历日算：date 的 default
  *  "today" 展开。此前取 UTC 日期——东八区每天零点到八点填的是昨天。
  *  与 automation-stats 等的本地日键同款；叶子模块各留一份（纯函数零依赖） */
-const todayIso = (): string => {
-  const now = new Date();
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-};
+const todayIso = (): string => localDateIso(new Date());
 
 /**
  * 入口归一（required 校验 + default 填充）：

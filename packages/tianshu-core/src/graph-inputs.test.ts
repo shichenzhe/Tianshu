@@ -127,6 +127,33 @@ describe("normalizeGraphInputs 的执行日（date 的 default today）", () => 
   });
 });
 
+describe("带时间的日期串归一按本地日期", () => {
+  const dateField = { key: "d", type: "date", required: true } as const;
+
+  /** 本地（进程时区）日历日：本地 getter 拼 yyyy-MM-dd */
+  const localDateOf = (date: Date) => {
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(
+      date.getDate(),
+    )}`;
+  };
+
+  it("走到 Date.parse 的日期串按本地日历日归一，不再取 UTC 日期", () => {
+    // 以 yyyy-MM-dd 开头的串被字面截取分支接走（正则只锚行首），够不到这条
+    // 修复——用斜杠日期串：东八区本地时间 00:30
+    const input = "2026/12/28 00:30:00";
+    const parsed = new Date(Date.parse(input));
+    // 夹具判别力：本文件时区定在东八区（见文件头），这一刻的本地日期与
+    // UTC 日期不是同一天——取 UTC 的话归一成前一天
+    expect(parsed.toISOString().slice(0, 10)).toBe("2026-12-27");
+    expect(localDateOf(parsed)).toBe("2026-12-28");
+    expect(normalizeGraphInputs([dateField], { d: input })).toEqual({
+      ok: true,
+      inputs: { d: "2026-12-28" },
+    });
+  });
+});
+
 describe("parseInputSchema json 透传", () => {
   it("json 字段（含容器 default）逐字段透传", () => {
     const fields = parseInputSchema({

@@ -177,8 +177,8 @@ describe("validateGraph 跨节点校验（结构化错误码）", () => {
       ),
     ).toThrow();
   });
-  it("节点 id 撞执行状态通道保留名（inputs/nodes/route）报 reservedNodeId", () => {
-    for (const id of ["inputs", "nodes", "route"]) {
+  it("节点 id 撞执行状态通道保留名（inputs/nodes/route/constructor）报 reservedNodeId", () => {
+    for (const id of ["inputs", "nodes", "route", "constructor"]) {
       const r = validateGraph(base([llmNode(id)], [{ from: id, to: "END" }]));
       expect(r.ok, `id=${id} 应被拦截`).toBe(false);
       if (!r.ok) {

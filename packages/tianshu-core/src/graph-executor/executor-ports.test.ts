@@ -944,6 +944,17 @@ describe("运行行存当次输入 / 收尾带降级标记（工作流列表第 
     expect(createdRuns[0]).not.toHaveProperty("inputJson");
   });
 
+  it("inputs 序列化抛错（循环引用）时运行行照常创建、inputJson 缺席", async () => {
+    // 运行行的创建先于执行器的吞错区：序列化抛出此前会冒到调用方，
+    // 整次运行连 run 行都没有
+    const inputs: Record<string, unknown> = { topic: "天枢" };
+    inputs.self = inputs;
+    const { createdRuns, status } = await runWith(twoNodeGraph, inputs);
+    expect(createdRuns).toHaveLength(1);
+    expect(createdRuns[0]).not.toHaveProperty("inputJson");
+    expect(status).toBe("success");
+  });
+
   it("当次输入超 64KB：与 graphJsonSnapshot 同一把尺截断", async () => {
     const inputs = { topic: "长".repeat(70 * 1024) };
     const { createdRuns } = await runWith(twoNodeGraph, inputs);

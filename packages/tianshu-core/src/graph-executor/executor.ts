@@ -421,11 +421,19 @@ async function createRunRow(params: GraphRunParams): Promise<number> {
 }
 
 /** 运行行的当次输入：原始 inputs 非空才存，JSON 截 64KB（与 graphJsonSnapshot
- *  同一把尺——截断后可能不再是合法 JSON，读的一侧防御性解析） */
+ *  同一把尺——截断后可能不再是合法 JSON，读的一侧防御性解析）。
+ *  绝不向调用方抛：本函数在执行器的吞错区之前被调用（createRunRow），序列化
+ *  抛出（循环引用等）会让整次运行连 run 行都没有——记一条告警、当次输入不带 */
 function runInputJson(inputs: Record<string, GraphInputValue>): {
   inputJson?: string;
 } {
-  const text = JSON.stringify(inputs);
+  let text: string;
+  try {
+    text = JSON.stringify(inputs);
+  } catch (e) {
+    graphExecutor().log.warn("当次输入序列化失败，运行行不带 inputJson", e);
+    return {};
+  }
   return text === "{}" ? {} : { inputJson: clipNodeIo(text) };
 }
 

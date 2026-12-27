@@ -288,7 +288,7 @@ function branchTargetsOf(
     if (!reachable.has(id)) return false;
     const key = wakeKey(id);
     // 分支值撞了唤醒键名：让位给用户的分支——这个汇合点本次不唤醒
-    if (pathMap[key] === undefined) pathMap[key] = id;
+    if (!Object.hasOwn(pathMap, key)) pathMap[key] = id;
     return pathMap[key] === id;
   });
   return { pathMap, wakeable };
@@ -300,6 +300,9 @@ function branchTargetsOf(
  *  键：编译产物每次运行现编译、不跨运行，它只活在一次运行里。
  *  `nodeRoutes` 里没有或未映射（含运行期脏值）回落 __fallback__→END：
  *  LangGraph 对 pathMap 查不到的返回值按「不存在节点名」报错会炸整图。
+ *  「映射了」只认自有键：普通对象拿 `!== undefined` 判时，`toString` /
+ *  `constructor` 这类运行期脏值会撞上继承属性——返回的键被 langgraph 拿去
+ *  查目标，查到的是个函数，同样炸整图。
  *  没有可唤醒的汇合节点时照旧只返回单个值 */
 function branchRouter(
   json: GraphJson,
@@ -312,7 +315,7 @@ function branchRouter(
   return (state: GraphRunState): string | string[] => {
     if (gated && !ranOnLastTrigger(state, from)) return [];
     const route = state.nodeRoutes?.[from] ?? ROUTE_FALLBACK;
-    const key = pathMap[route] !== undefined ? route : ROUTE_FALLBACK;
+    const key = Object.hasOwn(pathMap, route) ? route : ROUTE_FALLBACK;
     // 这次决定本来就走向那个汇合节点时不必再带唤醒键（同一个目标只列一次）
     const wakes = wakeable.filter(
       (id) => id !== pathMap[key] && wakesJoin(json, state, from, id, last),

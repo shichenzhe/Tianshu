@@ -5,11 +5,17 @@
 // 仅 validate 中断节点名（不存在则抛），checkpointer 不在 compile 期校验
 // ——真 MemorySaver 挂上后带 thread_id invoke 全程跑通直证。
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MemorySaver, StateGraph } from "@langchain/langgraph";
-import { normalizeGraph, validateGraph, type GraphJson } from "./graph-schema";
+import { MemorySaver, END, StateGraph } from "@langchain/langgraph";
+import {
+  graphJsonSchema,
+  normalizeGraph,
+  validateGraph,
+  type GraphJson,
+} from "./graph-schema";
 import {
   compileStateGraph,
   withNodeRoute,
+  type GraphRunState,
   type NodeHandler,
 } from "./graph-compiler";
 
@@ -193,5 +199,77 @@ describe("withNodeRoute（并行汇合批 2）", () => {
 
   it("没有条件出边的节点没写路由 → 原样返回，不多写 nodeRoutes", () => {
     expect(withNodeRoute("a", { nodes: {} })).toStrictEqual({ nodes: {} });
+  });
+});
+
+/** start → c（条件，只有分支值 a → b 一条映射）→ b → END */
+const branchJson: GraphJson = graphJsonSchema.parse({
+  version: 1,
+  inputSchema: { choice: "string" },
+  nodes: [
+    { id: "start", name: "开始", kind: "start", variables: [] },
+    {
+      id: "c",
+      name: "条件",
+      kind: "condition",
+      branches: [
+        {
+          name: "a",
+          conditions: [
+            { source: "{{input.choice}}", operator: "eq", value: "a" },
+          ],
+        },
+      ],
+    },
+    {
+      id: "b",
+      name: "生成",
+      kind: "llm",
+      modelId: 1,
+      prompt: "p",
+      outputMode: "text",
+    },
+  ],
+  edges: [
+    { from: "start", to: "c" },
+    { from: "c", to: "b", condition: { type: "branch", value: "a" } },
+    { from: "b", to: "END" },
+  ],
+});
+
+describe("条件边路由：未映射的分支值撞原型属性名", () => {
+  const noOp: NodeHandler = async () => ({ nodes: {} });
+
+  /** 条件边登记的路由函数不导出：经 addConditionalEdges 的桩取出（同文件
+   *  compile 口桩的做法）。pathMap 里只有兜底键与分支值 a 两个自有键 */
+  const routeOf = () => {
+    const addSpy = vi.spyOn(StateGraph.prototype, "addConditionalEdges");
+    compileStateGraph(branchJson, { start: noOp, c: noOp, b: noOp });
+    const [call] = addSpy.mock.calls;
+    const router = call[1] as (state: GraphRunState) => string | string[];
+    const pathMap = call[2] as Record<string, string>;
+    return (route: string) => {
+      const key = router({ inputs: {}, nodes: {}, nodeRoutes: { c: route } });
+      // 图里没有等齐的汇合点：路由函数只返回单个键（不带唤醒键）
+      if (typeof key !== "string") {
+        throw new Error(`路由函数应返回单个键，收到 ${JSON.stringify(key)}`);
+      }
+      return { key, pathMap };
+    };
+  };
+
+  it("未映射的分支值叫 toString / constructor：按兜底走（与未映射的普通值同结果）", () => {
+    const route = routeOf();
+    // 普通对象拿 `pathMap[route] !== undefined` 判「映射了」时，继承属性
+    // （Object.prototype.toString 等）算命中——返回的键会被 langgraph 拿去
+    // 查目标，查到的是个函数，整图炸掉
+    for (const value of ["toString", "constructor"]) {
+      const { key, pathMap } = route(value);
+      expect(key, `route=${value}`).toBe("__fallback__");
+      expect(pathMap[key]).toBe(END);
+    }
+    // 对照：未映射的普通值同样兜底；映射了的分支值照常走自己那条边
+    expect(route("zzz").key).toBe("__fallback__");
+    expect(route("a").key).toBe("a");
   });
 });

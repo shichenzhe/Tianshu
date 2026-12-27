@@ -4,6 +4,8 @@
  * 手工试运行发起成功后落（recordLastInput），预设由用户经通道保存（saveRunPresets，
  * 只带预设清单、不动上次输入）。都走裸 UPDATE（uitest.repo 的 writeLastRun 先例）：
  * 模型面会翻新 @updatedAt，version 又是图内容的乐观锁——存个预设不该让图标成刚改过。
+ * 两个写入口都是读整列、换一半、写整列，按图串行化（withPresetsLock）：不排队的话
+ * 后写的会拿读到的旧列把先写的那一半盖回去。
  */
 import prisma from "../../../commons/prisma-client";
 import Log from "../../../commons/Log";
@@ -183,6 +185,31 @@ async function writePresets(
   }
 }
 
+/** 每张图一条写链（图 id → 链上最后一条的 promise）。渲染层「存为预设」后紧跟着发起
+ *  运行，两个写入口会背靠背起来：各自读整列、换一半、写整列，不排队的话后发起的读到
+ *  旧列，落库时把先写的那一半盖回去。只是主进程内的排队——这一列本就是本地主机的 */
+const presetLocks = new Map<number, Promise<unknown>>();
+
+/** 同一张图的读改写排队执行：task 接在上一条落定之后（上一条失败不挡后面——链上
+ *  挂的 promise 可能是拒绝的，接之前先吞掉它的拒绝）；结束且链尾仍是自己即删键——
+ *  后面又排了人的话由那一条去删，链排空不留键 */
+function withPresetsLock<T>(
+  graphId: number,
+  task: () => Promise<T>,
+): Promise<T> {
+  const previous = presetLocks.get(graphId);
+  const run = previous ? previous.catch(() => undefined).then(task) : task();
+  presetLocks.set(graphId, run);
+  void run
+    .catch(() => undefined)
+    .then(() => {
+      if (presetLocks.get(graphId) === run) {
+        presetLocks.delete(graphId);
+      }
+    });
+  return run;
+}
+
 /** 读某个图的上次输入与预设（通道 orchestration:runPresetsGet 的处理器本体） */
 export async function getRunPresets(
   graphId: number,
@@ -191,26 +218,28 @@ export async function getRunPresets(
   return parseRunPresets(await readOwnedJson(graphId, userId));
 }
 
-/** 保存预设清单：先校验（不合规不碰库）、再读归属，与库里的上次输入合并后落库；
- *  返回的就是落库的那份 */
+/** 保存预设清单：先校验（不合规不碰库、不进锁），再在按图的锁里读归属、与库里的上次
+ *  输入合并后落库；返回的就是落库的那份 */
 export async function saveRunPresets(
   graphId: number,
   userId: number,
   presets: unknown,
 ): Promise<RunPresetsValue> {
   const next = validateRunPresets(presets);
-  const current = parseRunPresets(await readOwnedJson(graphId, userId));
-  const value: RunPresetsValue = {
-    lastInput: current.lastInput,
-    presets: next,
-  };
-  await writePresets(graphId, userId, value);
-  return value;
+  return withPresetsLock(graphId, async () => {
+    const current = parseRunPresets(await readOwnedJson(graphId, userId));
+    const value: RunPresetsValue = {
+      lastInput: current.lastInput,
+      presets: next,
+    };
+    await writePresets(graphId, userId, value);
+    return value;
+  });
 }
 
 /** 手工试运行发起成功后把这次的输入记为上次输入，预设原样留着。永不抛——记不上
  *  不影响发起：读写出错记日志；输入不合规、或序列化后超上限的不记（记下的应当
- *  都是读得回来的） */
+ *  都是读得回来的）。读改写同在按图的锁里 */
 export async function recordLastInput(
   graphId: number,
   userId: number,
@@ -218,13 +247,13 @@ export async function recordLastInput(
 ): Promise<void> {
   try {
     const next = snapshotOf(snapshot);
-    if (!next) {
-      return;
-    }
-    const current = parseRunPresets(await readOwnedJson(graphId, userId));
-    await writePresets(graphId, userId, {
-      lastInput: next,
-      presets: current.presets,
+    if (!next) return;
+    await withPresetsLock(graphId, async () => {
+      const current = parseRunPresets(await readOwnedJson(graphId, userId));
+      await writePresets(graphId, userId, {
+        lastInput: next,
+        presets: current.presets,
+      });
     });
   } catch (e) {
     Log.error("记上次输入失败", graphId, e);

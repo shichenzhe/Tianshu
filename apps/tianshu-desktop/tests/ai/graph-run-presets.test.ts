@@ -40,6 +40,14 @@ const owned = (value: unknown) =>
   prisma.graphDefinition.findFirst.mockResolvedValue({
     runPresetsJson: value === null ? null : JSON.stringify(value),
   });
+/** 手动放行的 promise */
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -209,5 +217,52 @@ describe("recordLastInput", () => {
       workspaceId: 5,
     });
     expect(prisma.$executeRawUnsafe).not.toHaveBeenCalled();
+  });
+});
+
+describe("两个写入口按图串行化", () => {
+  it("并发：存预设与记上次输入同时发生，两半都在", async () => {
+    // 替身库带一列的真源：写一次改一次列。第二次读在发起那一刻抄下列值、等第一次写
+    // 落下才回——正是读改写交错的形态：读的时候还是旧列，写的时候先写的那一半已在库里
+    let column: string | null = null;
+    const written = deferred<void>();
+    prisma.$executeRawUnsafe.mockImplementation(async (_sql, json: string) => {
+      column = json;
+      written.resolve();
+      return 1;
+    });
+    prisma.graphDefinition.findFirst
+      .mockImplementationOnce(async () => ({ runPresetsJson: column }))
+      .mockImplementationOnce(async () => {
+        const issued = column;
+        await written.promise;
+        return { runPresetsJson: issued };
+      });
+    const presetA = preset();
+    const snapshotB = { inputs: { q: "新" }, workspaceId: 5 };
+    await Promise.all([
+      saveRunPresets(7, 42, [presetA]),
+      recordLastInput(7, 42, snapshotB),
+    ]);
+    expect(prisma.$executeRawUnsafe).toHaveBeenCalledTimes(2);
+    const last = prisma.$executeRawUnsafe.mock.calls.at(-1)?.[1];
+    expect(JSON.parse(last)).toEqual({
+      lastInput: snapshotB,
+      presets: [presetA],
+    });
+  });
+
+  it("前一条写失败不挡后一条：排在失败的存预设后面，上次输入照记", async () => {
+    prisma.graphDefinition.findFirst
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ runPresetsJson: null });
+    const [saved, recorded] = await Promise.allSettled([
+      saveRunPresets(7, 42, [preset()]),
+      recordLastInput(7, 42, { inputs: { q: "新" }, workspaceId: 5 }),
+    ]);
+    expect(saved).toMatchObject({ status: "rejected" });
+    expect(recorded).toEqual({ status: "fulfilled", value: undefined });
+    expect(prisma.$executeRawUnsafe).toHaveBeenCalledTimes(1);
+    expect(log.error).not.toHaveBeenCalled();
   });
 });

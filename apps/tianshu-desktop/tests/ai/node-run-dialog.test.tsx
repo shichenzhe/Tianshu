@@ -230,3 +230,38 @@ describe("NodeRunDialog 摘要页的降级标记（工作流列表第 1 批 Task
     expect(screen.queryByText(RUN_LEVEL_MARKER)).toBeNull();
   });
 });
+
+describe("NodeRunDialog 输出被长度上限截断的条目（输出长度上限设计 §5.5）", () => {
+  // 摘要页以 trace[occurrence] 取条目——截断标注就在轨迹条目上，弹窗看得到
+  const truncated: TraceEntry[] = [
+    {
+      id: "writer",
+      name: "生成",
+      status: "success",
+      startedAt: "2026-12-27T08:00:00.000Z",
+      durationMs: 120,
+      outputPreview: "半截回答",
+      truncated: true,
+    },
+  ];
+  const BLOCK_TITLE = "chat:orchestration.trace.truncated";
+
+  it("带 truncated 的条目：摘要页出提示块（原因 + 去处）", async () => {
+    runNodes.mockResolvedValue([]);
+    renderDialog(0, truncated);
+    expect(await screen.findByText(BLOCK_TITLE)).toBeTruthy();
+    expect(
+      screen.getByText("chat:orchestration.trace.truncatedHint"),
+    ).toBeTruthy();
+  });
+
+  it("没带 truncated 的条目：摘要页不出提示块", async () => {
+    runNodes.mockResolvedValue([]);
+    renderDialog(0, [{ ...truncated[0], truncated: undefined }]);
+    expect(await screen.findByText(INPUT_TAB)).toBeTruthy();
+    expect(screen.queryByText(BLOCK_TITLE)).toBeNull();
+    expect(
+      screen.queryByText("chat:orchestration.trace.truncatedHint"),
+    ).toBeNull();
+  });
+});

@@ -6,8 +6,14 @@
  * 远程只读主机按 guardWrite 口径 toast（真实 i18n，恒 zh-CN）
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, useLocation } from "react-router-dom";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const providerList = vi.fn(async () => [
@@ -73,7 +79,10 @@ vi.mock("../../src-react/domains/security/api/security.api", () => ({
 }));
 
 import ProviderSettingsView from "../../src-react/domains/ai/provider/views/ProviderSettingsView";
-import { useHostStore } from "../../src-react/domains/ai/host-routing/host.store";
+import {
+  LOCAL_HOST_CAPS,
+  useHostStore,
+} from "../../src-react/domains/ai/host-routing/host.store";
 
 function LocationProbe() {
   const location = useLocation();
@@ -84,15 +93,28 @@ function LocationProbe() {
   );
 }
 
-function renderView(entry: string) {
+/** 「后退」探针：钉清参数用的是 replace 还是 push——push 会让后退落回带参数的地址 */
+function BackProbe() {
+  const navigate = useNavigate();
+  return (
+    <button type="button" onClick={() => navigate(-1)}>
+      back
+    </button>
+  );
+}
+
+function renderView(entry: string | string[]) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[entry]}>
+      <MemoryRouter
+        initialEntries={typeof entry === "string" ? [entry] : entry}
+      >
         <ProviderSettingsView />
         <LocationProbe />
+        <BackProbe />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -104,7 +126,11 @@ describe("ProviderSettingsView ?model= 直达（设计 §5.9）", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     modelUpdate.mockResolvedValue({});
-    useHostStore.setState({ activeHost: { kind: "local" } });
+    // ③ 把 caps 改成了远程的面；zustand 是模块级的，一并复位成本地全集
+    useHostStore.setState({
+      activeHost: { kind: "local" },
+      caps: LOCAL_HOST_CAPS,
+    });
   });
   afterEach(cleanup);
 
@@ -131,5 +157,14 @@ describe("ProviderSettingsView ?model= 直达（设计 §5.9）", () => {
     await waitFor(() => expect(address()).toBe("/module/ai/providers"));
     expect(toastInfo).toHaveBeenCalledTimes(1);
     expect(screen.queryByDisplayValue("m-b")).toBeNull();
+  });
+
+  it("④ 清参数用的是 replace：后退回到进页面前的地址，不是带 ?model= 的那一页", async () => {
+    renderView(["/module/ai/graphs", "/module/ai/providers?model=12"]);
+    expect(await screen.findByDisplayValue("m-b")).toBeTruthy();
+    await waitFor(() => expect(address()).toBe("/module/ai/providers"));
+    // 模态弹窗把弹窗外标成 aria-hidden——按文本找探针按钮，不走 role
+    fireEvent.click(screen.getByText("back"));
+    await waitFor(() => expect(address()).toBe("/module/ai/graphs"));
   });
 });

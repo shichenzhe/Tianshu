@@ -41,6 +41,9 @@ export function truncatedMarkOfJson(
 export interface TruncatedNoticeInput {
   /** 当前是远程主机（消息里的模型编号是远端的，不能跳本机设置） */
   remote: boolean;
+  /** 消息带了助手、但助手清单还没回包——生效的上限是谁的还不知道，先只出
+   *  文字（免得链接闪现又消失） */
+  assistantPending?: boolean;
   outputLimit: number | undefined;
   modelMaxTokens: number | undefined;
   assistantMaxTokens: number | undefined;
@@ -49,32 +52,34 @@ export interface TruncatedNoticeInput {
 export interface TruncatedNoticePlan {
   /** limited = 当时生效的上限有值；unlimited = 当时没设上限 */
   text: "limited" | "unlimited";
-  /** adjust = 上限对得上模型设置；setup = 当时没设上限；none = 只出文字 */
+  /** adjust = 上限对得上模型设置；setup = 当时没设上限、助手也没设；
+   *  none = 只出文字（助手设了上限时恒为 none） */
   link: "adjust" | "setup" | "none";
   /** 上限对得上助手设置（文案补一句来源） */
   fromAssistant: boolean;
 }
 
-/** 提示方案（设计 §5.4「链接去哪，在显示时判断」）：模型优先于助手 */
+/** 提示方案（设计 §5.4「链接去哪，在显示时判断」）：参数按 [model, assistant,
+ *  overrides] 逐字段合并、后一层盖前一层——助手设了上限时生效的就是助手的，
+ *  改模型设置不生效，所以助手层优先于模型层，模型链接只在助手没设上限时出 */
 export function planTruncatedNotice(
   input: TruncatedNoticeInput,
 ): TruncatedNoticePlan {
-  const { remote, outputLimit } = input;
+  const { remote, assistantPending, outputLimit } = input;
+  const { assistantMaxTokens: assistantMax, modelMaxTokens } = input;
+  const text = outputLimit === undefined ? "unlimited" : "limited";
+  if (remote || assistantPending) {
+    return { text, link: "none", fromAssistant: false };
+  }
   if (outputLimit === undefined) {
-    return {
-      text: "unlimited",
-      link: remote ? "none" : "setup",
-      fromAssistant: false,
-    };
+    const link = assistantMax === undefined ? "setup" : "none";
+    return { text, link, fromAssistant: false };
   }
-  if (!remote && input.modelMaxTokens === outputLimit) {
-    return { text: "limited", link: "adjust", fromAssistant: false };
+  if (assistantMax !== undefined) {
+    return { text, link: "none", fromAssistant: assistantMax === outputLimit };
   }
-  return {
-    text: "limited",
-    link: "none",
-    fromAssistant: !remote && input.assistantMaxTokens === outputLimit,
-  };
+  const link = modelMaxTokens === outputLimit ? "adjust" : "none";
+  return { text, link, fromAssistant: false };
 }
 
 /** 提示上的链接：方案给了链接、且消息记了模型才有（没记模型只出文字）——

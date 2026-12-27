@@ -1,6 +1,8 @@
 // src-react/domains/ai/provider/components/ModelList.tsx
 /** 模型卡片行列表（spec §3.1）：开关 + modelId + 参数摘要 + 操作；
- *  摘要仅显示非默认项（buildModelSummary），全默认显示「默认参数」。
+ *  摘要仅显示非默认项（buildModelSummary），全默认显示「默认参数」——没设
+ *  输出上限的 LLM 模型不算全默认（摘要出「输出上限未设置」，输出长度上限
+ *  设计 §5.8）。
  *  批5（§6 项 4）：测速结果行内展示（首字延迟 · 生成速度）+ 列头
  *  「按测速排序」开关（firstChunkMs 升序、未测行垫底）；新 props 全部
  *  可选——既有调用方（含远程只读态）零改动 */

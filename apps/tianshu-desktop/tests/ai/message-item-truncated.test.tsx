@@ -85,6 +85,10 @@ function renderItem(
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // clearAllMocks 不还原实现——用例各自 mockResolvedValue 的回包会留到后面，
+  // 这里复位成缺省（⑩ 把 assistantList 换成了永不回包的桩）
+  modelListAll.mockResolvedValue([]);
+  assistantList.mockResolvedValue([]);
   useHostStore.setState({ activeHost: { kind: "local" } });
 });
 afterEach(cleanup);
@@ -120,6 +124,8 @@ describe("聊天消息的输出截断提示（设计 §8.6）", () => {
     expect(invoke).toHaveBeenCalledWith("fileWindow:openRoute", {
       hash: "/module/ai/providers?model=7",
     });
+    // 消息没记助手 → 不发助手查询（助手上限是谁的无从谈起，链接按模型判）
+    expect(assistantList).not.toHaveBeenCalled();
   });
 
   it("③ 对得上助手设置：文案补一句来源，没有链接", async () => {
@@ -203,5 +209,41 @@ describe("聊天消息的输出截断提示（设计 §8.6）", () => {
     );
     expect(await screen.findByTestId("md")).toBeTruthy();
     expect(hasText("truncated")).toBe(false);
+  });
+
+  it("⑨ 模型与助手都等于当时上限：归助手——出「来源」句、没有链接（合并时助手层盖过模型层）", async () => {
+    modelListAll.mockResolvedValue([{ ...MODEL, maxTokens: 4096 }]);
+    assistantList.mockResolvedValue([
+      { id: 3, name: "助手", builtin: false, maxTokens: 4096 },
+    ]);
+    renderItem(
+      messageOf(
+        [{ type: "text", text: "半截", truncated: true, outputLimit: 4096 }],
+        { modelId: 7, assistantId: 3 },
+      ),
+    );
+    expect(
+      await screen.findByText(`${KEY}.truncatedFromAssistant{}`),
+    ).toBeTruthy();
+    expect(hasLink()).toBe(false);
+  });
+
+  it("⑩ 助手清单没回包前只有文字（免得链接闪现又消失）", async () => {
+    modelListAll.mockResolvedValue([{ ...MODEL, maxTokens: 4096 }]);
+    assistantList.mockReturnValue(new Promise<unknown[]>(() => {}));
+    renderItem(
+      messageOf(
+        [{ type: "text", text: "半截", truncated: true, outputLimit: 4096 }],
+        { modelId: 7, assistantId: 3 },
+      ),
+    );
+    // 模型名 chip 出现 = 模型列表已回包并重渲染过：按旧规则（模型优先）此刻
+    // 链接已经出来了
+    expect(await screen.findByText("m-7")).toBeTruthy();
+    expect(
+      screen.getByText(`${KEY}.truncatedLimited{"limit":4096}`),
+    ).toBeTruthy();
+    await waitFor(() => expect(assistantList).toHaveBeenCalledTimes(1));
+    expect(hasLink()).toBe(false);
   });
 });

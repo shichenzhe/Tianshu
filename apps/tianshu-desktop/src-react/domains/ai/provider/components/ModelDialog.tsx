@@ -46,6 +46,16 @@ const OUTPUT_PRESETS = [8192, 16384, 32768, 65536];
 /** 备用模型「不启用」哨兵值（Select 空串项不渲染，用哨兵区分） */
 const FALLBACK_NONE = "none";
 
+/** 编辑时没设的显示为空——只改别的字段保存不再把默认值写进去；新建仍预填默认值 */
+function initialLimit(
+  editing: ModelRecord | undefined,
+  value: number | undefined,
+  fallback: number,
+): string {
+  if (editing === undefined) return String(fallback);
+  return value === undefined ? "" : String(value);
+}
+
 interface ModelDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -87,17 +97,13 @@ export default function ModelDialog({
         editing?.temperature === undefined ? "" : String(editing.temperature),
       );
       setTopP(editing?.topP === undefined ? "" : String(editing.topP));
-      // 没设输出上限的模型显示为空——只改别的字段保存不再把 65536 写进去；
+      // 没设的显示为空——只改别的字段保存不再把 65536 / 131072 写进去；
       // 新建模型仍预填默认值
       setMaxTokens(
-        editing
-          ? editing.maxTokens === undefined
-            ? ""
-            : String(editing.maxTokens)
-          : String(DEFAULT_MAX_TOKENS),
+        initialLimit(editing, editing?.maxTokens, DEFAULT_MAX_TOKENS),
       );
       setContextWindow(
-        String(editing?.contextWindow ?? DEFAULT_CONTEXT_WINDOW),
+        initialLimit(editing, editing?.contextWindow, DEFAULT_CONTEXT_WINDOW),
       );
       setVision(editing?.capabilities?.vision ?? false);
       setTools(editing?.capabilities?.tools ?? false);

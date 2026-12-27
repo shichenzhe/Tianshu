@@ -42,17 +42,21 @@ function NoticeSource() {
   );
 }
 
-/** 链接按钮：「调整输出上限」或「设置输出上限」，经主窗打开服务商设置页 */
+/** 链接按钮：「调整输出上限」或「设置输出上限」，经主窗打开服务商设置页；
+ *  文案键写成两个字面量（整键可检索，不走模板串拼键） */
 function NoticeLink(props: { kind: "adjust" | "setup"; modelId: number }) {
   const { t } = useTranslation("chat");
-  const label = props.kind === "adjust" ? "truncatedAdjust" : "truncatedSetup";
   return (
     <button
       type="button"
       className="text-left text-xs text-primary underline-offset-2 hover:underline"
       onClick={() => openRouteInMainWindow(providersRouteOf(props.modelId))}
     >
-      {t(`chat:message.${label}`)}
+      {t(
+        props.kind === "adjust"
+          ? "chat:message.truncatedAdjust"
+          : "chat:message.truncatedSetup",
+      )}
     </button>
   );
 }

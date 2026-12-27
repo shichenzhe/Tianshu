@@ -314,6 +314,12 @@ describe("ModelDialog 输出上限一栏（输出长度上限设计 §5.8）", (
     const label = screen.getByText("输出");
     return label.parentElement!.querySelector("input") as HTMLInputElement;
   }
+  /** 上下文窗口输入框：同法，按标签文本「输入」（ai:model.inputLimit） */
+  function contextWindowInput(): HTMLInputElement {
+    const label = screen.getByText("输入");
+    return label.parentElement!.querySelector("input") as HTMLInputElement;
+  }
+  const outputLimitHint = /留空时用服务商的默认上限|model\.outputLimitHint/;
   beforeEach(() => {
     vi.clearAllMocks();
     create.mockResolvedValue({});
@@ -324,12 +330,11 @@ describe("ModelDialog 输出上限一栏（输出长度上限设计 §5.8）", (
   it("新建模型：输出一栏预填 65536；两栏下方有说明文字", () => {
     renderDialog();
     expect(outputLimitInput().value).toBe("65536");
-    expect(
-      screen.getByText(/留空时用服务商的默认上限|model\.outputLimitHint/),
-    ).toBeTruthy();
+    expect(contextWindowInput().value).toBe("131072");
+    expect(screen.getByText(outputLimitHint)).toBeTruthy();
   });
 
-  it("编辑没设输出上限的模型：一栏为空；只改名字保存不写入 65536（Review Focus 4）", async () => {
+  it("编辑没设输出上限的模型：一栏为空；只改模型 ID 保存不写入默认值（Review Focus 4）", async () => {
     renderDialog(editingLlm({}));
     expect(outputLimitInput().value).toBe("");
     fillModelId("m-5-renamed");
@@ -340,8 +345,24 @@ describe("ModelDialog 输出上限一栏（输出长度上限设计 §5.8）", (
         id: 5,
         modelId: "m-5-renamed",
         maxTokens: undefined,
+        contextWindow: undefined,
       }),
     );
+  });
+
+  it("编辑没设上下文窗口的模型：上下文一栏为空（不预填 131072）；已有窗口的照常回显", () => {
+    renderDialog(editingLlm({}));
+    expect(contextWindowInput().value).toBe("");
+    cleanup();
+    renderDialog(editingLlm({ contextWindow: 200000 }));
+    expect(contextWindowInput().value).toBe("200000");
+  });
+
+  it("非 LLM 类型不出说明文字（说明跟两栏一起只在 llm 态出）", () => {
+    renderDialog(editingLlm({ type: "embedding" }));
+    expect(screen.queryByText(outputLimitHint)).toBeNull();
+    expect(screen.queryByText("输出")).toBeNull();
+    expect(screen.queryByText("输入")).toBeNull();
   });
 
   it("已有上限的模型把一栏清空保存：传 null 真正清掉（Review Focus 4）", async () => {

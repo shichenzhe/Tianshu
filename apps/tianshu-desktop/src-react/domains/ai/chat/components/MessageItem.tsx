@@ -328,20 +328,20 @@ function MessageItemImpl({
       ? (parsedBlocks ?? parseBlocks(message.blocks))
       : [];
   const truncatedMark = truncatedMarkOf(blocks);
+  // 消息带了助手，助手清单才查——助手的上限是否在生效、清单回没回包都只在此时有意义
+  const hasAssistant = message.assistantId !== undefined;
   const assistantsQuery = useQuery({
     queryKey: ["assistants"],
     queryFn: () => AssistantApi.list(),
-    enabled:
-      truncatedMark !== undefined &&
-      !remoteHost &&
-      message.assistantId !== undefined,
+    enabled: truncatedMark !== undefined && !remoteHost && hasAssistant,
     staleTime: 60_000,
   });
+  // 当条输出模型的行：模型名 chip 与截断提示的链接去向共用这一份查找
+  const messageModel = modelsQuery.data?.find((m) => m.id === message.modelId);
   const modelName =
     (message.modelId !== undefined
       ? remoteModelName?.(message.modelId)
-      : undefined) ??
-    modelsQuery.data?.find((model) => model.id === message.modelId)?.modelId;
+      : undefined) ?? messageModel?.modelId;
 
   /** 复制到剪贴板：写入纯文本，对勾 1500ms 复位 + 成功 toast，失败提示 */
   const copyText = async (text: string) => {
@@ -561,10 +561,9 @@ function MessageItemImpl({
     truncatedMark && !streaming
       ? planTruncatedNotice({
           remote: remoteHost,
+          assistantPending: hasAssistant && assistantsQuery.data === undefined,
           outputLimit: truncatedMark.outputLimit,
-          modelMaxTokens: modelsQuery.data?.find(
-            (model) => model.id === message.modelId,
-          )?.maxTokens,
+          modelMaxTokens: messageModel?.maxTokens,
           assistantMaxTokens: assistantsQuery.data?.find(
             (assistant) => assistant.id === message.assistantId,
           )?.maxTokens,

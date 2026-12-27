@@ -759,7 +759,7 @@ describe("输出被长度上限截断的条目（输出长度上限设计 §5.5�
     ).toBeNull();
   });
 
-  it("文案：两份语言包都有这两个键（提示点名节点那一栏）", () => {
+  it("文案：两份语言包都有这三个键（提示点名节点那一栏；行头小字是短句）", () => {
     expect(zhChat.orchestration.trace.truncated).toContain("长度上限");
     expect(zhChat.orchestration.trace.truncatedHint).toContain(
       "最大输出 Token",
@@ -768,5 +768,47 @@ describe("输出被长度上限截断的条目（输出长度上限设计 §5.5�
     expect(enChat.orchestration.trace.truncatedHint).toContain(
       "Max output tokens",
     );
+    expect(zhChat.orchestration.trace.truncatedRow).toBe("输出被截断");
+    expect(enChat.orchestration.trace.truncatedRow).toBe("Output truncated");
+  });
+
+  describe("截断的行要找得到（终审修复：行头小字注记）", () => {
+    const ROW_NOTE = "chat:orchestration.trace.truncatedRow";
+    const BLOCK_TITLE = "chat:orchestration.trace.truncated";
+
+    it("(a) 折叠态行头就带「输出被截断」小字；行头仍是成功色（圆点与名字都不变）", () => {
+      renderView(<GraphRunTraceView trace={truncated} />);
+      const note = screen.getByText(ROW_NOTE);
+      expect(note.className).toContain("text-xs");
+      const name = screen.getByText("生成");
+      expect(name.className).toContain("text-primary");
+      expect(name.previousElementSibling?.className).toContain("bg-primary");
+      // 折叠态：完整提示块还没出
+      expect(screen.queryByText(BLOCK_TITLE)).toBeNull();
+    });
+
+    it("(b) 没带 truncated 的条目：行头没有小字", () => {
+      renderView(
+        <GraphRunTraceView
+          trace={[{ ...truncated[0], truncated: undefined }]}
+        />,
+      );
+      expect(screen.queryByText(ROW_NOTE)).toBeNull();
+    });
+
+    it("(c) 展开后灰底提示块排在输出预览之后；行头小字仍在", () => {
+      renderView(<GraphRunTraceView trace={truncated} />);
+      fireEvent.click(screen.getByText("生成"));
+      const preview = screen.getByText("半截回答");
+      const block = screen.getByText(BLOCK_TITLE);
+      // 灰底在提示块的包裹层上（与降级块同一款）
+      expect(block.parentElement?.className).toContain("bg-muted/60");
+      // 文档次序：预览在前、提示块在后（compareDocumentPosition 的 FOLLOWING 位）
+      expect(
+        preview.compareDocumentPosition(block) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(screen.getByText(ROW_NOTE)).toBeTruthy();
+    });
   });
 });

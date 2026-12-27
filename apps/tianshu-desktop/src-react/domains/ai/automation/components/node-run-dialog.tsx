@@ -14,7 +14,9 @@
  * fallback/notifySkipped 摘要页标注（fallback 兼开放错误页展示吞错的
  * code/message），降级过的节点顶部状态徽标旁另标「降级继续」小标记
  * （悬停是本节点的原因）；errorOutput 死信块进输出页且并入复制文本，
- * 键全复用 orchestration.trace 既有文案；底部上一节点/下一节点/下一
+ * 键全复用 orchestration.trace 既有文案；截断标注（输出长度上限设计
+ * §5.5）——带 truncated 的条目摘要页出灰底提示块（与轨迹视图共用
+ * components/trace-truncated-notice；条目取自 trace[occurrence]）；底部上一节点/下一节点/下一
  * 失败节点按 trace 顺序导航。节点行查询复用
  * GraphRunTraceView 同款 queryKey（同 run 缓存共享）。受控组件：
  * occurrence === null 不渲染，onClose/onNavigate 回写父层 occurrence 态
@@ -38,6 +40,7 @@ import {
 import { MessageImage } from "@/domains/ai/chat/components/MessageImage";
 import type { TraceEntry } from "@/domains/ai/orchestration/components/GraphRunTraceView";
 import FallbackNotice from "@/domains/ai/orchestration/components/trace-fallback-notice";
+import TruncatedNotice from "@/domains/ai/orchestration/components/trace-truncated-notice";
 import { DegradedMarker } from "@/domains/ai/orchestration/components/graph-run-status";
 import {
   degradedNodes,
@@ -172,8 +175,8 @@ function EntryStatusBadges({ entry }: { entry: TraceEntry }) {
 }
 
 /** 摘要页：状态徽标 + 开始时间 + 耗时 + tokens（有则显示）+ 轮次标签
- * （多轮节点）；降级注记（fallback/notifySkipped）追加标注——成功节点
- * 也可能带降级信息，顶部状态徽标旁另标「降级继续」小标记
+ * （多轮节点）；降级注记（fallback/notifySkipped）与截断提示块追加标注
+ * ——成功节点也可能带降级信息，顶部状态徽标旁另标「降级继续」小标记
  * （EntryStatusBadges） */
 function SummaryPanel({
   entry,
@@ -210,6 +213,7 @@ function SummaryPanel({
         </p>
       )}
       {entry.fallback && <FallbackNotice fallback={entry.fallback} />}
+      {entry.truncated && <TruncatedNotice />}
       {entry.notifySkipped && (
         <NotifySkippedBlock reason={entry.notifySkipped} />
       )}

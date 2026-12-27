@@ -32,8 +32,10 @@
  * 色并带「降级继续」小字（判定单源 lib/trace-degrade），展开后的降级提示
  * 块与两处弹窗共用 components/trace-fallback-notice。
  * 截断条目（输出长度上限设计 §5.5）：LLM 节点末轮被长度上限截断的行
- * 仍是 success、行头不变色，展开后输出预览下方出灰底提示块
- * （components/trace-truncated-notice，与单节点测试弹窗共用）。
+ * 仍是 success、行头不变色，但带「输出被截断」小字注记（RowNote——输出
+ * 预览可长达 64KB，不逐行展开也找得到这一行），展开后输出预览下方出灰底
+ * 提示块（components/trace-truncated-notice，与单节点测试弹窗、节点运行
+ * 详情弹窗共用）。
  */
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -205,22 +207,28 @@ function ExportTraceButton({ runId }: { runId: number }) {
   );
 }
 
-/** 行头的小字注记：挂起待审批 / 降级继续（都不占状态色的位置） */
+/** 行头的小字注记：挂起待审批 / 降级继续 / 输出被截断（都不占状态色的位置；
+ *  次序挂起 > 降级 > 截断——前两者是状态，截断只是说明） */
 function RowNote({ entry }: { entry: TraceEntry }) {
   const { t } = useTranslation(["chat"]);
+  const note = rowNoteOf(entry);
+  if (note === null) {
+    return null;
+  }
+  const [tone, key] = note;
+  return <span className={`text-xs ${tone}`}>{t(key)}</span>;
+}
+
+/** 行头注记的色调类名与文案键（RowNote 用）；没有注记 → null */
+function rowNoteOf(entry: TraceEntry): [string, string] | null {
   if (entry.status === "interrupted") {
-    return (
-      <span className="text-xs text-muted-foreground">
-        {t("chat:orchestration.trace.awaitApproval")}
-      </span>
-    );
+    return ["text-muted-foreground", "chat:orchestration.trace.awaitApproval"];
   }
   if (isDegradedEntry(entry)) {
-    return (
-      <span className="text-xs text-degraded">
-        {t("chat:automation.runs.statusDegraded")}
-      </span>
-    );
+    return ["text-degraded", "chat:automation.runs.statusDegraded"];
+  }
+  if (entry.truncated) {
+    return ["text-muted-foreground", "chat:orchestration.trace.truncatedRow"];
   }
   return null;
 }

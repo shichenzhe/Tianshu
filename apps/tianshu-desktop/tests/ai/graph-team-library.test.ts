@@ -7,10 +7,12 @@
  * rawGraph 绕过体检。校验用真实现（@tianshu/core/graph-schema 子路径）。
  */
 import { describe, expect, it, vi } from "vitest";
-import { validateGraph } from "@tianshu/core/graph-schema";
+import { graphNodeSchema, validateGraph } from "@tianshu/core/graph-schema";
 import {
+  REFERENCE_RULES,
   SECRET_FIELD_PATHS,
   SENSITIVE_HEADER_KEY_PATTERN,
+  URL_USERINFO_PATTERN,
   resolveGraphClosure,
   rewriteGraphRefs,
   scanEmbeddedSecrets,
@@ -359,16 +361,17 @@ describe("resolveGraphClosure", () => {
     const result = await resolveGraphClosure(1, fetch);
     expect(result.cycle).toBe(true);
     expect(result.entries.map((e) => e.localId)).toEqual([1, 2, 3]);
-    expect(result.missing).toEqual(["子图X"]);
+    expect(result.missing).toEqual(["「A」 › 「子图X」"]);
   });
 
-  it("被引图本地已删：missing 带名、同一缺失 id 只记一次、其余分支照常走完", async () => {
+  it("被引图本地已删：missing 每个缺失 id 一条，写成「引用方图名」 › 「节点名」（P-34），其余分支照常走完", async () => {
     const fetch = fetchOf([
       row(1, "A", GRAPH_WITH_MISSING),
       row(3, "C", graphJson([llm("c")])),
     ]);
     const result = await resolveGraphClosure(1, fetch);
-    expect(result.missing).toEqual(["子图X"]);
+    // x1 / x2 都指向图 9：只记一次，取先看到的那条边（A 的「子图X」）
+    expect(result.missing).toEqual(["「A」 › 「子图X」"]);
     expect(result.cycle).toBe(false);
     expect(result.entries.map((e) => e.localId)).toEqual([1, 3]);
     // 缺失目标的引用边仍留在 A 上，名字无从得知 → 空串（报错由 missing 负责）
@@ -393,8 +396,18 @@ describe("resolveGraphClosure", () => {
       row(3, "C", graphJson([subflow("x-again", 9, "子图X")])),
     ]);
     const result = await resolveGraphClosure(1, fetch);
-    expect(result.missing).toEqual(["子图X", "子图Y"]);
+    expect(result.missing).toEqual(["「A」 › 「子图X」", "「A」 › 「子图Y」"]);
     expect(result.entries.map((e) => e.localId)).toEqual([1, 3]);
+  });
+
+  it("引用方不是根图时，带的是直接引用它的那张图与节点，不是根图", async () => {
+    const fetch = fetchOf([
+      row(1, "主流程", graphJson([subflow("call-b", 2)])),
+      row(2, "订单汇总", graphJson([subflow("sub", 9, "调用子流程")])),
+    ]);
+    const result = await resolveGraphClosure(1, fetch);
+    expect(result.missing).toEqual(["「订单汇总」 › 「调用子流程」"]);
+    expect(result.entries.map((e) => e.localId)).toEqual([1, 2]);
   });
 
   it("根图自己不在本地：没有闭包成员，missing 用 #id 指认", async () => {
@@ -429,11 +442,12 @@ describe("resolveGraphClosure", () => {
     await expect(resolveGraphClosure(1, fetch)).rejects.toThrow(/graph 2/);
   });
 
-  it("graphJson 过不了 validateGraph（落库图恒合法）→ 同码抛", async () => {
+  it("graphJson 过不了 validateGraph（落库图恒合法）→ 同码抛，消息带图 id 与首个 issue code", async () => {
+    // 两个合法节点、零连线：schema 层挑不出毛病，跨节点校验报 uniqueEntry
     const broken = JSON.stringify({
       version: 1,
       inputSchema: {},
-      nodes: [subflow("bad", 0)],
+      nodes: [llm("a"), llm("b")],
       edges: [],
     });
     const fetch = fetchOf([
@@ -441,7 +455,7 @@ describe("resolveGraphClosure", () => {
       row(2, "B", broken),
     ]);
     await expect(resolveGraphClosure(1, fetch)).rejects.toThrow(
-      /GRAPH_LIB_CLOSURE_INVALID_GRAPH.*graph 2/,
+      /^GRAPH_LIB_CLOSURE_INVALID_GRAPH: graph 2: uniqueEntry$/,
     );
   });
 
@@ -472,6 +486,13 @@ const ORIGINAL = () =>
 const REFS = [
   { nodeId: "n1", refCentralId: "cx", refName: "X" },
   { nodeId: "n2", refCentralId: "cy", refName: "Y" },
+];
+
+/** 三个子图节点各引一张（X / Y / Z） */
+const THREE_REFS = [
+  { nodeId: "n1", refCentralId: "cx", refName: "X" },
+  { nodeId: "n2", refCentralId: "cy", refName: "Y" },
+  { nodeId: "n3", refCentralId: "cz", refName: "Z" },
 ];
 
 /** 中心 id → 本地 id 的映射替身；不在映射里的回 null */
@@ -524,6 +545,36 @@ describe("rewriteGraphRefs", () => {
       resolveOf({}),
     );
     expect(out.unresolved).toEqual(["cx"]);
+  });
+
+  it("resolve 回的不是整数（NaN / Infinity / 小数）→ unresolved，图不动", () => {
+    const original = graphJson([
+      subflow("n1", 11),
+      subflow("n2", 22),
+      subflow("n3", 33),
+    ]);
+    const notAnInteger: Record<string, number> = {
+      cx: Number.NaN,
+      cy: Number.POSITIVE_INFINITY,
+      cz: 1.5,
+    };
+    const out = rewriteGraphRefs(
+      original,
+      THREE_REFS,
+      (id) => notAnInteger[id],
+    );
+    expect(out.unresolved).toEqual(["X", "Y", "Z"]);
+    expect(JSON.parse(out.graphJson)).toEqual(JSON.parse(original));
+  });
+
+  it("整数 0 算已解析（编排口的坏边体检用 () => 0 探测结构——别收紧成正整数）", () => {
+    const out = rewriteGraphRefs(ORIGINAL(), REFS, () => 0);
+    expect(out.unresolved).toEqual([]);
+    expect(idPairsOf(out.graphJson)).toEqual([
+      ["n1", 0],
+      ["n2", 0],
+      ["n3", undefined],
+    ]);
   });
 
   it("坏边：nodeId 不在图里 → unresolved 带引用名与节点 id，图不动", () => {
@@ -604,41 +655,160 @@ const MIXED_SECRETS = graphJson([
   }),
 ]);
 
+/** 清单放宽成接口类型（读可选字段用），与全部 rule 键 */
+const SECRET_RULES: readonly SecretFieldRule[] = SECRET_FIELD_PATHS;
+const SECRET_RULE_IDS: readonly string[] = SECRET_RULES.map(
+  (rule) => rule.rule,
+);
+
+/** 键值清单规则的路径写法（headers[].value）→ 清单字段名；其它路径回 null */
+const kvFieldOf = (path: string): string | null =>
+  /^(.+)\[\]\.value$/.exec(path)?.[1] ?? null;
+
+/** 期望命中的速写 */
+const secretHitOf = (
+  nodeName: string,
+  nodeKind: string,
+  fieldPath: string,
+  rule: string,
+) => ({ nodeName, nodeKind, fieldPath, rule });
+
+/** 各 kind 的裸节点（没有 kind 的清单规则进来时这里会炸——提示补夹具） */
+const BARE_NODES: Record<string, (id: string) => Raw> = {
+  http,
+  email,
+  notify,
+  database,
+};
+
+/** 带正则的规则的命中样本（新加正则规则没补样本 → nodeHitting 里炸） */
+const PATTERN_SAMPLES: Record<string, string> = {
+  "http.url.userinfo": "https://u:p@example.test/x",
+};
+
+/** 让清单里的某条规则命中：同 kind 的裸节点上把 path 指到的字段填上非空值
+ *  （键值清单规则 → 一条 Authorization 项；带正则的规则 → PATTERN_SAMPLES） */
+function nodeHitting(rule: SecretFieldRule): Raw {
+  const base = BARE_NODES[rule.nodeKind]("n");
+  const listField = kvFieldOf(rule.path);
+  if (listField !== null) {
+    return { ...base, [listField]: [{ key: "Authorization", value: "v" }] };
+  }
+  const sample = rule.pattern ? PATTERN_SAMPLES[rule.rule] : "v";
+  if (sample === undefined) {
+    throw new Error(`规则 ${rule.rule} 带正则，PATTERN_SAMPLES 里没有样本`);
+  }
+  return setPath(base, rule.path, sample);
+}
+
+/** 混合图的全部命中：跨节点按节点次序、同节点内按清单次序，每条带 rule 键 */
+const MIXED_HITS = [
+  secretHitOf("调用接口", "http", "auth.password", "http.auth.basic.password"),
+  secretHitOf("调用接口", "http", "headers[0].value", "http.headers.value"),
+  secretHitOf("发邮件", "email", "password", "email.password"),
+  secretHitOf("通知", "notify", "webhookUrl", "notify.webhookUrl"),
+  secretHitOf("查库", "database", "host", "database.direct.host"),
+  secretHitOf("查库", "database", "username", "database.direct.username"),
+  secretHitOf("查库", "database", "password", "database.direct.password"),
+];
+
+/** 一个 http 节点把 http 类规则全踩到：basic 密码、两个敏感头、一个敏感
+ *  查询参数、URL 内嵌账号口令 */
+const HTTP_EVERYTHING = graphJson([
+  http("call-api", {
+    name: "调用接口",
+    url: "https://user:pass@example.test/api",
+    auth: { type: "basic", user: "u", password: "pw" },
+    headers: [
+      { key: "Content-Type", value: "application/json" },
+      { key: "Authorization", value: "Bearer abc" },
+      { key: "X-API-Key", value: "k" },
+    ],
+    query: [
+      { key: "page", value: "1" },
+      { key: "api_key", value: "k" },
+    ],
+  }),
+]);
+
 describe("scanEmbeddedSecrets", () => {
-  it("清单常量：头名正则逐字、（kind, path）不重复、每条都带非空标签", () => {
+  it("清单常量：rule 键逐字且唯一（渲染层按它映射 i18n 文案，改键要过这里）", () => {
+    expect(SECRET_RULE_IDS).toEqual([
+      "http.auth.basic.password",
+      "http.auth.bearer.token",
+      "http.auth.header.value",
+      "http.auth.acs3.accessKeySecret",
+      "http.headers.value",
+      "http.query.value",
+      "http.url.userinfo",
+      "email.password",
+      "notify.webhookUrl",
+      "database.direct.host",
+      "database.direct.username",
+      "database.direct.password",
+    ]);
+    expect(new Set(SECRET_RULE_IDS).size).toBe(SECRET_RULE_IDS.length);
+  });
+
+  it("清单常量：两个正则逐字、（kind, path）不重复、每条都带非空标签", () => {
     expect(SENSITIVE_HEADER_KEY_PATTERN.source).toBe(
-      "authorization|api[-_]?key|token|secret|cookie|password|passwd",
+      "authorization|(?:^|[-_])auth(?:$|[-_])|api[-_]?key|access[-_]?key|private[-_]?key|token|secret|cookie|password|passwd|signature|credential",
     );
     expect(SENSITIVE_HEADER_KEY_PATTERN.flags).toContain("i");
-    const keys = SECRET_FIELD_PATHS.map(
-      (rule) => `${rule.nodeKind}:${rule.path}`,
+    expect(URL_USERINFO_PATTERN.source).toBe(
+      "^[a-z][a-z0-9+.-]*:\\/\\/[^/?#\\s]+@",
     );
-    expect(new Set(keys).size).toBe(SECRET_FIELD_PATHS.length);
-    for (const rule of SECRET_FIELD_PATHS) {
+    expect(URL_USERINFO_PATTERN.flags).toContain("i");
+    const keys = SECRET_RULES.map((rule) => `${rule.nodeKind}:${rule.path}`);
+    expect(new Set(keys).size).toBe(SECRET_RULES.length);
+    for (const rule of SECRET_RULES) {
       expect(rule.label.length).toBeGreaterThan(0);
     }
   });
 
-  it("清单每条规则都接到了取值：字段非空即命中，fieldPath 与清单 path 一致", () => {
-    for (const rule of SECRET_FIELD_PATHS) {
+  it("清单每条规则都接到了取值：恰一条，fieldPath 与清单 path 一致、rule 就是清单键", () => {
+    for (const rule of SECRET_RULES) {
       const hits = scanEmbeddedSecrets(graphJson([nodeHitting(rule)]));
-      expect(hits).toHaveLength(1);
-      expect(hits[0]).toMatchObject({ nodeName: "n", nodeKind: rule.nodeKind });
-      if (rule.path === "headers[].value") {
-        expect(hits[0].fieldPath).toMatch(/^headers\[\d+\]\.value$/);
-      } else {
+      expect(hits, rule.rule).toHaveLength(1);
+      expect(hits[0]).toMatchObject({
+        nodeName: "n",
+        nodeKind: rule.nodeKind,
+        rule: rule.rule,
+      });
+      const listField = kvFieldOf(rule.path);
+      if (listField === null) {
         expect(hits[0].fieldPath).toBe(rule.path);
+      } else {
+        expect(hits[0].fieldPath).toMatch(
+          new RegExp(`^${listField}\\[\\d+\\]\\.value$`),
+        );
       }
     }
   });
 
-  it.each<[string, string, Raw]>([
-    ["basic", "auth.password", { type: "basic", user: "u", password: "pw" }],
-    ["bearer", "auth.token", { type: "bearer", token: "t" }],
-    ["header", "auth.value", { type: "header", name: "X-Auth", value: "v" }],
+  it.each<[string, string, string, Raw]>([
+    [
+      "basic",
+      "auth.password",
+      "http.auth.basic.password",
+      { type: "basic", user: "u", password: "pw" },
+    ],
+    [
+      "bearer",
+      "auth.token",
+      "http.auth.bearer.token",
+      { type: "bearer", token: "t" },
+    ],
+    [
+      "header",
+      "auth.value",
+      "http.auth.header.value",
+      { type: "header", name: "X-Auth", value: "v" },
+    ],
     [
       "acs3",
       "auth.accessKeySecret",
+      "http.auth.acs3.accessKeySecret",
       {
         type: "acs3",
         accessKeyId: "ak",
@@ -647,13 +817,38 @@ describe("scanEmbeddedSecrets", () => {
         algorithm: "ACS3-HMAC-SHA256",
       },
     ],
-  ])("http auth %s：恰一条，fieldPath=%s", (_variant, fieldPath, auth) => {
-    const hits = scanEmbeddedSecrets(
-      graphJson([http("call", { name: "调用 XX", auth })]),
-    );
-    expect(hits).toEqual([
-      { nodeName: "调用 XX", nodeKind: "http", fieldPath },
+  ])(
+    "http auth %s：恰一条，fieldPath=%s，rule=%s",
+    (_variant, fieldPath, rule, auth) => {
+      const hits = scanEmbeddedSecrets(
+        graphJson([http("call", { name: "调用 XX", auth })]),
+      );
+      expect(hits).toEqual([secretHitOf("调用 XX", "http", fieldPath, rule)]);
+    },
+  );
+
+  it("http 节点踩满 http 类规则：同节点多条按清单次序，headers 不同下标同一条 rule", () => {
+    expect(scanEmbeddedSecrets(HTTP_EVERYTHING)).toEqual([
+      secretHitOf(
+        "调用接口",
+        "http",
+        "auth.password",
+        "http.auth.basic.password",
+      ),
+      secretHitOf("调用接口", "http", "headers[1].value", "http.headers.value"),
+      secretHitOf("调用接口", "http", "headers[2].value", "http.headers.value"),
+      secretHitOf("调用接口", "http", "query[1].value", "http.query.value"),
+      secretHitOf("调用接口", "http", "url", "http.url.userinfo"),
     ]);
+  });
+
+  it("每条命中的 rule 都是清单里的键", () => {
+    const ids = new Set(SECRET_RULE_IDS);
+    for (const json of [MIXED_SECRETS, HTTP_EVERYTHING]) {
+      for (const hit of scanEmbeddedSecrets(json)) {
+        expect(ids.has(hit.rule)).toBe(true);
+      }
+    }
   });
 
   it("headers[]：Authorization / X-API-Key 命中（路径带下标），Content-Type 不命中", () => {
@@ -672,28 +867,83 @@ describe("scanEmbeddedSecrets", () => {
     ]);
   });
 
+  it("query[]：键名敏感且值非空的条目命中（与请求头共用敏感名模式），路径带下标；普通参数不命中", () => {
+    const json = graphJson([
+      http("h", {
+        query: [
+          { key: "page", value: "1" },
+          { key: "api_key", value: "k" },
+          { key: "Authorization", value: "" },
+          { key: "X-Auth", value: "yes" },
+        ],
+      }),
+    ]);
+    expect(scanEmbeddedSecrets(json)).toEqual([
+      secretHitOf("h", "http", "query[1].value", "http.query.value"),
+      secretHitOf("h", "http", "query[3].value", "http.query.value"),
+    ]);
+  });
+
+  it.each<[string, string]>([
+    ["账号 + 口令", "https://user:pass@example.test/x"],
+    ["只有口令", "https://token@example.test/x"],
+    ["大写 scheme", "HTTPS://user:pass@example.test"],
+    ["口令是模板", "https://user:{{input.pw}}@example.test/x"],
+  ])(
+    "http.url 内嵌 userinfo（%s）→ 命中 url，rule=http.url.userinfo",
+    (_label, url) => {
+      expect(scanEmbeddedSecrets(graphJson([http("h", { url })]))).toEqual([
+        secretHitOf("h", "http", "url", "http.url.userinfo"),
+      ]);
+    },
+  );
+
+  it.each<[string, string]>([
+    ["没有 userinfo", "https://example.test/x"],
+    ["查询串里的 @", "https://example.test/x?email=a@b.com"],
+    ["路径里的 @", "https://example.test/users/@me"],
+    ["纯模板", "{{input.url}}"],
+  ])("http.url 不带 userinfo（%s）→ 不命中", (_label, url) => {
+    expect(secretPathsOf(graphJson([http("h", { url })]))).toEqual([]);
+  });
+
   it.each([
     "Authorization",
     "X-API-Key",
     "api_key",
     "apikey",
     "X-Auth-Token",
+    "X-Auth",
+    "x_auth",
+    "Access-Key",
+    "X-Access-Key",
+    "Private-Key",
+    "Signature",
+    "X-Signature",
+    "Credential",
+    "X-Credentials",
     "Cookie",
     "X-Secret",
     "password",
     "passwd",
-  ])("敏感头名 %s 命中", (key) => {
-    const json = graphJson([http("h", { headers: [{ key, value: "v" }] })]);
-    expect(secretPathsOf(json)).toEqual(["headers[0].value"]);
+  ])("敏感名称 %s 命中（请求头与查询参数共用同一模式）", (key) => {
+    const headers = graphJson([http("h", { headers: [{ key, value: "v" }] })]);
+    const query = graphJson([http("h", { query: [{ key, value: "v" }] })]);
+    expect(secretPathsOf(headers)).toEqual(["headers[0].value"]);
+    expect(secretPathsOf(query)).toEqual(["query[0].value"]);
   });
 
-  it.each(["Content-Type", "Accept", "X-Request-Id", "User-Agent"])(
-    "普通头名 %s 不命中",
-    (key) => {
-      const json = graphJson([http("h", { headers: [{ key, value: "v" }] })]);
-      expect(secretPathsOf(json)).toEqual([]);
-    },
-  );
+  it.each([
+    "Content-Type",
+    "Accept",
+    "X-Request-Id",
+    "User-Agent",
+    "X-Author-Id",
+    "page",
+  ])("普通名称 %s 不命中（auth 只认分隔出来的词，Author… 不算）", (key) => {
+    const json = graphJson([http("h", { headers: [{ key, value: "v" }] })]);
+    expect(secretPathsOf(json)).toEqual([]);
+  });
 
   it("敏感头名的值为空串不命中；auth 为 none 的节点不因 auth 命中", () => {
     const json = graphJson([
@@ -718,27 +968,38 @@ describe("scanEmbeddedSecrets", () => {
     ]);
   });
 
-  it("database 走 dataSourceId 路径（连接参数在元库）→ 不算直配、零命中", () => {
+  it("database 挂了 dataSourceId：host / username 不算直配（连接参数在元库），零命中", () => {
     expect(
       secretPathsOf(graphJson([database("db", { dataSourceId: 5 })])),
     ).toEqual([]);
-    // 引用优先、两者并存（schema 注释）：挂了 dataSourceId 之后残留的直配字段
-    // 也不扫——裁定「只有 dataSourceId 缺席才算直配」
+    // 引用优先、两者并存（schema 注释）：残留的 host / username 也不扫
+    const leftoverIds = database("db", {
+      dataSourceId: 5,
+      host: "h",
+      username: "u",
+    });
+    expect(secretPathsOf(graphJson([leftoverIds]))).toEqual([]);
+  });
+
+  it("database 挂了 dataSourceId 仍残留直配 password：照样命中（死字段也是要发到团队库的口令）", () => {
     const leftover = database("db", {
       dataSourceId: 5,
       host: "h",
       username: "u",
       password: "p",
     });
-    expect(secretPathsOf(graphJson([leftover]))).toEqual([]);
+    expect(scanEmbeddedSecrets(graphJson([leftover]))).toEqual([
+      secretHitOf("db", "database", "password", "database.direct.password"),
+    ]);
   });
 
-  it("空串不算：四种鉴权的值 / 敏感头的值 / email 密码 / webhook 地址 / 直配三字段全空 → 零命中", () => {
+  it("空串不算：三种鉴权的值 / 敏感头的值 / 敏感查询参数的值 / email 密码 / webhook 地址 / 直配三字段全空 → 零命中", () => {
     const json = graphJson([
       http("h1", { auth: { type: "basic", user: "u", password: "" } }),
       http("h2", { auth: { type: "bearer", token: "" } }),
       http("h3", { auth: { type: "header", name: "X-Auth", value: "" } }),
       http("h4", { headers: [{ key: "Authorization", value: "" }] }),
+      http("h5", { query: [{ key: "api_key", value: "" }] }),
       email("mail"),
       notify("hook"),
       database("db"),
@@ -762,6 +1023,8 @@ describe("scanEmbeddedSecrets", () => {
       username: "u",
       webhookUrl: "https://hook.example.test/x",
       headers: [{ key: "Authorization", value: "Bearer x" }],
+      query: [{ key: "api_key", value: "k" }],
+      url: "https://user:pass@example.test/x",
     };
     const json = rawGraph([
       { id: "m1", kind: "mystery", ...looksSecret },
@@ -777,16 +1040,8 @@ describe("scanEmbeddedSecrets", () => {
     expect(secretPathsOf(json)).toEqual(["auth.password", "auth.token"]);
   });
 
-  it("每条命中带节点名与 kind；同一节点多条按清单次序（auth 在 headers 前）", () => {
-    expect(scanEmbeddedSecrets(MIXED_SECRETS)).toEqual([
-      { nodeName: "调用接口", nodeKind: "http", fieldPath: "auth.password" },
-      { nodeName: "调用接口", nodeKind: "http", fieldPath: "headers[0].value" },
-      { nodeName: "发邮件", nodeKind: "email", fieldPath: "password" },
-      { nodeName: "通知", nodeKind: "notify", fieldPath: "webhookUrl" },
-      { nodeName: "查库", nodeKind: "database", fieldPath: "host" },
-      { nodeName: "查库", nodeKind: "database", fieldPath: "username" },
-      { nodeName: "查库", nodeKind: "database", fieldPath: "password" },
-    ]);
+  it("每条命中带节点名与 kind；跨节点按节点次序、同节点内按清单次序（auth 在 headers 前）", () => {
+    expect(scanEmbeddedSecrets(MIXED_SECRETS)).toEqual(MIXED_HITS);
   });
 
   it("节点数组里混进非对象项：跳过不炸", () => {
@@ -812,24 +1067,6 @@ describe("scanEmbeddedSecrets", () => {
   });
 });
 
-/** 各 kind 的裸节点（没有 kind 的清单规则进来时这里会炸——提示补夹具） */
-const BARE_NODES: Record<string, (id: string) => Raw> = {
-  http,
-  email,
-  notify,
-  database,
-};
-
-/** 让清单里的某条规则命中：同 kind 的裸节点上把 path 指到的字段填上非空值
- *  （数组条目规则 headers[].value → 一条 Authorization 头） */
-function nodeHitting(rule: SecretFieldRule): Raw {
-  const base = BARE_NODES[rule.nodeKind]("n");
-  if (rule.path === "headers[].value") {
-    return { ...base, headers: [{ key: "Authorization", value: "v" }] };
-  }
-  return setPath(base, rule.path, "v");
-}
-
 // ─── scanRebindNeeded ───
 
 const lookupOf = (over: Partial<RebindLookup> = {}): RebindLookup => ({
@@ -847,7 +1084,82 @@ const hitOf = (
   hit: boolean,
 ): RebindHit => ({ nodeName, nodeKind, kind, refId, hit });
 
+/** zod schema → 它的对象形状（http 节点是 preprocess 管道：形状在 out 一侧） */
+function shapeOf(schema: unknown): Raw | null {
+  const node = schema as { shape?: unknown; _def?: { out?: unknown } } | null;
+  if (node === null || typeof node !== "object") {
+    return null;
+  }
+  if (isRaw(node.shape)) {
+    return node.shape;
+  }
+  return node._def?.out === undefined ? null : shapeOf(node._def.out);
+}
+
+/** 节点形状里 kind 的字面量（llm 的 kind 带 default 包装，往里剥一层） */
+function kindOf(kind: unknown): string | null {
+  const lit = kind as {
+    value?: unknown;
+    _def?: { innerType?: unknown };
+  } | null;
+  if (typeof lit?.value === "string") {
+    return lit.value;
+  }
+  return lit?._def?.innerType === undefined ? null : kindOf(lit._def.innerType);
+}
+
+/** graph-schema（zod 联合）里每个带某字段的节点种类：字段 → kinds */
+function kindsHaving(fields: string[]): Map<string, Set<string>> {
+  const found = new Map<string, Set<string>>();
+  for (const option of graphNodeSchema.options) {
+    const shape = shapeOf(option);
+    const kind = shape ? kindOf(shape.kind) : null;
+    if (!shape || !kind) {
+      throw new Error(`读不出节点种类：${String(option)}`);
+    }
+    for (const field of fields) {
+      if (field in shape) {
+        const kinds = found.get(field) ?? new Set<string>();
+        kinds.add(kind);
+        found.set(field, kinds);
+      }
+    }
+  }
+  return found;
+}
+
+/** 今天 graph-schema 里带 modelId 的节点种类（守卫读出来的是不是真数据） */
+const MODEL_KINDS_IN_SCHEMA = [
+  "hybridSearch",
+  "imageGen",
+  "intent",
+  "llm",
+  "rerank",
+  "vectorSearch",
+  "vectorize",
+];
+
 describe("scanRebindNeeded", () => {
+  it("漂移守卫：graph-schema 里每个带 modelId / providerId / dataSourceId 字段的节点种类，都在重绑规则的清单里", () => {
+    const found = kindsHaving(["modelId", "providerId", "dataSourceId"]);
+    // 守卫自己得有牙：三张清单都从 schema 里读出来了，且是今天这几个种类
+    expect([...found.keys()].sort()).toEqual([
+      "dataSourceId",
+      "modelId",
+      "providerId",
+    ]);
+    expect([...(found.get("modelId") ?? [])].sort()).toEqual(
+      MODEL_KINDS_IN_SCHEMA,
+    );
+    for (const rule of REFERENCE_RULES) {
+      // 新节点种类带上这类 id 却没进清单 → 这里点名（否则 scanRebindNeeded 静默跳过）
+      const skipped = [...(found.get(rule.field) ?? [])].filter(
+        (kind) => !rule.nodeKinds.has(kind),
+      );
+      expect(skipped, rule.field).toEqual([]);
+    }
+  });
+
   it("llm.modelId：本地有同号 → hit=true；本地没有 → hit=false", () => {
     const json = graphJson([llm("ask", { modelId: 7 })]);
     const expected = hitOf("ask", "llm", "model", 7, true);

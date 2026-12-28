@@ -101,8 +101,9 @@ export interface LocalEntry {
 export interface GraphClosure {
   /** 发现序（深度优先），根图在前；每个成员恰一份 */
   entries: LocalEntry[];
-  /** 本地已不存在的被引图，每个缺失 id 一条：内容是引用它的节点名（图行已
-   *  不在，它自己的名字无从得知；根图自己缺失时没有引用节点，退回 `#<id>`） */
+  /** 本地已不存在的被引图，每个缺失 id 一条：`「引用方图名」 › 「节点名」——被引
+   *  图自己的名字无从得知（行已不在），指给用户该去哪张图的哪个节点处理；根图
+   *  自己缺失时没有引用方，退回 `#<id>` */
   missing: string[];
   /** 有环——某条引用边指回当前路径上的图（菱形汇合不算）；发布中止 */
   cycle: boolean;
@@ -113,6 +114,12 @@ interface SubgraphEdge {
   nodeId: string;
   nodeName: string;
   localRefId: number;
+}
+
+/** 引用方的定位：哪张图的哪个节点指向了它（根图没有引用方） */
+interface Referrer {
+  graphName: string;
+  nodeName: string;
 }
 
 /** 一次闭包行走的全部状态 */
@@ -160,7 +167,7 @@ function createWalk(fetchById: FetchGraphById): Walk {
 async function visitGraph(
   walk: Walk,
   graphId: number,
-  referrerName: string | null,
+  referrer: Referrer | null,
 ): Promise<void> {
   if (walk.onPath.has(graphId)) {
     walk.cycle = true;
@@ -171,7 +178,7 @@ async function visitGraph(
   }
   const row = await loadGraph(walk, graphId);
   if (row === null) {
-    noteMissing(walk, graphId, referrerName);
+    noteMissing(walk, graphId, referrer);
     return;
   }
   await enterGraph(walk, graphId, row);
@@ -188,7 +195,10 @@ async function enterGraph(
   walk.onPath.add(graphId);
   walk.entries.push(await toLocalEntry(walk, row, edges));
   for (const edge of edges) {
-    await visitGraph(walk, edge.localRefId, edge.nodeName);
+    await visitGraph(walk, edge.localRefId, {
+      graphName: row.name,
+      nodeName: edge.nodeName,
+    });
   }
   walk.onPath.delete(graphId);
   walk.finished.add(graphId);
@@ -235,17 +245,22 @@ async function loadGraph(
   return walk.rows.get(graphId) ?? null;
 }
 
-/** 缺失的本地图记名，每个缺失 id 只记一次（先看到的引用节点名） */
+/** 缺失的本地图记名，每个缺失 id 只记一次（先看到的那条引用边） */
 function noteMissing(
   walk: Walk,
   graphId: number,
-  referrerName: string | null,
+  referrer: Referrer | null,
 ): void {
   if (walk.missingIds.has(graphId)) {
     return;
   }
   walk.missingIds.add(graphId);
-  walk.missing.push(referrerName ? referrerName : `#${graphId}`);
+  walk.missing.push(referrer === null ? `#${graphId}` : locatorOf(referrer));
+}
+
+/** 「引用方图名」 › 「节点名」（› 是 U+203A） */
+function locatorOf(referrer: Referrer): string {
+  return `「${referrer.graphName}」 › 「${referrer.nodeName}」`;
 }
 
 /** 图里的子图引用边（subflow / iterate 的 graphId，按节点顺序）。图不是合法
@@ -292,9 +307,10 @@ export interface RewriteResult {
 
 /** 按引用边改写：边按 nodeId 定位本图的 subflow / iterate 节点，把它的 graphId
  *  改成「refCentralId → 拉取方本地 id」。三类边进 unresolved——目标不在本地
- *  （resolve 回 null：用引用名指认）、节点不在图里、节点不是 subflow / iterate
- *  （坏边：引用名加节点 id）。图里没有边对应的 subflow / iterate 节点原样留着、
- *  不报——编排口保证每个引用节点都有边。同一 nodeId 出现多条边时后者覆盖前者 */
+ *  （resolve 回 null 或非整数：用引用名指认）、节点不在图里、节点不是 subflow /
+ *  iterate（坏边：引用名加节点 id）。图里没有边对应的 subflow / iterate 节点
+ *  原样留着、不报——编排口保证每个引用节点都有边。同一 nodeId 出现多条边时
+ *  后者覆盖前者 */
 export function rewriteGraphRefs(
   graphJson: string,
   refs: ReadonlyArray<GraphRefEdge>,
@@ -322,8 +338,9 @@ function indexById(nodes: RawNode[]): Map<string, RawNode> {
   return byId;
 }
 
-/** 改写一条边：节点得在、得是 subflow / iterate、目标得在本地——否则回一句
- *  指认（进 unresolved），图不动 */
+/** 改写一条边：节点得在、得是 subflow / iterate、目标得是本地的整数 id——否则
+ *  回一句指认（进 unresolved），图不动。整数 0 算已解析：编排口的坏边体检用
+ *  () => 0 探测结构，别在这里收紧成正整数 */
 function rewriteRef(
   node: RawNode | undefined,
   ref: GraphRefEdge,
@@ -333,7 +350,7 @@ function rewriteRef(
     return `${refLabel(ref)} (${ref.nodeId})`;
   }
   const localId = resolve(ref.refCentralId);
-  if (typeof localId !== "number") {
+  if (!Number.isInteger(localId)) {
     return refLabel(ref);
   }
   node.graphId = localId;
@@ -350,77 +367,179 @@ function refLabel(ref: GraphRefEdge): string {
 
 // ─── 内嵌密钥检测（设计 §6.6；反目标 A2）───
 
-/** 敏感请求头的头名（不分大小写） */
+/** 敏感名称模式（不分大小写）——请求头与查询参数的键共用：鉴权 / 各种 key /
+ *  token / secret / cookie / 口令 / 签名 / 凭据。宁可多报，不可漏报（auth 只认
+ *  分隔出来的词，Author… 不算） */
 export const SENSITIVE_HEADER_KEY_PATTERN =
-  /authorization|api[-_]?key|token|secret|cookie|password|passwd/i;
+  /authorization|(?:^|[-_])auth(?:$|[-_])|api[-_]?key|access[-_]?key|private[-_]?key|token|secret|cookie|password|passwd|signature|credential/i;
 
-/** 数组条目规则在清单里的写法；命中项的 fieldPath 带下标（headers[2].value） */
-const SENSITIVE_HEADERS_PATH = "headers[].value";
+/** URL 里内嵌账号口令（scheme://user:pass@host）：只看 userinfo 段，路径 /
+ *  查询串里的 @ 不算 */
+export const URL_USERINFO_PATTERN = /^[a-z][a-z0-9+.-]*:\/\/[^/?#\s]+@/i;
 
-/** 内嵌密钥字段清单——「非空即视为敏感」，不做占位符豁免、不做字段级白名单。
- *  path 是节点下的字段路径，与命中的 fieldPath 一致（数组条目规则
- *  headers[].value 除外：命中项带下标）。label 给发布确认对话框用。后续批次
- *  补字段只改这里 */
+/** 内嵌密钥字段清单的一行——「非空即视为敏感」，不做占位符豁免、不做字段级
+ *  白名单。取值形状由字段决定：
+ *  - path 写成 headers[].value / query[].value：键值清单规则——键名敏感且值
+ *    非空的条目命中，fieldPath 带下标（headers[2].value）；
+ *  - 带 pattern：字段值是字符串且匹配才命中；
+ *  - 其余：字段非空即命中，fieldPath 就是 path */
+export interface SecretFieldRule {
+  /** 稳定键：渲染层按它映射 i18n 文案（fieldPath 带下标，当不了键） */
+  rule: string;
+  nodeKind: string;
+  /** 节点下的字段路径 */
+  path: string;
+  /** 给发布确认对话框用的中文短标签 */
+  label: string;
+  /** 只在该字段缺席时才算 */
+  onlyWithout?: string;
+  pattern?: RegExp;
+}
+
+/** 内嵌密钥字段清单（设计 §6.6）。后续批次补字段只改这里——新行要有唯一的
+ *  rule 键。database 直配三字段里 password 不设门：挂了 dataSourceId 之后残留
+ *  的口令照样要发到团队库（反目标 A2） */
 export const SECRET_FIELD_PATHS = [
-  { nodeKind: "http", path: "auth.password", label: "basic 密码" },
-  { nodeKind: "http", path: "auth.token", label: "bearer token" },
-  { nodeKind: "http", path: "auth.value", label: "自定义鉴权头值" },
   {
+    rule: "http.auth.basic.password",
+    nodeKind: "http",
+    path: "auth.password",
+    label: "basic 密码",
+  },
+  {
+    rule: "http.auth.bearer.token",
+    nodeKind: "http",
+    path: "auth.token",
+    label: "bearer token",
+  },
+  {
+    rule: "http.auth.header.value",
+    nodeKind: "http",
+    path: "auth.value",
+    label: "自定义鉴权头值",
+  },
+  {
+    rule: "http.auth.acs3.accessKeySecret",
     nodeKind: "http",
     path: "auth.accessKeySecret",
     label: "ACS3 AccessKeySecret",
   },
-  { nodeKind: "http", path: SENSITIVE_HEADERS_PATH, label: "敏感请求头" },
-  { nodeKind: "email", path: "password", label: "SMTP 密码" },
-  { nodeKind: "notify", path: "webhookUrl", label: "webhook 地址" },
-  { nodeKind: "database", path: "host", label: "数据库主机（直配）" },
-  { nodeKind: "database", path: "username", label: "数据库用户名（直配）" },
-  { nodeKind: "database", path: "password", label: "数据库密码（直配）" },
-] as const;
+  {
+    rule: "http.headers.value",
+    nodeKind: "http",
+    path: "headers[].value",
+    label: "敏感请求头",
+  },
+  {
+    rule: "http.query.value",
+    nodeKind: "http",
+    path: "query[].value",
+    label: "敏感查询参数",
+  },
+  {
+    rule: "http.url.userinfo",
+    nodeKind: "http",
+    path: "url",
+    label: "URL 内嵌账号口令",
+    pattern: URL_USERINFO_PATTERN,
+  },
+  {
+    rule: "email.password",
+    nodeKind: "email",
+    path: "password",
+    label: "SMTP 密码",
+  },
+  {
+    rule: "notify.webhookUrl",
+    nodeKind: "notify",
+    path: "webhookUrl",
+    label: "webhook 地址",
+  },
+  {
+    rule: "database.direct.host",
+    nodeKind: "database",
+    path: "host",
+    label: "数据库主机（直配）",
+    onlyWithout: "dataSourceId",
+  },
+  {
+    rule: "database.direct.username",
+    nodeKind: "database",
+    path: "username",
+    label: "数据库用户名（直配）",
+    onlyWithout: "dataSourceId",
+  },
+  {
+    rule: "database.direct.password",
+    nodeKind: "database",
+    path: "password",
+    label: "数据库密码（直配）",
+  },
+] as const satisfies readonly SecretFieldRule[];
 
-export type SecretFieldRule = (typeof SECRET_FIELD_PATHS)[number];
+/** 清单里的全部 rule 键（字面量联合：渲染层做 i18n 映射表时可拿它查漏） */
+export type SecretRuleId = (typeof SECRET_FIELD_PATHS)[number]["rule"];
+
+/** 键值清单规则的路径写法（headers[].value）→ 清单字段名；其它路径回 null */
+function kvListFieldOf(path: string): string | null {
+  const matched = /^(.+)\[\]\.value$/.exec(path);
+  return matched === null ? null : matched[1];
+}
 
 export interface SecretHit {
   nodeName: string;
   nodeKind: string;
-  /** 节点下的字段路径（清单里的 path；headers 条目带下标） */
+  /** 节点下的字段路径（清单里的 path；键值清单条目带下标） */
   fieldPath: string;
+  /** 命中的清单规则键（SECRET_FIELD_PATHS 里的 rule；同一条规则对不同下标同值） */
+  rule: string;
 }
 
-/** 扫一张图的 graphJson（发布前对闭包里的每张图各调一次）：非空即命中，
- *  未知 kind 零命中 */
+/** 扫一张图的 graphJson（发布前对闭包里的每张图各调一次）：非空即命中，未知
+ *  kind 零命中 */
 export function scanEmbeddedSecrets(graphJson: string): SecretHit[] {
   const { nodes } = parseGraph(graphJson, SCAN_INVALID);
-  return nodes.flatMap((node) =>
-    secretPathsOf(node).map((fieldPath) => secretHit(node, fieldPath)),
+  return nodes.flatMap(secretHitsOf);
+}
+
+/** 这个节点上的全部命中：只看清单里同 kind 的规则（未知 kind 零命中），按清单次序 */
+function secretHitsOf(node: RawNode): SecretHit[] {
+  return SECRET_FIELD_PATHS.filter(
+    (rule) => rule.nodeKind === node.kind,
+  ).flatMap((rule) =>
+    hitPathsOf(node, rule).map((fieldPath) =>
+      secretHit(node, fieldPath, rule.rule),
+    ),
   );
 }
 
-function secretHit(node: RawNode, fieldPath: string): SecretHit {
+function secretHit(node: RawNode, fieldPath: string, rule: string): SecretHit {
   return {
     nodeName: textOf(node.name),
     nodeKind: textOf(node.kind),
     fieldPath,
+    rule,
   };
 }
 
-/** 这个节点上的命中路径：只看清单里同 kind 的规则（未知 kind 零命中），按清单次序 */
-function secretPathsOf(node: RawNode): string[] {
-  return SECRET_FIELD_PATHS.filter(
-    (rule) => rule.nodeKind === node.kind,
-  ).flatMap((rule) => hitPathsOf(node, rule));
-}
-
-/** 一条规则在本节点上的命中路径。database 直配三字段只在没挂 dataSourceId 时
- *  算（连接参数在元库、不在图里） */
+/** 一条规则在本节点上的命中路径。onlyWithout 指的引用字段在场时整条规则不
+ *  生效：database 直配的 host / username 走元库不算直配；残留的 password 不设
+ *  门——死字段也是要发到团队库的口令（反目标 A2） */
 function hitPathsOf(node: RawNode, rule: SecretFieldRule): string[] {
-  if (rule.nodeKind === "database" && typeof node.dataSourceId === "number") {
+  if (rule.onlyWithout !== undefined && isPresent(node[rule.onlyWithout])) {
     return [];
   }
-  if (rule.path === SENSITIVE_HEADERS_PATH) {
-    return sensitiveHeaderPaths(node);
+  const listField = kvListFieldOf(rule.path);
+  if (listField !== null) {
+    return sensitiveKvPaths(node, listField);
   }
-  return isSecretValue(readPath(node, rule.path)) ? [rule.path] : [];
+  const value = readPath(node, rule.path);
+  if (rule.pattern !== undefined) {
+    return typeof value === "string" && rule.pattern.test(value)
+      ? [rule.path]
+      : [];
+  }
+  return isSecretValue(value) ? [rule.path] : [];
 }
 
 /** 点路径取值（auth.password）：中途不是对象回 undefined */
@@ -432,23 +551,29 @@ function readPath(node: RawNode, path: string): unknown {
   return cur;
 }
 
-/** 非空即敏感：字符串看非空；其它非 null / undefined 的值（畸变数据）同样算 */
-function isSecretValue(value: unknown): boolean {
-  return value !== undefined && value !== null && value !== "";
+/** 有值（不是 undefined / null） */
+function isPresent(value: unknown): boolean {
+  return value !== undefined && value !== null;
 }
 
-/** headers[] 里头名敏感且值非空的条目 → 带下标的路径 */
-function sensitiveHeaderPaths(node: RawNode): string[] {
-  if (!Array.isArray(node.headers)) {
+/** 非空即敏感：字符串看非空；其它有值的（畸变数据）同样算 */
+function isSecretValue(value: unknown): boolean {
+  return isPresent(value) && value !== "";
+}
+
+/** 键值清单（headers / query）里键名敏感且值非空的条目 → 带下标的路径 */
+function sensitiveKvPaths(node: RawNode, field: string): string[] {
+  const entries = node[field];
+  if (!Array.isArray(entries)) {
     return [];
   }
-  return node.headers.flatMap((entry, index) => {
+  return entries.flatMap((entry, index) => {
     const sensitive =
       isRawNode(entry) &&
       typeof entry.key === "string" &&
       SENSITIVE_HEADER_KEY_PATTERN.test(entry.key) &&
       isSecretValue(entry.value);
-    return sensitive ? [`headers[${index}].value`] : [];
+    return sensitive ? [`${field}[${index}].value`] : [];
   });
 }
 
@@ -491,8 +616,9 @@ const DATA_SOURCE_REF_KINDS: ReadonlySet<unknown> = new Set(["database"]);
  *  可以不同）；纯模板（{{input.path}}）不以这些开头，自然不算 */
 const ABSOLUTE_PATH_PATTERN = /^(?:[A-Za-z]:[\\/]|\\\\|\/)/;
 
-/** 本地引用规则：字段 → 清单 kind、带这个字段的节点 kind、查哪张表 */
-const REFERENCE_RULES = [
+/** 本地引用规则：字段 → 清单 kind、带这个字段的节点 kind、查哪张表。新增带
+ *  这些 id 的节点种类时同步 nodeKinds（漂移守卫在单测里对着 graph-schema 核） */
+export const REFERENCE_RULES = [
   {
     field: "modelId",
     kind: "model",

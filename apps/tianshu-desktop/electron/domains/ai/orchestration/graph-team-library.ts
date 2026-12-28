@@ -1,0 +1,568 @@
+/**
+ * 工作流团队共享的主进程纯函数（设计 2026-12-28-graph-team-library-design.md：
+ * §6.1 闭包解析 / §6.4.3 引用重写 / §6.6 内嵌密钥 / §6.7 重绑清单 / §8 L5）。
+ * 只吃 graphJson 字符串与注入的取数 / 查表闭包，不碰 Prisma / IPC / Electron
+ * ——发布与拉取的编排在 IPC 层。三条口径贯穿全文件：
+ * - 落库的图恒为合法 JSON（保存口校验过才落库），「不是合法 JSON」是不变量
+ *   违约：一律抛带码的 Error，不猜不吞（密钥扫描宁可抛也不放行——反目标 A2）。
+ * - 闭包解析走 validateGraph：过不了校验的图发上去，拉取方落地前同样过不了
+ *   校验（§6.4.3），等于往中心库放毒，发布前就拦。
+ * - 两个扫描与引用重写吃裸数据（JSON.parse 后鸭子类型读字段）：未知 kind、
+ *   畸变字段不当命中、不动。
+ */
+import { validateGraph, type GraphNode } from "@tianshu/core/graph-schema";
+
+// ─── 公共：带码错误与裸节点 ───
+
+const CLOSURE_INVALID = "GRAPH_LIB_CLOSURE_INVALID_GRAPH";
+const REWRITE_INVALID = "GRAPH_LIB_REWRITE_INVALID_GRAPH";
+const SCAN_INVALID = "GRAPH_LIB_SCAN_INVALID_GRAPH";
+
+/** 不变量违约的带码错误：消息 = 码 + 定位（哪张图）+ 原因 */
+function invalidGraph(code: string, where: string, reason: unknown): Error {
+  const detail = reason instanceof Error ? reason.message : String(reason);
+  return new Error(`${code}: ${where}: ${detail}`, { cause: reason });
+}
+
+/** JSON.parse 的带码包装 */
+function parseJson(text: string, code: string, where: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch (e) {
+    throw invalidGraph(code, where, e);
+  }
+}
+
+/** graphJson 里的节点裸形状（扫描 / 重写不经 zod：未知 kind、畸变字段不当命中） */
+interface RawNode {
+  [field: string]: unknown;
+}
+
+function isRawNode(value: unknown): value is RawNode {
+  return typeof value === "object" && value !== null;
+}
+
+/** 节点名 / kind 取成字符串（畸变数据回空串，不炸） */
+function textOf(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+interface ParsedGraph {
+  /** 顶层对象本体——重写后原样序列化回去 */
+  raw: Record<string, unknown>;
+  nodes: RawNode[];
+}
+
+/** graphJson → 顶层对象本体 + 节点数组。不是合法 JSON、或顶层不是带 nodes 数组
+ *  的对象 → 抛带码的 Error（落库的图恒合法）；节点数组里的非对象项跳过 */
+function parseGraph(graphJson: string, code: string): ParsedGraph {
+  const raw = parseJson(graphJson, code, "graphJson");
+  const nodes = isRawNode(raw) ? raw.nodes : undefined;
+  if (!Array.isArray(nodes)) {
+    throw invalidGraph(code, "graphJson", "顶层不是带 nodes 数组的对象");
+  }
+  return {
+    raw: raw as Record<string, unknown>,
+    nodes: nodes.filter(isRawNode),
+  };
+}
+
+// ─── 闭包解析（设计 §6.1，发布前）───
+
+/** 闭包取数：按本地 id 取图行；图已不在本地（删了）回 null */
+export interface ClosureGraphRecord {
+  id: number;
+  name: string;
+  /** 库列可空 */
+  description: string | null;
+  /** 落库的那一串——原样进发布载荷，不重新序列化 */
+  graphJson: string;
+}
+
+export type FetchGraphById = (id: number) => Promise<ClosureGraphRecord | null>;
+
+/** 本图里的一条子图引用边：哪个节点引用了哪个本地图 */
+export interface LocalRef {
+  nodeId: string;
+  localRefId: number;
+  /** 被引图的名字（取数回的名字）；被引图缺失时留空——报错由 missing 负责 */
+  refName: string;
+}
+
+/** 闭包里的一个成员 */
+export interface LocalEntry {
+  localId: number;
+  name: string;
+  description: string | null;
+  graphJson: string;
+  refs: LocalRef[];
+}
+
+export interface GraphClosure {
+  /** 发现序（深度优先），根图在前；每个成员恰一份 */
+  entries: LocalEntry[];
+  /** 本地已不存在的被引图，每个缺失 id 一条：内容是引用它的节点名（图行已
+   *  不在，它自己的名字无从得知；根图自己缺失时没有引用节点，退回 `#<id>`） */
+  missing: string[];
+  /** 有环——某条引用边指回当前路径上的图（菱形汇合不算）；发布中止 */
+  cycle: boolean;
+}
+
+/** 图内的引用边（节点名也带上：被引图缺失时拿它报名） */
+interface SubgraphEdge {
+  nodeId: string;
+  nodeName: string;
+  localRefId: number;
+}
+
+/** 一次闭包行走的全部状态 */
+interface Walk {
+  fetchById: FetchGraphById;
+  /** 取数缓存：每个本地 id 至多取一次 */
+  rows: Map<number, ClosureGraphRecord | null>;
+  entries: LocalEntry[];
+  missing: string[];
+  missingIds: Set<number>;
+  /** 灰集：当前深度优先路径上的图 */
+  onPath: Set<number>;
+  /** 黑集：子树已走完的图 */
+  finished: Set<number>;
+  cycle: boolean;
+}
+
+/** 从根图出发收齐子图引用闭包（深度优先）。闭包之外的事都不管：中心映射 /
+ *  同名对齐 / 密钥闸在编排口。发现环后不中断遍历——entries / missing 照给全，
+ *  编排口按 cycle 优先阻断。取数自己抛错原样上抛（意外失败才抛） */
+export async function resolveGraphClosure(
+  rootGraphId: number,
+  fetchGraphById: FetchGraphById,
+): Promise<GraphClosure> {
+  const walk = createWalk(fetchGraphById);
+  await visitGraph(walk, rootGraphId, null);
+  return { entries: walk.entries, missing: walk.missing, cycle: walk.cycle };
+}
+
+function createWalk(fetchById: FetchGraphById): Walk {
+  return {
+    fetchById,
+    rows: new Map(),
+    entries: [],
+    missing: [],
+    missingIds: new Set(),
+    onPath: new Set(),
+    finished: new Set(),
+    cycle: false,
+  };
+}
+
+/** 走一张图：在当前路径上 = 回边（记环，§6.1.3）；子树已走完 = 菱形汇合
+ *  （不是环）；本地缺失记名后返回，其余分支照常走完 */
+async function visitGraph(
+  walk: Walk,
+  graphId: number,
+  referrerName: string | null,
+): Promise<void> {
+  if (walk.onPath.has(graphId)) {
+    walk.cycle = true;
+    return;
+  }
+  if (walk.finished.has(graphId)) {
+    return;
+  }
+  const row = await loadGraph(walk, graphId);
+  if (row === null) {
+    noteMissing(walk, graphId, referrerName);
+    return;
+  }
+  await enterGraph(walk, graphId, row);
+}
+
+/** 走进一张取到了的图：入灰集、登记闭包成员（先把各条边的被引图名取齐）、
+ *  逐条引用边下钻、出灰集入黑集。路径集合按请求 id 记（取数回的行 id 相同） */
+async function enterGraph(
+  walk: Walk,
+  graphId: number,
+  row: ClosureGraphRecord,
+): Promise<void> {
+  const edges = subgraphEdgesOf(row);
+  walk.onPath.add(graphId);
+  walk.entries.push(await toLocalEntry(walk, row, edges));
+  for (const edge of edges) {
+    await visitGraph(walk, edge.localRefId, edge.nodeName);
+  }
+  walk.onPath.delete(graphId);
+  walk.finished.add(graphId);
+}
+
+/** 闭包成员：图行 + 引用边（边的 refName 取被引图的名字，被引图缺失留空） */
+async function toLocalEntry(
+  walk: Walk,
+  row: ClosureGraphRecord,
+  edges: SubgraphEdge[],
+): Promise<LocalEntry> {
+  const refs: LocalRef[] = [];
+  for (const edge of edges) {
+    refs.push(toLocalRef(edge, await loadGraph(walk, edge.localRefId)));
+  }
+  return {
+    localId: row.id,
+    name: row.name,
+    description: row.description,
+    graphJson: row.graphJson,
+    refs,
+  };
+}
+
+function toLocalRef(
+  edge: SubgraphEdge,
+  target: ClosureGraphRecord | null,
+): LocalRef {
+  return {
+    nodeId: edge.nodeId,
+    localRefId: edge.localRefId,
+    refName: target === null ? "" : target.name,
+  };
+}
+
+/** 取一行（带缓存：每个本地 id 至多取一次）；不在了回 null */
+async function loadGraph(
+  walk: Walk,
+  graphId: number,
+): Promise<ClosureGraphRecord | null> {
+  if (!walk.rows.has(graphId)) {
+    walk.rows.set(graphId, await walk.fetchById(graphId));
+  }
+  return walk.rows.get(graphId) ?? null;
+}
+
+/** 缺失的本地图记名，每个缺失 id 只记一次（先看到的引用节点名） */
+function noteMissing(
+  walk: Walk,
+  graphId: number,
+  referrerName: string | null,
+): void {
+  if (walk.missingIds.has(graphId)) {
+    return;
+  }
+  walk.missingIds.add(graphId);
+  walk.missing.push(referrerName ? referrerName : `#${graphId}`);
+}
+
+/** 图里的子图引用边（subflow / iterate 的 graphId，按节点顺序）。图不是合法
+ *  JSON、或过不了 validateGraph → 抛（落库图恒合法；过不了校验的图发上去，
+ *  拉取方落地前同样过不了校验，等于往中心库放毒） */
+function subgraphEdgesOf(row: ClosureGraphRecord): SubgraphEdge[] {
+  const where = `graph ${row.id}`;
+  const validated = validateGraph(
+    parseJson(row.graphJson, CLOSURE_INVALID, where),
+  );
+  if (!validated.ok) {
+    const codes = validated.issues.map((issue) => issue.code).join("; ");
+    throw invalidGraph(CLOSURE_INVALID, where, codes);
+  }
+  return validated.value.nodes.flatMap(subgraphEdgeOf);
+}
+
+/** 单节点 → 引用边（subflow / iterate 之外回空） */
+function subgraphEdgeOf(node: GraphNode): SubgraphEdge[] {
+  if (node.kind !== "subflow" && node.kind !== "iterate") {
+    return [];
+  }
+  return [{ nodeId: node.id, nodeName: node.name, localRefId: node.graphId }];
+}
+
+// ─── 引用重写（设计 §6.4.3，拉取落地前）───
+
+/** 中心条目上的一条引用边（refsJson 的形状）；refName 可缺省——指认时退回中心 id */
+export interface GraphRefEdge {
+  nodeId: string;
+  refCentralId: string;
+  refName?: string;
+}
+
+export type ResolveCentral = (centralId: string) => number | null;
+
+export interface RewriteResult {
+  /** 改写后的图（JSON.stringify 回写；除被改写节点的 graphId 外逐值不变）。
+   *  改写后仍须由调用方过 validateGraph——不过不落地（§6.4.3「坏包不落地」） */
+  graphJson: string;
+  /** 没能落地的引用边，每条一句给人看的指认；非空 = 调用方整组失败 */
+  unresolved: string[];
+}
+
+/** 按引用边改写：边按 nodeId 定位本图的 subflow / iterate 节点，把它的 graphId
+ *  改成「refCentralId → 拉取方本地 id」。三类边进 unresolved——目标不在本地
+ *  （resolve 回 null：用引用名指认）、节点不在图里、节点不是 subflow / iterate
+ *  （坏边：引用名加节点 id）。图里没有边对应的 subflow / iterate 节点原样留着、
+ *  不报——编排口保证每个引用节点都有边。同一 nodeId 出现多条边时后者覆盖前者 */
+export function rewriteGraphRefs(
+  graphJson: string,
+  refs: ReadonlyArray<GraphRefEdge>,
+  resolve: ResolveCentral,
+): RewriteResult {
+  const { raw, nodes } = parseGraph(graphJson, REWRITE_INVALID);
+  const byId = indexById(nodes);
+  const unresolved: string[] = [];
+  for (const ref of refs) {
+    const problem = rewriteRef(byId.get(ref.nodeId), ref, resolve);
+    if (problem !== null) {
+      unresolved.push(problem);
+    }
+  }
+  return { graphJson: JSON.stringify(raw), unresolved };
+}
+
+function indexById(nodes: RawNode[]): Map<string, RawNode> {
+  const byId = new Map<string, RawNode>();
+  for (const node of nodes) {
+    if (typeof node.id === "string") {
+      byId.set(node.id, node);
+    }
+  }
+  return byId;
+}
+
+/** 改写一条边：节点得在、得是 subflow / iterate、目标得在本地——否则回一句
+ *  指认（进 unresolved），图不动 */
+function rewriteRef(
+  node: RawNode | undefined,
+  ref: GraphRefEdge,
+  resolve: ResolveCentral,
+): string | null {
+  if (!node || !isSubgraphNode(node)) {
+    return `${refLabel(ref)} (${ref.nodeId})`;
+  }
+  const localId = resolve(ref.refCentralId);
+  if (typeof localId !== "number") {
+    return refLabel(ref);
+  }
+  node.graphId = localId;
+  return null;
+}
+
+function isSubgraphNode(node: RawNode): boolean {
+  return node.kind === "subflow" || node.kind === "iterate";
+}
+
+function refLabel(ref: GraphRefEdge): string {
+  return ref.refName ? ref.refName : ref.refCentralId;
+}
+
+// ─── 内嵌密钥检测（设计 §6.6；反目标 A2）───
+
+/** 敏感请求头的头名（不分大小写） */
+export const SENSITIVE_HEADER_KEY_PATTERN =
+  /authorization|api[-_]?key|token|secret|cookie|password|passwd/i;
+
+/** 数组条目规则在清单里的写法；命中项的 fieldPath 带下标（headers[2].value） */
+const SENSITIVE_HEADERS_PATH = "headers[].value";
+
+/** 内嵌密钥字段清单——「非空即视为敏感」，不做占位符豁免、不做字段级白名单。
+ *  path 是节点下的字段路径，与命中的 fieldPath 一致（数组条目规则
+ *  headers[].value 除外：命中项带下标）。label 给发布确认对话框用。后续批次
+ *  补字段只改这里 */
+export const SECRET_FIELD_PATHS = [
+  { nodeKind: "http", path: "auth.password", label: "basic 密码" },
+  { nodeKind: "http", path: "auth.token", label: "bearer token" },
+  { nodeKind: "http", path: "auth.value", label: "自定义鉴权头值" },
+  {
+    nodeKind: "http",
+    path: "auth.accessKeySecret",
+    label: "ACS3 AccessKeySecret",
+  },
+  { nodeKind: "http", path: SENSITIVE_HEADERS_PATH, label: "敏感请求头" },
+  { nodeKind: "email", path: "password", label: "SMTP 密码" },
+  { nodeKind: "notify", path: "webhookUrl", label: "webhook 地址" },
+  { nodeKind: "database", path: "host", label: "数据库主机（直配）" },
+  { nodeKind: "database", path: "username", label: "数据库用户名（直配）" },
+  { nodeKind: "database", path: "password", label: "数据库密码（直配）" },
+] as const;
+
+export type SecretFieldRule = (typeof SECRET_FIELD_PATHS)[number];
+
+export interface SecretHit {
+  nodeName: string;
+  nodeKind: string;
+  /** 节点下的字段路径（清单里的 path；headers 条目带下标） */
+  fieldPath: string;
+}
+
+/** 扫一张图的 graphJson（发布前对闭包里的每张图各调一次）：非空即命中，
+ *  未知 kind 零命中 */
+export function scanEmbeddedSecrets(graphJson: string): SecretHit[] {
+  const { nodes } = parseGraph(graphJson, SCAN_INVALID);
+  return nodes.flatMap((node) =>
+    secretPathsOf(node).map((fieldPath) => secretHit(node, fieldPath)),
+  );
+}
+
+function secretHit(node: RawNode, fieldPath: string): SecretHit {
+  return {
+    nodeName: textOf(node.name),
+    nodeKind: textOf(node.kind),
+    fieldPath,
+  };
+}
+
+/** 这个节点上的命中路径：只看清单里同 kind 的规则（未知 kind 零命中），按清单次序 */
+function secretPathsOf(node: RawNode): string[] {
+  return SECRET_FIELD_PATHS.filter(
+    (rule) => rule.nodeKind === node.kind,
+  ).flatMap((rule) => hitPathsOf(node, rule));
+}
+
+/** 一条规则在本节点上的命中路径。database 直配三字段只在没挂 dataSourceId 时
+ *  算（连接参数在元库、不在图里） */
+function hitPathsOf(node: RawNode, rule: SecretFieldRule): string[] {
+  if (rule.nodeKind === "database" && typeof node.dataSourceId === "number") {
+    return [];
+  }
+  if (rule.path === SENSITIVE_HEADERS_PATH) {
+    return sensitiveHeaderPaths(node);
+  }
+  return isSecretValue(readPath(node, rule.path)) ? [rule.path] : [];
+}
+
+/** 点路径取值（auth.password）：中途不是对象回 undefined */
+function readPath(node: RawNode, path: string): unknown {
+  let cur: unknown = node;
+  for (const key of path.split(".")) {
+    cur = isRawNode(cur) ? cur[key] : undefined;
+  }
+  return cur;
+}
+
+/** 非空即敏感：字符串看非空；其它非 null / undefined 的值（畸变数据）同样算 */
+function isSecretValue(value: unknown): boolean {
+  return value !== undefined && value !== null && value !== "";
+}
+
+/** headers[] 里头名敏感且值非空的条目 → 带下标的路径 */
+function sensitiveHeaderPaths(node: RawNode): string[] {
+  if (!Array.isArray(node.headers)) {
+    return [];
+  }
+  return node.headers.flatMap((entry, index) => {
+    const sensitive =
+      isRawNode(entry) &&
+      typeof entry.key === "string" &&
+      SENSITIVE_HEADER_KEY_PATTERN.test(entry.key) &&
+      isSecretValue(entry.value);
+    return sensitive ? [`headers[${index}].value`] : [];
+  });
+}
+
+// ─── 模型引用重绑清单（设计 §6.7；§8 L4 / L5）───
+
+/** 本地三类表的存在性查询（编排口按本地 model / provider / dataSourceConfig 装配） */
+export interface RebindLookup {
+  hasModel(id: number): boolean;
+  hasProvider(id: number): boolean;
+  hasDataSource(id: number): boolean;
+}
+
+export interface RebindHit {
+  nodeName: string;
+  nodeKind: string;
+  kind: "model" | "provider" | "dataSource" | "localPath";
+  /** 引用的本地 id（localPath 项为 null） */
+  refId: number | null;
+  /** 本地是否命中（localPath 项恒 false——无 id 可查，只提示）。命中 ≠ 语义
+   *  正确：同号可能是别的模型，清单只提示核对（§8 L4） */
+  hit: boolean;
+}
+
+/** 带 modelId 的节点（graph-schema：llm / intent / imageGen / vectorize /
+ *  vectorSearch / hybridSearch / rerank） */
+const MODEL_REF_KINDS: ReadonlySet<unknown> = new Set([
+  "llm",
+  "intent",
+  "imageGen",
+  "vectorize",
+  "vectorSearch",
+  "hybridSearch",
+  "rerank",
+]);
+/** 带 providerId 的节点（只有 imageGen） */
+const PROVIDER_REF_KINDS: ReadonlySet<unknown> = new Set(["imageGen"]);
+/** 带 dataSourceId 的节点（只有 database） */
+const DATA_SOURCE_REF_KINDS: ReadonlySet<unknown> = new Set(["database"]);
+/** 本机绝对路径：Windows 盘符 / UNC / POSIX——不分平台判（发布方与拉取方平台
+ *  可以不同）；纯模板（{{input.path}}）不以这些开头，自然不算 */
+const ABSOLUTE_PATH_PATTERN = /^(?:[A-Za-z]:[\\/]|\\\\|\/)/;
+
+/** 本地引用规则：字段 → 清单 kind、带这个字段的节点 kind、查哪张表 */
+const REFERENCE_RULES = [
+  {
+    field: "modelId",
+    kind: "model",
+    nodeKinds: MODEL_REF_KINDS,
+    exists: "hasModel",
+  },
+  {
+    field: "providerId",
+    kind: "provider",
+    nodeKinds: PROVIDER_REF_KINDS,
+    exists: "hasProvider",
+  },
+  {
+    field: "dataSourceId",
+    kind: "dataSource",
+    nodeKinds: DATA_SOURCE_REF_KINDS,
+    exists: "hasDataSource",
+  },
+] as const;
+
+/** 拉取落地后扫出「需核对 / 重绑」清单（§6.7）：节点上的本地引用（模型在前、
+ *  服务商次之、数据源最后）与 http 节点的本机绝对路径（L5） */
+export function scanRebindNeeded(
+  graphJson: string,
+  lookup: RebindLookup,
+): RebindHit[] {
+  const { nodes } = parseGraph(graphJson, SCAN_INVALID);
+  return nodes.flatMap((node) => rebindHitsOf(node, lookup));
+}
+
+function rebindHitsOf(node: RawNode, lookup: RebindLookup): RebindHit[] {
+  const localPath = node.kind === "http" && isLocalAbsolutePath(node);
+  return [
+    ...referenceHitsOf(node, lookup),
+    ...(localPath ? [rebindHit(node, "localPath", null, false)] : []),
+  ];
+}
+
+/** 字段是数字、节点 kind 在规则的清单里才算（未知 kind 不算）；查表经 lookup
+ *  的方法调用（保留 this） */
+function referenceHitsOf(node: RawNode, lookup: RebindLookup): RebindHit[] {
+  return REFERENCE_RULES.flatMap((rule) => {
+    const refId = node[rule.field];
+    if (!rule.nodeKinds.has(node.kind) || typeof refId !== "number") {
+      return [];
+    }
+    return [rebindHit(node, rule.kind, refId, lookup[rule.exists](refId))];
+  });
+}
+
+function rebindHit(
+  node: RawNode,
+  kind: RebindHit["kind"],
+  refId: number | null,
+  hit: boolean,
+): RebindHit {
+  return {
+    nodeName: textOf(node.name),
+    nodeKind: textOf(node.kind),
+    kind,
+    refId,
+    hit,
+  };
+}
+
+/** http 节点的 binary 请求体是本机绝对路径（§8 L5：跨机器无意义，只提示不改写） */
+function isLocalAbsolutePath(node: RawNode): boolean {
+  return (
+    node.bodyType === "binary" &&
+    typeof node.body === "string" &&
+    ABSOLUTE_PATH_PATTERN.test(node.body)
+  );
+}

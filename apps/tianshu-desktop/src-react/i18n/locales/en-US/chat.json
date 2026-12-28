@@ -1760,7 +1760,9 @@
         "alreadyMirrored": "This workflow already mirrors a team entry; there is nothing to publish",
         "notMirror": "This workflow has no linked team entry; refresh the list and try again",
         "notFound": "This entry is no longer in the team library",
-        "localChangedDuringPull": "A local workflow changed while pulling; please try again"
+        "localChangedDuringPull": "A local workflow changed while pulling; please try again",
+        "invalidGraph": "A workflow in the team library is invalid and can't be pulled.",
+        "cycle": "The team workflows reference each other in a cycle."
       },
       "listSep": ", ",
       "published": "Published {{count}} workflow(s) to the team",

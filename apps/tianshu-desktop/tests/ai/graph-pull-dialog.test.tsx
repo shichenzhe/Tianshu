@@ -8,10 +8,13 @@
  * - 覆盖确认（P-58 快路径）：本机已有镜像且本地有未同步改动（localChanged / diverged）的
  *   条目点「拉取」→ 确认框（与行菜单「拉取更新」同一个框，带「本地未同步的改动会丢失」）、
  *   通道没被调；「取消」/ Esc → 不调、关框、焦点回到那一行的「拉取」；「确认拉取更新」→
- *   通道恰一次、入参带 confirmOverwrite: true（不带 mirrorGraphId）、结果仍由对话框自己的
- *   摘要呈现；确认后焦点回到那一行的「拉取」（C8：按钮在途禁用，等在途结束才聚焦）
- * - 覆盖闸（P-62）：客户端看不出要确认的条目直接拉，通道回 needOverwriteConfirm → 开确认
- *   框点名这些本机工作流；确认 → 带 confirmOverwrite: true 再调一次；取消不重发
+ *   入参不带 confirmOverwrite（裁定 P-66：带了会把闭包成员的改动不点名地覆盖掉）、通道
+ *   恰一次（没被闸拦）、结果仍由对话框自己的摘要呈现；确认后焦点回到那一行的「拉取」
+ *   （C8：按钮在途禁用，等在途结束才聚焦）
+ * - 覆盖闸（P-62 / P-66）：通道回 needOverwriteConfirm 时三入口共用 lib/graph-team-overwrite
+ *   的规则——客户端没确认过根图的（直接拉）→ 开确认框点名全部名字，确认 → 带
+ *   confirmOverwrite: true 再调一次，取消不重发；已确认过根图的（P-58 的确认之后）→ 名单
+ *   去掉根图，只剩根图就不再弹、直接带 true 重发一次，还有别的才弹一次只列别的
  * - 镜像状态不可用 fail-closed（P-59）：状态查询没回 / reject → 全部「拉取」禁用 + 理由
  *   （role=status）+「重试」、「删除」照常、通道不调；状态到了 / 零本地图 / 刷新失败但有
  *   陈旧数据 → 可用
@@ -66,11 +69,16 @@ import "../../src-react/i18n";
 import type { ConnectionView } from "../../src-react/domains/ai/server/api/server.api";
 import { useHostStore } from "../../src-react/domains/ai/host-routing/host.store";
 import {
+  mirrorGraphIdOf,
   mirrorStateOfEntry,
   needsPullConfirm,
   pulledCounts,
   type GraphTeamStatusRow,
 } from "../../src-react/domains/ai/orchestration/api/graph-team-library.api";
+import {
+  askedOverwriteNames,
+  unconfirmedOverwriteNames,
+} from "../../src-react/domains/ai/orchestration/lib/graph-team-overwrite";
 import GraphListView from "../../src-react/domains/ai/orchestration/views/GraphListView";
 
 // —— 夹具 ——
@@ -338,6 +346,50 @@ describe("mirrorStateOfEntry / needsPullConfirm（裁定 P-58）", () => {
       ]),
     ).toEqual({ created: 1, updated: 2 });
   });
+
+  it("mirrorGraphIdOf：按 centralId 找到镜像行的 graphId；没有 / 表不在手 → undefined", () => {
+    expect(mirrorGraphIdOf(STATUS, "gl-3")).toBe(3);
+    expect(mirrorGraphIdOf(STATUS, "gl-9")).toBeUndefined();
+    expect(mirrorGraphIdOf(undefined, "gl-3")).toBeUndefined();
+  });
+
+  it("unconfirmedOverwriteNames（裁定 P-66）：已确认过根图的去掉根图（只看第一个名字——主进程根在前）；没确认过 / 根不在首位 / 根名不知道 → 原样给", () => {
+    const root = { confirmed: true, name: "本地有改" };
+    expect(unconfirmedOverwriteNames(["本地有改"], root)).toEqual([]);
+    expect(unconfirmedOverwriteNames(["本地有改", "子流程"], root)).toEqual([
+      "子流程",
+    ]);
+    // 没确认过根图：名单原样
+    expect(
+      unconfirmedOverwriteNames(["本地有改", "子流程"], {
+        confirmed: false,
+        name: "本地有改",
+      }),
+    ).toEqual(["本地有改", "子流程"]);
+    // 根不在名单里（只有别的图有改动）：第一个哪怕同名也不动它
+    expect(unconfirmedOverwriteNames(["子流程"], root)).toEqual(["子流程"]);
+    expect(unconfirmedOverwriteNames(["别的", "本地有改"], root)).toEqual([
+      "别的",
+      "本地有改",
+    ]);
+    // 根名不知道（镜像行还没对上图）：宁多问一次
+    expect(
+      unconfirmedOverwriteNames(["本地有改"], {
+        confirmed: true,
+        name: undefined,
+      }),
+    ).toEqual(["本地有改"]);
+    expect(unconfirmedOverwriteNames([], root)).toEqual([]);
+  });
+
+  it("askedOverwriteNames：闸的结局取名；别的结局 / 没回包 → null", () => {
+    expect(
+      askedOverwriteNames({ needOverwriteConfirm: { names: ["a"] } }),
+    ).toEqual(["a"]);
+    expect(askedOverwriteNames({ detached: true })).toBeNull();
+    expect(askedOverwriteNames(LANDED)).toBeNull();
+    expect(askedOverwriteNames(null)).toBeNull();
+  });
 });
 
 // —— 对话框：覆盖确认 ——
@@ -407,7 +459,7 @@ describe("从团队拉取：对本地有未同步改动的镜像先确认（裁�
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   });
 
-  it("「确认拉取更新」（P-58 快路径）：通道恰一次、入参 { centralId, connId, confirmOverwrite: true }（不带 mirrorGraphId）；结果仍由对话框自己的摘要呈现；焦点回到那一行的「拉取」（C8）", async () => {
+  it("「确认拉取更新」（P-58 快路径）：入参 { centralId, connId } 不带 confirmOverwrite（裁定 P-66）、通道恰一次（没被闸拦）；结果仍由对话框自己的摘要呈现；焦点回到那一行的「拉取」（C8）", async () => {
     stub({ [PULL_CHANNEL]: LANDED });
     renderPage();
     await settle();
@@ -420,10 +472,18 @@ describe("从团队拉取：对本地有未同步改动的镜像先确认（裁�
       expect(invoke).toHaveBeenCalledWith(PULL_CHANNEL, {
         centralId: "gl-3",
         connId: "c1",
-        confirmOverwrite: true,
       }),
     );
+    await waitFor(() =>
+      expect(
+        within(dialog).queryByText("已拉取 1 个工作流（新建 0 / 更新 1）"),
+      ).toBeTruthy(),
+    );
     expect(callsOf(PULL_CHANNEL)).toHaveLength(1);
+    expect(callsOf(PULL_CHANNEL)[0][1]).toEqual({
+      centralId: "gl-3",
+      connId: "c1",
+    });
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     // 不是 toast + 只看结果对话框那条呈现：摘要出在拉取对话框里，没有第二个对话框
     expect(
@@ -575,6 +635,140 @@ describe("从团队拉取：通道回覆盖闸时点名本机工作流（裁定 
     expect(screen.getByRole("dialog", { name: PULL_TITLE })).toBeTruthy();
     expect(within(dialog).queryByTestId("pull-result")).toBeNull();
     await waitFor(() => expect(document.activeElement).toBe(pull));
+  });
+});
+
+// —— 对话框：已确认过根图之后闸点名（裁定 P-66） ——
+
+describe("从团队拉取：P-58 确认之后闸点名——已确认过的根图不再问（裁定 P-66）", () => {
+  /** 行 3「本地有改」的镜像行就叫「本地有改」：第一次不带 confirmOverwrite 的拉取回闸、第二次落地 */
+  function stubGate(names: string[]) {
+    let asked = false;
+    stub({
+      [PULL_CHANNEL]: (input: { confirmOverwrite?: boolean }) => {
+        if (input.confirmOverwrite !== true && !asked) {
+          asked = true;
+          return Promise.resolve({ needOverwriteConfirm: { names } });
+        }
+        return Promise.resolve(LANDED);
+      },
+    });
+  }
+
+  it("(a) 根图已确认 + 名单只有根：不再弹、直接带 confirmOverwrite: true 重发恰一次；结果呈现、焦点回到「拉取」", async () => {
+    stubGate(["本地有改"]);
+    renderPage();
+    await settle();
+    const dialog = await openPullDialog();
+    const pull = pullOf(dialog, "gl-3");
+    fireEvent.click(pull);
+    fireEvent.click(buttonNamed(await updateConfirm(), CONFIRM_PULL));
+    await waitFor(() =>
+      expect(
+        within(dialog).queryByText("已拉取 1 个工作流（新建 0 / 更新 1）"),
+      ).toBeTruthy(),
+    );
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    // 给结局处理之后的微任务一个回合再数：始终两次——第一次不带标记，第二次带
+    await tick();
+    expect(callsOf(PULL_CHANNEL)).toHaveLength(2);
+    expect(callsOf(PULL_CHANNEL)[0][1]).toEqual({
+      centralId: "gl-3",
+      connId: "c1",
+    });
+    expect(callsOf(PULL_CHANNEL)[1][1]).toEqual({
+      centralId: "gl-3",
+      connId: "c1",
+      confirmOverwrite: true,
+    });
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    await waitFor(() => expect(document.activeElement).toBe(pull));
+  });
+
+  it("(b) 名单含根与子：只弹一次、只列子流程；确认 → 带 confirmOverwrite: true 再调一次（共两次）", async () => {
+    stubGate(["本地有改", "子流程"]);
+    renderPage();
+    await settle();
+    const dialog = await openPullDialog();
+    const pull = pullOf(dialog, "gl-3");
+    fireEvent.click(pull);
+    fireEvent.click(buttonNamed(await updateConfirm(), CONFIRM_PULL));
+    const named = await updateConfirm();
+    expect(within(named).getByText(UPDATE_NAMES("子流程"))).toBeTruthy();
+    expect(
+      within(named).queryByText(UPDATE_NAMES("本地有改、子流程")),
+    ).toBeNull();
+    expect(within(named).queryByText(UPDATE_DIVERGED)).toBeNull();
+    expect(callsOf(PULL_CHANNEL)).toHaveLength(1);
+    // 点名确认框开着时通道不再被调
+    await tick();
+    expect(callsOf(PULL_CHANNEL)).toHaveLength(1);
+    fireEvent.click(buttonNamed(named, CONFIRM_PULL));
+    await waitFor(() =>
+      expect(
+        within(dialog).queryByText("已拉取 1 个工作流（新建 0 / 更新 1）"),
+      ).toBeTruthy(),
+    );
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await tick();
+    expect(callsOf(PULL_CHANNEL)).toHaveLength(2);
+    expect(callsOf(PULL_CHANNEL)[1][1]).toEqual({
+      centralId: "gl-3",
+      connId: "c1",
+      confirmOverwrite: true,
+    });
+    await waitFor(() => expect(document.activeElement).toBe(pull));
+  });
+
+  it("(d) 只列子流程的那次点名「取消」/ Esc：不重发（通道始终一次）、没有结果", async () => {
+    stubGate(["本地有改", "子流程"]);
+    renderPage();
+    await settle();
+    const dialog = await openPullDialog();
+    const pull = pullOf(dialog, "gl-3");
+    fireEvent.click(pull);
+    fireEvent.click(buttonNamed(await updateConfirm(), CONFIRM_PULL));
+    const named = await updateConfirm();
+    await tick(0);
+    fireEvent.keyDown(named, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await tick();
+    expect(callsOf(PULL_CHANNEL)).toHaveLength(1);
+    expect(within(dialog).queryByTestId("pull-result")).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(pull));
+  });
+
+  it("镜像行在本机改过名：根图按本机镜像行的名字对（不是中心条目名）", async () => {
+    // 状态行表不变（行 3 是 gl-3 的镜像），图列表里行 3 叫「本地改名」：闸点名用本机名
+    stub({
+      "orchestration:list": GRAPHS.map((g) =>
+        g.id === 3 ? { ...g, name: "本地改名" } : g,
+      ),
+      [PULL_CHANNEL]: (input: { confirmOverwrite?: boolean }) =>
+        input.confirmOverwrite === true
+          ? Promise.resolve(LANDED)
+          : Promise.resolve({
+              needOverwriteConfirm: { names: ["本地改名"] },
+            }),
+    });
+    renderPage();
+    await settle();
+    const dialog = await openPullDialog();
+    fireEvent.click(pullOf(dialog, "gl-3"));
+    fireEvent.click(buttonNamed(await updateConfirm(), CONFIRM_PULL));
+    await waitFor(() =>
+      expect(
+        within(dialog).queryByText("已拉取 1 个工作流（新建 0 / 更新 1）"),
+      ).toBeTruthy(),
+    );
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await tick();
+    expect(callsOf(PULL_CHANNEL)).toHaveLength(2);
+    expect(callsOf(PULL_CHANNEL)[1][1]).toEqual({
+      centralId: "gl-3",
+      connId: "c1",
+      confirmOverwrite: true,
+    });
   });
 });
 

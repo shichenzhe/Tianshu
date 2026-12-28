@@ -9,6 +9,9 @@
  *   Pull 带 mirrorGraphId → toast（重绑清单为空时明说）；清单非空再开只看结果对话框
  *   （复用拉取对话框的结果面板——A4：清单就是免责说明，必须看得见）；根条目在中心已删
  *   → detached 提示
+ * - 覆盖闸（P-62 / P-66）：请求不带 confirmOverwrite；主进程回 needOverwriteConfirm 时已确认过
+ *   根图的（两边都改的确认句 / 冲突框内的确认句）把根图从名单里去掉——只剩根图不弹直接带
+ *   标记重发一次，还有别的才弹一次只列别的；中心有更新的普通确认句不算确认过根图
  * - 关框还焦点：三个步骤取消都把焦点还给行菜单的「⋯」触发器（uitest use-return-focus 口径）
  * - 守卫：三个阻断 scope（publish / pull / sync）的每个码在 zh-CN / en-US 都有文案
  * 真实 i18n（zh-CN）据文案断言；IPC 整体替身（invoke 按通道回数据，形态与
@@ -783,25 +786,29 @@ describe("拉取更新（裁定 P-52 / P-48）", () => {
 
 // —— 主进程的覆盖闸（裁定 P-62；终审修复波 C5 的入口 ② / ③） ——
 
-describe("拉取更新被主进程的覆盖闸拦下：开确认框点名，确认后带 confirmOverwrite 重发（裁定 P-62）", () => {
+describe("拉取更新被主进程的覆盖闸拦下：开确认框点名，确认后带 confirmOverwrite 重发（裁定 P-62 / P-66）", () => {
   const NAMES = ["两边都改", "子流程"];
   const UPDATE_NAMES = `将用团队里的版本更新本地工作流，这些工作流本地未同步的改动会丢失：${NAMES.join("、")}。`;
+  /** 入口 ② 用行 5「两边都改」（diverged——行菜单才出「拉取更新」，确认句带丢改动的警告，算
+   *  确认过根图）；入口 ③ 用行 3「本地有改」（冲突框内的确认句同样算） */
+  const ROOT_MENU = "两边都改";
+  const ROOT_CONFLICT = "本地有改";
+  const namesSentence = (names: string[]) =>
+    `将用团队里的版本更新本地工作流，这些工作流本地未同步的改动会丢失：${names.join("、")}。`;
 
-  /** 第一次回闸、第二次落地 */
-  function stubGate() {
-    let asked = false;
+  /** 不带 confirmOverwrite 的第一次回闸（点名 names）、带标记的重发落地 */
+  function stubGate(names: string[] = NAMES, landed: unknown = PULLED) {
     stub({
-      "orchestration:graphLibraryPull": () => {
-        if (!asked) {
-          asked = true;
-          return Promise.resolve({ needOverwriteConfirm: { names: NAMES } });
-        }
-        return Promise.resolve(PULLED);
-      },
+      "orchestration:graphLibraryPull": (input: {
+        confirmOverwrite?: boolean;
+      }) =>
+        input.confirmOverwrite === true
+          ? Promise.resolve(landed)
+          : Promise.resolve({ needOverwriteConfirm: { names } }),
     });
   }
 
-  it("入口 ② 行菜单「拉取更新」：确认框 → 通道（不带 confirmOverwrite）→ 回闸 → 确认框点名 → 确认 → 带 confirmOverwrite: true 再调一次", async () => {
+  it("入口 ② 行菜单「拉取更新」（c：行状态 centralAhead，普通确认句不算确认过根图）：确认框 → 通道（不带 confirmOverwrite）→ 回闸 → 确认框点名（名单原样）→ 确认 → 带 confirmOverwrite: true 再调一次", async () => {
     stubGate();
     renderPage();
     await settle();
@@ -843,6 +850,99 @@ describe("拉取更新被主进程的覆盖闸拦下：开确认框点名，确�
       ),
     );
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  });
+
+  it("入口 ②（a：行状态 diverged，确认句已确认过根图）名单只有根：不再弹、直接带 confirmOverwrite: true 重发一次（共两次）", async () => {
+    stubGate([ROOT_MENU]);
+    renderPage();
+    await settle();
+    const trigger = triggerOf(5);
+    await choose(5, PULL_UPDATE);
+    const first = await updateConfirm();
+    expect(within(first).getByText(UPDATE_DIVERGED)).toBeTruthy();
+    fireEvent.click(buttonNamed(first, CONFIRM_PULL));
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(
+        "已拉取更新（新建 0 / 更新 2），没有需要重绑的节点",
+      ),
+    );
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(callsOf("orchestration:graphLibraryPull")).toHaveLength(2);
+    expect(callsOf("orchestration:graphLibraryPull")[0][1]).toEqual({
+      centralId: "gl-5",
+      connId: "c1",
+      mirrorGraphId: 5,
+    });
+    expect(callsOf("orchestration:graphLibraryPull")[1][1]).toEqual({
+      centralId: "gl-5",
+      connId: "c1",
+      mirrorGraphId: 5,
+      confirmOverwrite: true,
+    });
+    // 行菜单的触发器没被禁用：焦点照常还给它
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+  });
+
+  it("入口 ②（b）名单含根与子：只弹一次、只列子流程；确认 → 带 confirmOverwrite: true 再调一次（共两次）", async () => {
+    stubGate([ROOT_MENU, "子流程"]);
+    renderPage();
+    await settle();
+    const trigger = triggerOf(5);
+    await choose(5, PULL_UPDATE);
+    fireEvent.click(buttonNamed(await updateConfirm(), CONFIRM_PULL));
+    const named = await updateConfirm();
+    expect(within(named).getByText(namesSentence(["子流程"]))).toBeTruthy();
+    expect(
+      within(named).queryByText(namesSentence([ROOT_MENU, "子流程"])),
+    ).toBeNull();
+    expect(within(named).queryByText(UPDATE_DIVERGED)).toBeNull();
+    await waitFor(() =>
+      expect(callsOf("orchestration:graphLibraryPull")).toHaveLength(1),
+    );
+    expect(callsOf("orchestration:graphLibraryPull")[0][1]).toEqual({
+      centralId: "gl-5",
+      connId: "c1",
+      mirrorGraphId: 5,
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(callsOf("orchestration:graphLibraryPull")).toHaveLength(1);
+    fireEvent.click(buttonNamed(named, CONFIRM_PULL));
+    await waitFor(() =>
+      expect(callsOf("orchestration:graphLibraryPull")).toHaveLength(2),
+    );
+    expect(callsOf("orchestration:graphLibraryPull")[1][1]).toEqual({
+      centralId: "gl-5",
+      connId: "c1",
+      mirrorGraphId: 5,
+      confirmOverwrite: true,
+    });
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+  });
+
+  it("入口 ②（d）：只列子流程的那次点名「取消」不重发（通道始终一次）", async () => {
+    stubGate([ROOT_MENU, "子流程"]);
+    renderPage();
+    await settle();
+    await choose(5, PULL_UPDATE);
+    fireEvent.click(buttonNamed(await updateConfirm(), CONFIRM_PULL));
+    const named = await updateConfirm();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    fireEvent.click(buttonNamed(named, CANCEL));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(callsOf("orchestration:graphLibraryPull")).toHaveLength(1);
+    expect(toast.success).not.toHaveBeenCalled();
   });
 
   it("入口 ②：点名之后「取消」/ Esc 不重发（通道始终一次）", async () => {
@@ -907,6 +1007,76 @@ describe("拉取更新被主进程的覆盖闸拦下：开确认框点名，确�
     });
     await screen.findByRole("dialog", { name: RESULT_TITLE });
     expect(callsOf("orchestration:graphLibrarySync")).toHaveLength(1);
+  });
+
+  it("入口 ③（a：框内确认句已确认过根图）名单只有根：不再弹、直接带 confirmOverwrite: true 重发一次（共两次）→ 结果对话框", async () => {
+    stub({
+      "orchestration:graphLibrarySync": CONFLICT,
+      "orchestration:graphLibraryPull": (input: {
+        confirmOverwrite?: boolean;
+      }) =>
+        input.confirmOverwrite === true
+          ? Promise.resolve({ ...PULLED, rebind: REBIND })
+          : Promise.resolve({
+              needOverwriteConfirm: { names: [ROOT_CONFLICT] },
+            }),
+    });
+    renderPage();
+    await settle();
+    await choose(3, SYNC);
+    const conflict = await conflictDialog();
+    fireEvent.click(buttonNamed(conflict, PULL_FIRST));
+    fireEvent.click(buttonNamed(conflict, CONFIRM_PULL));
+    await screen.findByRole("dialog", { name: RESULT_TITLE });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(callsOf("orchestration:graphLibraryPull")).toHaveLength(2);
+    expect(callsOf("orchestration:graphLibraryPull")[0][1]).toEqual({
+      centralId: "gl-3",
+      connId: "c1",
+      mirrorGraphId: 3,
+    });
+    expect(callsOf("orchestration:graphLibraryPull")[1][1]).toEqual({
+      centralId: "gl-3",
+      connId: "c1",
+      mirrorGraphId: 3,
+      confirmOverwrite: true,
+    });
+  });
+
+  it("入口 ③（b）名单含根与子：只弹一次只列子流程 → 确认 → 带标记重发", async () => {
+    stub({
+      "orchestration:graphLibrarySync": CONFLICT,
+      "orchestration:graphLibraryPull": (input: {
+        confirmOverwrite?: boolean;
+      }) =>
+        input.confirmOverwrite === true
+          ? Promise.resolve({ ...PULLED, rebind: REBIND })
+          : Promise.resolve({
+              needOverwriteConfirm: { names: [ROOT_CONFLICT, "子流程"] },
+            }),
+    });
+    renderPage();
+    await settle();
+    await choose(3, SYNC);
+    const conflict = await conflictDialog();
+    fireEvent.click(buttonNamed(conflict, PULL_FIRST));
+    fireEvent.click(buttonNamed(conflict, CONFIRM_PULL));
+    const named = await updateConfirm();
+    expect(within(named).getByText(namesSentence(["子流程"]))).toBeTruthy();
+    expect(within(named).queryByText(UPDATE_DIVERGED)).toBeNull();
+    expect(callsOf("orchestration:graphLibraryPull")).toHaveLength(1);
+    fireEvent.click(buttonNamed(named, CONFIRM_PULL));
+    await screen.findByRole("dialog", { name: RESULT_TITLE });
+    expect(callsOf("orchestration:graphLibraryPull")).toHaveLength(2);
+    expect(callsOf("orchestration:graphLibraryPull")[1][1]).toEqual({
+      centralId: "gl-3",
+      connId: "c1",
+      mirrorGraphId: 3,
+      confirmOverwrite: true,
+    });
   });
 
   it("入口 ③：点名之后「取消」不重发", async () => {

@@ -181,17 +181,30 @@ function isCentralAhead(
 }
 
 /**
- * 某条中心条目在本机的镜像状态（裁定 P-58）：状态行表里 centralId 对得上它的那一行
- * （(userId, centralId) 唯一——至多一行），找到就按 libraryRowState 判（中心当前版本取
- * 列表里这一条的 version）；本机没有它的镜像（表不在手也算）→ null。
+ * 某条中心条目在本机的镜像行是哪一张图（(userId, centralId) 唯一——至多一行）：状态行表
+ * 里 centralId 对得上它的那一行的 graphId；本机没有它的镜像（表不在手也算）→ undefined。
+ * 覆盖闸点名后去重要知道根图在本机叫什么（裁定 P-66，lib/graph-team-overwrite）
+ */
+export function mirrorGraphIdOf(
+  status: GraphTeamStatusResult | undefined,
+  centralId: string,
+): number | undefined {
+  const hit = Object.entries(status ?? {}).find(
+    ([, row]) => row.centralId === centralId,
+  );
+  return hit === undefined ? undefined : Number(hit[0]);
+}
+
+/**
+ * 某条中心条目在本机的镜像状态（裁定 P-58）：按 mirrorGraphIdOf 找到它的那一行，就按
+ * libraryRowState 判（中心当前版本取列表里这一条的 version）；本机没有它的镜像 → null。
  */
 export function mirrorStateOfEntry(
   status: GraphTeamStatusResult | undefined,
   entry: Pick<GraphLibraryEntry, "id" | "version">,
 ): GraphTeamLibraryState | null {
-  const row = Object.values(status ?? {}).find(
-    (candidate) => candidate.centralId === entry.id,
-  );
+  const graphId = mirrorGraphIdOf(status, entry.id);
+  const row = graphId === undefined ? undefined : status?.[String(graphId)];
   return row === undefined ? null : libraryRowState(row, entry.version);
 }
 

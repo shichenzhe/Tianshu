@@ -8,10 +8,12 @@
  * - 前置：没有团队连接 / 旧服务端 → toast、不调通道；这一行的中心条目取镜像状态行。
  * - 请求：Pull 带 mirrorGraphId（这一行就是该中心条目的镜像）——根条目在中心已删时
  *   主进程据此清掉镜像列、回 { detached: true }（§7.4）。
- * - 覆盖闸（裁定 P-62）：两个入口的请求都不带 confirmOverwrite；闭包里有本机镜像带未同步
- *   改动时主进程回 { needOverwriteConfirm: { names } }、什么都不写——开同一个确认框点名这些
- *   本机工作流，确认后带 confirmOverwrite: true 重发（框内两句都只提了根图，闭包成员的改动
- *   要靠这一步点名）；取消 / Esc 不重发。
+ * - 覆盖闸（裁定 P-62 / P-66）：两个入口的请求都不带 confirmOverwrite；闭包里有本机镜像带未同步
+ *   改动时主进程回 { needOverwriteConfirm: { names } }、什么都不写——三入口共用的规则在
+ *   lib/graph-team-overwrite：这次已确认过根图的（行菜单进来行状态是 localChanged / diverged 的
+ *   确认句、冲突框内的确认句）把根图从名单里去掉；还有别的本机工作流 → 开同一个确认框只
+ *   点名它们，确认后带 confirmOverwrite: true 重发；只剩根图 → 不再弹，直接带 true 重发一次。
+ *   取消 / Esc 不重发。根图至多确认一次。
  * - 结局：{ pulled, rebind } → toast（新建 / 更新计数，清单为空时明说）；重绑清单非空再开
  *   只看结果对话框（拉取对话框的 resultOnly 模式——A4：清单就是免责说明，必须看得见）；
  *   detached → 「中心条目已删除，已转回本地工作流」；blocked → 按码提示带名字；
@@ -33,6 +35,7 @@ import type { GraphRecord } from "../api/orchestration.api";
 import {
   GraphTeamLibraryApi,
   libraryRowState,
+  needsPullConfirm,
   pulledCounts,
   type GraphTeamLibraryState,
   type GraphTeamPullResult,
@@ -44,6 +47,7 @@ import {
   teamConnIdOrToast,
   TEAM_KEYS,
 } from "../lib/graph-team-messages";
+import { settleOverwriteGate } from "../lib/graph-team-overwrite";
 import type { GraphTeamConn } from "./use-graph-team-conn";
 import type { GraphPullDone } from "./use-graph-team-pull";
 import { settleGraphTeamWrite } from "./use-graph-team-library";
@@ -66,10 +70,15 @@ export interface GraphPullResultOnly {
   returnFocusTo?: ReturnFocusTarget;
 }
 
-/** 一次拉取更新请求的附带项：关框后焦点还给谁；confirmOverwrite 只在覆盖确认之后给 */
+/** 一次拉取更新请求的附带项：关框后焦点还给谁；覆盖确认的两项（裁定 P-66） */
 interface PullUpdateOptions {
   returnFocusTo?: ReturnFocusTarget;
+  /** 带它 = 覆盖已全部确认（点名确认框的「确认」/ 根图已确认、闸只剩根图时的自动重发）：
+   *  请求带 confirmOverwrite: true，不再过闸 */
   confirmOverwrite?: boolean;
+  /** 这次已经确认过根图的覆盖：行菜单进来行状态是 localChanged / diverged 的确认句、冲突框
+   *  内的确认句都算；centralAhead 的普通确认句没提丢改动，不算 */
+  rootConfirmed?: boolean;
 }
 
 export interface GraphTeamPullUpdate {
@@ -89,7 +98,8 @@ export interface GraphTeamPullUpdate {
   ) => void;
   /** 确认框「取消」 */
   cancel: () => void;
-  /** 确认框「确认拉取更新」：按记下的那一行发请求（覆盖闸点名过的带 confirmOverwrite） */
+  /** 确认框「确认拉取更新」：按记下的那一行发请求（点名确认框带 confirmOverwrite；行菜单的
+   *  确认句算确认过根图——闸只剩根图时不再弹，直接带标记重发） */
   confirm: () => Promise<void>;
   /** 直接拉取更新（冲突对话框的「先拉取更新」在框内已经二次确认过） */
   pullUpdate: (
@@ -216,8 +226,10 @@ async function runPullUpdate(
   return askedNames;
 }
 
-/** 两个入口的公共尾部：前置 → Pull（带 mirrorGraphId）→ 结局处理；覆盖闸点名了 → 开确认框
- *  点名（关框后焦点沿用这一次给的） */
+/** 两个入口的公共尾部：前置 → Pull（带 mirrorGraphId、不带 confirmOverwrite）→ 结局处理；
+ *  覆盖闸点名了按裁定 P-66 处置（lib/graph-team-overwrite）：还有没确认过的本机工作流 → 开
+ *  确认框只点名它们（关框后焦点沿用这一次给的）；只剩已确认过的根图 → 不弹，直接带
+ *  confirmOverwrite: true 重发一次（同一个在途里，那一行的「⋯」不停转） */
 async function pullUpdateGraph(
   graph: GraphRecord,
   options: PullUpdateOptions,
@@ -227,26 +239,39 @@ async function pullUpdateGraph(
   if (target === null) {
     return;
   }
+  let others: string[] | null = null;
   deps.setPullingGraphId(graph.id);
-  let askedNames: string[] | null = null;
   try {
     await deps.wrap(async () => {
-      askedNames = await runPullUpdate(target, deps, options);
+      const asked = await runPullUpdate(target, deps, options);
+      // 带 confirmOverwrite 的请求主进程不再过闸；真回了闸也不处置——确认已经做完了
+      await settleOverwriteGate(
+        options.confirmOverwrite === true ? null : asked,
+        { confirmed: options.rootConfirmed === true, name: graph.name },
+        {
+          ask: (names) => {
+            others = names;
+          },
+          resend: () =>
+            runPullUpdate(target, deps, { ...options, confirmOverwrite: true }),
+        },
+      );
     });
   } finally {
     deps.setPullingGraphId(null);
   }
-  if (askedNames !== null) {
+  if (others !== null) {
     deps.setPending({
       graph,
       state: libraryRowState(deps.statusOf(graph.id)),
-      names: askedNames,
+      names: others,
       returnFocusTo: options.returnFocusTo,
     });
   }
 }
 
-/** 确认框「确认拉取更新」：按记下的那一行走——主进程点名过的（names 在）带 confirmOverwrite */
+/** 确认框「确认拉取更新」：按记下的那一行走——点名确认框（names 在）直接带 confirmOverwrite；
+ *  行菜单的确认句只在行状态是 localChanged / diverged 时算确认过根图 */
 async function confirmPullUpdate(
   pending: GraphPullUpdateRequest | null,
   deps: PullUpdateDeps,
@@ -259,6 +284,8 @@ async function confirmPullUpdate(
     {
       returnFocusTo: pending.returnFocusTo,
       confirmOverwrite: pending.names !== undefined,
+      rootConfirmed:
+        pending.names === undefined && needsPullConfirm(pending.state),
     },
     deps,
   );
@@ -331,7 +358,8 @@ function useConfirmAction(
   );
 }
 
-/** 直接拉取更新（冲突对话框的「先拉取更新」在框内已经二次确认过） */
+/** 直接拉取更新（冲突对话框的「先拉取更新」在框内已经二次确认过——那句带丢改动的警告，
+ *  算确认过根图） */
 function usePullUpdateAction(deps: PullUpdateDeps) {
   const {
     conn,
@@ -345,7 +373,7 @@ function usePullUpdateAction(deps: PullUpdateDeps) {
   } = deps;
   return useCallback(
     (graph: GraphRecord, options?: { returnFocusTo?: ReturnFocusTarget }) =>
-      pullUpdateGraph(graph, options ?? {}, deps),
+      pullUpdateGraph(graph, { ...options, rootConfirmed: true }, deps),
     [
       conn,
       t,

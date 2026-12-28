@@ -1401,7 +1401,7 @@ describe("错误码映射（裁定 P-64，终审修复波 C7）", () => {
       `Error invoking remote method 'orchestration:graphLibraryPull': Error: ${code}`,
     );
 
-  it("四个码各走文案键：编排口抛的三个码去壳后全等匹配，直通的 NOT_FOUND 取 code；其它码原样", () => {
+  it("六个码各走文案键：编排口抛的四个码去壳后全等匹配，直通的两个取 code；其它码原样", () => {
     expect(errorText(i18n.t, wrapped("GRAPH_LIB_ALREADY_MIRRORED"))).toBe(
       "这个工作流已经是团队条目的镜像，不用再发布",
     );
@@ -1420,6 +1420,19 @@ describe("错误码映射（裁定 P-64，终审修复波 C7）", () => {
     expect(errorText(i18n.t, wrapped("GRAPH_LIB_NOT_FOUND"))).toBe(
       "团队里的这条已经不在了",
     );
+    // 修复波后续（裁定 P-66）：落地前整组校验抛的码（编排口）与闭包有环（直通 409 的 message）
+    expect(errorText(i18n.t, wrapped("GRAPH_LIB_CLOSURE_INVALID_GRAPH"))).toBe(
+      "团队里的工作流内容不合法，无法拉取。",
+    );
+    expect(
+      errorText(
+        i18n.t,
+        new GraphLibraryRequestError(409, "GRAPH_LIB_CLOSURE_CYCLE"),
+      ),
+    ).toBe("团队工作流之间有循环引用。");
+    expect(errorText(i18n.t, wrapped("GRAPH_LIB_CLOSURE_CYCLE"))).toBe(
+      "团队工作流之间有循环引用。",
+    );
     // 不是以码为消息的不受影响
     expect(
       errorText(i18n.t, new GraphLibraryRequestError(409, "GRAPH_LIB_IN_USE")),
@@ -1432,7 +1445,7 @@ describe("错误码映射（裁定 P-64，终审修复波 C7）", () => {
     ).toBe("连接已断开");
   });
 
-  it("en 下四个码都是英文、没有一个汉字", async () => {
+  it("en 下六个码都是英文、没有一个汉字", async () => {
     await i18n.changeLanguage("en-US");
     try {
       const texts = [
@@ -1443,8 +1456,19 @@ describe("错误码映射（裁定 P-64，终审修复波 C7）", () => {
           i18n.t,
           new GraphLibraryRequestError(404, "GRAPH_LIB_NOT_FOUND"),
         ),
+        errorText(i18n.t, wrapped("GRAPH_LIB_CLOSURE_INVALID_GRAPH")),
+        errorText(
+          i18n.t,
+          new GraphLibraryRequestError(409, "GRAPH_LIB_CLOSURE_CYCLE"),
+        ),
       ];
       expect(texts[3]).toBe("This entry is no longer in the team library");
+      expect(texts[4]).toBe(
+        "A workflow in the team library is invalid and can't be pulled.",
+      );
+      expect(texts[5]).toBe(
+        "The team workflows reference each other in a cycle.",
+      );
       expect(texts.join(" ")).not.toMatch(/[一-鿿]/);
     } finally {
       await i18n.changeLanguage("zh-CN");
@@ -1469,6 +1493,31 @@ describe("错误码映射（裁定 P-64，终审修复波 C7）", () => {
         "拉取失败：拉取期间本地工作流有改动，请重试",
       ),
     );
+  });
+
+  it("拉取通道抛「落地前整组校验不合法」：toast 出人话而不是裸码", async () => {
+    stubPull({
+      "orchestration:graphLibraryPull": () =>
+        Promise.reject(wrapped("GRAPH_LIB_CLOSURE_INVALID_GRAPH")),
+    });
+    renderPage();
+    await screen.findByRole("table");
+    const dialog = await openPullDialog();
+    fireEvent.click(
+      within(centralRow(dialog, "gl-1")).getByRole("button", {
+        name: /^拉取「/,
+      }),
+    );
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        "拉取失败：团队里的工作流内容不合法，无法拉取。",
+      ),
+    );
+    expect(
+      toast.error.mock.calls.some((call) =>
+        String(call[0]).includes("GRAPH_LIB_CLOSURE_INVALID_GRAPH"),
+      ),
+    ).toBe(false);
   });
 });
 

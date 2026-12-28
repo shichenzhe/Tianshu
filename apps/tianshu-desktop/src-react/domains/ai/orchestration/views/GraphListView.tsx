@@ -17,6 +17,7 @@
  * 仍开着并显示结果（原先对话框只挂在表格分支，空列表时按钮点了没反应、pullOpen 还粘住）。
  */
 import {
+  useCallback,
   useDeferredValue,
   useEffect,
   useMemo,
@@ -78,6 +79,7 @@ import GraphRunDrawer from "../components/graph-run-drawer";
 import GraphSecretConfirmDialog from "../components/graph-secret-confirm-dialog";
 import GraphSyncConflictDialog from "../components/graph-sync-conflict-dialog";
 import GraphTable from "../components/graph-table";
+import { mirrorGraphIdOf } from "../api/graph-team-library.api";
 import { useGraphExport } from "../hooks/use-graph-row-actions";
 import { useGraphTeamFace } from "../hooks/use-graph-team-face";
 import { TEAM_KEYS } from "../lib/graph-team-messages";
@@ -199,6 +201,15 @@ export default function GraphListView({
   // 团队共享面：镜像状态 / 行菜单 / 发布确认 / 拉取对话框（远程主机整面不出）
   const graphIds = useMemo(() => graphs.map((g) => g.id), [graphs]);
   const team = useGraphTeamFace({ isRemote, graphIds, t });
+  // 某条中心条目在本机的镜像行叫什么（覆盖闸点名后去掉已确认过的根图，裁定 P-66）：状态行表
+  // 按 centralId 对上的那一行 → 图列表里那张图的名字
+  const mirrorNameOf = useCallback(
+    (centralId: string): string | undefined => {
+      const graphId = mirrorGraphIdOf(team.mirrorStatus, centralId);
+      return graphs.find((g) => g.id === graphId)?.name;
+    },
+    [graphs, team.mirrorStatus],
+  );
   const pullButtonRef = useRef<HTMLButtonElement>(null);
   // 中心版本链对话框的开框请求（非空 = 开着）
   const centralVersions = team.centralVersions.target;
@@ -489,6 +500,7 @@ export default function GraphListView({
           mirrorStatus={team.mirrorStatus}
           mirrorStatusKnown={team.mirrorStatusKnown}
           refetchMirrorStatus={team.refetchMirrorStatus}
+          mirrorNameOf={mirrorNameOf}
           returnFocusTo={pullButtonRef}
         />
       )}

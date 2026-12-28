@@ -11,8 +11,8 @@
  *   拉取更新复用 pull），名字用 listSep 拼接；码不在六个已知码里走各 scope 的 unknown
  *   兜底句。
  * - 失败原因（errorText）：api 层只抛码不抛文案——直通的协议不符（PROTOCOL）与乐观锁
- *   败者（GRAPH_LIB_VERSION_CONFLICT）各有文案键；编排口与直通通道以码为消息的四个码
- *   （裁定 P-64，CODE_MESSAGE_KEYS）也各有文案键；其余异常经 mapIpcError 去掉 Electron
+ *   败者（GRAPH_LIB_VERSION_CONFLICT）各有文案键；编排口与直通通道以码为消息的六个码
+ *   （裁定 P-64 / P-66，CODE_MESSAGE_KEYS）也各有文案键；其余异常经 mapIpcError 去掉 Electron
  *   的 invoke 包装前缀原样给（未知码才回落到原文）。
  */
 import type { TFunction } from "i18next";
@@ -77,14 +77,17 @@ export function notifyDetached(t: TFunction): void {
   toast.warning(t(`${TEAM_KEYS}.sync.detached`));
 }
 
-/** 以码为消息的四个码 → 文案键后缀（相对 orchestration.team.error；裁定 P-64）：
- *  编排口抛的「已是镜像」/「不是镜像」/「拉取期间本地有改动」，与直通通道的「条目已不在」。
+/** 以码为消息的六个码 → 文案键后缀（相对 orchestration.team.error；裁定 P-64 / P-66）：
+ *  编排口抛的「已是镜像」/「不是镜像」/「拉取期间本地有改动」/「落地前整组校验不合法」，与
+ *  直通通道的「条目已不在」/「闭包有环」（服务端的自引用边拒绝；桌面端先拦环，这是纵深防御）。
  *  编排口的码随 Electron 的 invoke 拒绝来（去壳后全等），直通的码在 GraphLibraryRequestError.code */
 const CODE_MESSAGE_KEYS: Readonly<Record<string, string>> = {
   GRAPH_LIB_ALREADY_MIRRORED: "alreadyMirrored",
   GRAPH_LIB_NOT_MIRROR: "notMirror",
   GRAPH_LIB_NOT_FOUND: "notFound",
   GRAPH_LIB_LOCAL_CHANGED_DURING_PULL: "localChangedDuringPull",
+  GRAPH_LIB_CLOSURE_INVALID_GRAPH: "invalidGraph",
+  GRAPH_LIB_CLOSURE_CYCLE: "cycle",
 };
 
 /** 异常里以码为消息的那个码（直通错误类取 code；其余去 Electron 包装壳），不在码表回 null */

@@ -104,6 +104,9 @@ interface GraphPullBrowseProps {
   mirrorStatusKnown: boolean;
   /** 「重试」：重取镜像状态（页面经 useGraphTeamLibrary 的 refetchMirrorStatus 给） */
   refetchMirrorStatus: () => void;
+  /** 某条中心条目在本机的镜像行叫什么（页面按镜像状态行表 + 图列表查）：主进程覆盖闸点名
+   *  后去掉已确认过的根图要用它（裁定 P-66）；查不到 undefined——根图留在名单里，多问一次 */
+  mirrorNameOf: (centralId: string) => string | undefined;
   /** 关框后焦点还给谁（工具栏按钮） */
   returnFocusTo?: ReturnFocusTarget;
 }
@@ -116,6 +119,7 @@ interface GraphPullResultOnlyProps {
   mirrorStatus?: undefined;
   mirrorStatusKnown?: undefined;
   refetchMirrorStatus?: undefined;
+  mirrorNameOf?: undefined;
   returnFocusTo?: undefined;
 }
 
@@ -149,6 +153,7 @@ function usePullView(
     GraphPullBrowseProps,
     "mirrorStatus" | "mirrorStatusKnown" | "refetchMirrorStatus"
   >,
+  mirrorNameOf: (centralId: string) => string | undefined,
   open: boolean,
   dialogRef: RefObject<HTMLDivElement | null>,
 ): PullView {
@@ -159,6 +164,7 @@ function usePullView(
     pull.pull,
     pull.pulling,
     dialogRef,
+    mirrorNameOf,
   );
   return {
     list,
@@ -211,6 +217,7 @@ function BrowseDialog(
       mirrorStatusKnown: props.mirrorStatusKnown,
       refetchMirrorStatus: props.refetchMirrorStatus,
     },
+    props.mirrorNameOf,
     open,
     dialogRef,
   );

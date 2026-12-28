@@ -12,16 +12,19 @@
  *   server 的信封不带明细）；其余 → 「删除失败：…」。关框后的焦点去向由 resolveCloseFocus
  *   决定（终审修复波 C10）：删成功了那一行已经不在——相邻条目的「删除」，列表空了 →
  *   对话框的第一个控件。
- * - usePullOverwriteConfirm（裁定 P-58 / P-62）：某条中心条目的「拉取」先判本机有没有它的
+ * - usePullOverwriteConfirm（裁定 P-58 / P-62 / P-66）：某条中心条目的「拉取」先判本机有没有它的
  *   镜像、本地有没有未同步改动（api 的 mirrorStateOfEntry + needsPullConfirm，按列表页
  *   传进来的镜像状态行表）——有就记下来开确认框（快路径：不先发注定被拦的请求；关框后
- *   焦点还给那一行的「拉取」按钮），没有就直接拉。直接拉的那次通道若回
- *   needOverwriteConfirm（闭包里别的本机镜像有未同步改动），同样开确认框——确认句点名。
- *   确认 = 关框后走同一条 useGraphTeamPull.pull 并带 confirmOverwrite: true（请求不带
- *   mirrorGraphId；结果仍由对话框自己的摘要 + 重绑清单呈现）；取消 / Esc 只关框、不调通道
- *   （Radix AlertDialog 点遮罩是空操作）。
+ *   焦点还给那一行的「拉取」按钮），没有就直接拉。确认之后与直接拉一样都不带 confirmOverwrite
+ *   （裁定 P-66：带了会把闭包成员的改动不点名地覆盖掉）；通道回 needOverwriteConfirm 时三
+ *   个入口共用 lib/graph-team-overwrite 的规则——已确认过根图的把根图从名单里去掉，还有别的
+ *   本机工作流才开点名确认框，只剩根图就直接带 confirmOverwrite: true 重发一次。
+ *   点名确认框「确认」= 关框后带 confirmOverwrite: true 重发（请求不带 mirrorGraphId；结果
+ *   仍由对话框自己的摘要 + 重绑清单呈现）；取消 / Esc 只关框、不调通道（Radix AlertDialog
+ *   点遮罩是空操作）。
  * - 确认后的焦点回落（C8）：确认框关框那一刻「拉取」按钮在途禁用、focus() 无效，焦点落到
- *   body——等在途结束，焦点还在 body 上（用户没挪走）才聚焦记下的那一行「拉取」。
+ *   body——等在途结束，焦点还在 body 上（用户没挪走）才聚焦记下的那一行「拉取」。自动重发
+ *   那一次也重新记下目标（第一次在途结束时会先落一次焦点、随即又被禁用）。
  */
 import {
   useCallback,
@@ -63,6 +66,10 @@ import {
 } from "../lib/graph-team-messages";
 import type { GraphTeamConn } from "./use-graph-team-conn";
 import { settleGraphTeamWrite } from "./use-graph-team-library";
+import {
+  askedOverwriteNames,
+  settleOverwriteGate,
+} from "../lib/graph-team-overwrite";
 import { useInFlight } from "./use-in-flight";
 
 // ─── 拉取 ───
@@ -439,7 +446,8 @@ export interface PullOverwriteConfirm {
   ) => void;
   /** 确认框「取消」/ Esc（点遮罩是空操作）：只关框、不调通道 */
   cancel: () => void;
-  /** 确认框「确认拉取更新」：关框后按记下的那条走原来的拉取，带 confirmOverwrite: true */
+  /** 确认框「确认拉取更新」：关框后按记下的那条走原来的拉取——点名确认框（names 在）带
+   *  confirmOverwrite: true；P-58 的确认不带标记发，闸点名后按裁定 P-66 处置 */
   confirm: () => void;
 }
 
@@ -482,17 +490,19 @@ function useFocusAfterPull(
 }
 
 /** 覆盖确认框的数据面：开合 + 「拉取」的前置判定 + 确认（组件只渲染）。dialogContainer 是
- *  拉取对话框的内容元素：确认后的焦点回落要把「焦点在它上面」也算作没人在用 */
+ *  拉取对话框的内容元素：确认后的焦点回落要把「焦点在它上面」也算作没人在用；
+ *  mirrorNameOf 给某条中心条目在本机的镜像行名字（闸点名后去重用，裁定 P-66） */
 export function usePullOverwriteConfirm(
   mirrorStatus: GraphTeamStatusResult | undefined,
   pull: GraphTeamPull["pull"],
   pulling: boolean,
   dialogContainer: RefObject<HTMLElement | null>,
+  mirrorNameOf: (centralId: string) => string | undefined,
 ): PullOverwriteConfirm {
   const [pending, setPending] = useState<PullOverwriteRequest | null>(null);
   const armFocus = useFocusAfterPull(pulling, dialogContainer);
   const cancel = useCallback(() => setPending(null), []);
-  /** 通道回覆盖闸（裁定 P-62）：本机这一条看不出有未同步改动，闭包里别的镜像有——点名它们 */
+  /** 通道回覆盖闸（裁定 P-62）：开确认框点名还没确认过的本机工作流 */
   const askOverwrite = useCallback(
     (
       entry: GraphLibraryEntry,
@@ -508,6 +518,31 @@ export function usePullOverwriteConfirm(
     },
     [mirrorStatus],
   );
+  /** 发一次不带 confirmOverwrite 的拉取；回闸时按裁定 P-66 处置（lib/graph-team-overwrite）：
+   *  已确认过根图的去掉根图，还有别的 → 点名确认；只剩根图 → 直接带 true 重发一次（重发前
+   *  重新记下焦点目标——第一次在途结束时会先落一次焦点） */
+  const pullThenGate = useCallback(
+    (
+      entry: GraphLibraryEntry,
+      returnFocusTo: ReturnFocusTarget | undefined,
+      rootConfirmed: boolean,
+    ) => {
+      void pull(entry.id).then((outcome) =>
+        settleOverwriteGate(
+          askedOverwriteNames(outcome),
+          { confirmed: rootConfirmed, name: mirrorNameOf(entry.id) },
+          {
+            ask: (names) => askOverwrite(entry, names, returnFocusTo),
+            resend: () => {
+              armFocus(returnFocusTo);
+              return pull(entry.id, { confirmOverwrite: true });
+            },
+          },
+        ),
+      );
+    },
+    [pull, mirrorNameOf, askOverwrite, armFocus],
+  );
   const pullOrConfirm = useCallback(
     (
       entry: GraphLibraryEntry,
@@ -518,17 +553,9 @@ export function usePullOverwriteConfirm(
         setPending({ entry, state, returnFocusTo: options?.returnFocusTo });
         return;
       }
-      void pull(entry.id).then((outcome) => {
-        if (outcome !== null && "needOverwriteConfirm" in outcome) {
-          askOverwrite(
-            entry,
-            outcome.needOverwriteConfirm.names,
-            options?.returnFocusTo,
-          );
-        }
-      });
+      pullThenGate(entry, options?.returnFocusTo, false);
     },
-    [mirrorStatus, pull, askOverwrite],
+    [mirrorStatus, pullThenGate],
   );
   const confirm = useCallback(() => {
     if (pending === null) {
@@ -536,7 +563,13 @@ export function usePullOverwriteConfirm(
     }
     setPending(null);
     armFocus(pending.returnFocusTo);
-    void pull(pending.entry.id, { confirmOverwrite: true });
-  }, [pending, pull, armFocus]);
+    if (pending.names !== undefined) {
+      // 点名确认框：名单就是全部要覆盖的，带标记重发
+      void pull(pending.entry.id, { confirmOverwrite: true });
+      return;
+    }
+    // P-58 的确认只确认了根图：不带标记发，闭包里别的图有改动由闸点名再问
+    pullThenGate(pending.entry, pending.returnFocusTo, true);
+  }, [pending, pull, armFocus, pullThenGate]);
   return { pending, pullOrConfirm, cancel, confirm };
 }

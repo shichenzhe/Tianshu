@@ -47,7 +47,10 @@ const DEFAULT_INVITE_TTL_HOURS = 24;
  *  一：followToggle（关注切换写面，detail 记 targetType+targetId+动作——
  *  followList 读面无审计不在此列）；HK 批 3（2026-12-20）扩二：hookApprove /
  *  hookReject（owner 审阅决议写面——运行期留痕 hookDenied /
- *  hookPermissionApproved 无归属不进流，R77） */
+ *  hookPermissionApproved 无归属不进流，R77）；工作流团队共享批（spec
+ *  2026-12-28 §5.2）扩五：graphPublish/graphPull/graphSync/graphDelete/
+ *  graphRollback（中心工作流库读写面——get 端点补记 graphPull，命名照 case*
+ *  先例，P-12b） */
 export const TEAM_ACTIVITY_ACTIONS = [
   'claimOwner',
   'join',
@@ -75,6 +78,11 @@ export const TEAM_ACTIVITY_ACTIONS = [
   'followToggle',
   'hookApprove',
   'hookReject',
+  'graphPublish',
+  'graphPull',
+  'graphSync',
+  'graphDelete',
+  'graphRollback',
 ] as const;
 
 /** sha256 hex 摘要（AK/邀请码库存形态——RaAccessKey 同构，spec R45/R59） */

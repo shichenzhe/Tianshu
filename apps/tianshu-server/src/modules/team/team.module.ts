@@ -10,6 +10,8 @@ import { TeamMemberService } from './team-member.service';
 import { TeamController } from './team.controller';
 import { CentralCaseService } from './central-case.service';
 import { CaseLibraryController } from './case-library.controller';
+import { GraphLibraryService } from './graph-library.service';
+import { GraphLibraryController } from './graph-library.controller';
 import { TeamFollowService } from './team-follow.service';
 import { FollowController } from './follow.controller';
 import { VaultService } from './vault.service';
@@ -46,12 +48,17 @@ import { HooksController } from './hooks.controller';
  * HK 批 3（2026-12-20）增 HooksController——hooks/* 审阅四段（全 owner 专属，
  * 审计 hookApprove / hookReject 进活动流，裁定 R76 / R77）；import HooksModule
  * 取 HookService（core 门面的无头端装配）。
+ * 工作流团队共享批（spec 2026-12-28）增 GraphLibraryService 中心工作流库
+ * 纯逻辑与 GraphLibraryController 通道全集（graph-library/* 八段——级联发布
+ * 整批一个事务 / 乐观锁同步 / 创建者或 owner 删除 / 被引用拒删 / 版本链与
+ * 回滚；发布必经桌面主进程编排口，无 publish 直通）。
  */
 @Module({
   imports: [PrismaModule, EventBusModule, HooksModule],
   controllers: [
     TeamController,
     CaseLibraryController,
+    GraphLibraryController,
     VaultController,
     UitestRunController,
     FollowController,
@@ -60,6 +67,7 @@ import { HooksController } from './hooks.controller';
   providers: [
     TeamMemberService,
     CentralCaseService,
+    GraphLibraryService,
     TeamFollowService,
     VaultService,
     UitestRunRepository,

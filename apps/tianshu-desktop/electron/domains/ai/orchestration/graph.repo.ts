@@ -68,6 +68,7 @@ import {
   saveSourceOf,
   type GraphVersionSource,
 } from "./graph-versions";
+import { registerGraphTeamLibraryHandlers } from "./graph-team-library-ipc";
 import {
   getRunPresets,
   recordLastInput,
@@ -261,6 +262,13 @@ export default class GraphRepository {
     // 版本历史的三个通道登记在 graph-versions.ts；写面留在类里才够得着私有的
     // updateGraph（恢复复用它的乐观锁）
     registerGraphVersionHandlers({
+      updateGraph: (id, p, userId, source) =>
+        this.updateGraph(id, p, userId, source),
+    });
+    // 团队共享的五个编排通道登记在 graph-team-library-ipc.ts；拉取落地要经这两个
+    // 写入口（校验 / 规范化 / 记本地版本，来源 import），同样只有类里够得着
+    registerGraphTeamLibraryHandlers({
+      createGraph: (p, userId, source) => this.createGraph(p, userId, source),
       updateGraph: (id, p, userId, source) =>
         this.updateGraph(id, p, userId, source),
     });

@@ -273,6 +273,55 @@ describe("ipc-channels Hook 域通道（HK 批）", () => {
   });
 });
 
+describe("ipc-channels 工作流团队共享通道（graphLibrary 批）", () => {
+  it("invoke 放行编排口五通道（发布 / 确认发布 / 拉取 / 同步 / 状态）；拼写变体拒绝", () => {
+    for (const channel of [
+      "orchestration:graphLibraryPublish",
+      "orchestration:graphLibraryConfirmPublish",
+      "orchestration:graphLibraryPull",
+      "orchestration:graphLibrarySync",
+      "orchestration:graphLibraryStatus",
+    ]) {
+      expect(IPC_INVOKE_ALLOWLIST).toContain(channel);
+      expect(isInvokeAllowed(channel)).toBe(true);
+    }
+    expect(isInvokeAllowed("orchestration:graphLibraryPulls")).toBe(false);
+  });
+
+  it("invoke 放行 server:graphLibrary* 六直通（读面 GET 四 + 写面 POST 两）；publish / sync / pull 无 server: 直通（必经主进程编排口）", () => {
+    for (const channel of [
+      "server:graphLibraryList",
+      "server:graphLibraryGet",
+      "server:graphLibraryVersions",
+      "server:graphLibraryVersionGet",
+      "server:graphLibraryRollback",
+      "server:graphLibraryDelete",
+    ]) {
+      expect(IPC_INVOKE_ALLOWLIST).toContain(channel);
+      expect(isInvokeAllowed(channel)).toBe(true);
+    }
+    // 反向也钉：白名单里的 server:graphLibrary* 恰是这六条
+    const allowlisted = IPC_INVOKE_ALLOWLIST.filter((ch) =>
+      ch.startsWith("server:graphLibrary"),
+    ).sort();
+    expect(allowlisted).toEqual([
+      "server:graphLibraryDelete",
+      "server:graphLibraryGet",
+      "server:graphLibraryList",
+      "server:graphLibraryRollback",
+      "server:graphLibraryVersionGet",
+      "server:graphLibraryVersions",
+    ]);
+    for (const channel of [
+      "server:graphLibraryPublish",
+      "server:graphLibrarySync",
+      "server:graphLibraryPull",
+    ]) {
+      expect(isInvokeAllowed(channel)).toBe(false);
+    }
+  });
+});
+
 describe("ipc-channels 记录保留期通道（RM 批）", () => {
   it("invoke 放行 settings:getTranscriptRetention / setTranscriptRetention；拼写变体拒绝", () => {
     for (const channel of [

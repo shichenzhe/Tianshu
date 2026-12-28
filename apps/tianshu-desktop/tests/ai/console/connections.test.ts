@@ -846,7 +846,7 @@ describe("session 透传与 invalid-token 连接态", () => {
 });
 
 describe("IPC 装配（registerServerIpc）", () => {
-  it("129 通道注册（run-session 批 +automationRunGroups/runById/ensureRunSession；orchestration 批 +graphToggle/graphRuns/graphRunNodes、切换即连批 +connectionActivate；automation/library 批 +automationRuns+library 十七端点、挂账收口批 +automationStats/libraryAddFiles/libraryImportFolder；P1 尾 +sessionRead；T17 +sessionApprove；审批消费批 T4 +sessionStatus；resumeTurn 远程化批 Task 3 +sessionResumeTurn；GA-T8 +graph/automation 九端点、P2-4 +automationToggle；UD-T2 +ui 三端点；TB-T2 +bridgeDecision；模型面 +provider 查存/删/测/拉取五端点；会话 +sessionDelete/update/regenerate；专家 +assistantQuery；CU 批 +editAndResend/accessMode；AL 批 +usage/skills 三端点；PM 批 +skillsSetEnabled；FA-T3 +files 三端点；WH 消费端批 +webhook 配置三端点；A9 会话内工具批 +compact/polish；P0-1 +monitorStats；TOFU 仪式批 +connectionConfirmFingerprint；团队批 T5 +team 九端点；中心用例库批 T4 +caseLibrary 十端点；团队凭据 vault 批 T3 +vault 元数据五直通——upload/get blob 面不注册；server 执行批 +uitestRun 九直通、通知关注批 +follow 两直通；uitest 批5 EN13 +runTraceRead 直通；HK 批 3 +hooks 审阅四直通）；sessionList 走活动连接；事件桥推 server:chunk:*/server:event:*", async () => {
+  it("135 通道注册（run-session 批 +automationRunGroups/runById/ensureRunSession；orchestration 批 +graphToggle/graphRuns/graphRunNodes、切换即连批 +connectionActivate；automation/library 批 +automationRuns+library 十七端点、挂账收口批 +automationStats/libraryAddFiles/libraryImportFolder；P1 尾 +sessionRead；T17 +sessionApprove；审批消费批 T4 +sessionStatus；resumeTurn 远程化批 Task 3 +sessionResumeTurn；GA-T8 +graph/automation 九端点、P2-4 +automationToggle；UD-T2 +ui 三端点；TB-T2 +bridgeDecision；模型面 +provider 查存/删/测/拉取五端点；会话 +sessionDelete/update/regenerate；专家 +assistantQuery；CU 批 +editAndResend/accessMode；AL 批 +usage/skills 三端点；PM 批 +skillsSetEnabled；FA-T3 +files 三端点；WH 消费端批 +webhook 配置三端点；A9 会话内工具批 +compact/polish；P0-1 +monitorStats；TOFU 仪式批 +connectionConfirmFingerprint；团队批 T5 +team 九端点；中心用例库批 T4 +caseLibrary 十端点；团队凭据 vault 批 T3 +vault 元数据五直通——upload/get blob 面不注册；server 执行批 +uitestRun 九直通、通知关注批 +follow 两直通；uitest 批5 EN13 +runTraceRead 直通；HK 批 3 +hooks 审阅四直通；工作流团队共享批 +graphLibrary 六直通）；sessionList 走活动连接；事件桥推 server:chunk:*/server:event:*", async () => {
     const port = await reservePort();
     const face = await FakeFace.start(port, "face-token");
     const registry = newRegistry();
@@ -892,6 +892,12 @@ describe("IPC 装配（registerServerIpc）", () => {
         "server:filesRead",
         "server:filesUploadImage",
         "server:graphDelete",
+        "server:graphLibraryDelete",
+        "server:graphLibraryGet",
+        "server:graphLibraryList",
+        "server:graphLibraryRollback",
+        "server:graphLibraryVersionGet",
+        "server:graphLibraryVersions",
         "server:graphQuery",
         "server:graphRun",
         "server:graphRunAbort",
@@ -1584,6 +1590,73 @@ describe("连接成员 AK（memberAk，团队批 T5 R58）", () => {
       expect(
         handlers.find(([channel]) => channel === "server:hooksOpenConfig"),
       ).toBeUndefined();
+    } finally {
+      await face.kill();
+    }
+  });
+
+  it("server:graphLibrary* 六通道接线：GET 四读面 list/get/versions/version-get（query 串化、多键按对象键序）+ POST 写面 rollback/delete，路径=ENDPOINTS.graphLibrary 逐字（publish/sync/pull 无直通）", async () => {
+    const port = await reservePort();
+    const face = await FakeFace.start(port, "face-token");
+    const registry = newRegistry();
+    try {
+      await registry.saveConnection({
+        ...DIRECT_CONFIG,
+        baseUrl: `http://127.0.0.1:${port}`,
+        memberAk: "tsm-ak-header",
+      });
+      await untilConnState(registry, "conn-1", "connected");
+      // 只取本轮注册的 handler（跨用例累积防串——hooks 接线同款切片）
+      const callsBefore = vi.mocked(ipcMain.handle).mock.calls.length;
+      registerServerIpc(registry);
+      const handlers = vi.mocked(ipcMain.handle).mock.calls.slice(callsBefore);
+      const invokeChannel = async (channel: string, ...rest: unknown[]) => {
+        const handler = handlers.find((c) => c[0] === channel)?.[1] as (
+          ...args: unknown[]
+        ) => Promise<unknown>;
+        expect(handler).toBeTruthy();
+        return handler({}, ...rest);
+      };
+      // GET 读面四通道：query 对象 → URL query 串（缺省 query 直通裸路径）
+      await invokeChannel("server:graphLibraryList", {}, "conn-1");
+      await invokeChannel("server:graphLibraryGet", { id: "gl-1" }, "conn-1");
+      await invokeChannel(
+        "server:graphLibraryVersions",
+        { graphId: "gl-1" },
+        "conn-1",
+      );
+      await invokeChannel(
+        "server:graphLibraryVersionGet",
+        { graphId: "gl-1", version: 2 },
+        "conn-1",
+      );
+      // POST 写面两通道：载荷原样透传（回滚的乐观锁 expectedVersion 在载荷内）
+      await invokeChannel(
+        "server:graphLibraryRollback",
+        { graphId: "gl-1", targetVersion: 1, expectedVersion: 3 },
+        "conn-1",
+      );
+      await invokeChannel(
+        "server:graphLibraryDelete",
+        { id: "gl-1" },
+        "conn-1",
+      );
+      expect(face.wireRequests.map((r) => r.path)).toEqual([
+        "/graph-library/list",
+        "/graph-library/get?id=gl-1",
+        "/graph-library/versions?graphId=gl-1",
+        "/graph-library/version-get?graphId=gl-1&version=2",
+        "/graph-library/rollback",
+        "/graph-library/delete",
+      ]);
+      // publish / sync / pull 反断言：必经主进程编排口，注册面不设直通
+      for (const channel of [
+        "server:graphLibraryPublish",
+        "server:graphLibrarySync",
+        "server:graphLibraryPull",
+      ]) {
+        expect(handlers.find(([c]) => c === channel)).toBeUndefined();
+      }
     } finally {
       await face.kill();
     }

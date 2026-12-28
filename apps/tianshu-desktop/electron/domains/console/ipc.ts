@@ -950,6 +950,36 @@ export function registerServerIpc(
     "server:hooksRecentRuns",
     remoteGetHandler(registry, ENDPOINTS.hooks.recentRuns),
   );
+  // —— 团队工作流库六直通（工作流团队共享批，设计 2026-12-28 §5.2）：读面 GET
+  //    四通道（list/get/versions/versionGet——query 串化）+ 写面 POST 两通道
+  //    （rollback/delete 带乐观锁与创建者/owner 门禁）；**publish / sync / pull
+  //    不设直通**——闭包解析 / 密钥闸 / 引用重写 / 镜像列回填都在主进程编排口
+  //    （orchestration:graphLibrary* 五通道，graph-team-library-ipc.ts）；
+  //    404 / 409 三键 / 403 在被控端直出真状态码，控制端原样透传不二次判权 ——
+  ipcMain.handle(
+    "server:graphLibraryList",
+    remoteGetHandler(registry, ENDPOINTS.graphLibrary.list),
+  );
+  ipcMain.handle(
+    "server:graphLibraryGet",
+    remoteGetHandler(registry, ENDPOINTS.graphLibrary.get),
+  );
+  ipcMain.handle(
+    "server:graphLibraryVersions",
+    remoteGetHandler(registry, ENDPOINTS.graphLibrary.versions),
+  );
+  ipcMain.handle(
+    "server:graphLibraryVersionGet",
+    remoteGetHandler(registry, ENDPOINTS.graphLibrary.versionGet),
+  );
+  ipcMain.handle(
+    "server:graphLibraryRollback",
+    remoteHandler(registry, ENDPOINTS.graphLibrary.rollback),
+  );
+  ipcMain.handle(
+    "server:graphLibraryDelete",
+    remoteHandler(registry, ENDPOINTS.graphLibrary.delete),
+  );
   // —— 桥审批应答（TB-T2，spec §4.2）：渲染层审批卡 → 主进程收敛挂起审批
   // （命中消费返回 true；未知/已超时返回 false——渲染层示 stale） ——
   ipcMain.handle("server:bridgeDecision", (_event, raw) => {

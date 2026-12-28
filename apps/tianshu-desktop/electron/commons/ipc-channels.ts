@@ -333,6 +333,16 @@ export const IPC_INVOKE_ALLOWLIST = [
   "orchestration:graphVersions",
   "orchestration:graphVersionGet",
   "orchestration:graphVersionRollback",
+  // 团队共享编排口五通道（工作流团队共享批，设计 2026-12-28 §6/§7）：publish /
+  // confirmPublish（闭包解析 + 密钥确认闸 + 同名指纹对齐在主进程）、pull
+  // （依赖闭包 + 引用重写 + 后序落地 + 重绑清单）、sync（冲突回执 / 404
+  // detach）、status（镜像三列 + 本地 version，列表状态判定的数据源）；注册在
+  // graph-team-library-ipc.ts。可预期阻断回返回值，意外失败才抛
+  "orchestration:graphLibraryPublish",
+  "orchestration:graphLibraryConfirmPublish",
+  "orchestration:graphLibraryPull",
+  "orchestration:graphLibrarySync",
+  "orchestration:graphLibraryStatus",
   "orchestration:runs",
   "orchestration:runNodes",
   // 运行 trace 导出（C2 批 Task 4）：OTel span 树落 tracesDir/{runId}.json
@@ -678,6 +688,17 @@ export const IPC_INVOKE_ALLOWLIST = [
   "server:hooksApprove",
   "server:hooksReject",
   "server:hooksRecentRuns",
+  // 团队工作流库六直通（工作流团队共享批，设计 2026-12-28 §5.2）：读面 GET 四
+  // 通道（list/get/versions/versionGet）+ 写面 POST 两通道（rollback/delete）
+  // 透传；**publish / sync / pull 无直通**——闭包解析 / 密钥闸 / 引用重写 /
+  // 镜像列回填必经主进程编排口 orchestration:graphLibrary*；404 / 409 三键 /
+  // 403 在被控端直出真状态码，控制端原样透传
+  "server:graphLibraryList",
+  "server:graphLibraryGet",
+  "server:graphLibraryVersions",
+  "server:graphLibraryVersionGet",
+  "server:graphLibraryRollback",
+  "server:graphLibraryDelete",
   // 桥审批应答（TB-T2，spec §4.2）：渲染层审批卡 → 主进程 bridge-executor
   // 收敛挂起审批（本地通道，非远程透传——执行与 respond 回传都在主进程）
   "server:bridgeDecision",

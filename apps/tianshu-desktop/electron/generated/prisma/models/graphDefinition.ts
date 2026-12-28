@@ -31,6 +31,8 @@ export type GraphDefinitionAvgAggregateOutputType = {
   version: number | null
   aiSessionId: number | null
   userId: number | null
+  centralVersion: number | null
+  lastSyncedLocalVersion: number | null
 }
 
 export type GraphDefinitionSumAggregateOutputType = {
@@ -38,6 +40,8 @@ export type GraphDefinitionSumAggregateOutputType = {
   version: number | null
   aiSessionId: number | null
   userId: number | null
+  centralVersion: number | null
+  lastSyncedLocalVersion: number | null
 }
 
 export type GraphDefinitionMinAggregateOutputType = {
@@ -52,6 +56,9 @@ export type GraphDefinitionMinAggregateOutputType = {
   createdAt: Date | null
   updatedAt: Date | null
   runPresetsJson: string | null
+  centralId: string | null
+  centralVersion: number | null
+  lastSyncedLocalVersion: number | null
 }
 
 export type GraphDefinitionMaxAggregateOutputType = {
@@ -66,6 +73,9 @@ export type GraphDefinitionMaxAggregateOutputType = {
   createdAt: Date | null
   updatedAt: Date | null
   runPresetsJson: string | null
+  centralId: string | null
+  centralVersion: number | null
+  lastSyncedLocalVersion: number | null
 }
 
 export type GraphDefinitionCountAggregateOutputType = {
@@ -80,6 +90,9 @@ export type GraphDefinitionCountAggregateOutputType = {
   createdAt: number
   updatedAt: number
   runPresetsJson: number
+  centralId: number
+  centralVersion: number
+  lastSyncedLocalVersion: number
   _all: number
 }
 
@@ -89,6 +102,8 @@ export type GraphDefinitionAvgAggregateInputType = {
   version?: true
   aiSessionId?: true
   userId?: true
+  centralVersion?: true
+  lastSyncedLocalVersion?: true
 }
 
 export type GraphDefinitionSumAggregateInputType = {
@@ -96,6 +111,8 @@ export type GraphDefinitionSumAggregateInputType = {
   version?: true
   aiSessionId?: true
   userId?: true
+  centralVersion?: true
+  lastSyncedLocalVersion?: true
 }
 
 export type GraphDefinitionMinAggregateInputType = {
@@ -110,6 +127,9 @@ export type GraphDefinitionMinAggregateInputType = {
   createdAt?: true
   updatedAt?: true
   runPresetsJson?: true
+  centralId?: true
+  centralVersion?: true
+  lastSyncedLocalVersion?: true
 }
 
 export type GraphDefinitionMaxAggregateInputType = {
@@ -124,6 +144,9 @@ export type GraphDefinitionMaxAggregateInputType = {
   createdAt?: true
   updatedAt?: true
   runPresetsJson?: true
+  centralId?: true
+  centralVersion?: true
+  lastSyncedLocalVersion?: true
 }
 
 export type GraphDefinitionCountAggregateInputType = {
@@ -138,6 +161,9 @@ export type GraphDefinitionCountAggregateInputType = {
   createdAt?: true
   updatedAt?: true
   runPresetsJson?: true
+  centralId?: true
+  centralVersion?: true
+  lastSyncedLocalVersion?: true
   _all?: true
 }
 
@@ -239,6 +265,9 @@ export type GraphDefinitionGroupByOutputType = {
   createdAt: Date
   updatedAt: Date
   runPresetsJson: string | null
+  centralId: string | null
+  centralVersion: number | null
+  lastSyncedLocalVersion: number | null
   _count: GraphDefinitionCountAggregateOutputType | null
   _avg: GraphDefinitionAvgAggregateOutputType | null
   _sum: GraphDefinitionSumAggregateOutputType | null
@@ -276,6 +305,9 @@ export type graphDefinitionWhereInput = {
   createdAt?: Prisma.DateTimeFilter<"graphDefinition"> | Date | string
   updatedAt?: Prisma.DateTimeFilter<"graphDefinition"> | Date | string
   runPresetsJson?: Prisma.StringNullableFilter<"graphDefinition"> | string | null
+  centralId?: Prisma.StringNullableFilter<"graphDefinition"> | string | null
+  centralVersion?: Prisma.IntNullableFilter<"graphDefinition"> | number | null
+  lastSyncedLocalVersion?: Prisma.IntNullableFilter<"graphDefinition"> | number | null
 }
 
 export type graphDefinitionOrderByWithRelationInput = {
@@ -290,10 +322,14 @@ export type graphDefinitionOrderByWithRelationInput = {
   createdAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
   runPresetsJson?: Prisma.SortOrderInput | Prisma.SortOrder
+  centralId?: Prisma.SortOrderInput | Prisma.SortOrder
+  centralVersion?: Prisma.SortOrderInput | Prisma.SortOrder
+  lastSyncedLocalVersion?: Prisma.SortOrderInput | Prisma.SortOrder
 }
 
 export type graphDefinitionWhereUniqueInput = Prisma.AtLeast<{
   id?: number
+  userId_centralId?: Prisma.graphDefinitionUserIdCentralIdCompoundUniqueInput
   AND?: Prisma.graphDefinitionWhereInput | Prisma.graphDefinitionWhereInput[]
   OR?: Prisma.graphDefinitionWhereInput[]
   NOT?: Prisma.graphDefinitionWhereInput | Prisma.graphDefinitionWhereInput[]
@@ -307,7 +343,10 @@ export type graphDefinitionWhereUniqueInput = Prisma.AtLeast<{
   createdAt?: Prisma.DateTimeFilter<"graphDefinition"> | Date | string
   updatedAt?: Prisma.DateTimeFilter<"graphDefinition"> | Date | string
   runPresetsJson?: Prisma.StringNullableFilter<"graphDefinition"> | string | null
-}, "id">
+  centralId?: Prisma.StringNullableFilter<"graphDefinition"> | string | null
+  centralVersion?: Prisma.IntNullableFilter<"graphDefinition"> | number | null
+  lastSyncedLocalVersion?: Prisma.IntNullableFilter<"graphDefinition"> | number | null
+}, "id" | "userId_centralId">
 
 export type graphDefinitionOrderByWithAggregationInput = {
   id?: Prisma.SortOrder
@@ -321,6 +360,9 @@ export type graphDefinitionOrderByWithAggregationInput = {
   createdAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
   runPresetsJson?: Prisma.SortOrderInput | Prisma.SortOrder
+  centralId?: Prisma.SortOrderInput | Prisma.SortOrder
+  centralVersion?: Prisma.SortOrderInput | Prisma.SortOrder
+  lastSyncedLocalVersion?: Prisma.SortOrderInput | Prisma.SortOrder
   _count?: Prisma.graphDefinitionCountOrderByAggregateInput
   _avg?: Prisma.graphDefinitionAvgOrderByAggregateInput
   _max?: Prisma.graphDefinitionMaxOrderByAggregateInput
@@ -343,6 +385,9 @@ export type graphDefinitionScalarWhereWithAggregatesInput = {
   createdAt?: Prisma.DateTimeWithAggregatesFilter<"graphDefinition"> | Date | string
   updatedAt?: Prisma.DateTimeWithAggregatesFilter<"graphDefinition"> | Date | string
   runPresetsJson?: Prisma.StringNullableWithAggregatesFilter<"graphDefinition"> | string | null
+  centralId?: Prisma.StringNullableWithAggregatesFilter<"graphDefinition"> | string | null
+  centralVersion?: Prisma.IntNullableWithAggregatesFilter<"graphDefinition"> | number | null
+  lastSyncedLocalVersion?: Prisma.IntNullableWithAggregatesFilter<"graphDefinition"> | number | null
 }
 
 export type graphDefinitionCreateInput = {
@@ -356,6 +401,9 @@ export type graphDefinitionCreateInput = {
   createdAt?: Date | string
   updatedAt?: Date | string
   runPresetsJson?: string | null
+  centralId?: string | null
+  centralVersion?: number | null
+  lastSyncedLocalVersion?: number | null
 }
 
 export type graphDefinitionUncheckedCreateInput = {
@@ -370,6 +418,9 @@ export type graphDefinitionUncheckedCreateInput = {
   createdAt?: Date | string
   updatedAt?: Date | string
   runPresetsJson?: string | null
+  centralId?: string | null
+  centralVersion?: number | null
+  lastSyncedLocalVersion?: number | null
 }
 
 export type graphDefinitionUpdateInput = {
@@ -383,6 +434,9 @@ export type graphDefinitionUpdateInput = {
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   runPresetsJson?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  centralId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  centralVersion?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  lastSyncedLocalVersion?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
 }
 
 export type graphDefinitionUncheckedUpdateInput = {
@@ -397,6 +451,9 @@ export type graphDefinitionUncheckedUpdateInput = {
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   runPresetsJson?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  centralId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  centralVersion?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  lastSyncedLocalVersion?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
 }
 
 export type graphDefinitionCreateManyInput = {
@@ -411,6 +468,9 @@ export type graphDefinitionCreateManyInput = {
   createdAt?: Date | string
   updatedAt?: Date | string
   runPresetsJson?: string | null
+  centralId?: string | null
+  centralVersion?: number | null
+  lastSyncedLocalVersion?: number | null
 }
 
 export type graphDefinitionUpdateManyMutationInput = {
@@ -424,6 +484,9 @@ export type graphDefinitionUpdateManyMutationInput = {
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   runPresetsJson?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  centralId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  centralVersion?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  lastSyncedLocalVersion?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
 }
 
 export type graphDefinitionUncheckedUpdateManyInput = {
@@ -438,6 +501,14 @@ export type graphDefinitionUncheckedUpdateManyInput = {
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   runPresetsJson?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  centralId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  centralVersion?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  lastSyncedLocalVersion?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+}
+
+export type graphDefinitionUserIdCentralIdCompoundUniqueInput = {
+  userId: number
+  centralId: string
 }
 
 export type graphDefinitionCountOrderByAggregateInput = {
@@ -452,6 +523,9 @@ export type graphDefinitionCountOrderByAggregateInput = {
   createdAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
   runPresetsJson?: Prisma.SortOrder
+  centralId?: Prisma.SortOrder
+  centralVersion?: Prisma.SortOrder
+  lastSyncedLocalVersion?: Prisma.SortOrder
 }
 
 export type graphDefinitionAvgOrderByAggregateInput = {
@@ -459,6 +533,8 @@ export type graphDefinitionAvgOrderByAggregateInput = {
   version?: Prisma.SortOrder
   aiSessionId?: Prisma.SortOrder
   userId?: Prisma.SortOrder
+  centralVersion?: Prisma.SortOrder
+  lastSyncedLocalVersion?: Prisma.SortOrder
 }
 
 export type graphDefinitionMaxOrderByAggregateInput = {
@@ -473,6 +549,9 @@ export type graphDefinitionMaxOrderByAggregateInput = {
   createdAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
   runPresetsJson?: Prisma.SortOrder
+  centralId?: Prisma.SortOrder
+  centralVersion?: Prisma.SortOrder
+  lastSyncedLocalVersion?: Prisma.SortOrder
 }
 
 export type graphDefinitionMinOrderByAggregateInput = {
@@ -487,6 +566,9 @@ export type graphDefinitionMinOrderByAggregateInput = {
   createdAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
   runPresetsJson?: Prisma.SortOrder
+  centralId?: Prisma.SortOrder
+  centralVersion?: Prisma.SortOrder
+  lastSyncedLocalVersion?: Prisma.SortOrder
 }
 
 export type graphDefinitionSumOrderByAggregateInput = {
@@ -494,6 +576,8 @@ export type graphDefinitionSumOrderByAggregateInput = {
   version?: Prisma.SortOrder
   aiSessionId?: Prisma.SortOrder
   userId?: Prisma.SortOrder
+  centralVersion?: Prisma.SortOrder
+  lastSyncedLocalVersion?: Prisma.SortOrder
 }
 
 
@@ -510,6 +594,9 @@ export type graphDefinitionSelect<ExtArgs extends runtime.Types.Extensions.Inter
   createdAt?: boolean
   updatedAt?: boolean
   runPresetsJson?: boolean
+  centralId?: boolean
+  centralVersion?: boolean
+  lastSyncedLocalVersion?: boolean
 }, ExtArgs["result"]["graphDefinition"]>
 
 export type graphDefinitionSelectCreateManyAndReturn<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetSelect<{
@@ -524,6 +611,9 @@ export type graphDefinitionSelectCreateManyAndReturn<ExtArgs extends runtime.Typ
   createdAt?: boolean
   updatedAt?: boolean
   runPresetsJson?: boolean
+  centralId?: boolean
+  centralVersion?: boolean
+  lastSyncedLocalVersion?: boolean
 }, ExtArgs["result"]["graphDefinition"]>
 
 export type graphDefinitionSelectUpdateManyAndReturn<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetSelect<{
@@ -538,6 +628,9 @@ export type graphDefinitionSelectUpdateManyAndReturn<ExtArgs extends runtime.Typ
   createdAt?: boolean
   updatedAt?: boolean
   runPresetsJson?: boolean
+  centralId?: boolean
+  centralVersion?: boolean
+  lastSyncedLocalVersion?: boolean
 }, ExtArgs["result"]["graphDefinition"]>
 
 export type graphDefinitionSelectScalar = {
@@ -552,9 +645,12 @@ export type graphDefinitionSelectScalar = {
   createdAt?: boolean
   updatedAt?: boolean
   runPresetsJson?: boolean
+  centralId?: boolean
+  centralVersion?: boolean
+  lastSyncedLocalVersion?: boolean
 }
 
-export type graphDefinitionOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "name" | "description" | "graphJson" | "version" | "enabled" | "aiSessionId" | "userId" | "createdAt" | "updatedAt" | "runPresetsJson", ExtArgs["result"]["graphDefinition"]>
+export type graphDefinitionOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "name" | "description" | "graphJson" | "version" | "enabled" | "aiSessionId" | "userId" | "createdAt" | "updatedAt" | "runPresetsJson" | "centralId" | "centralVersion" | "lastSyncedLocalVersion", ExtArgs["result"]["graphDefinition"]>
 
 export type $graphDefinitionPayload<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
   name: "graphDefinition"
@@ -574,6 +670,18 @@ export type $graphDefinitionPayload<ExtArgs extends runtime.Types.Extensions.Int
     createdAt: Date
     updatedAt: Date
     runPresetsJson: string | null
+    /**
+     * 中心工作流库里那条工作流的 uuid；null = 纯本地图（没发布到团队、也没从团队拉取）。工作流团队共享批 v23
+     */
+    centralId: string | null
+    /**
+     * 上次同步 / 拉取时中心的版本号；小于中心当前版本即「中心有更新」
+     */
+    centralVersion: number | null
+    /**
+     * 上次对齐时本地的乐观锁 version；不等于当前 version 即「本地有改」
+     */
+    lastSyncedLocalVersion: number | null
   }, ExtArgs["result"]["graphDefinition"]>
   composites: {}
 }
@@ -1008,6 +1116,9 @@ export interface graphDefinitionFieldRefs {
   readonly createdAt: Prisma.FieldRef<"graphDefinition", 'DateTime'>
   readonly updatedAt: Prisma.FieldRef<"graphDefinition", 'DateTime'>
   readonly runPresetsJson: Prisma.FieldRef<"graphDefinition", 'String'>
+  readonly centralId: Prisma.FieldRef<"graphDefinition", 'String'>
+  readonly centralVersion: Prisma.FieldRef<"graphDefinition", 'Int'>
+  readonly lastSyncedLocalVersion: Prisma.FieldRef<"graphDefinition", 'Int'>
 }
     
 

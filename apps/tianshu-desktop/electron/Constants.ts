@@ -65,5 +65,9 @@ export class Constants {
   // graphDefinitionVersion 版本历史表 + 唯一索引 (graphId, version) + 索引 (userId,
   // graphId)；只建表与索引、不回填——升级前已有的图在下一次保存时才记第 1 版；代码
   // 步骤 steps.ensureGraphVersionHistory 幂等建表/建索引）
-  static readonly DATABASE_VERSION: number = 22;
+  // v23 = 工作流团队共享批（2026-12-28，设计 2026-12-28-graph-team-library §7.1：
+  // graphDefinition 的 centralId / centralVersion / lastSyncedLocalVersion 三个镜像列 +
+  // 唯一索引 (userId, centralId) 防并发双拉；只加列与索引、不回填——存量图三列为
+  // NULL 即纯本地；代码步骤 steps.ensureGraphTeamLibrary 幂等补列/建索引）
+  static readonly DATABASE_VERSION: number = 23;
 }

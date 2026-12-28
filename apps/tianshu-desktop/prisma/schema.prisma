@@ -492,7 +492,14 @@ model graphDefinition {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
   runPresetsJson    String? // 上次输入与预设（{ lastInput, presets }）；保存走裸 SQL、不动 version / updatedAt。工作流列表第 3 批 v21
+  /// 中心工作流库里那条工作流的 uuid；null = 纯本地图（没发布到团队、也没从团队拉取）。工作流团队共享批 v23
+  centralId              String?
+  /// 上次同步 / 拉取时中心的版本号；小于中心当前版本即「中心有更新」
+  centralVersion         Int?
+  /// 上次对齐时本地的乐观锁 version；不等于当前 version 即「本地有改」
+  lastSyncedLocalVersion Int?
 
+  @@unique([userId, centralId]) // 防并发双拉（v23 唯一索引）：同一用户的同一条中心图在本机只落一行；NULL centralId 互不相等，纯本地图多行合法
   @@index([userId], map: "graphDefinition_userId_index")
 }
 

@@ -855,3 +855,46 @@ export async function ensureGraphVersionHistory(): Promise<void> {
     "CREATE INDEX IF NOT EXISTS graphDefinitionVersion_userId_graphId_index ON graphDefinitionVersion (userId, graphId)",
   );
 }
+
+/** v23 补列清单的一行：[查列的 SQL, [列名, ALTER 语句]…] */
+const GRAPH_TEAM_LIBRARY_COLUMNS: ReadonlyArray<
+  readonly [
+    guardSql: string,
+    columns: ReadonlyArray<readonly [column: string, ddl: string]>,
+  ]
+> = [
+  [
+    "SELECT name FROM pragma_table_info('graphDefinition')",
+    [
+      ["centralId", "ALTER TABLE graphDefinition ADD COLUMN centralId TEXT"],
+      [
+        "centralVersion",
+        "ALTER TABLE graphDefinition ADD COLUMN centralVersion INTEGER",
+      ],
+      [
+        "lastSyncedLocalVersion",
+        "ALTER TABLE graphDefinition ADD COLUMN lastSyncedLocalVersion INTEGER",
+      ],
+    ],
+  ],
+];
+
+/** v23（工作流团队共享批，2026-12-28，设计 2026-12-28-graph-team-library-design §7.1）：
+ *  graphDefinition 的三个镜像列，标记一张本地图与团队中心工作流库的关联——centralId
+ *  （中心图的 uuid；NULL = 纯本地图，未发布也未从团队拉取）、centralVersion（上次同步 /
+ *  拉取时中心的版本号，「中心有更新」= 它小于中心当前版本）、lastSyncedLocalVersion（上次
+ *  对齐时本地的乐观锁 version，「本地有改」= 它不等于当前 version）；三列全可空无默认。另建
+ *  唯一索引 (userId, centralId) 防并发双拉（同一用户的同一条中心图在本机只落一行）；索引名
+ *  沿 Prisma 对 @@unique 的缺省名（<表>_<列串>_key），与 schema 逐名对齐（db-sql-consistency
+ *  互钉）。全程幂等——补列 pragma 判缺（addMissingColumns，v20 / v21 同法）、索引 IF NOT
+ *  EXISTS；不走 v1 快照（同 v20 的理由：指纹变化会触发旧开发库 drop 重建）；只用不带绑定
+ *  参数的裸 SQL、不调模型面（真库重放测试的 Prisma 替身只有 raw 面）。不回填存量图（存量行
+ *  三列保持 NULL = 纯本地，与「还没发布到团队」同义），也因此无需清重：存量行的 centralId
+ *  全是 NULL，而 SQLite 的 UNIQUE 索引里 NULL 互不相等，建索引不会撞——与 v18 testCase
+ *  建索引前先清重不同 */
+export async function ensureGraphTeamLibrary(): Promise<void> {
+  await addMissingColumns(GRAPH_TEAM_LIBRARY_COLUMNS);
+  await prisma.$executeRawUnsafe(
+    "CREATE UNIQUE INDEX IF NOT EXISTS graphDefinition_userId_centralId_key ON graphDefinition (userId, centralId)",
+  );
+}

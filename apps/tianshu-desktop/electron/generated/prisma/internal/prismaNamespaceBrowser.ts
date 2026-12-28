@@ -568,7 +568,10 @@ export const GraphDefinitionScalarFieldEnum = {
   userId: 'userId',
   createdAt: 'createdAt',
   updatedAt: 'updatedAt',
-  runPresetsJson: 'runPresetsJson'
+  runPresetsJson: 'runPresetsJson',
+  centralId: 'centralId',
+  centralVersion: 'centralVersion',
+  lastSyncedLocalVersion: 'lastSyncedLocalVersion'
 } as const
 
 export type GraphDefinitionScalarFieldEnum = (typeof GraphDefinitionScalarFieldEnum)[keyof typeof GraphDefinitionScalarFieldEnum]

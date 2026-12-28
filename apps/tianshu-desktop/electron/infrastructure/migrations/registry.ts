@@ -119,4 +119,12 @@ export const MIGRATIONS: readonly Migration[] = [
     id: "graph-version-history",
     up: steps.ensureGraphVersionHistory,
   },
+  // v23（工作流团队共享批，2026-12-28）：graphDefinition 三个镜像列（centralId /
+  // centralVersion / lastSyncedLocalVersion）+ 防并发双拉唯一索引 (userId, centralId)；
+  // 只加列与索引，不回填存量图
+  {
+    version: 23,
+    id: "graph-team-library",
+    up: steps.ensureGraphTeamLibrary,
+  },
 ];

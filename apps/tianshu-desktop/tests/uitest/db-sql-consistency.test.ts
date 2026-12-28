@@ -14,8 +14,9 @@
  * pragma 列守卫）、v21（工作流列表第 3 批）三个新列（automationRun 的
  * inputJson / degraded 与 graphDefinition 的 runPresetsJson）与
  * automationRun 两条覆盖索引、v22（工作流版本历史批）graphDefinitionVersion
- * 新表（建表列逐列对齐 + 唯一索引 / 索引；v21 与 v22 的对照在文件末尾的
- * describe）——prisma/
+ * 新表（建表列逐列对齐 + 唯一索引 / 索引）、v23（工作流团队共享批）
+ * graphDefinition 三个镜像列（ALTER 与 pragma 列守卫）与防并发双拉唯一索引
+ * （v21–v23 的对照在文件末尾的 describe）——prisma/
  * schema.prisma 与 electron/
  * infrastructure/script/vN/upgrade-table.sql 必须逐列对齐——列名序列 /
  * 类型映射 / 可空性（`?` ↔ NULL|NOT NULL）/ 默认值存在性（@default ↔
@@ -723,6 +724,83 @@ describe("prisma schema ↔ v22 代码步骤（工作流版本历史：graphDefi
       "CREATE INDEX IF NOT EXISTS graphDefinitionVersion_userId_graphId_index ON graphDefinitionVersion (userId, graphId)",
     ]) {
       expect(stepsText.includes(ddl), `steps.ts v22 缺：${ddl}`).toBe(true);
+    }
+  });
+});
+
+/** steps.ts 的 v23 段源文本（v23 补列清单起到文件末尾）——守卫断言只看这一段，
+ *  理由同 v20StepsText */
+function v23StepsText(): string {
+  const start = stepsText.indexOf("const GRAPH_TEAM_LIBRARY_COLUMNS");
+  if (start < 0) {
+    throw new Error("steps.ts 缺 v23 补列清单 GRAPH_TEAM_LIBRARY_COLUMNS");
+  }
+  return stepsText.slice(start);
+}
+
+describe("prisma schema ↔ v23 代码步骤（工作流团队共享：graphDefinition 三个镜像列与防并发双拉唯一索引）", () => {
+  const added: Array<
+    [table: string, name: string, type: string, nullable: boolean, ddl: string]
+  > = [
+    [
+      "graphDefinition",
+      "centralId",
+      "String",
+      true,
+      "ALTER TABLE graphDefinition ADD COLUMN centralId TEXT",
+    ],
+    [
+      "graphDefinition",
+      "centralVersion",
+      "Int",
+      true,
+      "ALTER TABLE graphDefinition ADD COLUMN centralVersion INTEGER",
+    ],
+    [
+      "graphDefinition",
+      "lastSyncedLocalVersion",
+      "Int",
+      true,
+      "ALTER TABLE graphDefinition ADD COLUMN lastSyncedLocalVersion INTEGER",
+    ],
+  ];
+
+  it("三个镜像列：schema 字段（类型/可空/默认值）↔ steps.ts 的 ALTER 语句；补列前有 pragma 守卫", () => {
+    for (const [table, name, type, nullable, ddl] of added) {
+      const field = schemaFields(table).find((f) => f.name === name);
+      expect(field, `${table} 缺 ${name}`).toBeDefined();
+      expect(field!.type).toBe(type);
+      expect(field!.nullable).toBe(nullable);
+      expect(
+        field!.attrs.includes("@default("),
+        `${name} 的 @default 有无`,
+      ).toBe(ddl.includes(" DEFAULT "));
+      expect(stepsText.includes(ddl), `steps.ts v23 缺：${ddl}`).toBe(true);
+    }
+    // 守卫只认 v23 段（v20StepsText 注）：graphDefinition 有一条 pragma 守卫查询
+    expect(
+      v23StepsText().includes(
+        "SELECT name FROM pragma_table_info('graphDefinition')",
+      ),
+      "steps.ts v23 段缺 graphDefinition 的 pragma 列守卫",
+    ).toBe(true);
+  });
+
+  it("防并发双拉唯一索引：@@unique([userId, centralId]) ↔ steps.ts 的 CREATE UNIQUE INDEX（Prisma 缺省名 <表>_<列串>_key、无 map:）；原有的 userId 索引行不动", () => {
+    expect(schemaUniqueColumns("graphDefinition")).toEqual([
+      ["userId", "centralId"],
+    ]);
+    // v1 快照建的是 graphDefinition_userId_index（快照不回写）——schema 的 map 名必须留在原位
+    expect(modelBlock("graphDefinition")).toContain(
+      '@@index([userId], map: "graphDefinition_userId_index")',
+    );
+    for (const ddl of [
+      "CREATE UNIQUE INDEX IF NOT EXISTS graphDefinition_userId_centralId_key ON graphDefinition (userId, centralId)",
+    ]) {
+      expect(stepsText.includes(ddl), `steps.ts v23 缺：${ddl}`).toBe(true);
+      expect(v23StepsText().includes(ddl), `steps.ts v23 段缺：${ddl}`).toBe(
+        true,
+      );
     }
   });
 });

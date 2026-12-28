@@ -265,7 +265,7 @@ describe.skipIf(!Database)("AR-T2 迁移 runner（真库重放）", () => {
         .all()
         .map((r) => (r as { name: string }).name),
     ).not.toContain("configJson");
-    // 升级到终版（v19、v20、v21、v22）
+    // 升级到终版（v19、v20、v21、v22、v23）
     const upgraded = await runMigrations(FINAL, RUNNABLE);
     expect(upgraded.applied).toEqual(MIGRATIONS.slice(18).map((m) => m.id));
     const col = (
@@ -306,7 +306,7 @@ describe.skipIf(!Database)("AR-T2 迁移 runner（真库重放）", () => {
     expect(currentVersion()).toBe(FINAL);
   });
 
-  it("v20（DR 批1）：v19 库升级三步（v20–v22）——两张新表、八个新列、三类回填，重跑幂等", async () => {
+  it("v20（DR 批1）：v19 库升级四步（v20–v23）——两张新表、八个新列、三类回填，重跑幂等", async () => {
     await openFreshDb("app-v20");
     await runMigrations(19, RUNNABLE);
     const db = realDb.current;
@@ -392,6 +392,7 @@ describe.skipIf(!Database)("AR-T2 迁移 runner（真库重放）", () => {
       "uitest-desktop-ui",
       "run-input-memory",
       "graph-version-history",
+      "graph-team-library",
     ]);
     const col = (table: string, name: string) =>
       (
@@ -497,7 +498,7 @@ describe.skipIf(!Database)("AR-T2 迁移 runner（真库重放）", () => {
     expect(currentVersion()).toBe(FINAL);
   });
 
-  it("v21（工作流列表第 3 批）：v20 存量库升级两步（v21、v22）——三列、两条只扫索引的索引、降级标记回填，重跑幂等", async () => {
+  it("v21（工作流列表第 3 批）：v20 存量库升级三步（v21–v23）——三列、两条只扫索引的索引、降级标记回填，重跑幂等", async () => {
     await openFreshDb("app-v21");
     await runMigrations(20, RUNNABLE);
     const db = realDb.current;
@@ -638,7 +639,7 @@ describe.skipIf(!Database)("AR-T2 迁移 runner（真库重放）", () => {
     expect(currentVersion()).toBe(FINAL);
   });
 
-  it("v22（工作流版本历史）：v21 存量库升级恰一步——只建版本表与两个索引，已有的图不产生版本行，重跑幂等", async () => {
+  it("v22（工作流版本历史）：v21 存量库升级两步（v22、v23）——只建版本表与两个索引，已有的图不产生版本行，重跑幂等", async () => {
     await openFreshDb("app-v22");
     await runMigrations(21, RUNNABLE);
     const db = realDb.current;
@@ -658,7 +659,7 @@ describe.skipIf(!Database)("AR-T2 迁移 runner（真库重放）", () => {
     const upgraded = await runMigrations(FINAL, RUNNABLE);
 
     expect(upgraded.from).toBe(21);
-    expect(upgraded.applied).toEqual([MIGRATIONS[21]!.id]);
+    expect(upgraded.applied).toEqual(MIGRATIONS.slice(21).map((m) => m.id));
     expect(tableExists("graphDefinitionVersion")).toBe(true);
     const indexes = db
       .prepare(

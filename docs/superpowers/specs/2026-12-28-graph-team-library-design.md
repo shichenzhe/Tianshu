@@ -1,6 +1,6 @@
 # 工作流团队共享（graphLibrary）设计
 
-- 状态：用户已批准方向（2026-12-28 会话内头脑风暴：uitest 模式 / 级联发布 / 单一身份映射 / 显式同步 / 单图条目）。builder check 的两问已由用户裁定（2026-12-28：内嵌密钥「检测 + 显式勾选默认不勾」、模型引用「清单法」）。**设计文档待用户批准**。
+- 状态：已批准（2026-12-28 用户对完整设计文档回「继续」）。头脑风暴决策：uitest 模式 / 级联发布 / 单一身份映射 / 显式同步 / 单图条目；builder check 两问由用户裁定（内嵌密钥「检测 + 显式勾选默认不勾」、模型引用「清单法」）。实现计划：`docs/superpowers/plans/2026-12-28-graph-team-library.md`（`docs/superpowers/plans/2026-12-28-graph-team-library.md`，2026-12-28 落盘）。
 - 对标：n8n 团队空间 / Dify 团队空间的工作流共享；实现模式对齐本仓 uitest 四期二线「中心用例库」（spec 2026-11-28-uitest-central-case-library-design）——发布 / 拉取 / 同步 / 乐观锁 / 软租约 / 版本历史回滚 / 能力协商，全套先例。
 - 路径基准：桌面端路径相对 `apps/tianshu-desktop/`，服务端相对 `apps/tianshu-server/`，共享包相对 `packages/`。
 

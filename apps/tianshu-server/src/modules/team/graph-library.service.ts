@@ -223,6 +223,11 @@ function parseRefs(refsJson: string): GraphLibraryStoredRef[] {
   }
 }
 
+/** refsJson 里的引用目标清单（回滚前的闭合校验面——容错解析同读面） */
+function refIdsOf(refsJson: string): string[] {
+  return parseRefs(refsJson).map((ref) => ref.refCentralId);
+}
+
 /** 同步载荷的 refs → refsJson：按协议键序（nodeId / refCentralId / refName）
  *  重建，不透传 DTO 实例上的多余键 */
 function storedRefsJson(refs: GraphLibraryStoredRef[]): string {
@@ -265,11 +270,12 @@ export class GraphLibraryService {
     private readonly teamMembers: TeamMemberService,
   ) {}
 
-  /** 列表（lastModifiedAt 倒序，索引即序）：不含 graphJson（列表面瘦身）；
-   *  refsJson 原样带出——桌面据它推导引用方 / 被引用方（裁定 P-27） */
+  /** 列表（lastModifiedAt 倒序，同值按 id 倒序——同批发布的时间戳相同，
+   *  次键让次序确定，裁定 P-29）：不含 graphJson（列表面瘦身）；refsJson 原样
+   *  带出——桌面据它推导引用方 / 被引用方（裁定 P-27） */
   async list(): Promise<GraphLibraryEntry[]> {
     const rows = await this.prisma.centralGraph.findMany({
-      orderBy: { lastModifiedAt: 'desc' },
+      orderBy: [{ lastModifiedAt: 'desc' }, { id: 'desc' }],
     });
     const names = await this.nameMapOf(rows);
     return rows.map((row) => this.toEntry(row, names));
@@ -420,7 +426,9 @@ export class GraphLibraryService {
     return { version };
   }
 
-  /** 回滚事务体：图与目标版快照都必须在场（404）→ 以目标版内容条件升版 */
+  /** 回滚事务体：图与目标版快照都必须在场（404）→ 目标版的引用目标也都
+   *  还在（404，裁定 P-28——闭包必须保持闭合，与 publish / sync 同一不变量）
+   *  → 以目标版内容条件升版；任一道拒时一行未写 */
   private async restoreVersion(
     tx: Prisma.TransactionClient,
     graphId: string,
@@ -429,10 +437,8 @@ export class GraphLibraryService {
     by: MemberActor,
   ): Promise<number> {
     await this.requireRow(tx, graphId);
-    const target = await tx.centralGraphVersion.findFirst({
-      where: { graphId, version: targetVersion },
-    });
-    if (!target) throw new GraphLibraryNotFoundError();
+    const target = await this.requireVersion(tx, graphId, targetVersion);
+    await this.rejectDanglingRefs(tx, refIdsOf(target.refsJson));
     return this.bumpVersion(
       tx,
       graphId,
@@ -593,7 +599,8 @@ export class GraphLibraryService {
     }
   }
 
-  /** 引用目标必须都在（缺一条即 404；publish 整批不写——拉取方不得撞缺图） */
+  /** 引用目标必须都在（缺一条即 404——publish 整批不写 / sync·rollback 一行
+   *  未写：闭包必须保持闭合，拉取方不得撞缺图） */
   private async rejectDanglingRefs(
     tx: Prisma.TransactionClient,
     refIds: string[],
@@ -623,6 +630,19 @@ export class GraphLibraryService {
     id: string,
   ): Promise<CentralGraph> {
     const row = await tx.centralGraph.findUnique({ where: { id } });
+    if (!row) throw new GraphLibraryNotFoundError();
+    return row;
+  }
+
+  /** 目标版快照必须在场（事务内读；缺即 404——回滚事务体的读取面） */
+  private async requireVersion(
+    tx: Prisma.TransactionClient,
+    graphId: string,
+    version: number,
+  ): Promise<CentralGraphVersion> {
+    const row = await tx.centralGraphVersion.findFirst({
+      where: { graphId, version },
+    });
     if (!row) throw new GraphLibraryNotFoundError();
     return row;
   }

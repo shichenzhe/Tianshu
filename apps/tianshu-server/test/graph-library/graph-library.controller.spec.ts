@@ -261,6 +261,22 @@ describe('GraphLibraryController（工作流团队共享 spec 2026-12-28）', ()
         lastModifiedBy: REMOVED_MEMBER_NAME,
       });
     });
+
+    it('同批发布 lastModifiedAt 同值 → 按 id 倒序定序（裁定 P-29：排序加次键）', async () => {
+      // 五条同批：批序恰等于 id 倒序的概率只有 1/120——无次键时本断言几乎必红
+      const items = await publish(
+        jiaAk,
+        ['p', 'q', 'r', 's', 't'].map((key) => entry(key, `同批${key}`)),
+      );
+      const ids = items.map((item) => item.centralId);
+      const idSet = new Set(ids);
+      const mine = (await listRows(yiAk)).filter((row) =>
+        idSet.has(row.id as string),
+      );
+      // 前提：同批确为同一时间戳（否则本用例测不到并列路径）
+      expect(new Set(mine.map((row) => row.lastModifiedAt)).size).toBe(1);
+      expect(mine.map((row) => row.id)).toEqual([...ids].sort().reverse());
+    });
   });
 
   describe('GET /graph-library/get', () => {
@@ -943,6 +959,65 @@ describe('GraphLibraryController（工作流团队共享 spec 2026-12-28）', ()
         expectEnvelope(res, 404, '4040', NOT_FOUND);
       }
       expect(await versionCount(item.centralId)).toBe(1);
+    });
+
+    it('目标版的引用目标已被删 → 404 GRAPH_LIB_NOT_FOUND，行不动、无快照无审计（裁定 P-28：闭包必须保持闭合）', async () => {
+      const [a, b] = await publish(jiaAk, [
+        entry('a', '闭包主图', {
+          refs: [{ nodeId: 'n1', refName: '闭包子图', clientKey: 'b' }],
+        }),
+        entry('b', '闭包子图'),
+      ]);
+      // 同步去掉引用边（v2 无 refs）→ 子图失去引用方，可删
+      await post('sync', jiaAk, syncBody(a.centralId, 1, '闭包主图')).expect(
+        200,
+      );
+      await post('delete', jiaAk, { id: b.centralId }).expect(200);
+      const rbBefore = await db.prisma.memberActionLog.count({
+        where: { action: 'graphRollback' },
+      });
+      // 回滚到 v1（引用已删的子图）→ 404，主图停在 v2
+      const res = await post('rollback', jiaAk, {
+        graphId: a.centralId,
+        targetVersion: 1,
+        expectedVersion: 2,
+      }).expect(404);
+      expectEnvelope(res, 404, '4040', NOT_FOUND);
+      expect(await graphRow(a.centralId)).toMatchObject({
+        version: 2,
+        refsJson: '[]',
+        lastModifiedByMemberId: jiaMemberId,
+      });
+      expect(await versionCount(a.centralId)).toBe(2);
+      expect(
+        await db.prisma.memberActionLog.count({
+          where: { action: 'graphRollback' },
+        }),
+      ).toBe(rbBefore);
+    });
+
+    it('目标版的引用目标都还在 → 回滚成功且引用边随快照还原（P-28 只拦缺目标的）', async () => {
+      const [sub] = await publish(jiaAk, [entry('sub', '还原子图')]);
+      const refs = [
+        { nodeId: 'n1', refCentralId: sub.centralId, refName: '还原子图' },
+      ];
+      const [item] = await publish(jiaAk, [entry('a', '还原主图', { refs })]);
+      await post(
+        'sync',
+        yiAk,
+        syncBody(item.centralId, 1, '还原主图·v2'),
+      ).expect(200);
+      const res = await post('rollback', jiaAk, {
+        graphId: item.centralId,
+        targetVersion: 1,
+        expectedVersion: 2,
+      }).expect(200);
+      expect(asApiBody<{ version: number }>(res).data).toEqual({ version: 3 });
+      expect(await graphRow(item.centralId)).toMatchObject({
+        name: '还原主图',
+        version: 3,
+        refsJson: `[{"nodeId":"n1","refCentralId":"${sub.centralId}","refName":"还原子图"}]`,
+      });
     });
   });
 

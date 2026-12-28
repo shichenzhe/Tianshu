@@ -281,7 +281,10 @@ export interface GraphChangedPayload {
  * server 执行批（2026-11-29）增 uitestRun——中心用例库 uitest-run/*
  * 通道全集（调度五段/运行四段），控制端据此渲染团队 tab「调度」「运行」
  * 两区（R92/R96）；HK 批 3（2026-12-20）增 hooks——hooks/* 审阅四段
- * （全 owner 专属，R76），控制端据此渲染设置页远程态 */
+ * （全 owner 专属，R76），控制端据此渲染设置页远程态；工作流团队共享批
+ * （2026-12-28）增 graphLibrary——graph-library/* 八端点（发布/同步/
+ * 删除/版本链与回滚——级联解析与密钥检测在桌面主进程），控制端据此
+ * 渲染工作流库团队面 */
 export const CAPABILITIES = [
   "chat",
   "provider",
@@ -315,6 +318,10 @@ export const CAPABILITIES = [
   // 桌面被控面走本地 IPC 不报；控制端设置页远程态据此渲染，四端点全 owner
   // 专属，R76），三上报点（info / event / relay）单源自动携带
   "hooks",
+  // 工作流团队共享批（2026-12-28）：graph-library/* 八端点（发布/同步/
+  // 删除/版本链与回滚——级联解析与密钥检测在桌面主进程），三上报点
+  // （info / event / relay）单源自动携带
+  "graphLibrary",
 ] as const;
 
 /** 被控桌面端能力（spec §6.1：mirror server-face 报此值——桌面端被控面
@@ -778,7 +785,170 @@ export const ENDPOINTS = {
     reject: "hooks/reject",
     recentRuns: "hooks/recent-runs",
   },
+  // 工作流团队共享批（2026-12-28 T2）：graph-library/* 八段（无头端专属
+  // 团队工作流库——桌面被控面无此概念不实现不报；控制端编排口 wire 消费，
+  // 键漂移编译期红）。路径以 tianshu-server graph-library.controller 实际
+  // 路由为准；GET 读面四段（list/get/versions/versionGet）+ 写面 POST
+  // 四段（publish 批量发布/sync 单图同步/delete/rollback 带乐观锁）。
+  // 级联解析（refs 重写）与内嵌密钥检测在桌面主进程编排口（设计 §6.2——
+  // publish refs 恰 clientKey 或 refCentralId 其一），通道名常量不设
+  // （R-P18：协议无通道名层，桌面 ipc.ts 字面量即基准）
+  graphLibrary: {
+    list: "graph-library/list",
+    get: "graph-library/get",
+    publish: "graph-library/publish",
+    sync: "graph-library/sync",
+    delete: "graph-library/delete",
+    versions: "graph-library/versions",
+    versionGet: "graph-library/version-get",
+    rollback: "graph-library/rollback",
+  },
 } as const;
+
+/** 工作流团队共享批（2026-12-28，设计
+ * 2026-12-28-graph-team-library-design.md §5.2/§6）：graph-library/*
+ * 八端点载荷类型（server controller 与桌面编排口共同消费，名字逐字
+ * 固定）。refs 带 nodeId——引用边挂在图内引用节点（subflow/iterate）
+ * 上，指向目标中心图 */
+
+/** refsJson 解析后的形状：nodeId 是本图内引用节点（subflow/iterate）的
+ * 节点 id */
+export interface GraphLibraryStoredRef {
+  nodeId: string;
+  refCentralId: string;
+  refName: string;
+}
+
+/** 发布载荷的引用边：clientKey 与 refCentralId 恰其一——批内新建的用
+ * clientKey（发布方本地 id 字符串），已在中心的用 refCentralId（设计
+ * §6.2.4） */
+export interface GraphLibraryPublishRef {
+  nodeId: string;
+  refName: string;
+  clientKey?: string;
+  refCentralId?: string;
+}
+
+/** 发布批内单项：clientKey 是发布方本地工作流的临时键（回包按它对号） */
+export interface GraphLibraryPublishEntry {
+  clientKey: string;
+  name: string;
+  description: string | null;
+  graphJson: string;
+  refs: GraphLibraryPublishRef[];
+}
+
+/** graph-library/publish 载荷：一次可发布多份（级联子图随批同发） */
+export interface GraphLibraryPublishPayload {
+  entries: GraphLibraryPublishEntry[];
+}
+
+/** 发布回包单项：centralId 为中心图 id、version 为落库版本（后续
+ * sync/rollback 的乐观锁基准） */
+export interface GraphLibraryPublishItem {
+  clientKey: string;
+  centralId: string;
+  version: number;
+}
+
+/** graph-library/publish 回包 */
+export interface GraphLibraryPublishResult {
+  items: GraphLibraryPublishItem[];
+}
+
+/** graph-library/sync 载荷：单图镜像上行（baseVersion 乐观锁；refs 已是
+ * StoredRef 形状——同步只认已在中心的目标）；force 越过他人改动覆盖 */
+export interface GraphLibrarySyncPayload {
+  centralId: string;
+  baseVersion: number;
+  name: string;
+  description: string | null;
+  graphJson: string;
+  refs: GraphLibraryStoredRef[];
+  force?: boolean;
+}
+
+/** 列表行（不含 graphJson）；时间字段是线上 ISO 字符串 */
+export interface GraphLibraryEntry {
+  id: string;
+  name: string;
+  description: string | null;
+  tagsJson: string | null;
+  refsJson: string;
+  version: number;
+  createdBy: string;
+  lastModifiedBy: string;
+  lastModifiedAt: string;
+}
+
+/** graph-library/get 回包：列表行 + 整份图 */
+export interface GraphLibraryDetail extends GraphLibraryEntry {
+  graphJson: string;
+}
+
+/** 版本链行（graph-library/versions 读面） */
+export interface GraphLibraryVersionRow {
+  version: number;
+  name: string;
+  modifiedBy: string;
+  modifiedAt: string;
+}
+
+/** graph-library/version-get 回包：单版详情（回滚预览/两版对照的读取面） */
+export interface GraphLibraryVersionDetail {
+  version: number;
+  name: string;
+  description: string | null;
+  graphJson: string;
+  refsJson: string;
+  modifiedBy: string;
+  modifiedAt: string;
+}
+
+/** graph-library/get 查询 */
+export interface GraphLibraryGetQuery {
+  id: string;
+}
+
+/** graph-library/versions 查询 */
+export interface GraphLibraryVersionsQuery {
+  graphId: string;
+}
+
+/** graph-library/version-get 查询 */
+export interface GraphLibraryVersionGetQuery {
+  graphId: string;
+  version: number;
+}
+
+/** graph-library/delete 载荷（仍被引用时拒删——GRAPH_LIB_IN_USE） */
+export interface GraphLibraryDeletePayload {
+  id: string;
+}
+
+/** graph-library/rollback 载荷：targetVersion 回滚目标 + expectedVersion
+ * 当前版本乐观锁（冲突回 GRAPH_LIB_VERSION_CONFLICT） */
+export interface GraphLibraryRollbackPayload {
+  graphId: string;
+  targetVersion: number;
+  expectedVersion: number;
+}
+
+/** graph-library 错误码全集（server controller 产出、桌面编排口消费——
+ * 设计 §5.2）：冲突/占用/重名/不存在 + 闭包缺失/成环 + 子图冲突/未发布
+ * 八态 */
+export const GRAPH_LIB_ERROR_CODES = [
+  "GRAPH_LIB_VERSION_CONFLICT",
+  "GRAPH_LIB_IN_USE",
+  "GRAPH_LIB_NAME_TAKEN",
+  "GRAPH_LIB_NOT_FOUND",
+  "GRAPH_LIB_CLOSURE_MISSING",
+  "GRAPH_LIB_CLOSURE_CYCLE",
+  "GRAPH_LIB_SUBGRAPH_CONFLICT",
+  "GRAPH_LIB_SUBGRAPH_UNPUBLISHED",
+] as const;
+
+export type GraphLibErrorCode = (typeof GRAPH_LIB_ERROR_CODES)[number];
 
 /** provider/delete 载荷（批量删除，与 save upsert 数组语义对称）：
  * providerIds 删除级联清其 models；modelIds 单删模型行 */

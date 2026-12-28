@@ -49,7 +49,7 @@ import {
 } from "../../../src-react/domains/ai/orchestration/api/graph.schema";
 
 describe("@tianshu/protocol 协议包", () => {
-  it("CAPABILITIES 值 = spec §3.1+§4.2（GA-T6 增 graph；FA-T1 增 files；一线团队鉴权批增 team；中心用例库批增 caseLibrary；团队凭据 vault 批增 teamVault；server 执行批增 uitestRun；HK 批 3 增 hooks），DESKTOP_CAPABILITIES = spec 2026-10-17 §2.2（UD-T1 增 ui-drive、FA-T2 增 files、MCP 批增 mcp）+ A6 增 monitor 与被控端老常量位同一引用 + CRUD 批增 automation（graph 仍不报）+ 记忆批增 memory + 备份批增 backup", () => {
+  it("CAPABILITIES 值 = spec §3.1+§4.2（GA-T6 增 graph；FA-T1 增 files；一线团队鉴权批增 team；中心用例库批增 caseLibrary；团队凭据 vault 批增 teamVault；server 执行批增 uitestRun；HK 批 3 增 hooks；工作流团队共享批增 graphLibrary），DESKTOP_CAPABILITIES = spec 2026-10-17 §2.2（UD-T1 增 ui-drive、FA-T2 增 files、MCP 批增 mcp）+ A6 增 monitor 与被控端老常量位同一引用 + CRUD 批增 automation（graph 仍不报）+ 记忆批增 memory + 备份批增 backup", () => {
     expect([...CAPABILITIES]).toEqual([
       "chat",
       "provider",
@@ -67,6 +67,8 @@ describe("@tianshu/protocol 协议包", () => {
       "uitestRun",
       // HK 批 3（2026-12-20）：hooks/* 审阅四段（无头端专属）
       "hooks",
+      // 工作流团队共享批（2026-12-28）：graph-library/* 八端点
+      "graphLibrary",
     ]);
     expect([...DESKTOP_CAPABILITIES]).toEqual([
       "chat",
@@ -400,6 +402,19 @@ describe("@tianshu/protocol 协议包", () => {
         approve: "hooks/approve",
         reject: "hooks/reject",
         recentRuns: "hooks/recent-runs",
+      },
+      // 工作流团队共享批（2026-12-28）：graph-library/* 八段（无头端专属
+      // 团队工作流库；GET 读面四段 + POST 写面四段；级联解析与密钥检测
+      // 在桌面主进程编排口）
+      graphLibrary: {
+        list: "graph-library/list",
+        get: "graph-library/get",
+        publish: "graph-library/publish",
+        sync: "graph-library/sync",
+        delete: "graph-library/delete",
+        versions: "graph-library/versions",
+        versionGet: "graph-library/version-get",
+        rollback: "graph-library/rollback",
       },
     });
   });

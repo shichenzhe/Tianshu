@@ -227,6 +227,15 @@ const mergedProperties = (
   return properties;
 };
 
+/** graph-library 读面四段（GET query 驱动）；其余四段（publish / sync /
+ *  delete / rollback）为 POST 写面——工作流团队共享批（2026-12-28） */
+const GRAPH_LIBRARY_GET_FACES: ReadonlySet<string> = new Set([
+  ENDPOINTS.graphLibrary.list,
+  ENDPOINTS.graphLibrary.get,
+  ENDPOINTS.graphLibrary.versions,
+  ENDPOINTS.graphLibrary.versionGet,
+]);
+
 /** 协议 ENDPOINTS 无头端面（ui/* 与 image 为桌面被控端专属——本仓不实现） */
 const headlessEndpointExpectations = [
   { logical: ENDPOINTS.info, method: 'get' as const },
@@ -306,6 +315,15 @@ const headlessEndpointExpectations = [
   { logical: ENDPOINTS.hooks.approve, method: 'post' as const },
   { logical: ENDPOINTS.hooks.reject, method: 'post' as const },
   { logical: ENDPOINTS.hooks.recentRuns, method: 'get' as const },
+  // 工作流团队共享批（2026-12-28）：graph-library/* 八段（GET 读面 list / get /
+  // versions / version-get + POST 写面 publish / sync / delete / rollback——
+  // 全 @TeamFace，delete 权限在 service 判；路径 version-get 裁定 P-19）
+  ...Object.values(ENDPOINTS.graphLibrary).map((logical) => ({
+    logical,
+    method: GRAPH_LIBRARY_GET_FACES.has(logical)
+      ? ('get' as const)
+      : ('post' as const),
+  })),
 ];
 
 /** 核心端点请求字段清单（send/approve 取协议类型共同面；query/run 协议

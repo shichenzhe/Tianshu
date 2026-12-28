@@ -5268,6 +5268,568 @@
         ]
       }
     },
+    "/graph-library/list": {
+      "get": {
+        "operationId": "GraphLibraryController_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "description": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "tagsJson": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "refsJson": {
+                            "type": "string",
+                            "description": "引用边 JSON 文本 [{nodeId, refCentralId, refName}]"
+                          },
+                          "version": {
+                            "type": "number"
+                          },
+                          "createdBy": {
+                            "type": "string"
+                          },
+                          "lastModifiedBy": {
+                            "type": "string"
+                          },
+                          "lastModifiedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        }
+                      }
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "中心工作流列表（倒序，不含 graphJson）",
+        "tags": [
+          "团队-中心工作流库"
+        ]
+      }
+    },
+    "/graph-library/get": {
+      "get": {
+        "operationId": "GraphLibraryController_get",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "query",
+            "description": "中心条目 id（uuid）",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "description": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "tagsJson": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "refsJson": {
+                          "type": "string",
+                          "description": "引用边 JSON 文本 [{nodeId, refCentralId, refName}]"
+                        },
+                        "version": {
+                          "type": "number"
+                        },
+                        "createdBy": {
+                          "type": "string"
+                        },
+                        "lastModifiedBy": {
+                          "type": "string"
+                        },
+                        "lastModifiedAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "graphJson": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "version",
+                        "graphJson"
+                      ]
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "中心条目详情（含 graphJson，graphPull 审计）",
+        "tags": [
+          "团队-中心工作流库"
+        ]
+      }
+    },
+    "/graph-library/publish": {
+      "post": {
+        "operationId": "GraphLibraryController_publish",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GraphPublishDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "clientKey": {
+                                "type": "string"
+                              },
+                              "centralId": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "version": {
+                                "type": "number",
+                                "enum": [
+                                  1
+                                ]
+                              }
+                            },
+                            "required": [
+                              "clientKey",
+                              "centralId",
+                              "version"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "items"
+                      ]
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "级联发布（整批一个事务，refs 的 clientKey→uuid 换算）",
+        "tags": [
+          "团队-中心工作流库"
+        ]
+      }
+    },
+    "/graph-library/sync": {
+      "post": {
+        "operationId": "GraphLibraryController_sync",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GraphSyncDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "version"
+                      ]
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "镜像改动同步回中心（乐观锁，败者 409 恰三键 body）",
+        "tags": [
+          "团队-中心工作流库"
+        ]
+      }
+    },
+    "/graph-library/delete": {
+      "post": {
+        "operationId": "GraphLibraryController_delete",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GraphDeleteDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "nullable": true,
+                      "description": "无返回体（void）"
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "删除中心条目（级联删版本行，越权 403，被引用 409）",
+        "tags": [
+          "团队-中心工作流库"
+        ]
+      }
+    },
+    "/graph-library/versions": {
+      "get": {
+        "operationId": "GraphLibraryController_versions",
+        "parameters": [
+          {
+            "name": "graphId",
+            "required": true,
+            "in": "query",
+            "description": "中心条目 id（uuid）",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "version": {
+                            "type": "number"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "modifiedBy": {
+                            "type": "string"
+                          },
+                          "modifiedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        }
+                      }
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "中心版本链（倒序，不含 graphJson）",
+        "tags": [
+          "团队-中心工作流库"
+        ]
+      }
+    },
+    "/graph-library/version-get": {
+      "get": {
+        "operationId": "GraphLibraryController_versionGet",
+        "parameters": [
+          {
+            "name": "graphId",
+            "required": true,
+            "in": "query",
+            "description": "中心条目 id（uuid）",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "required": true,
+            "in": "query",
+            "description": "版本号",
+            "schema": {
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "type": "number"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "description": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "graphJson": {
+                          "type": "string"
+                        },
+                        "refsJson": {
+                          "type": "string"
+                        },
+                        "modifiedBy": {
+                          "type": "string"
+                        },
+                        "modifiedAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      }
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "中心单版快照详情（含 graphJson / refsJson）",
+        "tags": [
+          "团队-中心工作流库"
+        ]
+      }
+    },
+    "/graph-library/rollback": {
+      "post": {
+        "operationId": "GraphLibraryController_rollback",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GraphRollbackDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "version"
+                      ]
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "回滚到目标版本（乐观锁，竞态败者 409）",
+        "tags": [
+          "团队-中心工作流库"
+        ]
+      }
+    },
     "/vault/list": {
       "get": {
         "operationId": "VaultController_list",
@@ -11705,6 +12267,179 @@
         },
         "required": [
           "caseId"
+        ]
+      },
+      "GraphPublishRefDto": {
+        "type": "object",
+        "properties": {
+          "nodeId": {
+            "type": "string",
+            "description": "本图内引用节点（subflow / iterate）的节点 id"
+          },
+          "refName": {
+            "type": "string",
+            "description": "被引用工作流名（展示用冗余，随边落库）"
+          },
+          "clientKey": {
+            "type": "string",
+            "description": "本批内新建条目的 clientKey（与 refCentralId 恰其一）"
+          },
+          "refCentralId": {
+            "type": "string",
+            "description": "已在中心的条目 id（与 clientKey 恰其一）"
+          }
+        },
+        "required": [
+          "nodeId",
+          "refName"
+        ]
+      },
+      "GraphPublishEntryDto": {
+        "type": "object",
+        "properties": {
+          "clientKey": {
+            "type": "string",
+            "description": "发布方本地工作流 id 的字符串形式（回包按它对号；批内唯一）"
+          },
+          "name": {
+            "type": "string",
+            "description": "工作流名（非空；不与中心既有条目同名，设计 §6.3）"
+          },
+          "description": {
+            "type": "object",
+            "description": "描述（可缺省/null）"
+          },
+          "graphJson": {
+            "type": "string",
+            "description": "图定义 JSON 文本（非空）"
+          },
+          "refs": {
+            "description": "引用边（可为空数组）",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GraphPublishRefDto"
+            }
+          }
+        },
+        "required": [
+          "clientKey",
+          "name",
+          "graphJson",
+          "refs"
+        ]
+      },
+      "GraphSyncRefDto": {
+        "type": "object",
+        "properties": {
+          "nodeId": {
+            "type": "string",
+            "description": "本图内引用节点的节点 id"
+          },
+          "refCentralId": {
+            "type": "string",
+            "description": "被引用的中心条目 id（必须已在中心）"
+          },
+          "refName": {
+            "type": "string",
+            "description": "被引用工作流名（展示用冗余）"
+          }
+        },
+        "required": [
+          "nodeId",
+          "refCentralId",
+          "refName"
+        ]
+      },
+      "GraphPublishDto": {
+        "type": "object",
+        "properties": {
+          "entries": {
+            "description": "发布批（至少一条）",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GraphPublishEntryDto"
+            }
+          }
+        },
+        "required": [
+          "entries"
+        ]
+      },
+      "GraphSyncDto": {
+        "type": "object",
+        "properties": {
+          "centralId": {
+            "type": "string",
+            "description": "中心条目 id（uuid）"
+          },
+          "baseVersion": {
+            "type": "number",
+            "description": "镜像所持的中心版本（乐观锁基准）"
+          },
+          "name": {
+            "type": "string",
+            "description": "工作流名（非空）"
+          },
+          "description": {
+            "type": "object",
+            "description": "描述（可缺省/null）"
+          },
+          "graphJson": {
+            "type": "string",
+            "description": "图定义 JSON 文本（非空）"
+          },
+          "refs": {
+            "description": "引用边（可为空数组）",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GraphSyncRefDto"
+            }
+          },
+          "force": {
+            "type": "boolean",
+            "description": "强制覆盖：跳过 baseVersion 比对（二次确认后，设计 §7.3）"
+          }
+        },
+        "required": [
+          "centralId",
+          "baseVersion",
+          "name",
+          "graphJson",
+          "refs"
+        ]
+      },
+      "GraphDeleteDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "中心条目 id（uuid）"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "GraphRollbackDto": {
+        "type": "object",
+        "properties": {
+          "graphId": {
+            "type": "string",
+            "description": "中心条目 id（uuid）"
+          },
+          "targetVersion": {
+            "type": "number",
+            "description": "目标版本号（历史只增，取既有快照）"
+          },
+          "expectedVersion": {
+            "type": "number",
+            "description": "期望版本（乐观锁，竞态败者 409）"
+          }
+        },
+        "required": [
+          "graphId",
+          "targetVersion",
+          "expectedVersion"
         ]
       },
       "VaultUploadDto": {

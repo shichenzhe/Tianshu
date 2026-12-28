@@ -1722,6 +1722,142 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/graph-library/list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 中心工作流列表（倒序，不含 graphJson） */
+        get: operations["GraphLibraryController_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/graph-library/get": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 中心条目详情（含 graphJson，graphPull 审计） */
+        get: operations["GraphLibraryController_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/graph-library/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 级联发布（整批一个事务，refs 的 clientKey→uuid 换算） */
+        post: operations["GraphLibraryController_publish"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/graph-library/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 镜像改动同步回中心（乐观锁，败者 409 恰三键 body） */
+        post: operations["GraphLibraryController_sync"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/graph-library/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 删除中心条目（级联删版本行，越权 403，被引用 409） */
+        post: operations["GraphLibraryController_delete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/graph-library/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 中心版本链（倒序，不含 graphJson） */
+        get: operations["GraphLibraryController_versions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/graph-library/version-get": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 中心单版快照详情（含 graphJson / refsJson） */
+        get: operations["GraphLibraryController_versionGet"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/graph-library/rollback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 回滚到目标版本（乐观锁，竞态败者 409） */
+        post: operations["GraphLibraryController_rollback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/vault/list": {
         parameters: {
             query?: never;
@@ -3900,6 +4036,68 @@ export interface components {
         CaseLeaseDto: {
             /** @description 中心用例 id（uuid） */
             caseId: string;
+        };
+        GraphPublishRefDto: {
+            /** @description 本图内引用节点（subflow / iterate）的节点 id */
+            nodeId: string;
+            /** @description 被引用工作流名（展示用冗余，随边落库） */
+            refName: string;
+            /** @description 本批内新建条目的 clientKey（与 refCentralId 恰其一） */
+            clientKey?: string;
+            /** @description 已在中心的条目 id（与 clientKey 恰其一） */
+            refCentralId?: string;
+        };
+        GraphPublishEntryDto: {
+            /** @description 发布方本地工作流 id 的字符串形式（回包按它对号；批内唯一） */
+            clientKey: string;
+            /** @description 工作流名（非空；不与中心既有条目同名，设计 §6.3） */
+            name: string;
+            /** @description 描述（可缺省/null） */
+            description?: Record<string, never>;
+            /** @description 图定义 JSON 文本（非空） */
+            graphJson: string;
+            /** @description 引用边（可为空数组） */
+            refs: components["schemas"]["GraphPublishRefDto"][];
+        };
+        GraphSyncRefDto: {
+            /** @description 本图内引用节点的节点 id */
+            nodeId: string;
+            /** @description 被引用的中心条目 id（必须已在中心） */
+            refCentralId: string;
+            /** @description 被引用工作流名（展示用冗余） */
+            refName: string;
+        };
+        GraphPublishDto: {
+            /** @description 发布批（至少一条） */
+            entries: components["schemas"]["GraphPublishEntryDto"][];
+        };
+        GraphSyncDto: {
+            /** @description 中心条目 id（uuid） */
+            centralId: string;
+            /** @description 镜像所持的中心版本（乐观锁基准） */
+            baseVersion: number;
+            /** @description 工作流名（非空） */
+            name: string;
+            /** @description 描述（可缺省/null） */
+            description?: Record<string, never>;
+            /** @description 图定义 JSON 文本（非空） */
+            graphJson: string;
+            /** @description 引用边（可为空数组） */
+            refs: components["schemas"]["GraphSyncRefDto"][];
+            /** @description 强制覆盖：跳过 baseVersion 比对（二次确认后，设计 §7.3） */
+            force?: boolean;
+        };
+        GraphDeleteDto: {
+            /** @description 中心条目 id（uuid） */
+            id: string;
+        };
+        GraphRollbackDto: {
+            /** @description 中心条目 id（uuid） */
+            graphId: string;
+            /** @description 目标版本号（历史只增，取既有快照） */
+            targetVersion: number;
+            /** @description 期望版本（乐观锁，竞态败者 409） */
+            expectedVersion: number;
         };
         VaultUploadDto: {
             /** @description 凭据名（团队内唯一含软删行——撞名即追版） */
@@ -7394,6 +7592,304 @@ export interface operations {
                         success?: boolean;
                         /** @description 无返回体（void） */
                         data?: unknown;
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    GraphLibraryController_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            /** Format: uuid */
+                            id?: string;
+                            name?: string;
+                            description?: string | null;
+                            tagsJson?: string | null;
+                            /** @description 引用边 JSON 文本 [{nodeId, refCentralId, refName}] */
+                            refsJson?: string;
+                            version?: number;
+                            createdBy?: string;
+                            lastModifiedBy?: string;
+                            /** Format: date-time */
+                            lastModifiedAt?: string;
+                        }[];
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    GraphLibraryController_get: {
+        parameters: {
+            query: {
+                /** @description 中心条目 id（uuid） */
+                id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            /** Format: uuid */
+                            id: string;
+                            name: string;
+                            description?: string | null;
+                            tagsJson?: string | null;
+                            /** @description 引用边 JSON 文本 [{nodeId, refCentralId, refName}] */
+                            refsJson?: string;
+                            version: number;
+                            createdBy?: string;
+                            lastModifiedBy?: string;
+                            /** Format: date-time */
+                            lastModifiedAt?: string;
+                            graphJson: string;
+                        };
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    GraphLibraryController_publish: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GraphPublishDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            items: {
+                                clientKey: string;
+                                /** Format: uuid */
+                                centralId: string;
+                                /** @enum {number} */
+                                version: 1;
+                            }[];
+                        };
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    GraphLibraryController_sync: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GraphSyncDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            version: number;
+                        };
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    GraphLibraryController_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GraphDeleteDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        /** @description 无返回体（void） */
+                        data?: unknown;
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    GraphLibraryController_versions: {
+        parameters: {
+            query: {
+                /** @description 中心条目 id（uuid） */
+                graphId: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            version?: number;
+                            name?: string;
+                            modifiedBy?: string;
+                            /** Format: date-time */
+                            modifiedAt?: string;
+                        }[];
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    GraphLibraryController_versionGet: {
+        parameters: {
+            query: {
+                /** @description 中心条目 id（uuid） */
+                graphId: string;
+                /** @description 版本号 */
+                version: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            version?: number;
+                            name?: string;
+                            description?: string | null;
+                            graphJson?: string;
+                            refsJson?: string;
+                            modifiedBy?: string;
+                            /** Format: date-time */
+                            modifiedAt?: string;
+                        };
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    GraphLibraryController_rollback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GraphRollbackDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            version: number;
+                        };
                         /** @example success */
                         message?: string;
                     };

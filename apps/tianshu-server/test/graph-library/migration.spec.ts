@@ -3,7 +3,9 @@
 // SQLite 迁移 19_graph_team_library、PG 派生迁移三面一致（表/列/索引/
 // nullable/默认值）。迁移 SQL 断言代替跑真迁移（migration-llm-calibration
 // .spec 同款——临时库面由 db push 以 schema 为单一事实源覆盖），防漂移靠
-// 本锚：任一面缺列/改名/丢默认值即红。
+// 本锚：任一面缺列/改名/丢默认值即红。SQLite/PG 两面的逐列断言共一份
+// （it.each 面表驱动），方言差（时间戳 token/主键形态/索引前缀）显式收在
+// 面表行里——改列只动一处，两面同守。
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -46,6 +48,35 @@ const CENTRAL_GRAPH_VERSION_COLUMNS = [
   'modifiedAt',
 ];
 
+// 迁移面表：两面断言共用一份，方言差只此四处（评审修复——逐字重复块收编）
+interface MigrationFace {
+  kind: string;
+  path: string;
+  ts: string; // 时间戳列类型 token（DATETIME / TIMESTAMP(3)）
+  pk: (table: string) => string[]; // 主键形态断言行（按表名）
+  indexPrefix: string; // CREATE INDEX 前缀（PG 带 IF NOT EXISTS）
+}
+
+const FACES: MigrationFace[] = [
+  {
+    kind: 'SQLite',
+    path: SQLITE_MIGRATION,
+    ts: 'DATETIME',
+    pk: () => ['"id" TEXT NOT NULL PRIMARY KEY'],
+    indexPrefix: 'CREATE INDEX',
+  },
+  {
+    kind: 'PG',
+    path: PG_MIGRATION,
+    ts: 'TIMESTAMP(3)',
+    pk: (table) => [
+      '"id" TEXT NOT NULL',
+      `CONSTRAINT "${table}_pkey" PRIMARY KEY ("id")`,
+    ],
+    indexPrefix: 'CREATE INDEX IF NOT EXISTS',
+  },
+];
+
 // 取 model 块体（无嵌套花括号，闭于行首 `}`）
 function modelBlock(schema: string, name: string): string {
   const m = schema.match(new RegExp(`model ${name} \\{([\\s\\S]*?)\\n\\}`));
@@ -53,7 +84,7 @@ function modelBlock(schema: string, name: string): string {
   return m[1];
 }
 
-// 取 CREATE TABLE 块体（闭于 `);`）
+// 取 CREATE TABLE 块体（闭于 `);`；表不在场即抛错）
 function tableBlock(sql: string, table: string): string {
   const m = sql.match(
     new RegExp(`CREATE TABLE "${table}" \\([\\s\\S]*?\\n\\);`),
@@ -90,98 +121,56 @@ describe('graphLibrary 中心库两表迁移成对（工作流团队共享 T1，
     expect(graphVersion).toContain('@@index([graphId, version])');
   });
 
-  it('SQLite 迁移成对：两表 + 列/nullable/默认值 + 两普通索引在场', () => {
-    const sql = readFileSync(SQLITE_MIGRATION, 'utf8');
-    const graph = tableBlock(sql, 'CentralGraph');
-    const graphVersion = tableBlock(sql, 'CentralGraphVersion');
-    // CentralGraph：12 列（description/tagsJson nullable，其余 NOT NULL）
-    expect(graph).toContain('"id" TEXT NOT NULL PRIMARY KEY');
-    expect(graph).toContain('"name" TEXT NOT NULL');
-    expect(graph).toContain('"description" TEXT');
-    expect(graph).not.toContain('"description" TEXT NOT NULL');
-    expect(graph).toContain('"graphJson" TEXT NOT NULL');
-    expect(graph).toContain('"tagsJson" TEXT');
-    expect(graph).not.toContain('"tagsJson" TEXT NOT NULL');
-    expect(graph).toContain(`"refsJson" TEXT NOT NULL DEFAULT '[]'`);
-    expect(graph).toContain('"version" INTEGER NOT NULL DEFAULT 1');
-    expect(graph).toContain('"createdByMemberId" TEXT NOT NULL');
-    expect(graph).toContain('"lastModifiedByMemberId" TEXT NOT NULL');
-    expect(graph).toContain(
-      '"lastModifiedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP',
-    );
-    expect(graph).toContain(
-      '"createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP',
-    );
-    expect(graph).toContain('"updatedAt" DATETIME NOT NULL');
-    // CentralGraphVersion：9 列（description nullable；refsJson 无默认值）
-    expect(graphVersion).toContain('"id" TEXT NOT NULL PRIMARY KEY');
-    expect(graphVersion).toContain('"graphId" TEXT NOT NULL');
-    expect(graphVersion).toContain('"version" INTEGER NOT NULL');
-    expect(graphVersion).toContain('"name" TEXT NOT NULL');
-    expect(graphVersion).toContain('"description" TEXT');
-    expect(graphVersion).not.toContain('"description" TEXT NOT NULL');
-    expect(graphVersion).toContain('"graphJson" TEXT NOT NULL');
-    expect(graphVersion).toContain('"refsJson" TEXT NOT NULL');
-    expect(graphVersion).not.toContain('"refsJson" TEXT NOT NULL DEFAULT');
-    expect(graphVersion).toContain('"modifiedByMemberId" TEXT NOT NULL');
-    expect(graphVersion).toContain(
-      '"modifiedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP',
-    );
-    // 两普通索引（{table}_{field}_idx 命名同 prisma 生成形态）
-    expect(sql).toContain(
-      'CREATE INDEX "CentralGraph_lastModifiedAt_idx" ON "CentralGraph"("lastModifiedAt")',
-    );
-    expect(sql).toContain(
-      'CREATE INDEX "CentralGraphVersion_graphId_version_idx" ON "CentralGraphVersion"("graphId", "version")',
-    );
-  });
-
-  it('PG 迁移成对：两表（TIMESTAMP(3) 方言变体同语义）+ 列/nullable/默认值 + 两索引在场', () => {
-    const sql = readFileSync(PG_MIGRATION, 'utf8');
-    const graph = tableBlock(sql, 'CentralGraph');
-    const graphVersion = tableBlock(sql, 'CentralGraphVersion');
-    expect(graph).toContain('"id" TEXT NOT NULL');
-    expect(graph).toContain(
-      'CONSTRAINT "CentralGraph_pkey" PRIMARY KEY ("id")',
-    );
-    expect(graph).toContain('"name" TEXT NOT NULL');
-    expect(graph).toContain('"description" TEXT');
-    expect(graph).not.toContain('"description" TEXT NOT NULL');
-    expect(graph).toContain('"graphJson" TEXT NOT NULL');
-    expect(graph).toContain('"tagsJson" TEXT');
-    expect(graph).not.toContain('"tagsJson" TEXT NOT NULL');
-    expect(graph).toContain(`"refsJson" TEXT NOT NULL DEFAULT '[]'`);
-    expect(graph).toContain('"version" INTEGER NOT NULL DEFAULT 1');
-    expect(graph).toContain('"createdByMemberId" TEXT NOT NULL');
-    expect(graph).toContain('"lastModifiedByMemberId" TEXT NOT NULL');
-    expect(graph).toContain(
-      '"lastModifiedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP',
-    );
-    expect(graph).toContain(
-      '"createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP',
-    );
-    expect(graph).toContain('"updatedAt" TIMESTAMP(3) NOT NULL');
-    expect(graphVersion).toContain('"id" TEXT NOT NULL');
-    expect(graphVersion).toContain(
-      'CONSTRAINT "CentralGraphVersion_pkey" PRIMARY KEY ("id")',
-    );
-    expect(graphVersion).toContain('"graphId" TEXT NOT NULL');
-    expect(graphVersion).toContain('"version" INTEGER NOT NULL');
-    expect(graphVersion).toContain('"name" TEXT NOT NULL');
-    expect(graphVersion).toContain('"description" TEXT');
-    expect(graphVersion).not.toContain('"description" TEXT NOT NULL');
-    expect(graphVersion).toContain('"graphJson" TEXT NOT NULL');
-    expect(graphVersion).toContain('"refsJson" TEXT NOT NULL');
-    expect(graphVersion).not.toContain('"refsJson" TEXT NOT NULL DEFAULT');
-    expect(graphVersion).toContain('"modifiedByMemberId" TEXT NOT NULL');
-    expect(graphVersion).toContain(
-      '"modifiedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP',
-    );
-    expect(sql).toContain(
-      'CREATE INDEX IF NOT EXISTS "CentralGraph_lastModifiedAt_idx" ON "CentralGraph"("lastModifiedAt")',
-    );
-    expect(sql).toContain(
-      'CREATE INDEX IF NOT EXISTS "CentralGraphVersion_graphId_version_idx" ON "CentralGraphVersion"("graphId", "version")',
-    );
-  });
+  it.each(FACES)(
+    '$kind 迁移成对：两表 + 列/nullable/默认值 + 两索引在场',
+    (face) => {
+      const sql = readFileSync(face.path, 'utf8');
+      const graph = tableBlock(sql, 'CentralGraph');
+      const graphVersion = tableBlock(sql, 'CentralGraphVersion');
+      // CentralGraph：12 列（description/tagsJson nullable，其余 NOT NULL）
+      for (const line of face.pk('CentralGraph')) {
+        expect(graph).toContain(line);
+      }
+      expect(graph).toContain('"name" TEXT NOT NULL');
+      expect(graph).toContain('"description" TEXT');
+      expect(graph).not.toContain('"description" TEXT NOT NULL');
+      expect(graph).toContain('"graphJson" TEXT NOT NULL');
+      expect(graph).toContain('"tagsJson" TEXT');
+      expect(graph).not.toContain('"tagsJson" TEXT NOT NULL');
+      expect(graph).toContain(`"refsJson" TEXT NOT NULL DEFAULT '[]'`);
+      expect(graph).toContain('"version" INTEGER NOT NULL DEFAULT 1');
+      expect(graph).toContain('"createdByMemberId" TEXT NOT NULL');
+      expect(graph).toContain('"lastModifiedByMemberId" TEXT NOT NULL');
+      expect(graph).toContain(
+        `"lastModifiedAt" ${face.ts} NOT NULL DEFAULT CURRENT_TIMESTAMP`,
+      );
+      expect(graph).toContain(
+        `"createdAt" ${face.ts} NOT NULL DEFAULT CURRENT_TIMESTAMP`,
+      );
+      expect(graph).toContain(`"updatedAt" ${face.ts} NOT NULL`);
+      // CentralGraphVersion：9 列（description nullable；refsJson 无默认值）
+      for (const line of face.pk('CentralGraphVersion')) {
+        expect(graphVersion).toContain(line);
+      }
+      expect(graphVersion).toContain('"graphId" TEXT NOT NULL');
+      expect(graphVersion).toContain('"version" INTEGER NOT NULL');
+      expect(graphVersion).toContain('"name" TEXT NOT NULL');
+      expect(graphVersion).toContain('"description" TEXT');
+      expect(graphVersion).not.toContain('"description" TEXT NOT NULL');
+      expect(graphVersion).toContain('"graphJson" TEXT NOT NULL');
+      expect(graphVersion).toContain('"refsJson" TEXT NOT NULL');
+      expect(graphVersion).not.toContain('"refsJson" TEXT NOT NULL DEFAULT');
+      expect(graphVersion).toContain('"modifiedByMemberId" TEXT NOT NULL');
+      expect(graphVersion).toContain(
+        `"modifiedAt" ${face.ts} NOT NULL DEFAULT CURRENT_TIMESTAMP`,
+      );
+      // 两普通索引（{table}_{field}_idx 命名同 prisma 生成形态）
+      expect(sql).toContain(
+        `${face.indexPrefix} "CentralGraph_lastModifiedAt_idx" ON "CentralGraph"("lastModifiedAt")`,
+      );
+      expect(sql).toContain(
+        `${face.indexPrefix} "CentralGraphVersion_graphId_version_idx" ON "CentralGraphVersion"("graphId", "version")`,
+      );
+    },
+  );
 });

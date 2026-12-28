@@ -323,7 +323,7 @@ afterEach(() => {
 // —— 同步到团队 ——
 
 describe("同步到团队（裁定 P-49 / P-51）", () => {
-  it("行菜单的「同步到团队」「拉取更新」已接线（不再禁用）；「中心版本历史」仍禁用", async () => {
+  it("行菜单的「同步到团队」「拉取更新」已接线（不再禁用）；「中心版本历史」Task 9 起也已接线", async () => {
     stub();
     renderPage();
     await settle();
@@ -333,7 +333,7 @@ describe("同步到团队（裁定 P-49 / P-51）", () => {
       "中心版本历史",
     ]);
     expect(localChanged[0].getAttribute("aria-disabled")).toBeNull();
-    expect(localChanged[1].getAttribute("aria-disabled")).toBe("true");
+    expect(localChanged[1].getAttribute("aria-disabled")).toBeNull();
     const centralAhead = await openTeamMenu(4);
     expect(centralAhead[0].getAttribute("aria-disabled")).toBeNull();
   });

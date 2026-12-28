@@ -5,13 +5,13 @@
  * navigate 时 state 携 graphTemplate 预填(Task 13 编辑器消费)。删除捕获
  * GRAPH_IN_USE 前缀展示引用任务清单。行上的「运行」与「运行记录」打开运行抽屉
  * (工作流列表第 2 批)。
- * 团队共享面（工作流团队共享批 Task 7 / 8，裁定 P-24 / P-49 / P-52）：只在本地主机出——
- * 「来自中心」标记、行菜单「团队共享」（发布到团队 / 同步到团队 / 拉取更新已接线，中心
- * 版本历史在后续批次）、工具栏「从团队拉取」。数据面在 hooks/use-graph-team-library（镜像
- * 状态 + 中心列表）、use-graph-team-publish（发布流）、use-graph-team-sync（同步流 + 冲突
- * 对话框）、use-graph-team-pull-update（拉取更新的确认框 + 只看结果对话框）、
- * use-graph-team-pull（拉取与删除）；目标连接与能力门在 use-graph-team-conn——没连接 /
- * 旧服务端在动作那一刻 toast。
+ * 团队共享面（工作流团队共享批 Task 7 / 8 / 9，裁定 P-24 / P-49 / P-52 / P-54）：只在本地
+ * 主机出——「来自中心」标记、行菜单「团队共享」（发布到团队 / 同步到团队 / 拉取更新 /
+ * 中心版本历史，四个入口都已接线）、工具栏「从团队拉取」。数据面在 use-graph-team-library
+ * （镜像状态 + 中心列表）、use-graph-team-publish（发布流）、use-graph-team-sync（同步流 +
+ * 冲突对话框）、use-graph-team-pull-update（拉取更新的确认框 + 只看结果对话框）、
+ * use-graph-team-pull（拉取与删除）、use-graph-central-versions（中心版本链）；目标连接与
+ * 能力门在 use-graph-team-conn——没连接 / 旧服务端在动作那一刻 toast。
  */
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -61,6 +61,7 @@ import {
 import GraphPublishDialog from "../components/graph-publish-dialog";
 import GraphPullDialog from "../components/graph-pull-dialog";
 import GraphPullUpdateConfirm from "../components/graph-pull-update-confirm";
+import GraphCentralVersionsDialog from "../components/graph-central-versions-dialog";
 import GraphRunDrawer from "../components/graph-run-drawer";
 import GraphSyncConflictDialog from "../components/graph-sync-conflict-dialog";
 import GraphTable from "../components/graph-table";
@@ -180,6 +181,8 @@ export default function GraphListView({
   const graphIds = useMemo(() => graphs.map((g) => g.id), [graphs]);
   const team = useGraphTeamFace({ isRemote, graphIds, t });
   const pullButtonRef = useRef<HTMLButtonElement>(null);
+  // 中心版本链对话框的开框请求（非空 = 开着）
+  const centralVersions = team.centralVersions.target;
 
   const toggleSelect = (id: number) => {
     setSelectedIds((prev) => {
@@ -494,6 +497,16 @@ export default function GraphListView({
               team.pullUpdate.dismissResult();
             }
           }}
+        />
+      )}
+      {/* 中心版本链（行菜单「中心版本历史」）：开着才挂；关框后焦点还给那一行的「⋯」触发器 */}
+      {centralVersions !== null && (
+        <GraphCentralVersionsDialog
+          graph={centralVersions.graph}
+          centralId={centralVersions.centralId}
+          connId={centralVersions.connId}
+          returnFocusTo={centralVersions.returnFocusTo}
+          onClose={team.centralVersions.close}
         />
       )}
 

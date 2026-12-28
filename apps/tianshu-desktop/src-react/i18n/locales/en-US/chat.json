@@ -1888,6 +1888,30 @@
         "resultTitle": "Pull update result",
         "failed": "Pull update failed: {{message}}",
         "notMirror": "This workflow has no linked team entry; cannot pull an update"
+      },
+      "centralVersions": {
+        "title": "Team version history",
+        "note": "This is the version chain of the team library — a separate line from the local version history.",
+        "loading": "Loading the team version history…",
+        "loadFailed": "Failed to load the team version history: {{message}}",
+        "empty": "The team has no versions of this workflow yet",
+        "detailFailed": "Failed to load this version: {{message}}",
+        "current": "Current",
+        "factName": "Name",
+        "factDescription": "Description",
+        "factModifiedBy": "Modified by",
+        "factModifiedAt": "Modified at",
+        "baselineLabel": "Compare against",
+        "baselineSelf": "This version (current — no later version)",
+        "diffCaption": "Compare: {{baseline}} → {{target}}",
+        "noCompare": "One of the versions cannot be parsed, so there is nothing to compare",
+        "rollback": "Restore this version",
+        "rollbackTitle": "Restore to v{{version}}?",
+        "rollbackBody": "This version's content will be appended as a new team version; the versions after it are all kept.",
+        "rollbackConfirm": "Restore",
+        "rollbackDone": "Restored: the team is now at v{{version}}",
+        "rollbackConflict": "The team already has a newer version (v{{version}}, by {{lastModifiedBy}}); the list has been refreshed",
+        "rollbackFailed": "Restore failed: {{message}}"
       }
     }
   },

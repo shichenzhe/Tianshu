@@ -1888,6 +1888,30 @@
         "resultTitle": "拉取更新结果",
         "failed": "拉取更新失败：{{message}}",
         "notMirror": "这个工作流没有关联的团队条目，无法拉取更新"
+      },
+      "centralVersions": {
+        "title": "中心版本历史",
+        "note": "这是团队中心库的版本链，与本地的版本历史是两条线。",
+        "loading": "正在读取中心版本历史…",
+        "loadFailed": "中心版本历史读取失败：{{message}}",
+        "empty": "团队里还没有这个工作流的版本记录",
+        "detailFailed": "这一版读取失败：{{message}}",
+        "current": "当前",
+        "factName": "名称",
+        "factDescription": "描述",
+        "factModifiedBy": "修改人",
+        "factModifiedAt": "修改时间",
+        "baselineLabel": "对照基准",
+        "baselineSelf": "本版（当前版本，没有后一版）",
+        "diffCaption": "对照：{{baseline}} → {{target}}",
+        "noCompare": "有一版的内容解析不了，无法对照",
+        "rollback": "恢复到这一版",
+        "rollbackTitle": "恢复到 v{{version}}？",
+        "rollbackBody": "将以这一版的内容作为新的中心版本追加，后面的版本都保留。",
+        "rollbackConfirm": "恢复",
+        "rollbackDone": "已恢复：中心现在是 v{{version}}",
+        "rollbackConflict": "团队里已有更新的版本（v{{version}}，{{lastModifiedBy}}），列表已刷新",
+        "rollbackFailed": "恢复失败：{{message}}"
       }
     }
   },

@@ -19,7 +19,8 @@
  *   远程主机时——镜像行（有 centralId）的名称旁出「来自中心」小标记；操作格多一颗
  *   「团队共享」下拉（⋯），菜单项按行的镜像状态显隐：纯本地只有「发布到团队」；
  *   镜像行有「中心版本历史」，本地有改加「同步到团队」、中心有更新加「拉取更新」。
- *   中心版本历史的处理函数是可选的（中心版本链对话框在后续批次接），没给时菜单项禁用。
+ *   四个处理函数都是可选的（Task 9 起页面经 hooks/use-graph-team-face 全部接上：中心
+ *   版本历史接到中心版本链对话框）；没给时菜单项禁用。
  *   状态是本地数据（三列镜像 + 本地 version），标记与菜单的显隐
  *   不依赖连接与能力；没连接 / 旧服务端只在动作那一刻由页面 toast。
  */
@@ -102,7 +103,8 @@ export interface GraphTableTeamProps {
     graph: GraphRecord,
     options?: GraphRowMenuOpenOptions,
   ) => void;
-  /** 「中心版本历史」（镜像行）——中心版本链对话框在后续批次接线，没给时菜单项禁用 */
+  /** 「中心版本历史」（镜像行）——hooks/use-graph-team-face 的 centralVersions.open
+   *  （中心版本链对话框）；没给时菜单项禁用 */
   onCentralVersions?: (
     graph: GraphRecord,
     options?: GraphRowMenuOpenOptions,
@@ -188,7 +190,6 @@ const NAME_BUTTON_CLASS = `${NAME_TEXT_CLASS} cursor-pointer hover:text-primary 
 /** 最近运行格在远程主机下的占位 */
 const REMOTE_PLACEHOLDER = "—";
 
-/** 团队共享面文案键的前缀（chat 命名空间下的 orchestration.team） */
 /** 表体行的类名：边框挂在单元格上；批量模式整行可点、选中的行有底色。非批量
  *  模式行不可点（只有名称能点）——压掉基件行的悬停底色（悬停高亮读作「能点」），
  *  修饰在前、常量在后，同凭据表 */
@@ -564,7 +565,7 @@ const MIRROR_ITEM_ICONS = {
 
 type MirrorItemKey = keyof typeof MIRROR_ITEM_ICONS;
 
-/** 镜像行的一个菜单项：图标 + 文案 + 处理函数（没给 = 中心版本历史还没接线，禁用） */
+/** 镜像行的一个菜单项：图标 + 文案 + 处理函数（没给 = 这个入口没接线，禁用） */
 interface MirrorItem {
   key: MirrorItemKey;
   icon: ReactNode;
@@ -685,7 +686,7 @@ function mirrorItem(
 }
 
 /** 镜像行的菜单项：本地有改 →「同步到团队」；中心有更新 →「拉取更新」；都有「中心版本历史」
- *  （排最后）。处理函数都是可选的——没给（中心版本历史还没接线）时菜单项禁用 */
+ *  （排最后）。处理函数都是可选的——没给时菜单项禁用 */
 function mirrorItems({ state, team, t }: MirrorItemsInput): MirrorItem[] {
   const sync = state === "localChanged" || state === "diverged";
   const pull = state === "centralAhead" || state === "diverged";

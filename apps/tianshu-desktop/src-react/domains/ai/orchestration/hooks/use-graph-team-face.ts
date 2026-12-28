@@ -1,20 +1,22 @@
 // src-react/domains/ai/orchestration/hooks/use-graph-team-face.ts
 /**
- * 列表页的团队共享面组装（工作流团队共享批 Task 7 / 8）：把连接与能力门、镜像状态、
- * 发布流、同步流（冲突对话框）、拉取更新（确认框 + 只看结果对话框）、拉取对话框的开合
- * 拼成页面直接消费的一个对象。
+ * 列表页的团队共享面组装（工作流团队共享批 Task 7 / 8 / 9）：把连接与能力门、镜像状态、
+ * 发布流、同步流（冲突对话框）、拉取更新（确认框 + 只看结果对话框）、拉取对话框的开合、
+ * 中心版本链对话框的开合拼成页面直接消费的一个对象。
  * - 远程主机（设计 §8）：table 为 undefined——表格不出标记与行菜单，连接清单 /
  *   状态 / 中心列表都不取；拉取入口的开关也是关着的。
  * - 表格的入口（GraphTableTeamProps）：onPublish（发布流）、onSync（同步流）、
- *   onPullUpdate（拉取更新）已接线；onCentralVersions 留给中心版本链对话框（Task 9），
- *   在那之前表格把那一项渲染成禁用。
+ *   onPullUpdate（拉取更新）、onCentralVersions（中心版本链对话框，Task 9）都已接线。
  * - 拉取入口 openPull：没连接 / 旧服务端在按钮处 toast（lib/graph-team-messages），
  *   有连接才开框。
+ * - 中心版本链 open（Task 9，裁定 P-54）：centralId 取镜像状态行——不是镜像行就什么都
+ *   不做（纯本地行的菜单里本来没有这一项）；连接前置同其它团队动作（没连接 / 旧服务端
+ *   toast，清单还在读时静默）；开框请求带着那一行的「⋯」触发器作关框后的焦点去向。
  * - conflictPullUpdate：冲突对话框的「确认拉取更新」——框内已二次确认，关掉冲突框直接
  *   走拉取更新（焦点去向沿用冲突框记下的「⋯」触发器）。
- * - 文案函数只有一个源：页面给的 options.t 用于拉取入口前置；发布 / 同步 / 拉取更新 /
- *   拉取对话框各数据面自己 useTranslation(["chat"])——同一个 i18n 实例、同一份资源，
- *   不是第二套翻译。
+ * - 文案函数只有一个源：页面给的 options.t 用于拉取入口与中心版本链的前置；发布 / 同步 /
+ *   拉取更新 / 拉取对话框各数据面自己 useTranslation(["chat"])——同一个 i18n 实例、
+ *   同一份资源，不是第二套翻译。
  */
 import { useCallback, useMemo, useState } from "react";
 import type { TFunction } from "i18next";
@@ -23,6 +25,7 @@ import type {
   GraphRowMenuOpenOptions,
   GraphTableTeamProps,
 } from "../components/graph-table";
+import type { ReturnFocusTarget } from "@/domains/ai/uitest/hooks/use-return-focus";
 import { teamConnIdOrToast } from "../lib/graph-team-messages";
 import { useGraphTeamConn, type GraphTeamConn } from "./use-graph-team-conn";
 import {
@@ -39,11 +42,29 @@ import {
 } from "./use-graph-team-pull-update";
 import { useGraphTeamSync, type GraphTeamSync } from "./use-graph-team-sync";
 
+/** 中心版本链对话框的一次开框请求：哪张图、它关联的中心条目、发往哪台无头端、关框后
+ *  焦点还给谁（components/graph-central-versions-dialog 的数据入参） */
+export interface GraphCentralVersionsTarget {
+  graph: GraphRecord;
+  centralId: string;
+  connId: string;
+  returnFocusTo?: ReturnFocusTarget;
+}
+
+export interface GraphTeamCentralVersions {
+  /** 非空 = 对话框开着（页面据此挂对话框） */
+  target: GraphCentralVersionsTarget | null;
+  /** 行菜单「中心版本历史」 */
+  open: (graph: GraphRecord, options?: GraphRowMenuOpenOptions) => void;
+  /** 对话框关框 */
+  close: () => void;
+}
+
 export interface GraphTeamFace {
   /** 目标连接与能力门（loading：连接清单还在读——入口禁用、前置静默） */
   conn: GraphTeamConn;
   /** 某一行的镜像状态行（不是本人的 / 不存在的图、或状态未到位时 undefined）——
-   *  中心版本链对话框（Task 9）从这里取 centralId，不必再接线 */
+   *  中心版本链对话框从这里取 centralId，不必再接线 */
   statusOf: GraphTeamStates["statusOf"];
   /** 给表格的团队共享面；远程主机为 undefined */
   table: GraphTableTeamProps | undefined;
@@ -54,6 +75,8 @@ export interface GraphTeamFace {
   pullUpdate: GraphTeamPullUpdate;
   /** 冲突对话框「确认拉取更新」：关掉冲突框，直接走拉取更新 */
   conflictPullUpdate: () => void;
+  /** 中心版本链对话框（行菜单「中心版本历史」） */
+  centralVersions: GraphTeamCentralVersions;
   /** 「从团队拉取」对话框开着 */
   pullOpen: boolean;
   openPull: () => void;
@@ -72,16 +95,33 @@ type TeamLibrary = GraphTeamStates & {
   enabled: boolean;
 };
 
-/** 三个流 + 表格入口 */
+/** 四个流 + 表格入口 */
 type TeamActions = Pick<
   GraphTeamFace,
-  "table" | "publish" | "sync" | "pullUpdate" | "conflictPullUpdate"
+  | "table"
+  | "publish"
+  | "sync"
+  | "pullUpdate"
+  | "conflictPullUpdate"
+  | "centralVersions"
 >;
 
-/** 团队共享面：远程主机整面不取；本地主机组装表格入口、三个流与拉取开合 */
+/** 表格入口的各处理函数（teamTableOf 把它们拼成 GraphTableTeamProps） */
+interface TeamRowHandlers {
+  stateOf: GraphTableTeamProps["stateOf"];
+  loading: boolean;
+  publish: GraphTeamPublish["publish"];
+  sync: GraphTeamSync["sync"];
+  /** 行菜单「拉取更新」 */
+  pullUpdate: GraphTeamPullUpdate["request"];
+  /** 行菜单「中心版本历史」 */
+  centralVersions: GraphTeamCentralVersions["open"];
+}
+
+/** 团队共享面：远程主机整面不取；本地主机组装表格入口、四个流与两个开合 */
 export function useGraphTeamFace(options: GraphTeamFaceOptions): GraphTeamFace {
   const library = useTeamLibrary(options);
-  const actions = useTeamActions(library);
+  const actions = useTeamActions(library, options.t);
   const pull = usePullDialog(library.conn, options.t);
   return {
     conn: library.conn,
@@ -104,39 +144,56 @@ function useTeamLibrary(options: GraphTeamFaceOptions): TeamLibrary {
   return { conn, ...library, enabled };
 }
 
-/** 发布流、同步流、拉取更新三个数据面 + 表格入口 + 冲突框的「确认拉取更新」 */
-function useTeamActions(library: TeamLibrary): TeamActions {
+/** 四个数据面：发布流、同步流、拉取更新、中心版本链对话框 */
+type TeamFlows = Pick<
+  GraphTeamFace,
+  "publish" | "sync" | "pullUpdate" | "centralVersions"
+>;
+
+/** 发布流、同步流、拉取更新、中心版本链四个数据面 + 表格入口 + 冲突框的「确认拉取更新」 */
+function useTeamActions(library: TeamLibrary, t: TFunction): TeamActions {
   const { conn } = library;
   const publish = useGraphTeamPublish(conn);
   const sync = useGraphTeamSync(conn);
   const pullUpdate = useGraphTeamPullUpdate(conn, library.statusOf);
-  const table = useTeamTable(
-    library.enabled,
-    library.stateOf,
-    conn.loading,
-    publish.publish,
-    sync.sync,
-    pullUpdate.request,
-  );
+  const centralVersions = useCentralVersionsDialog(library, t);
+  const flows: TeamFlows = { publish, sync, pullUpdate, centralVersions };
+  const table = useTeamTable(library.enabled, teamRowHandlers(library, flows));
   const conflictPullUpdate = useConflictPullUpdate(sync, pullUpdate.pullUpdate);
-  return { table, publish, sync, pullUpdate, conflictPullUpdate };
+  return { table, ...flows, conflictPullUpdate };
 }
 
-/** 表格的入口：远程主机 undefined；本地主机 = 行状态 + 发布 / 同步 / 拉取更新 */
+/** 表格入口的各处理函数：行状态 / 连接加载态来自数据面，四个动作来自四个流 */
+function teamRowHandlers(
+  library: TeamLibrary,
+  flows: TeamFlows,
+): TeamRowHandlers {
+  return {
+    stateOf: library.stateOf,
+    loading: library.conn.loading,
+    publish: flows.publish.publish,
+    sync: flows.sync.sync,
+    pullUpdate: flows.pullUpdate.request,
+    centralVersions: flows.centralVersions.open,
+  };
+}
+
+/** 表格的入口：远程主机 undefined；本地主机按各处理函数拼（任一变了就重拼） */
 function useTeamTable(
   enabled: boolean,
-  stateOf: GraphTableTeamProps["stateOf"],
-  loading: boolean,
-  publish: GraphTeamPublish["publish"],
-  sync: GraphTeamSync["sync"],
-  requestPullUpdate: GraphTeamPullUpdate["request"],
+  handlers: TeamRowHandlers,
 ): GraphTableTeamProps | undefined {
   return useMemo(
-    () =>
-      enabled
-        ? teamTableOf(stateOf, loading, publish, sync, requestPullUpdate)
-        : undefined,
-    [enabled, stateOf, loading, publish, sync, requestPullUpdate],
+    () => (enabled ? teamTableOf(handlers) : undefined),
+    [
+      enabled,
+      handlers.stateOf,
+      handlers.loading,
+      handlers.publish,
+      handlers.sync,
+      handlers.pullUpdate,
+      handlers.centralVersions,
+    ],
   );
 }
 
@@ -155,6 +212,44 @@ function useConflictPullUpdate(
   }, [conflict, dismissConflict, pullUpdate]);
 }
 
+/** 「中心版本历史」的开框请求：centralId 取镜像状态行——不是镜像行回 null（纯本地行的
+ *  菜单里本来没有这一项）；连接前置同其它团队动作（没连接 / 旧服务端 toast，清单还在读时
+ *  静默）→ null；带着那一行的「⋯」触发器作关框后的焦点去向 */
+function centralVersionsTarget(
+  library: TeamLibrary,
+  t: TFunction,
+  graph: GraphRecord,
+  options?: GraphRowMenuOpenOptions,
+): GraphCentralVersionsTarget | null {
+  const centralId = library.statusOf(graph.id)?.centralId ?? null;
+  if (centralId === null) {
+    return null;
+  }
+  const connId = teamConnIdOrToast(library.conn, t);
+  return connId === null
+    ? null
+    : { graph, centralId, connId, returnFocusTo: options?.returnFocusTo };
+}
+
+/** 中心版本链对话框的开合：open 记下开框请求，close 清掉 */
+function useCentralVersionsDialog(
+  library: TeamLibrary,
+  t: TFunction,
+): GraphTeamCentralVersions {
+  const [target, setTarget] = useState<GraphCentralVersionsTarget | null>(null);
+  const open = useCallback(
+    (graph: GraphRecord, options?: GraphRowMenuOpenOptions) => {
+      const next = centralVersionsTarget(library, t, graph, options);
+      if (next !== null) {
+        setTarget(next);
+      }
+    },
+    [library.statusOf, library.conn, t],
+  );
+  const close = useCallback(() => setTarget(null), []);
+  return { target, open, close };
+}
+
 /** 「从团队拉取」对话框的开合：没连接 / 旧服务端在按钮处 toast，有连接才开框 */
 function usePullDialog(
   conn: GraphTeamConn,
@@ -170,23 +265,19 @@ function usePullDialog(
   return { pullOpen, openPull, closePull };
 }
 
-/** 表格的入口对象：行状态 + 「发布到团队」「同步到团队」「拉取更新」（都带关框后的焦点去向）；
- *  「拉取更新」按行状态决定确认句（两边都改带丢改动的警告）；连接清单还在读时触发器禁用 */
-function teamTableOf(
-  stateOf: GraphTableTeamProps["stateOf"],
-  loading: boolean,
-  publish: GraphTeamPublish["publish"],
-  sync: GraphTeamSync["sync"],
-  requestPullUpdate: GraphTeamPullUpdate["request"],
-): GraphTableTeamProps {
+/** 表格的入口对象：行状态 + 「发布到团队」「同步到团队」「拉取更新」「中心版本历史」（都带
+ *  关框后的焦点去向）；「拉取更新」按行状态决定确认句（两边都改带丢改动的警告）；连接
+ *  清单还在读时触发器禁用 */
+function teamTableOf(input: TeamRowHandlers): GraphTableTeamProps {
   return {
-    stateOf,
-    loading,
+    stateOf: input.stateOf,
+    loading: input.loading,
     onPublish: (graph: GraphRecord, options?: GraphRowMenuOpenOptions) =>
-      void publish(graph, options),
+      void input.publish(graph, options),
     onSync: (graph: GraphRecord, options?: GraphRowMenuOpenOptions) =>
-      void sync(graph, options),
+      void input.sync(graph, options),
     onPullUpdate: (graph: GraphRecord, options?: GraphRowMenuOpenOptions) =>
-      requestPullUpdate(graph, stateOf(graph.id), options),
+      input.pullUpdate(graph, input.stateOf(graph.id), options),
+    onCentralVersions: input.centralVersions,
   };
 }

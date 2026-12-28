@@ -25,6 +25,9 @@
  *   读屏用户点了一行才知道右栏换了内容。
  * - 两个对话框都是受控的、没有触发器：关框后还焦点走 hooks/use-return-focus（主对话框
  *   还给编辑器上打开它的那颗按钮，确认框还给「恢复到此版本」）。
+ * - 两栏的读取中 / 读取失败、「当前」徽标、恢复按钮的在途态与确认框这些不认数据源的
+ *   小部件在 graph-version-widgets（工作流团队共享 Task 9 抽出，与中心版本链对话框
+ *   共用）；文案键仍走 chat:orchestration.versions.*，这里传入。
  */
 import {
   useCallback,
@@ -37,17 +40,6 @@ import {
 } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
-import { CircleAlert, Loader2 } from "lucide-react";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { badgeVariants } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -59,10 +51,7 @@ import {
 import { cn } from "@/lib/utils";
 import { formatDateTime } from "@/domains/ai/automation/lib/run-display";
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
-import {
-  HOVER_CLASS,
-  POPOVER_CLASS,
-} from "@/domains/ai/uitest/components/ui-classes";
+import { POPOVER_CLASS } from "@/domains/ai/uitest/components/ui-classes";
 import { useReturnFocus } from "@/domains/ai/uitest/hooks/use-return-focus";
 import type {
   GraphVersionDetail,
@@ -78,6 +67,18 @@ import {
   versionSourceKey,
 } from "../lib/graph-version-view";
 import { GraphVersionDiffPane } from "./graph-version-diff-pane";
+import {
+  CurrentBadge,
+  PaneLoadError,
+  PaneLoading,
+  RESTORE_BUTTON_CLASS,
+  restoreButtonState,
+  RestoreButtonLabel,
+  ROW_CLASS,
+  ROW_SELECTED_CLASS,
+  STATE_CLASS,
+  VersionRestoreConfirm,
+} from "./graph-version-widgets";
 
 export interface GraphVersionsDialogProps {
   graphId: number;
@@ -93,22 +94,6 @@ const KEYS = "chat:orchestration.versions";
 
 /** 对话框内容层：规格的弹出层边框 + 加宽到 4xl 放两栏 */
 const CONTENT_CLASS = `max-w-4xl ${POPOVER_CLASS}`;
-
-/** 列表行的外观；选中行底色更深一档（uitest 版本历史的行同款） */
-const ROW_CLASS =
-  "w-full rounded-md px-2 py-1.5 text-left hover:bg-primary-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary";
-const ROW_SELECTED_CLASS = "bg-primary/10 hover:bg-primary/10";
-
-/** 左栏三态的占位：撑满那一栏、内容居中 */
-const STATE_CLASS =
-  "flex h-full items-center justify-center gap-2 p-4 text-center text-sm text-muted-foreground";
-
-/** 恢复按钮：在途时看着禁用（aria-disabled）但仍可聚焦 */
-const RESTORE_BUTTON_CLASS = cn(
-  "h-7",
-  HOVER_CLASS,
-  "aria-disabled:pointer-events-none aria-disabled:opacity-50",
-);
 
 type VersionsResult = GraphVersionsState["versions"];
 type DetailResult = GraphVersionsState["detail"];
@@ -242,16 +227,19 @@ function VersionsColumns({ view }: { view: VersionsView }): JSX.Element {
 function VersionList({ view }: { view: VersionsView }): JSX.Element {
   return (
     <div data-testid="versions-list" className="w-64 shrink-0 overflow-auto">
-      {listContent(view)}
+      <ListContent view={view} />
     </div>
   );
 }
 
-function listContent(view: VersionsView): JSX.Element {
+function ListContent({ view }: { view: VersionsView }): JSX.Element {
+  const { t } = useTranslation(["chat"]);
   const state = view.state;
   const rows = state.versions.data;
   if (state.versions.isPending) {
-    return <PaneLoading testId="versions-loading" />;
+    return (
+      <PaneLoading testId="versions-loading" text={t(`${KEYS}.loading`)} />
+    );
   }
   if (rows === undefined) {
     return <ListLoadError query={state.versions} />;
@@ -260,66 +248,6 @@ function listContent(view: VersionsView): JSX.Element {
     return <ListEmpty />;
   }
   return <VersionRows rows={rows} view={view} />;
-}
-
-/** 读取中：转圈 + 一句「正在读取版本历史…」 */
-function PaneLoading({ testId }: { testId: string }): JSX.Element {
-  const { t } = useTranslation(["chat"]);
-  return (
-    <div data-testid={testId} className={STATE_CLASS}>
-      <Loader2
-        className="h-4 w-4 animate-spin text-primary"
-        aria-hidden="true"
-      />
-      <span>{t(`${KEYS}.loading`)}</span>
-    </div>
-  );
-}
-
-interface PaneLoadErrorProps {
-  testId: string;
-  /** 带原因的那一句 */
-  message: string;
-  onRetry: () => void;
-}
-
-/** 读取失败：原因 + 「重试」（重试按钮的 testid 是 testId 加 -retry） */
-function PaneLoadError({
-  testId,
-  message,
-  onRetry,
-}: PaneLoadErrorProps): JSX.Element {
-  return (
-    <div data-testid={testId} className={cn(STATE_CLASS, "flex-col gap-3 p-6")}>
-      <CircleAlert
-        className="h-10 w-10 text-destructive/60"
-        aria-hidden="true"
-      />
-      <p className="text-sm text-destructive">{message}</p>
-      <RetryButton testId={`${testId}-retry`} onRetry={onRetry} />
-    </div>
-  );
-}
-
-interface RetryButtonProps {
-  testId: string;
-  onRetry: () => void;
-}
-
-/** 「重试」：次级按钮（悬停效果走规范那一串） */
-function RetryButton({ testId, onRetry }: RetryButtonProps): JSX.Element {
-  const { t } = useTranslation(["common"]);
-  return (
-    <Button
-      type="button"
-      data-testid={testId}
-      variant="outline"
-      className={HOVER_CLASS}
-      onClick={onRetry}
-    >
-      {t("common:retry")}
-    </Button>
-  );
 }
 
 /** 列表读取失败：原因 + 重试（重拉列表查询） */
@@ -407,23 +335,16 @@ function VersionRowHead({ row, current, t }: VersionRowHeadProps): JSX.Element {
       <span className="text-sm font-medium text-foreground">
         {t(`${KEYS}.versionLabel`, { version: row.version })}
       </span>
-      {current && <CurrentBadge row={row} t={t} />}
+      {current && (
+        <CurrentBadge
+          testId={`version-current-${row.version}`}
+          label={t(`${KEYS}.current`)}
+        />
+      )}
       <SourceBadge row={row} t={t} />
       <span className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums">
         {formatDateTime(row.createdAt)}
       </span>
-    </span>
-  );
-}
-
-/** 「当前」徽标 */
-function CurrentBadge({ row, t }: RowTextProps): JSX.Element {
-  return (
-    <span
-      className={badgeVariants()}
-      data-testid={`version-current-${row.version}`}
-    >
-      {t(`${KEYS}.current`)}
     </span>
   );
 }
@@ -492,8 +413,11 @@ function DiffArea({
   detail: DetailResult;
   isOldest: boolean;
 }): JSX.Element {
+  const { t } = useTranslation(["chat"]);
   if (detail.isPending) {
-    return <PaneLoading testId="versions-diff-loading" />;
+    return (
+      <PaneLoading testId="versions-diff-loading" text={t(`${KEYS}.loading`)} />
+    );
   }
   if (detailFailed(detail)) {
     return <DiffLoadError detail={detail} />;
@@ -579,6 +503,7 @@ function restoreBlock(
 /** 右栏底部的恢复栏：选中那一版的内容已在手才出；禁用原因写在按钮旁，经
  *  aria-describedby 与按钮关联 */
 function RestoreBar({ view }: { view: VersionsView }): JSX.Element | null {
+  const { t } = useTranslation(["chat"]);
   const { state } = view;
   const reasonId = useId();
   if (!detailInHand(state.detail)) {
@@ -588,7 +513,12 @@ function RestoreBar({ view }: { view: VersionsView }): JSX.Element | null {
   return (
     <div className="flex items-center justify-end gap-3 border-t border-border/50 pt-2">
       {block !== null && <RestoreBlockText block={block} id={reasonId} />}
-      <RestoreButton view={view} block={block} reasonId={reasonId} />
+      <RestoreButton
+        view={view}
+        block={block}
+        reasonId={reasonId}
+        label={t(`${KEYS}.restore`)}
+      />
     </div>
   );
 }
@@ -614,15 +544,14 @@ interface RestoreButtonProps {
   block: RestoreBlock | null;
   /** 禁用原因那一段的 id */
   reasonId: string;
+  /** 按钮里的字 */
+  label: string;
 }
 
 /** 「恢复到此版本」：有禁用原因就禁用（原因写在旁边，不用原生 title）；恢复途中
  *  aria-disabled 而不用原生 disabled——确认框关框后焦点还得还给它 */
-function RestoreButton({
-  view,
-  block,
-  reasonId,
-}: RestoreButtonProps): JSX.Element {
+function RestoreButton(props: RestoreButtonProps): JSX.Element {
+  const { view, block, reasonId } = props;
   const restoring = view.state.restoring;
   return (
     <Button
@@ -630,30 +559,13 @@ function RestoreButton({
       variant="outline"
       size="sm"
       ref={view.buttonRef}
-      {...restoreButtonState(block, restoring, reasonId)}
+      {...restoreButtonState(block !== null, restoring, reasonId)}
       className={RESTORE_BUTTON_CLASS}
       onClick={() => requestRestore(view)}
     >
-      <RestoreButtonLabel restoring={restoring} />
+      <RestoreButtonLabel restoring={restoring} label={props.label} />
     </Button>
   );
-}
-
-/** 按钮的禁用与在途态：有原因且不在途才真禁用；在途中才挂 aria-disabled、aria-busy。
- *  不在途时这两个属性不出（给 undefined）——原生 disabled 的按钮上再挂一个
- *  aria-disabled="false" 是自相矛盾的标记，照 Core-AAM 显式属性优先，辅助技术会把
- *  一颗点不动的按钮报成可用。有原因时 aria-describedby 指向旁边那一句 */
-function restoreButtonState(
-  block: RestoreBlock | null,
-  restoring: boolean,
-  reasonId: string,
-) {
-  return {
-    disabled: block !== null && !restoring,
-    "aria-disabled": restoring || undefined,
-    "aria-busy": restoring || undefined,
-    "aria-describedby": block !== null ? reasonId : undefined,
-  };
 }
 
 /** 点「恢复」：恢复途中不开确认框（在途防重；aria-disabled 的 pointer-events-none
@@ -664,72 +576,24 @@ function requestRestore(view: VersionsView): void {
   }
 }
 
-/** 按钮里的字；恢复途中图标转圈 */
-function RestoreButtonLabel({
-  restoring,
-}: {
-  restoring: boolean;
-}): JSX.Element {
-  const { t } = useTranslation(["chat"]);
-  return (
-    <>
-      {restoring && <Loader2 className="animate-spin" aria-hidden="true" />}
-      {t(`${KEYS}.restore`)}
-    </>
-  );
-}
-
 // ---- 确认框 ----
 
-/** 恢复的确认框（写法照 graph-run-preset-select 的删除确认）：标题与正文带版本号；
- *  「取消」只关框，「恢复」调 restore()——点了就关框，没恢复成的提示由 hook 出、主对话框
- *  留着；关框后焦点回到「恢复到此版本」 */
+/** 恢复的确认框（小部件在 graph-version-widgets）：标题与正文带版本号；「取消」只关框，
+ *  「恢复」调 restore()——点了就关框，没恢复成的提示由 hook 出、主对话框留着；关框后
+ *  焦点回到「恢复到此版本」 */
 function RestoreConfirm({ view }: { view: VersionsView }): JSX.Element {
   const { confirm } = view;
-  const returnFocus = useReturnFocus(confirm.open, {
-    returnFocusTo: () => view.buttonRef.current,
-  });
-  return (
-    <AlertDialog open={confirm.open} onOpenChange={confirm.onOpenChange}>
-      <AlertDialogContent
-        className={POPOVER_CLASS}
-        onCloseAutoFocus={returnFocus}
-      >
-        <RestoreConfirmText version={view.state.selected?.version ?? 0} />
-        <RestoreConfirmFooter onConfirm={() => void view.state.restore()} />
-      </AlertDialogContent>
-    </AlertDialog>
-  );
-}
-
-/** 标题「恢复到第 N 版？」与正文 */
-function RestoreConfirmText({ version }: { version: number }): JSX.Element {
   const { t } = useTranslation(["chat"]);
+  const version = view.state.selected?.version ?? 0;
   return (
-    <AlertDialogHeader>
-      <AlertDialogTitle>
-        {t(`${KEYS}.restoreTitle`, { version })}
-      </AlertDialogTitle>
-      <AlertDialogDescription>
-        {t(`${KEYS}.restoreBody`, { version })}
-      </AlertDialogDescription>
-    </AlertDialogHeader>
-  );
-}
-
-/** 「取消」与「恢复」 */
-function RestoreConfirmFooter({
-  onConfirm,
-}: {
-  onConfirm: () => void;
-}): JSX.Element {
-  const { t } = useTranslation(["chat", "common"]);
-  return (
-    <AlertDialogFooter>
-      <AlertDialogCancel>{t("common:cancel")}</AlertDialogCancel>
-      <AlertDialogAction onClick={onConfirm}>
-        {t(`${KEYS}.restoreConfirm`)}
-      </AlertDialogAction>
-    </AlertDialogFooter>
+    <VersionRestoreConfirm
+      open={confirm.open}
+      onOpenChange={confirm.onOpenChange}
+      title={t(`${KEYS}.restoreTitle`, { version })}
+      body={t(`${KEYS}.restoreBody`, { version })}
+      confirmLabel={t(`${KEYS}.restoreConfirm`)}
+      onConfirm={() => void view.state.restore()}
+      returnFocusTo={view.buttonRef}
+    />
   );
 }

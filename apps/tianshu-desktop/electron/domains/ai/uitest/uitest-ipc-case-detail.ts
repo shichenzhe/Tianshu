@@ -14,8 +14,11 @@
  *   文案——回滚覆盖当前内容，先确认看到的就是库里的）。
  * - uitest:harList——该用例已录的 HAR 文件（<数据根>/uitest/har/<caseId>/ 下
  *   的 .har，按修改时间从新到旧），「运行 ▾」菜单挑一份录制回放的数据源。
- * 归属一律按 userId、别人的 id 一律拒绝且不泄露存在性：caseVersions /
- * caseRollback / harList 在碰版本表或文件系统之前先验用例归属（别人的抛
+ * - uitest:harDelete（清欠批 2026-12-28）——删该用例的 HAR 录制：fileName
+ *   缺省清空整个用例目录（rm force 幂等）；文件名过 isHarFileName 守卫，
+ *   坏名即抛不碰文件系统。归属一律按 userId、别人的 id 一律拒绝且不泄露
+ *   存在性：caseVersions / caseRollback / harList / harDelete 在碰版本表或
+ *   文件系统之前先验用例归属（别人的抛
  * 「用例不存在或无权访问」——caseRollback 的这一步在仓储 rollbackCase 里），
  * caseVersionGet 的归属在仓储的 where 里。
  * 入参是位置参数（照 uitest:caseGet / uitest:runGet：只带 id 的查询不包
@@ -32,7 +35,12 @@ import {
 } from "@tianshu/core/uitest/version-diff";
 import { handleUser } from "../../../commons/ipc-user";
 import { optionalIsoDate, requireIntId } from "./ipc-args";
-import { harCaseDir, listHarFiles } from "./har-files";
+import {
+  deleteHarFiles,
+  harCaseDir,
+  isHarFileName,
+  listHarFiles,
+} from "./har-files";
 import UitestRepo, {
   type CaseVersionSource,
   type TestCaseVersionRow,
@@ -163,4 +171,25 @@ export function registerUitestCaseDetailIpc(): void {
     }
     return listHarFiles(harCaseDir(id));
   });
+
+  // 删 HAR 录制（清欠批 2026-12-28）：fileName 缺省清空整个用例目录；归属
+  // 先于文件系统（同 harList——否则报错文案的差别会成为存在性探针）；文件
+  // 名守卫的错误文案与 uitest:runCase 的 harName 对齐（同一规则 isHarFileName）
+  handleUser(
+    "uitest:harDelete",
+    async (_event, userId, caseId: unknown, fileName?: unknown) => {
+      const id = requireIntId(caseId, "caseId");
+      if ((await UitestRepo.getCaseOwnership(id, userId)) === null) {
+        throw new Error(NOT_OWNED_CASE);
+      }
+      if (fileName === undefined) {
+        await deleteHarFiles(harCaseDir(id));
+        return;
+      }
+      if (typeof fileName !== "string" || !isHarFileName(fileName)) {
+        throw new Error("fileName 必须是 .har 文件名（不含路径）");
+      }
+      await deleteHarFiles(harCaseDir(id), fileName);
+    },
+  );
 }

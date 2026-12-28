@@ -315,9 +315,9 @@ async function maybeCleanupStorage(): Promise<void> {
  *  形态）：recordStart/recordStop 排队执行——收口 stop 撞在途 start 的
  *  「停丢」窄窗（stop 抢先返回、start 随后完成重开致停不掉）；链吞前序
  *  失败（then(run, run)），reject 只回传给当次调用方 */
-let recordOpChain: Promise<void> = Promise.resolve();
+let recordOpChain: Promise<unknown> = Promise.resolve();
 
-function runRecordOp(run: () => Promise<void>): Promise<void> {
+function runRecordOp<T>(run: () => Promise<T>): Promise<T> {
   const op = recordOpChain.then(run, run);
   recordOpChain = op.catch(() => {});
   return op;
@@ -1179,6 +1179,7 @@ export function registerUitestIpc(
         configJson?: unknown;
         enabled?: unknown;
         credentialId?: unknown;
+        loginStateCapture?: unknown;
         expectedUpdatedAt?: unknown;
       },
     ) => {
@@ -1192,6 +1193,9 @@ export function registerUitestIpc(
         configJson?: string | null;
         enabled?: boolean;
         credentialId?: number | null;
+        // vault 单轨（R33 写侧）：repo 只收显式 null（清 legacy 残留），
+        // 不收字符串值
+        storageStateRelPath?: null;
       } = {};
       for (const key of [
         "name",
@@ -1223,6 +1227,51 @@ export function registerUitestIpc(
         }
         clean.credentialId = patch.credentialId as number | null;
       }
+      // 录制登录态铸/刷凭据（清欠批 2026-12-28；渲染层经 recordStop 出参
+      // 拿到的密封登录态）。语义对齐 AI 通道 save_case：mint=新铸并绑定
+      // （credentialId 覆盖为新 id、storageStateRelPath 清 null——vault 落位
+      // 即迁移完成态，终审 I1 同款）；refresh=就地刷既有凭据 blob（id 不变
+      // ——共享凭据一处重录多用例生效），在 updateCase 成功之后刷（保存
+      // 撞乐观锁失败时不刷凭据）。坏入参即抛、不触 repo
+      let credentialCapture: {
+        sealed: string;
+        mode: "mint" | "refresh";
+        name?: string;
+      } | null = null;
+      if (patch?.loginStateCapture !== undefined) {
+        const c = patch.loginStateCapture as Record<string, unknown> | null;
+        if (c === null || typeof c !== "object" || Array.isArray(c)) {
+          throw new Error("loginStateCapture 必须是对象");
+        }
+        if (typeof c.sealed !== "string" || c.sealed.length === 0) {
+          throw new Error("loginStateCapture.sealed 必须为非空字符串");
+        }
+        if (c.mode !== "mint" && c.mode !== "refresh") {
+          throw new Error("loginStateCapture.mode 必须为 mint | refresh");
+        }
+        if (
+          c.mode === "mint" &&
+          (typeof c.name !== "string" || c.name.trim().length === 0)
+        ) {
+          throw new Error(
+            "loginStateCapture.mode=mint 时 name 必须为非空字符串",
+          );
+        }
+        credentialCapture = {
+          sealed: c.sealed,
+          mode: c.mode,
+          ...(c.mode === "mint" ? { name: (c.name as string).trim() } : {}),
+        };
+        if (credentialCapture.mode === "mint") {
+          const created = await UitestRepo.createCredential(
+            userId,
+            credentialCapture.name!,
+            credentialCapture.sealed,
+          );
+          clean.credentialId = created.id;
+          clean.storageStateRelPath = null;
+        }
+      }
       // DR 批3 Task 5（DR45）：用例级配置——字符串先过 core 的 parseCaseConfig
       // （不合法原样报错：坏配置落库后要到重放时才炸），null=清配置回全缺省
       if (patch?.configJson !== undefined) {
@@ -1240,9 +1289,22 @@ export function registerUitestIpc(
       ) {
         throw new Error("expectedUpdatedAt 必须为 ISO 字符串");
       }
-      return UitestRepo.updateCase(caseId, userId, clean, {
+      const updated = await UitestRepo.updateCase(caseId, userId, clean, {
         ...(expectedUpdatedAt !== undefined ? { expectedUpdatedAt } : {}),
       });
+      if (credentialCapture?.mode === "refresh") {
+        if (updated.credentialId === null) {
+          throw new Error(
+            "该用例未绑定凭据，无法刷新登录态（请先选择或新铸凭据）",
+          );
+        }
+        await UitestRepo.updateCredentialBlob(
+          userId,
+          updated.credentialId,
+          credentialCapture.sealed,
+        );
+      }
+      return updated;
     },
   );
 
@@ -1932,9 +1994,22 @@ export function registerUitestIpc(
 
   handleUser("uitest:recordStop", async () => {
     // stopped 广播由 host onStatus 回调承担（幂等：无会话 no-op 不回调）
-    // ——通道自身不广播
+    // ——通道自身不广播。出参（清欠批 2026-12-28）：停录前导出的登录态经
+    // sealSecret 密封回给渲染层（保存用例时可铸新凭据 / 刷新既有凭据）；
+    // 无会话 / 空登录态 / 导出失败时 host 回 null。密封返回 null 属不可达
+    // 态（导出非空时）——只 warn 不抛：录制的步骤已拿到，登录态存不了
+    // 只少一个保存选项，不能让停录失败
     return runRecordOp(async () => {
-      await recorderHost().stop();
+      const exported = await recorderHost().stop();
+      if (exported === null) return null;
+      const sealed = await sealSecret(CREDENTIAL_FIELD, exported);
+      if (sealed === null) {
+        Log.warn(
+          "uitest 录制登录态密封返回空（导出非空时不可达）——本次不提供凭据保存",
+        );
+        return null;
+      }
+      return sealed;
     });
   });
 

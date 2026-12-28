@@ -40,7 +40,13 @@
  * - stopInFlightRef 只写不读：所有权延迟到 onRecordStatus 的 stopped
  *   分支释放。
  */
-import { useEffect, useRef, useState, type RefObject } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import type {
@@ -243,6 +249,11 @@ export interface CaseRecorder {
   cancelPick: () => void;
   pickLocator: (hintIndex: number, chain?: PickChain) => void;
   pickAssert: (kind: AssertPickKind) => void;
+  /** 本会话停录拿到的登录态（主进程密封的密文，清欠批 2026-12-28）：
+   *  null = 没有可保存的登录态。保存面据此出「登录态保存为凭据」选项 */
+  sealedLoginState: string | null;
+  /** 显式清理（页面 enterEdit 进新一轮编辑、保存成功后调） */
+  clearLoginState: () => void;
 }
 
 export function useCaseRecorder(args: UseCaseRecorderArgs): CaseRecorder {
@@ -253,6 +264,11 @@ export function useCaseRecorder(args: UseCaseRecorderArgs): CaseRecorder {
   // 编辑器不自持录制态：这里持 recording（recordStatus 三态驱动）与
   // 拾取/插入两个定位 ref，调用方经返回值注入 StepsEditor
   const [recording, setRecording] = useState(false);
+  // 本会话停录拿到的登录态（清欠批 2026-12-28）：recordStop 出参的密文。
+  // started（新会话开始）作废旧值；clearLoginState 供页面 enterEdit /
+  // 保存成功显式清理——只跟「本会话停录」走，不跨编辑会话残留
+  const [sealedLoginState, setSealedLoginState] = useState<string | null>(null);
+  const clearLoginState = useCallback(() => setSealedLoginState(null), []);
   // 拾取进行中（第三批 spec §3-3）：pickStart 成功置位（带 kind 供提示
   // 文案），pickResult 到达/取消拾取/会话终结复位——cancelPick 主进程
   // 吞错无事件回流，取消走本地复位
@@ -367,6 +383,9 @@ export function useCaseRecorder(args: UseCaseRecorderArgs): CaseRecorder {
       // 同款串写守卫：异例会话的 status 不驱动本视图按钮态
       if (payload.caseId !== undefined && payload.caseId !== caseId) return;
       if (payload.status === "started") {
+        // 新录制会话开始：上一会话的登录态作废（清欠批 2026-12-28——只跟
+        // 本会话走）
+        setSealedLoginState(null);
         // 草稿已不在（recordStart 在途时退出了编辑——取消 / 保存；终审修复波
         // R-05）：退出那一刻 recording 还是 false，取消路径的「录制中先停录」
         // 没触发；这里若照常置 recording，会留下一个编辑面已经没了、停不掉的
@@ -457,11 +476,17 @@ export function useCaseRecorder(args: UseCaseRecorderArgs): CaseRecorder {
     // 拾取随会话终结一并收（终审修复波 R-13）：recordStop 失败时没有 stopped
     // 事件回来复位 pickingKind，提示条会残留——提示是本地态，先收
     setPickingKind(null);
-    void UitestApi.recordStop().catch((e) => {
-      recordingOwnedRef.current = false;
-      stopInFlightRef.current = false;
-      toast.error(t("uitest:list.actionFailed", { message: mapIpcError(e) }));
-    });
+    void UitestApi.recordStop()
+      .then((sealed) => {
+        // 本会话登录态（清欠批 2026-12-28）：暂存给保存面的「登录态保存为
+        // 凭据」选项；null（无会话 / 空登录态 / 导出或密封失败）不覆盖既有值
+        if (sealed !== null) setSealedLoginState(sealed);
+      })
+      .catch((e) => {
+        recordingOwnedRef.current = false;
+        stopInFlightRef.current = false;
+        toast.error(t("uitest:list.actionFailed", { message: mapIpcError(e) }));
+      });
   }
 
   // 卸载停录（final #2）：录制中路由离开（draft 干净 useBlocker 不拦）
@@ -565,5 +590,7 @@ export function useCaseRecorder(args: UseCaseRecorderArgs): CaseRecorder {
     cancelPick: handleCancelPick,
     pickLocator: handlePickLocator,
     pickAssert: handlePickAssert,
+    sealedLoginState,
+    clearLoginState,
   };
 }

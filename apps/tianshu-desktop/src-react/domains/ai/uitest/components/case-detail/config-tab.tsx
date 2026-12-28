@@ -5,7 +5,8 @@
  * 传 readOnly: false），是草稿的一部分，随那一次「保存」一起写入（保存链在
  * Task 13：校验闸门 + configJsonToWire）；这里只照 props 画，不留副本。
  * - 六个分组各带标题：前五个分组的控件在 config-form.tsx，HAR 组在这里——开关
- *   「录制网络到 HAR」加已录文件（时间、大小、「回放并运行」）。harFiles 为
+ *   「录制网络到 HAR」加已录文件（时间、大小、「回放并运行」、「删除」与列表上方
+ *   的「清空全部」，清欠批 2026-12-28；确认框在页面层）。harFiles 为
  *   null 表示没开录制，只出开关；onReplayHar 不传就不出回放（编辑态不传；查看态
  *   随标题行「运行 ▾」——团队只读行照常，回放是运行，DR46）。文件列表的取数
  *   在途 / 失败经 harStatus 交进来（终审修复波 C-04，DR81 四态）：那两种状态下
@@ -79,6 +80,11 @@ export interface ConfigTabProps {
   onRetryHar?: () => void;
   /** 「回放并运行」；不传就不出（编辑态不传；查看态随标题行「运行 ▾」，团队只读行照常） */
   onReplayHar?: (name: string) => void;
+  /** 删一份 HAR 录制（清欠批 2026-12-28）；不传就不出删除按钮。删除本身带
+   *  确认框（页面层），这里只是回调 */
+  onDeleteHar?: (name: string) => void;
+  /** 清空该用例全部 HAR 录制；不传就不出「清空全部」 */
+  onClearHar?: () => void;
   /** 「查看 JSON」显示的库内原文（终审修复波 C-05）：查看态页面传 row.configJson；
    *  不传 / null / 空串时显示 configDraftToJson(value)（编辑态——显示将要保存的
    *  文本；空串与 {} 等价，复审补修 S-8） */
@@ -94,6 +100,8 @@ export function ConfigTab({
   harStatus,
   onRetryHar,
   onReplayHar,
+  onDeleteHar,
+  onClearHar,
   rawJson,
 }: ConfigTabProps): JSX.Element {
   const { t } = useTranslation(["uitest"]);
@@ -138,6 +146,8 @@ export function ConfigTab({
           harStatus={harStatus}
           onRetryHar={onRetryHar}
           onReplayHar={onReplayHar}
+          onDeleteHar={onDeleteHar}
+          onClearHar={onClearHar}
         />
       </ConfigSection>
       <ConfigExits
@@ -177,11 +187,15 @@ function HarGroup({
   harStatus,
   onRetryHar,
   onReplayHar,
+  onDeleteHar,
+  onClearHar,
 }: ConfigGroupProps & {
   harFiles: readonly UitestHarFile[] | null;
   harStatus?: "loading" | "error" | "ready";
   onRetryHar?: () => void;
   onReplayHar?: (name: string) => void;
+  onDeleteHar?: (name: string) => void;
+  onClearHar?: () => void;
 }): JSX.Element {
   const { t } = useTranslation(["uitest"]);
   return (
@@ -198,7 +212,12 @@ function HarGroup({
         (harStatus === "loading" || harStatus === "error" ? (
           <HarStatus status={harStatus} onRetry={onRetryHar} />
         ) : (
-          <HarFileList files={harFiles} onReplayHar={onReplayHar} />
+          <HarFileList
+            files={harFiles}
+            onReplayHar={onReplayHar}
+            onDeleteHar={onDeleteHar}
+            onClearHar={onClearHar}
+          />
         ))}
     </div>
   );
@@ -241,14 +260,18 @@ function HarStatus({
   );
 }
 
-/** 已录的 HAR 文件：一行一个（文件名、录制时间、大小、「回放并运行」）；一个
- *  都没有时一句说明 */
+/** 已录的 HAR 文件：一行一个（文件名、录制时间、大小、「回放并运行」、「删除」），
+ *  有文件时列表上方出「清空全部」；一个都没有时一句说明 */
 function HarFileList({
   files,
   onReplayHar,
+  onDeleteHar,
+  onClearHar,
 }: {
   files: readonly UitestHarFile[];
   onReplayHar?: (name: string) => void;
+  onDeleteHar?: (name: string) => void;
+  onClearHar?: () => void;
 }): JSX.Element {
   const { t } = useTranslation(["uitest"]);
   if (files.length === 0) {
@@ -259,42 +282,71 @@ function HarFileList({
     );
   }
   return (
-    <ul
-      data-testid="config-har-files"
-      className="divide-y divide-border/50 rounded-md border border-border/50"
-    >
-      {files.map((file) => (
-        <li
-          key={file.name}
-          data-testid="config-har-file"
-          className="flex items-center gap-3 px-3 py-2 text-sm"
-        >
-          <span
-            className="min-w-0 flex-1 truncate font-mono text-xs"
-            title={file.name}
+    <div className="space-y-1.5">
+      {onClearHar !== undefined && (
+        <div className="flex justify-end">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            data-testid="config-har-clear"
+            className={`h-7 text-destructive hover:text-destructive ${HOVER_CLASS}`}
+            onClick={onClearHar}
           >
-            {file.name}
-          </span>
-          <span className="shrink-0 text-xs text-muted-foreground">
-            {formatDateTime(file.recordedAt)}
-          </span>
-          <span className="shrink-0 text-xs text-muted-foreground">
-            {formatBytes(file.size)}
-          </span>
-          {onReplayHar !== undefined && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className={`h-7 ${HOVER_CLASS}`}
-              onClick={() => onReplayHar(file.name)}
+            {t("uitest:config.harClear")}
+          </Button>
+        </div>
+      )}
+      <ul
+        data-testid="config-har-files"
+        className="divide-y divide-border/50 rounded-md border border-border/50"
+      >
+        {files.map((file) => (
+          <li
+            key={file.name}
+            data-testid="config-har-file"
+            className="flex items-center gap-3 px-3 py-2 text-sm"
+          >
+            <span
+              className="min-w-0 flex-1 truncate font-mono text-xs"
+              title={file.name}
             >
-              {t("uitest:config.harReplayRun")}
-            </Button>
-          )}
-        </li>
-      ))}
-    </ul>
+              {file.name}
+            </span>
+            <span className="shrink-0 text-xs text-muted-foreground">
+              {formatDateTime(file.recordedAt)}
+            </span>
+            <span className="shrink-0 text-xs text-muted-foreground">
+              {formatBytes(file.size)}
+            </span>
+            {onReplayHar !== undefined && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className={`h-7 ${HOVER_CLASS}`}
+                onClick={() => onReplayHar(file.name)}
+              >
+                {t("uitest:config.harReplayRun")}
+              </Button>
+            )}
+            {onDeleteHar !== undefined && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                data-testid="config-har-delete"
+                aria-label={`${t("uitest:config.harDelete")} ${file.name}`}
+                className={`h-7 text-destructive hover:text-destructive ${HOVER_CLASS}`}
+                onClick={() => onDeleteHar(file.name)}
+              >
+                {t("uitest:config.harDelete")}
+              </Button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 

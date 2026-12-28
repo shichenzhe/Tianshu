@@ -72,6 +72,8 @@ interface HarnessProps {
   harStatus?: "loading" | "error" | "ready";
   onRetryHar?: () => void;
   onReplayHar?: (name: string) => void;
+  onDeleteHar?: (name: string) => void;
+  onClearHar?: () => void;
   /** 查看态「查看 JSON」显示的库内原文（终审修复波 C-05） */
   rawJson?: string | null;
   /** 页面保存被拦后带进来的校验项；缺省没有 */
@@ -87,6 +89,8 @@ function Harness({
   harStatus,
   onRetryHar,
   onReplayHar,
+  onDeleteHar,
+  onClearHar,
   rawJson,
   issuesOf,
   onChange,
@@ -106,6 +110,8 @@ function Harness({
       harStatus={harStatus}
       onRetryHar={onRetryHar}
       onReplayHar={onReplayHar}
+      onDeleteHar={onDeleteHar}
+      onClearHar={onClearHar}
       rawJson={rawJson}
     />
   );
@@ -637,6 +643,32 @@ describe("ConfigTab（DR 批3 Task 11，DR45 / DR73，裁定 B3-12）", () => {
     renderTab({ harFiles: HAR_FILES });
     expect(screen.getAllByTestId("config-har-file")).toHaveLength(2);
     expect(screen.queryByRole("button", { name: "回放并运行" })).toBeNull();
+  });
+
+  it('HAR 组删除与清空（清欠批 2026-12-28）：给 onDeleteHar / onClearHar → 每行有「删除」、列表上方有「清空全部」；点第一行的删除回 onDeleteHar("a.har")；a11y 名带文件名', () => {
+    const onDeleteHar = vi.fn<(name: string) => void>();
+    const onClearHar = vi.fn<() => void>();
+    renderTab({ harFiles: HAR_FILES, onDeleteHar, onClearHar });
+    const rows = screen.getAllByTestId("config-har-file");
+    expect(
+      within(rows[0]).getByRole("button", { name: "删除 a.har" }),
+    ).toBeTruthy();
+    expect(
+      within(rows[1]).getByRole("button", { name: "删除 b.har" }),
+    ).toBeTruthy();
+    fireEvent.click(
+      within(rows[0]).getByRole("button", { name: "删除 a.har" }),
+    );
+    expect(onDeleteHar).toHaveBeenCalledTimes(1);
+    expect(onDeleteHar).toHaveBeenCalledWith("a.har");
+    fireEvent.click(screen.getByTestId("config-har-clear"));
+    expect(onClearHar).toHaveBeenCalledTimes(1);
+  });
+
+  it("HAR 组：没给 onDeleteHar / onClearHar → 不出「删除」与「清空全部」", () => {
+    renderTab({ harFiles: HAR_FILES, onReplayHar: vi.fn() });
+    expect(screen.queryByRole("button", { name: "删除 a.har" })).toBeNull();
+    expect(screen.queryByTestId("config-har-clear")).toBeNull();
   });
 
   it("HAR 文件列表的取数状态（终审修复波 C-04）：loading → 「正在读取 HAR 文件…」、不出空态文案；error → 「HAR 文件列表读取失败。」+「重试」回 onRetryHar；ready 且空才出「还没有录制的文件…」", () => {

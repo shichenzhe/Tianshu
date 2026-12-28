@@ -22,7 +22,7 @@
  * DR45、DR80；裁定 B3-6 至 B3-8、B3-12、B3-17、B3-21、B3-22）：旧用例从 git 历史取回、
  * 按迁移表重写（B1–B6、B9–B11、C1–C7、C9–C15、D3、D4、E1–E33、F1–F3、G1–G3）加
  * 新用例 N6–N12。入口：查看态的「录制」「编辑」在标题行（case-record / case-edit）、
- * 「编辑信息」在信息条（info-edit）；编辑态的「录制 / 停止录制」「添加断言」「选取
+ * 编辑入口在标题行（case-edit）；编辑态的「录制 / 停止录制」「添加断言」「选取
  * 元素」在编辑器里（steps-editor 这个 testid 不变），底部是「取消」「保存」；信息表单
  * 的可见标签就是「用例名称」「目录」「优先级」「入口地址」「描述」「标签（逗号分隔）」
  * 「登录态凭据」（B3-17，没有 sr-only 前缀）。
@@ -510,7 +510,7 @@ beforeEach(() => {
   vi.mocked(UitestApi.recordStart).mockReset();
   // recordStop / pickCancel 返回 Promise（stopOwnedRecording / cancelPick 链
   // .catch——裸 undefined 会同步抛中断点击处理）
-  vi.mocked(UitestApi.recordStop).mockReset().mockResolvedValue(undefined);
+  vi.mocked(UitestApi.recordStop).mockReset().mockResolvedValue(null);
   vi.mocked(UitestApi.pickStart).mockReset();
   vi.mocked(UitestApi.pickCancel).mockReset().mockResolvedValue(undefined);
   vi.mocked(UitestApi.caseSetFolder)
@@ -1170,7 +1170,6 @@ describe("CaseDetailView 标题行（DR38 / DR46 / DR70 / B3-9 / B3-16）", () =
     await screen.findByText("登录冒烟");
     expect(screen.queryByRole("button", { name: "录制" })).toBeNull();
     expect(screen.queryByRole("button", { name: "编辑" })).toBeNull();
-    expect(screen.queryByTestId("info-edit")).toBeNull();
     expect(runMenuTrigger()).toBeTruthy();
     openMenu(moreTrigger());
     expect(
@@ -1248,7 +1247,7 @@ describe("CaseDetailView 删除、导出与导航落点（⋯ 菜单；R69 / B3-
     );
   });
 
-  it("centralId 非空（团队只读行）：编辑 / 录制 / 编辑信息 / 删除入口均不渲染（R69；菜单各项另见「⋯」菜单随行型变）", async () => {
+  it("centralId 非空（团队只读行）：编辑 / 录制 / 删除入口均不渲染（R69；菜单各项另见「⋯」菜单随行型变）", async () => {
     vi.mocked(UitestApi.caseGet).mockResolvedValue(
       caseRow({ centralId: "c-1" }),
     );
@@ -1256,7 +1255,6 @@ describe("CaseDetailView 删除、导出与导航落点（⋯ 菜单；R69 / B3-
     await screen.findByText("登录冒烟");
     expect(screen.queryByRole("button", { name: "编辑" })).toBeNull();
     expect(screen.queryByRole("button", { name: "录制" })).toBeNull();
-    expect(screen.queryByTestId("info-edit")).toBeNull();
     openMenu(moreTrigger());
     await screen.findByRole("menuitem", { name: "从团队同步" });
     expect(screen.queryByRole("menuitem", { name: "删除用例" })).toBeNull();
@@ -1474,10 +1472,10 @@ describe("CaseDetailView 删除、导出与导航落点（⋯ 菜单；R69 / B3-
 });
 
 /** 步骤解析不了转只读（PA 批 4b 终审修复波，终审 I-1）：自己解析不了的步骤（旧端
- *  schema 不认识的 action）不出清单、叠加开关与录制 / 编辑 / 编辑信息入口，说明带
+ *  schema 不认识的 action）不出清单、叠加开关与录制 / 编辑入口，说明带
  *  原因并附原始 JSON；只读的是步骤编辑面——运行与删除入口照常 */
 describe("CaseDetailView 解析不了的步骤转只读（PA 批 4b 终审修复波）", () => {
-  it("没有「录制」「编辑」「编辑信息」入口（编辑器随之不出）、说明带原因；运行与删除入口照常", async () => {
+  it("没有「录制」「编辑」入口（编辑器随之不出）、说明带原因；运行与删除入口照常", async () => {
     vi.mocked(UitestApi.caseGet).mockResolvedValue(
       caseRow({ stepsJson: WARP_STEPS_JSON }),
     );
@@ -1485,7 +1483,6 @@ describe("CaseDetailView 解析不了的步骤转只读（PA 批 4b 终审修复
     await screen.findByText("登录冒烟");
     expect(screen.queryByRole("button", { name: "录制" })).toBeNull();
     expect(screen.queryByRole("button", { name: "编辑" })).toBeNull();
-    expect(screen.queryByTestId("info-edit")).toBeNull();
     expect(screen.queryByTestId("steps-editor")).toBeNull();
     expect(screen.queryByRole("button", { name: "JSON 模式" })).toBeNull();
     // 不出清单与叠加开关；原因取真实 parseSteps 的报错（不在测试里重写 zod 文案），
@@ -1513,7 +1510,6 @@ describe("CaseDetailView 解析不了的步骤转只读（PA 批 4b 终审修复
     await screen.findByText("登录冒烟");
     expect(screen.queryByRole("button", { name: "录制" })).toBeNull();
     expect(screen.queryByRole("button", { name: "编辑" })).toBeNull();
-    expect(screen.queryByTestId("info-edit")).toBeNull();
     const note = screen.getByTestId("steps-error").textContent ?? "";
     expect(note).toContain("步骤无法解析：");
     expect(screen.getByTestId("steps-raw").textContent).toBe("");
@@ -1529,7 +1525,7 @@ describe("CaseDetailView 解析不了的步骤转只读（PA 批 4b 终审修复
     expect(screen.getByTestId("steps-raw").textContent).toBe('{"oops":1}');
   });
 
-  it("带 ?edit=1 进入：入口条件与「编辑」「编辑信息」同一道，同样不开编辑面（参数照清）", async () => {
+  it("带 ?edit=1 进入：入口条件与「编辑」同一道，同样不开编辑面（参数照清）", async () => {
     vi.mocked(UitestApi.caseGet).mockResolvedValue(
       caseRow({ stepsJson: WARP_STEPS_JSON }),
     );
@@ -1729,14 +1725,15 @@ describe("CaseDetailView 三处接线补测（终审修复波 R-08）", () => {
  *  ——再点「保存」以草稿覆盖对方那次修改（评审前补修），重取失败则基准不变。旧用例
  *  按迁移表迁入：B1–B3、B9–B11。 */
 describe("CaseDetailView 编辑态：信息表单与保存链（DR43 / B3-7 / B3-12）", () => {
-  it("编辑信息：改名称与凭据 → caseUpdate 全量 patch 含 expectedUpdatedAt；保存后退出编辑态", async () => {
+  it("编辑：改名称与凭据 → caseUpdate 全量 patch 含 expectedUpdatedAt；保存后退出编辑态", async () => {
     vi.mocked(UitestApi.credentialList).mockResolvedValue(CREDENTIALS);
     vi.mocked(UitestApi.caseUpdate).mockResolvedValue(
       caseRow({ name: "登录冒烟2", credentialId: 9 }),
     );
     renderCaseView();
     await screen.findByText("登录冒烟");
-    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    fireEvent.click(screen.getByTestId("case-edit"));
+    await screen.findByTestId("steps-editor");
     fireEvent.change(screen.getByLabelText("用例名称"), {
       target: { value: "登录冒烟2" },
     });
@@ -1766,13 +1763,84 @@ describe("CaseDetailView 编辑态：信息表单与保存链（DR43 / B3-7 / B3
     expect(localStorage.getItem("uitest-case-draft-12")).toBeNull();
   });
 
+  // 登录态保存为凭据（清欠批 2026-12-28）：录制 → 停录拿到 recordStop 出参
+  // → 编辑态出选项区（无绑定凭据缺省「保存为新凭据」、名字缺省用例名）→ 保存
+  // 携带 loginStateCapture → 成功后退出编辑、选项区消失
+  it("录制停录拿到登录态 → 出「登录态保存为凭据」选项区（缺省铸新）→ 保存携带 loginStateCapture", async () => {
+    vi.mocked(UitestApi.recordStart).mockResolvedValue(undefined);
+    vi.mocked(UitestApi.recordStop).mockResolvedValue("enc:v1:CAPTURED");
+    vi.mocked(UitestApi.caseUpdate).mockResolvedValue(
+      caseRow({ credentialId: 9 }),
+    );
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByTestId("case-record"));
+    await screen.findByTestId("steps-editor");
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.recordStart)).toHaveBeenCalledTimes(1),
+    );
+    act(() => emit("uitest:recordStatus", { status: "started", caseId: 12 }));
+    fireEvent.click(screen.getByRole("button", { name: "停止录制" }));
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.recordStop)).toHaveBeenCalledTimes(1),
+    );
+    await screen.findByTestId("login-state-capture");
+    expect(
+      (screen.getByLabelText("新凭据名称") as HTMLInputElement).value,
+    ).toBe("登录冒烟");
+    fireEvent.click(saveButton());
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.caseUpdate)).toHaveBeenCalledTimes(1),
+    );
+    expect(vi.mocked(UitestApi.caseUpdate)).toHaveBeenCalledWith(
+      12,
+      expect.objectContaining({
+        loginStateCapture: {
+          sealed: "enc:v1:CAPTURED",
+          mode: "mint",
+          name: "登录冒烟",
+        },
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("login-state-capture")).toBeNull(),
+    );
+  });
+
+  // 登录态选「不保存」：patch 不带 loginStateCapture；保存成功后暂存被清
+  // （同编辑会话再点保存也不会再带——虽然保存成功即退出编辑，这里防的是
+  // 冲突后重存路径重复铸造）
+  it("登录态选「不保存」→ 保存的 patch 不带 loginStateCapture", async () => {
+    vi.mocked(UitestApi.recordStart).mockResolvedValue(undefined);
+    vi.mocked(UitestApi.recordStop).mockResolvedValue("enc:v1:CAPTURED");
+    vi.mocked(UitestApi.caseUpdate).mockResolvedValue(caseRow());
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByTestId("case-record"));
+    await screen.findByTestId("steps-editor");
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.recordStart)).toHaveBeenCalledTimes(1),
+    );
+    act(() => emit("uitest:recordStatus", { status: "started", caseId: 12 }));
+    fireEvent.click(screen.getByRole("button", { name: "停止录制" }));
+    await screen.findByTestId("login-state-capture");
+    await selectOption(screen.getByLabelText("本次录制带有登录态"), "不保存");
+    fireEvent.click(saveButton());
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.caseUpdate)).toHaveBeenCalledTimes(1),
+    );
+    expect(
+      "loginStateCapture" in vi.mocked(UitestApi.caseUpdate).mock.calls[0]![1],
+    ).toBe(false);
+  });
+
   // 终审修复波 R-23：标签只认半角逗号——中文输入法打出来的全角「，」会留在标签里
   // （「冒烟，回归」成一个标签），而字段文案写的是「标签（逗号分隔）」
   it("标签输入含全角逗号 → 保存的 tagsJson 是两个标签（R-23）", async () => {
     vi.mocked(UitestApi.caseUpdate).mockResolvedValue(caseRow());
     renderCaseView();
     await screen.findByText("登录冒烟");
-    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    fireEvent.click(screen.getByTestId("case-edit"));
     fireEvent.change(screen.getByLabelText("标签（逗号分隔）"), {
       target: { value: "冒烟，回归" },
     });
@@ -1792,7 +1860,7 @@ describe("CaseDetailView 编辑态：信息表单与保存链（DR43 / B3-7 / B3
     );
     renderCaseView();
     await screen.findByText("登录冒烟");
-    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    fireEvent.click(screen.getByTestId("case-edit"));
     fireEvent.click(saveButton());
     await waitFor(() => expect(hasToast("不完整")).toBe(true));
     expect(vi.mocked(UitestApi.caseUpdate)).not.toHaveBeenCalled();
@@ -1807,7 +1875,7 @@ describe("CaseDetailView 编辑态：信息表单与保存链（DR43 / B3-7 / B3
     renderCaseView();
     const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
     await screen.findByText("登录冒烟");
-    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    fireEvent.click(screen.getByTestId("case-edit"));
     fireEvent.change(screen.getByLabelText("用例名称"), {
       target: { value: "改名" },
     });
@@ -1845,7 +1913,7 @@ describe("CaseDetailView 编辑态：信息表单与保存链（DR43 / B3-7 / B3
     );
     renderCaseView();
     await screen.findByText("登录冒烟");
-    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    fireEvent.click(screen.getByTestId("case-edit"));
     fireEvent.change(screen.getByLabelText("入口地址"), {
       target: { value: "" },
     });
@@ -1878,7 +1946,7 @@ describe("CaseDetailView 编辑态：信息表单与保存链（DR43 / B3-7 / B3
     );
     renderCaseView();
     await screen.findByText("登录冒烟");
-    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    fireEvent.click(screen.getByTestId("case-edit"));
     fireEvent.change(screen.getByLabelText("用例名称"), {
       target: { value: "改名" },
     });
@@ -2334,14 +2402,14 @@ describe("CaseDetailView 编辑态：目录、优先级、?edit=1 与草稿（DR
   const loginFolder = () =>
     vi.mocked(UitestApi.folderList).mockResolvedValue([folder(1, 0, "登录")]);
 
-  it("编辑信息里改目录和优先级 → 保存成功后各调一次专用通道（不带 expectedUpdatedAt；调用次序在 caseUpdate 之后）", async () => {
+  it("编辑态里改目录和优先级 → 保存成功后各调一次专用通道（不带 expectedUpdatedAt；调用次序在 caseUpdate 之后）", async () => {
     loginFolder();
     vi.mocked(UitestApi.caseUpdate).mockResolvedValue(
       caseRow({ folderId: 1, priority: 1 }),
     );
     renderCaseView();
     await screen.findByText("登录冒烟");
-    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    fireEvent.click(screen.getByTestId("case-edit"));
     await selectOption(screen.getByLabelText("目录"), "登录");
     await selectOption(screen.getByLabelText("优先级"), "P1");
     fireEvent.click(saveButton());
@@ -2378,7 +2446,7 @@ describe("CaseDetailView 编辑态：目录、优先级、?edit=1 与草稿（DR
     );
     renderCaseView();
     await screen.findByText("登录冒烟");
-    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    fireEvent.click(screen.getByTestId("case-edit"));
     // 两个下拉按用例当前的目录与优先级初始化（不是占位，也不是「未分组 / 未设置」）
     await waitFor(() =>
       expect(screen.getByLabelText("目录").textContent).toBe("登录"),
@@ -2404,7 +2472,7 @@ describe("CaseDetailView 编辑态：目录、优先级、?edit=1 与草稿（DR
     vi.mocked(UitestApi.caseUpdate).mockResolvedValue(caseRow());
     renderCaseView();
     await screen.findByText("登录冒烟");
-    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    fireEvent.click(screen.getByTestId("case-edit"));
     await waitFor(() =>
       expect(screen.getByLabelText("目录").textContent).toBe("登录"),
     );
@@ -2436,7 +2504,7 @@ describe("CaseDetailView 编辑态：目录、优先级、?edit=1 与草稿（DR
     vi.mocked(UitestApi.caseUpdate).mockResolvedValue(caseRow({ priority: 2 }));
     renderCaseView();
     await screen.findByText("登录冒烟");
-    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    fireEvent.click(screen.getByTestId("case-edit"));
     await selectOption(screen.getByLabelText("优先级"), "P2");
     fireEvent.click(saveButton());
     await waitFor(() =>
@@ -2458,7 +2526,7 @@ describe("CaseDetailView 编辑态：目录、优先级、?edit=1 与草稿（DR
     vi.mocked(UitestApi.caseUpdate).mockResolvedValue(caseRow());
     renderCaseView();
     await screen.findByText("登录冒烟");
-    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    fireEvent.click(screen.getByTestId("case-edit"));
     await selectOption(screen.getByLabelText("目录"), "登录");
     fireEvent.click(saveButton());
     await waitFor(() =>
@@ -2615,7 +2683,7 @@ describe("CaseDetailView 编辑态：目录、优先级、?edit=1 与草稿（DR
     loginFolder();
     renderCaseView();
     await screen.findByText("登录冒烟");
-    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    fireEvent.click(screen.getByTestId("case-edit"));
     await selectOption(screen.getByLabelText("目录"), "登录");
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
     await waitFor(() => expect(screen.queryByLabelText("用例名称")).toBeNull());
@@ -2633,7 +2701,7 @@ describe("CaseDetailView 编辑态：目录、优先级、?edit=1 与草稿（DR
     vi.mocked(UitestApi.caseUpdate).mockResolvedValue(caseRow());
     renderCaseView();
     await screen.findByText("登录冒烟");
-    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    fireEvent.click(screen.getByTestId("case-edit"));
     await selectOption(screen.getByLabelText("目录"), "登录");
     fireEvent.click(saveButton());
     await waitFor(() => expect(screen.queryByLabelText("用例名称")).toBeNull());
@@ -3741,7 +3809,7 @@ describe("CaseDetailView 离开守卫（DR43 / B3-6）", () => {
   it("脏编辑路由拦截：确认框点「取消」留在编辑态；点「离开」放行回列表；正文是一句 detail.leaveDirtyBody", async () => {
     renderCaseView();
     await screen.findByText("登录冒烟");
-    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    fireEvent.click(screen.getByTestId("case-edit"));
     fireEvent.change(screen.getByLabelText("用例名称"), {
       target: { value: "改名" },
     });
@@ -3778,7 +3846,7 @@ describe("CaseDetailView 离开守卫（DR43 / B3-6）", () => {
   it("守卫确认框开着时切换语言：不重复弹框，点「离开」照常放行", async () => {
     renderCaseView();
     await screen.findByText("登录冒烟");
-    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    fireEvent.click(screen.getByTestId("case-edit"));
     fireEvent.change(screen.getByLabelText("用例名称"), {
       target: { value: "改名" },
     });
@@ -3810,7 +3878,7 @@ describe("CaseDetailView 离开守卫（DR43 / B3-6）", () => {
     loginFolder();
     renderCaseView();
     await screen.findByText("登录冒烟");
-    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    fireEvent.click(screen.getByTestId("case-edit"));
     await selectOption(screen.getByLabelText("目录"), "登录");
     fireEvent.click(screen.getByRole("button", { name: "返回" }));
     const dialog = await screen.findByRole("alertdialog");
@@ -3838,7 +3906,7 @@ describe("CaseDetailView 离开守卫（DR43 / B3-6）", () => {
     loginFolder();
     renderCaseView();
     await screen.findByText("登录冒烟");
-    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    fireEvent.click(screen.getByTestId("case-edit"));
     fireEvent.change(screen.getByLabelText("用例名称"), {
       target: { value: "改名" },
     });

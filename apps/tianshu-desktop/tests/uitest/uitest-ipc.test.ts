@@ -257,7 +257,11 @@ vi.mock("@tianshu/core", async (importOriginal) => {
  *  「先验用例归属、再碰文件系统」（existsSync / readFile 零调用），harName
  *  命中用例要钉读盘路径就是拼出来的那个。实现透传真 fs，行为逐字不变
  *  （skill-loader-peek.test 的 readFileSync 包装同款） */
-const fsSpy = vi.hoisted(() => ({ existsSync: vi.fn(), readFile: vi.fn() }));
+const fsSpy = vi.hoisted(() => ({
+  existsSync: vi.fn(),
+  readFile: vi.fn(),
+  rm: vi.fn(),
+}));
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
   fsSpy.existsSync.mockImplementation(actual.existsSync);
@@ -266,7 +270,8 @@ vi.mock("node:fs", async (importOriginal) => {
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
   fsSpy.readFile.mockImplementation(actual.readFile);
-  return { ...actual, readFile: fsSpy.readFile };
+  fsSpy.rm.mockImplementation(actual.rm);
+  return { ...actual, readFile: fsSpy.readFile, rm: fsSpy.rm };
 });
 
 /** 录制宿主装配 deps 形状（RecorderHostDeps 的测试侧投影——参数宽化，
@@ -297,7 +302,7 @@ const recorderMock = vi.hoisted(() => {
         } = {},
       ): Promise<void> => {},
     ),
-    stop: vi.fn(async (): Promise<void> => {}),
+    stop: vi.fn(async (): Promise<string | null> => null),
     startPick: vi.fn(async (_kind: string): Promise<void> => {}),
     cancelPick: vi.fn((): void => {}),
     currentCaseId: vi.fn((): number | undefined => undefined),
@@ -451,7 +456,7 @@ afterEach(() => {
 });
 
 describe("registerUitestIpc 通道注册", () => {
-  it("四十一通道全注册（handleUser 捕获；三期 Task 5 起含凭据三通道 + Task 6 setBaseline + Task 8 exportSpec；四期 T4 +中心库编排三通道；四期四线 T3 +团队凭据上传编排；第二批 Task 4 +录制四通道；工程版批 5 +traceRead；DR 批1 Task 7 +caseRunStats 取代批 6 flakeSummary；PA 批 4b +pickUploadFiles；DR 批1 Task 4 +目录与本地字段七通道；DR 批1 Task 5 +caseDuplicate；DR 批1 Task 8 +runMany/runManyCancel；DR 批2 Task 1 +runListAll；DR 批2 Task 2 +runPrune；DR 批3 Task 5 +详情页四通道 caseVersions/caseVersionGet/caseRollback/harList；DR 批4 Task 3 +概览通道 overview）", () => {
+  it("四十二通道全注册（handleUser 捕获；三期 Task 5 起含凭据三通道 + Task 6 setBaseline + Task 8 exportSpec；四期 T4 +中心库编排三通道；四期四线 T3 +团队凭据上传编排；第二批 Task 4 +录制四通道；工程版批 5 +traceRead；DR 批1 Task 7 +caseRunStats 取代批 6 flakeSummary；PA 批 4b +pickUploadFiles；DR 批1 Task 4 +目录与本地字段七通道；DR 批1 Task 5 +caseDuplicate；DR 批1 Task 8 +runMany/runManyCancel；DR 批2 Task 1 +runListAll；DR 批2 Task 2 +runPrune；DR 批3 Task 5 +详情页四通道 caseVersions/caseVersionGet/caseRollback/harList；DR 批4 Task 3 +概览通道 overview；清欠批 2026-12-28 +harDelete）", () => {
     const channels = vi
       .mocked(handleUserMock)
       .mock.calls.map(([ch]) => ch as string);
@@ -498,9 +503,62 @@ describe("registerUitestIpc 通道注册", () => {
         "uitest:caseRollback",
         "uitest:harList",
         "uitest:overview",
+        "uitest:harDelete",
       ]),
     );
-    expect(channels).toHaveLength(41);
+    expect(channels).toHaveLength(42);
+  });
+
+  /** uitest:harDelete 的文件夹具：用例 5 的 HAR 目录里现建一份，回绝对路径
+   *  （replayCase 的 recordHar 同款） */
+  function recordHarForDelete(fileName: string): string {
+    const file = path.join(uitestHarDir(), "5", fileName);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, "{}");
+    return file;
+  }
+
+  it("uitest:harDelete（清欠批 2026-12-28）：他人的用例 → 抛「用例不存在或无权访问」，不碰文件系统（rm 零调用）", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue(null);
+    await expect(
+      handler("uitest:harDelete")(undefined, UID, 5, "a.har"),
+    ).rejects.toThrow("用例不存在或无权访问");
+    expect(fsSpy.rm).not.toHaveBeenCalled();
+  });
+
+  it("uitest:harDelete：带路径的 fileName → 抛「fileName 必须是 .har 文件名（不含路径）」，不碰文件系统", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue({ id: 5 });
+    await expect(
+      handler("uitest:harDelete")(undefined, UID, 5, "../x.har"),
+    ).rejects.toThrow("fileName 必须是 .har 文件名（不含路径）");
+    expect(fsSpy.rm).not.toHaveBeenCalled();
+  });
+
+  it("uitest:harDelete：单删真删——目标消失、其余不动", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue({ id: 5 });
+    recordHarForDelete("a.har");
+    recordHarForDelete("b.har");
+    await handler("uitest:harDelete")(undefined, UID, 5, "a.har");
+    expect(existsSync(path.join(uitestHarDir(), "5", "a.har"))).toBe(false);
+    expect(existsSync(path.join(uitestHarDir(), "5", "b.har"))).toBe(true);
+  });
+
+  it("uitest:harDelete：不给 fileName → 清空整个用例目录", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue({ id: 5 });
+    recordHarForDelete("a.har");
+    recordHarForDelete("b.har");
+    await handler("uitest:harDelete")(undefined, UID, 5, undefined);
+    expect(existsSync(path.join(uitestHarDir(), "5"))).toBe(false);
+  });
+
+  it("uitest:harDelete：目录/文件不存在 → 幂等成功", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue({ id: 5 });
+    await expect(
+      handler("uitest:harDelete")(undefined, UID, 5, undefined),
+    ).resolves.toBeUndefined();
+    await expect(
+      handler("uitest:harDelete")(undefined, UID, 5, "gone.har"),
+    ).resolves.toBeUndefined();
   });
 
   it("caseGet 透传 getCase（userId 归属）", async () => {
@@ -2066,6 +2124,114 @@ describe("caseUpdate 扩展（编辑器第一批 spec R8/R9）", () => {
     expect(prismaStub.testCase.update).not.toHaveBeenCalled();
   });
 
+  // —— loginStateCapture（清欠批 2026-12-28：录制登录态铸/刷凭据）——
+
+  const capSealed = "enc:v1:CAPTURED";
+
+  it("loginStateCapture mint：铸新凭据并绑定（credentialId 覆盖为新 id、storageStateRelPath 清 null）", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue(
+      makeCaseRow({ credentialId: 7 }),
+    );
+    // updateCase 对 clean.credentialId=12 的防悬空校验（本人 credentialRecord 行存在）
+    prismaStub.credentialRecord.findFirst.mockResolvedValue({ id: 12 });
+    prismaStub.credentialRecord.create.mockResolvedValue({ id: 12 });
+    prismaStub.testCase.update.mockResolvedValue(
+      makeCaseRow({ credentialId: 12 }),
+    );
+
+    await handler("uitest:caseUpdate")(undefined, UID, 5, {
+      credentialId: 7,
+      loginStateCapture: {
+        sealed: capSealed,
+        mode: "mint",
+        name: "  新凭据  ",
+      },
+    });
+
+    expect(prismaStub.credentialRecord.create).toHaveBeenCalledWith({
+      data: { userId: UID, name: "新凭据", sealedBlob: capSealed },
+      select: { id: true },
+    });
+    expect(prismaStub.testCase.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 5 },
+        data: expect.objectContaining({
+          credentialId: 12,
+          storageStateRelPath: null,
+        }),
+      }),
+    );
+  });
+
+  it("loginStateCapture refresh：updateCase 成功后刷既有凭据 blob（clean 不带 credentialId）", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue(
+      makeCaseRow({ credentialId: 9 }),
+    );
+    prismaStub.credentialRecord.findFirst.mockResolvedValue({
+      name: "x",
+      sealedBlob: "enc:v1:S",
+    });
+    prismaStub.testCase.update.mockResolvedValue(
+      makeCaseRow({ credentialId: 9 }),
+    );
+
+    await handler("uitest:caseUpdate")(undefined, UID, 5, {
+      loginStateCapture: { sealed: capSealed, mode: "refresh" },
+    });
+
+    expect(prismaStub.credentialRecord.create).not.toHaveBeenCalled();
+    expect(prismaStub.credentialRecord.update).toHaveBeenCalledWith({
+      where: { id: 9 },
+      data: { sealedBlob: capSealed },
+    });
+    // refresh 不动用例行的凭据绑定：update 的 data 不带 credentialId
+    expect(prismaStub.testCase.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.not.objectContaining({ credentialId: expect.anything() }),
+      }),
+    );
+  });
+
+  it("loginStateCapture refresh 但用例未绑定凭据 → 抛（凭据不刷、保存已落库）", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue(
+      makeCaseRow({ credentialId: null }),
+    );
+    prismaStub.credentialRecord.findFirst.mockResolvedValue(null);
+    prismaStub.testCase.update.mockResolvedValue(
+      makeCaseRow({ credentialId: null }),
+    );
+
+    await expect(
+      handler("uitest:caseUpdate")(undefined, UID, 5, {
+        loginStateCapture: { sealed: capSealed, mode: "refresh" },
+      }),
+    ).rejects.toThrow("未绑定凭据");
+    expect(prismaStub.credentialRecord.update).not.toHaveBeenCalled();
+  });
+
+  it("loginStateCapture 坏参数 → IPC 层拒绝（不触 repo）：sealed 非串、mode 非法、mint 缺 name", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue(
+      makeCaseRow({ credentialId: null }),
+    );
+    await expect(
+      handler("uitest:caseUpdate")(undefined, UID, 5, {
+        loginStateCapture: { sealed: "", mode: "mint", name: "x" },
+      }),
+    ).rejects.toThrow("sealed 必须为非空字符串");
+    await expect(
+      handler("uitest:caseUpdate")(undefined, UID, 5, {
+        loginStateCapture: { sealed: capSealed, mode: "bogus" },
+      }),
+    ).rejects.toThrow("mode 必须为 mint | refresh");
+    await expect(
+      handler("uitest:caseUpdate")(undefined, UID, 5, {
+        loginStateCapture: { sealed: capSealed, mode: "mint" },
+      }),
+    ).rejects.toThrow("name 必须为非空字符串");
+    expect(prismaStub.testCase.update).not.toHaveBeenCalled();
+    expect(prismaStub.credentialRecord.create).not.toHaveBeenCalled();
+  });
+
   it("expectedUpdatedAt 命中 → 正常更新；未命中 → UITEST_CASE_STALE 前缀拒绝", async () => {
     const savedAt = new Date("2026-12-06T00:00:00.000Z");
     prismaStub.credentialRecord.findFirst.mockResolvedValue(null);
@@ -2375,6 +2541,43 @@ describe("录制 IPC 四通道与事件流（第二批 Task 4，spec R20/R21）"
     expect(sends).toEqual([
       { channel: "uitest:recordStatus", payload: { status: "stopped" } },
     ]);
+  });
+
+  it("recordStop 出参（清欠批 2026-12-28）：host 导出的登录态经密封回出——写侧密封走单点 CREDENTIAL_FIELD", async () => {
+    const stateJson = JSON.stringify({
+      cookies: [{ name: "sid", value: "x" }],
+      origins: [],
+    });
+    recorderMock.instance.stop.mockResolvedValueOnce(stateJson);
+    secretFieldMock.sealSecret.mockClear();
+    // 密封桩恒等——出参即原文 JSON
+    await expect(handler("uitest:recordStop")(undefined, UID)).resolves.toBe(
+      stateJson,
+    );
+    expect(secretFieldMock.sealSecret).toHaveBeenCalledWith(
+      CREDENTIAL_FIELD,
+      stateJson,
+    );
+  });
+
+  it("recordStop 出参：host 回 null（无会话 / 空登录态 / 导出失败）→ 出参 null，不触密封", async () => {
+    recorderMock.instance.stop.mockResolvedValueOnce(null);
+    secretFieldMock.sealSecret.mockClear();
+    await expect(
+      handler("uitest:recordStop")(undefined, UID),
+    ).resolves.toBeNull();
+    expect(secretFieldMock.sealSecret).not.toHaveBeenCalled();
+  });
+
+  it("recordStop 出参：密封返回 null（不可达态）→ 出参 null 只 warn，不让停录失败", async () => {
+    recorderMock.instance.stop.mockResolvedValueOnce(
+      JSON.stringify({ cookies: [{ name: "sid" }], origins: [] }),
+    );
+    secretFieldMock.sealSecret.mockResolvedValueOnce(null);
+    await expect(
+      handler("uitest:recordStop")(undefined, UID),
+    ).resolves.toBeNull();
+    expect(logMock.warn).toHaveBeenCalled();
   });
 
   it("三事件广播接线：onStep/onStatus（含 error 分支与省略分支）/onPickResult → recordStep/recordStatus/pickResult 载荷逐字", () => {

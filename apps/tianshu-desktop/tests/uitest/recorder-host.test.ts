@@ -81,6 +81,7 @@ interface ContextMock {
   addInitScript: Mock<(script: string) => Promise<void>>;
   pages: Mock<() => PageMock[]>;
   on: Mock<(event: string, handler: EventHandler) => void>;
+  storageState: Mock<() => Promise<{ cookies: unknown[]; origins: unknown[] }>>;
 }
 
 /** newContext 的入参（storageState / locale / viewport——装配透传断言用） */
@@ -137,6 +138,13 @@ function makeBrowserMock(sink: {
           addInitScript: vi.fn(async (): Promise<void> => {}),
           pages: vi.fn(() => [...owned]),
           on: vi.fn<(event: string, handler: EventHandler) => void>(),
+          // 缺省空登录态（stop 回 null——大多数用例与登录态无关）
+          storageState: vi.fn(
+            async (): Promise<{ cookies: unknown[]; origins: unknown[] }> => ({
+              cookies: [],
+              origins: [],
+            }),
+          ),
         };
         sink.contexts.push(context);
         return context;
@@ -441,7 +449,7 @@ describe("RecorderHost 装配与生命周期", () => {
   it("stop 幂等：未启动 no-op；停止后重复 stop 不再关也不再回调", async () => {
     const { host, browsers, contexts, onStatus } = makeHarness();
 
-    await expect(host.stop()).resolves.toBeUndefined();
+    await expect(host.stop()).resolves.toBeNull();
     expect(onStatus).not.toHaveBeenCalled();
 
     await host.start({});
@@ -621,6 +629,41 @@ describe("RecorderHost 事件折叠流（增量 diff 重放，引 Task 1 语义�
       value: "hello",
     });
     expect(onStatus).toHaveBeenCalledWith("stopped");
+  });
+
+  // —— stop 导出登录态（清欠批 2026-12-28）——
+
+  it("stop 导出登录态：storageState 先于关 context 调用，非空登录态回 JSON 字符串", async () => {
+    const { host, contexts } = makeHarness();
+    await host.start({});
+    const state = { cookies: [{ name: "sid", value: "x" }], origins: [] };
+    contexts[0].storageState.mockResolvedValue(state);
+
+    const exported = await host.stop();
+
+    expect(exported).toBe(JSON.stringify(state));
+    // 时序：导出在 context.close 之前（关了就导不出）
+    const exportAt = contexts[0].storageState.mock.invocationCallOrder[0];
+    const closeAt = contexts[0].close.mock.invocationCallOrder[0];
+    expect(exportAt).toBeLessThan(closeAt);
+  });
+
+  it("空登录态（cookies 与 origins 全空）→ stop 回 null（没东西可保存）", async () => {
+    const { host } = makeHarness();
+    await host.start({});
+    // 缺省 mock 即空登录态
+    await expect(host.stop()).resolves.toBeNull();
+  });
+
+  it("storageState 抛（context 已关等）→ stop 回 null、停录照常收口（stopped 回调、context/browser 照关）", async () => {
+    const { host, contexts, browsers, onStatus } = makeHarness();
+    await host.start({});
+    contexts[0].storageState.mockRejectedValue(new Error("Target closed"));
+
+    await expect(host.stop()).resolves.toBeNull();
+    expect(onStatus).toHaveBeenCalledWith("stopped");
+    expect(contexts[0].close).toHaveBeenCalledTimes(1);
+    expect(browsers[0].close).toHaveBeenCalledTimes(1);
   });
 
   it("stop 后迟到的 binding 在途回调整段丢弃（stopped 之后不再派发步骤）", async () => {

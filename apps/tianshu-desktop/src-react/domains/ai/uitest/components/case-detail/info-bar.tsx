@@ -3,8 +3,9 @@
  * 用例详情页的信息条 InfoBar 与信息表单 InfoForm（DR 批3 Task 10；规格 DR40、
  * DR41、DR43；裁定 B3-17）。
  * - InfoBar：标签页下面的一行——目录、优先级、入口地址、登录态凭据、标签、
- *   已启用 / 已停用、「{{相对时间}}由{{来源}}修改」，末尾「编辑信息」（canEdit
- *   为假时不出；点它与点标题行的「编辑」效果相同，由调用方的 onEdit 决定）。
+ *   已启用 / 已停用、「{{相对时间}}由{{来源}}修改」。「编辑信息」按钮已随
+ *   清欠批 2026-12-28 去掉（与标题行「编辑」调同一个 onEdit，效果完全相同
+ *   ——纯重复入口）。
  *   来源取最新一版的 source，时间取同一版的 createdAt（页面经 modifiedAt 传入；
  *   终审修复波 R-12——row.updatedAt 会被启停这类不产生版本的写入刷新，两者不同
  *   源时停用一次就显示「刚刚由 AI 修改」），相对时间走 lib/relative-time；source
@@ -32,7 +33,6 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import type { JSX, RefObject } from "react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -54,7 +54,7 @@ import { parseCaseTags } from "../../lib/display";
 import { relativeTimeKey } from "../../lib/relative-time";
 import { versionSourceKey } from "../../lib/version-diff-view";
 import { FormField, FolderSelect, PrioritySelect } from "../case-table/selects";
-import { HOVER_CLASS, POPOVER_CLASS } from "../ui-classes";
+import { POPOVER_CLASS } from "../ui-classes";
 
 /** 空值的占位（与 formatDuration 的缺省同一记号） */
 const PLACEHOLDER = "—";
@@ -87,9 +87,6 @@ export interface InfoBarProps {
   credentialName: string | null;
   /** 最新一版的来源；没取到时不出「x 由 … 修改」 */
   source: UitestCaseVersionSource | null;
-  /** false = 不出「编辑信息」 */
-  canEdit: boolean;
-  onEdit: () => void;
 }
 
 /** 一格：灰字标签 + 值（标签与值各是一个元素，读屏分开念）；值被截断时靠
@@ -181,8 +178,6 @@ export function InfoBar({
   folderName,
   credentialName,
   source,
-  canEdit,
-  onEdit,
 }: InfoBarProps): JSX.Element {
   const { t } = useTranslation(["uitest"]);
   const relative = relativeTimeKey(modifiedAt ?? row.updatedAt);
@@ -259,17 +254,6 @@ export function InfoBar({
               source: sourceText ?? "",
             })}
           </span>
-        )}
-        {canEdit && (
-          <Button
-            variant="ghost"
-            size="sm"
-            data-testid="info-edit"
-            className={`ml-auto h-7 ${HOVER_CLASS}`}
-            onClick={onEdit}
-          >
-            {t("uitest:detail.editCase")}
-          </Button>
         )}
       </div>
       {description.length > 0 && (

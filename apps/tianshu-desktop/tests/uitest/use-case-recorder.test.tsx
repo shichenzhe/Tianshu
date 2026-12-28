@@ -108,7 +108,7 @@ function renderRecorder(draft: CaseEditDraft | null) {
 beforeEach(() => {
   listeners.clear();
   vi.mocked(UitestApi.recordStart).mockReset();
-  vi.mocked(UitestApi.recordStop).mockReset().mockResolvedValue(undefined);
+  vi.mocked(UitestApi.recordStop).mockReset().mockResolvedValue(null);
   vi.mocked(UitestApi.pickStart).mockReset().mockResolvedValue(undefined);
   vi.mocked(UitestApi.pickCancel).mockReset().mockResolvedValue(undefined);
 });
@@ -180,5 +180,78 @@ describe("useCaseRecorder 录制编排（终审修复波 R-05 / R-13）", () => 
       await Promise.resolve();
     });
     expect(result.current.pickingKind).toBeNull();
+  });
+
+  // —— 录制登录态暂存（清欠批 2026-12-28）——
+
+  it("停录拿到登录态 → sealedLoginState 暂存；null（无登录态）不覆盖；started（新会话）与 clearLoginState 作废", async () => {
+    vi.mocked(UitestApi.recordStart).mockResolvedValue(undefined);
+    const { result } = renderRecorder(SAVED);
+    expect(result.current.sealedLoginState).toBeNull();
+
+    await act(async () => {
+      await result.current.toggleRecord();
+    });
+    act(() => emit("uitest:recordStatus", { status: "started", caseId: 12 }));
+    expect(result.current.recording).toBe(true);
+
+    vi.mocked(UitestApi.recordStop).mockResolvedValueOnce("enc:v1:SEALED");
+    act(() => {
+      result.current.stopOwnedRecording();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(result.current.sealedLoginState).toBe("enc:v1:SEALED");
+
+    // 再次录制：started（新会话）→ 旧登录态作废
+    await act(async () => {
+      await result.current.toggleRecord();
+    });
+    act(() => emit("uitest:recordStatus", { status: "started", caseId: 12 }));
+    expect(result.current.sealedLoginState).toBeNull();
+
+    // 停录拿到 null（空登录态 / 导出失败）→ 不覆盖（保持 null）
+    vi.mocked(UitestApi.recordStop).mockResolvedValueOnce(null);
+    act(() => {
+      result.current.stopOwnedRecording();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(result.current.sealedLoginState).toBeNull();
+
+    // clearLoginState：页面 enterEdit / 保存成功的显式清理口
+    vi.mocked(UitestApi.recordStop).mockResolvedValueOnce("enc:v1:OTHER");
+    act(() => {
+      result.current.stopOwnedRecording();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(result.current.sealedLoginState).toBe("enc:v1:OTHER");
+    act(() => {
+      result.current.clearLoginState();
+    });
+    expect(result.current.sealedLoginState).toBeNull();
+  });
+
+  it("停录 IPC 失败 → sealedLoginState 不动（保持既有值）", async () => {
+    vi.mocked(UitestApi.recordStart).mockResolvedValue(undefined);
+    const { result } = renderRecorder(SAVED);
+    await act(async () => {
+      await result.current.toggleRecord();
+    });
+    act(() => emit("uitest:recordStatus", { status: "started", caseId: 12 }));
+    vi.mocked(UitestApi.recordStop).mockRejectedValueOnce(
+      new Error("IPC 断了"),
+    );
+    act(() => {
+      result.current.stopOwnedRecording();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(result.current.sealedLoginState).toBeNull();
   });
 });

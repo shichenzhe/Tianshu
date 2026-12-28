@@ -186,7 +186,10 @@ interface BindingSource {
  * 波及），录制侧本地扩形。
  */
 export type RecorderContextLike = PlaywrightContextLike &
-  Pick<BrowserContext, "exposeBinding" | "addInitScript" | "pages" | "on">;
+  Pick<
+    BrowserContext,
+    "exposeBinding" | "addInitScript" | "pages" | "on" | "storageState"
+  >;
 
 /**
  * 录制 browser 消费面（第三批 Task 1）：共享 PlaywrightBrowserLike 之上
@@ -428,22 +431,37 @@ export class RecorderHost {
 
   /** 停止录制会话（幂等）：有界排空在途的子 frame 事件（drainQueue）→
    *  会话终结态 → 冲刷未终结段与被扣留的 click（先于 session 摘除——冲刷的
-   *  onStep 广播仍可读到本会话 caseId，IPC 闭包据此附带）→ 关 context/
-   *  browser（各吞错，context.close 连带关全部标签）→ onStatus("stopped")。
-   *  无会话 no-op（不回调）；排空期间会话若已被关窗终结（或并发的另一次
-   *  stop 已收口）则直接返回——不重复发 stopped。两条边界：求路径慢于上限
-   *  的在途事件不录；关窗不排空（见 onExternalGone）——关窗时在途的事件
-   *  不录 */
-  async stop(): Promise<void> {
+   *  onStep 广播仍可读到本会话 caseId，IPC 闭包据此附带）→ 导出登录态（清欠
+   *  批 2026-12-28，先于关 context——关了就导不出）→ 关 context/browser
+   *  （各吞错，context.close 连带关全部标签）→ onStatus("stopped")。
+   *  出参是会话登录态的 JSON（context.storageState()；cookies 与 origins 全
+   *  空 = 没登录过 → null；导出失败吞掉回 null——录制的步骤已拿到，登录态
+   *  存不了只少一个保存选项，不能让停录失败）。无会话 no-op（不回调）回
+   *  null；排空期间会话若已被关窗终结（或并发的另一次 stop 已收口）则直接
+   *  返回——不重复发 stopped。两条边界：求路径慢于上限的在途事件不录；关窗
+   *  不排空（见 onExternalGone）——关窗时在途的事件不录，关窗终结路径也
+   *  拿不到登录态（context 已关，用户关窗 = 放弃本次登录态） */
+  async stop(): Promise<string | null> {
     const session = this.session;
-    if (!session) return;
+    if (!session) return null;
     await this.drainQueue();
-    if (this.session !== session) return;
+    if (this.session !== session) return null;
     this.endSession();
     this.flushPendingSteps();
     this.session = null;
+    let loginState: string | null = null;
+    try {
+      const state = await session.context.storageState();
+      loginState =
+        state.cookies.length + state.origins.length > 0
+          ? JSON.stringify(state)
+          : null;
+    } catch {
+      // context 已关 / 导出失败：本次没有登录态可保存
+    }
     await closeAllQuietly(session.context, session.browser);
     this.deps.onStatus("stopped");
+    return loginState;
   }
 
   /** 有界排空：等 FIFO 链尾（链尾已吞错、不会拒绝）或 STOP_DRAIN_MS 上限

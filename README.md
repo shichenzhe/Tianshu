@@ -10,7 +10,7 @@ Chat & agents, multi-vendor models, MCP connectors, skills, long-term memory, au
 
 English · [简体中文](README.zh-CN.md)
 
-[![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![License](https://img.shields.io/badge/license-MIT%20%2B%20NO%20CLAUDE-green)](LICENSE)
 [![Electron](https://img.shields.io/badge/Electron-44-47848F?logo=electron&logoColor=white)](#)
 [![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=white)](#)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?logo=typescript&logoColor=white)](#)
@@ -207,6 +207,6 @@ Issues and PRs are welcome, in Chinese or English. Please run `npm run lint`, `n
 
 ## 📄 License
 
-[MIT](LICENSE)
+[MIT + NO CLAUDE License (MITNC-2.0-STRICT)](LICENSE)
 
 <p align="right"><a href="#top">Back to top ↑</a></p>

@@ -10,7 +10,7 @@
 
 [English](README.md) · 简体中文
 
-[![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![License](https://img.shields.io/badge/license-MIT%20%2B%20NO%20CLAUDE-green)](LICENSE)
 [![Electron](https://img.shields.io/badge/Electron-44-47848F?logo=electron&logoColor=white)](#)
 [![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=white)](#)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?logo=typescript&logoColor=white)](#)
@@ -207,6 +207,6 @@ npm run test:e2e:relayE2E  # relay 链路端到端加密抓帧（本机真 relay
 
 ## 📄 许可证
 
-[MIT](LICENSE)
+[MIT + NO CLAUDE 许可证 (MITNC-2.0-STRICT)](LICENSE)
 
 <p align="right"><a href="#top">回到顶部 ↑</a></p>

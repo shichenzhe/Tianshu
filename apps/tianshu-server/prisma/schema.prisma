@@ -637,6 +637,53 @@ model CentralTestCaseVersion {
   @@index([caseId, version])
 }
 
+// ===== 工作流团队共享 graphLibrary（设计 2026-12-28）：迁移 19_——中心
+// 工作流库两表（uitest 模式：发布即搬家、中心库真源、本地退为镜像）。
+// refsJson 引用边带节点身份（{ nodeId, refCentralId, refName }——拉取方
+// 引用重写按 nodeId 定位）；version 乐观锁；版本链 append-only（回滚=
+// 以目标版快照为新 version 追加，同 CentralTestCase 先例）。无外键
+// （relationMode=prisma），删除级联版本行在 service 层维护 =====
+
+// 中心工作流库条目主行：graphJson 发布时的图定义快照（节点 + 连线 + 图级
+// 信息）；lastModifiedAt 列表倒序基准；无软租约列——工作流编辑发生在本地
+// 镜像，中心侧没有「正在编辑」状态需要租约保护（设计 §5.1 与
+// CentralTestCase 的形态差异）
+model CentralGraph {
+  id                     String   @id @default(uuid())
+  name                   String
+  description            String?
+  graphJson              String   // 发布时的图定义快照（节点 + 连线 + 图级信息）
+  tagsJson               String?
+  /// 引用边：[{ nodeId, refCentralId, refName }]——nodeId 是本图内引用节点的
+  /// 节点 id（subflow/iterate 的 graphId 是各方本地 id，中心侧记中心 id 边 +
+  /// 节点身份，拉取方的引用重写按 nodeId 定位，builder check ⑦）
+  refsJson               String   @default("[]")
+  version                Int      @default(1) // 乐观锁版本号
+  createdByMemberId      String
+  lastModifiedByMemberId String
+  lastModifiedAt         DateTime @default(now())
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+
+  @@index([lastModifiedAt])
+}
+
+// 中心工作流版本快照：append-only 只增不改；graphId → CentralGraph.id
+// 无外键（级联硬删在 service 层）；快照含 name/description/graphJson/refsJson
+model CentralGraphVersion {
+  id                 String   @id @default(uuid())
+  graphId            String // → CentralGraph.id，无外键，级联硬删在 service 层
+  version            Int
+  name               String
+  description        String?
+  graphJson          String
+  refsJson           String
+  modifiedByMemberId String
+  modifiedAt         DateTime @default(now())
+
+  @@index([graphId, version])
+}
+
 // ===== 四期四线团队凭据 vault（spec 2026-11-29，R74–R85）：迁移 12_
 // （11_ 已被 C2 monitor 批占用）。blob 只以团队钥 enc:v1 密文落库（明文
 // 不落库，R77/R81）；name 团队内唯一且含软删行（R84 软删不释放名字）——

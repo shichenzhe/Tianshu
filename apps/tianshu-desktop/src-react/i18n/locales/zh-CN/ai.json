@@ -595,7 +595,12 @@
         "revoke": "吊销成员",
         "rename": "改名成员",
         "authFail": "鉴权失败",
-        "forbidden": "越权尝试"
+        "forbidden": "越权尝试",
+        "graphPublish": "发布工作流到团队",
+        "graphPull": "拉取工作流",
+        "graphSync": "同步工作流到团队",
+        "graphDelete": "删除中心工作流",
+        "graphRollback": "回滚中心工作流"
       }
     },
     "monitorCard": {

@@ -5,8 +5,13 @@
  * navigate 时 state 携 graphTemplate 预填(Task 13 编辑器消费)。删除捕获
  * GRAPH_IN_USE 前缀展示引用任务清单。行上的「运行」与「运行记录」打开运行抽屉
  * (工作流列表第 2 批)。
+ * 团队共享面（工作流团队共享批 Task 7，裁定 P-24）：只在本地主机出——「来自中心」
+ * 标记、行菜单「团队共享」（发布到团队已接线，同步 / 拉取更新 / 中心版本历史在
+ * 后续批次）、工具栏「从团队拉取」。数据面在 hooks/use-graph-team-library（镜像状态 +
+ * 中心列表）、use-graph-team-publish（发布流）、use-graph-team-pull（拉取与删除）；
+ * 目标连接与能力门在 use-graph-team-conn——没连接 / 旧服务端在动作那一刻 toast。
  */
-import { useDeferredValue, useEffect, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -47,10 +52,16 @@ import {
   GraphApi,
   type GraphRecord,
 } from "../api/orchestration.api";
-import { GraphListToolbar } from "../components/graph-list-toolbar";
+import {
+  GraphListToolbar,
+  TeamPullButton,
+} from "../components/graph-list-toolbar";
+import GraphPublishDialog from "../components/graph-publish-dialog";
+import GraphPullDialog from "../components/graph-pull-dialog";
 import GraphRunDrawer from "../components/graph-run-drawer";
 import GraphTable from "../components/graph-table";
 import { useGraphExport } from "../hooks/use-graph-row-actions";
+import { useGraphTeamFace } from "../hooks/use-graph-team-face";
 import type { RunDrawerSection } from "../lib/run-progress";
 
 /** 图编辑器路由基址（:id 为数字或 new 新建态，Task 13 处理） */
@@ -161,6 +172,10 @@ export default function GraphListView({
   const [batchMode, setBatchMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [exporting, setExporting] = useState(false);
+  // 团队共享面：镜像状态 / 行菜单 / 发布确认 / 拉取对话框（远程主机整面不出）
+  const graphIds = useMemo(() => graphs.map((g) => g.id), [graphs]);
+  const team = useGraphTeamFace({ isRemote, graphIds, t });
+  const pullButtonRef = useRef<HTMLButtonElement>(null);
 
   const toggleSelect = (id: number) => {
     setSelectedIds((prev) => {
@@ -318,12 +333,15 @@ export default function GraphListView({
             {t("chat:orchestration.emptyAction")}
           </Button>
           <TemplateMenuButton />
-          {/* 导入是本机文件系统的事，远程主机下只会报错（同工具栏） */}
+          {/* 导入是本机文件系统的事，远程主机下只会报错（同工具栏）；「从团队拉取」同款只在本机出 */}
           {!isRemote && (
-            <Button variant="outline" onClick={() => void handleImport()}>
-              <Upload className="h-4 w-4 mr-1" />
-              {t("chat:orchestration.importAction")}
-            </Button>
+            <>
+              <Button variant="outline" onClick={() => void handleImport()}>
+                <Upload className="h-4 w-4 mr-1" />
+                {t("chat:orchestration.importAction")}
+              </Button>
+              <TeamPullButton ref={pullButtonRef} onPull={team.openPull} />
+            </>
           )}
         </div>
       </div>
@@ -344,6 +362,8 @@ export default function GraphListView({
         onToggleBatch={() => (batchMode ? exitBatch() : setBatchMode(true))}
         templateMenu={<TemplateMenuButton size="sm" />}
         search={searchInput}
+        pullButtonRef={pullButtonRef}
+        onPull={team.openPull}
       />
 
       {/* 批量操作栏：全选 + 计数 + 导出（batchMode 时替换工具栏语义） */}
@@ -405,6 +425,34 @@ export default function GraphListView({
             remove: setPendingDelete,
           }}
           onToggleSelect={toggleSelect}
+          team={team.table}
+        />
+      )}
+
+      {/* 发布确认（密钥闸命中才开）：关框后焦点还给行菜单的「⋯」触发器 */}
+      <GraphPublishDialog
+        open={team.publish.confirm !== null}
+        hits={team.publish.confirm?.hits ?? []}
+        publishing={team.publish.publishing}
+        onOpenChange={(open) => {
+          if (!open) {
+            team.publish.dismissConfirm();
+          }
+        }}
+        onConfirm={() => void team.publish.confirmPublish()}
+        returnFocusTo={team.publish.confirm?.returnFocusTo}
+      />
+      {/* 从团队拉取（中心库浏览）：有连接才挂，开着才在（每次开框重取列表） */}
+      {!isRemote && team.pullOpen && team.conn.connId !== null && (
+        <GraphPullDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) {
+              team.closePull();
+            }
+          }}
+          conn={team.conn}
+          returnFocusTo={pullButtonRef}
         />
       )}
 

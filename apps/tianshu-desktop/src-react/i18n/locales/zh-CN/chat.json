@@ -1743,6 +1743,112 @@
         "inputsChanged": "{{label}}：改动 {{names}}",
         "none": "没有变化"
       }
+    },
+    "team": {
+      "menu": "团队共享",
+      "menuPublish": "发布到团队",
+      "menuSync": "同步到团队",
+      "menuPullUpdate": "拉取更新",
+      "menuCentralVersions": "中心版本历史",
+      "centralBadge": "来自中心",
+      "pullAction": "从团队拉取",
+      "noConnection": "请先连接无头服务端",
+      "unsupported": "当前服务端不支持工作流团队共享",
+      "listSep": "、",
+      "published": "已发布到团队：{{count}} 个工作流",
+      "publishedWithReused": "已发布到团队：{{count}} 个工作流（其中 {{reused}} 个复用了团队里已有的同内容条目）",
+      "publishFailed": "发布失败：{{message}}",
+      "publish": {
+        "title": "发布到团队：确认内嵌密钥",
+        "explain": "检测到以下密钥字段内嵌在工作流里。勾选后该项随工作流进入团队库，全员可见并进版本快照；不想带去的项请先在工作流里移除，再重新发布。",
+        "unconfirmed": "以下密钥未确认——确认携带或先移除",
+        "confirm": "确认并发布",
+        "blocked": {
+          "GRAPH_LIB_CLOSURE_MISSING": "引用的本地图已不在，无法发布：{{names}}",
+          "GRAPH_LIB_CLOSURE_CYCLE": "工作流之间循环引用，无法发布：{{names}}",
+          "GRAPH_LIB_NAME_TAKEN": "团队里已有同名工作流，请改名后重试：{{names}}",
+          "GRAPH_LIB_SUBGRAPH_CONFLICT": "引用的子工作流在团队里已被他人更新，请先同步或拉取它：{{names}}",
+          "GRAPH_LIB_SUBGRAPH_UNPUBLISHED": "引用的子工作流还没有发布到团队：{{names}}",
+          "GRAPH_LIB_NOT_FOUND": "团队条目已不存在：{{names}}",
+          "unknown": "团队工作流库拒绝了这次发布（{{code}}）：{{names}}"
+        }
+      },
+      "secretRule": {
+        "http": {
+          "auth": {
+            "basic": {
+              "password": "Basic 密码"
+            },
+            "bearer": {
+              "token": "Bearer Token"
+            },
+            "header": {
+              "value": "自定义鉴权头值"
+            },
+            "acs3": {
+              "accessKeySecret": "ACS3 AccessKeySecret"
+            }
+          },
+          "headers": {
+            "value": "敏感请求头"
+          },
+          "query": {
+            "value": "敏感查询参数"
+          },
+          "url": {
+            "userinfo": "URL 内嵌账号口令"
+          }
+        },
+        "email": {
+          "password": "SMTP 密码"
+        },
+        "notify": {
+          "webhookUrl": "webhook 地址"
+        },
+        "database": {
+          "direct": {
+            "host": "数据库主机（直配）",
+            "username": "数据库用户名（直配）",
+            "password": "数据库密码（直配）"
+          }
+        }
+      },
+      "pull": {
+        "title": "从团队拉取",
+        "loading": "正在读取团队工作流库…",
+        "loadFailed": "团队工作流库读取失败：{{message}}",
+        "empty": "团队工作流库还是空的",
+        "pullButton": "拉取",
+        "versionLabel": "v{{version}}",
+        "modifiedBy": "最后修改：",
+        "summary": "已拉取 {{count}} 个工作流（新建 {{created}} / 更新 {{updated}}）",
+        "rebindTitle": "这些节点需要核对 / 重绑",
+        "rebindEmpty": "没有需要重绑的节点",
+        "rebindItem": "{{graph}} › {{node}} › {{kind}} › #{{id}}",
+        "rebindHit": "本地存在同 id，请核对是否同一模型或数据源",
+        "rebindMissing": "本地不存在，请重绑",
+        "rebindLocalPath": "本机绝对路径在他人的机器上无意义，请改写",
+        "pullFailed": "拉取失败：{{message}}",
+        "deleteTitle": "删除中心工作流？",
+        "deleteBody": "团队里的「{{name}}」会被删除；已拉取到各自本地的副本不受影响。",
+        "deleted": "已删除中心工作流「{{name}}」",
+        "deleteForbidden": "无权删除该中心条目（仅创建者或 owner）",
+        "deleteInUse": "被以下工作流引用，不能删除：{{names}}",
+        "deleteGone": "中心条目已不存在",
+        "deleteFailed": "删除失败：{{message}}",
+        "blocked": {
+          "GRAPH_LIB_CLOSURE_MISSING": "团队里缺少被引用的工作流，无法拉取：{{names}}",
+          "GRAPH_LIB_CLOSURE_CYCLE": "团队工作流之间循环引用，无法拉取：{{names}}",
+          "GRAPH_LIB_NOT_FOUND": "团队条目已不存在：{{names}}",
+          "unknown": "团队工作流库拒绝了这次拉取（{{code}}）：{{names}}"
+        }
+      },
+      "rebindKind": {
+        "model": "模型",
+        "provider": "服务商",
+        "dataSource": "数据源",
+        "localPath": "本机路径"
+      }
     }
   },
   "panel": {

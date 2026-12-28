@@ -595,7 +595,12 @@
         "revoke": "Revoked a member",
         "rename": "Renamed a member",
         "authFail": "Auth failure",
-        "forbidden": "Forbidden attempt"
+        "forbidden": "Forbidden attempt",
+        "graphPublish": "Published a workflow to the team",
+        "graphPull": "Pulled a workflow",
+        "graphSync": "Synced a workflow to the team",
+        "graphDelete": "Deleted a team workflow",
+        "graphRollback": "Rolled back a team workflow"
       }
     },
     "monitorCard": {

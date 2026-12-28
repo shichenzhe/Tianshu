@@ -15,13 +15,37 @@
  * - 行 <tr data-testid="graph-row-<id>"> 是页面测试的钩子。
  * - 操作列的图标按钮常显（不做悬停才露出——触屏与键盘够不着）；远程主机不出
  *   「导出 JSON」（导出是本地文件系统能力，远程态门控）。
+ * - 团队共享面（工作流团队共享批 Task 7，设计 §7.2；裁定 P-14）：页面给了 team 且不在
+ *   远程主机时——镜像行（有 centralId）的名称旁出「来自中心」小标记；操作格多一颗
+ *   「团队共享」下拉（⋯），菜单项按行的镜像状态显隐：纯本地只有「发布到团队」；
+ *   镜像行有「中心版本历史」，本地有改加「同步到团队」、中心有更新加「拉取更新」。
+ *   后三项的处理函数是可选的（同步流 / 拉取更新 / 中心版本历史对话框在后续批次接），
+ *   没给时菜单项禁用。状态是本地数据（三列镜像 + 本地 version），标记与菜单的显隐
+ *   不依赖连接与能力；没连接 / 旧服务端只在动作那一刻由页面 toast。
  */
-import type { ReactNode } from "react";
+import { useRef, type JSX, type ReactNode, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
-import { Download, History, Play, Trash2 } from "lucide-react";
+import type { TFunction } from "i18next";
+import {
+  CloudDownload,
+  CloudUpload,
+  Download,
+  History,
+  MoreHorizontal,
+  Play,
+  RefreshCw,
+  Trash2,
+} from "lucide-react";
 import IconTooltip from "@/components/common/icon-tooltip";
+import { badgeVariants } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Switch } from "@/components/ui/switch";
 import {
   TableBody,
@@ -35,6 +59,8 @@ import {
   formatDateTime,
   localizeRunError,
 } from "@/domains/ai/automation/lib/run-display";
+import type { ReturnFocusTarget } from "@/domains/ai/uitest/hooks/use-return-focus";
+import { POPOVER_CLASS } from "@/domains/ai/uitest/components/ui-classes";
 import {
   BARE_TABLE_CLASS,
   STICKY_HEADER_CLASS,
@@ -43,6 +69,7 @@ import {
   TABLE_HEAD_ROW_CLASS,
 } from "@/domains/ai/uitest/components/ui-classes";
 import type { GraphLastRun, GraphRecord } from "../api/orchestration.api";
+import type { GraphTeamLibraryState } from "../api/graph-team-library.api";
 import { useGraphToggle } from "../hooks/use-graph-row-actions";
 import { DegradedMarker, GraphRunStatusBadge } from "./graph-run-status";
 
@@ -56,6 +83,31 @@ export interface GraphRowActions {
   remove: (graph: GraphRecord) => void;
 }
 
+/** 行菜单打开对话框时的附带项：关框后焦点还给谁（经菜单项打开的对话框要显式给「⋯」触发器） */
+export interface GraphRowMenuOpenOptions {
+  returnFocusTo?: ReturnFocusTarget;
+}
+
+/** 团队共享面（本地主机才给，页面经 GraphTableProps.team 传） */
+export interface GraphTableTeamProps {
+  /** 某一行的镜像状态（local = 纯本地） */
+  stateOf: (graphId: number) => GraphTeamLibraryState;
+  /** 「发布到团队」（纯本地行） */
+  onPublish: (graph: GraphRecord, options?: GraphRowMenuOpenOptions) => void;
+  /** 「同步到团队」（本地有改 / 两边都改）——同步流在后续批次接线，没给时菜单项禁用 */
+  onSync?: (graph: GraphRecord, options?: GraphRowMenuOpenOptions) => void;
+  /** 「拉取更新」（中心有更新 / 两边都改）——后续批次接线，没给时菜单项禁用 */
+  onPullUpdate?: (
+    graph: GraphRecord,
+    options?: GraphRowMenuOpenOptions,
+  ) => void;
+  /** 「中心版本历史」（镜像行）——中心版本链对话框在后续批次接线，没给时菜单项禁用 */
+  onCentralVersions?: (
+    graph: GraphRecord,
+    options?: GraphRowMenuOpenOptions,
+  ) => void;
+}
+
 export interface GraphTableProps {
   /** 已经过搜索过滤的图 */
   graphs: GraphRecord[];
@@ -65,6 +117,8 @@ export interface GraphTableProps {
   remote: boolean;
   actions: GraphRowActions;
   onToggleSelect: (id: number) => void;
+  /** 团队共享面：给了（且不在远程主机）才出「来自中心」标记与「团队共享」行菜单 */
+  team?: GraphTableTeamProps;
 }
 
 /** 行用到的那部分表格设置（GraphTableProps 去掉 graphs）：逐行原样传下去 */
@@ -131,6 +185,9 @@ const NAME_BUTTON_CLASS = `${NAME_TEXT_CLASS} cursor-pointer hover:text-primary 
 /** 最近运行格在远程主机下的占位 */
 const REMOTE_PLACEHOLDER = "—";
 
+/** 团队共享面文案键的前缀（chat 命名空间下的 orchestration.team） */
+const TEAM_KEY = "chat:orchestration.team";
+
 /** 表体行的类名：边框挂在单元格上；批量模式整行可点、选中的行有底色。非批量
  *  模式行不可点（只有名称能点）——压掉基件行的悬停底色（悬停高亮读作「能点」），
  *  修饰在前、常量在后，同凭据表 */
@@ -146,10 +203,11 @@ function rowClassName(batchMode: boolean, selected: boolean): string {
 }
 
 export default function GraphTable({ graphs, ...table }: GraphTableProps) {
+  const hasTeam = table.team !== undefined;
   return (
     <div className={TABLE_FRAME_CLASS}>
       <table className={BARE_TABLE_CLASS}>
-        <GraphTableHead batchMode={table.batchMode} />
+        <GraphTableHead batchMode={table.batchMode} hasTeam={hasTeam} />
         <TableBody>
           {graphs.map((graph) => (
             <GraphTableRow
@@ -165,7 +223,13 @@ export default function GraphTable({ graphs, ...table }: GraphTableProps) {
   );
 }
 
-function GraphTableHead({ batchMode }: { batchMode: boolean }) {
+interface GraphTableHeadProps {
+  batchMode: boolean;
+  /** 有团队共享面（本地主机）：操作列放宽一档（五颗图标按钮） */
+  hasTeam: boolean;
+}
+
+function GraphTableHead({ batchMode, hasTeam }: GraphTableHeadProps) {
   const { t } = useTranslation(["chat", "common"]);
   return (
     <TableHeader className={STICKY_HEADER_CLASS}>
@@ -179,9 +243,19 @@ function GraphTableHead({ batchMode }: { batchMode: boolean }) {
         <TableHead className="w-20">
           {t("chat:orchestration.list.colEnabled")}
         </TableHead>
-        <TableHead className="w-36">{t("common:operation")}</TableHead>
+        <OperationHead hasTeam={hasTeam} />
       </TableRow>
     </TableHeader>
+  );
+}
+
+/** 操作列的表头：宽度随行内按钮数变 */
+function OperationHead({ hasTeam }: { hasTeam: boolean }): JSX.Element {
+  const { t } = useTranslation(["common"]);
+  return (
+    <TableHead className={hasTeam ? "w-44" : "w-36"}>
+      {t("common:operation")}
+    </TableHead>
   );
 }
 
@@ -230,23 +304,25 @@ function GraphInfoCells({ graph, table }: GraphCellsProps) {
   const onOpen = table.batchMode ? undefined : table.actions.open;
   return (
     <>
-      <GraphTableNameCell graph={graph} onOpen={onOpen} />
+      <GraphTableNameCell graph={graph} onOpen={onOpen} team={table.team} />
       <GraphNodeCountCell graph={graph} />
       <GraphLastRunCell lastRun={graph.lastRun} remote={table.remote} />
     </>
   );
 }
 
-/** 启用格与操作格：批量模式下是两个空格（列数不变、行内操作不出） */
+/** 批量模式下启用格与操作格是两个空格（列数不变、行内操作不出） */
+const EMPTY_CONTROL_CELLS = (
+  <>
+    <TableCell />
+    <TableCell />
+  </>
+);
+
+/** 启用格与操作格：批量模式下是两个空格 */
 function GraphControlCells({ graph, table }: GraphCellsProps) {
-  const { batchMode, remote, actions } = table;
-  if (batchMode) {
-    return (
-      <>
-        <TableCell />
-        <TableCell />
-      </>
-    );
+  if (table.batchMode) {
+    return EMPTY_CONTROL_CELLS;
   }
   return (
     <>
@@ -254,22 +330,61 @@ function GraphControlCells({ graph, table }: GraphCellsProps) {
       <TableCell>
         <GraphEnableSwitch graph={graph} />
       </TableCell>
-      <GraphActionsCell graph={graph} remote={remote} actions={actions} />
+      <GraphActionsCell
+        graph={graph}
+        remote={table.remote}
+        actions={table.actions}
+        team={table.team}
+      />
     </>
   );
 }
 
-/** 名称格：名称进编辑器；描述另起一行（没有描述不占行） */
-function GraphTableNameCell({ graph, onOpen }: GraphNameProps) {
+/** 名称格：名称进编辑器，镜像行名称旁带「来自中心」小标记；描述另起一行（没有描述不占行） */
+function GraphTableNameCell({
+  graph,
+  onOpen,
+  team,
+}: GraphNameProps & { team?: GraphTableTeamProps }) {
+  const mirror = team !== undefined && team.stateOf(graph.id) !== "local";
   return (
     <TableCell className="max-w-[360px]">
-      <GraphNameText graph={graph} onOpen={onOpen} />
-      {graph.description && (
-        <p className="truncate text-xs text-muted-foreground">
-          {graph.description}
-        </p>
-      )}
+      <div className="flex items-center gap-1.5">
+        <div className="min-w-0">
+          <GraphNameText graph={graph} onOpen={onOpen} />
+        </div>
+        {mirror && <CentralBadge graphId={graph.id} />}
+      </div>
+      <GraphDescription graph={graph} />
     </TableCell>
+  );
+}
+
+/** 描述一行（没有描述不占行） */
+function GraphDescription({ graph }: { graph: GraphRecord }) {
+  if (!graph.description) {
+    return null;
+  }
+  return (
+    <p className="truncate text-xs text-muted-foreground">
+      {graph.description}
+    </p>
+  );
+}
+
+/** 「来自中心」小标记：主题色（secondary），纯数据面的提示不抢眼 */
+function CentralBadge({ graphId }: { graphId: number }) {
+  const { t } = useTranslation(["chat"]);
+  return (
+    <span
+      data-testid={`graph-central-badge-${graphId}`}
+      className={cn(
+        badgeVariants({ variant: "secondary" }),
+        "shrink-0 font-normal",
+      )}
+    >
+      {t(`${TEAM_KEY}.centralBadge`)}
+    </span>
   );
 }
 
@@ -349,14 +464,20 @@ function GraphEnableSwitch({ graph }: { graph: GraphRecord }) {
   );
 }
 
-/** 操作格：右对齐一排常显的图标按钮 */
-function GraphActionsCell({ graph, remote, actions }: GraphRemoteButtonProps) {
+/** 操作格：右对齐一排常显的图标按钮；本地主机且有团队共享面时末尾多一颗「团队共享」下拉 */
+function GraphActionsCell({
+  graph,
+  remote,
+  actions,
+  team,
+}: GraphRemoteButtonProps & Pick<GraphTableProps, "team">) {
   return (
     <TableCell>
       <div className="flex items-center justify-end gap-0.5">
         <GraphRunButtons graph={graph} actions={actions} />
         <GraphExportButton graph={graph} remote={remote} actions={actions} />
         <GraphDeleteButton graph={graph} actions={actions} />
+        {team && !remote && <GraphTeamMenu graph={graph} team={team} />}
       </div>
     </TableCell>
   );
@@ -426,5 +547,171 @@ function RowIconButton({ label, onClick, children }: RowIconButtonProps) {
         {children}
       </Button>
     </IconTooltip>
+  );
+}
+
+// ---- 团队共享 ----
+
+type GraphRowHandler = NonNullable<GraphTableTeamProps["onSync"]>;
+
+/** 镜像行的一个菜单项：图标 + 文案 + 处理函数（没给 = 后续批次还没接线，禁用） */
+interface MirrorItem {
+  icon: ReactNode;
+  label: string;
+  handler: GraphRowHandler | undefined;
+}
+
+interface TeamMenuItemsProps {
+  state: GraphTeamLibraryState;
+  graph: GraphRecord;
+  team: GraphTableTeamProps;
+  /** 「⋯」触发器：经菜单项打开的对话框关框后焦点还给它 */
+  returnFocusTo: ReturnFocusTarget;
+}
+
+interface GraphTeamMenuProps {
+  graph: GraphRecord;
+  team: GraphTableTeamProps;
+}
+
+/** 「团队共享」下拉（裁定 P-14）：触发器是「⋯」图标按钮（悬停提示即可访问名）；菜单项
+ *  按行的镜像状态显隐。ref 挂在 DropdownMenuTrigger 上（Radix 把它与自己的 triggerRef
+ *  合并，asChild 再转给按钮），入口经 options.returnFocusTo 带走 */
+function GraphTeamMenu({ graph, team }: GraphTeamMenuProps) {
+  const { t } = useTranslation(["chat"]);
+  const label = t(`${TEAM_KEY}.menu`);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const state = team.stateOf(graph.id);
+  return (
+    <DropdownMenu>
+      <TeamMenuTrigger label={label} triggerRef={triggerRef} />
+      <DropdownMenuContent align="end" className={POPOVER_CLASS}>
+        <TeamMenuItems
+          state={state}
+          graph={graph}
+          team={team}
+          returnFocusTo={triggerRef}
+        />
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+interface TeamMenuTriggerProps {
+  label: string;
+  triggerRef: RefObject<HTMLButtonElement | null>;
+}
+
+function TeamMenuTrigger({ label, triggerRef }: TeamMenuTriggerProps) {
+  return (
+    <IconTooltip label={label}>
+      <DropdownMenuTrigger asChild ref={triggerRef}>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className={ROW_BUTTON_CLASS}
+          aria-label={label}
+        >
+          <MoreHorizontal className="h-4 w-4" />
+        </Button>
+      </DropdownMenuTrigger>
+    </IconTooltip>
+  );
+}
+
+/** 纯本地行只有「发布到团队」（已接线）；镜像行走 mirrorItems */
+function TeamMenuItems(props: TeamMenuItemsProps): JSX.Element {
+  const { state, graph, team, returnFocusTo } = props;
+  const { t } = useTranslation(["chat"]);
+  if (state === "local") {
+    return (
+      <TeamMenuItem
+        icon={<CloudUpload aria-hidden="true" />}
+        label={t(`${TEAM_KEY}.menuPublish`)}
+        onSelect={() => team.onPublish(graph, { returnFocusTo })}
+      />
+    );
+  }
+  return <MirrorMenuItems items={mirrorItems({ ...props, t })} {...props} />;
+}
+
+/** mirrorItems 的入参：菜单项的 props + 文案函数 */
+type MirrorItemsInput = TeamMenuItemsProps & { t: TFunction };
+
+/** 镜像行三个菜单项的图标（文案键同这里的键名） */
+const MIRROR_ITEM_ICONS = {
+  menuSync: <RefreshCw aria-hidden="true" />,
+  menuPullUpdate: <CloudDownload aria-hidden="true" />,
+  menuCentralVersions: <History aria-hidden="true" />,
+};
+
+/** 镜像行的一个菜单项：图标与文案都按键取 */
+function mirrorItem(
+  t: TFunction,
+  key: keyof typeof MIRROR_ITEM_ICONS,
+  handler: GraphRowHandler | undefined,
+): MirrorItem {
+  return {
+    icon: MIRROR_ITEM_ICONS[key],
+    label: t(`${TEAM_KEY}.${key}`),
+    handler,
+  };
+}
+
+/** 镜像行的菜单项：本地有改 →「同步到团队」；中心有更新 →「拉取更新」；都有「中心版本历史」
+ *  （排最后）。三项的处理函数都是可选的——没给（后续批次还没接线）时菜单项禁用 */
+function mirrorItems({ state, team, t }: MirrorItemsInput): MirrorItem[] {
+  const sync = state === "localChanged" || state === "diverged";
+  const pull = state === "centralAhead" || state === "diverged";
+  return [
+    sync && mirrorItem(t, "menuSync", team.onSync),
+    pull && mirrorItem(t, "menuPullUpdate", team.onPullUpdate),
+    mirrorItem(t, "menuCentralVersions", team.onCentralVersions),
+  ].filter((item): item is MirrorItem => item !== false);
+}
+
+type MirrorMenuItemsProps = { items: MirrorItem[] } & Pick<
+  TeamMenuItemsProps,
+  "graph" | "returnFocusTo"
+>;
+
+function MirrorMenuItems({
+  items,
+  graph,
+  returnFocusTo,
+}: MirrorMenuItemsProps): JSX.Element {
+  return (
+    <>
+      {items.map((item) => (
+        <TeamMenuItem
+          key={item.label}
+          icon={item.icon}
+          label={item.label}
+          disabled={item.handler === undefined}
+          onSelect={() => item.handler?.(graph, { returnFocusTo })}
+        />
+      ))}
+    </>
+  );
+}
+
+/** 菜单里的一项：图标 + 文案；没接线的入口禁用（Radix 的 disabled：键盘跳过、点了不选） */
+function TeamMenuItem({
+  icon,
+  label,
+  onSelect,
+  disabled = false,
+}: {
+  icon: ReactNode;
+  label: string;
+  onSelect: () => void;
+  disabled?: boolean;
+}) {
+  return (
+    <DropdownMenuItem onSelect={onSelect} disabled={disabled}>
+      {icon}
+      {label}
+    </DropdownMenuItem>
   );
 }

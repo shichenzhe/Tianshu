@@ -1,0 +1,567 @@
+// src-react/domains/ai/orchestration/components/graph-pull-dialog.tsx
+/**
+ * 「从团队拉取」对话框 = 中心工作流库浏览（工作流团队共享批 Task 7，设计 §6.4 / §6.7；
+ * 裁定 P-17）。列表页工具栏打开（只本地主机；没连接 / 旧服务端时按钮处就 toast 了）。
+ * - 列表：中心条目的名称 / 描述 / 版本 / 最后修改人与时间，每行「拉取」「删除」。
+ *   数据是中心列表查询（键带连接 id，与列表页「中心当前版本」那份共用缓存），每次
+ *   开框重取（refetchOnMount: always）；三态（读取中 / 失败 + 重试 / 空）。
+ * - 拉取结果：摘要（新建 / 更新计数）+ 重绑清单——每项「图 › 节点 › 引用种类 › #id」
+ *   与一句提示（命中 ≠ 语义正确，只提醒核对；本机路径跨机器无意义，提醒改写）；
+ *   没有要重绑的节点时明说。数据面在 hooks/use-graph-team-pull。
+ * - 删除：确认框（AlertDialog，破坏性红字）→ 直通 delete；回执由数据面 toast。
+ * - 还焦点：对话框由工具栏按钮打开（useReturnFocus 记打开那一刻的按钮）；确认框关框
+ *   后焦点还给那一行的「删除」按钮（经 request 的 returnFocusTo 显式给）。
+ */
+import { useRef, type JSX, type Ref } from "react";
+import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
+import { CircleAlert, Loader2 } from "lucide-react";
+import { badgeVariants } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { cn } from "@/lib/utils";
+import { formatDateTime } from "@/domains/ai/automation/lib/run-display";
+import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
+import type { GraphLibraryEntry } from "@tianshu/protocol";
+import { useReturnFocus } from "@/domains/ai/uitest/hooks/use-return-focus";
+import type { ReturnFocusTarget } from "@/domains/ai/uitest/hooks/use-return-focus";
+import {
+  HOVER_CLASS,
+  POPOVER_CLASS,
+} from "@/domains/ai/uitest/components/ui-classes";
+import type {
+  GraphTeamRebindHit,
+  GraphTeamRebindKind,
+} from "../api/graph-team-library.api";
+import type { GraphTeamConn } from "../hooks/use-graph-team-conn";
+import {
+  useCentralDelete,
+  useGraphTeamPull,
+  type GraphCentralDelete,
+  type GraphPullDone,
+  type GraphTeamPull,
+} from "../hooks/use-graph-team-pull";
+import { useGraphTeamCentralList } from "../hooks/use-graph-team-library";
+
+export interface GraphPullDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** 团队连接与能力门（页面给；动作前再过一次前置） */
+  conn: GraphTeamConn;
+  /** 关框后焦点还给谁（工具栏按钮） */
+  returnFocusTo?: ReturnFocusTarget;
+}
+
+const KEYS = "chat:orchestration.team";
+
+const STATE_CLASS =
+  "flex items-center justify-center gap-2 p-6 text-center text-sm text-muted-foreground";
+
+/** 中心列表查询（三态与重取都从这里读） */
+type CentralListQuery = ReturnType<typeof useGraphTeamCentralList>;
+
+/** 对话框内容层的入参：中心列表查询 + 拉取 / 删除两个数据面 */
+interface PullView {
+  list: CentralListQuery;
+  pull: GraphTeamPull;
+  del: GraphCentralDelete;
+}
+
+function usePullView(conn: GraphTeamConn, open: boolean): PullView {
+  const list = useGraphTeamCentralList(conn.connId, open, true);
+  const pull = useGraphTeamPull(conn);
+  return { list, pull, del: useCentralDelete(conn, list.data) };
+}
+
+/** 两处关框还焦点：对话框 → 打开它的按钮；确认框 → 那一行的「删除」按钮 */
+function useDialogFocus(
+  props: GraphPullDialogProps,
+  view: PullView,
+  open: boolean,
+) {
+  const returnFocus = useReturnFocus(open, {
+    returnFocusTo: () => props.returnFocusTo,
+  });
+  const alertFocus = useReturnFocus(view.del.pending !== null, {
+    returnFocusTo: () => view.del.pending?.returnFocusTo,
+  });
+  return { returnFocus, alertFocus };
+}
+
+export default function GraphPullDialog(
+  props: GraphPullDialogProps,
+): JSX.Element {
+  const { open, onOpenChange, conn } = props;
+  const view = usePullView(conn, open);
+  const focus = useDialogFocus(props, view, open);
+  return (
+    <>
+      <PullDialogBox
+        open={open}
+        onOpenChange={onOpenChange}
+        returnFocus={focus.returnFocus}
+        view={view}
+      />
+      <DeleteConfirm del={view.del} alertFocus={focus.alertFocus} />
+    </>
+  );
+}
+
+interface PullDialogBoxProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  returnFocus: (event: Event) => void;
+  view: PullView;
+}
+
+/** 对话框壳：开合受控、关框后还焦点；本对话框没有 description */
+function PullDialogBox({
+  open,
+  onOpenChange,
+  returnFocus,
+  view,
+}: PullDialogBoxProps): JSX.Element {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        className={cn("max-w-3xl", POPOVER_CLASS)}
+        aria-describedby={undefined}
+        onCloseAutoFocus={returnFocus}
+      >
+        <PullDialogBody view={view} />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** 对话框内容：标题 + 中心列表（三态 / 各行）+ 拉取结果 */
+function PullDialogBody({ view }: { view: PullView }): JSX.Element {
+  const { t } = useTranslation(["chat"]);
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle>{t(`${KEYS}.pull.title`)}</DialogTitle>
+      </DialogHeader>
+      <CentralList
+        list={view.list}
+        pulling={view.pull.pulling}
+        onPull={(entry) => void view.pull.pull(entry.id)}
+        onDelete={view.del.request}
+      />
+      {view.pull.result && <PullResult result={view.pull.result} />}
+    </>
+  );
+}
+
+// ---- 列表 ----
+
+/** 行的两个动作 */
+interface CentralRowActions {
+  pulling: boolean;
+  onPull: (entry: GraphLibraryEntry) => void;
+  onDelete: (
+    entry: GraphLibraryEntry,
+    options?: { returnFocusTo?: ReturnFocusTarget },
+  ) => void;
+}
+
+/** CentralList 的入参：中心列表查询 + 行的两个动作 */
+type CentralListProps = { list: CentralListQuery } & CentralRowActions;
+
+/** 中心列表：三态照次序（读取中 → 读取失败（手里没数据才算）→ 空），就绪后是各行 */
+function CentralList({ list, ...actions }: CentralListProps): JSX.Element {
+  if (list.isPending) {
+    return <LoadingList />;
+  }
+  const entries = list.data ?? [];
+  if (list.isError && list.data === undefined) {
+    return <ListLoadError list={list} />;
+  }
+  if (entries.length === 0) {
+    return <ListEmpty />;
+  }
+  return (
+    <ul className="max-h-[40vh] overflow-auto rounded-md border border-border/50">
+      {entries.map((entry) => (
+        <CentralRow key={entry.id} entry={entry} {...actions} />
+      ))}
+    </ul>
+  );
+}
+
+function LoadingList(): JSX.Element {
+  const { t } = useTranslation(["chat"]);
+  return (
+    <div data-testid="central-list-loading" className={STATE_CLASS}>
+      <Loader2
+        className="h-4 w-4 animate-spin text-primary"
+        aria-hidden="true"
+      />
+      <span>{t(`${KEYS}.pull.loading`)}</span>
+    </div>
+  );
+}
+
+/** 读取失败：原因 + 「重试」（重拉中心列表） */
+function ListLoadError({ list }: { list: CentralListQuery }): JSX.Element {
+  return (
+    <div
+      data-testid="central-list-error"
+      className={cn(STATE_CLASS, "flex-col gap-3")}
+    >
+      <CircleAlert
+        className="h-10 w-10 text-destructive/60"
+        aria-hidden="true"
+      />
+      <LoadErrorMessage error={list.error} />
+      <RetryListButton list={list} />
+    </div>
+  );
+}
+
+/** 失败原因那一句 */
+function LoadErrorMessage({ error }: { error: unknown }): JSX.Element {
+  const { t } = useTranslation(["chat"]);
+  return (
+    <p className="text-sm text-destructive">
+      {t(`${KEYS}.pull.loadFailed`, { message: mapIpcError(error) })}
+    </p>
+  );
+}
+
+/** 「重试」：次级按钮（悬停效果走规范那一串） */
+function RetryListButton({ list }: { list: CentralListQuery }): JSX.Element {
+  const { t } = useTranslation(["common"]);
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      className={HOVER_CLASS}
+      onClick={() => void list.refetch()}
+    >
+      {t("common:retry")}
+    </Button>
+  );
+}
+
+function ListEmpty(): JSX.Element {
+  const { t } = useTranslation(["chat"]);
+  return (
+    <p data-testid="central-list-empty" className={STATE_CLASS}>
+      {t(`${KEYS}.pull.empty`)}
+    </p>
+  );
+}
+
+/** 一行：名称 / 描述 / 版本与最后修改；右侧「拉取」「删除」 */
+function CentralRow({
+  entry,
+  ...actions
+}: { entry: GraphLibraryEntry } & CentralRowActions): JSX.Element {
+  const { t } = useTranslation(["chat"]);
+  return (
+    <li
+      data-testid={`central-row-${entry.id}`}
+      className="flex items-center justify-between gap-3 border-b border-border/50 px-3 py-2 last:border-b-0"
+    >
+      <CentralRowText entry={entry} t={t} />
+      <CentralRowButtons entry={entry} {...actions} />
+    </li>
+  );
+}
+
+/** 行的两个按钮：「删除」带着自己的元素给确认框——关框后焦点还给它 */
+function CentralRowButtons({
+  entry,
+  ...actions
+}: { entry: GraphLibraryEntry } & CentralRowActions): JSX.Element {
+  const deleteRef = useRef<HTMLButtonElement>(null);
+  return (
+    <div className="flex shrink-0 items-center gap-1">
+      <PullEntryButton entry={entry} {...actions} />
+      <DeleteEntryButton
+        ref={deleteRef}
+        onClick={() => actions.onDelete(entry, { returnFocusTo: deleteRef })}
+      />
+    </div>
+  );
+}
+
+function PullEntryButton({
+  entry,
+  pulling,
+  onPull,
+}: { entry: GraphLibraryEntry } & CentralRowActions): JSX.Element {
+  const { t } = useTranslation(["chat"]);
+  return (
+    <Button
+      type="button"
+      size="sm"
+      variant="outline"
+      className={HOVER_CLASS}
+      disabled={pulling}
+      onClick={() => onPull(entry)}
+    >
+      {pulling && <Loader2 className="animate-spin" aria-hidden="true" />}
+      {t(`${KEYS}.pull.pullButton`)}
+    </Button>
+  );
+}
+
+interface DeleteEntryButtonProps {
+  ref?: Ref<HTMLButtonElement>;
+  onClick: () => void;
+}
+
+/** 「删除」：红字、可访问名取公共文案 */
+function DeleteEntryButton({
+  ref,
+  onClick,
+}: DeleteEntryButtonProps): JSX.Element {
+  const { t } = useTranslation(["common"]);
+  return (
+    <Button
+      ref={ref}
+      type="button"
+      size="sm"
+      variant="ghost"
+      className="text-destructive hover:bg-primary-subtle hover:text-destructive"
+      aria-label={t("common:delete")}
+      onClick={onClick}
+    >
+      {t("common:delete")}
+    </Button>
+  );
+}
+
+interface CentralRowTextProps {
+  entry: GraphLibraryEntry;
+  t: TFunction;
+}
+
+/** 左侧文字：名称、描述（有才出）、版本与最后修改 */
+function CentralRowText({ entry, t }: CentralRowTextProps): JSX.Element {
+  return (
+    <div className="min-w-0">
+      <p className="truncate text-sm font-medium text-foreground">
+        {entry.name}
+      </p>
+      {entry.description && (
+        <p className="truncate text-xs text-muted-foreground">
+          {entry.description}
+        </p>
+      )}
+      <CentralRowMeta entry={entry} t={t} />
+    </div>
+  );
+}
+
+/** 版本徽标 + 最后修改人 / 时间（各自一个元素，便于读屏与测试定位） */
+function CentralRowMeta({ entry, t }: CentralRowTextProps): JSX.Element {
+  return (
+    <p className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+      <span
+        className={cn(badgeVariants({ variant: "secondary" }), "font-normal")}
+      >
+        {t(`${KEYS}.pull.versionLabel`, { version: entry.version })}
+      </span>
+      <CentralModified entry={entry} t={t} />
+    </p>
+  );
+}
+
+/** 最后修改人 · 时间 */
+function CentralModified({ entry, t }: CentralRowTextProps): JSX.Element {
+  return (
+    <span>
+      {t(`${KEYS}.pull.modifiedBy`)}
+      <span className="ml-1 text-foreground">{entry.lastModifiedBy}</span>
+      <span aria-hidden="true"> · </span>
+      <span className="tabular-nums">
+        {formatDateTime(entry.lastModifiedAt)}
+      </span>
+    </span>
+  );
+}
+
+// ---- 拉取结果 ----
+
+/** 摘要 + 重绑清单（清单为空时明说） */
+function PullResult({ result }: { result: GraphPullDone }): JSX.Element {
+  const { t } = useTranslation(["chat"]);
+  return (
+    <section
+      data-testid="pull-result"
+      className="rounded-md border border-border/50 p-3"
+    >
+      <PullSummary result={result} />
+      <h4 className="mt-2 text-sm font-medium text-foreground">
+        {t(`${KEYS}.pull.rebindTitle`)}
+      </h4>
+      <RebindList items={result.rebind} />
+    </section>
+  );
+}
+
+/** 摘要一句：拉取总数 + 新建 / 更新计数 */
+function PullSummary({ result }: { result: GraphPullDone }): JSX.Element {
+  const { t } = useTranslation(["chat"]);
+  const created = result.pulled.filter((item) => item.created).length;
+  return (
+    <p className="text-sm font-medium text-foreground">
+      {t(`${KEYS}.pull.summary`, {
+        count: result.pulled.length,
+        created,
+        updated: result.pulled.length - created,
+      })}
+    </p>
+  );
+}
+
+/** 重绑清单：为空出一句说明，否则逐项 */
+function RebindList({ items }: { items: GraphTeamRebindHit[] }): JSX.Element {
+  if (items.length === 0) {
+    return <RebindEmpty />;
+  }
+  return (
+    <ul className="mt-1 space-y-1.5">
+      {items.map((item, index) => (
+        <RebindItem
+          key={`${item.graphId}:${item.nodeName}:${index}`}
+          item={item}
+          index={index}
+        />
+      ))}
+    </ul>
+  );
+}
+
+/** 没有要重绑的节点：明说 */
+function RebindEmpty(): JSX.Element {
+  const { t } = useTranslation(["chat"]);
+  return (
+    <p className="mt-1 text-sm text-muted-foreground">
+      {t(`${KEYS}.pull.rebindEmpty`)}
+    </p>
+  );
+}
+
+interface RebindItemProps {
+  item: GraphTeamRebindHit;
+  index: number;
+}
+
+/** 重绑清单的一项：图 › 节点 › 引用种类 › #id + 一句提示 */
+function RebindItem({ item, index }: RebindItemProps): JSX.Element {
+  const { t } = useTranslation(["chat"]);
+  return (
+    <li data-testid={`rebind-item-${index}`} className="text-sm">
+      <p className="text-foreground">
+        {t(`${KEYS}.pull.rebindItem`, {
+          graph: item.graphName,
+          node: item.nodeName,
+          kind: rebindKindLabel(t, item.kind),
+          id: item.refId ?? "—",
+        })}
+      </p>
+      <p className="text-xs text-muted-foreground">{rebindHint(t, item)}</p>
+    </li>
+  );
+}
+
+function rebindKindLabel(t: TFunction, kind: GraphTeamRebindKind): string {
+  return t(`${KEYS}.rebindKind.${kind}`);
+}
+
+/** 提示句：本机路径跨机器无义；命中提醒核对；缺失提醒重绑 */
+function rebindHint(t: TFunction, item: GraphTeamRebindHit): string {
+  if (item.kind === "localPath") {
+    return t(`${KEYS}.pull.rebindLocalPath`);
+  }
+  return item.hit
+    ? t(`${KEYS}.pull.rebindHit`)
+    : t(`${KEYS}.pull.rebindMissing`);
+}
+
+// ---- 删除确认框 ----
+
+interface DeleteConfirmProps {
+  del: GraphCentralDelete;
+  alertFocus: (event: Event) => void;
+}
+
+/** 删除中心条目的确认框：取消只关框，「删除」调 confirm（提示由数据面出） */
+function DeleteConfirm(props: DeleteConfirmProps): JSX.Element {
+  const { del, alertFocus } = props;
+  return (
+    <AlertDialog
+      open={del.pending !== null}
+      onOpenChange={(next) => !next && del.cancel()}
+    >
+      <AlertDialogContent
+        className={POPOVER_CLASS}
+        onCloseAutoFocus={alertFocus}
+      >
+        <DeleteConfirmText name={del.pending?.entry.name ?? ""} />
+        <DeleteConfirmFooter
+          onCancel={del.cancel}
+          onConfirm={() => void del.confirm()}
+        />
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
+/** 标题「删除中心工作流？」与正文（带条目名） */
+function DeleteConfirmText({ name }: { name: string }): JSX.Element {
+  const { t } = useTranslation(["chat"]);
+  return (
+    <AlertDialogHeader>
+      <AlertDialogTitle>{t(`${KEYS}.pull.deleteTitle`)}</AlertDialogTitle>
+      <AlertDialogDescription>
+        {t(`${KEYS}.pull.deleteBody`, { name })}
+      </AlertDialogDescription>
+    </AlertDialogHeader>
+  );
+}
+
+interface DeleteConfirmFooterProps {
+  onCancel: () => void;
+  onConfirm: () => void;
+}
+
+/** 「取消」与「删除」（破坏性红字） */
+function DeleteConfirmFooter({
+  onCancel,
+  onConfirm,
+}: DeleteConfirmFooterProps): JSX.Element {
+  const { t } = useTranslation(["common"]);
+  return (
+    <AlertDialogFooter>
+      <AlertDialogCancel onClick={onCancel}>
+        {t("common:cancel")}
+      </AlertDialogCancel>
+      <AlertDialogAction
+        className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+        onClick={onConfirm}
+      >
+        {t("common:delete")}
+      </AlertDialogAction>
+    </AlertDialogFooter>
+  );
+}

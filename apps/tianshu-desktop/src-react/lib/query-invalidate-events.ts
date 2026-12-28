@@ -85,6 +85,9 @@ export function registerQueryInvalidation(client: QueryClient): void {
   };
   on(GRAPH_CHANGED_EVENT, () => {
     void client.invalidateQueries({ queryKey: ["orchestration"] });
+    // 镜像三列写过也会发这个事件（发布 / 拉取 / 同步落地，graph-team-library-ipc）：
+    // 列表的镜像状态（「来自中心」/ 行菜单的显隐）跟着重取——键固定不带图 id
+    void client.invalidateQueries({ queryKey: ["graphTeamLibrary", "status"] });
     invalidateRunSessions();
   });
   on(AUTOMATION_CHANGED_EVENT, invalidateAutomation);

@@ -288,6 +288,37 @@ describe("TeamPanel 五态状态机", () => {
     expect(screen.queryByTestId("team-invite-section")).toBeNull();
     expect(screen.queryByTestId("team-activity")).toBeNull();
   });
+
+  it("活动流：工作流团队共享的五个审计动作走文案键，不回退裸动作名（Task 3 → Task 7 带走）", async () => {
+    const actions = [
+      "graphPublish",
+      "graphPull",
+      "graphSync",
+      "graphDelete",
+      "graphRollback",
+    ];
+    stubInvoke({
+      "server:teamInfo": envelope({ claimed: true, role: "owner" }),
+      "server:teamMemberList": envelope(ROSTER),
+      "server:teamActivity": envelope(
+        actions.map((action, index) => ({
+          id: `log-g${index}`,
+          memberId: "m-owner",
+          action,
+          detail: null,
+          createdAt: "2026-12-28T00:00:00.000Z",
+        })),
+      ),
+    });
+    renderPanel(conn());
+    await screen.findByTestId("team-activity-row-log-g0");
+    for (const [index, action] of actions.entries()) {
+      const row = screen.getByTestId(`team-activity-row-log-g${index}`);
+      expect(row.textContent).toContain(
+        `ai:server.team.activityAction.${action}`,
+      );
+    }
+  });
 });
 
 describe("主机页入口门控（capability 判定用运行时上报值）", () => {

@@ -1743,6 +1743,112 @@
         "inputsChanged": "{{label}}: changed {{names}}",
         "none": "No changes"
       }
+    },
+    "team": {
+      "menu": "Team sharing",
+      "menuPublish": "Publish to team",
+      "menuSync": "Sync to team",
+      "menuPullUpdate": "Pull update",
+      "menuCentralVersions": "Team version history",
+      "centralBadge": "From team",
+      "pullAction": "Pull from team",
+      "noConnection": "Connect to a headless server first",
+      "unsupported": "This server does not support team workflow sharing",
+      "listSep": ", ",
+      "published": "Published {{count}} workflow(s) to the team",
+      "publishedWithReused": "Published {{count}} workflow(s) to the team ({{reused}} of them reused an identical entry already in the team library)",
+      "publishFailed": "Publish failed: {{message}}",
+      "publish": {
+        "title": "Publish to team: confirm embedded secrets",
+        "explain": "The workflows below embed secret fields. Once checked, the item goes into the team library with the workflow, visible to everyone and kept in every version snapshot; remove anything you do not want to share from the workflow before publishing again.",
+        "unconfirmed": "These secrets are unconfirmed — confirm carrying them or remove them first",
+        "confirm": "Confirm and publish",
+        "blocked": {
+          "GRAPH_LIB_CLOSURE_MISSING": "A referenced workflow no longer exists locally, cannot publish: {{names}}",
+          "GRAPH_LIB_CLOSURE_CYCLE": "The workflows reference each other in a cycle, cannot publish: {{names}}",
+          "GRAPH_LIB_NAME_TAKEN": "The team already has a workflow with this name, rename it and try again: {{names}}",
+          "GRAPH_LIB_SUBGRAPH_CONFLICT": "A referenced sub-workflow was updated by someone else in the team, sync or pull it first: {{names}}",
+          "GRAPH_LIB_SUBGRAPH_UNPUBLISHED": "A referenced sub-workflow has not been published to the team yet: {{names}}",
+          "GRAPH_LIB_NOT_FOUND": "The team entry no longer exists: {{names}}",
+          "unknown": "The team workflow library refused this publish ({{code}}): {{names}}"
+        }
+      },
+      "secretRule": {
+        "http": {
+          "auth": {
+            "basic": {
+              "password": "Basic password"
+            },
+            "bearer": {
+              "token": "Bearer token"
+            },
+            "header": {
+              "value": "Custom auth header value"
+            },
+            "acs3": {
+              "accessKeySecret": "ACS3 AccessKeySecret"
+            }
+          },
+          "headers": {
+            "value": "Sensitive request header"
+          },
+          "query": {
+            "value": "Sensitive query parameter"
+          },
+          "url": {
+            "userinfo": "Credentials embedded in the URL"
+          }
+        },
+        "email": {
+          "password": "SMTP password"
+        },
+        "notify": {
+          "webhookUrl": "Webhook URL"
+        },
+        "database": {
+          "direct": {
+            "host": "Database host (direct)",
+            "username": "Database user (direct)",
+            "password": "Database password (direct)"
+          }
+        }
+      },
+      "pull": {
+        "title": "Pull from team",
+        "loading": "Loading the team workflow library…",
+        "loadFailed": "Failed to load the team workflow library: {{message}}",
+        "empty": "The team workflow library is empty",
+        "pullButton": "Pull",
+        "versionLabel": "v{{version}}",
+        "modifiedBy": "Last modified by ",
+        "summary": "Pulled {{count}} workflow(s) ({{created}} new / {{updated}} updated)",
+        "rebindTitle": "These nodes need a check / rebinding",
+        "rebindEmpty": "No nodes need rebinding",
+        "rebindItem": "{{graph}} › {{node}} › {{kind}} › #{{id}}",
+        "rebindHit": "An entry with this id exists locally — check it is the same model or data source",
+        "rebindMissing": "Not present locally, rebind it",
+        "rebindLocalPath": "An absolute local path means nothing on someone else's machine, rewrite it",
+        "pullFailed": "Pull failed: {{message}}",
+        "deleteTitle": "Delete the team workflow?",
+        "deleteBody": "“{{name}}” will be deleted from the team; copies already pulled to each member's machine are not affected.",
+        "deleted": "Deleted the team workflow “{{name}}”",
+        "deleteForbidden": "No permission to delete this team entry (creator or owner only)",
+        "deleteInUse": "Referenced by these workflows and cannot be deleted: {{names}}",
+        "deleteGone": "The team entry no longer exists",
+        "deleteFailed": "Delete failed: {{message}}",
+        "blocked": {
+          "GRAPH_LIB_CLOSURE_MISSING": "The team is missing a referenced workflow, cannot pull: {{names}}",
+          "GRAPH_LIB_CLOSURE_CYCLE": "The team workflows reference each other in a cycle, cannot pull: {{names}}",
+          "GRAPH_LIB_NOT_FOUND": "The team entry no longer exists: {{names}}",
+          "unknown": "The team workflow library refused this pull ({{code}}): {{names}}"
+        }
+      },
+      "rebindKind": {
+        "model": "Model",
+        "provider": "Provider",
+        "dataSource": "Data source",
+        "localPath": "Local path"
+      }
     }
   },
   "panel": {

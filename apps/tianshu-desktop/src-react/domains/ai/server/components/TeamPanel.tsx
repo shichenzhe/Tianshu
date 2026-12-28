@@ -54,7 +54,8 @@ type TeamPhase =
   | "owner"
   | "member";
 
-/** 已知活动动作的文案键（未知动作（战线 2 扩枚举）回退原文） */
+/** 已知活动动作的文案键（未知动作（战线 2 扩枚举）回退原文）。graph* 五个是
+ *  工作流团队共享批的审计动作（Task 3 → Task 7 带走） */
 const ACTIVITY_ACTION_KEYS: Record<string, string> = {
   claimOwner: "claimOwner",
   inviteCreate: "inviteCreate",
@@ -64,6 +65,11 @@ const ACTIVITY_ACTION_KEYS: Record<string, string> = {
   rename: "rename",
   authFail: "authFail",
   forbidden: "forbidden",
+  graphPublish: "graphPublish",
+  graphPull: "graphPull",
+  graphSync: "graphSync",
+  graphDelete: "graphDelete",
+  graphRollback: "graphRollback",
 };
 
 /** claim/join 成功后的连接行回填：拆运行态字段，携 memberAk 落库

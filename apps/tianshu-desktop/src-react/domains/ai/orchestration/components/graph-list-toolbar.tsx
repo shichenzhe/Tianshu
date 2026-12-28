@@ -6,10 +6,12 @@
  * 这里不持状态：回调都由页面给；模板下拉是页面渲染好的节点（经 prop 传进来，免得
  * 两个文件互相 import）。搜索框与输入法合成处理引 uitest 域的 SearchBox 与
  * SearchInputState——文字、写回、合成与失焦的回调都在页面给的搜索状态里。
+ * 「从团队拉取」（工作流团队共享批 Task 7，裁定 P-17）只在本地主机出：远程主机的
+ * 工作流不出共享面（设计 §8）；没连接 / 旧服务端由页面在按钮回调里 toast。
  */
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import { useTranslation } from "react-i18next";
-import { ListChecks, Plus, Upload } from "lucide-react";
+import { CloudDownload, ListChecks, Plus, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SearchBox } from "@/domains/ai/uitest/components/search-box";
 import { HOVER_CLASS } from "@/domains/ai/uitest/components/ui-classes";
@@ -25,6 +27,10 @@ export interface GraphListToolbarProps {
   onImport: () => void;
   /** 进出批量模式 */
   onToggleBatch: () => void;
+  /** 「从团队拉取」：打开中心工作流库浏览（给了且不在远程主机才出） */
+  onPull?: () => void;
+  /** 「从团队拉取」按钮的元素（对话框关框后焦点还给它） */
+  pullButtonRef?: Ref<HTMLButtonElement>;
   /** 模板创建下拉（页面渲染好传进来） */
   templateMenu: ReactNode;
   search: SearchInputState;
@@ -42,6 +48,17 @@ interface BatchModeButtonProps {
   onToggle: () => void;
 }
 
+/** 「从团队拉取」与「批量管理」两个入口的入参（都只在本地主机出） */
+type ListActionsProps = Pick<
+  GraphListToolbarProps,
+  | "graphCount"
+  | "remote"
+  | "batchMode"
+  | "onToggleBatch"
+  | "onPull"
+  | "pullButtonRef"
+>;
+
 export function GraphListToolbar(props: GraphListToolbarProps) {
   return (
     <div className="flex items-center gap-2">
@@ -51,14 +68,50 @@ export function GraphListToolbar(props: GraphListToolbarProps) {
         onImport={props.onImport}
         templateMenu={props.templateMenu}
       />
+      <ListActions {...props} />
+      <GraphSearchBox search={props.search} />
+    </div>
+  );
+}
+
+/** 新建入口之后、搜索框之前：「从团队拉取」（页面给了入口）与「批量管理」（有图） */
+function ListActions(props: ListActionsProps) {
+  return (
+    <>
+      {!props.remote && props.onPull && (
+        <TeamPullButton ref={props.pullButtonRef} onPull={props.onPull} />
+      )}
       {props.graphCount > 0 && !props.remote && (
         <BatchModeButton
           batchMode={props.batchMode}
           onToggle={props.onToggleBatch}
         />
       )}
-      <GraphSearchBox search={props.search} />
-    </div>
+    </>
+  );
+}
+
+interface TeamPullButtonProps {
+  onPull: () => void;
+  /** 对话框关框后焦点还到这颗按钮 */
+  ref?: Ref<HTMLButtonElement>;
+}
+
+/** 「从团队拉取」：打开中心工作流库浏览（次级按钮，悬停效果走规范那一串）。
+ *  ref 给页面：对话框关框后焦点还到这颗按钮（空态与工具栏两处各一颗，互斥出现） */
+export function TeamPullButton({ onPull, ref }: TeamPullButtonProps) {
+  const { t } = useTranslation(["chat"]);
+  return (
+    <Button
+      ref={ref}
+      variant="outline"
+      size="sm"
+      className={HOVER_CLASS}
+      onClick={onPull}
+    >
+      <CloudDownload className="h-4 w-4 mr-1" />
+      {t("chat:orchestration.team.pullAction")}
+    </Button>
   );
 }
 

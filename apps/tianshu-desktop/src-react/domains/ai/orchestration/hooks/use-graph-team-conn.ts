@@ -24,6 +24,8 @@ export interface GraphTeamConn {
   connId: string | null;
   /** 目标连接是不支持工作流团队共享的旧服务端 */
   unsupported: boolean;
+  /** 连接清单还在读（首屏的一瞬）：此刻 connId 为空不算「没连接」——动作前置静默、入口禁用 */
+  loading: boolean;
 }
 
 /** 能力门：上报了能力清单且不含 graphLibrary → 不支持 */
@@ -37,11 +39,13 @@ export function graphLibraryUnsupported(
 
 function teamConnOf(
   connections: Parameters<typeof firstTeamConnection>[0],
+  loading: boolean,
 ): GraphTeamConn {
   const conn = firstTeamConnection(connections);
   return {
     connId: conn?.id ?? null,
     unsupported: conn !== null && graphLibraryUnsupported(conn.capabilities),
+    loading,
   };
 }
 
@@ -52,8 +56,10 @@ export function useGraphTeamConn(enabled = true): GraphTeamConn {
     queryFn: () => ServerApi.listConnections(),
     enabled,
   });
+  // 不取的查询永远 pending：loading 只在真的在读时为真
+  const loading = enabled && connsQuery.isPending;
   return useMemo(
-    () => teamConnOf(connsQuery.data?.connections),
-    [connsQuery.data],
+    () => teamConnOf(connsQuery.data?.connections, loading),
+    [connsQuery.data, loading],
   );
 }

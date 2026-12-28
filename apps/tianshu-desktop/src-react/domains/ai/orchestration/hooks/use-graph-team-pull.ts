@@ -32,12 +32,11 @@ import {
   failedText,
   joinNames,
   teamConnIdOrToast,
+  TEAM_KEYS,
 } from "../lib/graph-team-messages";
 import type { GraphTeamConn } from "./use-graph-team-conn";
 import { invalidateGraphTeamWrites } from "./use-graph-team-library";
 import { useInFlight } from "./use-in-flight";
-
-const KEYS = "chat:orchestration.team";
 
 // ─── 拉取 ───
 
@@ -50,7 +49,10 @@ export interface GraphPullDone {
 export interface GraphTeamPull {
   /** 最近一次拉取的结果（对话框按开合条件挂载，关框即随组件卸掉） */
   result: GraphPullDone | null;
+  /** 有一个拉取在途（所有「拉取」按钮禁用——守卫是全局的） */
   pulling: boolean;
+  /** 在途的是哪一条（只有它的按钮转圈） */
+  pullingId: string | null;
   pull: (centralId: string) => Promise<void>;
 }
 
@@ -72,54 +74,84 @@ function reportPullOutcome(
   if ("detached" in outcome) {
     // 只有带了 mirrorGraphId 的拉取更新才会 detach（hooks/use-graph-team-pull-update）；
     // 这里的「拉取」不带它，正常拿不到这个结局——拿到了按同一句提示、照样失效
-    toast.warning(ctx.t(`${KEYS}.sync.detached`));
+    toast.warning(ctx.t(`${TEAM_KEYS}.sync.detached`));
     return true;
   }
   onDone({ pulled: outcome.pulled, rebind: outcome.rebind });
   return true;
 }
 
-/** 一次拉取：结局处理，最后失效（写过才失效） */
+/** 发请求并处理结局；回「有没有写过」（落地在中途抛错之前可能已经发生：抛错照样算写过） */
+async function pullAndReport(
+  centralId: string,
+  connId: string,
+  ctx: ActionContext,
+  hooks: PullHooks,
+): Promise<boolean> {
+  try {
+    const outcome = await GraphTeamLibraryApi.pull(centralId, connId);
+    return reportPullOutcome(ctx, outcome, hooks.setResult);
+  } catch (e) {
+    toast.error(failedText(ctx.t, `${TEAM_KEYS}.pull.pullFailed`, e));
+    return true;
+  }
+}
+
+/** 一次拉取：在途期间记下是哪一条（只让它转圈），最后失效（写过才失效） */
 async function runPull(
   centralId: string,
   connId: string,
   ctx: ActionContext,
-  onDone: (result: GraphPullDone) => void,
+  hooks: PullHooks,
 ): Promise<void> {
+  hooks.setPullingId(centralId);
   let wrote = false;
   try {
-    const outcome = await GraphTeamLibraryApi.pull(centralId, connId);
-    wrote = reportPullOutcome(ctx, outcome, onDone);
-  } catch (e) {
-    // 落地（建行 / 改行）在中途抛错之前可能已经发生：照样失效
-    wrote = true;
-    toast.error(failedText(ctx.t, `${KEYS}.pull.pullFailed`, e));
+    wrote = await pullAndReport(centralId, connId, ctx, hooks);
   } finally {
+    hooks.setPullingId(null);
     if (wrote) {
       await invalidateGraphTeamWrites(ctx.queryClient);
     }
   }
 }
 
-/** 拉取的数据面：结果、在途标记、入口 */
+/** 拉取的数据面自己的两个 setState */
+interface PullHooks {
+  setResult: (result: GraphPullDone) => void;
+  setPullingId: (centralId: string | null) => void;
+}
+
+/** 入口的依赖 */
+interface PullDeps extends ActionContext {
+  conn: GraphTeamConn;
+  wrap: (task: () => Promise<void>) => Promise<void>;
+  hooks: PullHooks;
+}
+
+/** 入口：前置 → 包在在途守卫里跑（被守卫挡下的那次不会把别的行标成在途） */
+async function pullEntry(centralId: string, deps: PullDeps): Promise<void> {
+  const connId = teamConnIdOrToast(deps.conn, deps.t);
+  if (connId === null) {
+    return;
+  }
+  await deps.wrap(() => runPull(centralId, connId, deps, deps.hooks));
+}
+
+/** 拉取的数据面：结果、在途标记（全局 + 是哪一条）、入口 */
 export function useGraphTeamPull(conn: GraphTeamConn): GraphTeamPull {
   const { t } = useTranslation(["chat"]);
   const queryClient = useQueryClient();
   const { value: pulling, wrap } = useInFlight();
   const [result, setResult] = useState<GraphPullDone | null>(null);
+  const [pullingId, setPullingId] = useState<string | null>(null);
+  const hooks: PullHooks = { setResult, setPullingId };
+  const deps: PullDeps = { conn, t, queryClient, wrap, hooks };
   const pull = useCallback(
-    async (centralId: string) => {
-      const connId = teamConnIdOrToast(conn, t);
-      if (connId === null) {
-        return;
-      }
-      await wrap(() =>
-        runPull(centralId, connId, { t, queryClient }, setResult),
-      );
-    },
+    (centralId: string) => pullEntry(centralId, deps),
     [conn, t, queryClient, wrap],
   );
-  return { result, pulling, pull };
+  return { result, pulling, pullingId, pull };
 }
 
 // ─── 删除中心条目 ───
@@ -152,8 +184,8 @@ function inUseText(
 ): string {
   const names = referrerNamesOf(entries ?? [], centralId);
   return names.length > 0
-    ? t(`${KEYS}.pull.deleteInUse`, { names: joinNames(t, names) })
-    : t(`${KEYS}.pull.deleteFailed`, { message: "GRAPH_LIB_IN_USE" });
+    ? t(`${TEAM_KEYS}.pull.deleteInUse`, { names: joinNames(t, names) })
+    : t(`${TEAM_KEYS}.pull.deleteFailed`, { message: "GRAPH_LIB_IN_USE" });
 }
 
 /** 删除失败的回执：三个机器可判的状态各有专用句 */
@@ -165,16 +197,16 @@ function deleteFailureText(
 ): string {
   if (e instanceof GraphLibraryRequestError) {
     if (e.status === 403) {
-      return t(`${KEYS}.pull.deleteForbidden`);
+      return t(`${TEAM_KEYS}.pull.deleteForbidden`);
     }
     if (e.status === 404) {
-      return t(`${KEYS}.pull.deleteGone`);
+      return t(`${TEAM_KEYS}.pull.deleteGone`);
     }
     if (e.status === 409 && e.code === "GRAPH_LIB_IN_USE") {
       return inUseText(t, entries, entry.id);
     }
   }
-  return failedText(t, `${KEYS}.pull.deleteFailed`, e);
+  return failedText(t, `${TEAM_KEYS}.pull.deleteFailed`, e);
 }
 
 async function runDelete(
@@ -189,7 +221,7 @@ async function runDelete(
     toast.error(deleteFailureText(ctx.t, e, entry, entries));
     return;
   }
-  toast.success(ctx.t(`${KEYS}.pull.deleted`, { name: entry.name }));
+  toast.success(ctx.t(`${TEAM_KEYS}.pull.deleted`, { name: entry.name }));
   await ctx.queryClient.invalidateQueries({
     queryKey: graphTeamCentralListKey(connId),
   });

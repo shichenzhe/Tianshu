@@ -12,6 +12,9 @@
  *   有连接才开框。
  * - conflictPullUpdate：冲突对话框的「确认拉取更新」——框内已二次确认，关掉冲突框直接
  *   走拉取更新（焦点去向沿用冲突框记下的「⋯」触发器）。
+ * - 文案函数只有一个源：页面给的 options.t 用于拉取入口前置；发布 / 同步 / 拉取更新 /
+ *   拉取对话框各数据面自己 useTranslation(["chat"])——同一个 i18n 实例、同一份资源，
+ *   不是第二套翻译。
  */
 import { useCallback, useMemo, useState } from "react";
 import type { TFunction } from "i18next";
@@ -37,8 +40,11 @@ import {
 import { useGraphTeamSync, type GraphTeamSync } from "./use-graph-team-sync";
 
 export interface GraphTeamFace {
-  /** 目标连接与能力门 */
+  /** 目标连接与能力门（loading：连接清单还在读——入口禁用、前置静默） */
   conn: GraphTeamConn;
+  /** 某一行的镜像状态行（不是本人的 / 不存在的图、或状态未到位时 undefined）——
+   *  中心版本链对话框（Task 9）从这里取 centralId，不必再接线 */
+  statusOf: GraphTeamStates["statusOf"];
   /** 给表格的团队共享面；远程主机为 undefined */
   table: GraphTableTeamProps | undefined;
   publish: GraphTeamPublish;
@@ -77,7 +83,12 @@ export function useGraphTeamFace(options: GraphTeamFaceOptions): GraphTeamFace {
   const library = useTeamLibrary(options);
   const actions = useTeamActions(library);
   const pull = usePullDialog(library.conn, options.t);
-  return { conn: library.conn, ...actions, ...pull };
+  return {
+    conn: library.conn,
+    statusOf: library.statusOf,
+    ...actions,
+    ...pull,
+  };
 }
 
 /** 连接与能力门 + 镜像状态 / 中心列表两个查询（远程主机 enabled 为假，都不取） */
@@ -102,6 +113,7 @@ function useTeamActions(library: TeamLibrary): TeamActions {
   const table = useTeamTable(
     library.enabled,
     library.stateOf,
+    conn.loading,
     publish.publish,
     sync.sync,
     pullUpdate.request,
@@ -114,6 +126,7 @@ function useTeamActions(library: TeamLibrary): TeamActions {
 function useTeamTable(
   enabled: boolean,
   stateOf: GraphTableTeamProps["stateOf"],
+  loading: boolean,
   publish: GraphTeamPublish["publish"],
   sync: GraphTeamSync["sync"],
   requestPullUpdate: GraphTeamPullUpdate["request"],
@@ -121,9 +134,9 @@ function useTeamTable(
   return useMemo(
     () =>
       enabled
-        ? teamTableOf(stateOf, publish, sync, requestPullUpdate)
+        ? teamTableOf(stateOf, loading, publish, sync, requestPullUpdate)
         : undefined,
-    [enabled, stateOf, publish, sync, requestPullUpdate],
+    [enabled, stateOf, loading, publish, sync, requestPullUpdate],
   );
 }
 
@@ -158,15 +171,17 @@ function usePullDialog(
 }
 
 /** 表格的入口对象：行状态 + 「发布到团队」「同步到团队」「拉取更新」（都带关框后的焦点去向）；
- *  「拉取更新」按行状态决定确认句（两边都改带丢改动的警告） */
+ *  「拉取更新」按行状态决定确认句（两边都改带丢改动的警告）；连接清单还在读时触发器禁用 */
 function teamTableOf(
   stateOf: GraphTableTeamProps["stateOf"],
+  loading: boolean,
   publish: GraphTeamPublish["publish"],
   sync: GraphTeamSync["sync"],
   requestPullUpdate: GraphTeamPullUpdate["request"],
 ): GraphTableTeamProps {
   return {
     stateOf,
+    loading,
     onPublish: (graph: GraphRecord, options?: GraphRowMenuOpenOptions) =>
       void publish(graph, options),
     onSync: (graph: GraphRecord, options?: GraphRowMenuOpenOptions) =>

@@ -2,8 +2,9 @@
 /**
  * 发布确认对话框（工作流团队共享批 Task 7，设计 §6.6；裁定 P-10 / P-37）：发布闸
  * 列出的内嵌密钥字段，按图分组、每项一个默认不勾的复选框。
- * - 每项：复选框 + 节点名 + 规则文案（按 hit.rule 走 chat:orchestration.team.secretRule
- *   .<rule>，没登记的 rule 原样显示 rule 键）+ 等宽的字段路径（键值清单条目带下标）。
+ * - 每项：复选框 + 「<种类> 节点「<节点名>」」（种类文案复用编辑器的 kind 标签）+ 规则文案
+ *   （按 hit.rule 走 chat:orchestration.team.secretRule.<rule>，没登记的 rule 原样显示
+ *   rule 键）+ 等宽的字段路径（键值清单条目带下标）。
  * - 放行：有一项没勾「确认并发布」就禁用，底下出「以下密钥未确认——确认携带或先
  *   移除」；全部勾选才放开。确认 = 全部列出项都携带（通道只收一个布尔，没有「只带
  *   一部分」）。说明句里明说勾选的后果（全员可见并进版本快照）。
@@ -33,6 +34,8 @@ import {
   POPOVER_CLASS,
 } from "@/domains/ai/uitest/components/ui-classes";
 import type { GraphTeamSecretHit } from "../api/graph-team-library.api";
+import { nodeKindLabelKey, type NodeKind } from "../lib/graph-editor-model";
+import { TEAM_KEYS } from "../lib/graph-team-messages";
 
 export interface GraphPublishDialogProps {
   open: boolean;
@@ -46,8 +49,6 @@ export interface GraphPublishDialogProps {
   /** 关框后焦点还给谁（经菜单项打开的对话框要显式给「⋯」触发器） */
   returnFocusTo?: ReturnFocusTarget;
 }
-
-const KEYS = "chat:orchestration.team";
 
 /** 一行密钥：清单项 + 稳定键 */
 interface SecretRow {
@@ -181,8 +182,8 @@ function PublishHeader(): JSX.Element {
   const { t } = useTranslation(["chat"]);
   return (
     <DialogHeader>
-      <DialogTitle>{t(`${KEYS}.publish.title`)}</DialogTitle>
-      <DialogDescription>{t(`${KEYS}.publish.explain`)}</DialogDescription>
+      <DialogTitle>{t(`${TEAM_KEYS}.publish.title`)}</DialogTitle>
+      <DialogDescription>{t(`${TEAM_KEYS}.publish.explain`)}</DialogDescription>
     </DialogHeader>
   );
 }
@@ -236,25 +237,39 @@ function SecretRowItem({ row, view }: SecretRowItemProps): JSX.Element {
   const { t } = useTranslation(["chat"]);
   const { hit } = row;
   const ruleLabel = ruleLabelOf(t, hit.rule);
+  const nodeRef = nodeRefOf(t, hit);
   return (
     <li className="flex items-start gap-2 text-sm">
       <SecretCheckbox
-        label={`${hit.nodeName} ${ruleLabel}`}
+        label={`${nodeRef} ${ruleLabel}`}
         checked={view.checked.has(row.key)}
         onToggle={() => view.toggle(row.key)}
       />
-      <SecretRowText hit={hit} ruleLabel={ruleLabel} />
+      <SecretRowText
+        nodeRef={nodeRef}
+        ruleLabel={ruleLabel}
+        path={hit.fieldPath}
+      />
     </li>
   );
 }
 
 /** 规则文案：按 rule 走文案键，没登记的 rule 原样显示键（裁定 P-37） */
 function ruleLabelOf(t: TFunction, rule: string): string {
-  return t(`${KEYS}.secretRule.${rule}`, { defaultValue: rule });
+  return t(`${TEAM_KEYS}.secretRule.${rule}`, { defaultValue: rule });
+}
+
+/** 节点的指称：「<种类> 节点「<节点名>」」（设计 §6.6 的例子「http 节点「调用 XX」」）；
+ *  种类文案复用编辑器的 chat:orchestration.editor.kind<Kind>（nodeKindLabelKey） */
+function nodeRefOf(t: TFunction, hit: GraphTeamSecretHit): string {
+  return t(`${TEAM_KEYS}.publish.nodeRef`, {
+    kind: t(nodeKindLabelKey(hit.nodeKind as NodeKind)),
+    node: hit.nodeName,
+  });
 }
 
 interface SecretCheckboxProps {
-  /** 可访问名 = 节点名 + 规则文案 */
+  /** 可访问名 = 节点指称 + 规则文案 */
   label: string;
   checked: boolean;
   onToggle: () => void;
@@ -276,18 +291,23 @@ function SecretCheckbox({
 }
 
 interface SecretRowTextProps {
-  hit: GraphTeamSecretHit;
+  nodeRef: string;
   ruleLabel: string;
+  path: string;
 }
 
-/** 节点名 + 规则文案 + 等宽的字段路径 */
-function SecretRowText({ hit, ruleLabel }: SecretRowTextProps): JSX.Element {
+/** 节点指称 + 规则文案 + 等宽的字段路径 */
+function SecretRowText({
+  nodeRef,
+  ruleLabel,
+  path,
+}: SecretRowTextProps): JSX.Element {
   return (
     <>
-      <span className="font-medium text-foreground">{hit.nodeName}</span>
+      <span className="font-medium text-foreground">{nodeRef}</span>
       <span className="text-muted-foreground">{ruleLabel}</span>
       <code className="break-all font-mono text-xs text-muted-foreground">
-        {hit.fieldPath}
+        {path}
       </code>
     </>
   );
@@ -319,7 +339,7 @@ function UnconfirmedNotice({ id }: { id: string }): JSX.Element {
   const { t } = useTranslation(["chat"]);
   return (
     <p id={id} className="text-sm text-destructive">
-      {t(`${KEYS}.publish.unconfirmed`)}
+      {t(`${TEAM_KEYS}.publish.unconfirmed`)}
     </p>
   );
 }
@@ -346,7 +366,7 @@ function ConfirmPublishButton({
       {view.publishing && (
         <Loader2 className="animate-spin" aria-hidden="true" />
       )}
-      {t(`${KEYS}.publish.confirm`)}
+      {t(`${TEAM_KEYS}.publish.confirm`)}
     </Button>
   );
 }

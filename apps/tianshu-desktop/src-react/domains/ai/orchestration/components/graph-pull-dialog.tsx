@@ -41,7 +41,6 @@ import {
 } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { formatDateTime } from "@/domains/ai/automation/lib/run-display";
-import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import type { GraphLibraryEntry } from "@tianshu/protocol";
 import { useReturnFocus } from "@/domains/ai/uitest/hooks/use-return-focus";
 import type { ReturnFocusTarget } from "@/domains/ai/uitest/hooks/use-return-focus";
@@ -63,6 +62,7 @@ import {
 } from "../hooks/use-graph-team-pull";
 import type { GraphPullResultOnly } from "../hooks/use-graph-team-pull-update";
 import { useGraphTeamCentralList } from "../hooks/use-graph-team-library";
+import { errorText, TEAM_KEYS } from "../lib/graph-team-messages";
 
 /** 两种模式共有的：开合受控 */
 interface GraphPullDialogOpenProps {
@@ -89,8 +89,6 @@ interface GraphPullResultOnlyProps {
 
 export type GraphPullDialogProps = GraphPullDialogOpenProps &
   (GraphPullBrowseProps | GraphPullResultOnlyProps);
-
-const KEYS = "chat:orchestration.team";
 
 const STATE_CLASS =
   "flex items-center justify-center gap-2 p-6 text-center text-sm text-muted-foreground";
@@ -259,11 +257,12 @@ function PullDialogBody({ view }: { view: PullView }): JSX.Element {
   return (
     <>
       <DialogHeader>
-        <DialogTitle>{t(`${KEYS}.pull.title`)}</DialogTitle>
+        <DialogTitle>{t(`${TEAM_KEYS}.pull.title`)}</DialogTitle>
       </DialogHeader>
       <CentralList
         list={view.list}
         pulling={view.pull.pulling}
+        pullingId={view.pull.pullingId}
         onPull={(entry) => void view.pull.pull(entry.id)}
         onDelete={view.del.request}
       />
@@ -274,9 +273,10 @@ function PullDialogBody({ view }: { view: PullView }): JSX.Element {
 
 // ---- 列表 ----
 
-/** 行的两个动作 */
+/** 行的两个动作（在途：全局一个守卫——所有「拉取」禁用；pullingId = 只有它在转圈的那条） */
 interface CentralRowActions {
   pulling: boolean;
+  pullingId: string | null;
   onPull: (entry: GraphLibraryEntry) => void;
   onDelete: (
     entry: GraphLibraryEntry,
@@ -316,7 +316,7 @@ function LoadingList(): JSX.Element {
         className="h-4 w-4 animate-spin text-primary"
         aria-hidden="true"
       />
-      <span>{t(`${KEYS}.pull.loading`)}</span>
+      <span>{t(`${TEAM_KEYS}.pull.loading`)}</span>
     </div>
   );
 }
@@ -338,12 +338,12 @@ function ListLoadError({ list }: { list: CentralListQuery }): JSX.Element {
   );
 }
 
-/** 失败原因那一句 */
+/** 失败原因那一句（api 层只抛码：协议不符走文案键，其余经 errorText） */
 function LoadErrorMessage({ error }: { error: unknown }): JSX.Element {
   const { t } = useTranslation(["chat"]);
   return (
     <p className="text-sm text-destructive">
-      {t(`${KEYS}.pull.loadFailed`, { message: mapIpcError(error) })}
+      {t(`${TEAM_KEYS}.pull.loadFailed`, { message: errorText(t, error) })}
     </p>
   );
 }
@@ -367,7 +367,7 @@ function ListEmpty(): JSX.Element {
   const { t } = useTranslation(["chat"]);
   return (
     <p data-testid="central-list-empty" className={STATE_CLASS}>
-      {t(`${KEYS}.pull.empty`)}
+      {t(`${TEAM_KEYS}.pull.empty`)}
     </p>
   );
 }
@@ -406,12 +406,14 @@ function CentralRowButtons({
   );
 }
 
-function PullEntryButton({
-  entry,
-  pulling,
-  onPull,
-}: { entry: GraphLibraryEntry } & CentralRowActions): JSX.Element {
+/** 这一行的「拉取」的入参（行 + 在途状态 + 动作） */
+type PullEntryButtonProps = { entry: GraphLibraryEntry } & CentralRowActions;
+
+/** 这一行的「拉取」：有拉取在途就禁用（守卫全局）；只有它是被点的那个才转圈 */
+function PullEntryButton(props: PullEntryButtonProps): JSX.Element {
+  const { entry, pulling, pullingId, onPull } = props;
   const { t } = useTranslation(["chat"]);
+  const spinning = pullingId === entry.id;
   return (
     <Button
       type="button"
@@ -419,10 +421,11 @@ function PullEntryButton({
       variant="outline"
       className={HOVER_CLASS}
       disabled={pulling}
+      aria-busy={spinning || undefined}
       onClick={() => onPull(entry)}
     >
-      {pulling && <Loader2 className="animate-spin" aria-hidden="true" />}
-      {t(`${KEYS}.pull.pullButton`)}
+      {spinning && <Loader2 className="animate-spin" aria-hidden="true" />}
+      {t(`${TEAM_KEYS}.pull.pullButton`)}
     </Button>
   );
 }
@@ -482,7 +485,7 @@ function CentralRowMeta({ entry, t }: CentralRowTextProps): JSX.Element {
       <span
         className={cn(badgeVariants({ variant: "secondary" }), "font-normal")}
       >
-        {t(`${KEYS}.pull.versionLabel`, { version: entry.version })}
+        {t(`${TEAM_KEYS}.pull.versionLabel`, { version: entry.version })}
       </span>
       <CentralModified entry={entry} t={t} />
     </p>
@@ -493,7 +496,7 @@ function CentralRowMeta({ entry, t }: CentralRowTextProps): JSX.Element {
 function CentralModified({ entry, t }: CentralRowTextProps): JSX.Element {
   return (
     <span>
-      {t(`${KEYS}.pull.modifiedBy`)}
+      {t(`${TEAM_KEYS}.pull.modifiedBy`)}
       <span className="ml-1 text-foreground">{entry.lastModifiedBy}</span>
       <span aria-hidden="true"> · </span>
       <span className="tabular-nums">
@@ -515,7 +518,7 @@ function PullResult({ result }: { result: GraphPullDone }): JSX.Element {
     >
       <PullSummary result={result} />
       <h4 className="mt-2 text-sm font-medium text-foreground">
-        {t(`${KEYS}.pull.rebindTitle`)}
+        {t(`${TEAM_KEYS}.pull.rebindTitle`)}
       </h4>
       <RebindList items={result.rebind} />
     </section>
@@ -528,7 +531,7 @@ function PullSummary({ result }: { result: GraphPullDone }): JSX.Element {
   const created = result.pulled.filter((item) => item.created).length;
   return (
     <p className="text-sm font-medium text-foreground">
-      {t(`${KEYS}.pull.summary`, {
+      {t(`${TEAM_KEYS}.pull.summary`, {
         count: result.pulled.length,
         created,
         updated: result.pulled.length - created,
@@ -560,7 +563,7 @@ function RebindEmpty(): JSX.Element {
   const { t } = useTranslation(["chat"]);
   return (
     <p className="mt-1 text-sm text-muted-foreground">
-      {t(`${KEYS}.pull.rebindEmpty`)}
+      {t(`${TEAM_KEYS}.pull.rebindEmpty`)}
     </p>
   );
 }
@@ -570,36 +573,44 @@ interface RebindItemProps {
   index: number;
 }
 
-/** 重绑清单的一项：图 › 节点 › 引用种类 › #id + 一句提示 */
+/** 一项的指称：图 › 节点 › 引用种类（ › #id——本机路径项没有本地 id，不出这一段） */
+function rebindItemText(t: TFunction, item: GraphTeamRebindHit): string {
+  const params = {
+    graph: item.graphName,
+    node: item.nodeName,
+    kind: rebindKindLabel(t, item.kind),
+  };
+  return item.kind === "localPath"
+    ? t(`${TEAM_KEYS}.pull.rebindItemNoId`, params)
+    : t(`${TEAM_KEYS}.pull.rebindItem`, {
+        ...params,
+        id: item.refId ?? "—",
+      });
+}
+
+/** 重绑清单的一项：指称 + 一句提示 */
 function RebindItem({ item, index }: RebindItemProps): JSX.Element {
   const { t } = useTranslation(["chat"]);
   return (
     <li data-testid={`rebind-item-${index}`} className="text-sm">
-      <p className="text-foreground">
-        {t(`${KEYS}.pull.rebindItem`, {
-          graph: item.graphName,
-          node: item.nodeName,
-          kind: rebindKindLabel(t, item.kind),
-          id: item.refId ?? "—",
-        })}
-      </p>
+      <p className="text-foreground">{rebindItemText(t, item)}</p>
       <p className="text-xs text-muted-foreground">{rebindHint(t, item)}</p>
     </li>
   );
 }
 
 function rebindKindLabel(t: TFunction, kind: GraphTeamRebindKind): string {
-  return t(`${KEYS}.rebindKind.${kind}`);
+  return t(`${TEAM_KEYS}.rebindKind.${kind}`);
 }
 
 /** 提示句：本机路径跨机器无义；命中提醒核对；缺失提醒重绑 */
 function rebindHint(t: TFunction, item: GraphTeamRebindHit): string {
   if (item.kind === "localPath") {
-    return t(`${KEYS}.pull.rebindLocalPath`);
+    return t(`${TEAM_KEYS}.pull.rebindLocalPath`);
   }
   return item.hit
-    ? t(`${KEYS}.pull.rebindHit`)
-    : t(`${KEYS}.pull.rebindMissing`);
+    ? t(`${TEAM_KEYS}.pull.rebindHit`)
+    : t(`${TEAM_KEYS}.pull.rebindMissing`);
 }
 
 // ---- 删除确认框 ----
@@ -636,9 +647,9 @@ function DeleteConfirmText({ name }: { name: string }): JSX.Element {
   const { t } = useTranslation(["chat"]);
   return (
     <AlertDialogHeader>
-      <AlertDialogTitle>{t(`${KEYS}.pull.deleteTitle`)}</AlertDialogTitle>
+      <AlertDialogTitle>{t(`${TEAM_KEYS}.pull.deleteTitle`)}</AlertDialogTitle>
       <AlertDialogDescription>
-        {t(`${KEYS}.pull.deleteBody`, { name })}
+        {t(`${TEAM_KEYS}.pull.deleteBody`, { name })}
       </AlertDialogDescription>
     </AlertDialogHeader>
   );

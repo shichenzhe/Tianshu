@@ -344,7 +344,11 @@ export default function GraphListView({
                 <Upload className="h-4 w-4 mr-1" />
                 {t("chat:orchestration.importAction")}
               </Button>
-              <TeamPullButton ref={pullButtonRef} onPull={team.openPull} />
+              <TeamPullButton
+                ref={pullButtonRef}
+                onPull={team.openPull}
+                disabled={team.conn.loading}
+              />
             </>
           )}
         </div>
@@ -368,6 +372,7 @@ export default function GraphListView({
         search={searchInput}
         pullButtonRef={pullButtonRef}
         onPull={team.openPull}
+        pullDisabled={team.conn.loading}
       />
 
       {/* 批量操作栏：全选 + 计数 + 导出（batchMode 时替换工具栏语义） */}

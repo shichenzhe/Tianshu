@@ -102,8 +102,13 @@ describe("发布确认对话框", () => {
       "false",
       "false",
     ]);
-    // 每项：节点名 + 规则文案（按 rule 走 i18n）+ 等宽的字段路径
-    expect(within(box).getAllByText("调用接口")).toHaveLength(2);
+    // 每项：「<种类> 节点「<节点名>」」（种类文案复用编辑器的 kind 标签）+ 规则文案（按 rule 走 i18n）
+    // + 等宽的字段路径
+    expect(within(box).getAllByText("HTTP 节点「调用接口」")).toHaveLength(2);
+    expect(within(box).getByText("邮件 节点「发邮件」")).toBeTruthy();
+    expect(checkboxes()[0].getAttribute("aria-label")).toBe(
+      "HTTP 节点「调用接口」 Bearer Token",
+    );
     expect(within(box).getByText("Bearer Token")).toBeTruthy();
     expect(within(box).getByText("敏感请求头")).toBeTruthy();
     expect(within(box).getByText("SMTP 密码")).toBeTruthy();
@@ -184,6 +189,25 @@ describe("发布确认对话框", () => {
   it("规则文案走 rule → i18n；没登记的 rule 原样显示 rule 键", () => {
     mount({ hits: [hit({ rule: "custom.unknownRule" })] });
     expect(within(dialog()).getByText("custom.unknownRule")).toBeTruthy();
+  });
+
+  it("节点种类文案跟着 nodeKind 走编辑器的 kind 标签（通知 / 数据库）", () => {
+    mount({
+      hits: [
+        hit({
+          nodeName: "发通知",
+          nodeKind: "notify",
+          rule: "notify.webhookUrl",
+        }),
+        hit({
+          nodeName: "查库",
+          nodeKind: "database",
+          rule: "database.direct.host",
+        }),
+      ],
+    });
+    expect(within(dialog()).getByText("通知 节点「发通知」")).toBeTruthy();
+    expect(within(dialog()).getByText("数据库 节点「查库」")).toBeTruthy();
   });
 
   it("关框时 open=false 不渲染任何东西", () => {

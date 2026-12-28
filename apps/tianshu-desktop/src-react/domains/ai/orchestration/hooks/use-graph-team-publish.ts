@@ -32,12 +32,11 @@ import {
   blockedText,
   failedText,
   teamConnIdOrToast,
+  TEAM_KEYS,
 } from "../lib/graph-team-messages";
 import type { GraphTeamConn } from "./use-graph-team-conn";
 import { invalidateGraphTeamWrites } from "./use-graph-team-library";
 import { useInFlight } from "./use-in-flight";
-
-const KEYS = "chat:orchestration.team";
 
 /** 发布确认对话框的一次请求：哪张图、闸列出的密钥、关框后焦点还给谁 */
 export interface GraphPublishConfirm {
@@ -82,12 +81,12 @@ function publishedText(
   reused: GraphTeamLink[],
 ): string {
   if (reused.length > 0) {
-    return t(`${KEYS}.publishedWithReused`, {
+    return t(`${TEAM_KEYS}.publishedWithReused`, {
       count: published.length,
       reused: reused.length,
     });
   }
-  return t(`${KEYS}.published`, { count: published.length });
+  return t(`${TEAM_KEYS}.published`, { count: published.length });
 }
 
 /** 闸之外的结局提示 */
@@ -123,7 +122,7 @@ async function settlePublish(
   try {
     wrote = settleResult(deps.t, await request, onSecretConfirm);
   } catch (e) {
-    toast.error(failedText(deps.t, `${KEYS}.publishFailed`, e));
+    toast.error(failedText(deps.t, `${TEAM_KEYS}.publishFailed`, e));
   } finally {
     if (wrote) {
       await invalidateGraphTeamWrites(deps.queryClient);

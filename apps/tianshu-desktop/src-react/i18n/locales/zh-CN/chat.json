@@ -1754,6 +1754,10 @@
       "pullAction": "从团队拉取",
       "noConnection": "请先连接无头服务端",
       "unsupported": "当前服务端不支持工作流团队共享",
+      "error": {
+        "protocol": "团队工作流库响应不符合协议",
+        "versionConflict": "团队里已有更新的版本（v{{version}}，{{lastModifiedBy}}）"
+      },
       "listSep": "、",
       "published": "已发布到团队：{{count}} 个工作流",
       "publishedWithReused": "已发布到团队：{{count}} 个工作流（其中 {{reused}} 个复用了团队里已有的同内容条目）",
@@ -1763,6 +1767,7 @@
         "explain": "检测到以下密钥字段内嵌在工作流里。勾选后该项随工作流进入团队库，全员可见并进版本快照；不想带去的项请先在工作流里移除，再重新发布。",
         "unconfirmed": "以下密钥未确认——确认携带或先移除",
         "confirm": "确认并发布",
+        "nodeRef": "{{kind}} 节点「{{node}}」",
         "blocked": {
           "GRAPH_LIB_CLOSURE_MISSING": "引用的本地图已不在，无法发布：{{names}}",
           "GRAPH_LIB_CLOSURE_CYCLE": "工作流之间循环引用，无法发布：{{names}}",
@@ -1825,6 +1830,7 @@
         "rebindTitle": "这些节点需要核对 / 重绑",
         "rebindEmpty": "没有需要重绑的节点",
         "rebindItem": "{{graph}} › {{node}} › {{kind}} › #{{id}}",
+        "rebindItemNoId": "{{graph}} › {{node}} › {{kind}}",
         "rebindHit": "本地存在同 id，请核对是否同一模型或数据源",
         "rebindMissing": "本地不存在，请重绑",
         "rebindLocalPath": "本机绝对路径在他人的机器上无意义，请改写",

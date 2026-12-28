@@ -64,7 +64,8 @@ export function useGraphTeamCentralList(
 }
 
 /** 图集合变了：状态查询重取（键固定、id 在查询函数里，React Query 自己不会察觉）。
- *  invalidateQueries 与在途的首次取数去重（cancelRefetch 缺省为假），不重复发 */
+ *  挂载那一次不重复发：此时查询还没有数据，invalidateQueries（refetchQueries 缺省
+ *  cancelRefetch: true）只对已有数据的查询取消重取，对在途的首次取数只是复用 */
 function useRefetchStatusOnGraphsChanged(
   queryClient: QueryClient,
   active: boolean,

@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { SearchBox } from "@/domains/ai/uitest/components/search-box";
 import { HOVER_CLASS } from "@/domains/ai/uitest/components/ui-classes";
 import type { SearchInputState } from "@/domains/ai/uitest/hooks/use-search-input";
+import { TEAM_KEYS } from "../lib/graph-team-messages";
 
 export interface GraphListToolbarProps {
   /** 库内的图数（搜索过滤之前的）：有图才出「批量管理」 */
@@ -31,6 +32,8 @@ export interface GraphListToolbarProps {
   onPull?: () => void;
   /** 「从团队拉取」按钮的元素（对话框关框后焦点还给它） */
   pullButtonRef?: Ref<HTMLButtonElement>;
+  /** 「从团队拉取」禁用（团队连接清单还在读——此刻点了只能被 toast「没连接」） */
+  pullDisabled?: boolean;
   /** 模板创建下拉（页面渲染好传进来） */
   templateMenu: ReactNode;
   search: SearchInputState;
@@ -57,6 +60,7 @@ type ListActionsProps = Pick<
   | "onToggleBatch"
   | "onPull"
   | "pullButtonRef"
+  | "pullDisabled"
 >;
 
 export function GraphListToolbar(props: GraphListToolbarProps) {
@@ -79,7 +83,11 @@ function ListActions(props: ListActionsProps) {
   return (
     <>
       {!props.remote && props.onPull && (
-        <TeamPullButton ref={props.pullButtonRef} onPull={props.onPull} />
+        <TeamPullButton
+          ref={props.pullButtonRef}
+          onPull={props.onPull}
+          disabled={props.pullDisabled}
+        />
       )}
       {props.graphCount > 0 && !props.remote && (
         <BatchModeButton
@@ -95,11 +103,13 @@ interface TeamPullButtonProps {
   onPull: () => void;
   /** 对话框关框后焦点还到这颗按钮 */
   ref?: Ref<HTMLButtonElement>;
+  /** 团队连接清单还在读时禁用 */
+  disabled?: boolean;
 }
 
 /** 「从团队拉取」：打开中心工作流库浏览（次级按钮，悬停效果走规范那一串）。
  *  ref 给页面：对话框关框后焦点还到这颗按钮（空态与工具栏两处各一颗，互斥出现） */
-export function TeamPullButton({ onPull, ref }: TeamPullButtonProps) {
+export function TeamPullButton({ onPull, ref, disabled }: TeamPullButtonProps) {
   const { t } = useTranslation(["chat"]);
   return (
     <Button
@@ -107,10 +117,11 @@ export function TeamPullButton({ onPull, ref }: TeamPullButtonProps) {
       variant="outline"
       size="sm"
       className={HOVER_CLASS}
+      disabled={disabled}
       onClick={onPull}
     >
       <CloudDownload className="h-4 w-4 mr-1" />
-      {t("chat:orchestration.team.pullAction")}
+      {t(`${TEAM_KEYS}.pullAction`)}
     </Button>
   );
 }

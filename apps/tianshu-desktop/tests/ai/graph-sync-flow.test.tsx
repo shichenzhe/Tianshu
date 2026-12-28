@@ -254,13 +254,17 @@ const settle = async () => {
   await screen.findByTestId("graph-central-badge-5");
 };
 
-/** 打开一行的「团队共享」菜单（先关掉上一次开着的菜单），回菜单项 */
+/** 打开一行的「团队共享」菜单（先关掉上一次开着的菜单），回菜单项。
+ *  触发器在团队连接清单读完之前禁用（评审修复：加载期点了只会被误报「没连接」），等它放开 */
 async function openTeamMenu(graphId: number): Promise<HTMLElement[]> {
   const open = screen.queryByRole("menu");
   if (open !== null) {
     fireEvent.keyDown(open, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
   }
+  await waitFor(() =>
+    expect((triggerOf(graphId) as HTMLButtonElement).disabled).toBe(false),
+  );
   const trigger = triggerOf(graphId);
   fireEvent.pointerDown(trigger, { button: 0 });
   fireEvent.click(trigger);

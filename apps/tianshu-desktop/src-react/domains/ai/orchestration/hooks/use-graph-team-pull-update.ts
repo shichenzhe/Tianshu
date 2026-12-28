@@ -35,13 +35,12 @@ import {
   blockedText,
   failedText,
   teamConnIdOrToast,
+  TEAM_KEYS,
 } from "../lib/graph-team-messages";
 import type { GraphTeamConn } from "./use-graph-team-conn";
 import type { GraphPullDone } from "./use-graph-team-pull";
 import { invalidateGraphTeamWrites } from "./use-graph-team-library";
 import { useInFlight } from "./use-in-flight";
-
-const KEYS = "chat:orchestration.team";
 
 /** 确认框的一次请求：哪张图、行状态（两边都改时确认句带丢改动的警告）、关框后焦点还给谁 */
 export interface GraphPullUpdateRequest {
@@ -102,8 +101,8 @@ function pullUpdateDoneText(
   const created = pulled.filter((item) => item.created).length;
   const params = { created, updated: pulled.length - created };
   return rebindCount === 0
-    ? t(`${KEYS}.pullUpdate.doneNoRebind`, params)
-    : t(`${KEYS}.pullUpdate.done`, params);
+    ? t(`${TEAM_KEYS}.pullUpdate.doneNoRebind`, params)
+    : t(`${TEAM_KEYS}.pullUpdate.done`, params);
 }
 
 /** 记下结果（只看结果对话框）：标题 + 关框后的焦点去向 */
@@ -114,7 +113,7 @@ function showRebindList(
 ): void {
   deps.setResult({
     result,
-    title: deps.t(`${KEYS}.pullUpdate.resultTitle`),
+    title: deps.t(`${TEAM_KEYS}.pullUpdate.resultTitle`),
     returnFocusTo,
   });
 }
@@ -144,7 +143,7 @@ function reportPullUpdate(
     return false;
   }
   if ("detached" in outcome) {
-    toast.warning(deps.t(`${KEYS}.sync.detached`));
+    toast.warning(deps.t(`${TEAM_KEYS}.sync.detached`));
     return true;
   }
   reportLanded(deps, outcome, returnFocusTo);
@@ -166,7 +165,7 @@ function targetOf(graph: GraphRecord, deps: PullUpdateDeps): PullTarget | null {
   }
   const centralId = deps.statusOf(graph.id)?.centralId ?? null;
   if (centralId === null) {
-    toast.error(deps.t(`${KEYS}.pullUpdate.notMirror`));
+    toast.error(deps.t(`${TEAM_KEYS}.pullUpdate.notMirror`));
     return null;
   }
   return { graph, centralId, connId };
@@ -196,7 +195,7 @@ async function runPullUpdate(
   } catch (e) {
     // 落地（改行 / detach）在中途抛错之前可能已经发生：照样失效
     wrote = true;
-    toast.error(failedText(deps.t, `${KEYS}.pullUpdate.failed`, e));
+    toast.error(failedText(deps.t, `${TEAM_KEYS}.pullUpdate.failed`, e));
   } finally {
     await settleWrites(wrote, deps);
   }

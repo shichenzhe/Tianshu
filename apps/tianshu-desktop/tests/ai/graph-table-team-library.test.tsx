@@ -14,7 +14,7 @@
  * 真实 i18n（zh-CN）据文案断言；IPC 整体替身（invoke 按通道回数据，形态与
  * graph-list-view.test 同款——不追加 token）。仓库未装 jest-dom，断言直读 DOM。
  */
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import {
   act,
@@ -55,13 +55,14 @@ vi.mock(
   () => ({ default: () => null }),
 );
 
-import "../../src-react/i18n";
+import i18n from "../../src-react/i18n";
 import type { ConnectionView } from "../../src-react/domains/ai/server/api/server.api";
 import { useHostStore } from "../../src-react/domains/ai/host-routing/host.store";
 import { firstTeamConnection } from "../../src-react/domains/ai/uitest/hooks/use-team-conn-id";
 import { graphLibraryUnsupported } from "../../src-react/domains/ai/orchestration/hooks/use-graph-team-conn";
 import { formatDateTime } from "../../src-react/domains/ai/automation/lib/run-display";
 import GraphLibraryApi, {
+  GRAPH_LIB_PROTOCOL_CODE,
   GraphLibraryRequestError,
   GraphLibraryVersionConflictError,
   graphTeamCentralListKey,
@@ -71,6 +72,10 @@ import GraphLibraryApi, {
   referrerNamesOf,
   type GraphTeamStatusRow,
 } from "../../src-react/domains/ai/orchestration/api/graph-team-library.api";
+import {
+  errorText,
+  TEAM_KEYS,
+} from "../../src-react/domains/ai/orchestration/lib/graph-team-messages";
 import GraphListView from "../../src-react/domains/ai/orchestration/views/GraphListView";
 import zhChat from "../../src-react/i18n/locales/zh-CN/chat.json";
 import enChat from "../../src-react/i18n/locales/en-US/chat.json";
@@ -222,6 +227,16 @@ const settle = async () => {
   await screen.findByTestId("graph-central-badge-2");
 };
 
+/** 「团队共享」触发器：连接清单还在读时禁用，等到能点再回 */
+const teamTrigger = (graphId: number) =>
+  waitFor(() => {
+    const trigger = within(rowOf(graphId)).getByRole("button", {
+      name: "团队共享",
+    }) as HTMLButtonElement;
+    expect(trigger.disabled).toBe(false);
+    return trigger;
+  });
+
 /** 打开一行的「团队共享」菜单（先关掉上一次开着的菜单——菜单开着时页面其余部分
  *  对可访问性查询是隐藏的；pointerDown 展开 + click），回菜单项 */
 async function openTeamMenu(graphId: number): Promise<HTMLElement[]> {
@@ -230,14 +245,22 @@ async function openTeamMenu(graphId: number): Promise<HTMLElement[]> {
     fireEvent.keyDown(open, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
   }
-  const trigger = within(rowOf(graphId)).getByRole("button", {
-    name: "团队共享",
-  });
+  const trigger = await teamTrigger(graphId);
   fireEvent.pointerDown(trigger, { button: 0 });
   fireEvent.click(trigger);
   await screen.findByRole("menu");
   return screen.getAllByRole("menuitem");
 }
+
+/** 工具栏的「从团队拉取」：等到能点（连接清单读完）再回 */
+const pullButton = () =>
+  waitFor(() => {
+    const button = screen.getByRole("button", {
+      name: "从团队拉取",
+    }) as HTMLButtonElement;
+    expect(button.disabled).toBe(false);
+    return button;
+  });
 
 const labels = (items: HTMLElement[]) => items.map((i) => i.textContent);
 const disabledOf = (items: HTMLElement[], label: string) =>
@@ -369,6 +392,58 @@ describe("直通信封与被引用方推导（裁定 P-27）", () => {
     );
     expect(error).toBeInstanceOf(GraphLibraryRequestError);
     expect(error).toMatchObject({ status: 502, code: "PROTOCOL" });
+  });
+
+  it("api 层只抛码不抛文案：两个错误类的 message 就是码（版本冲突另带结构化字段）", () => {
+    const request = new GraphLibraryRequestError(502, "GRAPH_LIB_IN_USE");
+    expect(request.message).toBe("GRAPH_LIB_IN_USE");
+    expect(request).toMatchObject({ status: 502, code: "GRAPH_LIB_IN_USE" });
+    const conflict = new GraphLibraryVersionConflictError(7, "王五");
+    expect(conflict.message).toBe("GRAPH_LIB_VERSION_CONFLICT");
+    expect(conflict).toMatchObject({
+      code: "GRAPH_LIB_VERSION_CONFLICT",
+      version: 7,
+      lastModifiedBy: "王五",
+    });
+    expect(GRAPH_LIB_PROTOCOL_CODE).toBe("PROTOCOL");
+  });
+
+  it("errorText：协议不符 / 乐观锁败者走文案键；其它码原样；Electron 包装的异常去壳原样", () => {
+    const protocol = new GraphLibraryRequestError(502, GRAPH_LIB_PROTOCOL_CODE);
+    expect(errorText(i18n.t, protocol)).toBe("团队工作流库响应不符合协议");
+    expect(
+      errorText(i18n.t, new GraphLibraryVersionConflictError(7, "王五")),
+    ).toBe("团队里已有更新的版本（v7，王五）");
+    expect(
+      errorText(i18n.t, new GraphLibraryRequestError(409, "GRAPH_LIB_IN_USE")),
+    ).toBe("GRAPH_LIB_IN_USE");
+    const wrapped = new Error(
+      "Error invoking remote method 'orchestration:graphLibraryPull': Error: 连接已断开",
+    );
+    expect(errorText(i18n.t, wrapped)).toBe("连接已断开");
+  });
+
+  it("errorText 在 en 下：协议不符与版本冲突都是英文，没有一个汉字", async () => {
+    await i18n.changeLanguage("en-US");
+    try {
+      const protocol = errorText(
+        i18n.t,
+        new GraphLibraryRequestError(502, GRAPH_LIB_PROTOCOL_CODE),
+      );
+      expect(protocol).toBe(
+        "The team library response does not match the protocol",
+      );
+      const conflict = errorText(
+        i18n.t,
+        new GraphLibraryVersionConflictError(7, "Li Si"),
+      );
+      expect(conflict).toBe(
+        "The team already has a newer version (v7, by Li Si)",
+      );
+      expect(`${protocol} ${conflict}`).not.toMatch(/[一-鿿]/);
+    } finally {
+      await i18n.changeLanguage("zh-CN");
+    }
   });
 
   it("refsJson 解析：合法 → 边数组；空 / 坏 JSON → 空数组", () => {
@@ -534,6 +609,42 @@ describe("工作流列表的团队共享面", () => {
     expect(badgeOf(2)?.textContent).toBe(BADGE);
   });
 
+  it("连接清单还在读：「从团队拉取」与「团队共享」触发器都禁用——点了不 toast、不开框；读完放开", async () => {
+    let release!: (value: unknown) => void;
+    stub({
+      "server:connectionList": () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    });
+    renderPage();
+    await screen.findByRole("table");
+    const pull = screen.getByRole("button", {
+      name: "从团队拉取",
+    }) as HTMLButtonElement;
+    const trigger = within(rowOf(1)).getByRole("button", {
+      name: "团队共享",
+    }) as HTMLButtonElement;
+    expect(pull.disabled).toBe(true);
+    expect(trigger.disabled).toBe(true);
+    // 禁用的按钮点了没有反应：既不误报「没连接」，也不开框
+    fireEvent.click(pull);
+    fireEvent.pointerDown(trigger, { button: 0 });
+    fireEvent.click(trigger);
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("menu")).toBeNull();
+    // 连接清单到了：两处都放开，按钮能开框、触发器能开菜单
+    await act(async () => {
+      release(connections(CONN));
+    });
+    await waitFor(() => expect(pull.disabled).toBe(false));
+    await teamTrigger(1);
+    fireEvent.click(pull);
+    await screen.findByRole("dialog", { name: "从团队拉取" });
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
   it("图集合变了状态查询重取一次：拉取落地多出来的新行也要有镜像状态", async () => {
     stub();
     const client = renderPage();
@@ -620,7 +731,7 @@ describe("发布到团队", () => {
       "orchestration:graphLibraryPublish",
       PUBLISH_PAYLOAD,
     );
-    expect(within(dialog).getByText("调用接口")).toBeTruthy();
+    expect(within(dialog).getByText("HTTP 节点「调用接口」")).toBeTruthy();
     expect(within(dialog).getByText("auth.token")).toBeTruthy();
     expect(toast.error).not.toHaveBeenCalled();
     expect(toast.success).not.toHaveBeenCalled();
@@ -856,7 +967,7 @@ describe("从团队拉取（中心库浏览）", () => {
   }
 
   async function openPullDialog() {
-    fireEvent.click(screen.getByRole("button", { name: "从团队拉取" }));
+    fireEvent.click(await pullButton());
     const dialog = await screen.findByRole("dialog", { name: "从团队拉取" });
     await within(dialog).findByTestId("central-row-gl-1");
     return dialog;
@@ -886,7 +997,7 @@ describe("从团队拉取（中心库浏览）", () => {
     stubPull({ "server:connectionList": NO_CONNECTIONS });
     renderPage();
     await screen.findByRole("table");
-    fireEvent.click(screen.getByRole("button", { name: "从团队拉取" }));
+    fireEvent.click(await pullButton());
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith(NO_CONNECTION),
     );
@@ -900,7 +1011,7 @@ describe("从团队拉取（中心库浏览）", () => {
     });
     renderPage();
     await screen.findByRole("table");
-    fireEvent.click(screen.getByRole("button", { name: "从团队拉取" }));
+    fireEvent.click(await pullButton());
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(UNSUPPORTED));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(callsOf("server:graphLibraryList")).toHaveLength(0);
@@ -919,7 +1030,7 @@ describe("从团队拉取（中心库浏览）", () => {
     });
     renderPage();
     await screen.findByRole("table");
-    fireEvent.click(screen.getByRole("button", { name: "从团队拉取" }));
+    fireEvent.click(await pullButton());
     const dialog = await screen.findByRole("dialog", { name: "从团队拉取" });
     expect(
       await within(dialog).findByText("团队工作流库读取失败：数据库不可用"),
@@ -934,11 +1045,70 @@ describe("从团队拉取（中心库浏览）", () => {
     stubPull({ "server:graphLibraryList": envelope([]) });
     renderPage();
     await screen.findByRole("table");
-    fireEvent.click(screen.getByRole("button", { name: "从团队拉取" }));
+    fireEvent.click(await pullButton());
     const dialog = await screen.findByRole("dialog", { name: "从团队拉取" });
     expect(
       await within(dialog).findByText("团队工作流库还是空的"),
     ).toBeTruthy();
+  });
+
+  it("信封不合（body 不是对象）：读取失败的原因是协议不符的文案；切到 en 是英文、没有一个汉字", async () => {
+    stubPull({ "server:graphLibraryList": { status: 502, body: null } });
+    renderPage();
+    await screen.findByRole("table");
+    fireEvent.click(await pullButton());
+    const dialog = await screen.findByRole("dialog", { name: "从团队拉取" });
+    expect(
+      await within(dialog).findByText(
+        "团队工作流库读取失败：团队工作流库响应不符合协议",
+      ),
+    ).toBeTruthy();
+    await act(async () => {
+      await i18n.changeLanguage("en-US");
+    });
+    expect(
+      await within(dialog).findByText(
+        "Failed to load the team workflow library: The team library response does not match the protocol",
+      ),
+    ).toBeTruthy();
+    expect(dialog.textContent).not.toMatch(/[一-鿿]/);
+    await act(async () => {
+      await i18n.changeLanguage("zh-CN");
+    });
+  });
+
+  it("拉取在途：所有「拉取」禁用（守卫全局），只有被点的那一行转圈", async () => {
+    let release!: (value: unknown) => void;
+    stubPull({
+      "orchestration:graphLibraryPull": () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    });
+    renderPage();
+    await screen.findByRole("table");
+    const dialog = await openPullDialog();
+    const pullOf = (id: string) =>
+      within(centralRow(dialog, id)).getByRole("button", {
+        name: "拉取",
+      }) as HTMLButtonElement;
+    fireEvent.click(pullOf("gl-2"));
+    await waitFor(() =>
+      expect(pullOf("gl-2").getAttribute("aria-busy")).toBe("true"),
+    );
+    expect(pullOf("gl-1").getAttribute("aria-busy")).toBeNull();
+    expect(pullOf("gl-3").getAttribute("aria-busy")).toBeNull();
+    for (const id of ["gl-1", "gl-2", "gl-3"]) {
+      expect(pullOf(id).disabled).toBe(true);
+    }
+    await act(async () => {
+      release({
+        pulled: [{ localId: 9, centralId: "gl-2", created: true }],
+        rebind: [],
+      });
+    });
+    await waitFor(() => expect(pullOf("gl-1").disabled).toBe(false));
+    expect(pullOf("gl-2").getAttribute("aria-busy")).toBeNull();
   });
 
   it("拉取成功：摘要（新建 / 更新计数）+ 重绑清单逐项（命中 / 缺失 / 本机路径）；图列表与状态重取", async () => {
@@ -1008,9 +1178,9 @@ describe("从团队拉取（中心库浏览）", () => {
     expect(
       within(items[2]).getByText("本地存在同 id，请核对是否同一模型或数据源"),
     ).toBeTruthy();
-    expect(
-      within(items[3]).getByText("日报 › 传文件 › 本机路径 › #—"),
-    ).toBeTruthy();
+    // 本机路径项没有本地 id：不出「#—」这一段
+    expect(within(items[3]).getByText("日报 › 传文件 › 本机路径")).toBeTruthy();
+    expect(items[3].textContent).not.toContain("#");
     expect(
       within(items[3]).getByText("本机绝对路径在他人的机器上无意义，请改写"),
     ).toBeTruthy();
@@ -1247,5 +1417,35 @@ describe("两份 chat.json 的 orchestration.team 键树一致", () => {
     const en = keyTree(enChat.orchestration.team).sort();
     expect(en).toEqual(zh);
     expect(zh.length).toBeGreaterThan(40);
+  });
+
+  it("叶子文案没有首尾空白（间距靠样式给，不靠字符串里的空格；listSep 是分隔符本身，除外）", () => {
+    for (const tree of [zhChat.orchestration.team, enChat.orchestration.team]) {
+      for (const key of keyTree(tree)) {
+        const leaf = labelAt(tree, key);
+        if (typeof leaf === "string" && key !== "listSep") {
+          expect(leaf, key).toBe(leaf.trim());
+        }
+      }
+    }
+  });
+});
+
+describe("团队共享的文案键前缀只有一处声明（DRY）", () => {
+  it('orchestration 源码里 "chat:orchestration.team" 字面量只在 lib/graph-team-messages 出现一次', () => {
+    const root = path.resolve(
+      import.meta.dirname,
+      "../../src-react/domains/ai/orchestration",
+    );
+    const files = readdirSync(root, { recursive: true, encoding: "utf8" })
+      .map(String)
+      .filter((file) => /\.tsx?$/.test(file) && !file.includes("node_modules"));
+    const hits = files.filter((file) =>
+      readFileSync(path.join(root, file), "utf8").includes(
+        '"chat:orchestration.team"',
+      ),
+    );
+    expect(hits).toEqual([path.join("lib", "graph-team-messages.ts")]);
+    expect(TEAM_KEYS).toBe("chat:orchestration.team");
   });
 });

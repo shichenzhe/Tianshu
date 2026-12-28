@@ -72,6 +72,7 @@ import type { GraphLastRun, GraphRecord } from "../api/orchestration.api";
 import type { GraphTeamLibraryState } from "../api/graph-team-library.api";
 import { useGraphToggle } from "../hooks/use-graph-row-actions";
 import { DegradedMarker, GraphRunStatusBadge } from "./graph-run-status";
+import { TEAM_KEYS } from "../lib/graph-team-messages";
 
 /** 表格行的动作（页面给，全部以图为目标） */
 export interface GraphRowActions {
@@ -106,6 +107,8 @@ export interface GraphTableTeamProps {
     graph: GraphRecord,
     options?: GraphRowMenuOpenOptions,
   ) => void;
+  /** 团队连接清单还在读：「⋯」触发器禁用（此刻点了只能说「没连接」，是误导） */
+  loading: boolean;
 }
 
 export interface GraphTableProps {
@@ -186,8 +189,6 @@ const NAME_BUTTON_CLASS = `${NAME_TEXT_CLASS} cursor-pointer hover:text-primary 
 const REMOTE_PLACEHOLDER = "—";
 
 /** 团队共享面文案键的前缀（chat 命名空间下的 orchestration.team） */
-const TEAM_KEY = "chat:orchestration.team";
-
 /** 表体行的类名：边框挂在单元格上；批量模式整行可点、选中的行有底色。非批量
  *  模式行不可点（只有名称能点）——压掉基件行的悬停底色（悬停高亮读作「能点」），
  *  修饰在前、常量在后，同凭据表 */
@@ -383,7 +384,7 @@ function CentralBadge({ graphId }: { graphId: number }) {
         "shrink-0 font-normal",
       )}
     >
-      {t(`${TEAM_KEY}.centralBadge`)}
+      {t(`${TEAM_KEYS}.centralBadge`)}
     </span>
   );
 }
@@ -554,15 +555,24 @@ function RowIconButton({ label, onClick, children }: RowIconButtonProps) {
 
 type GraphRowHandler = NonNullable<GraphTableTeamProps["onSync"]>;
 
+/** 镜像行菜单项的键（文案键同这里的键名；React key 也用它，不随文案变） */
+const MIRROR_ITEM_ICONS = {
+  menuSync: <RefreshCw aria-hidden="true" />,
+  menuPullUpdate: <CloudDownload aria-hidden="true" />,
+  menuCentralVersions: <History aria-hidden="true" />,
+};
+
+type MirrorItemKey = keyof typeof MIRROR_ITEM_ICONS;
+
 /** 镜像行的一个菜单项：图标 + 文案 + 处理函数（没给 = 中心版本历史还没接线，禁用） */
 interface MirrorItem {
+  key: MirrorItemKey;
   icon: ReactNode;
   label: string;
   handler: GraphRowHandler | undefined;
 }
 
 interface TeamMenuItemsProps {
-  state: GraphTeamLibraryState;
   graph: GraphRecord;
   team: GraphTableTeamProps;
   /** 「⋯」触发器：经菜单项打开的对话框关框后焦点还给它 */
@@ -576,22 +586,21 @@ interface GraphTeamMenuProps {
 
 /** 「团队共享」下拉（裁定 P-14）：触发器是「⋯」图标按钮（悬停提示即可访问名）；菜单项
  *  按行的镜像状态显隐。ref 挂在 DropdownMenuTrigger 上（Radix 把它与自己的 triggerRef
- *  合并，asChild 再转给按钮），入口经 options.returnFocusTo 带走 */
+ *  合并，asChild 再转给按钮），入口经 options.returnFocusTo 带走。连接清单还在读时
+ *  触发器禁用（team.loading）——此刻点了只能被 toast「没连接」，是误导 */
 function GraphTeamMenu({ graph, team }: GraphTeamMenuProps) {
   const { t } = useTranslation(["chat"]);
-  const label = t(`${TEAM_KEY}.menu`);
+  const label = t(`${TEAM_KEYS}.menu`);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const state = team.stateOf(graph.id);
   return (
     <DropdownMenu>
-      <TeamMenuTrigger label={label} triggerRef={triggerRef} />
+      <TeamMenuTrigger
+        label={label}
+        triggerRef={triggerRef}
+        disabled={team.loading}
+      />
       <DropdownMenuContent align="end" className={POPOVER_CLASS}>
-        <TeamMenuItems
-          state={state}
-          graph={graph}
-          team={team}
-          returnFocusTo={triggerRef}
-        />
+        <TeamMenuItems graph={graph} team={team} returnFocusTo={triggerRef} />
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -600,12 +609,16 @@ function GraphTeamMenu({ graph, team }: GraphTeamMenuProps) {
 interface TeamMenuTriggerProps {
   label: string;
   triggerRef: RefObject<HTMLButtonElement | null>;
+  disabled: boolean;
 }
 
-function TeamMenuTrigger({ label, triggerRef }: TeamMenuTriggerProps) {
+/** 「⋯」触发器。disabled 给 DropdownMenuTrigger 本身：Radix 按 it 短路 pointerdown /
+ *  keydown 处理，并经 asChild 把它落到按钮上 */
+function TeamMenuTrigger(props: TeamMenuTriggerProps) {
+  const { label, triggerRef, disabled } = props;
   return (
     <IconTooltip label={label}>
-      <DropdownMenuTrigger asChild ref={triggerRef}>
+      <DropdownMenuTrigger asChild ref={triggerRef} disabled={disabled}>
         <Button
           type="button"
           variant="ghost"
@@ -620,41 +633,53 @@ function TeamMenuTrigger({ label, triggerRef }: TeamMenuTriggerProps) {
   );
 }
 
-/** 纯本地行只有「发布到团队」（已接线）；镜像行走 mirrorItems */
-function TeamMenuItems(props: TeamMenuItemsProps): JSX.Element {
-  const { state, graph, team, returnFocusTo } = props;
+/** 纯本地行的菜单：只有「发布到团队」（已接线） */
+function PublishMenuItem(props: TeamMenuItemsProps): JSX.Element {
+  const { graph, team, returnFocusTo } = props;
   const { t } = useTranslation(["chat"]);
-  if (state === "local") {
-    return (
-      <TeamMenuItem
-        icon={<CloudUpload aria-hidden="true" />}
-        label={t(`${TEAM_KEY}.menuPublish`)}
-        onSelect={() => team.onPublish(graph, { returnFocusTo })}
-      />
-    );
-  }
-  return <MirrorMenuItems items={mirrorItems({ ...props, t })} {...props} />;
+  return (
+    <TeamMenuItem
+      icon={<CloudUpload aria-hidden="true" />}
+      label={t(`${TEAM_KEYS}.menuPublish`)}
+      onSelect={() => team.onPublish(graph, { returnFocusTo })}
+    />
+  );
 }
 
-/** mirrorItems 的入参：菜单项的 props + 文案函数 */
-type MirrorItemsInput = TeamMenuItemsProps & { t: TFunction };
+/** 菜单项按行的镜像状态分派：纯本地行只有「发布到团队」；镜像行走 mirrorItems */
+function TeamMenuItems(props: TeamMenuItemsProps): JSX.Element {
+  const { graph, team, returnFocusTo } = props;
+  const { t } = useTranslation(["chat"]);
+  const state = team.stateOf(graph.id);
+  if (state === "local") {
+    return <PublishMenuItem {...props} />;
+  }
+  const items = mirrorItems({ ...props, state, t });
+  return (
+    <MirrorMenuItems
+      items={items}
+      graph={graph}
+      returnFocusTo={returnFocusTo}
+    />
+  );
+}
 
-/** 镜像行三个菜单项的图标（文案键同这里的键名） */
-const MIRROR_ITEM_ICONS = {
-  menuSync: <RefreshCw aria-hidden="true" />,
-  menuPullUpdate: <CloudDownload aria-hidden="true" />,
-  menuCentralVersions: <History aria-hidden="true" />,
+/** mirrorItems 的入参：菜单项的 props + 行状态 + 文案函数 */
+type MirrorItemsInput = TeamMenuItemsProps & {
+  state: GraphTeamLibraryState;
+  t: TFunction;
 };
 
 /** 镜像行的一个菜单项：图标与文案都按键取 */
 function mirrorItem(
   t: TFunction,
-  key: keyof typeof MIRROR_ITEM_ICONS,
+  key: MirrorItemKey,
   handler: GraphRowHandler | undefined,
 ): MirrorItem {
   return {
+    key,
     icon: MIRROR_ITEM_ICONS[key],
-    label: t(`${TEAM_KEY}.${key}`),
+    label: t(`${TEAM_KEYS}.${key}`),
     handler,
   };
 }
@@ -685,7 +710,7 @@ function MirrorMenuItems({
     <>
       {items.map((item) => (
         <TeamMenuItem
-          key={item.label}
+          key={item.key}
           icon={item.icon}
           label={item.label}
           disabled={item.handler === undefined}

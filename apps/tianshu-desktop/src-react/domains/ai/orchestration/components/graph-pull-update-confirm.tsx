@@ -24,6 +24,7 @@ import {
 import { useReturnFocus } from "@/domains/ai/uitest/hooks/use-return-focus";
 import { POPOVER_CLASS } from "@/domains/ai/uitest/components/ui-classes";
 import type { GraphPullUpdateRequest } from "../hooks/use-graph-team-pull-update";
+import { TEAM_KEYS } from "../lib/graph-team-messages";
 
 export interface GraphPullUpdateConfirmProps {
   /** 非空 = 确认框开着（记着哪张图、行状态、关框后焦点还给谁） */
@@ -34,8 +35,6 @@ export interface GraphPullUpdateConfirmProps {
   onConfirm: () => void;
 }
 
-const KEYS = "chat:orchestration.team";
-
 /** 行状态（没开框时按「中心有更新」占位——不渲染，取什么都不显示） */
 type ConfirmState = GraphPullUpdateRequest["state"];
 
@@ -45,8 +44,8 @@ const PLACEHOLDER_STATE: ConfirmState = "centralAhead";
 function confirmText(t: TFunction, state: ConfirmState): string {
   return t(
     state === "diverged"
-      ? `${KEYS}.pullUpdate.confirmDiverged`
-      : `${KEYS}.pullUpdate.confirmPlain`,
+      ? `${TEAM_KEYS}.pullUpdate.confirmDiverged`
+      : `${TEAM_KEYS}.pullUpdate.confirmPlain`,
   );
 }
 
@@ -107,7 +106,7 @@ function ConfirmText({
   return (
     <AlertDialogHeader>
       <AlertDialogTitle>
-        {t(`${KEYS}.pullUpdate.confirmTitle`)}
+        {t(`${TEAM_KEYS}.pullUpdate.confirmTitle`)}
       </AlertDialogTitle>
       <AlertDialogDescription>{confirmText(t, state)}</AlertDialogDescription>
     </AlertDialogHeader>
@@ -130,7 +129,7 @@ function ConfirmFooter({
         {t("common:cancel")}
       </AlertDialogCancel>
       <AlertDialogAction onClick={onConfirm}>
-        {t(`${KEYS}.pullUpdate.confirmButton`)}
+        {t(`${TEAM_KEYS}.pullUpdate.confirmButton`)}
       </AlertDialogAction>
     </AlertDialogFooter>
   );

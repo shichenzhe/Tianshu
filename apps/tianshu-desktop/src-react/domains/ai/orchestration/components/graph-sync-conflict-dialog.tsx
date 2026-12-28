@@ -37,6 +37,7 @@ import {
   POPOVER_CLASS,
 } from "@/domains/ai/uitest/components/ui-classes";
 import type { GraphSyncConflict } from "../hooks/use-graph-team-sync";
+import { TEAM_KEYS } from "../lib/graph-team-messages";
 
 export interface GraphSyncConflictDialogProps {
   open: boolean;
@@ -50,8 +51,6 @@ export interface GraphSyncConflictDialogProps {
   /** 「确认拉取更新」（走拉取更新） */
   onPullUpdate: () => void;
 }
-
-const KEYS = "chat:orchestration.team";
 
 /** 三个步骤：选路 → 拉取更新的二次确认 / 强制覆盖的二次确认 */
 type ConfirmStep = "pull" | "force";
@@ -119,9 +118,9 @@ function ConflictHeader({ facts }: { facts: ConflictFacts }): JSX.Element {
   const { t } = useTranslation(["chat"]);
   return (
     <DialogHeader>
-      <DialogTitle>{t(`${KEYS}.sync.conflictTitle`)}</DialogTitle>
+      <DialogTitle>{t(`${TEAM_KEYS}.sync.conflictTitle`)}</DialogTitle>
       <DialogDescription>
-        {t(`${KEYS}.sync.conflictLine`, facts)}
+        {t(`${TEAM_KEYS}.sync.conflictLine`, facts)}
       </DialogDescription>
     </DialogHeader>
   );
@@ -258,7 +257,7 @@ function PullFirstButton(props: ChoiceButtonProps): JSX.Element {
     <ActionButton
       {...props}
       variant="secondary"
-      label={t(`${KEYS}.sync.pullFirst`)}
+      label={t(`${TEAM_KEYS}.sync.pullFirst`)}
     />
   );
 }
@@ -270,7 +269,7 @@ function ForceButton(props: ChoiceButtonProps): JSX.Element {
     <ActionButton
       {...props}
       variant="destructive"
-      label={t(`${KEYS}.sync.force`)}
+      label={t(`${TEAM_KEYS}.sync.force`)}
     />
   );
 }
@@ -288,8 +287,8 @@ function confirmText(
   facts: ConflictFacts,
 ): string {
   return step === "force"
-    ? t(`${KEYS}.sync.forceConfirm`, facts)
-    : t(`${KEYS}.sync.pullConfirm`);
+    ? t(`${TEAM_KEYS}.sync.forceConfirm`, facts)
+    : t(`${TEAM_KEYS}.sync.pullConfirm`);
 }
 
 /** 二次确认：一句说明 +「取消」「确认…」 */
@@ -322,8 +321,8 @@ function ConfirmButton(props: ConfirmButtonProps): JSX.Element {
   const { t } = useTranslation(["chat"]);
   const { busy, force, onConfirm } = props;
   const label = force
-    ? t(`${KEYS}.sync.forceConfirmButton`)
-    : t(`${KEYS}.pullUpdate.confirmButton`);
+    ? t(`${TEAM_KEYS}.sync.forceConfirmButton`)
+    : t(`${TEAM_KEYS}.pullUpdate.confirmButton`);
   return (
     <Button
       type="button"

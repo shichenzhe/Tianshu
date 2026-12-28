@@ -7,11 +7,13 @@
  * - 编排通道的结局形状在渲染层手抄一份（渲染层不能 import electron 侧类型）：
  *   可预期结局是返回值（needSecretConfirm / blocked / conflict / detached），意外
  *   失败才 reject——Electron 给 message 加 `Error invoking remote method '…':`
- *   前缀，按 includes 匹配、别用全等；展示走 mapIpcError / unwrapIpcError 去壳。
+ *   前缀，按 includes 匹配、别用全等；展示走 lib/graph-team-messages 的 errorText
+ *   （认识的码走文案，其余 mapIpcError 去壳）。
  * - 直通通道：成功信封拆 data；409 恰三键 body {success:false, version,
  *   lastModifiedBy} 是乐观锁败者（GraphLibraryVersionConflictError，机器可判）；
  *   其余失败是 GraphLibraryRequestError（status 原样、code 取 body.message——
  *   server 的错误码随 message 走：GRAPH_LIB_IN_USE / NAME_TAKEN / NOT_FOUND）。
+ *   两个错误类都只抛码不抛文案：api 层不知道当前语言。
  * - 行状态判定 libraryRowState（裁定 P-46）：三列镜像 + 本地 version 推出五态，
  *   「中心有更新」要中心当前版本（来自中心列表，列表不在手就只判本地可判的）。
  * - 查询键：状态 ["graphTeamLibrary","status"]（键不带图 id，图 id 清单在查询
@@ -261,24 +263,33 @@ export class GraphTeamLibraryApi {
 
 // ─── 六条直通（{status, body} 全信封） ───
 
-/** 直通失败：status 是被控端的真状态码，code 取 body.message（错误码随 message 走） */
+/** 直通回包不合协议（没有 body / body 不是对象 / 失败却没带 message）时的合成码 */
+export const GRAPH_LIB_PROTOCOL_CODE = "PROTOCOL";
+
+/** 直通失败：status 是被控端的真状态码，code 取 body.message（错误码随 message 走）。
+ *  只抛码不抛文案（message 就是 code）——api 层不知道当前语言，码 → 文案的映射在
+ *  渲染层（lib/graph-team-messages 的 errorText） */
 export class GraphLibraryRequestError extends Error {
   readonly status: number;
   readonly code: string;
-  constructor(status: number, code: string, message: string) {
-    super(message);
+  constructor(status: number, code: string) {
+    super(code);
     this.name = "GraphLibraryRequestError";
     this.status = status;
     this.code = code;
   }
 }
 
-/** 乐观锁败者（409 恰三键 body）：version 为中心当前版本、lastModifiedBy 为改它的人 */
+/** 乐观锁败者（409 恰三键 body）：version 为中心当前版本、lastModifiedBy 为改它的人。
+ *  只带结构化字段、不带文案（message 就是 code）：中心版本链对话框（Task 9）用这两个
+ *  字段自己拼句子；落到通用失败提示时由 errorText 映射成
+ *  chat:orchestration.team.error.versionConflict */
 export class GraphLibraryVersionConflictError extends Error {
+  readonly code = "GRAPH_LIB_VERSION_CONFLICT";
   readonly version: number;
   readonly lastModifiedBy: string;
   constructor(version: number, lastModifiedBy: string) {
-    super(`团队里已有更新的版本（v${version}，${lastModifiedBy}）`);
+    super("GRAPH_LIB_VERSION_CONFLICT");
     this.name = "GraphLibraryVersionConflictError";
     this.version = version;
     this.lastModifiedBy = lastModifiedBy;
@@ -314,12 +325,12 @@ export function unwrapGraphLibrary<T>(
       typeof wire.lastModifiedBy === "string" ? wire.lastModifiedBy : "",
     );
   }
-  const message = typeof wire.message === "string" ? wire.message : "";
   if (wire.success !== true) {
     throw new GraphLibraryRequestError(
       envelope?.status ?? 0,
-      message || "PROTOCOL",
-      message || "团队工作流库响应不符合协议",
+      typeof wire.message === "string" && wire.message !== ""
+        ? wire.message
+        : GRAPH_LIB_PROTOCOL_CODE,
     );
   }
   return wire.data as T;

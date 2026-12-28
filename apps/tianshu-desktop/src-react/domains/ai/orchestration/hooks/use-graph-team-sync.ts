@@ -32,12 +32,11 @@ import {
   blockedText,
   failedText,
   teamConnIdOrToast,
+  TEAM_KEYS,
 } from "../lib/graph-team-messages";
 import type { GraphTeamConn } from "./use-graph-team-conn";
 import { invalidateGraphTeamWrites } from "./use-graph-team-library";
 import { useInFlight } from "./use-in-flight";
-
-const KEYS = "chat:orchestration.team";
 
 /** 冲突对话框的一次请求：哪张图、中心当前版本与修改人、关框后焦点还给谁 */
 export interface GraphSyncConflict {
@@ -86,7 +85,9 @@ const callOf = (
 
 /** 成功那一句：强制覆盖与普通同步各一句，都带中心版本 */
 function syncDoneText(t: TFunction, version: number, force: boolean): string {
-  return t(force ? `${KEYS}.sync.forced` : `${KEYS}.sync.done`, { version });
+  return t(force ? `${TEAM_KEYS}.sync.forced` : `${TEAM_KEYS}.sync.done`, {
+    version,
+  });
 }
 
 /** 第一次撞冲突：打开冲突对话框（带焦点去向）+ 重取中心列表——行状态要跟上中心的新
@@ -118,7 +119,7 @@ function reportConflict(
   call: SyncCall,
 ): boolean {
   if (call.force) {
-    toast.error(deps.t(`${KEYS}.sync.forceFailed`));
+    toast.error(deps.t(`${TEAM_KEYS}.sync.forceFailed`));
     return true;
   }
   openConflict(deps, result, connId, call);
@@ -136,7 +137,7 @@ function reportSyncResult(
     return reportConflict(deps, result, connId, call);
   }
   if ("detached" in result) {
-    toast.warning(deps.t(`${KEYS}.sync.detached`));
+    toast.warning(deps.t(`${TEAM_KEYS}.sync.detached`));
     return true;
   }
   if ("blocked" in result) {
@@ -158,7 +159,7 @@ async function settleSync(
   try {
     wrote = reportSyncResult(deps, await request, connId, call);
   } catch (e) {
-    toast.error(failedText(deps.t, `${KEYS}.sync.failed`, e));
+    toast.error(failedText(deps.t, `${TEAM_KEYS}.sync.failed`, e));
   } finally {
     if (wrote) {
       await invalidateGraphTeamWrites(deps.queryClient);

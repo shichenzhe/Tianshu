@@ -287,6 +287,13 @@ async function choose(graphId: number, label: string): Promise<void> {
 const conflictDialog = () =>
   screen.findByRole("dialog", { name: CONFLICT_TITLE });
 
+/** 行菜单 / 冲突对话框进来的「拉取更新？」确认框（主进程的覆盖闸点名时也是它） */
+const updateConfirm = () =>
+  screen.findByRole("alertdialog", { name: UPDATE_TITLE });
+
+/** 中心列表（server:graphLibraryList）的调用计数——同步成功后该重取（C15） */
+const centralListCalls = () => callsOf("server:graphLibraryList").length;
+
 const buttonNamed = (scope: HTMLElement, name: string) =>
   within(scope).getByRole("button", { name }) as HTMLButtonElement;
 
@@ -616,9 +623,6 @@ describe("同步到团队（裁定 P-49 / P-51）", () => {
 // —— 拉取更新 ——
 
 describe("拉取更新（裁定 P-52 / P-48）", () => {
-  const updateConfirm = () =>
-    screen.findByRole("alertdialog", { name: UPDATE_TITLE });
-
   it("确认框的确认句按行状态分流（裁定 P-58）：本地有未同步改动的两种状态都带「丢失」——localChanged 是从「从团队拉取」对话框进来的新情形；中心有更新是普通一句", () => {
     const cases: Array<[GraphTeamLibraryState, string]> = [
       ["localChanged", UPDATE_DIVERGED],
@@ -774,6 +778,432 @@ describe("拉取更新（裁定 P-52 / P-48）", () => {
         "已拉取更新（新建 0 / 更新 2），没有需要重绑的节点",
       ),
     );
+  });
+});
+
+// —— 主进程的覆盖闸（裁定 P-62；终审修复波 C5 的入口 ② / ③） ——
+
+describe("拉取更新被主进程的覆盖闸拦下：开确认框点名，确认后带 confirmOverwrite 重发（裁定 P-62）", () => {
+  const NAMES = ["两边都改", "子流程"];
+  const UPDATE_NAMES = `将用团队里的版本更新本地工作流，这些工作流本地未同步的改动会丢失：${NAMES.join("、")}。`;
+
+  /** 第一次回闸、第二次落地 */
+  function stubGate() {
+    let asked = false;
+    stub({
+      "orchestration:graphLibraryPull": () => {
+        if (!asked) {
+          asked = true;
+          return Promise.resolve({ needOverwriteConfirm: { names: NAMES } });
+        }
+        return Promise.resolve(PULLED);
+      },
+    });
+  }
+
+  it("入口 ② 行菜单「拉取更新」：确认框 → 通道（不带 confirmOverwrite）→ 回闸 → 确认框点名 → 确认 → 带 confirmOverwrite: true 再调一次", async () => {
+    stubGate();
+    renderPage();
+    await settle();
+    await choose(4, PULL_UPDATE);
+    const first = await updateConfirm();
+    expect(within(first).getByText(UPDATE_PLAIN)).toBeTruthy();
+    fireEvent.click(buttonNamed(first, CONFIRM_PULL));
+    const named = await updateConfirm();
+    expect(within(named).getByText(UPDATE_NAMES)).toBeTruthy();
+    expect(within(named).queryByText(UPDATE_PLAIN)).toBeNull();
+    expect(within(named).queryByText(UPDATE_DIVERGED)).toBeNull();
+    await waitFor(() =>
+      expect(callsOf("orchestration:graphLibraryPull")).toHaveLength(1),
+    );
+    expect(callsOf("orchestration:graphLibraryPull")[0][1]).toEqual({
+      centralId: "gl-4",
+      connId: "c1",
+      mirrorGraphId: 4,
+    });
+    // 确认框开着时通道不再被调；什么都没写：没有提示
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(callsOf("orchestration:graphLibraryPull")).toHaveLength(1);
+    expect(toast.success).not.toHaveBeenCalled();
+    fireEvent.click(buttonNamed(named, CONFIRM_PULL));
+    await waitFor(() =>
+      expect(callsOf("orchestration:graphLibraryPull")).toHaveLength(2),
+    );
+    expect(callsOf("orchestration:graphLibraryPull")[1][1]).toEqual({
+      centralId: "gl-4",
+      connId: "c1",
+      mirrorGraphId: 4,
+      confirmOverwrite: true,
+    });
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(
+        "已拉取更新（新建 0 / 更新 2），没有需要重绑的节点",
+      ),
+    );
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  });
+
+  it("入口 ②：点名之后「取消」/ Esc 不重发（通道始终一次）", async () => {
+    stubGate();
+    renderPage();
+    await settle();
+    const trigger = triggerOf(4);
+    await choose(4, PULL_UPDATE);
+    fireEvent.click(buttonNamed(await updateConfirm(), CONFIRM_PULL));
+    const named = await updateConfirm();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    fireEvent.keyDown(named, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(callsOf("orchestration:graphLibraryPull")).toHaveLength(1);
+    expect(toast.success).not.toHaveBeenCalled();
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+  });
+
+  it("入口 ③ 冲突对话框「确认拉取更新」：框内那句只提了根图 → 通道回闸 → 同一个确认框点名 → 确认 → 带 confirmOverwrite: true 再调一次", async () => {
+    stub({
+      "orchestration:graphLibrarySync": CONFLICT,
+      "orchestration:graphLibraryPull": () =>
+        callsOf("orchestration:graphLibraryPull").length === 1
+          ? Promise.resolve({ needOverwriteConfirm: { names: NAMES } })
+          : Promise.resolve({ ...PULLED, rebind: REBIND }),
+    });
+    renderPage();
+    await settle();
+    await choose(3, SYNC);
+    const conflict = await conflictDialog();
+    fireEvent.click(buttonNamed(conflict, PULL_FIRST));
+    await within(conflict).findByText(PULL_CONFIRM);
+    fireEvent.click(buttonNamed(conflict, CONFIRM_PULL));
+    // 冲突框已关；覆盖闸点名 → 确认框
+    const named = await updateConfirm();
+    expect(within(named).getByText(UPDATE_NAMES)).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: CONFLICT_TITLE })).toBeNull(),
+    );
+    await waitFor(() =>
+      expect(callsOf("orchestration:graphLibraryPull")).toHaveLength(1),
+    );
+    expect(callsOf("orchestration:graphLibraryPull")[0][1]).toEqual({
+      centralId: "gl-3",
+      connId: "c1",
+      mirrorGraphId: 3,
+    });
+    fireEvent.click(buttonNamed(named, CONFIRM_PULL));
+    await waitFor(() =>
+      expect(callsOf("orchestration:graphLibraryPull")).toHaveLength(2),
+    );
+    expect(callsOf("orchestration:graphLibraryPull")[1][1]).toEqual({
+      centralId: "gl-3",
+      connId: "c1",
+      mirrorGraphId: 3,
+      confirmOverwrite: true,
+    });
+    await screen.findByRole("dialog", { name: RESULT_TITLE });
+    expect(callsOf("orchestration:graphLibrarySync")).toHaveLength(1);
+  });
+
+  it("入口 ③：点名之后「取消」不重发", async () => {
+    stub({
+      "orchestration:graphLibrarySync": CONFLICT,
+      "orchestration:graphLibraryPull": {
+        needOverwriteConfirm: { names: NAMES },
+      },
+    });
+    renderPage();
+    await settle();
+    await choose(3, SYNC);
+    fireEvent.click(buttonNamed(await conflictDialog(), PULL_FIRST));
+    fireEvent.click(buttonNamed(await conflictDialog(), CONFIRM_PULL));
+    const named = await updateConfirm();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    fireEvent.click(buttonNamed(named, CANCEL));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(callsOf("orchestration:graphLibraryPull")).toHaveLength(1);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("拉取更新在途的指示（Task 8 a11y ⑤）", () => {
+  it("在途时那一行的「⋯」触发器 aria-busy + 转圈（不禁用），落地后恢复", async () => {
+    let release!: (value: unknown) => void;
+    stub({
+      "orchestration:graphLibraryPull": () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    });
+    renderPage();
+    await settle();
+    const trigger = triggerOf(4) as HTMLButtonElement;
+    expect(trigger.getAttribute("aria-busy")).toBeNull();
+    await choose(4, PULL_UPDATE);
+    fireEvent.click(buttonNamed(await updateConfirm(), CONFIRM_PULL));
+    await waitFor(() => expect(trigger.getAttribute("aria-busy")).toBe("true"));
+    expect(trigger.querySelector(".animate-spin")).toBeTruthy();
+    expect(trigger.disabled).toBe(false);
+    // 别的行不转圈
+    expect(triggerOf(5).getAttribute("aria-busy")).toBeNull();
+    await act(async () => {
+      release(PULLED);
+    });
+    await waitFor(() => expect(trigger.getAttribute("aria-busy")).toBeNull());
+    expect(trigger.querySelector(".animate-spin")).toBeNull();
+  });
+});
+
+// —— 同步的密钥闸（裁定 P-61；终审修复波 C6） ——
+
+describe("同步的密钥确认（裁定 P-61）", () => {
+  const SECRET_TITLE = "同步到团队：确认内嵌密钥";
+  const SECRET_CONFIRM = "确认并同步";
+  const HIT = {
+    graphId: 3,
+    graphName: "本地有改",
+    nodeName: "调用接口",
+    nodeKind: "http",
+    fieldPath: "auth.token",
+    rule: "http.auth.bearer.token",
+  };
+  const NEED_SECRET = { needSecretConfirm: [HIT] };
+  const SYNCED_OK = { centralVersion: 3, lastSyncedLocalVersion: 2 };
+  const SYNCED_FORCED = { centralVersion: 4, lastSyncedLocalVersion: 2 };
+
+  const secretDialog = () =>
+    screen.findByRole("dialog", { name: SECRET_TITLE });
+
+  it("普通路径：通道回 needSecretConfirm（零写入、不提示）→ 密钥确认框（默认不勾、有未勾的不能确认）→ 全勾「确认并同步」→ 带 confirmSecrets: true 再调一次 → 成功提示、关框", async () => {
+    stub({
+      "orchestration:graphLibrarySync": () =>
+        callsOf("orchestration:graphLibrarySync").length === 1
+          ? NEED_SECRET
+          : SYNCED_OK,
+    });
+    renderPage();
+    await settle();
+    const before = writeCounters();
+    await choose(3, SYNC);
+    const dialog = await secretDialog();
+    expect(within(dialog).getByText("HTTP 节点「调用接口」")).toBeTruthy();
+    expect(within(dialog).getByText("auth.token")).toBeTruthy();
+    expect(
+      within(dialog).getByText(
+        /勾选后该项随工作流进入团队库，全员可见并进版本快照/,
+      ),
+    ).toBeTruthy();
+    const confirm = within(dialog).getByRole("button", {
+      name: SECRET_CONFIRM,
+    }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    expect(callsOf("orchestration:graphLibrarySync")).toHaveLength(1);
+    expect(callsOf("orchestration:graphLibrarySync")[0][1]).toEqual({
+      graphId: 3,
+      connId: "c1",
+      force: false,
+    });
+    // 零写入：没有提示、没有重取
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(writeCounters()).toEqual(before);
+    fireEvent.click(within(dialog).getByRole("checkbox"));
+    await waitFor(() => expect(confirm.disabled).toBe(false));
+    fireEvent.click(confirm);
+    await waitFor(() =>
+      expect(callsOf("orchestration:graphLibrarySync")).toHaveLength(2),
+    );
+    expect(callsOf("orchestration:graphLibrarySync")[1][1]).toEqual({
+      graphId: 3,
+      connId: "c1",
+      force: false,
+      confirmSecrets: true,
+    });
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(SYNCED));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await expectRefetched(before);
+  });
+
+  it("同步成功后中心列表一起重取（「中心当前版本」不再陈旧——终审修复波 C15）；密钥闸零写入时不重取", async () => {
+    stub({
+      "orchestration:graphLibrarySync": () =>
+        callsOf("orchestration:graphLibrarySync").length === 1
+          ? NEED_SECRET
+          : SYNCED_OK,
+    });
+    renderPage();
+    await settle();
+    await waitFor(() => expect(centralListCalls()).toBeGreaterThan(0));
+    const before = centralListCalls();
+    await choose(3, SYNC);
+    const dialog = await secretDialog();
+    // 回闸 = 零写入：中心列表不重取
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(centralListCalls()).toBe(before);
+    fireEvent.click(within(dialog).getByRole("checkbox"));
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: SECRET_CONFIRM }),
+    );
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(SYNCED));
+    await waitFor(() => expect(centralListCalls()).toBeGreaterThan(before));
+  });
+
+  it("普通路径：密钥确认框「取消」/ Esc 不重发（通道始终一次）、关框", async () => {
+    stub({ "orchestration:graphLibrarySync": NEED_SECRET });
+    renderPage();
+    await settle();
+    const trigger = triggerOf(3);
+    await choose(3, SYNC);
+    const dialog = await secretDialog();
+    fireEvent.click(within(dialog).getByRole("checkbox"));
+    fireEvent.click(within(dialog).getByRole("button", { name: CANCEL }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await choose(3, SYNC);
+    const again = await secretDialog();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    fireEvent.keyDown(again, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() =>
+      expect(callsOf("orchestration:graphLibrarySync")).toHaveLength(2),
+    );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(callsOf("orchestration:graphLibrarySync")).toHaveLength(2);
+    expect(toast.success).not.toHaveBeenCalled();
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+  });
+
+  it("强制路径：冲突 →「强制覆盖」→ 二次确认 → 通道回 needSecretConfirm（冲突框留着）→ 取消：回到冲突框的「确认强制覆盖」这一步、不重发；再确认 → 带 force 与 confirmSecrets 重发 → 强制成功、两个框都关", async () => {
+    // 不带 confirmSecrets 的强制请求一律撞闸；带了才落地
+    stub({
+      "orchestration:graphLibrarySync": (payload: {
+        force: boolean;
+        confirmSecrets?: boolean;
+      }) =>
+        payload.confirmSecrets === true
+          ? SYNCED_FORCED
+          : payload.force
+            ? NEED_SECRET
+            : CONFLICT,
+    });
+    renderPage();
+    await settle();
+    await choose(3, SYNC);
+    const conflict = await conflictDialog();
+    fireEvent.click(buttonNamed(conflict, FORCE));
+    await within(conflict).findByText(FORCE_CONFIRM);
+    fireEvent.click(buttonNamed(conflict, CONFIRM_FORCE));
+    const secret = await secretDialog();
+    // 冲突框还开着（叠在下面——被 aria-hidden 盖住，按角色带名字查不到，直接找元素）；第一次
+    // 强制请求什么都没写
+    const stacked = document.querySelector(
+      '[role="dialog"][aria-hidden="true"]',
+    );
+    expect(stacked).toBeTruthy();
+    expect(stacked?.textContent).toContain(CONFLICT_LINE);
+    expect(stacked?.textContent).toContain(FORCE_CONFIRM);
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(callsOf("orchestration:graphLibrarySync")).toHaveLength(2);
+    expect(callsOf("orchestration:graphLibrarySync")[1][1]).toEqual({
+      graphId: 3,
+      connId: "c1",
+      force: true,
+    });
+    fireEvent.click(within(secret).getByRole("button", { name: CANCEL }));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: SECRET_TITLE })).toBeNull(),
+    );
+    await screen.findByRole("dialog", { name: CONFLICT_TITLE });
+    expect(screen.getByText(FORCE_CONFIRM)).toBeTruthy();
+    expect(callsOf("orchestration:graphLibrarySync")).toHaveLength(2);
+    // 再来一遍：这次全勾确认
+    fireEvent.click(
+      buttonNamed(
+        screen.getByRole("dialog", { name: CONFLICT_TITLE }),
+        CONFIRM_FORCE,
+      ),
+    );
+    const again = await secretDialog();
+    for (const box of within(again).getAllByRole("checkbox")) {
+      fireEvent.click(box);
+    }
+    fireEvent.click(
+      await waitFor(() => {
+        const button = within(again).getByRole("button", {
+          name: SECRET_CONFIRM,
+        }) as HTMLButtonElement;
+        expect(button.disabled).toBe(false);
+        return button;
+      }),
+    );
+    await waitFor(() =>
+      expect(callsOf("orchestration:graphLibrarySync")).toHaveLength(4),
+    );
+    expect(callsOf("orchestration:graphLibrarySync")[3][1]).toEqual({
+      graphId: 3,
+      connId: "c1",
+      force: true,
+      confirmSecrets: true,
+    });
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(FORCED));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+});
+
+// —— 冲突对话框的可访问性（Task 8 a11y ① / ②） ——
+
+describe("冲突对话框切步时的焦点与关联（Task 8 a11y ①②）", () => {
+  it("切到二次确认：焦点落在确认句上（不掉到 body、Tab 仍在模态内）；确认按钮经 aria-describedby 关联确认句", async () => {
+    stub({ "orchestration:graphLibrarySync": CONFLICT });
+    renderPage();
+    await settle();
+    await choose(3, SYNC);
+    const dialog = await conflictDialog();
+    await waitFor(() =>
+      expect(dialog.contains(document.activeElement)).toBe(true),
+    );
+    fireEvent.click(buttonNamed(dialog, FORCE));
+    const sentence = await within(dialog).findByText(FORCE_CONFIRM);
+    await waitFor(() => expect(document.activeElement).toBe(sentence));
+    expect(sentence.getAttribute("tabindex")).toBe("-1");
+    const confirm = buttonNamed(dialog, CONFIRM_FORCE);
+    const describedBy = confirm.getAttribute("aria-describedby");
+    expect(describedBy).toBeTruthy();
+    expect(document.getElementById(describedBy!)).toBe(sentence);
+    // Tab：焦点仍在对话框里
+    fireEvent.keyDown(document.activeElement!, { key: "Tab" });
+    expect(dialog.contains(document.activeElement)).toBe(true);
+  });
+
+  it("切到拉取更新的二次确认：同样聚焦确认句、确认按钮关联它", async () => {
+    stub({ "orchestration:graphLibrarySync": CONFLICT });
+    renderPage();
+    await settle();
+    await choose(3, SYNC);
+    const dialog = await conflictDialog();
+    await waitFor(() =>
+      expect(dialog.contains(document.activeElement)).toBe(true),
+    );
+    fireEvent.click(buttonNamed(dialog, PULL_FIRST));
+    const sentence = await within(dialog).findByText(PULL_CONFIRM);
+    await waitFor(() => expect(document.activeElement).toBe(sentence));
+    const confirm = buttonNamed(dialog, CONFIRM_PULL);
+    expect(
+      document.getElementById(confirm.getAttribute("aria-describedby")!),
+    ).toBe(sentence);
   });
 });
 

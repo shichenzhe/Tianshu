@@ -718,6 +718,22 @@ describe("版本链：只读浏览", () => {
     expect(screen.queryByTestId("central-versions-error")).toBeNull();
   });
 
+  it("列表读取撞 GRAPH_LIB_NOT_FOUND（中心条目已不在）：出人话而不是裸码（裁定 P-64；终审修复波 C7）", async () => {
+    stub({
+      "server:graphLibraryVersions": failure(404, "GRAPH_LIB_NOT_FOUND"),
+    });
+    renderPage();
+    await settle();
+    await choose(2, TITLE);
+    const error = await screen.findByTestId("central-versions-error");
+    expect(error.textContent).toContain(
+      "中心版本历史读取失败：团队里的这条已经不在了",
+    );
+    expect(error.textContent).not.toContain("GRAPH_LIB_NOT_FOUND");
+    expect(callsOf("server:graphLibraryVersionGet")).toHaveLength(0);
+    expect(screen.getByRole("dialog", { name: TITLE })).toBeTruthy();
+  });
+
   it("某一版读取失败：右栏出原因与重试、不出恢复按钮；重试到手后恢复按钮出来", async () => {
     let attempts = 0;
     stub({
@@ -950,6 +966,29 @@ describe("回滚（乐观锁）", () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
     expect(callsOf("server:graphLibraryVersions")).toHaveLength(before);
+    expect(screen.getByRole("dialog", { name: TITLE })).toBeTruthy();
+  });
+
+  it("恢复撞 GRAPH_LIB_NOT_FOUND（中心条目已不在）：toast 出人话而不是裸码（裁定 P-64；终审修复波 C7）", async () => {
+    stub({
+      "server:graphLibraryRollback": failure(404, "GRAPH_LIB_NOT_FOUND"),
+    });
+    renderPage();
+    await settle();
+    await openDialog();
+    await selectVersion(2);
+    fireEvent.click(queryRollbackButton()!);
+    fireEvent.click(buttonNamed(await confirmDialog(), RESTORE));
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        "恢复失败：团队里的这条已经不在了",
+      ),
+    );
+    expect(toast.error).not.toHaveBeenCalledWith(
+      expect.stringContaining("GRAPH_LIB_NOT_FOUND"),
+    );
+    expect(toast.success).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(screen.getByRole("dialog", { name: TITLE })).toBeTruthy();
   });
 

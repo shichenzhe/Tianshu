@@ -22,16 +22,19 @@
  *   四个处理函数都是可选的（Task 9 起页面经 hooks/use-graph-team-face 全部接上：中心
  *   版本历史接到中心版本链对话框）；没给时菜单项禁用。
  *   状态是本地数据（三列镜像 + 本地 version），标记与菜单的显隐
- *   不依赖连接与能力；没连接 / 旧服务端只在动作那一刻由页面 toast。
+ *   不依赖连接与能力；没连接 / 旧服务端只在动作那一刻由页面 toast。镜像状态行表不可用时
+ *   （裁定 P-59）「发布到团队」禁用并说明原因；某一行的拉取更新在途时它的「⋯」转圈。
  */
 import { useRef, type JSX, type ReactNode, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
+import { toast } from "sonner";
 import {
   CloudDownload,
   CloudUpload,
   Download,
   History,
+  Loader2,
   MoreHorizontal,
   Play,
   RefreshCw,
@@ -111,6 +114,11 @@ export interface GraphTableTeamProps {
   ) => void;
   /** 团队连接清单还在读：「⋯」触发器禁用（此刻点了只能说「没连接」，是误导） */
   loading: boolean;
+  /** 镜像状态行表在不在手（裁定 P-59）：不可用时「发布到团队」禁用（每一行都可能是镜像——
+   *  现在发布会被主进程按码拒绝），原因走 title / aria-disabled */
+  mirrorStatusKnown: boolean;
+  /** 在途的拉取更新是哪一张图（只有它的「⋯」转圈 + aria-busy）；没有在途 null */
+  pullingGraphId: number | null;
 }
 
 export interface GraphTableProps {
@@ -585,20 +593,23 @@ interface GraphTeamMenuProps {
   team: GraphTableTeamProps;
 }
 
-/** 「团队共享」下拉（裁定 P-14）：触发器是「⋯」图标按钮（悬停提示即可访问名）；菜单项
- *  按行的镜像状态显隐。ref 挂在 DropdownMenuTrigger 上（Radix 把它与自己的 triggerRef
- *  合并，asChild 再转给按钮），入口经 options.returnFocusTo 带走。连接清单还在读时
- *  触发器禁用（team.loading）——此刻点了只能被 toast「没连接」，是误导 */
+/** 「团队共享」下拉（裁定 P-14）：触发器是「⋯」图标按钮（悬停提示即可访问名）。ref 挂在
+ *  DropdownMenuTrigger 上（Radix 把它与自己的 triggerRef 合并，asChild 再转给按钮），入口经
+ *  options.returnFocusTo 带走。连接清单还在读时触发器禁用（team.loading）——此刻点了只能
+ *  被 toast「没连接」，是误导。这一行的拉取更新在途时触发器转圈 + aria-busy（不禁用——
+ *  确认框 / 结果框关框后要把焦点还给它） */
 function GraphTeamMenu({ graph, team }: GraphTeamMenuProps) {
   const { t } = useTranslation(["chat"]);
   const label = t(`${TEAM_KEYS}.menu`);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const pulling = team.pullingGraphId === graph.id;
   return (
     <DropdownMenu>
       <TeamMenuTrigger
         label={label}
         triggerRef={triggerRef}
         disabled={team.loading}
+        pulling={pulling}
       />
       <DropdownMenuContent align="end" className={POPOVER_CLASS}>
         <TeamMenuItems graph={graph} team={team} returnFocusTo={triggerRef} />
@@ -611,12 +622,14 @@ interface TeamMenuTriggerProps {
   label: string;
   triggerRef: RefObject<HTMLButtonElement | null>;
   disabled: boolean;
+  /** 这一行有拉取更新在途：图标换成转圈 */
+  pulling: boolean;
 }
 
 /** 「⋯」触发器。disabled 给 DropdownMenuTrigger 本身：Radix 按 it 短路 pointerdown /
  *  keydown 处理，并经 asChild 把它落到按钮上 */
 function TeamMenuTrigger(props: TeamMenuTriggerProps) {
-  const { label, triggerRef, disabled } = props;
+  const { label, triggerRef, disabled, pulling } = props;
   return (
     <IconTooltip label={label}>
       <DropdownMenuTrigger asChild ref={triggerRef} disabled={disabled}>
@@ -626,15 +639,20 @@ function TeamMenuTrigger(props: TeamMenuTriggerProps) {
           size="icon"
           className={ROW_BUTTON_CLASS}
           aria-label={label}
+          aria-busy={pulling || undefined}
         >
-          <MoreHorizontal className="h-4 w-4" />
+          {pulling ? (
+            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+          ) : (
+            <MoreHorizontal className="h-4 w-4" />
+          )}
         </Button>
       </DropdownMenuTrigger>
     </IconTooltip>
   );
 }
 
-/** 纯本地行的菜单：只有「发布到团队」（已接线） */
+/** 纯本地行的菜单：只有「发布到团队」（已接线）；镜像状态不可用时禁用并说明原因 */
 function PublishMenuItem(props: TeamMenuItemsProps): JSX.Element {
   const { graph, team, returnFocusTo } = props;
   const { t } = useTranslation(["chat"]);
@@ -642,6 +660,11 @@ function PublishMenuItem(props: TeamMenuItemsProps): JSX.Element {
     <TeamMenuItem
       icon={<CloudUpload aria-hidden="true" />}
       label={t(`${TEAM_KEYS}.menuPublish`)}
+      disabledReason={
+        team.mirrorStatusKnown
+          ? undefined
+          : t(`${TEAM_KEYS}.publish.statusUnavailable`)
+      }
       onSelect={() => team.onPublish(graph, { returnFocusTo })}
     />
   );
@@ -722,18 +745,38 @@ function MirrorMenuItems({
   );
 }
 
-/** 菜单里的一项：图标 + 文案；没接线的入口禁用（Radix 的 disabled：键盘跳过、点了不选） */
+/** 菜单里的一项：图标 + 文案；没接线的入口禁用（Radix 的 disabled：键盘跳过、点了不选）。
+ *  disabledReason 是另一种「禁用」——条目仍可聚焦 / 可悬停，aria-disabled + title 说明原因，
+ *  点了不选、只把原因 toast 出来（键盘用户按 Enter 也听得到原因） */
 function TeamMenuItem({
   icon,
   label,
   onSelect,
   disabled = false,
+  disabledReason,
 }: {
   icon: ReactNode;
   label: string;
   onSelect: () => void;
   disabled?: boolean;
+  disabledReason?: string;
 }) {
+  if (disabledReason !== undefined) {
+    return (
+      <DropdownMenuItem
+        className="opacity-50"
+        aria-disabled="true"
+        title={disabledReason}
+        onSelect={(event) => {
+          event.preventDefault();
+          toast.error(disabledReason);
+        }}
+      >
+        {icon}
+        {label}
+      </DropdownMenuItem>
+    );
+  }
   return (
     <DropdownMenuItem onSelect={onSelect} disabled={disabled}>
       {icon}

@@ -205,6 +205,12 @@ function renderPage() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
+  mountPage(client);
+  return client;
+}
+
+/** 用给定的查询缓存挂页面（缓存里有数据时用来模拟「离开再回来」） */
+function mountPage(client: QueryClient) {
   render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={["/module/ai/graphs"]}>
@@ -212,7 +218,6 @@ function renderPage() {
       </MemoryRouter>
     </QueryClientProvider>,
   );
-  return client;
 }
 
 const rowOf = (id: number) => screen.getByTestId(`graph-row-${id}`);
@@ -265,6 +270,40 @@ const pullButton = () =>
 const labels = (items: HTMLElement[]) => items.map((i) => i.textContent);
 const disabledOf = (items: HTMLElement[], label: string) =>
   items.find((i) => i.textContent === label)?.getAttribute("aria-disabled");
+
+const PULL_LIST = [
+  entry("gl-1", "日报", 2, [], "每天早上跑"),
+  entry(
+    "gl-2",
+    "子流程",
+    1,
+    [
+      { nodeId: "s1", refCentralId: "gl-1", refName: "日报" },
+      { nodeId: "s2", refCentralId: "gl-1", refName: "日报" },
+    ],
+    null,
+  ),
+  entry("gl-3", "另一个", 1, [
+    { nodeId: "a", refCentralId: "gl-1", refName: "日报" },
+  ]),
+];
+
+function stubPull(handlers: Record<string, unknown> = {}) {
+  stub({
+    "server:graphLibraryList": envelope(PULL_LIST),
+    ...handlers,
+  });
+}
+
+async function openPullDialog() {
+  fireEvent.click(await pullButton());
+  const dialog = await screen.findByRole("dialog", { name: "从团队拉取" });
+  await within(dialog).findByTestId("central-row-gl-1");
+  return dialog;
+}
+
+const centralRow = (dialog: HTMLElement, id: string) =>
+  within(dialog).getByTestId(`central-row-${id}`);
 
 beforeAll(installRadixStubs);
 afterAll(removeRadixStubs);
@@ -801,7 +840,7 @@ describe("发布到团队", () => {
     fireEvent.click(items[0]);
     await waitFor(() =>
       expect(toast.success).toHaveBeenCalledWith(
-        "已发布到团队：1 个工作流（其中 1 个复用了团队里已有的同内容条目）",
+        "已发布到团队：2 个工作流（其中 1 个复用了团队里已有的同内容条目）",
       ),
     );
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -809,6 +848,23 @@ describe("发布到团队", () => {
       expect(
         callsOf("orchestration:graphLibraryStatus").length,
       ).toBeGreaterThan(statusBefore),
+    );
+  });
+
+  it("发布 toast 的计数把复用的也算进去（终审修复波 C14）：根条目被复用（published 为空）时不说「已发布：0 个」", async () => {
+    stub({
+      "orchestration:graphLibraryPublish": {
+        published: [],
+        reused: [{ localId: 1, centralId: "gl-1" }],
+      },
+    });
+    renderPage();
+    await settle();
+    fireEvent.click((await openTeamMenu(1))[0]);
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(
+        "已发布到团队：1 个工作流（其中 1 个复用了团队里已有的同内容条目）",
+      ),
     );
   });
 
@@ -942,40 +998,6 @@ describe("发布到团队", () => {
 // —— 页面：拉取对话框 ——
 
 describe("从团队拉取（中心库浏览）", () => {
-  const PULL_LIST = [
-    entry("gl-1", "日报", 2, [], "每天早上跑"),
-    entry(
-      "gl-2",
-      "子流程",
-      1,
-      [
-        { nodeId: "s1", refCentralId: "gl-1", refName: "日报" },
-        { nodeId: "s2", refCentralId: "gl-1", refName: "日报" },
-      ],
-      null,
-    ),
-    entry("gl-3", "另一个", 1, [
-      { nodeId: "a", refCentralId: "gl-1", refName: "日报" },
-    ]),
-  ];
-
-  function stubPull(handlers: Record<string, unknown> = {}) {
-    stub({
-      "server:graphLibraryList": envelope(PULL_LIST),
-      ...handlers,
-    });
-  }
-
-  async function openPullDialog() {
-    fireEvent.click(await pullButton());
-    const dialog = await screen.findByRole("dialog", { name: "从团队拉取" });
-    await within(dialog).findByTestId("central-row-gl-1");
-    return dialog;
-  }
-
-  const centralRow = (dialog: HTMLElement, id: string) =>
-    within(dialog).getByTestId(`central-row-${id}`);
-
   it("工具栏按钮打开对话框：列表来自直通信封（名称 / 描述 / 版本 / 修改人 / 时间）", async () => {
     stubPull();
     renderPage();
@@ -988,8 +1010,8 @@ describe("从团队拉取（中心库浏览）", () => {
     expect(within(row).getByText("v2")).toBeTruthy();
     expect(within(row).getByText("李四")).toBeTruthy();
     expect(within(row).getByText(formatDateTime(ISO))).toBeTruthy();
-    expect(within(row).getByRole("button", { name: "拉取" })).toBeTruthy();
-    expect(within(row).getByRole("button", { name: "删除" })).toBeTruthy();
+    expect(within(row).getByRole("button", { name: /^拉取「/ })).toBeTruthy();
+    expect(within(row).getByRole("button", { name: /^删除「/ })).toBeTruthy();
     expect(within(dialog).getAllByTestId(/^central-row-/)).toHaveLength(3);
   });
 
@@ -1090,7 +1112,7 @@ describe("从团队拉取（中心库浏览）", () => {
     const dialog = await openPullDialog();
     const pullOf = (id: string) =>
       within(centralRow(dialog, id)).getByRole("button", {
-        name: "拉取",
+        name: /^拉取「/,
       }) as HTMLButtonElement;
     fireEvent.click(pullOf("gl-2"));
     await waitFor(() =>
@@ -1154,7 +1176,9 @@ describe("从团队拉取（中心库浏览）", () => {
     const statusBefore = callsOf("orchestration:graphLibraryStatus").length;
     const dialog = await openPullDialog();
     fireEvent.click(
-      within(centralRow(dialog, "gl-1")).getByRole("button", { name: "拉取" }),
+      within(centralRow(dialog, "gl-1")).getByRole("button", {
+        name: /^拉取「/,
+      }),
     );
     expect(invoke).toHaveBeenCalledWith("orchestration:graphLibraryPull", {
       centralId: "gl-1",
@@ -1205,7 +1229,9 @@ describe("从团队拉取（中心库浏览）", () => {
     await screen.findByRole("table");
     const dialog = await openPullDialog();
     fireEvent.click(
-      within(centralRow(dialog, "gl-1")).getByRole("button", { name: "拉取" }),
+      within(centralRow(dialog, "gl-1")).getByRole("button", {
+        name: /^拉取「/,
+      }),
     );
     expect(
       await within(dialog).findByText("已拉取 1 个工作流（新建 1 / 更新 0）"),
@@ -1227,7 +1253,7 @@ describe("从团队拉取（中心库浏览）", () => {
     await screen.findByRole("table");
     const dialog = await openPullDialog();
     const pullButton = within(centralRow(dialog, "gl-1")).getByRole("button", {
-      name: "拉取",
+      name: /^拉取「/,
     });
     fireEvent.click(pullButton);
     await waitFor(() =>
@@ -1251,7 +1277,9 @@ describe("从团队拉取（中心库浏览）", () => {
     const dialog = await openPullDialog();
     const listBefore = callsOf("server:graphLibraryList").length;
     fireEvent.click(
-      within(centralRow(dialog, "gl-1")).getByRole("button", { name: "删除" }),
+      within(centralRow(dialog, "gl-1")).getByRole("button", {
+        name: /^删除「/,
+      }),
     );
     const alert = await screen.findByRole("alertdialog", {
       name: "删除中心工作流？",
@@ -1262,7 +1290,9 @@ describe("从团队拉取（中心库浏览）", () => {
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(callsOf("server:graphLibraryDelete")).toHaveLength(0);
     fireEvent.click(
-      within(centralRow(dialog, "gl-1")).getByRole("button", { name: "删除" }),
+      within(centralRow(dialog, "gl-1")).getByRole("button", {
+        name: /^删除「/,
+      }),
     );
     const again = await screen.findByRole("alertdialog", {
       name: "删除中心工作流？",
@@ -1293,7 +1323,9 @@ describe("从团队拉取（中心库浏览）", () => {
     const dialog = await openPullDialog();
     const listCallsAfterOpen = callsOf("server:graphLibraryList").length;
     fireEvent.click(
-      within(centralRow(dialog, "gl-1")).getByRole("button", { name: "删除" }),
+      within(centralRow(dialog, "gl-1")).getByRole("button", {
+        name: /^删除「/,
+      }),
     );
     const alert = await screen.findByRole("alertdialog", {
       name: "删除中心工作流？",
@@ -1322,7 +1354,7 @@ describe("从团队拉取（中心库浏览）", () => {
     const confirmDelete = async () => {
       fireEvent.click(
         within(centralRow(dialog, "gl-1")).getByRole("button", {
-          name: "删除",
+          name: /^删除「/,
         }),
       );
       const alert = await screen.findByRole("alertdialog", {
@@ -1347,7 +1379,9 @@ describe("从团队拉取（中心库浏览）", () => {
     await screen.findByRole("table");
     const dialog = await openPullDialog();
     fireEvent.click(
-      within(centralRow(dialog, "gl-1")).getByRole("button", { name: "删除" }),
+      within(centralRow(dialog, "gl-1")).getByRole("button", {
+        name: /^删除「/,
+      }),
     );
     const alert = await screen.findByRole("alertdialog", {
       name: "删除中心工作流？",
@@ -1356,6 +1390,225 @@ describe("从团队拉取（中心库浏览）", () => {
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith("删除失败：数据库不可用"),
     );
+  });
+});
+
+// —— 终审修复波 C（渲染层） ——
+
+describe("错误码映射（裁定 P-64，终审修复波 C7）", () => {
+  const wrapped = (code: string) =>
+    new Error(
+      `Error invoking remote method 'orchestration:graphLibraryPull': Error: ${code}`,
+    );
+
+  it("四个码各走文案键：编排口抛的三个码去壳后全等匹配，直通的 NOT_FOUND 取 code；其它码原样", () => {
+    expect(errorText(i18n.t, wrapped("GRAPH_LIB_ALREADY_MIRRORED"))).toBe(
+      "这个工作流已经是团队条目的镜像，不用再发布",
+    );
+    expect(errorText(i18n.t, wrapped("GRAPH_LIB_NOT_MIRROR"))).toBe(
+      "这个工作流没有关联的团队条目，请刷新列表后重试",
+    );
+    expect(
+      errorText(i18n.t, wrapped("GRAPH_LIB_LOCAL_CHANGED_DURING_PULL")),
+    ).toBe("拉取期间本地工作流有改动，请重试");
+    expect(
+      errorText(
+        i18n.t,
+        new GraphLibraryRequestError(404, "GRAPH_LIB_NOT_FOUND"),
+      ),
+    ).toBe("团队里的这条已经不在了");
+    expect(errorText(i18n.t, wrapped("GRAPH_LIB_NOT_FOUND"))).toBe(
+      "团队里的这条已经不在了",
+    );
+    // 不是以码为消息的不受影响
+    expect(
+      errorText(i18n.t, new GraphLibraryRequestError(409, "GRAPH_LIB_IN_USE")),
+    ).toBe("GRAPH_LIB_IN_USE");
+    expect(
+      errorText(
+        i18n.t,
+        new Error("Error invoking remote method 'x': Error: 连接已断开"),
+      ),
+    ).toBe("连接已断开");
+  });
+
+  it("en 下四个码都是英文、没有一个汉字", async () => {
+    await i18n.changeLanguage("en-US");
+    try {
+      const texts = [
+        errorText(i18n.t, wrapped("GRAPH_LIB_ALREADY_MIRRORED")),
+        errorText(i18n.t, wrapped("GRAPH_LIB_NOT_MIRROR")),
+        errorText(i18n.t, wrapped("GRAPH_LIB_LOCAL_CHANGED_DURING_PULL")),
+        errorText(
+          i18n.t,
+          new GraphLibraryRequestError(404, "GRAPH_LIB_NOT_FOUND"),
+        ),
+      ];
+      expect(texts[3]).toBe("This entry is no longer in the team library");
+      expect(texts.join(" ")).not.toMatch(/[一-鿿]/);
+    } finally {
+      await i18n.changeLanguage("zh-CN");
+    }
+  });
+
+  it("拉取通道抛「拉取期间本地有改动」：toast 出人话而不是裸码", async () => {
+    stubPull({
+      "orchestration:graphLibraryPull": () =>
+        Promise.reject(wrapped("GRAPH_LIB_LOCAL_CHANGED_DURING_PULL")),
+    });
+    renderPage();
+    await screen.findByRole("table");
+    const dialog = await openPullDialog();
+    fireEvent.click(
+      within(centralRow(dialog, "gl-1")).getByRole("button", {
+        name: /^拉取「/,
+      }),
+    );
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        "拉取失败：拉取期间本地工作流有改动，请重试",
+      ),
+    );
+  });
+});
+
+describe("镜像状态不可用时的「发布到团队」（终审修复波 C9）", () => {
+  const REASON =
+    "还没拿到本机工作流的镜像状态，暂时不能发布：这一行可能已经是团队条目的镜像。";
+
+  it("状态查询没回：每一行的「发布到团队」aria-disabled + title 说明原因；点了只 toast 原因、不调通道；状态到了放开", async () => {
+    let release!: (value: unknown) => void;
+    stub({
+      "orchestration:graphLibraryStatus": () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    });
+    renderPage();
+    await screen.findByRole("table");
+    // 状态不在手：镜像行也看起来像本地行——行 2 的菜单里也是「发布到团队」，禁用
+    for (const id of [1, 2]) {
+      const items = await openTeamMenu(id);
+      expect(labels(items)).toEqual([PUBLISH]);
+      expect(items[0].getAttribute("aria-disabled")).toBe("true");
+      expect(items[0].getAttribute("title")).toBe(REASON);
+    }
+    const menu = screen.getByRole("menu");
+    fireEvent.click(within(menu).getAllByRole("menuitem")[0]);
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(REASON));
+    expect(callsOf("orchestration:graphLibraryPublish")).toHaveLength(0);
+    fireEvent.keyDown(menu, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    await act(async () => {
+      release(STATUS);
+    });
+    const items = await openTeamMenu(1);
+    expect(items[0].getAttribute("aria-disabled")).toBeNull();
+    expect(items[0].getAttribute("title")).toBeNull();
+    expect(labels(await openTeamMenu(2))).toEqual([CENTRAL_VERSIONS]);
+  });
+});
+
+describe("编辑器保存 → 回列表（终审修复波 C12）", () => {
+  it("缓存里有陈旧的镜像状态：回列表重新挂载两次状态调用，行菜单按新状态出「同步到团队」", async () => {
+    let localVersion = 1;
+    stub({
+      "orchestration:graphLibraryStatus": () => ({
+        ...STATUS,
+        "2": statusRow({ ...mirror("gl-2"), localVersion }),
+      }),
+    });
+    const client = renderPage();
+    await settle();
+    expect(labels(await openTeamMenu(2))).toEqual([CENTRAL_VERSIONS]);
+    // 进编辑器（列表卸载）→ 保存：本地 version +1 → 回列表：同一份查询缓存、重新挂载
+    cleanup();
+    localVersion = 2;
+    const before = callsOf("orchestration:graphLibraryStatus").length;
+    mountPage(client);
+    await screen.findByRole("table");
+    await screen.findByTestId("graph-central-badge-2");
+    // 陈旧缓存：挂载本身按 refetchOnMount 发一次，图集合的副作用再取消重发一次——两次
+    await waitFor(() =>
+      expect(callsOf("orchestration:graphLibraryStatus").length).toBe(
+        before + 2,
+      ),
+    );
+    expect(labels(await openTeamMenu(2))).toEqual([SYNC, CENTRAL_VERSIONS]);
+  });
+});
+
+describe("空列表时的「从团队拉取」（终审修复波 C1）", () => {
+  const PULL_CHANNEL = "orchestration:graphLibraryPull";
+
+  it("空列表 + 有连接：点按钮就开框（零本地图 = 合法的未镜像，「拉取」可用）；拉取落地后页面从引导页切到表格、对话框仍开着并显示结果；关闭后焦点回工具栏那颗按钮", async () => {
+    let pulled = false;
+    stub({
+      "orchestration:list": () => (pulled ? [graph(9, "刚拉下来的")] : []),
+      "orchestration:graphLibraryStatus": () =>
+        pulled
+          ? { "9": statusRow({ ...mirror("gl-9"), localVersion: 1 }) }
+          : {},
+      "server:graphLibraryList": envelope([entry("gl-9", "团队工作流", 2)]),
+      [PULL_CHANNEL]: () => {
+        pulled = true;
+        return {
+          pulled: [
+            { localId: 9, centralId: "gl-9", created: true, aligned: false },
+          ],
+          rebind: [],
+        };
+      },
+    });
+    renderPage();
+    expect(await screen.findByText("暂无工作流")).toBeTruthy();
+    expect(screen.queryByRole("table")).toBeNull();
+    fireEvent.click(await pullButton());
+    const dialog = await screen.findByRole("dialog", { name: "从团队拉取" });
+    const pull = within(dialog).getByRole("button", {
+      name: /^拉取「/,
+    }) as HTMLButtonElement;
+    expect(pull.disabled).toBe(false);
+    expect(within(dialog).queryByRole("status")).toBeNull();
+    fireEvent.click(pull);
+    expect(
+      await within(dialog).findByText("已拉取 1 个工作流（新建 1 / 更新 0）"),
+    ).toBeTruthy();
+    // 对话框开着时页面其余部分对可访问性查询是隐藏的：按 testid 找表格里的新行
+    await screen.findByTestId("graph-row-9");
+    expect(screen.queryByText("暂无工作流")).toBeNull();
+    // 对话框仍开着（没有被空态 → 表格的切换卸掉）、结果可见
+    expect(screen.getByRole("dialog", { name: "从团队拉取" })).toBeTruthy();
+    expect(within(dialog).getByTestId("pull-result")).toBeTruthy();
+    // 关闭：焦点回工具栏的「从团队拉取」（空态那颗已随引导页卸载，ref 指向新的那颗）
+    const toolbarButton = screen.getByRole("button", {
+      name: "从团队拉取",
+      hidden: true,
+    }) as HTMLButtonElement;
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(toolbarButton));
+  });
+
+  it("空列表、没连接：按钮点了只 toast；列表之后变非空也不会不请自来地弹出对话框（pullOpen 不粘住）", async () => {
+    let graphs: unknown[] = [];
+    stub({
+      "orchestration:list": () => graphs,
+      "server:connectionList": NO_CONNECTIONS,
+    });
+    const client = renderPage();
+    expect(await screen.findByText("暂无工作流")).toBeTruthy();
+    fireEvent.click(await pullButton());
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(NO_CONNECTION),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    graphs = [graph(1, "纯本地", 3)];
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ["orchestration", "graphs"] });
+    });
+    await screen.findByRole("table");
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });
 

@@ -4,11 +4,13 @@
  * 列表行的入口 publish() 与发布确认对话框的 confirmPublish() 共用一套结局处理。
  * - 前置：没有团队连接 / 旧服务端 → toast、不调通道（lib/graph-team-messages）。
  * - 结局：needSecretConfirm → 记下密钥清单、由页面打开发布确认对话框（不提示、不
- *   失效）；published → 提示（复用了同内容条目时带一句）；blocked → 按码提示带名字；
+ *   失效）；published → 提示（复用了同内容条目时带一句；计数把复用的也算进去——那次
+ *   发布闭包里每个工作流都在团队里了，终审修复波 C14）；blocked → 按码提示带名字；
  *   抛错 → 「发布失败：…」。
  * - 失效：除 needSecretConfirm 外的每种结局（含 blocked 与抛错）都失效图列表与
  *   镜像状态——发布在中途阻断 / 第二波子图同步抛错之前可能已经写了镜像列
  *   （detach / 复用 / 已发布的成员），界面不能信回包、只信重取（Task 6 的结论）。
+ *   收尾走 settleGraphTeamWrite（与同步 / 拉取共用）。
  * - 在途：一次只许一个发布请求（useInFlight），在途时对话框的确认按钮禁用。
  * - 还焦点：经菜单项打开的对话框要显式把「⋯」触发器作为关框后的焦点去向
  *   （options.returnFocusTo，uitest 的 use-return-focus 口径）。
@@ -30,12 +32,11 @@ import {
 } from "../api/graph-team-library.api";
 import {
   blockedText,
-  failedText,
   teamConnIdOrToast,
   TEAM_KEYS,
 } from "../lib/graph-team-messages";
 import type { GraphTeamConn } from "./use-graph-team-conn";
-import { invalidateGraphTeamWrites } from "./use-graph-team-library";
+import { settleGraphTeamWrite } from "./use-graph-team-library";
 import { useInFlight } from "./use-in-flight";
 
 /** 发布确认对话框的一次请求：哪张图、闸列出的密钥、关框后焦点还给谁 */
@@ -74,19 +75,20 @@ interface PublishDeps {
 type PublishSettled =
   { published: GraphTeamLink[]; reused: GraphTeamLink[] } | GraphTeamBlocked;
 
-/** 发布成功那一句：复用了同内容条目时多带一句 */
+/** 发布成功那一句：计数是这次进团队的总数（新建 + 复用）；复用了同内容条目时多带一句 */
 function publishedText(
   t: TFunction,
   published: GraphTeamLink[],
   reused: GraphTeamLink[],
 ): string {
+  const count = published.length + reused.length;
   if (reused.length > 0) {
     return t(`${TEAM_KEYS}.publishedWithReused`, {
-      count: published.length,
+      count,
       reused: reused.length,
     });
   }
-  return t(`${TEAM_KEYS}.published`, { count: published.length });
+  return t(`${TEAM_KEYS}.published`, { count });
 }
 
 /** 闸之外的结局提示 */
@@ -112,24 +114,6 @@ function settleResult(
   return true;
 }
 
-/** 一次发布的结局处理：提示（或交给闸的回调）、最后失效（闸命中除外——什么都没写） */
-async function settlePublish(
-  request: Promise<GraphTeamPublishResult>,
-  deps: PublishDeps,
-  onSecretConfirm: (hits: GraphTeamSecretHit[]) => void,
-): Promise<void> {
-  let wrote = true;
-  try {
-    wrote = settleResult(deps.t, await request, onSecretConfirm);
-  } catch (e) {
-    toast.error(failedText(deps.t, `${TEAM_KEYS}.publishFailed`, e));
-  } finally {
-    if (wrote) {
-      await invalidateGraphTeamWrites(deps.queryClient);
-    }
-  }
-}
-
 /** 行菜单「发布到团队」：前置 → 发请求 → 结局处理；闸命中时记下密钥清单（带焦点去向） */
 async function publishGraph(
   graph: GraphRecord,
@@ -142,13 +126,15 @@ async function publishGraph(
   }
   const onSecretConfirm = (hits: GraphTeamSecretHit[]): void =>
     deps.setConfirm({ graph, hits, returnFocusTo: options.returnFocusTo });
-  await deps.wrap(() =>
-    settlePublish(
-      GraphTeamLibraryApi.publish(graph.id, connId),
-      deps,
-      onSecretConfirm,
-    ),
-  );
+  await deps.wrap(async () => {
+    await settleGraphTeamWrite(deps, `${TEAM_KEYS}.publishFailed`, async () =>
+      settleResult(
+        deps.t,
+        await GraphTeamLibraryApi.publish(graph.id, connId),
+        onSecretConfirm,
+      ),
+    );
+  });
 }
 
 /** 对话框「确认并发布」：前置 → 发请求 → 结局处理 → 关框 */
@@ -160,13 +146,15 @@ async function confirmGraph(
   if (confirm === null || connId === null) {
     return;
   }
-  await deps.wrap(() =>
-    settlePublish(
-      GraphTeamLibraryApi.confirmPublish(confirm.graph.id, connId),
-      deps,
-      () => {},
-    ),
-  );
+  await deps.wrap(async () => {
+    await settleGraphTeamWrite(deps, `${TEAM_KEYS}.publishFailed`, async () =>
+      settleResult(
+        deps.t,
+        await GraphTeamLibraryApi.confirmPublish(confirm.graph.id, connId),
+        () => {},
+      ),
+    );
+  });
   deps.setConfirm(null);
 }
 

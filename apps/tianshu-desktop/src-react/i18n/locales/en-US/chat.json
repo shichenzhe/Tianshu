@@ -1756,7 +1756,11 @@
       "unsupported": "This server does not support team workflow sharing",
       "error": {
         "protocol": "The team library response does not match the protocol",
-        "versionConflict": "The team already has a newer version (v{{version}}, by {{lastModifiedBy}})"
+        "versionConflict": "The team already has a newer version (v{{version}}, by {{lastModifiedBy}})",
+        "alreadyMirrored": "This workflow already mirrors a team entry; there is nothing to publish",
+        "notMirror": "This workflow has no linked team entry; refresh the list and try again",
+        "notFound": "This entry is no longer in the team library",
+        "localChangedDuringPull": "A local workflow changed while pulling; please try again"
       },
       "listSep": ", ",
       "published": "Published {{count}} workflow(s) to the team",
@@ -1768,6 +1772,7 @@
         "unconfirmed": "These secrets are unconfirmed — confirm carrying them or remove them first",
         "confirm": "Confirm and publish",
         "nodeRef": "{{kind}} node \"{{node}}\"",
+        "statusUnavailable": "Mirror status of local workflows isn't available yet, so publishing is paused: this row may already mirror a team entry.",
         "blocked": {
           "GRAPH_LIB_CLOSURE_MISSING": "A referenced workflow no longer exists locally, cannot publish: {{names}}",
           "GRAPH_LIB_CLOSURE_CYCLE": "The workflows reference each other in a cycle, cannot publish: {{names}}",
@@ -1824,6 +1829,9 @@
         "loadFailed": "Failed to load the team workflow library: {{message}}",
         "empty": "The team workflow library is empty",
         "pullButton": "Pull",
+        "pullButtonNamed": "Pull “{{name}}”",
+        "deleteButtonNamed": "Delete “{{name}}”",
+        "statusUnavailable": "Mirror status of local workflows isn't available yet, so pulling is paused: a workflow already on this machine could be overwritten.",
         "versionLabel": "v{{version}}",
         "modifiedBy": "Last modified by",
         "summary": "Pulled {{count}} workflow(s) ({{created}} new / {{updated}} updated)",
@@ -1868,6 +1876,8 @@
         "pullConfirm": "The team version will replace the local content; unsynced local changes will be lost.",
         "forceConfirm": "The local content will overwrite the team's v{{version}}; {{name}}'s changes will be overwritten.",
         "forceConfirmButton": "Confirm force overwrite",
+        "secretTitle": "Sync to team: confirm embedded secrets",
+        "secretButton": "Confirm and sync",
         "blocked": {
           "GRAPH_LIB_CLOSURE_MISSING": "A referenced workflow is gone locally or from the team, cannot sync: {{names}}",
           "GRAPH_LIB_CLOSURE_CYCLE": "The workflows reference each other in a cycle, cannot sync: {{names}}",
@@ -1882,6 +1892,7 @@
         "confirmTitle": "Pull update?",
         "confirmPlain": "The team version will update the local workflow.",
         "confirmDiverged": "The team version will update the local workflow; unsynced local changes will be lost.",
+        "confirmOverwriteNames": "The local workflows will be replaced with the team's versions; unsynced local changes will be lost in: {{names}}.",
         "confirmButton": "Confirm pull update",
         "done": "Update pulled ({{created}} new / {{updated}} updated)",
         "doneNoRebind": "Update pulled ({{created}} new / {{updated}} updated); no nodes need rebinding",

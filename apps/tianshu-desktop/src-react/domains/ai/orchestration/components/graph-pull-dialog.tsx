@@ -2,26 +2,36 @@
 /**
  * 「从团队拉取」对话框 = 中心工作流库浏览（工作流团队共享批 Task 7，设计 §6.4 / §6.7；
  * 裁定 P-17）。列表页工具栏打开（只本地主机；没连接 / 旧服务端时按钮处就 toast 了）。
- * - 列表：中心条目的名称 / 描述 / 版本 / 最后修改人与时间，每行「拉取」「删除」。
- *   数据是中心列表查询（键带连接 id，与列表页「中心当前版本」那份共用缓存），每次
+ * - 列表：中心条目的名称 / 描述 / 版本 / 最后修改人与时间，每行「拉取」「删除」（可访问名带
+ *   条目名）。数据是中心列表查询（键带连接 id，与列表页「中心当前版本」那份共用缓存），每次
  *   开框重取（refetchOnMount: always）；三态（读取中 / 失败 + 重试 / 空）。
+ * - 镜像状态不可用时 fail-closed（裁定 P-59）：列表页经 prop 交进来的「镜像状态行表在不在
+ *   手」为假——每行「拉取」禁用、「删除」照常，列表上方一行可见的理由（role=status）+
+ *   「重试」（重取镜像状态经 prop 调）。零本地图是合法的「未镜像」（页面那头判）。
  * - 拉取结果：摘要（新建 / 更新计数）+ 重绑清单——每项「图 › 节点 › 引用种类 › #id」
  *   与一句提示（命中 ≠ 语义正确，只提醒核对；本机路径跨机器无意义，提醒改写）；
  *   没有要重绑的节点时明说。数据面在 hooks/use-graph-team-pull。
- * - 覆盖确认（裁定 P-58）：某条中心条目本机已有镜像、且本地有未同步改动
+ * - 拉取在途不许关框（终审修复波 C2，反目标 A4：落地必须给重绑清单——关了框清单就没人
+ *   呈现）：Esc / 右上角关闭 / 点遮罩都不关；落地后照常可关。
+ * - 覆盖确认（裁定 P-58 / P-62）：某条中心条目本机已有镜像、且本地有未同步改动
  *   （localChanged / diverged，按页面经 prop 传进来的镜像状态行表判）时，点「拉取」先过
  *   确认框（components/graph-pull-update-confirm，与行菜单「拉取更新」同一个框）——确认
- *   后走原来的拉取，结果仍是这里的摘要 + 重绑清单；取消只关框。关框后焦点还给那一行的
- *   「拉取」按钮。其余条目（未镜像 / 已同步 / 只有中心更新）照旧直接拉。
- * - 删除：确认框（AlertDialog，破坏性红字）→ 直通 delete；回执由数据面 toast。
+ *   后走原来的拉取，结果仍是这里的摘要 + 重绑清单；取消只关框。通道若回覆盖闸（闭包里
+ *   别的本机镜像有未同步改动）同样开确认框点名。确认后焦点回到那一行的「拉取」
+ *   （hooks/use-graph-team-pull 在途结束后回落）。其余条目（未镜像 / 已同步 / 只有中心
+ *   更新）照旧直接拉。
+ * - 删除：确认框（AlertDialog，破坏性红字；在途时两个按钮禁用、「删除」转圈）→ 直通 delete；
+ *   回执由数据面 toast。关框后的焦点：取消 / 失败 → 那一行的「删除」；删成功了那一行已经
+ *   不在 → 相邻条目的「删除」，列表空了 → 对话框的第一个控件（终审修复波 C10）。
  * - 只看结果模式（Task 8，裁定 P-52）：resultOnly 给了就不出中心列表、不出删除，只出
  *   一份拉取结果（拉取更新之后重绑清单非空时由 hooks/use-graph-team-pull-update 开——
  *   A4：清单就是免责说明，必须看得见）+「关闭」。
- * - 还焦点：对话框由工具栏按钮打开（useReturnFocus 记打开那一刻的按钮）；删除确认框关框
- *   后焦点还给那一行的「删除」按钮（经 request 的 returnFocusTo 显式给）；只看结果模式
- *   还给 resultOnly.returnFocusTo（经菜单项打开时是那一行的「⋯」触发器）。
+ * - 限高（终审修复波 C3）：对话框 max-h-[85vh]、内容超出时自己滚（重绑清单可以很长）。
+ * - 还焦点：对话框由工具栏按钮打开（useReturnFocus 记打开那一刻的按钮；页面给的是 ref——
+ *   空态切到表格后按钮换了一颗，ref 指向新的那颗）；删除确认框关框后的焦点去向见上；
+ *   只看结果模式还给 resultOnly.returnFocusTo（经菜单项打开时是那一行的「⋯」触发器）。
  */
-import { useRef, type JSX, type Ref } from "react";
+import { useRef, type JSX, type Ref, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { CircleAlert, Loader2 } from "lucide-react";
@@ -53,10 +63,11 @@ import {
   HOVER_CLASS,
   POPOVER_CLASS,
 } from "@/domains/ai/uitest/components/ui-classes";
-import type {
-  GraphTeamRebindHit,
-  GraphTeamRebindKind,
-  GraphTeamStatusResult,
+import {
+  pulledCounts,
+  type GraphTeamRebindHit,
+  type GraphTeamRebindKind,
+  type GraphTeamStatusResult,
 } from "../api/graph-team-library.api";
 import type { GraphTeamConn } from "../hooks/use-graph-team-conn";
 import GraphPullUpdateConfirm from "./graph-pull-update-confirm";
@@ -86,8 +97,13 @@ interface GraphPullBrowseProps {
   conn: GraphTeamConn;
   /** 镜像状态行表（列表页经 useGraphTeamLibrary 取到的那一份，页面显式传进来——对话框
    *  不另起查询、不读缓存）：按 centralId 对上中心条目的那一行，本机已有镜像且本地有
-   *  未同步改动时「拉取」先确认（裁定 P-58）。未到位时 undefined = 按未镜像处理 */
+   *  未同步改动时「拉取」先确认（裁定 P-58）。状态未到位时 undefined——此时按
+   *  mirrorStatusKnown 为假处理（fail-closed），不再当作「未镜像」 */
   mirrorStatus: GraphTeamStatusResult | undefined;
+  /** 镜像状态行表在不在手（裁定 P-59）：为假时每行「拉取」禁用、出理由与「重试」 */
+  mirrorStatusKnown: boolean;
+  /** 「重试」：重取镜像状态（页面经 useGraphTeamLibrary 的 refetchMirrorStatus 给） */
+  refetchMirrorStatus: () => void;
   /** 关框后焦点还给谁（工具栏按钮） */
   returnFocusTo?: ReturnFocusTarget;
 }
@@ -98,6 +114,8 @@ interface GraphPullResultOnlyProps {
   resultOnly: GraphPullResultOnly;
   conn?: undefined;
   mirrorStatus?: undefined;
+  mirrorStatusKnown?: undefined;
+  refetchMirrorStatus?: undefined;
   returnFocusTo?: undefined;
 }
 
@@ -107,40 +125,65 @@ export type GraphPullDialogProps = GraphPullDialogOpenProps &
 const STATE_CLASS =
   "flex items-center justify-center gap-2 p-6 text-center text-sm text-muted-foreground";
 
+/** 两个模式共用的对话框外观：限高 + 内容超出时自己滚（C3；先例 automation 的
+ *  CreateTaskDialog） */
+const DIALOG_SCROLL_CLASS = "max-h-[85vh] overflow-y-auto";
+
 /** 中心列表查询（三态与重取都从这里读） */
 type CentralListQuery = ReturnType<typeof useGraphTeamCentralList>;
 
-/** 对话框内容层的入参：中心列表查询 + 拉取 / 删除两个数据面 + 覆盖确认框 */
+/** 对话框内容层的入参：中心列表查询 + 拉取 / 删除两个数据面 + 覆盖确认框 + 镜像状态面 */
 interface PullView {
   list: CentralListQuery;
   pull: GraphTeamPull;
   del: GraphCentralDelete;
   overwrite: PullOverwriteConfirm;
+  mirrorStatus: GraphTeamStatusResult | undefined;
+  mirrorStatusKnown: boolean;
+  refetchMirrorStatus: () => void;
 }
 
 function usePullView(
   conn: GraphTeamConn,
-  mirrorStatus: GraphTeamStatusResult | undefined,
+  mirror: Pick<
+    GraphPullBrowseProps,
+    "mirrorStatus" | "mirrorStatusKnown" | "refetchMirrorStatus"
+  >,
   open: boolean,
+  dialogRef: RefObject<HTMLDivElement | null>,
 ): PullView {
   const list = useGraphTeamCentralList(conn.connId, open, true);
   const pull = useGraphTeamPull(conn);
-  const overwrite = usePullOverwriteConfirm(mirrorStatus, pull.pull);
-  return { list, pull, del: useCentralDelete(conn, list.data), overwrite };
+  const overwrite = usePullOverwriteConfirm(
+    mirror.mirrorStatus,
+    pull.pull,
+    pull.pulling,
+    dialogRef,
+  );
+  return {
+    list,
+    pull,
+    del: useCentralDelete(conn, list.data),
+    overwrite,
+    ...mirror,
+  };
 }
 
-/** 浏览模式的两处关框还焦点：对话框 → 打开它的按钮；删除确认框 → 那一行的「删除」按钮。
+/** 浏览模式的两处关框还焦点：对话框 → 打开它的按钮；删除确认框 → 那一行的「删除」按钮
+ *  （删成功了 → 相邻条目的「删除」，hooks/use-graph-team-pull 的 resolveCloseFocus）。
  *  覆盖确认框的还焦点在 components/graph-pull-update-confirm 里自己出 */
 function useDialogFocus(
   props: GraphPullDialogOpenProps & GraphPullBrowseProps,
   view: PullView,
   open: boolean,
+  dialogRef: RefObject<HTMLDivElement | null>,
 ) {
   const returnFocus = useReturnFocus(open, {
     returnFocusTo: () => props.returnFocusTo,
   });
+  const resolveCloseFocus = view.del.resolveCloseFocus;
   const alertFocus = useReturnFocus(view.del.pending !== null, {
-    returnFocusTo: () => view.del.pending?.returnFocusTo,
+    returnFocusTo: () => resolveCloseFocus(dialogRef.current),
   });
   return { returnFocus, alertFocus };
 }
@@ -159,9 +202,19 @@ export default function GraphPullDialog(
 function BrowseDialog(
   props: GraphPullDialogOpenProps & GraphPullBrowseProps,
 ): JSX.Element {
-  const { open, onOpenChange, conn } = props;
-  const view = usePullView(conn, props.mirrorStatus, open);
-  const focus = useDialogFocus(props, view, open);
+  const { open, onOpenChange } = props;
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const view = usePullView(
+    props.conn,
+    {
+      mirrorStatus: props.mirrorStatus,
+      mirrorStatusKnown: props.mirrorStatusKnown,
+      refetchMirrorStatus: props.refetchMirrorStatus,
+    },
+    open,
+    dialogRef,
+  );
+  const focus = useDialogFocus(props, view, open, dialogRef);
   return (
     <>
       <PullDialogBox
@@ -169,6 +222,7 @@ function BrowseDialog(
         onOpenChange={onOpenChange}
         returnFocus={focus.returnFocus}
         view={view}
+        dialogRef={dialogRef}
       />
       <DeleteConfirm del={view.del} alertFocus={focus.alertFocus} />
       <GraphPullUpdateConfirm
@@ -214,7 +268,7 @@ function ResultOnlyContent({
 }: ResultOnlyContentProps): JSX.Element {
   return (
     <DialogContent
-      className={cn("max-w-3xl", POPOVER_CLASS)}
+      className={cn("max-w-3xl", DIALOG_SCROLL_CLASS, POPOVER_CLASS)}
       aria-describedby={undefined}
       onCloseAutoFocus={returnFocus}
     >
@@ -255,19 +309,29 @@ interface PullDialogBoxProps {
   onOpenChange: (open: boolean) => void;
   returnFocus: (event: Event) => void;
   view: PullView;
+  dialogRef: RefObject<HTMLDivElement | null>;
 }
 
-/** 对话框壳：开合受控、关框后还焦点；本对话框没有 description */
+/** 对话框壳：开合受控（拉取在途不许关——C2 / A4）、关框后还焦点、限高；本对话框没有 description */
 function PullDialogBox({
   open,
   onOpenChange,
   returnFocus,
   view,
+  dialogRef,
 }: PullDialogBoxProps): JSX.Element {
+  /** 拉取在途：Esc / 右上角关闭 / 点遮罩都不关——落地必须给重绑清单 */
+  const handleOpenChange = (next: boolean): void => {
+    if (!next && view.pull.pulling) {
+      return;
+    }
+    onOpenChange(next);
+  };
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
-        className={cn("max-w-3xl", POPOVER_CLASS)}
+        ref={dialogRef}
+        className={cn("max-w-3xl", DIALOG_SCROLL_CLASS, POPOVER_CLASS)}
         aria-describedby={undefined}
         onCloseAutoFocus={returnFocus}
       >
@@ -289,6 +353,8 @@ function PullDialogBody({ view }: { view: PullView }): JSX.Element {
         list={view.list}
         pulling={view.pull.pulling}
         pullingId={view.pull.pullingId}
+        mirrorStatusKnown={view.mirrorStatusKnown}
+        onRetryMirrorStatus={view.refetchMirrorStatus}
         onPull={view.overwrite.pullOrConfirm}
         onDelete={view.del.request}
       />
@@ -299,11 +365,14 @@ function PullDialogBody({ view }: { view: PullView }): JSX.Element {
 
 // ---- 列表 ----
 
-/** 行的两个动作（在途：全局一个守卫——所有「拉取」禁用；pullingId = 只有它在转圈的那条）。
- *  两个都收 returnFocusTo：确认框关框后焦点还给这一行的那个按钮 */
+/** 行的两个动作（在途：全局一个守卫——所有「拉取」禁用；pullingId = 只有它在转圈的那条；
+ *  镜像状态不可用：「拉取」禁用、「删除」照常）。两个都收 returnFocusTo：确认框关框后
+ *  焦点还给这一行的那个按钮 */
 interface CentralRowActions {
   pulling: boolean;
   pullingId: string | null;
+  /** 镜像状态行表在不在手（裁定 P-59）：为假时「拉取」禁用 */
+  mirrorStatusKnown: boolean;
   /** 「拉取」：本机已有镜像且本地有未同步改动时先开确认框，否则直接拉 */
   onPull: (
     entry: GraphLibraryEntry,
@@ -315,11 +384,18 @@ interface CentralRowActions {
   ) => void;
 }
 
-/** CentralList 的入参：中心列表查询 + 行的两个动作 */
-type CentralListProps = { list: CentralListQuery } & CentralRowActions;
+/** CentralList 的入参：中心列表查询 + 镜像状态不可用时的「重试」+ 行的两个动作 */
+type CentralListProps = { list: CentralListQuery } & CentralRowActions & {
+    onRetryMirrorStatus: () => void;
+  };
 
-/** 中心列表：三态照次序（读取中 → 读取失败（手里没数据才算）→ 空），就绪后是各行 */
-function CentralList({ list, ...actions }: CentralListProps): JSX.Element {
+/** 中心列表：三态照次序（读取中 → 读取失败（手里没数据才算）→ 空），就绪后是各行；镜像
+ *  状态不可用时行上方先出一行理由 + 「重试」（fail-closed，裁定 P-59） */
+function CentralList({
+  list,
+  onRetryMirrorStatus,
+  ...actions
+}: CentralListProps): JSX.Element {
   if (list.isPending) {
     return <LoadingList />;
   }
@@ -327,15 +403,21 @@ function CentralList({ list, ...actions }: CentralListProps): JSX.Element {
   if (list.isError && list.data === undefined) {
     return <ListLoadError list={list} />;
   }
-  if (entries.length === 0) {
-    return <ListEmpty />;
-  }
   return (
-    <ul className="max-h-[40vh] overflow-auto rounded-md border border-border/50">
-      {entries.map((entry) => (
-        <CentralRow key={entry.id} entry={entry} {...actions} />
-      ))}
-    </ul>
+    <>
+      {entries.length > 0 && !actions.mirrorStatusKnown && (
+        <MirrorStatusNotice onRetry={onRetryMirrorStatus} />
+      )}
+      {entries.length === 0 ? (
+        <ListEmpty />
+      ) : (
+        <ul className="max-h-[40vh] overflow-auto rounded-md border border-border/50">
+          {entries.map((entry) => (
+            <CentralRow key={entry.id} entry={entry} {...actions} />
+          ))}
+        </ul>
+      )}
+    </>
   );
 }
 
@@ -394,6 +476,36 @@ function RetryListButton({ list }: { list: CentralListQuery }): JSX.Element {
   );
 }
 
+/** 镜像状态不可用（裁定 P-59）：一行可见的理由（role=status，读屏会播）+「重试」——写法
+ *  照 ListLoadError（图标 + 一句 + 按钮），只是横着放、不出 destructive 色 */
+function MirrorStatusNotice({ onRetry }: { onRetry: () => void }): JSX.Element {
+  const { t } = useTranslation(["chat", "common"]);
+  return (
+    <div
+      role="status"
+      data-testid="mirror-status-unavailable"
+      className="flex items-center justify-between gap-3 rounded-md border border-border/50 px-3 py-2 text-sm text-muted-foreground"
+    >
+      <span className="flex min-w-0 items-center gap-2">
+        <CircleAlert
+          className="h-4 w-4 shrink-0 text-muted-foreground"
+          aria-hidden="true"
+        />
+        {t(`${TEAM_KEYS}.pull.statusUnavailable`)}
+      </span>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className={HOVER_CLASS}
+        onClick={onRetry}
+      >
+        {t("common:retry")}
+      </Button>
+    </div>
+  );
+}
+
 function ListEmpty(): JSX.Element {
   const { t } = useTranslation(["chat"]);
   return (
@@ -420,11 +532,13 @@ function CentralRow({
   );
 }
 
-/** 行的两个按钮：「拉取」「删除」各自带着自己的元素给确认框——关框后焦点还给它 */
+/** 行的两个按钮：「拉取」「删除」各自带着自己的元素给确认框——关框后焦点还给它。可访问名
+ *  带条目名（读屏逐行听到的是「拉取「日报」」而不是一串「拉取」） */
 function CentralRowButtons({
   entry,
   ...actions
 }: { entry: GraphLibraryEntry } & CentralRowActions): JSX.Element {
+  const { t } = useTranslation(["chat"]);
   const pullRef = useRef<HTMLButtonElement>(null);
   const deleteRef = useRef<HTMLButtonElement>(null);
   return (
@@ -432,30 +546,39 @@ function CentralRowButtons({
       <PullEntryButton
         ref={pullRef}
         entry={entry}
+        label={t(`${TEAM_KEYS}.pull.pullButtonNamed`, { name: entry.name })}
         pulling={actions.pulling}
         pullingId={actions.pullingId}
+        mirrorStatusKnown={actions.mirrorStatusKnown}
         onClick={() => actions.onPull(entry, { returnFocusTo: pullRef })}
       />
       <DeleteEntryButton
         ref={deleteRef}
+        entryId={entry.id}
+        label={t(`${TEAM_KEYS}.pull.deleteButtonNamed`, { name: entry.name })}
         onClick={() => actions.onDelete(entry, { returnFocusTo: deleteRef })}
       />
     </div>
   );
 }
 
-/** 这一行的「拉取」的入参（行 + 在途状态 + 点击） */
+/** 这一行的「拉取」的入参（行 + 可访问名 + 在途状态 + 镜像状态 + 点击） */
 interface PullEntryButtonProps {
   ref?: Ref<HTMLButtonElement>;
   entry: GraphLibraryEntry;
+  /** 可访问名（带条目名） */
+  label: string;
   pulling: boolean;
   pullingId: string | null;
+  mirrorStatusKnown: boolean;
   onClick: () => void;
 }
 
-/** 这一行的「拉取」：有拉取在途就禁用（守卫全局）；只有它是被点的那个才转圈 */
+/** 这一行的「拉取」：有拉取在途或镜像状态不可用就禁用（守卫全局 / fail-closed）；只有它
+ *  是被点的那个才转圈；禁用原因经 title 给 */
 function PullEntryButton(props: PullEntryButtonProps): JSX.Element {
-  const { ref, entry, pulling, pullingId, onClick } = props;
+  const { ref, entry, label, pulling, pullingId, mirrorStatusKnown, onClick } =
+    props;
   const { t } = useTranslation(["chat"]);
   const spinning = pullingId === entry.id;
   return (
@@ -465,8 +588,12 @@ function PullEntryButton(props: PullEntryButtonProps): JSX.Element {
       size="sm"
       variant="outline"
       className={HOVER_CLASS}
-      disabled={pulling}
+      disabled={pulling || !mirrorStatusKnown}
+      aria-label={label}
       aria-busy={spinning || undefined}
+      title={
+        mirrorStatusKnown ? undefined : t(`${TEAM_KEYS}.pull.statusUnavailable`)
+      }
       onClick={onClick}
     >
       {spinning && <Loader2 className="animate-spin" aria-hidden="true" />}
@@ -477,12 +604,17 @@ function PullEntryButton(props: PullEntryButtonProps): JSX.Element {
 
 interface DeleteEntryButtonProps {
   ref?: Ref<HTMLButtonElement>;
+  entryId: string;
+  /** 可访问名（带条目名） */
+  label: string;
   onClick: () => void;
 }
 
-/** 「删除」：红字、可访问名取公共文案 */
+/** 「删除」：红字；data-central-delete 让删成功后的焦点能找到相邻条目的「删除」 */
 function DeleteEntryButton({
   ref,
+  entryId,
+  label,
   onClick,
 }: DeleteEntryButtonProps): JSX.Element {
   const { t } = useTranslation(["common"]);
@@ -493,7 +625,8 @@ function DeleteEntryButton({
       size="sm"
       variant="ghost"
       className="text-destructive hover:bg-primary-subtle hover:text-destructive"
-      aria-label={t("common:delete")}
+      aria-label={label}
+      data-central-delete={entryId}
       onClick={onClick}
     >
       {t("common:delete")}
@@ -573,13 +706,11 @@ function PullResult({ result }: { result: GraphPullDone }): JSX.Element {
 /** 摘要一句：拉取总数 + 新建 / 更新计数 */
 function PullSummary({ result }: { result: GraphPullDone }): JSX.Element {
   const { t } = useTranslation(["chat"]);
-  const created = result.pulled.filter((item) => item.created).length;
   return (
     <p className="text-sm font-medium text-foreground">
       {t(`${TEAM_KEYS}.pull.summary`, {
         count: result.pulled.length,
-        created,
-        updated: result.pulled.length - created,
+        ...pulledCounts(result.pulled),
       })}
     </p>
   );
@@ -665,13 +796,14 @@ interface DeleteConfirmProps {
   alertFocus: (event: Event) => void;
 }
 
-/** 删除中心条目的确认框：取消只关框，「删除」调 confirm（提示由数据面出） */
+/** 删除中心条目的确认框：取消只关框，「删除」调 confirm（提示由数据面出）；在途时按钮
+ *  禁用、「删除」转圈、Esc 也不关（C10） */
 function DeleteConfirm(props: DeleteConfirmProps): JSX.Element {
   const { del, alertFocus } = props;
   return (
     <AlertDialog
       open={del.pending !== null}
-      onOpenChange={(next) => !next && del.cancel()}
+      onOpenChange={(next) => !next && !del.deleting && del.cancel()}
     >
       <AlertDialogContent
         className={POPOVER_CLASS}
@@ -679,6 +811,7 @@ function DeleteConfirm(props: DeleteConfirmProps): JSX.Element {
       >
         <DeleteConfirmText name={del.pending?.entry.name ?? ""} />
         <DeleteConfirmFooter
+          deleting={del.deleting}
           onCancel={del.cancel}
           onConfirm={() => void del.confirm()}
         />
@@ -701,25 +834,35 @@ function DeleteConfirmText({ name }: { name: string }): JSX.Element {
 }
 
 interface DeleteConfirmFooterProps {
+  deleting: boolean;
   onCancel: () => void;
   onConfirm: () => void;
 }
 
-/** 「取消」与「删除」（破坏性红字） */
+/** 「取消」与「删除」（破坏性红字）；删除在途：两个都禁用，「删除」转圈 + aria-busy。
+ *  Radix 的 Action 点了就关框——这里拦下它（preventDefault）：框留到请求回来，由数据面关
+ *  （hooks/use-graph-team-pull 的 confirmDelete），在途态才看得见（C10） */
 function DeleteConfirmFooter({
+  deleting,
   onCancel,
   onConfirm,
 }: DeleteConfirmFooterProps): JSX.Element {
   const { t } = useTranslation(["common"]);
   return (
     <AlertDialogFooter>
-      <AlertDialogCancel onClick={onCancel}>
+      <AlertDialogCancel onClick={onCancel} disabled={deleting}>
         {t("common:cancel")}
       </AlertDialogCancel>
       <AlertDialogAction
         className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-        onClick={onConfirm}
+        disabled={deleting}
+        aria-busy={deleting || undefined}
+        onClick={(event) => {
+          event.preventDefault();
+          onConfirm();
+        }}
       >
+        {deleting && <Loader2 className="animate-spin" aria-hidden="true" />}
         {t("common:delete")}
       </AlertDialogAction>
     </AlertDialogFooter>

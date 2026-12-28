@@ -1756,7 +1756,11 @@
       "unsupported": "当前服务端不支持工作流团队共享",
       "error": {
         "protocol": "团队工作流库响应不符合协议",
-        "versionConflict": "团队里已有更新的版本（v{{version}}，{{lastModifiedBy}}）"
+        "versionConflict": "团队里已有更新的版本（v{{version}}，{{lastModifiedBy}}）",
+        "alreadyMirrored": "这个工作流已经是团队条目的镜像，不用再发布",
+        "notMirror": "这个工作流没有关联的团队条目，请刷新列表后重试",
+        "notFound": "团队里的这条已经不在了",
+        "localChangedDuringPull": "拉取期间本地工作流有改动，请重试"
       },
       "listSep": "、",
       "published": "已发布到团队：{{count}} 个工作流",
@@ -1768,6 +1772,7 @@
         "unconfirmed": "以下密钥未确认——确认携带或先移除",
         "confirm": "确认并发布",
         "nodeRef": "{{kind}} 节点「{{node}}」",
+        "statusUnavailable": "还没拿到本机工作流的镜像状态，暂时不能发布：这一行可能已经是团队条目的镜像。",
         "blocked": {
           "GRAPH_LIB_CLOSURE_MISSING": "引用的本地图已不在，无法发布：{{names}}",
           "GRAPH_LIB_CLOSURE_CYCLE": "工作流之间循环引用，无法发布：{{names}}",
@@ -1824,6 +1829,9 @@
         "loadFailed": "团队工作流库读取失败：{{message}}",
         "empty": "团队工作流库还是空的",
         "pullButton": "拉取",
+        "pullButtonNamed": "拉取「{{name}}」",
+        "deleteButtonNamed": "删除「{{name}}」",
+        "statusUnavailable": "还没拿到本机工作流的镜像状态，暂时不能拉取：本机已有的工作流可能被覆盖。",
         "versionLabel": "v{{version}}",
         "modifiedBy": "最后修改：",
         "summary": "已拉取 {{count}} 个工作流（新建 {{created}} / 更新 {{updated}}）",
@@ -1868,6 +1876,8 @@
         "pullConfirm": "将用团队里的版本替换本地内容，本地未同步的改动会丢失。",
         "forceConfirm": "将以本地内容覆盖团队里的 v{{version}}，{{name}} 的改动会被覆盖。",
         "forceConfirmButton": "确认强制覆盖",
+        "secretTitle": "同步到团队：确认内嵌密钥",
+        "secretButton": "确认并同步",
         "blocked": {
           "GRAPH_LIB_CLOSURE_MISSING": "引用的工作流在本地或团队里已不在，无法同步：{{names}}",
           "GRAPH_LIB_CLOSURE_CYCLE": "工作流之间循环引用，无法同步：{{names}}",
@@ -1882,6 +1892,7 @@
         "confirmTitle": "拉取更新？",
         "confirmPlain": "将用团队里的版本更新本地工作流。",
         "confirmDiverged": "将用团队里的版本更新本地工作流，本地未同步的改动会丢失。",
+        "confirmOverwriteNames": "将用团队里的版本更新本地工作流，这些工作流本地未同步的改动会丢失：{{names}}。",
         "confirmButton": "确认拉取更新",
         "done": "已拉取更新（新建 {{created}} / 更新 {{updated}}）",
         "doneNoRebind": "已拉取更新（新建 {{created}} / 更新 {{updated}}），没有需要重绑的节点",

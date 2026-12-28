@@ -11,12 +11,16 @@
  *   拉取更新复用 pull），名字用 listSep 拼接；码不在六个已知码里走各 scope 的 unknown
  *   兜底句。
  * - 失败原因（errorText）：api 层只抛码不抛文案——直通的协议不符（PROTOCOL）与乐观锁
- *   败者（GRAPH_LIB_VERSION_CONFLICT）各有文案键；其余异常经 mapIpcError 去掉 Electron
+ *   败者（GRAPH_LIB_VERSION_CONFLICT）各有文案键；编排口与直通通道以码为消息的四个码
+ *   （裁定 P-64，CODE_MESSAGE_KEYS）也各有文案键；其余异常经 mapIpcError 去掉 Electron
  *   的 invoke 包装前缀原样给（未知码才回落到原文）。
  */
 import type { TFunction } from "i18next";
 import { toast } from "sonner";
-import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
+import {
+  mapIpcError,
+  unwrapIpcError,
+} from "@/domains/ai/chat/lib/error-message";
 import {
   GRAPH_LIB_PROTOCOL_CODE,
   GraphLibraryRequestError,
@@ -67,6 +71,29 @@ export function blockedText(
   });
 }
 
+/** 「中心条目已删除，已转回本地工作流」（设计 §7.4）：同步 / 拉取 / 拉取更新三处同一句
+ *  ——detach 之后镜像行退回纯本地，提示走 toast.warning */
+export function notifyDetached(t: TFunction): void {
+  toast.warning(t(`${TEAM_KEYS}.sync.detached`));
+}
+
+/** 以码为消息的四个码 → 文案键后缀（相对 orchestration.team.error；裁定 P-64）：
+ *  编排口抛的「已是镜像」/「不是镜像」/「拉取期间本地有改动」，与直通通道的「条目已不在」。
+ *  编排口的码随 Electron 的 invoke 拒绝来（去壳后全等），直通的码在 GraphLibraryRequestError.code */
+const CODE_MESSAGE_KEYS: Readonly<Record<string, string>> = {
+  GRAPH_LIB_ALREADY_MIRRORED: "alreadyMirrored",
+  GRAPH_LIB_NOT_MIRROR: "notMirror",
+  GRAPH_LIB_NOT_FOUND: "notFound",
+  GRAPH_LIB_LOCAL_CHANGED_DURING_PULL: "localChangedDuringPull",
+};
+
+/** 异常里以码为消息的那个码（直通错误类取 code；其余去 Electron 包装壳），不在码表回 null */
+function codedMessageOf(e: unknown): string | null {
+  const message =
+    e instanceof GraphLibraryRequestError ? e.code : unwrapIpcError(e);
+  return CODE_MESSAGE_KEYS[message] === undefined ? null : message;
+}
+
 /** 失败原因的展示文案：认识的码走文案键，其余给去壳后的 message */
 export function errorText(t: TFunction, e: unknown): string {
   if (
@@ -80,6 +107,10 @@ export function errorText(t: TFunction, e: unknown): string {
       version: e.version,
       lastModifiedBy: e.lastModifiedBy,
     });
+  }
+  const coded = codedMessageOf(e);
+  if (coded !== null) {
+    return t(`${TEAM_KEYS}.error.${CODE_MESSAGE_KEYS[coded]}`);
   }
   return mapIpcError(e);
 }

@@ -19,6 +19,7 @@ import {
 
 import "../../src-react/i18n";
 import GraphPublishDialog from "../../src-react/domains/ai/orchestration/components/graph-publish-dialog";
+import GraphSecretConfirmDialog from "../../src-react/domains/ai/orchestration/components/graph-secret-confirm-dialog";
 import type { GraphTeamSecretHit } from "../../src-react/domains/ai/orchestration/api/graph-team-library.api";
 
 // —— 夹具 ——
@@ -103,11 +104,14 @@ describe("发布确认对话框", () => {
       "false",
     ]);
     // 每项：「<种类> 节点「<节点名>」」（种类文案复用编辑器的 kind 标签）+ 规则文案（按 rule 走 i18n）
-    // + 等宽的字段路径
+    // + 等宽的字段路径；复选框的可访问名是这三样合起来（终审修复波 C13：带 fieldPath）
     expect(within(box).getAllByText("HTTP 节点「调用接口」")).toHaveLength(2);
     expect(within(box).getByText("邮件 节点「发邮件」")).toBeTruthy();
     expect(checkboxes()[0].getAttribute("aria-label")).toBe(
-      "HTTP 节点「调用接口」 Bearer Token",
+      "HTTP 节点「调用接口」 Bearer Token auth.token",
+    );
+    expect(checkboxes()[1].getAttribute("aria-label")).toBe(
+      "HTTP 节点「调用接口」 敏感请求头 headers[2].value",
     );
     expect(within(box).getByText("Bearer Token")).toBeTruthy();
     expect(within(box).getByText("敏感请求头")).toBeTruthy();
@@ -214,5 +218,41 @@ describe("发布确认对话框", () => {
     mount({ open: false });
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.queryByRole("checkbox")).toBeNull();
+  });
+});
+
+// —— 同步的密钥确认（终审修复波 C6，裁定 P-61）：与发布确认同一个组件，文案换成同步那一套 ——
+
+describe("同步的密钥确认对话框（同一组件、另一套文案）", () => {
+  it("标题 / 确认按钮是同步那两句、勾选说明沿用发布那句；勾选语义相同（默认不勾、全勾才放开）", () => {
+    render(
+      <GraphSecretConfirmDialog
+        open
+        hits={HITS}
+        busy={false}
+        title="同步到团队：确认内嵌密钥"
+        explain="检测到以下密钥字段内嵌在工作流里。"
+        confirmLabel="确认并同步"
+        onOpenChange={vi.fn()}
+        onConfirm={vi.fn()}
+      />,
+    );
+    const box = screen.getByRole("dialog", {
+      name: "同步到团队：确认内嵌密钥",
+    });
+    expect(
+      within(box).getByText("检测到以下密钥字段内嵌在工作流里。"),
+    ).toBeTruthy();
+    const confirm = within(box).getByRole("button", {
+      name: "确认并同步",
+    }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    for (const checkbox of within(box).getAllByRole("checkbox")) {
+      fireEvent.click(checkbox);
+    }
+    expect(confirm.disabled).toBe(false);
+    // 清单与发布确认同一套：按图分组、三项
+    expect(within(box).getAllByRole("checkbox")).toHaveLength(3);
+    expect(within(box).getByText("子流程")).toBeTruthy();
   });
 });

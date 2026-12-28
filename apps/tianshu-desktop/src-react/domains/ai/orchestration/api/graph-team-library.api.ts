@@ -5,8 +5,8 @@
  * 逐字）+ 六条 server:graphLibrary* 直通（{status, body} 全信封——消费契约照
  * uitest 的 case-library.api.ts）。
  * - 编排通道的结局形状在渲染层手抄一份（渲染层不能 import electron 侧类型）：
- *   可预期结局是返回值（needSecretConfirm / blocked / conflict / detached），意外
- *   失败才 reject——Electron 给 message 加 `Error invoking remote method '…':`
+ *   可预期结局是返回值（needSecretConfirm / needOverwriteConfirm / blocked / conflict /
+ *   detached），意外失败才 reject——Electron 给 message 加 `Error invoking remote method '…':`
  *   前缀，按 includes 匹配、别用全等；展示走 lib/graph-team-messages 的 errorText
  *   （认识的码走文案，其余 mapIpcError 去壳）。
  * - 直通通道：成功信封拆 data；409 恰三键 body {success:false, version,
@@ -76,6 +76,17 @@ export type GraphTeamPublishResult = GraphTeamPublishOutcome | GraphTeamBlocked;
 export interface GraphTeamPulled extends GraphTeamLink {
   /** true = 本地新建了行；false = 已有镜像行（就地更新，或本就对齐没动） */
   created: boolean;
+  /** true = 本地对齐、这次什么都没写（内容与中心一致、镜像列也不用动）；false = 这次写了行 */
+  aligned: boolean;
+}
+
+/** 一批落地行的新建 / 更新计数（拉取对话框的摘要与拉取更新的提示共用一处算法） */
+export function pulledCounts(pulled: readonly GraphTeamPulled[]): {
+  created: number;
+  updated: number;
+} {
+  const created = pulled.filter((item) => item.created).length;
+  return { created, updated: pulled.length - created };
 }
 
 export type GraphTeamRebindKind =
@@ -94,10 +105,13 @@ export interface GraphTeamRebindHit {
   hit: boolean;
 }
 
-/** 一次拉取的结局：落地的行 + 重绑清单；根条目在中心已删且指明了镜像行 → detach（§7.4） */
+/** 一次拉取的结局：落地的行 + 重绑清单；根条目在中心已删且指明了镜像行 → detach（§7.4）；
+ *  闭包里有本机镜像带未同步改动、而请求没带 confirmOverwrite → 先确认（裁定 P-62，
+ *  什么都不写；names 是这些本机镜像行的名字，根在前） */
 export type GraphTeamPullResult =
   | { pulled: GraphTeamPulled[]; rebind: GraphTeamRebindHit[] }
   | { detached: true }
+  | { needOverwriteConfirm: { names: string[] } }
   | GraphTeamBlocked;
 
 export interface GraphTeamVersionConflict {
@@ -108,10 +122,13 @@ export interface GraphTeamVersionConflict {
   };
 }
 
+/** 同步的结局：成功 → 新的对齐点；冲突 → 冲突回执；中心条目已删 → detach；根图命中密钥
+ *  而请求没带 confirmSecrets → 先确认（裁定 P-61，什么都不写；force 路径同样过闸） */
 export type GraphTeamSyncResult =
   | { centralVersion: number; lastSyncedLocalVersion: number }
   | GraphTeamVersionConflict
   | { detached: true }
+  | { needSecretConfirm: GraphTeamSecretHit[] }
   | GraphTeamBlocked;
 
 export interface GraphTeamStatusRow {
@@ -251,30 +268,37 @@ export class GraphTeamLibraryApi {
   /** 从中心拉取（带引用闭包）；落地后回重绑清单。
    *  mirrorGraphId 只在拉取更新时给（这一行就是该中心条目的镜像）：根条目在中心已删时
    *  主进程据此清掉这一行的镜像列、回 { detached: true }（设计 §7.4）；不给则原样回
-   *  NOT_FOUND 阻断 */
+   *  NOT_FOUND 阻断。
+   *  confirmOverwrite 只在用户确认过「覆盖本地未同步改动」后给（裁定 P-62）：不给时
+   *  闭包里有本机镜像带未同步改动 → 回 { needOverwriteConfirm: { names } }、什么都不写 */
   static async pull(
     centralId: string,
     connId: string,
     mirrorGraphId?: number,
+    confirmOverwrite?: boolean,
   ): Promise<GraphTeamPullResult> {
     return invoke<GraphTeamPullResult>("orchestration:graphLibraryPull", {
       centralId,
       connId,
       ...(mirrorGraphId === undefined ? {} : { mirrorGraphId }),
+      ...(confirmOverwrite === true ? { confirmOverwrite: true } : {}),
     });
   }
 
   /** 镜像改动同步回中心（乐观锁；force 越过冲突——冲突对话框二次确认后用）。
-   *  同步流的界面在 hooks/use-graph-team-sync */
+   *  confirmSecrets 只在用户确认携带密钥后给（裁定 P-61）——不给时根图命中密钥回
+   *  { needSecretConfirm }。同步流的界面在 hooks/use-graph-team-sync */
   static async sync(
     graphId: number,
     connId: string,
     force = false,
+    confirmSecrets?: boolean,
   ): Promise<GraphTeamSyncResult> {
     return invoke<GraphTeamSyncResult>("orchestration:graphLibrarySync", {
       graphId,
       connId,
       force,
+      ...(confirmSecrets === true ? { confirmSecrets: true } : {}),
     });
   }
 

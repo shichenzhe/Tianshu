@@ -10,12 +10,21 @@
  *   - 强制覆盖：「将以本地内容覆盖团队里的 vN，X 的改动会被覆盖。」→「取消」「确认强制
  *     覆盖」（红字）。
  *   两个确认按钮各自的请求由数据面发（页面接 onPullUpdate / onForce），提示走 toast。
- * - 任一步「取消」、右上角关闭、Esc、点遮罩都关框；关了再开回到选路。
+ * - 任一步「取消」、右上角关闭、Esc、点遮罩都关框；关了再开回到选路。切到二次确认那一步时
+ *  焦点落在确认句上（tabIndex=-1）——上一步聚焦的按钮已卸载，不接住焦点会掉到 body、Tab
+ *  会跑到模态后面；确认按钮经 aria-describedby 关联确认句。
  * - 还焦点：受控的、没有触发器——关框后走 uitest 的 use-return-focus，目标由数据面
  *   经 conflict.returnFocusTo 显式给（经菜单项打开时是那一行的「⋯」触发器）。
  * - 在途（强制覆盖的请求没回）：按钮全部禁用，确认按钮转圈 + aria-busy。
  */
-import { useState, type JSX, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type JSX,
+  type ReactNode,
+} from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { Loader2 } from "lucide-react";
@@ -156,11 +165,13 @@ interface StepState {
   step: Step;
 }
 
-/** 步骤状态：开合变化即回到选路（关了再开从头来——照 graph-publish-dialog 的勾选状态） */
+/** 步骤状态：再开时回到选路（关了再开从头来——照 graph-publish-dialog 的勾选状态）。
+ *  关框那一拍不清步骤：退场动画期间内容还会显示一瞬，清了页脚会闪成选路的三个按钮
+ *  （Task 8 a11y ④）——只在 open 变真时重置 */
 function useStep(open: boolean): [Step, (step: Step) => void] {
   const [state, setState] = useState<StepState>({ open, step: "choose" });
   if (state.open !== open) {
-    setState({ open, step: "choose" });
+    setState(open ? { open, step: "choose" } : { ...state, open });
   }
   const setStep = (step: Step): void => setState((prev) => ({ ...prev, step }));
   return [state.step, setStep];
@@ -291,18 +302,33 @@ function confirmText(
     : t(`${TEAM_KEYS}.sync.pullConfirm`);
 }
 
-/** 二次确认：一句说明 +「取消」「确认…」 */
+/** 二次确认：一句说明（可聚焦——切到这一步时焦点落在它上面）+「取消」「确认…」（经
+ *  aria-describedby 关联说明） */
 function ConfirmStep(props: ConfirmStepProps): JSX.Element {
   const { t } = useTranslation(["chat"]);
   const { step, facts, busy, onCancel, onConfirm } = props;
+  const sentenceRef = useRef<HTMLParagraphElement>(null);
+  const sentenceId = useId();
+  // 切到这一步时焦点落在确认句上：上一步聚焦的按钮已卸载，不接住会掉到 body（Task 8 a11y ①）
+  useEffect(() => {
+    sentenceRef.current?.focus();
+  }, [step]);
   return (
     <>
-      <p className="text-sm text-foreground">{confirmText(t, step, facts)}</p>
+      <p
+        id={sentenceId}
+        ref={sentenceRef}
+        tabIndex={-1}
+        className="rounded-sm text-sm text-foreground focus:outline-none"
+      >
+        {confirmText(t, step, facts)}
+      </p>
       <DialogFooter>
         <CancelButton busy={busy} onCancel={onCancel} />
         <ConfirmButton
           busy={busy}
           force={step === "force"}
+          describedBy={sentenceId}
           onConfirm={onConfirm}
         />
       </DialogFooter>
@@ -313,13 +339,15 @@ function ConfirmStep(props: ConfirmStepProps): JSX.Element {
 interface ConfirmButtonProps {
   busy: boolean;
   force: boolean;
+  /** 确认句的 id（aria-describedby 指向它——按钮的名字之外还能读到这一步会做什么） */
+  describedBy: string;
   onConfirm: () => void;
 }
 
 /** 「确认拉取更新」/「确认强制覆盖」（红字）；在途时禁用并转圈 */
 function ConfirmButton(props: ConfirmButtonProps): JSX.Element {
   const { t } = useTranslation(["chat"]);
-  const { busy, force, onConfirm } = props;
+  const { busy, force, describedBy, onConfirm } = props;
   const label = force
     ? t(`${TEAM_KEYS}.sync.forceConfirmButton`)
     : t(`${TEAM_KEYS}.pullUpdate.confirmButton`);
@@ -329,6 +357,7 @@ function ConfirmButton(props: ConfirmButtonProps): JSX.Element {
       variant={force ? "destructive" : "default"}
       disabled={busy}
       aria-busy={busy || undefined}
+      aria-describedby={describedBy}
       onClick={onConfirm}
     >
       {busy && <Loader2 className="animate-spin" aria-hidden="true" />}

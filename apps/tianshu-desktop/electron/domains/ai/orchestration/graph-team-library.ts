@@ -1,6 +1,7 @@
 /**
  * 工作流团队共享的主进程纯函数（设计 2026-12-28-graph-team-library-design.md：
- * §6.1 闭包解析 / §6.4.3 引用重写 / §6.6 内嵌密钥 / §6.7 重绑清单 / §8 L5）。
+ * §6.1 闭包解析 / §6.4.3 引用重写与落地前体检 / §6.6 内嵌密钥 / §6.7 重绑清单 /
+ * §8 L5）。
  * 只吃 graphJson 字符串与注入的取数 / 查表闭包，不碰 Prisma / IPC / Electron
  * ——发布与拉取的编排在 IPC 层。三条口径贯穿全文件：
  * - 落库的图恒为合法 JSON（保存口校验过才落库），「不是合法 JSON」是不变量
@@ -284,6 +285,36 @@ function subgraphEdgeOf(node: GraphNode): SubgraphEdge[] {
     return [];
   }
   return [{ nodeId: node.id, nodeName: node.name, localRefId: node.graphId }];
+}
+
+// ─── 拉取落地前的体检（设计 §6.4.3「坏包不落地」，落任何行之前）───
+
+/** 要体检的中心条目：中心 id + 名字 + 图原文（GraphLibraryDetail 结构上即满足） */
+export interface CentralGraphEntry {
+  id: string;
+  name: string;
+  graphJson: string;
+}
+
+/** 拉取落地前逐条过 validateGraph（终审 B4）：中心库里的图过不了本机校验 = 不变量
+ *  违约，抛带码 GRAPH_LIB_CLOSURE_INVALID_GRAPH（与发布侧 subgraphEdgesOf 同码同形）。
+ *  写入口（仓库的 parseGraphJson）也会拦，但那时前面的依赖已经落了——所以整组在
+ *  落任何行之前查完。对改写前的原文校验：引用重写只把 subflow / iterate 节点的
+ *  graphId 换成本地正整数 id，validateGraph 对它只有 int().positive() 一条，改写前
+ *  合法即改写后合法 */
+export function assertCentralGraphsValid(
+  entries: ReadonlyArray<CentralGraphEntry>,
+): void {
+  for (const entry of entries) {
+    const where = `中心条目 ${entry.name}（${entry.id}）`;
+    const validated = validateGraph(
+      parseJson(entry.graphJson, CLOSURE_INVALID, where),
+    );
+    if (!validated.ok) {
+      const codes = validated.issues.map((issue) => issue.code).join("; ");
+      throw invalidGraph(CLOSURE_INVALID, where, codes);
+    }
+  }
 }
 
 // ─── 引用重写（设计 §6.4.3，拉取落地前）───

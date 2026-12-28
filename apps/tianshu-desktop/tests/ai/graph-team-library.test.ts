@@ -13,6 +13,7 @@ import {
   SECRET_FIELD_PATHS,
   SENSITIVE_HEADER_KEY_PATTERN,
   URL_USERINFO_PATTERN,
+  assertCentralGraphsValid,
   resolveGraphClosure,
   rewriteGraphRefs,
   scanEmbeddedSecrets,
@@ -630,6 +631,52 @@ describe("rewriteGraphRefs", () => {
   });
 });
 
+// ─── assertCentralGraphsValid（拉取落地前体检，终审 B4）───
+
+describe("assertCentralGraphsValid", () => {
+  const entryOf = (id: string, name: string, graphJson: string) => ({
+    id,
+    name,
+    graphJson,
+  });
+
+  it("每个条目都过 validateGraph：不抛（按给定次序逐条查）", () => {
+    expect(() =>
+      assertCentralGraphsValid([
+        entryOf("c-B", "子B", graphJson([llm("a")])),
+        entryOf("c-A", "主A", graphJson([subflow("s1", 777)])),
+      ]),
+    ).not.toThrow();
+  });
+
+  it("某个条目过不了 validateGraph → 抛 GRAPH_LIB_CLOSURE_INVALID_GRAPH，消息带中心条目名与 id 和 issue code；与发布侧同码同形", () => {
+    const bad = JSON.stringify({
+      version: 1,
+      inputSchema: {},
+      nodes: [subflow("s1", 777), { id: "x", kind: "mystery", name: "怪" }],
+      edges: [
+        { from: "s1", to: "x" },
+        { from: "x", to: "END" },
+      ],
+    });
+    expect(() =>
+      assertCentralGraphsValid([
+        entryOf("c-B", "子B", graphJson([llm("a")])),
+        entryOf("c-A", "主A", bad),
+      ]),
+    ).toThrow(/GRAPH_LIB_CLOSURE_INVALID_GRAPH: 中心条目 主A（c-A）: /);
+  });
+
+  it("不是合法 JSON / 顶层不是带 nodes 数组的对象 → 同码抛（坏包不落地）", () => {
+    expect(() =>
+      assertCentralGraphsValid([entryOf("c-A", "主A", "{oops")]),
+    ).toThrow(/GRAPH_LIB_CLOSURE_INVALID_GRAPH: 中心条目 主A（c-A）/);
+    expect(() =>
+      assertCentralGraphsValid([entryOf("c-A", "主A", '{"nodes":"x"}')]),
+    ).toThrow(/GRAPH_LIB_CLOSURE_INVALID_GRAPH/);
+  });
+});
+
 // ─── scanEmbeddedSecrets ───
 
 const secretPathsOf = (json: string) =>
@@ -1138,6 +1185,155 @@ const MODEL_KINDS_IN_SCHEMA = [
   "vectorSearch",
   "vectorize",
 ];
+
+// ─── SECRET_FIELD_PATHS 的 schema 漂移守卫（终审 B12）───
+
+/** zod 节点的内部定义（zod 4：_zod.def；_def 是同一份的兼容别名） */
+function defOf(schema: unknown): Raw {
+  const node = schema as { _zod?: { def?: Raw }; _def?: Raw } | null;
+  return node?._zod?.def ?? node?._def ?? {};
+}
+
+/** schema 里每个叶子字段的路径（点路径；数组元素带 []）。嵌套对象 / 判别联合 /
+ *  optional / default / preprocess 管道逐层剥开；叶子 = 其余一切 */
+function leafPathsOf(schema: unknown, prefix = ""): string[] {
+  const def = defOf(schema);
+  switch (def.type) {
+    case "object": {
+      const shape = (schema as { shape?: Record<string, unknown> }).shape;
+      return Object.entries(shape ?? {}).flatMap(([key, inner]) =>
+        leafPathsOf(inner, prefix ? `${prefix}.${key}` : key),
+      );
+    }
+    case "array":
+      return leafPathsOf(def.element, `${prefix}[]`);
+    case "union":
+      return ((schema as { options?: unknown[] }).options ?? []).flatMap((o) =>
+        leafPathsOf(o, prefix),
+      );
+    case "pipe":
+      return leafPathsOf(def.out, prefix);
+    case "intersection":
+      return [
+        ...leafPathsOf(def.left, prefix),
+        ...leafPathsOf(def.right, prefix),
+      ];
+    case "optional":
+    case "default":
+    case "nullable":
+    case "readonly":
+    case "catch":
+    case "lazy":
+      return leafPathsOf(def.innerType, prefix);
+    default:
+      return [prefix];
+  }
+}
+
+/** graph-schema 每种节点的叶子字段全集：kind → paths */
+function leafIndexByKind(): Map<string, Set<string>> {
+  const index = new Map<string, Set<string>>();
+  for (const option of graphNodeSchema.options as unknown[]) {
+    const shape = shapeOf(option);
+    const kind = shape ? kindOf(shape.kind) : null;
+    if (!kind) {
+      throw new Error(`读不出节点种类：${String(option)}`);
+    }
+    index.set(kind, new Set(leafPathsOf(option)));
+  }
+  return index;
+}
+
+/** 字段名（路径最后一段）命中敏感模式的叶子：`kind:path`，排序 */
+function sensitiveLeavesInSchema(): string[] {
+  const found: string[] = [];
+  for (const [kind, paths] of leafIndexByKind()) {
+    for (const path of paths) {
+      const name = path.split(".").pop() ?? path;
+      if (SENSITIVE_HEADER_KEY_PATTERN.test(name)) {
+        found.push(`${kind}:${path}`);
+      }
+    }
+  }
+  return found.sort();
+}
+
+/** 今天 graph-schema 里字段名命中敏感模式的叶子——守卫有牙：schema 一变这里先红，
+ *  逼着把新叶子要么进 SECRET_FIELD_PATHS、要么进下面的豁免表 */
+const SENSITIVE_LEAVES_IN_SCHEMA = [
+  "database:password",
+  "email:password",
+  "http:auth.accessKeyId",
+  "http:auth.accessKeySecret",
+  "http:auth.password",
+  "http:auth.token",
+  "llm:maxTokens",
+];
+
+/** 显式豁免：字段名像密钥、实际不是（每条带理由）。新节点种类带 password / token
+ *  之类字段而没进 SECRET_FIELD_PATHS → 守卫点名；确实不是密钥才往这里加 */
+const SECRET_FIELD_EXEMPTIONS: Record<string, string> = {
+  "http:auth.accessKeyId":
+    "AccessKeyId 是公开标识（配 accessKeySecret 才是凭据），密钥本体在清单里",
+  "llm:maxTokens": "输出 token 预算（数字上限），不是凭据",
+};
+
+describe("SECRET_FIELD_PATHS 的 schema 漂移守卫（B12）", () => {
+  it("守卫自己有牙：从 graphNodeSchema 读出 31 种节点，http 的嵌套叶子（鉴权联合里的 password / token、headers[] 的 key·value）读得出来", () => {
+    const index = leafIndexByKind();
+    expect(index.size).toBe(31);
+    const http = index.get("http") as Set<string>;
+    for (const path of [
+      "url",
+      "auth.type",
+      "auth.password",
+      "auth.token",
+      "auth.accessKeySecret",
+      "headers[].key",
+      "headers[].value",
+      "query[].value",
+    ]) {
+      expect(http.has(path), path).toBe(true);
+    }
+  });
+
+  it("schema 里字段名命中敏感模式的每个叶子，要么在 SECRET_FIELD_PATHS 里、要么在显式豁免表里；今天的叶子逐条钉住", () => {
+    const found = sensitiveLeavesInSchema();
+    expect(found).toEqual(SENSITIVE_LEAVES_IN_SCHEMA);
+    const covered = new Set(
+      SECRET_RULES.map((rule) => `${rule.nodeKind}:${rule.path}`),
+    );
+    const unexplained = found.filter(
+      (leaf) => !covered.has(leaf) && !(leaf in SECRET_FIELD_EXEMPTIONS),
+    );
+    // 新节点种类带了 password / token / secret 样字段却没进清单 → 这里点名
+    expect(unexplained).toEqual([]);
+    // 豁免表不养闲人：每条都得是 schema 里真实存在的叶子
+    expect(
+      Object.keys(SECRET_FIELD_EXEMPTIONS).filter(
+        (leaf) => !found.includes(leaf),
+      ),
+    ).toEqual([]);
+  });
+
+  it("反向：清单里每条规则都对应 schema 里真实存在的字段（kind 在、path 是叶子；键值清单规则对应一个 {key, value} 数组字段）——schema 改名 / 删字段而清单没跟上时点名", () => {
+    const index = leafIndexByKind();
+    for (const rule of SECRET_RULES) {
+      const paths = index.get(rule.nodeKind);
+      expect(
+        paths,
+        `${rule.rule}：${rule.nodeKind} 不在 graph-schema 里`,
+      ).toBeDefined();
+      const kvField = kvFieldOf(rule.path);
+      if (kvField !== null) {
+        expect(paths!.has(`${kvField}[].key`), rule.rule).toBe(true);
+        expect(paths!.has(`${kvField}[].value`), rule.rule).toBe(true);
+      } else {
+        expect(paths!.has(rule.path), rule.rule).toBe(true);
+      }
+    }
+  });
+});
 
 describe("scanRebindNeeded", () => {
   it("漂移守卫：graph-schema 里每个带 modelId / providerId / dataSourceId 字段的节点种类，都在重绑规则的清单里", () => {

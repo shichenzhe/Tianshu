@@ -3,14 +3,19 @@
  * §6 / §7；计划任务 6）。五个通道——名字逐字固定，渲染层照此封装：
  * - orchestration:graphLibraryPublish / graphLibraryConfirmPublish
  *   { graphId, connId[, confirmSecrets: true] }
- * - orchestration:graphLibraryPull { centralId, connId, mirrorGraphId? }
+ * - orchestration:graphLibraryPull { centralId, connId, mirrorGraphId?,
+ *   confirmOverwrite? }
  *   （根条目在中心已删且 mirrorGraphId 指向本人名下这条中心条目的镜像行 → 清三列、
- *   回 { detached: true }，设计 §7.4）
- * - orchestration:graphLibrarySync { graphId, connId, force? }
+ *   回 { detached: true }，设计 §7.4；闭包成员的本机镜像有未同步改动且没带
+ *   confirmOverwrite: true → 回 { needOverwriteConfirm: { names } }，P-62）
+ * - orchestration:graphLibrarySync { graphId, connId, force?, confirmSecrets? }
+ *   （根图命中密钥且没带 confirmSecrets: true → 回 { needSecretConfirm }，P-61）
  * - orchestration:graphLibraryStatus { graphIds }
  * 可预期结局一律回返回值（阻断 { blocked: { code, names } } / needSecretConfirm /
- * 冲突回执 / detach），意外失败才抛（网络 / 5xx / 信封不合——照 uitest
- * requireCentralData 先例：消息取 server 的 message，缺省一句中文）。
+ * needOverwriteConfirm / 冲突回执 / detach），意外失败才抛（网络 / 5xx / 信封不合
+ * ——照 uitest requireCentralData 先例：消息取 server 的 message，缺省一句中文）。
+ * 抛给渲染层的码消息（渲染层按码映射文案，P-64）：GRAPH_LIB_ALREADY_MIRRORED /
+ * GRAPH_LIB_NOT_MIRROR / GRAPH_LIB_LOCAL_CHANGED_DURING_PULL。
  * 三条口径贯穿全文件：
  * - 闭包解析 / 密钥扫描 / 引用重写 / 重绑清单是纯函数（graph-team-library.ts）；
  *   这里只做取数、对齐、落库与结局判定。
@@ -49,6 +54,7 @@ import type {
   GraphUpdateParams,
 } from "./graph.repo";
 import {
+  assertCentralGraphsValid,
   resolveGraphClosure,
   rewriteGraphRefs,
   scanEmbeddedSecrets,
@@ -100,6 +106,14 @@ export type GraphTeamPublishResult = GraphTeamPublishOutcome | GraphTeamBlocked;
 export interface GraphTeamPulled extends GraphTeamLink {
   /** true = 本地新建了行；false = 已有镜像行（就地更新，或本就对齐没动——本地 id 都不变） */
   created: boolean;
+  /** true = 镜像本就对齐、这一行没动（P-40）；false = 新建或就地更新了 */
+  aligned: boolean;
+}
+
+/** 拉取覆盖闸（P-62）：闭包成员的本机镜像有未同步改动（lastSyncedLocalVersion ≠
+ *  本地 version），没带 confirmOverwrite 就不写——名字是这些本机镜像行的，根在前 */
+export interface GraphTeamOverwriteConfirm {
+  needOverwriteConfirm: { names: string[] };
 }
 
 /** 重绑清单的一项：RebindHit 原样 + 所在图 */
@@ -115,6 +129,7 @@ export interface GraphTeamPullDetached {
 
 export type GraphTeamPullResult =
   | { pulled: GraphTeamPulled[]; rebind: GraphTeamRebindHit[] }
+  | GraphTeamOverwriteConfirm
   | GraphTeamPullDetached
   | GraphTeamBlocked;
 
@@ -126,8 +141,11 @@ export interface GraphTeamVersionConflict {
   };
 }
 
+/** 同步的落点。needSecretConfirm（P-61）：根图自身命中密钥且没带 confirmSecrets，
+ *  不写；force 路径同样过闸 */
 export type GraphTeamSyncResult =
   | { centralVersion: number; lastSyncedLocalVersion: number }
+  | { needSecretConfirm: GraphTeamSecretHit[] }
   | GraphTeamVersionConflict
   | { detached: true }
   | GraphTeamBlocked;
@@ -372,6 +390,11 @@ class MirrorSink {
     }
     this.touched = true;
   }
+
+  /** 没写镜像列、但图行集合变了（竞态兜底删了刚建的孤儿行）：同样要广播 */
+  noteChanged(): void {
+    this.touched = true;
+  }
 }
 
 /** 对齐点：中心版本 + 本地当前 version（§7.1） */
@@ -574,14 +597,22 @@ interface CentralIndex {
   byName: Map<string, GraphLibraryEntry>;
 }
 
-/** 密钥闸列出的全部检测项：闭包里的图各扫一次，每条命中带上所在图（按图分组的数据源） */
+/** 一张图的密钥命中（每条带上所在图——按图分组的数据源） */
+function secretHitsOfGraph(
+  graphId: number,
+  graph: { name: string; graphJson: string },
+): GraphTeamSecretHit[] {
+  return scanEmbeddedSecrets(graph.graphJson).map((hit) => ({
+    graphId,
+    graphName: graph.name,
+    ...hit,
+  }));
+}
+
+/** 密钥闸列出的全部检测项：闭包里的图各扫一次，每条命中带上所在图 */
 function secretHitsOf(closure: GraphClosure): GraphTeamSecretHit[] {
   return closure.entries.flatMap((entry) =>
-    scanEmbeddedSecrets(entry.graphJson).map((hit) => ({
-      graphId: entry.localId,
-      graphName: entry.name,
-      ...hit,
-    })),
+    secretHitsOfGraph(entry.localId, entry),
   );
 }
 
@@ -611,7 +642,9 @@ async function mirror(
   Object.assign(row, value);
 }
 
-/** 未映射的图撞上中心同名条目：图原文指纹相同 → 复用中心 id 落映射；不同 → 阻断 */
+/** 未映射的图撞上中心同名条目：图原文指纹相同 → 复用中心 id 落映射；不同 → 阻断。
+ *  同内容但本机已有另一行镜像了这条中心条目（导出镜像行再导入后发布会走到这里）
+ *  → 同样阻断：再落映射就撞 (userId, centralId) 唯一索引，别让裸 UNIQUE 错上抛 */
 async function reuseOrBlock(
   ctx: PublishContext,
   row: GraphRow,
@@ -620,6 +653,10 @@ async function reuseOrBlock(
   const envelope = await getCentral(ctx.remote, ctx.connId, sameName.id);
   const detail = requireData<GraphLibraryDetail>(envelope, "读取");
   if (fingerprintOf(detail.graphJson) !== fingerprintOf(row.graphJson)) {
+    return blockOf("GRAPH_LIB_NAME_TAKEN", [sameName.name]);
+  }
+  const mirrored = await findMirror(ctx.userId, detail.id);
+  if (mirrored) {
     return blockOf("GRAPH_LIB_NAME_TAKEN", [sameName.name]);
   }
   await mirror(ctx, row, {
@@ -833,8 +870,46 @@ function syncBlockCode(
     : "GRAPH_LIB_NAME_TAKEN";
 }
 
+/** sync 撞 404 后的分流（发布前的子图 sync 与同步通道共用，终审 B8）：先重列中心
+ *  列表——这张图自己的中心条目确实没了 → { detached: true }（调用方清三列，§7.4）；
+ *  还在就是它引用的子图在中心没了 → 按本地图名报缺；自己与被引用的都还在 list 里
+ *  （解释不通的 404）→ 当意外失败抛。不把「被引用的目标没了」误当「自己被删」去 detach */
+async function settleSyncNotFound(
+  call: { remote: Remote; connId: string },
+  row: GraphRow,
+  refs: readonly LocalRef[],
+  rows: RowCache,
+): Promise<{ detached: true } | GraphTeamBlocked> {
+  const listed = new Set(
+    (await listCentral(call.remote, call.connId)).map((entry) => entry.id),
+  );
+  if (!listed.has(row.centralId as string)) {
+    return { detached: true };
+  }
+  const missing = missingSubNames(refs, rows, listed);
+  if (missing.length === 0) {
+    throw new Error("团队工作流库条目不存在（GRAPH_LIB_NOT_FOUND）");
+  }
+  return blockOf("GRAPH_LIB_CLOSURE_MISSING", missing);
+}
+
+/** 这张图引用的、中心条目已不在的被引图（名字用本地图名） */
+function missingSubNames(
+  refs: readonly LocalRef[],
+  rows: RowCache,
+  listed: Set<string>,
+): string[] {
+  return refs.flatMap((ref) => {
+    const target = rows.get(ref.localRefId) ?? null;
+    return target?.centralId && !listed.has(target.centralId)
+      ? [target.name]
+      : [];
+  });
+}
+
 /** 发布前替一张改过的已映射子图 sync：成功 → 对齐；冲突 / 同名 → 整次发布阻断；
- *  404（它的中心条目已不在）→ detach，转按未发布进载荷 */
+ *  404 → 重列分流（settleSyncNotFound）：它的中心条目确实没了才 detach、转按未发布
+ *  进载荷；还在就是它引用的子图在中心没了——按名阻断，这一行不动 */
 async function syncBeforePublish(
   ctx: PublishContext,
   p: Planned,
@@ -847,9 +922,13 @@ async function syncBeforePublish(
     return null;
   }
   if (outcome.type === "notFound") {
-    await mirror(ctx, row, PURE_LOCAL);
-    p.plan = { kind: "publish" };
-    return null;
+    const settled = await settleSyncNotFound(ctx, row, entry.refs, ctx.rows);
+    if ("detached" in settled) {
+      await mirror(ctx, row, PURE_LOCAL);
+      p.plan = { kind: "publish" };
+      return null;
+    }
+    return settled;
   }
   return blockOf(syncBlockCode(outcome), [entry.name]);
 }
@@ -961,7 +1040,7 @@ async function publishFlow(
     : alignAndPublish(ctx, closure);
 }
 
-/** 根图须是本人名下且未关联（已关联的走同步） */
+/** 根图须是本人名下且未关联（已关联的走同步）；码消息，渲染层按码映射文案（P-64） */
 async function requireUnmappedRoot(
   graphId: number,
   userId: number,
@@ -971,7 +1050,7 @@ async function requireUnmappedRoot(
     throw notFoundError();
   }
   if (root.centralId !== null) {
-    throw new Error("已关联团队工作流，请使用同步");
+    throw new Error("GRAPH_LIB_ALREADY_MIRRORED");
   }
   return root;
 }
@@ -1205,6 +1284,7 @@ function badEdgeBlock(closure: CentralClosure): GraphTeamBlocked | null {
 interface Landed {
   localId: number;
   created: boolean;
+  aligned: boolean;
   centralId: string;
   name: string;
   graphJson: string;
@@ -1239,9 +1319,11 @@ interface LandingInput {
   graphJson: string;
 }
 
-/** 已有镜像行：除 id / version 外还要看镜像记的两版（P-40 的对齐判定） */
+/** 已有镜像行：除 id / version 外还要看镜像记的两版（P-40 的对齐判定）；name 给
+ *  覆盖闸预检报名字用（本机行名） */
 interface MirrorRow {
   id: number;
+  name: string;
   version: number;
   centralVersion: number | null;
   lastSyncedLocalVersion: number | null;
@@ -1267,11 +1349,54 @@ function findMirror(
     where: { userId_centralId: { userId, centralId } },
     select: {
       id: true,
+      name: true,
       version: true,
       centralVersion: true,
       lastSyncedLocalVersion: true,
     },
   });
+}
+
+/** 覆盖闸预检（P-62）的结论：闭包成员（根在前）里本地有未同步改动的镜像行名字，
+ *  以及每个镜像行当时的本地 version（落地前重读对号） */
+interface MirrorPrecheck {
+  changed: string[];
+  versions: Map<string, number>;
+}
+
+/** 预检闭包成员在本机的镜像行：lastSyncedLocalVersion ≠ version 即「本地有未同步
+ *  改动」（与渲染层的 localChanged 同一判定）——名字进 changed；记下每个镜像行的
+ *  version，堵「拉取途中有保存」的窗口 */
+async function precheckMirrors(
+  userId: number,
+  closure: CentralClosure,
+): Promise<MirrorPrecheck> {
+  const precheck: MirrorPrecheck = { changed: [], versions: new Map() };
+  for (const centralId of closure.order) {
+    const mirror = await findMirror(userId, centralId);
+    if (!mirror) {
+      continue;
+    }
+    precheck.versions.set(centralId, mirror.version);
+    if (mirror.lastSyncedLocalVersion !== mirror.version) {
+      precheck.changed.push(mirror.name);
+    }
+  }
+  return precheck;
+}
+
+/** 落地前重读到的镜像行与预检记的 version 不一致 = 预检之后、落地之前有人保存了
+ *  这张图：抛码不覆盖。之前已落地的闭包成员不回退（它们的行已是中心内容、镜像列
+ *  也写了）——用户重试时预检会按新状态再问一次 */
+function assertUnchangedSincePrecheck(
+  ctx: PullContext,
+  centralId: string,
+  mirror: { version: number },
+): void {
+  const prechecked = ctx.prechecked.get(centralId);
+  if (prechecked !== undefined && prechecked !== mirror.version) {
+    throw new Error("GRAPH_LIB_LOCAL_CHANGED_DURING_PULL");
+  }
 }
 
 /** 镜像已对齐（P-40）：中心版本就是镜像记的那一版，本地自那次同步后也没改过 */
@@ -1332,12 +1457,13 @@ function isUniqueViolation(e: unknown): boolean {
   );
 }
 
-/** 建行撞 (userId, centralId) 唯一索引 = 另一路并发刚建了同一行（P-22）：重读后
- *  改走更新；重读仍没有或不是唯一冲突 → 原样抛 */
+/** 建行撞 (userId, centralId) 唯一索引（P-22）：重读后改走已有镜像；重读仍没有或
+ *  不是唯一冲突 → 原样抛。注意 createGraph 那一刻还不带 centralId，今天这条索引
+ *  不会在建行时命中——真正会撞的是随后写镜像列那一步（landAfterMirrorRace） */
 async function landAfterRace(
   e: unknown,
   landing: LandingInput,
-  deps: TeamLibraryDeps,
+  ctx: PullContext,
 ): Promise<LandedRecord> {
   const raced = isUniqueViolation(e)
     ? await findMirror(landing.userId, landing.detail.id)
@@ -1345,7 +1471,7 @@ async function landAfterRace(
   if (!raced) {
     throw e;
   }
-  return landExisting(landing, raced, deps);
+  return landExisting(landing, raced, ctx.deps);
 }
 
 /** 新建行的落地记录 */
@@ -1361,30 +1487,92 @@ function freshRecord(record: GraphRecord): LandedRecord {
 /** 没有镜像 → 新建本地行（来源 import）；撞唯一索引交 landAfterRace */
 async function createMirrorGraph(
   landing: LandingInput,
-  deps: TeamLibraryDeps,
+  ctx: PullContext,
 ): Promise<LandedRecord> {
   const { userId, detail, graphJson } = landing;
   try {
-    const record = await deps.createGraph(
+    const record = await ctx.deps.createGraph(
       landParamsOf(detail, graphJson),
       userId,
       "import",
     );
     return freshRecord(record);
   } catch (e) {
-    return landAfterRace(e, landing, deps);
+    return landAfterRace(e, landing, ctx);
   }
 }
 
-/** 落一张图：本地没有这条中心条目的镜像 → 新建；已有 → 对齐就不动、否则就地更新（本地 id 不变） */
+/** 落一张图：本地没有这条中心条目的镜像 → 新建；已有 → 预检后没被改过才动它
+ *  （对齐就不动、否则就地更新，本地 id 不变） */
 async function landEntry(
   landing: LandingInput,
-  deps: TeamLibraryDeps,
+  ctx: PullContext,
 ): Promise<LandedRecord> {
   const existing = await findMirror(landing.userId, landing.detail.id);
-  return existing
-    ? landExisting(landing, existing, deps)
-    : createMirrorGraph(landing, deps);
+  if (!existing) {
+    return createMirrorGraph(landing, ctx);
+  }
+  assertUnchangedSincePrecheck(ctx, landing.detail.id, existing);
+  return landExisting(landing, existing, ctx.deps);
+}
+
+/** 删掉这一路刚建、还没写镜像列就撞了唯一索引的孤儿行：连它那第 1 版版本行一起
+ *  （createGraph 落库后记的；SQLite 无外键，级联清单照 graph.repo 的 deleteGraph——
+ *  但这张行刚建，没有 run / webhook / 任务引用，不必走那套引用检查） */
+async function discardOrphanGraph(
+  userId: number,
+  graphId: number,
+): Promise<void> {
+  await prisma.$transaction(async (tx) => {
+    await tx.graphDefinitionVersion.deleteMany({ where: { graphId } });
+    await tx.graphDefinition.deleteMany({ where: { id: graphId, userId } });
+  });
+}
+
+/** 写镜像列撞 (userId, centralId) 唯一索引 = 另一路并发拉取刚为同一条中心条目建了
+ *  行并先写了列（P-22 / 终审 B5：唯一索引在这一步命中，不在建行时）：删掉刚建的
+ *  孤儿行，重读后改走已有镜像（对齐就不动、否则就地更新）。重读仍没有 → 原样抛 */
+async function landAfterMirrorRace(
+  e: unknown,
+  landing: LandingInput,
+  orphan: LandedRecord,
+  ctx: PullContext,
+): Promise<LandedRecord> {
+  await discardOrphanGraph(landing.userId, orphan.id);
+  ctx.sink.noteChanged();
+  const raced = await findMirror(landing.userId, landing.detail.id);
+  if (!raced) {
+    throw e;
+  }
+  return landWithMirror(
+    landing,
+    await landExisting(landing, raced, ctx.deps),
+    ctx,
+  );
+}
+
+/** 动了行的才写镜像列（中心 id / 中心版本 / 本地 version）；新建行的写列撞唯一索引
+ *  交 landAfterMirrorRace */
+async function landWithMirror(
+  landing: LandingInput,
+  record: LandedRecord,
+  ctx: PullContext,
+): Promise<LandedRecord> {
+  if (record.aligned) {
+    return record;
+  }
+  try {
+    await ctx.sink.set(
+      record.id,
+      pulledMirrorOf(landing.detail, record.version),
+    );
+  } catch (e) {
+    if (!record.created || !isUniqueViolation(e)) {
+      throw e;
+    }
+    return landAfterMirrorRace(e, landing, record, ctx);
+  }
+  return record;
 }
 
 type OneLanding =
@@ -1410,6 +1598,7 @@ function landedOf(
   return {
     localId: record.id,
     created: record.created,
+    aligned: record.aligned,
     centralId: detail.id,
     name: detail.name,
     graphJson,
@@ -1423,6 +1612,8 @@ interface PullContext {
   sink: MirrorSink;
   /** refCentralId → 本地 id（此前落下的依赖） */
   localOf: Map<string, number>;
+  /** 覆盖闸预检记下的每个镜像行当时的本地 version（centralId → version，P-62） */
+  prechecked: ReadonlyMap<string, number>;
 }
 
 /** 把中心条目的 graphJson 按「refCentralId → 本地 id」改写引用边；对不上的边原样回传 */
@@ -1434,20 +1625,8 @@ function rewriteOne(ctx: PullContext, detail: GraphLibraryDetail) {
   );
 }
 
-/** 落地后记账：映射表记下它的本地 id（被引用方改写要用）；动了行的才写镜像列 */
-async function recordLanding(
-  ctx: PullContext,
-  detail: GraphLibraryDetail,
-  record: LandedRecord,
-): Promise<void> {
-  ctx.localOf.set(detail.id, record.id);
-  if (!record.aligned) {
-    await ctx.sink.set(record.id, pulledMirrorOf(detail, record.version));
-  }
-}
-
-/** 落地一张：改写引用边（映射表是此前落下的依赖），经写入口落库（已对齐的镜像
- *  不重写，P-40），再记镜像三列 */
+/** 落地一张：改写引用边（映射表是此前落下的依赖）→ 经写入口落库 + 写镜像列
+ *  （已对齐的镜像不重写，P-40）→ 映射表记下它的本地 id（被引用方改写要用） */
 async function landOne(
   ctx: PullContext,
   detail: GraphLibraryDetail,
@@ -1461,10 +1640,13 @@ async function landOne(
     detail,
     graphJson: rewritten.graphJson,
   };
-  const record = await landEntry(landing, ctx.deps);
-  await recordLanding(ctx, detail, record);
-  const landed = landedOf(detail, record, rewritten.graphJson);
-  return { ok: true, landed };
+  const record = await landWithMirror(
+    landing,
+    await landEntry(landing, ctx),
+    ctx,
+  );
+  ctx.localOf.set(detail.id, record.id);
+  return { ok: true, landed: landedOf(detail, record, rewritten.graphJson) };
 }
 
 type Landing =
@@ -1611,6 +1793,7 @@ function pulledOf(landed: Landed[]): GraphTeamPulled[] {
     localId: g.localId,
     centralId: g.centralId,
     created: g.created,
+    aligned: g.aligned,
   }));
 }
 
@@ -1635,15 +1818,34 @@ async function landAndScan(
   });
 }
 
-function pullContextOf(userId: number, deps: TeamLibraryDeps): PullContext {
-  return { userId, deps, sink: new MirrorSink(userId), localOf: new Map() };
+function pullContextOf(
+  userId: number,
+  deps: TeamLibraryDeps,
+  prechecked: ReadonlyMap<string, number>,
+): PullContext {
+  return {
+    userId,
+    deps,
+    sink: new MirrorSink(userId),
+    localOf: new Map(),
+    prechecked,
+  };
 }
 
-/** 拉取入参：mirrorGraphId 可选——根条目在中心已删时，用它指明要 detach 的本地镜像行 */
+/** 闭包里要过 validateGraph 的条目（根在前，取到的每个恰一次） */
+function centralGraphsOf(closure: CentralClosure): GraphLibraryDetail[] {
+  return closure.order.map(
+    (id) => closure.details.get(id) as GraphLibraryDetail,
+  );
+}
+
+/** 拉取入参：mirrorGraphId 可选——根条目在中心已删时，用它指明要 detach 的本地镜像行；
+ *  confirmOverwrite 可选——闭包成员的本机镜像有未同步改动时，带了 true 才覆盖（P-62） */
 interface PullRequest {
   centralId: string;
   connId: string;
   mirrorGraphId?: number;
+  confirmOverwrite: boolean;
 }
 
 function pullRequestOf(input: unknown): PullRequest {
@@ -1653,6 +1855,10 @@ function pullRequestOf(input: unknown): PullRequest {
     mirrorGraphId: optionalPositiveInt(
       field(input, "mirrorGraphId"),
       "mirrorGraphId",
+    ),
+    confirmOverwrite: optionalBoolean(
+      field(input, "confirmOverwrite"),
+      "confirmOverwrite",
     ),
   };
 }
@@ -1680,6 +1886,9 @@ async function settleMissingRoot(
   return { detached: true };
 }
 
+/** 拉取：取中心闭包 → 坏边体检 → 整组过 validateGraph（落任何行之前）→ 覆盖闸预检
+ *  （本机镜像有未同步改动且没带 confirmOverwrite 就回 needOverwriteConfirm，什么都不
+ *  写）→ 后序落地 → 重绑清单 */
 async function pullFromTeam(
   userId: number,
   input: unknown,
@@ -1696,7 +1905,15 @@ async function pullFromTeam(
   if (badEdges) {
     return badEdges;
   }
-  return landAndScan(pullContextOf(userId, deps), fetched.closure);
+  assertCentralGraphsValid(centralGraphsOf(fetched.closure));
+  const precheck = await precheckMirrors(userId, fetched.closure);
+  if (precheck.changed.length > 0 && !request.confirmOverwrite) {
+    return { needOverwriteConfirm: { names: precheck.changed } };
+  }
+  return landAndScan(
+    pullContextOf(userId, deps, precheck.versions),
+    fetched.closure,
+  );
 }
 
 // ─── 同步 ───
@@ -1720,32 +1937,19 @@ function unpublishedSubNames(ctx: SyncContext): string[] {
   });
 }
 
-/** 根图引用的、中心条目已不在的被引图（名字用本地图名） */
-function missingSubNames(ctx: SyncContext, listed: Set<string>): string[] {
-  return ctx.rootEntry.refs.flatMap((ref) => {
-    const target = ctx.rows.get(ref.localRefId) ?? null;
-    return target?.centralId && !listed.has(target.centralId)
-      ? [target.name]
-      : [];
-  });
-}
-
-/** sync 撞 404：自己的中心条目确实没了 → detach（§7.4）；还在（list 里有）就是
- *  被引用的子图在中心没了——报缺，不把这张图误 detach */
+/** sync 撞 404：分流交给 settleSyncNotFound——自己的中心条目确实没了才清三列
+ *  detach（§7.4）；还在（list 里有）就是被引用的子图在中心没了——报缺，不把这张图误 detach */
 async function detachOrReport(ctx: SyncContext): Promise<GraphTeamSyncResult> {
-  const listed = new Set(
-    (await listCentral(ctx.remote, ctx.connId)).map((entry) => entry.id),
+  const settled = await settleSyncNotFound(
+    ctx,
+    ctx.root,
+    ctx.rootEntry.refs,
+    ctx.rows,
   );
-  const centralId = ctx.root.centralId as string;
-  if (!listed.has(centralId)) {
+  if ("detached" in settled) {
     await ctx.sink.set(ctx.root.id, PURE_LOCAL);
-    return { detached: true };
   }
-  const missing = missingSubNames(ctx, listed);
-  if (missing.length === 0) {
-    throw new Error("团队工作流库条目不存在（GRAPH_LIB_NOT_FOUND）");
-  }
-  return blockOf("GRAPH_LIB_CLOSURE_MISSING", missing);
+  return settled;
 }
 
 function syncConflictOf(outcome: {
@@ -1784,7 +1988,7 @@ async function settleSync(
   };
 }
 
-/** 根图须是本人名下且已关联（未关联的走发布） */
+/** 根图须是本人名下且已关联（未关联的走发布）；码消息，渲染层按码映射文案（P-64） */
 async function requireMappedRoot(
   graphId: number,
   userId: number,
@@ -1794,7 +1998,7 @@ async function requireMappedRoot(
     throw notFoundError();
   }
   if (root.centralId === null) {
-    throw new Error("未关联团队工作流，无法同步");
+    throw new Error("GRAPH_LIB_NOT_MIRROR");
   }
   return root;
 }
@@ -1857,16 +2061,38 @@ async function syncGraph(
   return settleSync(ctx, envelope);
 }
 
+/** 同步的密钥闸（P-61）：只扫根图自身（同步不级联，闭包里的子图不重发），命中且
+ *  没带 confirmSecrets: true → 回 needSecretConfirm、什么都不写；force 路径同样过闸 */
+function secretGateOf(
+  ctx: SyncContext,
+  confirmed: boolean,
+): GraphTeamSyncResult | null {
+  if (confirmed) {
+    return null;
+  }
+  const hits = secretHitsOfGraph(ctx.root.id, ctx.root);
+  return hits.length > 0 ? { needSecretConfirm: hits } : null;
+}
+
+/** 同步：前置阻断 → 密钥闸 → 发 sync（force 带进载荷）；镜像列写过就广播 */
 async function syncToTeam(
   userId: number,
   input: unknown,
   remote: Remote,
 ): Promise<GraphTeamSyncResult> {
   const force = optionalBoolean(field(input, "force"), "force");
+  const confirmed = optionalBoolean(
+    field(input, "confirmSecrets"),
+    "confirmSecrets",
+  );
   const ctx = await prepareSync(userId, input, remote);
   const block = syncPreconditionBlock(ctx);
   if (block) {
     return block;
+  }
+  const gate = secretGateOf(ctx, confirmed);
+  if (gate) {
+    return gate;
   }
   return withGraphsChanged(ctx.sink, () => syncGraph(ctx, force));
 }

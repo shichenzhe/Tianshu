@@ -3,7 +3,9 @@
  * §6 / §7；计划任务 6）。五个通道——名字逐字固定，渲染层照此封装：
  * - orchestration:graphLibraryPublish / graphLibraryConfirmPublish
  *   { graphId, connId[, confirmSecrets: true] }
- * - orchestration:graphLibraryPull { centralId, connId }
+ * - orchestration:graphLibraryPull { centralId, connId, mirrorGraphId? }
+ *   （根条目在中心已删且 mirrorGraphId 指向本人名下这条中心条目的镜像行 → 清三列、
+ *   回 { detached: true }，设计 §7.4）
  * - orchestration:graphLibrarySync { graphId, connId, force? }
  * - orchestration:graphLibraryStatus { graphIds }
  * 可预期结局一律回返回值（阻断 { blocked: { code, names } } / needSecretConfirm /
@@ -106,8 +108,14 @@ export interface GraphTeamRebindHit extends RebindHit {
   graphName: string;
 }
 
+/** 根条目在中心已删、调用方指明的镜像行三列已清（设计 §7.4：拉取更新遇 404 同样 detach） */
+export interface GraphTeamPullDetached {
+  detached: true;
+}
+
 export type GraphTeamPullResult =
   | { pulled: GraphTeamPulled[]; rebind: GraphTeamRebindHit[] }
+  | GraphTeamPullDetached
   | GraphTeamBlocked;
 
 export interface GraphTeamVersionConflict {
@@ -169,6 +177,14 @@ function optionalBoolean(value: unknown, label: string): boolean {
     throw new Error(`${label} 必须为布尔值`);
   }
   return value;
+}
+
+/** 可选的正整数入参：没带就是没带；带了不合规照样抛 */
+function optionalPositiveInt(
+  value: unknown,
+  label: string,
+): number | undefined {
+  return value === undefined ? undefined : requirePositiveInt(value, label);
 }
 
 // ─── 中心信封 ───
@@ -1177,6 +1193,14 @@ function badEdgesOf(closure: CentralClosure): string[] {
   );
 }
 
+/** 体检结论：有对不上的边 → 回 CLOSURE_MISSING 带指认；没有 → null，照常落地 */
+function badEdgeBlock(closure: CentralClosure): GraphTeamBlocked | null {
+  const badEdges = badEdgesOf(closure);
+  return badEdges.length > 0
+    ? blockOf("GRAPH_LIB_CLOSURE_MISSING", badEdges)
+    : null;
+}
+
 /** 落地后的一张图（重绑清单的输入） */
 interface Landed {
   localId: number;
@@ -1615,21 +1639,62 @@ function pullContextOf(userId: number, deps: TeamLibraryDeps): PullContext {
   return { userId, deps, sink: new MirrorSink(userId), localOf: new Map() };
 }
 
+/** 拉取入参：mirrorGraphId 可选——根条目在中心已删时，用它指明要 detach 的本地镜像行 */
+interface PullRequest {
+  centralId: string;
+  connId: string;
+  mirrorGraphId?: number;
+}
+
+function pullRequestOf(input: unknown): PullRequest {
+  return {
+    centralId: requireText(field(input, "centralId"), "centralId"),
+    connId: requireText(field(input, "connId"), "connId"),
+    mirrorGraphId: optionalPositiveInt(
+      field(input, "mirrorGraphId"),
+      "mirrorGraphId",
+    ),
+  };
+}
+
+/** 根条目不在中心了（只有根缺才回 NOT_FOUND）：调用方指明了镜像行、且它确是本人名下这条
+ *  中心条目的镜像 → 清三列 detach（§7.4，与同步撞 404 同款）；其余情形一律原样回
+ *  NOT_FOUND、什么都不写（依赖缺失的 CLOSURE_MISSING 也不走这里） */
+async function settleMissingRoot(
+  userId: number,
+  block: GraphTeamBlocked,
+  request: PullRequest,
+): Promise<GraphTeamPullResult> {
+  if (
+    block.blocked.code !== "GRAPH_LIB_NOT_FOUND" ||
+    request.mirrorGraphId === undefined
+  ) {
+    return block;
+  }
+  const mirror = await readOwnedGraph(request.mirrorGraphId, userId);
+  if (!mirror || mirror.centralId !== request.centralId) {
+    return block;
+  }
+  const sink = new MirrorSink(userId);
+  await withGraphsChanged(sink, () => sink.set(mirror.id, PURE_LOCAL));
+  return { detached: true };
+}
+
 async function pullFromTeam(
   userId: number,
   input: unknown,
   remote: Remote,
   deps: TeamLibraryDeps,
 ): Promise<GraphTeamPullResult> {
-  const centralId = requireText(field(input, "centralId"), "centralId");
-  const connId = requireText(field(input, "connId"), "connId");
+  const request = pullRequestOf(input);
+  const { connId, centralId } = request;
   const fetched = await fetchCentralClosure(remote, connId, centralId);
   if (!fetched.ok) {
-    return fetched.block;
+    return settleMissingRoot(userId, fetched.block, request);
   }
-  const badEdges = badEdgesOf(fetched.closure);
-  if (badEdges.length > 0) {
-    return blockOf("GRAPH_LIB_CLOSURE_MISSING", badEdges);
+  const badEdges = badEdgeBlock(fetched.closure);
+  if (badEdges) {
+    return badEdges;
   }
   return landAndScan(pullContextOf(userId, deps), fetched.closure);
 }

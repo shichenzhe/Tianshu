@@ -408,10 +408,13 @@ const blocked = (code: GraphTeamBlockCode, names: string[]) => ({
   blocked: { code, names },
 });
 
-/** 拉取结果的落地部分（阻断即测试失败）——取字段前先把联合收窄 */
+/** 拉取结果的落地部分（阻断 / detach 即测试失败）——取字段前先把联合收窄 */
 function landedOf(result: GraphTeamPullResult) {
   if ("blocked" in result) {
     throw new Error(`拉取被阻断：${result.blocked.code}`);
+  }
+  if ("detached" in result) {
+    throw new Error("拉取走了 detach");
   }
   return result;
 }
@@ -443,11 +446,15 @@ const confirmPublish = (graphId: number, confirmSecrets: unknown = true) =>
     confirmSecrets,
   });
 
-const pull = (centralId: string) =>
-  handler("orchestration:graphLibraryPull")(undefined, UID, {
-    centralId,
-    connId: CONN,
-  }) as Promise<GraphTeamPullResult>;
+/** mirrorGraphId 缺省不带键（与渲染层「列表里拉取」的调用一致）；给了就原样带上 */
+const pull = (centralId: string, mirrorGraphId?: unknown) =>
+  handler("orchestration:graphLibraryPull")(
+    undefined,
+    UID,
+    mirrorGraphId === undefined
+      ? { centralId, connId: CONN }
+      : { centralId, connId: CONN, mirrorGraphId },
+  ) as Promise<GraphTeamPullResult>;
 
 const sync = (graphId: number, force?: boolean) =>
   handler("orchestration:graphLibrarySync")(undefined, UID, {
@@ -1766,6 +1773,130 @@ describe("orchestration:graphLibraryPull 拉取落地", () => {
     }));
 
     await expect(pull("c-A")).rejects.toThrow("VERSION_CONFLICT");
+    expect(rawSql).toEqual([]);
+  });
+});
+
+describe("orchestration:graphLibraryPull 根条目已删时 detach（mirrorGraphId，P-48 / 设计 §7.4）", () => {
+  /** 本地名下 c-A 的镜像行（已对齐） */
+  function seedMirror(over: Partial<Row> = {}) {
+    return seed("主A", SIMPLE_GRAPH, {
+      id: 40,
+      version: 3,
+      centralId: "c-A",
+      centralVersion: 2,
+      lastSyncedLocalVersion: 3,
+      ...over,
+    });
+  }
+
+  it("镜像行 + 根条目 NOT_FOUND + mirrorGraphId 对得上：清三列（裸 SQL）、广播、回 { detached: true }；不建不更、图行原样", async () => {
+    seedMirror();
+    onRequest("GET", getPath("c-A"), () => NOT_FOUND());
+
+    await expect(pull("c-A", 40)).resolves.toEqual({ detached: true });
+
+    expect(pathsOf()).toEqual([`GET ${getPath("c-A")}`]);
+    expect(mirrorWrites()).toEqual([{ id: 40, values: [null, null, null] }]);
+    expect(rowOf(40)).toMatchObject({
+      name: "主A",
+      version: 3,
+      centralId: null,
+      centralVersion: null,
+      lastSyncedLocalVersion: null,
+    });
+    expect(createGraph).not.toHaveBeenCalled();
+    expect(updateGraph).not.toHaveBeenCalled();
+    expect(notified()).toEqual([[GRAPHS_CHANGED]]);
+  });
+
+  it("mirrorGraphId 指的行关联的是别的中心条目：原样回 NOT_FOUND，什么都不写、不广播", async () => {
+    seedMirror({ centralId: "c-Z" });
+    onRequest("GET", getPath("c-A"), () => NOT_FOUND());
+
+    await expect(pull("c-A", 40)).resolves.toEqual(
+      blocked("GRAPH_LIB_NOT_FOUND", ["c-A"]),
+    );
+    expect(rawSql).toEqual([]);
+    expect(notified()).toEqual([]);
+    expect(rowOf(40).centralId).toBe("c-Z");
+  });
+
+  it("mirrorGraphId 指的行不是本人的 / 根本不存在：原样回 NOT_FOUND，什么都不写", async () => {
+    const theirs = seedMirror({ userId: 99 });
+    onRequest("GET", getPath("c-A"), () => NOT_FOUND());
+
+    await expect(pull("c-A", 40)).resolves.toEqual(
+      blocked("GRAPH_LIB_NOT_FOUND", ["c-A"]),
+    );
+    await expect(pull("c-A", 777)).resolves.toEqual(
+      blocked("GRAPH_LIB_NOT_FOUND", ["c-A"]),
+    );
+    expect(rawSql).toEqual([]);
+    expect(theirs.centralId).toBe("c-A");
+  });
+
+  it("没带 mirrorGraphId（列表里的普通拉取）：原样回 NOT_FOUND，镜像行与三列都不动", async () => {
+    seedMirror();
+    onRequest("GET", getPath("c-A"), () => NOT_FOUND());
+
+    await expect(pull("c-A")).resolves.toEqual(
+      blocked("GRAPH_LIB_NOT_FOUND", ["c-A"]),
+    );
+    expect(rawSql).toEqual([]);
+    expect(rowOf(40)).toMatchObject({
+      centralId: "c-A",
+      centralVersion: 2,
+      lastSyncedLocalVersion: 3,
+    });
+  });
+
+  it("依赖 404（不是根）带了 mirrorGraphId 也不 detach：CLOSURE_MISSING 带边的名字，什么都不写", async () => {
+    const mirror = seedMirror();
+    onRequest("GET", getPath("c-A"), () =>
+      OK(
+        centralDetail(
+          central("c-A", "主A"),
+          graphJson([subflow("s1", 9, "调B")]),
+          [{ nodeId: "s1", refCentralId: "c-B", refName: "子B" }],
+        ),
+      ),
+    );
+    onRequest("GET", getPath("c-B"), () => NOT_FOUND());
+
+    await expect(pull("c-A", 40)).resolves.toEqual(
+      blocked("GRAPH_LIB_CLOSURE_MISSING", ["子B"]),
+    );
+    expect(rawSql).toEqual([]);
+    expect(mirror.centralId).toBe("c-A");
+    expect(notified()).toEqual([]);
+  });
+
+  it("路由级 404 带了 mirrorGraphId 仍按意外失败抛，不清列", async () => {
+    seedMirror();
+    onRequest("GET", getPath("c-A"), () => ({
+      status: 404,
+      body: {
+        statusCode: 404,
+        message: "Cannot GET /graph-library/get",
+        error: "Not Found",
+      },
+    }));
+
+    await expect(pull("c-A", 40)).rejects.toThrow(
+      "Cannot GET /graph-library/get",
+    );
+    expect(rawSql).toEqual([]);
+  });
+
+  it('mirrorGraphId 不合规（0 / "7" / 1.5 / null）：抛「mirrorGraphId 必须为正整数」——不到网络、不碰库', async () => {
+    for (const bad of [0, "7", 1.5, null]) {
+      await expect(pull("c-A", bad)).rejects.toThrow(
+        "mirrorGraphId 必须为正整数",
+      );
+    }
+    expect(pathsOf()).toEqual([]);
+    expect(prismaStub.graphDefinition.findFirst).not.toHaveBeenCalled();
     expect(rawSql).toEqual([]);
   });
 });

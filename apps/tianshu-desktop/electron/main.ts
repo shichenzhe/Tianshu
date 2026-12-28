@@ -27,11 +27,11 @@ const __dirname = path.dirname(__filename);
 // │ │ ├── main.js
 // │ │ └── preload.mjs
 // │
-// 打包态 GUI 启动（launchd）不加载 shell 配置，PATH 缺 Homebrew/nvm 等目录，
-// bash/代码节点执行外部命令会全数 ENOENT——须在任何子进程调用前补齐
-if (app.isPackaged) {
-  fixPathForGuiProcess();
-}
+// GUI 进程（launchd/桌面启动器拉起的打包态、IDE 拉起的 dev 态 alike）不加载
+// 用户 shell 配置，PATH 缺 Homebrew/nvm/~/.local/bin 等目录，bash/代码节点执行
+// 外部命令会全数 ENOENT——dev 从终端起时探测结果与继承 PATH 去重合并、零行为
+// 变化；须在任何子进程调用前补齐。win32 注册表 PATH 即真源，函数内早退跳过
+await fixPathForGuiProcess();
 
 process.env.APP_ROOT = path.join(__dirname, "..");
 

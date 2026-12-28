@@ -1762,7 +1762,9 @@
         "notFound": "This entry is no longer in the team library",
         "localChangedDuringPull": "A local workflow changed while pulling; please try again",
         "invalidGraph": "A workflow in the team library is invalid and can't be pulled.",
-        "cycle": "The team workflows reference each other in a cycle."
+        "cycle": "The team workflows reference each other in a cycle.",
+        "nameTaken": "A workflow with this name already exists in the team library.",
+        "badRequest": "The request is invalid: a name or description is too long, the workflow is too large, or too many references were sent at once."
       },
       "listSep": ", ",
       "published": "Published {{count}} workflow(s) to the team",

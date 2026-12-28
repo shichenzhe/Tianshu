@@ -11,8 +11,9 @@
  *   拉取更新复用 pull），名字用 listSep 拼接；码不在六个已知码里走各 scope 的 unknown
  *   兜底句。
  * - 失败原因（errorText）：api 层只抛码不抛文案——直通的协议不符（PROTOCOL）与乐观锁
- *   败者（GRAPH_LIB_VERSION_CONFLICT）各有文案键；编排口与直通通道以码为消息的六个码
- *   （裁定 P-64 / P-66，CODE_MESSAGE_KEYS）也各有文案键；其余异常经 mapIpcError 去掉 Electron
+ *   败者（GRAPH_LIB_VERSION_CONFLICT）各有文案键；编排口与直通通道以码为消息的八个码
+ *   （裁定 P-64 / P-66 / 修复波后续 C3，CODE_MESSAGE_KEYS；精确匹配不到按 `${code}: ` 前缀
+ *   匹配——主进程整组校验抛的带后缀）也各有文案键；其余异常经 mapIpcError 去掉 Electron
  *   的 invoke 包装前缀原样给（未知码才回落到原文）。
  */
 import type { TFunction } from "i18next";
@@ -77,10 +78,11 @@ export function notifyDetached(t: TFunction): void {
   toast.warning(t(`${TEAM_KEYS}.sync.detached`));
 }
 
-/** 以码为消息的六个码 → 文案键后缀（相对 orchestration.team.error；裁定 P-64 / P-66）：
- *  编排口抛的「已是镜像」/「不是镜像」/「拉取期间本地有改动」/「落地前整组校验不合法」，与
- *  直通通道的「条目已不在」/「闭包有环」（服务端的自引用边拒绝；桌面端先拦环，这是纵深防御）。
- *  编排口的码随 Electron 的 invoke 拒绝来（去壳后全等），直通的码在 GraphLibraryRequestError.code */
+/** 以码为消息的八个码 → 文案键后缀（相对 orchestration.team.error；裁定 P-64 / P-66 / 修复波
+ *  后续 C3）：编排口抛的「已是镜像」/「不是镜像」/「拉取期间本地有改动」/「落地前整组校验不合法
+ *  （带后缀）」；直通通道 message 即码的「条目已不在」/「闭包有环」/「回滚撞名」；服务端 DTO
+ *  长度上限的 400 兜底（message 就是字面量 Bad Request Exception）。编排口的码随 Electron 的
+ *  invoke 拒绝来（去壳后匹配），直通的码在 GraphLibraryRequestError.code */
 const CODE_MESSAGE_KEYS: Readonly<Record<string, string>> = {
   GRAPH_LIB_ALREADY_MIRRORED: "alreadyMirrored",
   GRAPH_LIB_NOT_MIRROR: "notMirror",
@@ -88,13 +90,27 @@ const CODE_MESSAGE_KEYS: Readonly<Record<string, string>> = {
   GRAPH_LIB_LOCAL_CHANGED_DURING_PULL: "localChangedDuringPull",
   GRAPH_LIB_CLOSURE_INVALID_GRAPH: "invalidGraph",
   GRAPH_LIB_CLOSURE_CYCLE: "cycle",
+  GRAPH_LIB_NAME_TAKEN: "nameTaken",
+  "Bad Request Exception": "badRequest",
 };
 
-/** 异常里以码为消息的那个码（直通错误类取 code；其余去 Electron 包装壳），不在码表回 null */
+/** 带码消息里码与后缀的分隔符（与 chat/lib/error-message 的 PREFIX_SEPARATOR 同一约定：
+ *  主进程落地前整组校验抛的是 `GRAPH_LIB_CLOSURE_INVALID_GRAPH: 中心条目 …（id）: <原因>`） */
+const PREFIX_SEPARATOR = ": ";
+
+/** 异常里以码为消息的那个码（直通错误类取 code；其余去 Electron 包装壳）：精确匹配优先，
+ *  精确不到再按 `${code}: ` 前缀在码表里找；都不在回 null */
 function codedMessageOf(e: unknown): string | null {
   const message =
     e instanceof GraphLibraryRequestError ? e.code : unwrapIpcError(e);
-  return CODE_MESSAGE_KEYS[message] === undefined ? null : message;
+  if (CODE_MESSAGE_KEYS[message] !== undefined) {
+    return message;
+  }
+  return (
+    Object.keys(CODE_MESSAGE_KEYS).find((code) =>
+      message.startsWith(`${code}${PREFIX_SEPARATOR}`),
+    ) ?? null
+  );
 }
 
 /** 失败原因的展示文案：认识的码走文案键，其余给去壳后的 message */

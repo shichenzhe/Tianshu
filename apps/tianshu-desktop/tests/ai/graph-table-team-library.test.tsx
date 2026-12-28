@@ -74,6 +74,7 @@ import GraphLibraryApi, {
 } from "../../src-react/domains/ai/orchestration/api/graph-team-library.api";
 import {
   errorText,
+  failedText,
   TEAM_KEYS,
 } from "../../src-react/domains/ai/orchestration/lib/graph-team-messages";
 import GraphListView from "../../src-react/domains/ai/orchestration/views/GraphListView";
@@ -1401,7 +1402,7 @@ describe("错误码映射（裁定 P-64，终审修复波 C7）", () => {
       `Error invoking remote method 'orchestration:graphLibraryPull': Error: ${code}`,
     );
 
-  it("六个码各走文案键：编排口抛的四个码去壳后全等匹配，直通的两个取 code；其它码原样", () => {
+  it("八个码各走文案键：编排口抛的码去壳后匹配，直通的取 code；其它码原样", () => {
     expect(errorText(i18n.t, wrapped("GRAPH_LIB_ALREADY_MIRRORED"))).toBe(
       "这个工作流已经是团队条目的镜像，不用再发布",
     );
@@ -1433,6 +1434,22 @@ describe("错误码映射（裁定 P-64，终审修复波 C7）", () => {
     expect(errorText(i18n.t, wrapped("GRAPH_LIB_CLOSURE_CYCLE"))).toBe(
       "团队工作流之间有循环引用。",
     );
+    // 修复波后续 C3：回滚撞名（直通 409 的 message 即码）与 400 兜底（字面量）
+    expect(
+      errorText(
+        i18n.t,
+        new GraphLibraryRequestError(409, "GRAPH_LIB_NAME_TAKEN"),
+      ),
+    ).toBe("团队里已经有同名的工作流。");
+    expect(errorText(i18n.t, wrapped("GRAPH_LIB_NAME_TAKEN"))).toBe(
+      "团队里已经有同名的工作流。",
+    );
+    expect(errorText(i18n.t, wrapped("Bad Request Exception"))).toBe(
+      "请求内容不合法：名字或描述过长、工作流过大，或一次带的引用太多。",
+    );
+    expect(errorText(i18n.t, new Error("Bad Request Exception"))).toBe(
+      "请求内容不合法：名字或描述过长、工作流过大，或一次带的引用太多。",
+    );
     // 不是以码为消息的不受影响
     expect(
       errorText(i18n.t, new GraphLibraryRequestError(409, "GRAPH_LIB_IN_USE")),
@@ -1445,7 +1462,33 @@ describe("错误码映射（裁定 P-64，终审修复波 C7）", () => {
     ).toBe("连接已断开");
   });
 
-  it("en 下六个码都是英文、没有一个汉字", async () => {
+  it("带后缀的码按 `${code}: ` 前缀匹配（修复波后续 C3）：主进程整组校验抛的 `GRAPH_LIB_CLOSURE_INVALID_GRAPH: 中心条目 <名>（<id>）: <原因>` → 人话，不含裸码与条目名", () => {
+    const suffixed = wrapped(
+      'GRAPH_LIB_CLOSURE_INVALID_GRAPH: 中心条目 主流程（gl-1）: nodes[0].kind: Invalid input: expected one of "llm"|"http"',
+    );
+    const text = failedText(i18n.t, `${TEAM_KEYS}.pull.pullFailed`, suffixed);
+    expect(text).toBe("拉取失败：团队里的工作流内容不合法，无法拉取。");
+    expect(text).not.toContain("GRAPH_LIB_");
+    expect(text).not.toContain("主流程");
+    expect(text).not.toContain("gl-1");
+    // 别的码同样认前缀
+    expect(
+      errorText(
+        i18n.t,
+        wrapped("GRAPH_LIB_LOCAL_CHANGED_DURING_PULL: 第 3 张图"),
+      ),
+    ).toBe("拉取期间本地工作流有改动，请重试");
+    // 不在码表的带后缀消息：原样给（去壳后），不误认
+    expect(errorText(i18n.t, wrapped("GRAPH_LIB_IN_USE: 中心条目 x"))).toBe(
+      "GRAPH_LIB_IN_USE: 中心条目 x",
+    );
+    // 分隔符不对（没有 `: `）不算前缀
+    expect(errorText(i18n.t, wrapped("GRAPH_LIB_CLOSURE_INVALID_GRAPHX"))).toBe(
+      "GRAPH_LIB_CLOSURE_INVALID_GRAPHX",
+    );
+  });
+
+  it("en 下八个码都是英文、没有一个汉字", async () => {
     await i18n.changeLanguage("en-US");
     try {
       const texts = [
@@ -1461,6 +1504,11 @@ describe("错误码映射（裁定 P-64，终审修复波 C7）", () => {
           i18n.t,
           new GraphLibraryRequestError(409, "GRAPH_LIB_CLOSURE_CYCLE"),
         ),
+        errorText(
+          i18n.t,
+          new GraphLibraryRequestError(409, "GRAPH_LIB_NAME_TAKEN"),
+        ),
+        errorText(i18n.t, wrapped("Bad Request Exception")),
       ];
       expect(texts[3]).toBe("This entry is no longer in the team library");
       expect(texts[4]).toBe(
@@ -1468,6 +1516,12 @@ describe("错误码映射（裁定 P-64，终审修复波 C7）", () => {
       );
       expect(texts[5]).toBe(
         "The team workflows reference each other in a cycle.",
+      );
+      expect(texts[6]).toBe(
+        "A workflow with this name already exists in the team library.",
+      );
+      expect(texts[7]).toBe(
+        "The request is invalid: a name or description is too long, the workflow is too large, or too many references were sent at once.",
       );
       expect(texts.join(" ")).not.toMatch(/[一-鿿]/);
     } finally {
@@ -1518,6 +1572,50 @@ describe("错误码映射（裁定 P-64，终审修复波 C7）", () => {
         String(call[0]).includes("GRAPH_LIB_CLOSURE_INVALID_GRAPH"),
       ),
     ).toBe(false);
+  });
+
+  it("拉取通道抛主进程整组校验那种带后缀的码（`GRAPH_LIB_CLOSURE_INVALID_GRAPH: 中心条目 …（gl-1）: …`）：toast 出人话，不含裸码与条目名（修复波后续 C3）", async () => {
+    stubPull({
+      "orchestration:graphLibraryPull": () =>
+        Promise.reject(
+          wrapped(
+            "GRAPH_LIB_CLOSURE_INVALID_GRAPH: 中心条目 未镜像（gl-1）: nodes[0].kind: Invalid input",
+          ),
+        ),
+    });
+    renderPage();
+    await screen.findByRole("table");
+    const dialog = await openPullDialog();
+    fireEvent.click(
+      within(centralRow(dialog, "gl-1")).getByRole("button", {
+        name: /^拉取「/,
+      }),
+    );
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        "拉取失败：团队里的工作流内容不合法，无法拉取。",
+      ),
+    );
+    for (const call of toast.error.mock.calls) {
+      expect(String(call[0])).not.toContain("GRAPH_LIB_");
+      expect(String(call[0])).not.toContain("未镜像");
+    }
+  });
+
+  it("发布通道抛服务端 400 的字面量 Bad Request Exception（DTO 长度上限）：toast 出人话（修复波后续 C3）", async () => {
+    stub({
+      "orchestration:graphLibraryPublish": () =>
+        Promise.reject(wrapped("Bad Request Exception")),
+    });
+    renderPage();
+    await settle();
+    fireEvent.click((await openTeamMenu(1))[0]);
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        "发布失败：请求内容不合法：名字或描述过长、工作流过大，或一次带的引用太多。",
+      ),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });
 

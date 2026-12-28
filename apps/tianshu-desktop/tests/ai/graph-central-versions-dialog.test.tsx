@@ -992,6 +992,31 @@ describe("回滚（乐观锁）", () => {
     expect(screen.getByRole("dialog", { name: TITLE })).toBeTruthy();
   });
 
+  it("恢复撞 GRAPH_LIB_NAME_TAKEN（服务端回滚因同名拒绝，409 的 message 即码）：toast 出人话而不是裸码（修复波后续 C3）", async () => {
+    stub({
+      "server:graphLibraryRollback": failure(409, "GRAPH_LIB_NAME_TAKEN"),
+    });
+    renderPage();
+    await settle();
+    await openDialog();
+    await selectVersion(2);
+    fireEvent.click(queryRollbackButton()!);
+    fireEvent.click(buttonNamed(await confirmDialog(), RESTORE));
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        "恢复失败：团队里已经有同名的工作流。",
+      ),
+    );
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(
+      toast.error.mock.calls.some((call) =>
+        String(call[0]).includes("GRAPH_LIB_NAME_TAKEN"),
+      ),
+    ).toBe(false);
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(screen.getByRole("dialog", { name: TITLE })).toBeTruthy();
+  });
+
   it("连点两次「恢复」：只发一个请求；在途时「恢复到这一版」看着禁用但可聚焦", async () => {
     let release!: (value: unknown) => void;
     stub({

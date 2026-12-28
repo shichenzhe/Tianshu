@@ -1762,7 +1762,9 @@
         "notFound": "团队里的这条已经不在了",
         "localChangedDuringPull": "拉取期间本地工作流有改动，请重试",
         "invalidGraph": "团队里的工作流内容不合法，无法拉取。",
-        "cycle": "团队工作流之间有循环引用。"
+        "cycle": "团队工作流之间有循环引用。",
+        "nameTaken": "团队里已经有同名的工作流。",
+        "badRequest": "请求内容不合法：名字或描述过长、工作流过大，或一次带的引用太多。"
       },
       "listSep": "、",
       "published": "已发布到团队：{{count}} 个工作流",

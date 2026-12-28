@@ -1902,7 +1902,7 @@
         "factModifiedBy": "修改人",
         "factModifiedAt": "修改时间",
         "baselineLabel": "对照基准",
-        "baselineSelf": "本版（当前版本，没有后一版）",
+        "baselineSelf": "与自身对比（只有这一版）",
         "diffCaption": "对照：{{baseline}} → {{target}}",
         "noCompare": "有一版的内容解析不了，无法对照",
         "rollback": "恢复到这一版",

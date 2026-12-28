@@ -1,26 +1,31 @@
 // src-react/domains/ai/orchestration/components/graph-central-versions-dialog.tsx
 /**
- * 中心版本链对话框（工作流团队共享 Task 9，设计 §7.2；裁定 P-54 / P-55）：列表行菜单
- * 「中心版本历史」打开，只读浏览团队中心库的版本链并回滚。与编辑器的「历史版本」
+ * 中心版本链对话框（工作流团队共享 Task 9，设计 §7.2；裁定 P-54 / P-55 / P-56）：列表行
+ * 菜单「中心版本历史」打开，只读浏览团队中心库的版本链并回滚。与编辑器的「历史版本」
  * （GraphVersionsDialog，本地 50 版）是两条线、不混排——那边的数据在本地库、差异由主
  * 进程算好随详情给；这边的数据在中心（六直通的 versions / versionGet / rollback），差异
  * 在渲染层按「对照基准 → 选中版本」现算（lib/graph-central-version-view）。两个对话框
- * 共用的小部件在 graph-version-widgets，差异面板是同一份 graph-version-diff-pane。
+ * 共用的小部件与长得一样的部位的类名串在 graph-version-widgets，差异面板是同一份
+ * graph-version-diff-pane。
  * - 标题「中心版本历史」+ 工作流名，一句说明「两条线」。
  * - 左栏：版本链按版本号降序，每行 v{N}、「当前」（最高的一版才有）、时间，第二行名称，
  *   第三行最后修改的人；选中行底色更深、aria-current。三态（读取中 / 读取失败 + 重试 /
  *   空）出在左栏里，这时没有选中行、右栏留空。
- * - 右栏：选中那一版的详情（名称 / 描述 / 修改人 / 时间）+ 对照基准下拉（缺省是后一版，
- *   当前版本是它自己）+ 差异（基准 → 选中版本，标题一行写明是哪两版；有一版解析不出去
+ * - 右栏：选中那一版的详情（名称 / 描述 / 修改人 / 时间）+ 对照基准下拉（缺省是当前
+ *   版本；选中的就是当前版本时是它的前一版，只有一版时是它自己——下拉里这时才有「它
+ *   自己」这一项）+ 差异（基准 → 选中版本，标题一行写明是哪两版；有一版解析不出去
  *   一句说明）。右栏是一个以对话框标题为名的区域，列表行 aria-controls 指向它。
  * - 「恢复到这一版」只在非当前行、且内容已在手时出（看不见内容的版本不能发起回滚）；
  *   点了先过确认框（确认框关框后焦点还给它）；在途 aria-disabled、不用原生 disabled。
- *   回滚的结局（提示、重取）在 hooks/use-graph-central-versions；对话框不随成功关闭。
+ *   回滚的结局（提示、重取）在 hooks/use-graph-central-versions；对话框不随成功关闭，
+ *   成功后焦点移到新选中的「当前」行（useRestoredRowFocus，照本地版本历史）。
  * - 页面开着才挂（open 恒真）；关框后还焦点走 uitest 的 use-return-focus，目标由页面经
  *   returnFocusTo 显式给（经菜单项打开时是那一行的「⋯」触发器）。
  */
 import {
   Fragment,
+  useCallback,
+  useEffect,
   useId,
   useMemo,
   useRef,
@@ -61,23 +66,34 @@ import type { GraphRecord } from "../api/orchestration.api";
 import {
   useGraphCentralVersions,
   type GraphCentralVersionsState,
+  type RollbackSuccess,
 } from "../hooks/use-graph-central-versions";
 import {
-  defaultBaselineVersion,
   diffCentralVersions,
+  selfBaselineOffered,
 } from "../lib/graph-central-version-view";
 import { failedText, TEAM_KEYS } from "../lib/graph-team-messages";
 import { GraphVersionDiffPane } from "./graph-version-diff-pane";
 import {
+  BAR_CLASS,
+  COLUMNS_CLASS,
+  CONTENT_CLASS,
   CurrentBadge,
+  LIST_CLASS,
   PaneLoadError,
   PaneLoading,
+  REGION_CLASS,
   RESTORE_BUTTON_CLASS,
   restoreButtonState,
   RestoreButtonLabel,
+  ROWS_CLASS,
   ROW_CLASS,
+  ROW_LEAD_CLASS,
   ROW_SELECTED_CLASS,
+  ROW_TIME_CLASS,
+  SCROLL_CLASS,
   STATE_CLASS,
+  VERSION_LABEL_CLASS,
   VersionRestoreConfirm,
 } from "./graph-version-widgets";
 
@@ -95,13 +111,6 @@ export interface GraphCentralVersionsDialogProps {
 }
 
 const KEYS = `${TEAM_KEYS}.centralVersions`;
-
-/** 对话框内容层：规格的弹出层边框 + 加宽到 4xl 放两栏 */
-const CONTENT_CLASS = `max-w-4xl ${POPOVER_CLASS}`;
-
-/** 右栏底部回滚栏的外观（与本地版本历史的恢复栏同款） */
-const BAR_CLASS =
-  "flex items-center justify-end gap-3 border-t border-border/50 pt-2";
 
 const FACTS_CLASS = "grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm";
 
@@ -125,8 +134,8 @@ interface BoxProps {
 /** 只带数据面的入参（差异与它的标题行） */
 type StateProps = { state: GraphCentralVersionsState };
 
-/** 两栏共用的：数据面 + 三个 id */
-type ColumnProps = StateProps & { ids: CentralIds };
+/** 两栏共用的：数据面 + 三个 id + 选中行的 ref（回滚成功后移焦点用） */
+type ColumnProps = StateProps & { ids: CentralIds; rowRef: ButtonRef };
 
 /** 对话框标题与右栏区域的 id（右栏以标题为名，列表行 aria-controls 指向它）、基准下拉的 id */
 interface CentralIds {
@@ -135,9 +144,16 @@ interface CentralIds {
   baseline: string;
 }
 
-interface ConfirmProps {
+/** 确认框的开合 */
+interface ConfirmOpen {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** 点「恢复到这一版」：打开确认框 */
+  show: () => void;
+}
+
+interface ConfirmProps {
+  confirm: ConfirmOpen;
   state: GraphCentralVersionsState;
   returnFocusTo: ReturnFocusTarget;
 }
@@ -152,8 +168,8 @@ export default function GraphCentralVersionsDialog(
 /** 对话框 + 确认框：确认框的开合在这里，回滚按钮的 ref 两边共用 */
 function CentralDialog(props: CentralDialogProps): JSX.Element {
   const { state } = props;
+  const confirm = useConfirmOpen();
   const buttonRef = useRef<HTMLButtonElement>(null);
-  const confirm = useRollbackConfirm({ state, returnFocusTo: buttonRef });
   return (
     <>
       <CentralDialogBox
@@ -161,27 +177,42 @@ function CentralDialog(props: CentralDialogProps): JSX.Element {
         buttonRef={buttonRef}
         onRollback={confirm.show}
       />
-      {confirm.element}
+      <RollbackConfirm
+        confirm={confirm}
+        state={state}
+        returnFocusTo={buttonRef}
+      />
     </>
   );
 }
 
-/** 确认框的开合与它的元素（open 恒真的对话框里挂） */
-interface ConfirmDeps {
-  state: GraphCentralVersionsState;
-  returnFocusTo: ReturnFocusTarget;
+/** 回滚成功后把焦点移到新选中的「当前」行（照本地版本历史的 useRestoredRowFocus）。
+ *  确认框关框时焦点回到「恢复到这一版」，可选中随即跳到当前行、按钮被卸载，焦点会掉
+ *  到对话框容器上；这里等选中落到那一行、它的详情也到位（布局不再跳）再移，每次成功
+ *  只移一次（hook 的 lastRollback 在列表刷新完之后才记、带着刷新后的最高一版） */
+function useRestoredRowFocus(state: GraphCentralVersionsState): ButtonRef {
+  const rowRef = useRef<HTMLButtonElement>(null);
+  const handled = useRef<RollbackSuccess | null>(null);
+  const done = state.lastRollback;
+  const settled =
+    done !== null &&
+    state.selected?.version === done.currentVersion &&
+    state.detail.data !== undefined;
+  useEffect(() => {
+    if (settled && done !== null && handled.current !== done) {
+      handled.current = done;
+      rowRef.current?.focus();
+    }
+  }, [settled, done]);
+  return rowRef;
 }
 
-function useRollbackConfirm(deps: ConfirmDeps): {
-  element: JSX.Element;
-  show: () => void;
-} {
+/** 确认框的开合：点「恢复到这一版」开，取消 / 确认后关（对话框开着才挂，关框即卸，
+ *  不用随主框关） */
+function useConfirmOpen(): ConfirmOpen {
   const [open, setOpen] = useState(false);
-  const element = (
-    <RollbackConfirm open={open} onOpenChange={setOpen} {...deps} />
-  );
-  const show = (): void => setOpen(true);
-  return { element, show };
+  const show = useCallback((): void => setOpen(true), []);
+  return { open, onOpenChange: setOpen, show };
 }
 
 /** 对话框壳：open 恒真（页面开着才挂），关框 = 页面的 onClose；标题的 id 与对话框的
@@ -190,6 +221,7 @@ function useRollbackConfirm(deps: ConfirmDeps): {
 function CentralDialogBox(box: BoxProps): JSX.Element {
   const { ids, returnFocus } = useDialogChrome(box.props);
   const { state } = box.props;
+  const rowRef = useRestoredRowFocus(state);
   return (
     <Dialog open onOpenChange={(open) => open || box.props.onClose()}>
       <DialogContent
@@ -198,8 +230,8 @@ function CentralDialogBox(box: BoxProps): JSX.Element {
         onCloseAutoFocus={returnFocus}
       >
         <CentralHeader id={ids.title} name={box.props.graph.name} />
-        <div className="flex h-[60vh] gap-4">
-          <ChainList state={state} ids={ids} />
+        <div className={COLUMNS_CLASS}>
+          <ChainList state={state} ids={ids} rowRef={rowRef} />
           <DetailColumn box={box} ids={ids} />
         </div>
       </DialogContent>
@@ -244,19 +276,16 @@ function CentralHeader({
 
 // ---- 左栏：版本链 ----
 
-function ChainList({ state, ids }: ColumnProps): JSX.Element {
+function ChainList({ state, ids, rowRef }: ColumnProps): JSX.Element {
   return (
-    <div
-      data-testid="central-versions-list"
-      className="w-64 shrink-0 overflow-auto"
-    >
-      <ChainContent state={state} ids={ids} />
+    <div data-testid="central-versions-list" className={LIST_CLASS}>
+      <ChainContent state={state} ids={ids} rowRef={rowRef} />
     </div>
   );
 }
 
 /** 左栏三态照次序（读取中 → 读取失败 → 空），就绪后是各行 */
-function ChainContent({ state, ids }: ColumnProps): JSX.Element {
+function ChainContent({ state, ids, rowRef }: ColumnProps): JSX.Element {
   const { t } = useTranslation(["chat"]);
   const { versions } = state;
   const loading = loadingText(t);
@@ -269,7 +298,9 @@ function ChainContent({ state, ids }: ColumnProps): JSX.Element {
   if (versions.data.length === 0) {
     return <ChainEmpty />;
   }
-  return <ChainRows rows={versions.data} state={state} ids={ids} />;
+  return (
+    <ChainRows rows={versions.data} state={state} ids={ids} rowRef={rowRef} />
+  );
 }
 
 /** 「正在读取…」那一句（三处转圈共用） */
@@ -301,7 +332,7 @@ type RowsProps = ColumnProps & { rows: Rows };
 
 function ChainRows({ rows, ...column }: RowsProps): JSX.Element {
   return (
-    <ul className="space-y-0.5 p-1">
+    <ul className={ROWS_CLASS}>
       {rows.map((row) => (
         <li key={row.version}>
           <ChainRow row={row} {...column} />
@@ -313,15 +344,15 @@ function ChainRows({ rows, ...column }: RowsProps): JSX.Element {
 
 type RowProps = ColumnProps & { row: GraphLibraryVersionRow };
 
-/** 列表的一行（按钮：键盘可达）。选中行底色更深、aria-current；aria-controls 指向右栏
- *  区域（点一行，右栏换内容） */
-function ChainRow({ row, ...column }: RowProps): JSX.Element {
-  const { state, ids } = column;
+/** 列表的一行（按钮：键盘可达）。选中行底色更深、aria-current，并挂着回滚成功后移焦点
+ *  用的 ref；aria-controls 指向右栏区域（点一行，右栏换内容） */
+function ChainRow({ row, state, ids, rowRef }: RowProps): JSX.Element {
   const { t } = useTranslation(["chat"]);
   const selected = state.selected?.version === row.version;
   const current = row.version === state.currentVersion;
   return (
     <button
+      ref={selected ? rowRef : undefined}
       type="button"
       data-testid={`central-version-row-${row.version}`}
       aria-current={selected ? "true" : undefined}
@@ -344,8 +375,8 @@ interface RowHeadProps {
 /** 行的第一行：v{N}、「当前」（最高的一版才有）、时间；宽度不够就折行 */
 function ChainRowHead({ row, current, t }: RowHeadProps): JSX.Element {
   return (
-    <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-      <span className="text-sm font-medium text-foreground">
+    <span className={ROW_LEAD_CLASS}>
+      <span className={VERSION_LABEL_CLASS}>
         {versionLabel(t, row.version)}
       </span>
       {current && (
@@ -361,11 +392,7 @@ function ChainRowHead({ row, current, t }: RowHeadProps): JSX.Element {
 
 /** 行第一行右侧的时间（等宽数字，不折） */
 function RowTime({ at }: { at: string }): JSX.Element {
-  return (
-    <span className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums">
-      {formatDateTime(at)}
-    </span>
-  );
+  return <span className={ROW_TIME_CLASS}>{formatDateTime(at)}</span>;
 }
 
 /** 行的第二、三行：名称、最后修改的人（标签复用中心库列表的那句） */
@@ -409,9 +436,9 @@ function DetailColumn({ box, ids }: DetailProps): JSX.Element {
       id={ids.region}
       role="region"
       aria-labelledby={ids.title}
-      className="flex min-w-0 flex-1 flex-col gap-3"
+      className={REGION_CLASS}
     >
-      <div className="min-h-0 flex-1 overflow-auto">
+      <div className={SCROLL_CLASS}>
         {state.selected !== undefined && <DetailArea state={state} ids={ids} />}
       </div>
       <RollbackBar box={box} />
@@ -420,7 +447,7 @@ function DetailColumn({ box, ids }: DetailProps): JSX.Element {
 }
 
 /** 详情三态照次序：取数中转圈 → 读取失败出原因与重试 → 详情 + 对照基准 + 差异 */
-function DetailArea({ state, ids }: ColumnProps): JSX.Element {
+function DetailArea({ state, ids }: Omit<ColumnProps, "rowRef">): JSX.Element {
   const { t } = useTranslation(["chat"]);
   const { detail } = state;
   const loading = loadingText(t);
@@ -539,8 +566,8 @@ function BaselineControl({ state, id, t }: BaselineControlProps): JSX.Element {
   );
 }
 
-/** 基准的选项：当前版本没有后一版时先列它自己（缺省就是它，选了别的之后还能选回来），
- *  其余是链里别的版本（「v{N} · 名称」） */
+/** 基准的选项：链里只有选中这一版时先列它自己（缺省就是它自己；P-56 之后只有这时
+ *  才有「它自己」这一项），其余是链里别的版本（「v{N} · 名称」） */
 function baselineOptions(
   state: GraphCentralVersionsState,
   t: TFunction,
@@ -548,7 +575,7 @@ function baselineOptions(
   const rows = state.versions.data ?? [];
   const target = state.selected?.version;
   const self =
-    target !== undefined && defaultBaselineVersion(target, rows) === target
+    target !== undefined && selfBaselineOffered(target, rows)
       ? [{ version: target, label: t(`${KEYS}.baselineSelf`) }]
       : [];
   const others = rows
@@ -685,7 +712,7 @@ function requestRollback(box: BoxProps): void {
 }
 
 /** 「恢复到这一版」：在途 aria-disabled 而不用原生 disabled——确认框关框后焦点还得
- *  还给它 */
+ *  还给它（这一栏没有禁用原因，在途之外不禁用） */
 function RollbackButton({ box }: BoxProp): JSX.Element {
   const { t } = useTranslation(["chat"]);
   const restoring = box.props.state.restoring;
@@ -696,7 +723,7 @@ function RollbackButton({ box }: BoxProp): JSX.Element {
       type="button"
       variant="outline"
       size="sm"
-      {...restoreButtonState(false, restoring, "")}
+      {...restoreButtonState(restoring)}
       className={RESTORE_BUTTON_CLASS}
       onClick={() => requestRollback(box)}
     >
@@ -706,17 +733,17 @@ function RollbackButton({ box }: BoxProp): JSX.Element {
 }
 
 /** 回滚的确认框：标题带版本号，正文照裁定；关框后焦点还给「恢复到这一版」 */
-function RollbackConfirm(confirm: ConfirmProps): JSX.Element {
+function RollbackConfirm({ confirm, state, returnFocusTo }: ConfirmProps) {
   const { t } = useTranslation(["chat"]);
   return (
     <VersionRestoreConfirm
       open={confirm.open}
       onOpenChange={confirm.onOpenChange}
-      title={rollbackTitle(t, confirm.state)}
+      title={rollbackTitle(t, state)}
       body={t(`${KEYS}.rollbackBody`)}
       confirmLabel={t(`${KEYS}.rollbackConfirm`)}
-      onConfirm={() => void confirm.state.rollback()}
-      returnFocusTo={confirm.returnFocusTo}
+      onConfirm={() => void state.rollback()}
+      returnFocusTo={returnFocusTo}
     />
   );
 }

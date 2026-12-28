@@ -5,15 +5,17 @@
  *   「两条线」说明），版本链取自直通 server:graphLibraryVersions；纯本地行没有这一项；
  *   没有团队连接只 toast、不开框。
  * - 版本链：按版本号降序渲染（版本 / 名称 / 修改人 / 时间），「当前」只在最高的一版；
- *   缺省选中当前版本（基准回落到它自己——「没有变化」、没有恢复按钮）；选某一版取
- *   versionGet，详情出名称 / 描述 / 修改人 / 时间；缺省基准是它的后一版，差异读作
- *   「基准 → 选中版本」（diffGraphVersions 的实参次序用探针钉住），基准可切换。
+ *   缺省选中当前版本（基准是它的前一版——差异读作「v2 → v3」、没有恢复按钮）；选某一版
+ *   取 versionGet，详情出名称 / 描述 / 修改人 / 时间；缺省基准是当前版本（裁定 P-56），
+ *   差异读作「基准 → 选中版本」（diffGraphVersions 的实参次序用探针钉住），基准可切换；
+ *   只有一版时基准是它自己。
  * - 回滚：只有非当前行有「恢复到这一版」→ 确认框 → Rollback { graphId, targetVersion,
  *   expectedVersion = 中心当前版本 }；成功 toast 带新版本号，版本链与中心列表重取
- *   （镜像行随之出「拉取更新」）、本地镜像列不动；409 → 冲突 toast 带中心当前版本与
- *   修改人并重取；其它失败 → 「恢复失败：…」；取消不调通道；连点只发一个。
+ *   （镜像行随之出「拉取更新」）、本地镜像列不动，焦点落到新选中的「当前」行；409 →
+ *   冲突 toast 带中心当前版本与修改人并重取；其它失败 → 「恢复失败：…」；取消不调通道；
+ *   连点只发一个；数据面自己也不对当前版本发请求（按钮之外的第二道）。
  * - 关框：焦点回到那一行的「⋯」触发器（uitest use-return-focus 口径）。
- * - 纯函数：缺省基准、降序、两版对比的实参次序；zh / en 文案键树一致。
+ * - 纯函数：缺省基准、基准的决议、降序、两版对比的实参次序；zh / en 文案键树一致。
  * 真实 i18n（zh-CN）据文案断言；IPC 整体替身（invoke 按通道回数据，形态与
  * graph-sync-flow.test 同款）。diffGraphVersions 包一层探针（仍调真实现）。仓库未装
  * jest-dom，断言直读 DOM。
@@ -23,6 +25,7 @@ import {
   cleanup,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
   within,
@@ -41,6 +44,7 @@ import {
 } from "vitest";
 import {
   installRadixStubs,
+  MOUSE_POINTER_DOWN,
   removeRadixStubs,
   selectOption,
 } from "../uitest/case-table-test-utils";
@@ -79,8 +83,10 @@ import {
   centralVersionsKey,
   defaultBaselineVersion,
   diffCentralVersions,
+  resolveBaselineVersion,
   sortVersionsDesc,
 } from "../../src-react/domains/ai/orchestration/lib/graph-central-version-view";
+import { useGraphCentralVersions } from "../../src-react/domains/ai/orchestration/hooks/use-graph-central-versions";
 import GraphListView from "../../src-react/domains/ai/orchestration/views/GraphListView";
 import { formatDateTime } from "../../src-react/domains/ai/automation/lib/run-display";
 import zhChat from "../../src-react/i18n/locales/zh-CN/chat.json";
@@ -235,6 +241,10 @@ const RESTORE = "恢复";
 const DONE = "已恢复：中心现在是 v4";
 const CONFLICT = "团队里已有更新的版本（v5，赵六），列表已刷新";
 const NONE = "没有变化";
+/** 基准下拉里「它自己」那一项（只有一版时才有） */
+const SELF_OPTION = "与自身对比（只有这一版）";
+const caption = () =>
+  within(dialog()).getByTestId("central-diff-caption").textContent;
 
 // —— 挂载 ——
 
@@ -274,6 +284,11 @@ function renderPage() {
 const rowOf = (id: number) => screen.getByTestId(`graph-row-${id}`);
 const callsOf = (channel: string) =>
   invoke.mock.calls.filter((c) => c[0] === channel);
+/** 取过详情的版本号（切换选中行时缓存里的详情已过期、会顺带重取，所以只看集合不看次数） */
+const fetchedVersions = () =>
+  callsOf("server:graphLibraryVersionGet").map(
+    (c) => (c[1] as { version: number }).version,
+  );
 const labels = (items: HTMLElement[]) => items.map((i) => i.textContent);
 const buttonNamed = (scope: HTMLElement, name: string) =>
   within(scope).getByRole("button", { name }) as HTMLButtonElement;
@@ -449,7 +464,7 @@ describe("版本链：只读浏览", () => {
     }
   });
 
-  it("缺省选中当前版本：取 versionGet(v3)，基准回落到它自己——差异面板出「没有变化」；没有恢复按钮", async () => {
+  it("缺省选中当前版本：取 versionGet(v3) 与它的前一版 v2（基准），差异面板读作「v2 → v3」；没有恢复按钮", async () => {
     stub();
     renderPage();
     await settle();
@@ -461,15 +476,135 @@ describe("版本链：只读浏览", () => {
       { graphId: "gl-2", version: 3 },
       "c1",
     );
-    // 当前版本没有后一版：基准是它自己，不多取一次
-    expect(callsOf("server:graphLibraryVersionGet")).toHaveLength(1);
-    expect(within(dialog()).getByTestId("versions-diff").textContent).toBe(
-      NONE,
+    // 当前版本的基准是前一版 v2：取了它的详情（共两次）
+    expect(invoke).toHaveBeenCalledWith(
+      "server:graphLibraryVersionGet",
+      { graphId: "gl-2", version: 2 },
+      "c1",
+    );
+    expect(callsOf("server:graphLibraryVersionGet")).toHaveLength(2);
+    expect(caption()).toBe("对照：v2 → v3");
+    expect(
+      await within(dialog()).findByText('名称："镜像-二" → "镜像-三"'),
+    ).toBeTruthy();
+    // 实参次序：基准（v2）在前、选中版本（v3）在后
+    expect(diffSpy()).toHaveBeenLastCalledWith(
+      expect.objectContaining({ graph: JSON.parse(G2) }),
+      expect.objectContaining({ graph: JSON.parse(G3) }),
     );
     expect(queryRollbackButton()).toBeNull();
   });
 
-  it("选第 2 版：versionGet({ graphId, version: 2 })；详情出名称 / 描述 / 修改人 / 时间；缺省基准是后一版 v3 → diffGraphVersions(基准, 选中) → 面板读作「v3 → v2」", async () => {
+  it("缺省基准是当前版本（P-56）：选 v1、v2 都与 v3 比（diffGraphVersions(v3, 选中)）；选当前版本 v3 与前一版 v2 比", async () => {
+    stub();
+    renderPage();
+    await settle();
+    await openDialog();
+    expect(caption()).toBe("对照：v2 → v3");
+    await selectVersion(2);
+    expect(caption()).toBe("对照：v3 → v2");
+    expect(diffSpy()).toHaveBeenLastCalledWith(
+      expect.objectContaining({ graph: JSON.parse(G3) }),
+      expect.objectContaining({ graph: JSON.parse(G2) }),
+    );
+    await selectVersion(1);
+    // 取过 v1 的详情；基准仍是 v3（不是它的前一版 v2——探针钉住实参）
+    expect(fetchedVersions()).toContain(1);
+    expect(caption()).toBe("对照：v3 → v1");
+    expect(
+      await within(dialog()).findByText('名称："镜像-三" → "镜像-一"'),
+    ).toBeTruthy();
+    expect(diffSpy()).toHaveBeenLastCalledWith(
+      expect.objectContaining({ graph: JSON.parse(G3) }),
+      expect.objectContaining({ graph: JSON.parse(G1) }),
+    );
+  });
+
+  it("只有一版：基准是它自己——下拉里只有「它自己」这一项并选中，差异「v1 → v1」出「没有变化」；没有恢复按钮", async () => {
+    stub({ "server:graphLibraryVersions": envelope([V1]) });
+    renderPage();
+    await settle();
+    await openDialog();
+    expect(caption()).toBe("对照：v1 → v1");
+    expect(within(dialog()).getByTestId("versions-diff").textContent).toBe(
+      NONE,
+    );
+    expect(callsOf("server:graphLibraryVersionGet")).toHaveLength(1);
+    expect(queryRollbackButton()).toBeNull();
+    fireEvent.pointerDown(
+      within(dialog()).getByTestId("central-baseline-select"),
+      MOUSE_POINTER_DOWN,
+    );
+    expect(labels(await screen.findAllByRole("option"))).toEqual([SELF_OPTION]);
+  });
+
+  it("另选过「它自己」之后链长了一版：这一版不再是当前，基准退回缺省（当前版本 v2）", async () => {
+    let grown = false;
+    stub({
+      "server:graphLibraryVersions": () => envelope(grown ? [V2, V1] : [V1]),
+    });
+    const client = renderPage();
+    await settle();
+    await openDialog();
+    // 选中的就是这一版（另选过，链长了之后选中不跟着第一行走）
+    fireEvent.click(versionRow(1));
+    await selectOption(
+      within(dialog()).getByTestId("central-baseline-select"),
+      SELF_OPTION,
+    );
+    expect(caption()).toBe("对照：v1 → v1");
+    grown = true;
+    await act(async () => {
+      await client.invalidateQueries({
+        queryKey: ["graphTeamLibrary", "centralVersions"],
+      });
+    });
+    await within(dialog()).findByTestId("central-version-row-2");
+    // 选中仍是 v1（另选过）；基准不再是「它自己」——下拉里没有这一项了
+    expect(versionRow(1).getAttribute("aria-current")).toBe("true");
+    await waitFor(() => expect(caption()).toBe("对照：v2 → v1"));
+    expect(
+      await within(dialog()).findByText('名称："镜像-二" → "镜像-一"'),
+    ).toBeTruthy();
+    fireEvent.pointerDown(
+      within(dialog()).getByTestId("central-baseline-select"),
+      MOUSE_POINTER_DOWN,
+    );
+    expect(labels(await screen.findAllByRole("option"))).toEqual([
+      "v2 · 镜像-二",
+    ]);
+  });
+
+  it("基准那一版读取失败：差异处出原因与「重试」（详情与基准下拉照旧）；重试到手后出差异", async () => {
+    let attempts = 0;
+    stub({
+      "server:graphLibraryVersionGet": (input: { version: number }) => {
+        if (input.version === 2) {
+          attempts += 1;
+          if (attempts < 2) {
+            return Promise.resolve(failure(500, "数据库不可用"));
+          }
+        }
+        return Promise.resolve(envelope(DETAILS[input.version]));
+      },
+    });
+    renderPage();
+    await settle();
+    await choose(2, TITLE);
+    const error = await screen.findByTestId("central-diff-error");
+    expect(error.textContent).toContain("这一版读取失败：数据库不可用");
+    expect(screen.getByTestId("central-version-facts").textContent).toContain(
+      "镜像-三",
+    );
+    expect(caption()).toBe("对照：v2 → v3");
+    expect(screen.queryByTestId("versions-diff")).toBeNull();
+    fireEvent.click(within(error).getByRole("button", { name: "重试" }));
+    expect(await screen.findByTestId("versions-diff")).toBeTruthy();
+    expect(screen.queryByTestId("central-diff-error")).toBeNull();
+    expect(await screen.findByText('名称："镜像-二" → "镜像-三"')).toBeTruthy();
+  });
+
+  it("选第 2 版：versionGet({ graphId, version: 2 })；详情出名称 / 描述 / 修改人 / 时间；缺省基准是当前版本 v3 → diffGraphVersions(基准, 选中) → 面板读作「v3 → v2」", async () => {
     stub();
     renderPage();
     await settle();
@@ -480,12 +615,13 @@ describe("版本链：只读浏览", () => {
       { graphId: "gl-2", version: 2 },
       "c1",
     );
-    // 基准 v3 的详情也取了（后一版）
+    // 基准是当前版本 v3：只取过 v2 与 v3 的详情（v1 的没取——基准不是后一版）
     expect(invoke).toHaveBeenCalledWith(
       "server:graphLibraryVersionGet",
       { graphId: "gl-2", version: 3 },
       "c1",
     );
+    expect(fetchedVersions()).not.toContain(1);
     expect(versionRow(2).getAttribute("aria-current")).toBe("true");
     expect(versionRow(3).getAttribute("aria-current")).toBeNull();
     const facts = within(dialog()).getByTestId("central-version-facts");
@@ -586,7 +722,7 @@ describe("版本链：只读浏览", () => {
     let attempts = 0;
     stub({
       "server:graphLibraryVersionGet": (input: { version: number }) => {
-        if (input.version === 2) {
+        if (input.version === 1) {
           attempts += 1;
           if (attempts < 2) {
             return Promise.resolve(failure(500, "数据库不可用"));
@@ -598,7 +734,7 @@ describe("版本链：只读浏览", () => {
     renderPage();
     await settle();
     await openDialog();
-    fireEvent.click(versionRow(2));
+    fireEvent.click(versionRow(1));
     const error = await screen.findByTestId("central-detail-error");
     expect(error.textContent).toContain("这一版读取失败：数据库不可用");
     expect(queryRollbackButton()).toBeNull();
@@ -694,6 +830,77 @@ describe("回滚（乐观锁）", () => {
     // 关框后：中心已到 v4 > 镜像记录的 v3 → 行菜单出「拉取更新」
     await closeDialog();
     expect(labels(await openTeamMenu(2))).toEqual([PULL_UPDATE, TITLE]);
+  });
+
+  it("回滚成功后焦点落在新的「当前」行上（恢复按钮在详情取数期间被卸载，焦点不再掉到对话框容器）", async () => {
+    let rolled = false;
+    stub({
+      "server:graphLibraryRollback": () => {
+        rolled = true;
+        return envelope({ version: 4 });
+      },
+      "server:graphLibraryVersions": () =>
+        envelope(rolled ? CHAIN_AFTER : CHAIN),
+    });
+    renderPage();
+    await settle();
+    await openDialog();
+    await selectVersion(2);
+    const button = queryRollbackButton()!;
+    act(() => {
+      button.focus();
+    });
+    fireEvent.click(button);
+    fireEvent.click(buttonNamed(await confirmDialog(), RESTORE));
+    // 新的一版选中、它的详情到位之后：焦点在那一行上（行按钮永不禁用）
+    await within(dialog()).findByTestId("central-version-row-4");
+    await waitFor(() =>
+      expect(versionRow(4).getAttribute("aria-current")).toBe("true"),
+    );
+    await waitFor(() => expect(document.activeElement).toBe(versionRow(4)));
+    expect(document.activeElement).not.toBe(button);
+  });
+
+  it("数据面：选中的是当前版本时 rollback() 不发请求（按钮之外的第二道）；链没到位同样不发", async () => {
+    let ready = false;
+    stub({
+      "server:graphLibraryVersions": () =>
+        ready ? envelope(CHAIN) : Promise.resolve(failure(500, "数据库不可用")),
+      "server:graphLibraryRollback": envelope({ version: 4 }),
+    });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const { result } = renderHook(() => useGraphCentralVersions("gl-2", "c1"), {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+    await waitFor(() => expect(result.current.versions.isError).toBe(true));
+    await act(async () => {
+      await result.current.rollback();
+    });
+    expect(callsOf("server:graphLibraryRollback")).toHaveLength(0);
+    ready = true;
+    await act(async () => {
+      await result.current.versions.refetch();
+    });
+    // 查询结果的通知是批量的（不随 act 同步落地）：等它
+    await waitFor(() => expect(result.current.currentVersion).toBe(3));
+    expect(result.current.selected?.version).toBe(3);
+    await act(async () => {
+      await result.current.rollback();
+    });
+    expect(callsOf("server:graphLibraryRollback")).toHaveLength(0);
+    // 对照：选了非当前的一版才发
+    act(() => {
+      result.current.select(2);
+    });
+    await waitFor(() => expect(result.current.selected?.version).toBe(2));
+    await act(async () => {
+      await result.current.rollback();
+    });
+    expect(callsOf("server:graphLibraryRollback")).toHaveLength(1);
   });
 
   it("乐观锁败者（409）：toast 带中心当前版本与修改人；列表重取；对话框还开着", async () => {
@@ -814,20 +1021,38 @@ describe("关框", () => {
 // —— 纯函数 ——
 
 describe("纯函数（lib/graph-central-version-view）", () => {
-  it("缺省基准：选中版本的后一版；没有后一版（当前版本 / 不在列表里）是它自己", () => {
+  it("缺省基准（P-56）：选中的不是当前版本 → 当前版本（链里最高的）；选中的是当前版本 → 前一版；只有一版 / 链空 → 它自己", () => {
     expect(defaultBaselineVersion(2, CHAIN)).toBe(3);
-    expect(defaultBaselineVersion(1, CHAIN)).toBe(2);
-    expect(defaultBaselineVersion(3, CHAIN)).toBe(3);
-    expect(defaultBaselineVersion(9, CHAIN)).toBe(9);
+    expect(defaultBaselineVersion(1, CHAIN)).toBe(3);
+    expect(defaultBaselineVersion(3, CHAIN)).toBe(2);
+    // 不在链里：不是当前版本 → 当前版本
+    expect(defaultBaselineVersion(9, CHAIN)).toBe(3);
     expect(defaultBaselineVersion(2, [])).toBe(2);
-    // 版本号不连续：取比它大的最小一版
-    expect(
-      defaultBaselineVersion(2, [
-        row(7, "七", "a", ISO),
-        row(5, "五", "a", ISO),
-        row(2, "二", "a", ISO),
-      ]),
-    ).toBe(5);
+    expect(defaultBaselineVersion(1, [V1])).toBe(1);
+    // 版本号不连续：当前版本 v7 的前一版是 v5（比它小的最大一版）
+    const gaps = [
+      row(7, "七", "a", ISO),
+      row(5, "五", "a", ISO),
+      row(2, "二", "a", ISO),
+    ];
+    expect(defaultBaselineVersion(7, gaps)).toBe(5);
+    expect(defaultBaselineVersion(2, gaps)).toBe(7);
+  });
+
+  it("基准的决议：另选的且还在链里 → 它；没另选 / 不在链里 → 缺省；另选的是「它自己」而链里已不止这一版 → 缺省", () => {
+    expect(resolveBaselineVersion(null, 2, CHAIN)).toBe(3);
+    expect(resolveBaselineVersion(1, 2, CHAIN)).toBe(1);
+    expect(resolveBaselineVersion(9, 2, CHAIN)).toBe(3);
+    // 选中的是当前版本：缺省前一版
+    expect(resolveBaselineVersion(null, 3, CHAIN)).toBe(2);
+    expect(resolveBaselineVersion(1, 3, CHAIN)).toBe(1);
+    // 只有一版：它自己（另选「它自己」也成立）
+    expect(resolveBaselineVersion(null, 1, [V1])).toBe(1);
+    expect(resolveBaselineVersion(1, 1, [V1])).toBe(1);
+    // 链长了一版：另选过的「它自己」不再成立 → 缺省（当前版本）
+    expect(resolveBaselineVersion(1, 1, [V2, V1])).toBe(2);
+    // 没有选中行
+    expect(resolveBaselineVersion(1, undefined, CHAIN)).toBeUndefined();
   });
 
   it("降序：按版本号从新到旧（不改入参）", () => {

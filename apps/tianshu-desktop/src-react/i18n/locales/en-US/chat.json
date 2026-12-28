@@ -1902,7 +1902,7 @@
         "factModifiedBy": "Modified by",
         "factModifiedAt": "Modified at",
         "baselineLabel": "Compare against",
-        "baselineSelf": "This version (current — no later version)",
+        "baselineSelf": "Compared with itself (only version)",
         "diffCaption": "Compare: {{baseline}} → {{target}}",
         "noCompare": "One of the versions cannot be parsed, so there is nothing to compare",
         "rollback": "Restore this version",

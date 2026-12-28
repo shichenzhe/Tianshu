@@ -1,13 +1,16 @@
 // src-react/domains/ai/orchestration/lib/graph-central-version-view.ts
 /**
- * 中心版本链的展示纯函数（工作流团队共享 Task 9，设计 §5.2 / §7.2；裁定 P-54 / P-55）：
- * 查询键、降序、缺省对照基准、两版对比。零 React 依赖，不改入参。
+ * 中心版本链的展示纯函数（工作流团队共享 Task 9，设计 §5.2 / §7.2；裁定 P-54 / P-55 /
+ * P-56）：查询键、降序、对照基准的缺省与决议、两版对比。零 React 依赖，不改入参。
  * - 查询键都挂在 ["graphTeamLibrary"] 前缀下（与镜像状态 / 中心列表同族）：版本链
  *   ["graphTeamLibrary","centralVersions",connId,centralId]，某一版的详情再带版本号。
  * - 降序：接口约定倒序（新的在前），这里是兜底——界面按版本号从新到旧排，「当前」
  *   取最高的一版，不依赖回包次序。
- * - 缺省对照基准是选中版本的后一版（比它大的最小一版）：差异读作「基准 → 选中版本」，
- *   正是回滚到这一版会改动的部分；当前版本没有后一版，基准回落到它自己（没有差异）。
+ * - 缺省对照基准是当前版本（链里最高的一版）：差异读作「当前 → 选中版本」，正是回滚到
+ *   这一版会改动的部分；选中的就是当前版本时基准是它的前一版（比它小的最大一版）；
+ *   链里只有这一版时是它自己（没有差异）。
+ * - 基准的决议：用户另选过且那一版还在链里就用另选的；另选的是「它自己」而链里后来
+ *   长了别的版本（下拉里没有「它自己」这一项了）退回缺省。
  * - 两版对比在渲染层现算（中心侧只给快照、不算差异）：两份 graphJson 解析成对象且
  *   nodes / edges 都是数组才算解析得出，否则差异为 null——不把它当空图，免得显成
  *   「全部节点被删」（主进程 graph-versions 的 parseSnapshot 同款口径）。实参次序与
@@ -48,16 +51,50 @@ export function sortVersionsDesc(
   return [...rows].sort((a, b) => b.version - a.version);
 }
 
-/** 缺省对照基准：选中版本的后一版（比它大的最小一版）；没有后一版——当前版本，或它
- *  不在链里——是它自己 */
+/** 缺省对照基准：选中的不是当前版本 → 当前版本（链里最高的）；选中的是当前版本 →
+ *  它的前一版（比它小的最大一版）；链里只有这一版、或链是空的 → 它自己 */
 export function defaultBaselineVersion(
   target: number,
   rows: readonly GraphLibraryVersionRow[],
 ): number {
-  const later = rows
-    .map((row) => row.version)
-    .filter((version) => version > target);
-  return later.length === 0 ? target : Math.min(...later);
+  const versions = rows.map((row) => row.version);
+  if (versions.length === 0) {
+    return target;
+  }
+  const current = Math.max(...versions);
+  if (target !== current) {
+    return current;
+  }
+  const earlier = versions.filter((version) => version < target);
+  return earlier.length === 0 ? target : Math.max(...earlier);
+}
+
+/** 基准下拉里有没有「它自己」这一项：链里只有选中那一版时才有（缺省基准就是它自己） */
+export function selfBaselineOffered(
+  target: number,
+  rows: readonly GraphLibraryVersionRow[],
+): boolean {
+  return defaultBaselineVersion(target, rows) === target;
+}
+
+/** 对照基准的决议：另选的且还在链里 → 它；另选的是「它自己」而下拉里已没有这一项
+ *  （链里后来长了别的版本，这一版不再是自己跟自己比）→ 缺省；没另选 / 另选的不在链里
+ *  → 缺省。没有选中行（链没到位）是 undefined */
+export function resolveBaselineVersion(
+  picked: number | null,
+  target: number | undefined,
+  rows: readonly GraphLibraryVersionRow[],
+): number | undefined {
+  if (target === undefined) {
+    return undefined;
+  }
+  const fallback = defaultBaselineVersion(target, rows);
+  const inChain = picked !== null && rows.some((row) => row.version === picked);
+  if (!inChain) {
+    return fallback;
+  }
+  const staleSelf = picked === target && !selfBaselineOffered(target, rows);
+  return staleSelf ? fallback : picked;
 }
 
 /** 快照里的图：解析成对象且 nodes / edges 都是数组才算解析得出；解析不出回 null */

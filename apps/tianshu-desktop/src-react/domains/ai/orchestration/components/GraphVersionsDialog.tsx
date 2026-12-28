@@ -27,7 +27,8 @@
  *   还给编辑器上打开它的那颗按钮，确认框还给「恢复到此版本」）。
  * - 两栏的读取中 / 读取失败、「当前」徽标、恢复按钮的在途态与确认框这些不认数据源的
  *   小部件在 graph-version-widgets（工作流团队共享 Task 9 抽出，与中心版本链对话框
- *   共用）；文案键仍走 chat:orchestration.versions.*，这里传入。
+ *   共用），两个对话框里长得一样的部位（内容层 / 两栏 / 左栏 / 行 / 右栏 / 恢复栏）的
+ *   类名串也在那里；文案键仍走 chat:orchestration.versions.*，这里传入。
  */
 import {
   useCallback,
@@ -51,7 +52,6 @@ import {
 import { cn } from "@/lib/utils";
 import { formatDateTime } from "@/domains/ai/automation/lib/run-display";
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
-import { POPOVER_CLASS } from "@/domains/ai/uitest/components/ui-classes";
 import { useReturnFocus } from "@/domains/ai/uitest/hooks/use-return-focus";
 import type {
   GraphVersionDetail,
@@ -68,15 +68,25 @@ import {
 } from "../lib/graph-version-view";
 import { GraphVersionDiffPane } from "./graph-version-diff-pane";
 import {
+  BAR_CLASS,
+  COLUMNS_CLASS,
+  CONTENT_CLASS,
   CurrentBadge,
+  LIST_CLASS,
   PaneLoadError,
   PaneLoading,
+  REGION_CLASS,
   RESTORE_BUTTON_CLASS,
   restoreButtonState,
   RestoreButtonLabel,
+  ROWS_CLASS,
   ROW_CLASS,
+  ROW_LEAD_CLASS,
   ROW_SELECTED_CLASS,
+  ROW_TIME_CLASS,
+  SCROLL_CLASS,
   STATE_CLASS,
+  VERSION_LABEL_CLASS,
   VersionRestoreConfirm,
 } from "./graph-version-widgets";
 
@@ -91,9 +101,6 @@ export interface GraphVersionsDialogProps {
 }
 
 const KEYS = "chat:orchestration.versions";
-
-/** 对话框内容层：规格的弹出层边框 + 加宽到 4xl 放两栏 */
-const CONTENT_CLASS = `max-w-4xl ${POPOVER_CLASS}`;
 
 type VersionsResult = GraphVersionsState["versions"];
 type DetailResult = GraphVersionsState["detail"];
@@ -214,7 +221,7 @@ function VersionsHeader({ id }: { id: string }): JSX.Element {
 /** 主体：左右两栏、高约 60vh，各自滚动 */
 function VersionsColumns({ view }: { view: VersionsView }): JSX.Element {
   return (
-    <div className="flex h-[60vh] gap-4">
+    <div className={COLUMNS_CLASS}>
       <VersionList view={view} />
       <DiffColumn view={view} />
     </div>
@@ -226,7 +233,7 @@ function VersionsColumns({ view }: { view: VersionsView }): JSX.Element {
 /** 左栏：三态照次序（读取中 → 读取失败 → 空），就绪后是各行 */
 function VersionList({ view }: { view: VersionsView }): JSX.Element {
   return (
-    <div data-testid="versions-list" className="w-64 shrink-0 overflow-auto">
+    <div data-testid="versions-list" className={LIST_CLASS}>
       <ListContent view={view} />
     </div>
   );
@@ -281,7 +288,7 @@ function VersionRows({
 }): JSX.Element {
   const { t } = useTranslation(["chat"]);
   return (
-    <ul className="space-y-0.5 p-1">
+    <ul className={ROWS_CLASS}>
       {rows.map((row) => (
         <li key={row.id}>
           <VersionRow row={row} view={view} t={t} />
@@ -331,8 +338,8 @@ function VersionRow({ row, view, t }: VersionRowProps): JSX.Element {
  *  两个徽标都是 span 套 badgeVariants——Badge 渲染成 div，嵌不进按钮 */
 function VersionRowHead({ row, current, t }: VersionRowHeadProps): JSX.Element {
   return (
-    <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-      <span className="text-sm font-medium text-foreground">
+    <span className={ROW_LEAD_CLASS}>
+      <span className={VERSION_LABEL_CLASS}>
         {t(`${KEYS}.versionLabel`, { version: row.version })}
       </span>
       {current && (
@@ -342,9 +349,7 @@ function VersionRowHead({ row, current, t }: VersionRowHeadProps): JSX.Element {
         />
       )}
       <SourceBadge row={row} t={t} />
-      <span className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums">
-        {formatDateTime(row.createdAt)}
-      </span>
+      <span className={ROW_TIME_CLASS}>{formatDateTime(row.createdAt)}</span>
     </span>
   );
 }
@@ -391,9 +396,9 @@ function DiffColumn({ view }: { view: VersionsView }): JSX.Element {
       id={view.ids.region}
       role="region"
       aria-labelledby={view.ids.title}
-      className="flex min-w-0 flex-1 flex-col gap-3"
+      className={REGION_CLASS}
     >
-      <div className="min-h-0 flex-1 overflow-auto">
+      <div className={SCROLL_CLASS}>
         {state.selected !== undefined && (
           <DiffArea detail={state.detail} isOldest={isOldestSelected(state)} />
         )}
@@ -511,7 +516,7 @@ function RestoreBar({ view }: { view: VersionsView }): JSX.Element | null {
   }
   const block = restoreBlock(state.selectedIsLatest, view.dialog.canRestore);
   return (
-    <div className="flex items-center justify-end gap-3 border-t border-border/50 pt-2">
+    <div className={BAR_CLASS}>
       {block !== null && <RestoreBlockText block={block} id={reasonId} />}
       <RestoreButton
         view={view}
@@ -559,7 +564,7 @@ function RestoreButton(props: RestoreButtonProps): JSX.Element {
       variant="outline"
       size="sm"
       ref={view.buttonRef}
-      {...restoreButtonState(block !== null, restoring, reasonId)}
+      {...restoreButtonState(restoring, block === null ? null : { reasonId })}
       className={RESTORE_BUTTON_CLASS}
       onClick={() => requestRestore(view)}
     >

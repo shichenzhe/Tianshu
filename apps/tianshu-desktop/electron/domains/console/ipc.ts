@@ -75,10 +75,12 @@ function remoteHandler(
 
 /** 远程透传通道工厂（GET 面，团队批 T5 起）：query 对象 → URL query 串
  * （undefined/null/空串值跳过——缺省语义由被控端钳制）；connId 语义同
- * POST 面（显式即透传并粘性切换，省略走活动连接） */
+ * POST 面（显式即透传并粘性切换，省略走活动连接）。options 原样交给
+ * registry.request——只读浏览类通道传 { sticky: false }（P-63） */
 function remoteGetHandler(
   registry: ConnectionRegistry,
   wirePath: string,
+  options?: { sticky?: boolean },
 ): (
   event: Electron.IpcMainInvokeEvent,
   query?: unknown,
@@ -97,6 +99,8 @@ function remoteGetHandler(
       typeof connId === "string" && connId ? connId : null,
       "GET",
       queryString ? `${wirePath}?${queryString}` : wirePath,
+      undefined,
+      options,
     );
   };
 }
@@ -951,26 +955,35 @@ export function registerServerIpc(
     remoteGetHandler(registry, ENDPOINTS.hooks.recentRuns),
   );
   // —— 团队工作流库六直通（工作流团队共享批，设计 2026-12-28 §5.2）：读面 GET
-  //    四通道（list/get/versions/versionGet——query 串化）+ 写面 POST 两通道
-  //    （rollback/delete 带乐观锁与创建者/owner 门禁）；**publish / sync / pull
-  //    不设直通**——闭包解析 / 密钥闸 / 引用重写 / 镜像列回填都在主进程编排口
+  //    四通道（list/get/versions/versionGet——query 串化；非粘性：浏览不该切走
+  //    应用的活动连接，P-63）+ 写面 POST 两通道（rollback/delete 带乐观锁与
+  //    创建者/owner 门禁，粘性——用户动作）；**publish / sync / pull 不设直通**
+  //    ——闭包解析 / 密钥闸 / 引用重写 / 镜像列回填都在主进程编排口
   //    （orchestration:graphLibrary* 五通道，graph-team-library-ipc.ts）；
   //    404 / 409 三键 / 403 在被控端直出真状态码，控制端原样透传不二次判权 ——
   ipcMain.handle(
     "server:graphLibraryList",
-    remoteGetHandler(registry, ENDPOINTS.graphLibrary.list),
+    remoteGetHandler(registry, ENDPOINTS.graphLibrary.list, {
+      sticky: false,
+    }),
   );
   ipcMain.handle(
     "server:graphLibraryGet",
-    remoteGetHandler(registry, ENDPOINTS.graphLibrary.get),
+    remoteGetHandler(registry, ENDPOINTS.graphLibrary.get, {
+      sticky: false,
+    }),
   );
   ipcMain.handle(
     "server:graphLibraryVersions",
-    remoteGetHandler(registry, ENDPOINTS.graphLibrary.versions),
+    remoteGetHandler(registry, ENDPOINTS.graphLibrary.versions, {
+      sticky: false,
+    }),
   );
   ipcMain.handle(
     "server:graphLibraryVersionGet",
-    remoteGetHandler(registry, ENDPOINTS.graphLibrary.versionGet),
+    remoteGetHandler(registry, ENDPOINTS.graphLibrary.versionGet, {
+      sticky: false,
+    }),
   );
   ipcMain.handle(
     "server:graphLibraryRollback",

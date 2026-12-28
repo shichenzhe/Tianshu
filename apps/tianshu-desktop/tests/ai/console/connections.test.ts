@@ -843,6 +843,60 @@ describe("session 透传与 invalid-token 连接态", () => {
       await face.kill();
     }
   }, 12_000);
+
+  it("非粘性请求（options.sticky=false，P-63）：显式 connId 只用来路由、不持久化 activeConnId；缺省（粘性）照旧切换；ghost connId 照旧只报错", async () => {
+    const port = await reservePort();
+    const face = await FakeFace.start(port, "face-token");
+    const registry = newRegistry();
+    try {
+      await registry.saveConnection({
+        ...DIRECT_CONFIG,
+        baseUrl: `http://127.0.0.1:${port}`,
+      });
+      await registry.saveConnection({
+        ...DIRECT_CONFIG,
+        id: "conn-2",
+        name: "第二连接",
+        baseUrl: `http://127.0.0.1:${port}`,
+      });
+      await registry.activate("conn-1");
+      expect(readPersistedShape().activeConnId).toBe("conn-1");
+
+      // 非粘性：打到 conn-2，活动连接仍是 conn-1
+      const browse = await registry.request(
+        "conn-2",
+        "GET",
+        "graph-library/list",
+        undefined,
+        { sticky: false },
+      );
+      const last = face.wireRequests[face.wireRequests.length - 1];
+      expect(last).toMatchObject({
+        method: "GET",
+        path: "/graph-library/list",
+      });
+      expect(browse.status).toBe(404); // 假被控端没有这个端点——只看路由，不看回包
+      expect(readPersistedShape().activeConnId).toBe("conn-1");
+      // 非粘性的 ghost connId：同样只报错、不粘死
+      await expect(
+        registry.request("ghost", "GET", "graph-library/list", undefined, {
+          sticky: false,
+        }),
+      ).rejects.toThrow(/连接不存在/);
+      expect(readPersistedShape().activeConnId).toBe("conn-1");
+      // 缺省（粘性）照旧：显式 connId 切活动连接
+      await registry.request("conn-2", "GET", "graph-library/list");
+      expect(readPersistedShape().activeConnId).toBe("conn-2");
+      // sticky: true 显式给出与缺省等价
+      await registry.activate("conn-1");
+      await registry.request("conn-2", "GET", "graph-library/list", undefined, {
+        sticky: true,
+      });
+      expect(readPersistedShape().activeConnId).toBe("conn-2");
+    } finally {
+      await face.kill();
+    }
+  }, 12_000);
 });
 
 describe("IPC 装配（registerServerIpc）", () => {
@@ -1124,6 +1178,69 @@ describe("IPC 装配（registerServerIpc）", () => {
         type: "automation.changed",
         payload: { taskId: 5 },
       });
+    } finally {
+      await face.kill();
+    }
+  }, 12_000);
+
+  it("团队工作流库四条 GET 直通非粘性（P-63）：浏览中心库不切走活动连接；Rollback / Delete（POST）与其它 GET 直通保持粘性", async () => {
+    const port = await reservePort();
+    const face = await FakeFace.start(port, "face-token");
+    const registry = newRegistry();
+    registerServerIpc(registry);
+    try {
+      const handlers = new Map(
+        vi
+          .mocked(ipcMain.handle)
+          .mock.calls.map(([channel, handler]) => [channel as string, handler]),
+      );
+      await handlers.get("server:connectionSave")!({} as never, {
+        ...DIRECT_CONFIG,
+        baseUrl: `http://127.0.0.1:${port}`,
+      });
+      await handlers.get("server:connectionSave")!({} as never, {
+        ...DIRECT_CONFIG,
+        id: "conn-2",
+        name: "第二连接",
+        baseUrl: `http://127.0.0.1:${port}`,
+      });
+      await registry.activate("conn-1");
+      expect(readPersistedShape().activeConnId).toBe("conn-1");
+
+      // 四条只读 GET：显式打到 conn-2，活动连接不被切走
+      for (const channel of [
+        "server:graphLibraryList",
+        "server:graphLibraryGet",
+        "server:graphLibraryVersions",
+        "server:graphLibraryVersionGet",
+      ]) {
+        await handlers.get(channel)!({} as never, { id: "c-1" }, "conn-2");
+        expect(readPersistedShape().activeConnId, channel).toBe("conn-1");
+      }
+      expect(face.wireRequests.slice(-4).map((r) => r.method)).toEqual([
+        "GET",
+        "GET",
+        "GET",
+        "GET",
+      ]);
+      // 其它 GET 直通（团队面）照旧粘性——只有团队工作流库四条改了口径
+      await handlers.get("server:teamInfo")!({} as never, {}, "conn-2");
+      expect(readPersistedShape().activeConnId).toBe("conn-2");
+      // 写面 POST（用户动作）照旧粘性
+      await registry.activate("conn-1");
+      await handlers.get("server:graphLibraryRollback")!(
+        {} as never,
+        { centralId: "c-1", version: 1 },
+        "conn-2",
+      );
+      expect(readPersistedShape().activeConnId).toBe("conn-2");
+      await registry.activate("conn-1");
+      await handlers.get("server:graphLibraryDelete")!(
+        {} as never,
+        { centralId: "c-1" },
+        "conn-2",
+      );
+      expect(readPersistedShape().activeConnId).toBe("conn-2");
     } finally {
       await face.kill();
     }

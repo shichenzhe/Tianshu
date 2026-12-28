@@ -638,12 +638,15 @@ export class ConnectionRegistry {
   /** 请求透传：显式 connId（存在即切为活动连接，粘性）或缺省走活动连接。
    * 粘性切换必须晚于存在性校验：ghost connId 只报错不持久化，否则首个
    * ghost 请求会把 activeConnId 粘死到不存在的连接，缺省路径一并卡死
-   * （T15/T16 minor F1 修复） */
+   * （T15/T16 minor F1 修复）。options.sticky 缺省 true（既有行为）；false =
+   * 只读浏览类请求不切活动连接——显式 connId 只用来路由，不持久化
+   * （P-63：翻中心库列表不该悄悄切走应用的活动连接） */
   async request(
     connId: string | null,
     method: "GET" | "POST",
     wirePath: string,
     body?: unknown,
+    options?: { sticky?: boolean },
   ): Promise<{ status: number; body: unknown }> {
     const shape = await this.persistence.load();
     const targetId = connId ?? shape.activeConnId;
@@ -651,7 +654,8 @@ export class ConnectionRegistry {
       throw new Error("未选择活动连接（server:session* 需 connId 或活动连接）");
     const config = shape.connections.find((c) => c.id === targetId);
     if (!config) throw new Error(`连接不存在：${targetId}`);
-    if (connId && connId !== shape.activeConnId) {
+    const sticky = options?.sticky ?? true;
+    if (sticky && connId && connId !== shape.activeConnId) {
       await this.persistence.save({
         connections: shape.connections,
         activeConnId: connId,

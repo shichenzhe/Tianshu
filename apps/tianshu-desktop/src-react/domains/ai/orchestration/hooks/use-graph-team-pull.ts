@@ -69,6 +69,12 @@ function reportPullOutcome(
     toast.error(blockedText(ctx.t, "pull", outcome.blocked));
     return false;
   }
+  if ("detached" in outcome) {
+    // 只有带了 mirrorGraphId 的拉取更新才会 detach（hooks/use-graph-team-pull-update）；
+    // 这里的「拉取」不带它，正常拿不到这个结局——拿到了按同一句提示、照样失效
+    toast.warning(ctx.t(`${KEYS}.sync.detached`));
+    return true;
+  }
   onDone({ pulled: outcome.pulled, rebind: outcome.rebind });
   return true;
 }

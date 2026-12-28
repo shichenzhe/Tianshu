@@ -5,11 +5,13 @@
  * navigate 时 state 携 graphTemplate 预填(Task 13 编辑器消费)。删除捕获
  * GRAPH_IN_USE 前缀展示引用任务清单。行上的「运行」与「运行记录」打开运行抽屉
  * (工作流列表第 2 批)。
- * 团队共享面（工作流团队共享批 Task 7，裁定 P-24）：只在本地主机出——「来自中心」
- * 标记、行菜单「团队共享」（发布到团队已接线，同步 / 拉取更新 / 中心版本历史在
- * 后续批次）、工具栏「从团队拉取」。数据面在 hooks/use-graph-team-library（镜像状态 +
- * 中心列表）、use-graph-team-publish（发布流）、use-graph-team-pull（拉取与删除）；
- * 目标连接与能力门在 use-graph-team-conn——没连接 / 旧服务端在动作那一刻 toast。
+ * 团队共享面（工作流团队共享批 Task 7 / 8，裁定 P-24 / P-49 / P-52）：只在本地主机出——
+ * 「来自中心」标记、行菜单「团队共享」（发布到团队 / 同步到团队 / 拉取更新已接线，中心
+ * 版本历史在后续批次）、工具栏「从团队拉取」。数据面在 hooks/use-graph-team-library（镜像
+ * 状态 + 中心列表）、use-graph-team-publish（发布流）、use-graph-team-sync（同步流 + 冲突
+ * 对话框）、use-graph-team-pull-update（拉取更新的确认框 + 只看结果对话框）、
+ * use-graph-team-pull（拉取与删除）；目标连接与能力门在 use-graph-team-conn——没连接 /
+ * 旧服务端在动作那一刻 toast。
  */
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -58,7 +60,9 @@ import {
 } from "../components/graph-list-toolbar";
 import GraphPublishDialog from "../components/graph-publish-dialog";
 import GraphPullDialog from "../components/graph-pull-dialog";
+import GraphPullUpdateConfirm from "../components/graph-pull-update-confirm";
 import GraphRunDrawer from "../components/graph-run-drawer";
+import GraphSyncConflictDialog from "../components/graph-sync-conflict-dialog";
 import GraphTable from "../components/graph-table";
 import { useGraphExport } from "../hooks/use-graph-row-actions";
 import { useGraphTeamFace } from "../hooks/use-graph-team-face";
@@ -453,6 +457,38 @@ export default function GraphListView({
           }}
           conn={team.conn}
           returnFocusTo={pullButtonRef}
+        />
+      )}
+      {/* 同步冲突（撞 GRAPH_LIB_VERSION_CONFLICT 才开）：「先拉取更新」/「强制覆盖」各带框内二次确认；
+          关框后焦点还给行菜单的「⋯」触发器 */}
+      <GraphSyncConflictDialog
+        open={team.sync.conflict !== null}
+        conflict={team.sync.conflict}
+        busy={team.sync.syncing}
+        onOpenChange={(open) => {
+          if (!open) {
+            team.sync.dismissConflict();
+          }
+        }}
+        onForce={() => void team.sync.forceSync()}
+        onPullUpdate={team.conflictPullUpdate}
+      />
+      {/* 拉取更新的确认框（行菜单进来先确认；两边都改带丢改动的警告） */}
+      <GraphPullUpdateConfirm
+        pending={team.pullUpdate.pending}
+        onCancel={team.pullUpdate.cancel}
+        onConfirm={() => void team.pullUpdate.confirm()}
+      />
+      {/* 拉取更新的结果（重绑清单非空才开）：只看结果模式复用拉取对话框的结果面板 */}
+      {team.pullUpdate.result !== null && (
+        <GraphPullDialog
+          open
+          resultOnly={team.pullUpdate.result}
+          onOpenChange={(open) => {
+            if (!open) {
+              team.pullUpdate.dismissResult();
+            }
+          }}
         />
       )}
 

@@ -1848,6 +1848,40 @@
         "provider": "服务商",
         "dataSource": "数据源",
         "localPath": "本机路径"
+      },
+      "sync": {
+        "done": "已同步到团队（中心 v{{version}}）",
+        "forced": "已强制覆盖团队里的版本（中心 v{{version}}）",
+        "forceFailed": "强制覆盖没有成功，请刷新后重试",
+        "failed": "同步失败：{{message}}",
+        "detached": "中心条目已删除，已转回本地工作流",
+        "conflictTitle": "团队里已有更新的版本",
+        "conflictLine": "中心当前 v{{version}}，由 {{name}} 修改",
+        "pullFirst": "先拉取更新",
+        "force": "强制覆盖",
+        "pullConfirm": "将用团队里的版本替换本地内容，本地未同步的改动会丢失。",
+        "forceConfirm": "将以本地内容覆盖团队里的 v{{version}}，{{name}} 的改动会被覆盖。",
+        "forceConfirmButton": "确认强制覆盖",
+        "blocked": {
+          "GRAPH_LIB_CLOSURE_MISSING": "引用的工作流在本地或团队里已不在，无法同步：{{names}}",
+          "GRAPH_LIB_CLOSURE_CYCLE": "工作流之间循环引用，无法同步：{{names}}",
+          "GRAPH_LIB_NAME_TAKEN": "团队里已有同名工作流，请改名后重试：{{names}}",
+          "GRAPH_LIB_SUBGRAPH_CONFLICT": "引用的子工作流在团队里已被他人更新，请先同步或拉取它：{{names}}",
+          "GRAPH_LIB_SUBGRAPH_UNPUBLISHED": "引用的子工作流还没有发布到团队，无法同步：{{names}}",
+          "GRAPH_LIB_NOT_FOUND": "团队条目已不存在：{{names}}",
+          "unknown": "团队工作流库拒绝了这次同步（{{code}}）：{{names}}"
+        }
+      },
+      "pullUpdate": {
+        "confirmTitle": "拉取更新？",
+        "confirmPlain": "将用团队里的版本更新本地工作流。",
+        "confirmDiverged": "将用团队里的版本更新本地工作流，本地未同步的改动会丢失。",
+        "confirmButton": "确认拉取更新",
+        "done": "已拉取更新（新建 {{created}} / 更新 {{updated}}）",
+        "doneNoRebind": "已拉取更新（新建 {{created}} / 更新 {{updated}}），没有需要重绑的节点",
+        "resultTitle": "拉取更新结果",
+        "failed": "拉取更新失败：{{message}}",
+        "notMirror": "这个工作流没有关联的团队条目，无法拉取更新"
       }
     }
   },

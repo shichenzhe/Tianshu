@@ -1848,6 +1848,40 @@
         "provider": "Provider",
         "dataSource": "Data source",
         "localPath": "Local path"
+      },
+      "sync": {
+        "done": "Synced to the team (central v{{version}})",
+        "forced": "Force-overwrote the team version (central v{{version}})",
+        "forceFailed": "The force overwrite did not go through — refresh and try again",
+        "failed": "Sync failed: {{message}}",
+        "detached": "The team entry was deleted; this workflow is local again",
+        "conflictTitle": "The team has a newer version",
+        "conflictLine": "The team is at v{{version}}, modified by {{name}}",
+        "pullFirst": "Pull update first",
+        "force": "Force overwrite",
+        "pullConfirm": "The team version will replace the local content; unsynced local changes will be lost.",
+        "forceConfirm": "The local content will overwrite the team's v{{version}}; {{name}}'s changes will be overwritten.",
+        "forceConfirmButton": "Confirm force overwrite",
+        "blocked": {
+          "GRAPH_LIB_CLOSURE_MISSING": "A referenced workflow is gone locally or from the team, cannot sync: {{names}}",
+          "GRAPH_LIB_CLOSURE_CYCLE": "The workflows reference each other in a cycle, cannot sync: {{names}}",
+          "GRAPH_LIB_NAME_TAKEN": "The team already has a workflow with this name, rename it and try again: {{names}}",
+          "GRAPH_LIB_SUBGRAPH_CONFLICT": "A referenced sub-workflow was updated by someone else in the team, sync or pull it first: {{names}}",
+          "GRAPH_LIB_SUBGRAPH_UNPUBLISHED": "A referenced sub-workflow has not been published to the team, cannot sync: {{names}}",
+          "GRAPH_LIB_NOT_FOUND": "The team entry no longer exists: {{names}}",
+          "unknown": "The team workflow library refused this sync ({{code}}): {{names}}"
+        }
+      },
+      "pullUpdate": {
+        "confirmTitle": "Pull update?",
+        "confirmPlain": "The team version will update the local workflow.",
+        "confirmDiverged": "The team version will update the local workflow; unsynced local changes will be lost.",
+        "confirmButton": "Confirm pull update",
+        "done": "Update pulled ({{created}} new / {{updated}} updated)",
+        "doneNoRebind": "Update pulled ({{created}} new / {{updated}} updated); no nodes need rebinding",
+        "resultTitle": "Pull update result",
+        "failed": "Pull update failed: {{message}}",
+        "notMirror": "This workflow has no linked team entry; cannot pull an update"
       }
     }
   },

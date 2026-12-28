@@ -1,12 +1,14 @@
 // src-react/domains/ai/orchestration/lib/graph-team-messages.ts
 /**
  * 工作流团队共享的提示文案（工作流团队共享批 Task 7）：连接前置、阻断码、失败句
- * 三样在发布流 / 拉取对话框两处共用——文案键都在 chat:orchestration.team 下。
+ * 三样在发布流 / 拉取对话框 / 同步流 / 拉取更新四处共用——文案键都在
+ * chat:orchestration.team 下。
  * - 连接前置（裁定 P-24）：没有团队连接 → 「请先连接无头服务端」；目标连接是不支持
  *   graphLibrary 的旧服务端 → 「当前服务端不支持工作流团队共享」；两种都 toast 并
  *   回 null，调用方不调通道。
- * - 阻断（编排口的 { blocked: { code, names } }）：按码取句，名字用 listSep 拼接；
- *   码不在六个已知码里走各流的 unknown 兜底句。
+ * - 阻断（编排口的 { blocked: { code, names } }）：按 scope 取句（publish / pull / sync，
+ *   拉取更新复用 pull），名字用 listSep 拼接；码不在六个已知码里走各 scope 的 unknown
+ *   兜底句。
  * - 失败：异常消息经 mapIpcError 去掉 Electron 的 invoke 包装前缀再进「xx失败：」句。
  */
 import type { TFunction } from "i18next";

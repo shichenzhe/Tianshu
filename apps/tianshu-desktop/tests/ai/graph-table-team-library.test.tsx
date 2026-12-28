@@ -476,23 +476,24 @@ describe("工作流列表的团队共享面", () => {
     expect(disabledOf(items, CENTRAL_VERSIONS)).toBe("true");
   });
 
-  it("本地有改：「同步到团队」（禁用）+「中心版本历史」", async () => {
+  it("本地有改：「同步到团队」（Task 8 起已接线）+「中心版本历史」（后续批次接线，现禁用）", async () => {
     stub();
     renderPage();
     await settle();
     const items = await openTeamMenu(3);
     expect(labels(items)).toEqual([SYNC, CENTRAL_VERSIONS]);
-    expect(disabledOf(items, SYNC)).toBe("true");
+    expect(disabledOf(items, SYNC)).toBeNull();
     expect(disabledOf(items, CENTRAL_VERSIONS)).toBe("true");
   });
 
-  it("中心有更新：「拉取更新」（禁用）+「中心版本历史」", async () => {
+  it("中心有更新：「拉取更新」（Task 8 起已接线）+「中心版本历史」", async () => {
     stub();
     renderPage();
     await settle();
     const items = await openTeamMenu(4);
     expect(labels(items)).toEqual([PULL_UPDATE, CENTRAL_VERSIONS]);
-    expect(disabledOf(items, PULL_UPDATE)).toBe("true");
+    expect(disabledOf(items, PULL_UPDATE)).toBeNull();
+    expect(disabledOf(items, CENTRAL_VERSIONS)).toBe("true");
   });
 
   it("两边都改：「同步到团队」「拉取更新」「中心版本历史」三项都在", async () => {
@@ -501,9 +502,12 @@ describe("工作流列表的团队共享面", () => {
     await settle();
     const items = await openTeamMenu(5);
     expect(labels(items)).toEqual([SYNC, PULL_UPDATE, CENTRAL_VERSIONS]);
-    // 禁用项点了不调任何通道
-    fireEvent.click(items[0]);
+    expect(disabledOf(items, SYNC)).toBeNull();
+    expect(disabledOf(items, PULL_UPDATE)).toBeNull();
+    // 禁用项（中心版本历史）点了不调任何通道；同步 / 拉取更新的闭环在 graph-sync-flow.test
+    fireEvent.click(items[2]);
     expect(callsOf("orchestration:graphLibrarySync")).toHaveLength(0);
+    expect(callsOf("orchestration:graphLibraryPull")).toHaveLength(0);
   });
 
   it("中心列表取不到（旧服务端没有 graphLibrary 能力）：「中心有更新」未知——镜像行只剩本地可判的状态；中心列表通道零调用", async () => {

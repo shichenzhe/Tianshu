@@ -90,8 +90,10 @@ export interface GraphTeamRebindHit {
   hit: boolean;
 }
 
+/** 一次拉取的结局：落地的行 + 重绑清单；根条目在中心已删且指明了镜像行 → detach（§7.4） */
 export type GraphTeamPullResult =
   | { pulled: GraphTeamPulled[]; rebind: GraphTeamRebindHit[] }
+  | { detached: true }
   | GraphTeamBlocked;
 
 export interface GraphTeamVersionConflict {
@@ -170,8 +172,9 @@ export function graphTeamCentralListKey(connId: string) {
 
 // ─── 阻断码文案 ───
 
-/** 两个流各自的阻断文案键前缀（chat:orchestration.team.<scope>.blocked.<code>） */
-export type GraphTeamBlockScope = "publish" | "pull";
+/** 三个流各自的阻断文案键前缀（chat:orchestration.team.<scope>.blocked.<code>）；
+ *  拉取更新复用 pull 的 */
+export type GraphTeamBlockScope = "publish" | "pull" | "sync";
 
 const BLOCKED_CODES: readonly string[] = [
   "GRAPH_LIB_CLOSURE_MISSING",
@@ -216,19 +219,24 @@ export class GraphTeamLibraryApi {
     );
   }
 
-  /** 从中心拉取（带引用闭包）；落地后回重绑清单 */
+  /** 从中心拉取（带引用闭包）；落地后回重绑清单。
+   *  mirrorGraphId 只在拉取更新时给（这一行就是该中心条目的镜像）：根条目在中心已删时
+   *  主进程据此清掉这一行的镜像列、回 { detached: true }（设计 §7.4）；不给则原样回
+   *  NOT_FOUND 阻断 */
   static async pull(
     centralId: string,
     connId: string,
+    mirrorGraphId?: number,
   ): Promise<GraphTeamPullResult> {
     return invoke<GraphTeamPullResult>("orchestration:graphLibraryPull", {
       centralId,
       connId,
+      ...(mirrorGraphId === undefined ? {} : { mirrorGraphId }),
     });
   }
 
-  /** 镜像改动同步回中心（乐观锁；force 越过冲突——二次确认后用）。
-   *  同步流的界面在后续批次接（Task 8） */
+  /** 镜像改动同步回中心（乐观锁；force 越过冲突——冲突对话框二次确认后用）。
+   *  同步流的界面在 hooks/use-graph-team-sync */
   static async sync(
     graphId: number,
     connId: string,

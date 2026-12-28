@@ -9,8 +9,12 @@
  *   与一句提示（命中 ≠ 语义正确，只提醒核对；本机路径跨机器无意义，提醒改写）；
  *   没有要重绑的节点时明说。数据面在 hooks/use-graph-team-pull。
  * - 删除：确认框（AlertDialog，破坏性红字）→ 直通 delete；回执由数据面 toast。
+ * - 只看结果模式（Task 8，裁定 P-52）：resultOnly 给了就不出中心列表、不出删除，只出
+ *   一份拉取结果（拉取更新之后重绑清单非空时由 hooks/use-graph-team-pull-update 开——
+ *   A4：清单就是免责说明，必须看得见）+「关闭」。
  * - 还焦点：对话框由工具栏按钮打开（useReturnFocus 记打开那一刻的按钮）；确认框关框
- *   后焦点还给那一行的「删除」按钮（经 request 的 returnFocusTo 显式给）。
+ *   后焦点还给那一行的「删除」按钮（经 request 的 returnFocusTo 显式给）；只看结果模式
+ *   还给 resultOnly.returnFocusTo（经菜单项打开时是那一行的「⋯」触发器）。
  */
 import { useRef, type JSX, type Ref } from "react";
 import { useTranslation } from "react-i18next";
@@ -31,6 +35,7 @@ import {
 import {
   Dialog,
   DialogContent,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -56,16 +61,34 @@ import {
   type GraphPullDone,
   type GraphTeamPull,
 } from "../hooks/use-graph-team-pull";
+import type { GraphPullResultOnly } from "../hooks/use-graph-team-pull-update";
 import { useGraphTeamCentralList } from "../hooks/use-graph-team-library";
 
-export interface GraphPullDialogProps {
+/** 两种模式共有的：开合受控 */
+interface GraphPullDialogOpenProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+}
+
+/** 中心库浏览模式（不给 resultOnly）：要团队连接，关框后焦点还给工具栏按钮 */
+interface GraphPullBrowseProps {
+  resultOnly?: undefined;
   /** 团队连接与能力门（页面给；动作前再过一次前置） */
   conn: GraphTeamConn;
   /** 关框后焦点还给谁（工具栏按钮） */
   returnFocusTo?: ReturnFocusTarget;
 }
+
+/** 只看结果模式：只要这一份结果；关框后焦点还给 resultOnly.returnFocusTo */
+interface GraphPullResultOnlyProps {
+  /** 一次拉取结果 + 对话框标题 + 关框后的焦点去向 */
+  resultOnly: GraphPullResultOnly;
+  conn?: undefined;
+  returnFocusTo?: undefined;
+}
+
+export type GraphPullDialogProps = GraphPullDialogOpenProps &
+  (GraphPullBrowseProps | GraphPullResultOnlyProps);
 
 const KEYS = "chat:orchestration.team";
 
@@ -88,9 +111,9 @@ function usePullView(conn: GraphTeamConn, open: boolean): PullView {
   return { list, pull, del: useCentralDelete(conn, list.data) };
 }
 
-/** 两处关框还焦点：对话框 → 打开它的按钮；确认框 → 那一行的「删除」按钮 */
+/** 浏览模式的两处关框还焦点：对话框 → 打开它的按钮；确认框 → 那一行的「删除」按钮 */
 function useDialogFocus(
-  props: GraphPullDialogProps,
+  props: GraphPullDialogOpenProps & GraphPullBrowseProps,
   view: PullView,
   open: boolean,
 ) {
@@ -103,8 +126,19 @@ function useDialogFocus(
   return { returnFocus, alertFocus };
 }
 
+/** 两种模式的分派：给了 resultOnly 只看结果，否则中心库浏览（Task 7 的行为原样） */
 export default function GraphPullDialog(
   props: GraphPullDialogProps,
+): JSX.Element {
+  if (props.resultOnly !== undefined) {
+    return <ResultOnlyDialog {...props} resultOnly={props.resultOnly} />;
+  }
+  return <BrowseDialog {...props} conn={props.conn} />;
+}
+
+/** 中心库浏览模式：对话框 + 删除确认框 */
+function BrowseDialog(
+  props: GraphPullDialogOpenProps & GraphPullBrowseProps,
 ): JSX.Element {
   const { open, onOpenChange, conn } = props;
   const view = usePullView(conn, open);
@@ -119,6 +153,76 @@ export default function GraphPullDialog(
       />
       <DeleteConfirm del={view.del} alertFocus={focus.alertFocus} />
     </>
+  );
+}
+
+/** 只看结果模式：标题 + 一份拉取结果（摘要 + 重绑清单）+「关闭」；关框后焦点还给
+ *  resultOnly.returnFocusTo（条件挂载、open 恒真——目标必须显式给） */
+function ResultOnlyDialog(
+  props: GraphPullDialogOpenProps & { resultOnly: GraphPullResultOnly },
+): JSX.Element {
+  const { open, onOpenChange, resultOnly } = props;
+  const returnFocus = useReturnFocus(open, {
+    returnFocusTo: () => resultOnly.returnFocusTo,
+  });
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <ResultOnlyContent
+        resultOnly={resultOnly}
+        returnFocus={returnFocus}
+        onClose={() => onOpenChange(false)}
+      />
+    </Dialog>
+  );
+}
+
+interface ResultOnlyContentProps {
+  resultOnly: GraphPullResultOnly;
+  returnFocus: (event: Event) => void;
+  onClose: () => void;
+}
+
+/** 只看结果的内容层：标题 + 结果面板 + 底栏「关闭」 */
+function ResultOnlyContent({
+  resultOnly,
+  returnFocus,
+  onClose,
+}: ResultOnlyContentProps): JSX.Element {
+  return (
+    <DialogContent
+      className={cn("max-w-3xl", POPOVER_CLASS)}
+      aria-describedby={undefined}
+      onCloseAutoFocus={returnFocus}
+    >
+      <ResultTitle title={resultOnly.title} />
+      <PullResult result={resultOnly.result} />
+      <DialogFooter>
+        <CloseButton onClose={onClose} />
+      </DialogFooter>
+    </DialogContent>
+  );
+}
+
+function ResultTitle({ title }: { title: string }): JSX.Element {
+  return (
+    <DialogHeader>
+      <DialogTitle>{title}</DialogTitle>
+    </DialogHeader>
+  );
+}
+
+/** 底栏「关闭」（可访问名取公共文案） */
+function CloseButton({ onClose }: { onClose: () => void }): JSX.Element {
+  const { t } = useTranslation(["common"]);
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      className={HOVER_CLASS}
+      onClick={onClose}
+    >
+      {t("common:close")}
+    </Button>
   );
 }
 

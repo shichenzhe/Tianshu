@@ -19,8 +19,8 @@
  *   远程主机时——镜像行（有 centralId）的名称旁出「来自中心」小标记；操作格多一颗
  *   「团队共享」下拉（⋯），菜单项按行的镜像状态显隐：纯本地只有「发布到团队」；
  *   镜像行有「中心版本历史」，本地有改加「同步到团队」、中心有更新加「拉取更新」。
- *   后三项的处理函数是可选的（同步流 / 拉取更新 / 中心版本历史对话框在后续批次接），
- *   没给时菜单项禁用。状态是本地数据（三列镜像 + 本地 version），标记与菜单的显隐
+ *   中心版本历史的处理函数是可选的（中心版本链对话框在后续批次接），没给时菜单项禁用。
+ *   状态是本地数据（三列镜像 + 本地 version），标记与菜单的显隐
  *   不依赖连接与能力；没连接 / 旧服务端只在动作那一刻由页面 toast。
  */
 import { useRef, type JSX, type ReactNode, type RefObject } from "react";
@@ -94,9 +94,9 @@ export interface GraphTableTeamProps {
   stateOf: (graphId: number) => GraphTeamLibraryState;
   /** 「发布到团队」（纯本地行） */
   onPublish: (graph: GraphRecord, options?: GraphRowMenuOpenOptions) => void;
-  /** 「同步到团队」（本地有改 / 两边都改）——同步流在后续批次接线，没给时菜单项禁用 */
+  /** 「同步到团队」（本地有改 / 两边都改）——同步流（hooks/use-graph-team-sync）；没给时菜单项禁用 */
   onSync?: (graph: GraphRecord, options?: GraphRowMenuOpenOptions) => void;
-  /** 「拉取更新」（中心有更新 / 两边都改）——后续批次接线，没给时菜单项禁用 */
+  /** 「拉取更新」（中心有更新 / 两边都改）——hooks/use-graph-team-pull-update；没给时菜单项禁用 */
   onPullUpdate?: (
     graph: GraphRecord,
     options?: GraphRowMenuOpenOptions,
@@ -554,7 +554,7 @@ function RowIconButton({ label, onClick, children }: RowIconButtonProps) {
 
 type GraphRowHandler = NonNullable<GraphTableTeamProps["onSync"]>;
 
-/** 镜像行的一个菜单项：图标 + 文案 + 处理函数（没给 = 后续批次还没接线，禁用） */
+/** 镜像行的一个菜单项：图标 + 文案 + 处理函数（没给 = 中心版本历史还没接线，禁用） */
 interface MirrorItem {
   icon: ReactNode;
   label: string;
@@ -660,7 +660,7 @@ function mirrorItem(
 }
 
 /** 镜像行的菜单项：本地有改 →「同步到团队」；中心有更新 →「拉取更新」；都有「中心版本历史」
- *  （排最后）。三项的处理函数都是可选的——没给（后续批次还没接线）时菜单项禁用 */
+ *  （排最后）。处理函数都是可选的——没给（中心版本历史还没接线）时菜单项禁用 */
 function mirrorItems({ state, team, t }: MirrorItemsInput): MirrorItem[] {
   const sync = state === "localChanged" || state === "diverged";
   const pull = state === "centralAhead" || state === "diverged";

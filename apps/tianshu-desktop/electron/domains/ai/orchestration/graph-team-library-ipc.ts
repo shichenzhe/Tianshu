@@ -31,9 +31,7 @@ import {
   type GraphLibraryPublishEntry,
   type GraphLibraryPublishPayload,
   type GraphLibraryPublishRef,
-  // 协议里的 publish 回包形状叫 GraphLibraryPublishResult（{ items }）——本文件导出的
-  // 同名类型是编排通道的返回值，协议那份按「中心回包」改名引用
-  type GraphLibraryPublishResult as CentralPublishResult,
+  type GraphLibraryPublishResult,
   type GraphLibraryStoredRef,
   type GraphLibrarySyncPayload,
   type GraphLibErrorCode,
@@ -65,7 +63,7 @@ import {
 // ─── 通道面：结局形状（渲染层契约） ───
 
 /** 阻断码：协议八码里编排口回成返回值的六个（冲突 / 被引用各自有专门形状） */
-export type GraphLibraryBlockCode = Extract<
+export type GraphTeamBlockCode = Extract<
   GraphLibErrorCode,
   | "GRAPH_LIB_CLOSURE_MISSING"
   | "GRAPH_LIB_CLOSURE_CYCLE"
@@ -75,45 +73,44 @@ export type GraphLibraryBlockCode = Extract<
   | "GRAPH_LIB_NOT_FOUND"
 >;
 
-export interface GraphLibraryBlocked {
-  blocked: { code: GraphLibraryBlockCode; names: string[] };
+export interface GraphTeamBlocked {
+  blocked: { code: GraphTeamBlockCode; names: string[] };
 }
 
 /** 发布确认闸列出的一个密钥字段：SecretHit 原样 + 所在图 */
-export interface GraphLibrarySecretHit extends SecretHit {
+export interface GraphTeamSecretHit extends SecretHit {
   graphId: number;
   graphName: string;
 }
 
 /** 本地图 ↔ 中心条目的关联 */
-export interface GraphLibraryLink {
+export interface GraphTeamLink {
   localId: number;
   centralId: string;
 }
 
-export type GraphLibraryPublishOutcome =
-  | { needSecretConfirm: GraphLibrarySecretHit[] }
-  | { published: GraphLibraryLink[]; reused: GraphLibraryLink[] };
+export type GraphTeamPublishOutcome =
+  | { needSecretConfirm: GraphTeamSecretHit[] }
+  | { published: GraphTeamLink[]; reused: GraphTeamLink[] };
 
-export type GraphLibraryPublishResult =
-  GraphLibraryPublishOutcome | GraphLibraryBlocked;
+export type GraphTeamPublishResult = GraphTeamPublishOutcome | GraphTeamBlocked;
 
-export interface GraphLibraryPulled extends GraphLibraryLink {
-  /** true = 本地新建了行；false = 已有镜像行，就地更新（本地 id 不变） */
+export interface GraphTeamPulled extends GraphTeamLink {
+  /** true = 本地新建了行；false = 已有镜像行（就地更新，或本就对齐没动——本地 id 都不变） */
   created: boolean;
 }
 
 /** 重绑清单的一项：RebindHit 原样 + 所在图 */
-export interface GraphLibraryRebindHit extends RebindHit {
+export interface GraphTeamRebindHit extends RebindHit {
   graphId: number;
   graphName: string;
 }
 
-export type GraphLibraryPullResult =
-  | { pulled: GraphLibraryPulled[]; rebind: GraphLibraryRebindHit[] }
-  | GraphLibraryBlocked;
+export type GraphTeamPullResult =
+  | { pulled: GraphTeamPulled[]; rebind: GraphTeamRebindHit[] }
+  | GraphTeamBlocked;
 
-export interface GraphLibraryVersionConflict {
+export interface GraphTeamVersionConflict {
   conflict: {
     code: "GRAPH_LIB_VERSION_CONFLICT";
     version: number;
@@ -121,13 +118,13 @@ export interface GraphLibraryVersionConflict {
   };
 }
 
-export type GraphLibrarySyncResult =
+export type GraphTeamSyncResult =
   | { centralVersion: number; lastSyncedLocalVersion: number }
-  | GraphLibraryVersionConflict
+  | GraphTeamVersionConflict
   | { detached: true }
-  | GraphLibraryBlocked;
+  | GraphTeamBlocked;
 
-export interface GraphLibraryStatusRow {
+export interface GraphTeamStatusRow {
   centralId: string | null;
   centralVersion: number | null;
   lastSyncedLocalVersion: number | null;
@@ -135,7 +132,7 @@ export interface GraphLibraryStatusRow {
 }
 
 /** 键是 graphId 的字符串形式（对象键只能是字符串） */
-export type GraphLibraryStatusResult = Record<string, GraphLibraryStatusRow>;
+export type GraphTeamStatusResult = Record<string, GraphTeamStatusRow>;
 
 // ─── 入参 ───
 
@@ -240,10 +237,7 @@ function isCentralNotFound(envelope: Envelope): boolean {
   );
 }
 
-function blockOf(
-  code: GraphLibraryBlockCode,
-  names: string[],
-): GraphLibraryBlocked {
+function blockOf(code: GraphTeamBlockCode, names: string[]): GraphTeamBlocked {
   return { blocked: { code, names } };
 }
 
@@ -414,7 +408,7 @@ function rowOfEntry(rows: RowCache, entry: LocalEntry): GraphRow {
 }
 
 /** 闭包不闭合的阻断：成环优先（Task 5 的约定——发现环后遍历不中断，编排口按 cycle 优先） */
-function closureBlock(closure: GraphClosure): GraphLibraryBlocked | null {
+function closureBlock(closure: GraphClosure): GraphTeamBlocked | null {
   if (closure.cycle) {
     return blockOf(
       "GRAPH_LIB_CLOSURE_CYCLE",
@@ -565,7 +559,7 @@ interface CentralIndex {
 }
 
 /** 密钥闸列出的全部检测项：闭包里的图各扫一次，每条命中带上所在图（按图分组的数据源） */
-function secretHitsOf(closure: GraphClosure): GraphLibrarySecretHit[] {
+function secretHitsOf(closure: GraphClosure): GraphTeamSecretHit[] {
   return closure.entries.flatMap((entry) =>
     scanEmbeddedSecrets(entry.graphJson).map((hit) => ({
       graphId: entry.localId,
@@ -606,7 +600,7 @@ async function reuseOrBlock(
   ctx: PublishContext,
   row: GraphRow,
   sameName: GraphLibraryEntry,
-): Promise<Plan | GraphLibraryBlocked> {
+): Promise<Plan | GraphTeamBlocked> {
   const envelope = await getCentral(ctx.remote, ctx.connId, sameName.id);
   const detail = requireData<GraphLibraryDetail>(envelope, "读取");
   if (fingerprintOf(detail.graphJson) !== fingerprintOf(row.graphJson)) {
@@ -626,7 +620,7 @@ function mappedPlan(
   row: GraphRow,
   name: string,
   central: GraphLibraryEntry,
-): Plan | GraphLibraryBlocked {
+): Plan | GraphTeamBlocked {
   if (row.lastSyncedLocalVersion === row.version) {
     return { kind: "reference" };
   }
@@ -641,7 +635,7 @@ async function planEntry(
   ctx: PublishContext,
   entry: LocalEntry,
   index: CentralIndex,
-): Promise<Plan | GraphLibraryBlocked> {
+): Promise<Plan | GraphTeamBlocked> {
   const row = rowOfEntry(ctx.rows, entry);
   const central = row.centralId ? index.byId.get(row.centralId) : undefined;
   if (central) {
@@ -666,7 +660,7 @@ async function planAll(
   ctx: PublishContext,
   closure: GraphClosure,
   index: CentralIndex,
-): Promise<Planned[] | GraphLibraryBlocked> {
+): Promise<Planned[] | GraphTeamBlocked> {
   const plans: Planned[] = [];
   for (const entry of closure.entries) {
     const plan = await planEntry(ctx, entry, index);
@@ -728,13 +722,15 @@ function publishEntryOf(
 async function nameTakenBackstop(
   ctx: PublishContext,
   batch: Planned[],
-): Promise<GraphLibraryBlocked> {
+): Promise<GraphTeamBlocked> {
   const taken = new Set(
     (await listCentral(ctx.remote, ctx.connId)).map((entry) => entry.name),
   );
   const names = batch.map((p) => p.entry.name).filter((n) => taken.has(n));
   if (names.length === 0) {
-    throw new Error("GRAPH_LIB_NAME_TAKEN");
+    throw new Error(
+      "团队工作流库发布失败：名称已被占用（GRAPH_LIB_NAME_TAKEN）",
+    );
   }
   return blockOf("GRAPH_LIB_NAME_TAKEN", names);
 }
@@ -743,7 +739,7 @@ async function landPublishedOne(
   ctx: PublishContext,
   p: Planned,
   item: { centralId: string; version: number },
-): Promise<GraphLibraryLink> {
+): Promise<GraphTeamLink> {
   await mirror(ctx, p.row, {
     centralId: item.centralId,
     centralVersion: item.version,
@@ -752,14 +748,25 @@ async function landPublishedOne(
   return { localId: p.row.id, centralId: item.centralId };
 }
 
+/** 发布回包的条目清单：data 不是 { items: [] } 形状按远端失败抛（照 listCentral 守 list） */
+function publishItemsOf(
+  envelope: Envelope,
+): GraphLibraryPublishResult["items"] {
+  const result = requireData<GraphLibraryPublishResult>(envelope, "发布");
+  if (!Array.isArray(result?.items)) {
+    throw new Error("团队工作流库发布回包不是条目清单");
+  }
+  return result.items;
+}
+
 /** 回包逐条落镜像列（中心 id / 中心版本 / 本地 version）；回包缺条目即意外失败 */
 async function landPublished(
   ctx: PublishContext,
   batch: Planned[],
-  result: CentralPublishResult,
-): Promise<GraphLibraryLink[]> {
-  const byKey = new Map(result.items.map((item) => [item.clientKey, item]));
-  const links: GraphLibraryLink[] = [];
+  items: GraphLibraryPublishResult["items"],
+): Promise<GraphTeamLink[]> {
+  const byKey = new Map(items.map((item) => [item.clientKey, item]));
+  const links: GraphTeamLink[] = [];
   for (const p of batch) {
     const item = byKey.get(String(p.row.id));
     if (!item) {
@@ -786,7 +793,7 @@ function requestPublish(
 async function publishBatch(
   ctx: PublishContext,
   plans: Planned[],
-): Promise<{ published: GraphLibraryLink[] } | GraphLibraryBlocked> {
+): Promise<{ published: GraphTeamLink[] } | GraphTeamBlocked> {
   const batch = plans.filter((p) => p.plan.kind === "publish");
   if (batch.length === 0) {
     return { published: [] };
@@ -797,14 +804,14 @@ async function publishBatch(
     return nameTakenBackstop(ctx, batch);
   }
   return {
-    published: await landPublished(ctx, batch, requireData(envelope, "发布")),
+    published: await landPublished(ctx, batch, publishItemsOf(envelope)),
   };
 }
 
 /** 子图 sync 的两种可预期失败各对应一个阻断码 */
 function syncBlockCode(
   outcome: Exclude<SyncOutcome, { type: "ok" | "notFound" }>,
-): GraphLibraryBlockCode {
+): GraphTeamBlockCode {
   return outcome.type === "conflict"
     ? "GRAPH_LIB_SUBGRAPH_CONFLICT"
     : "GRAPH_LIB_NAME_TAKEN";
@@ -815,7 +822,7 @@ function syncBlockCode(
 async function syncBeforePublish(
   ctx: PublishContext,
   p: Planned,
-): Promise<GraphLibraryBlocked | null> {
+): Promise<GraphTeamBlocked | null> {
   const { row, entry } = p;
   const payload = syncPayloadOf(row, entry.refs, rowCentralOf(ctx.rows));
   const outcome = await requestSync(ctx.remote, ctx.connId, payload);
@@ -861,7 +868,7 @@ async function syncPlannedEntries(
   ctx: PublishContext,
   plans: Planned[],
   afterPublish: boolean,
-): Promise<GraphLibraryBlocked | null> {
+): Promise<GraphTeamBlocked | null> {
   for (const p of plans) {
     if (p.plan.kind !== "sync" || dependsOnBatch(ctx, p) !== afterPublish) {
       continue;
@@ -879,7 +886,7 @@ async function syncPlannedEntries(
 }
 
 /** 复用中心既有条目的那些成员（进 reused，不进载荷） */
-function reusedOf(plans: Planned[]): GraphLibraryLink[] {
+function reusedOf(plans: Planned[]): GraphTeamLink[] {
   return plans
     .filter((p) => p.plan.kind === "reuse")
     .map((p) => ({ localId: p.row.id, centralId: p.row.centralId as string }));
@@ -890,7 +897,7 @@ function reusedOf(plans: Planned[]): GraphLibraryLink[] {
 async function runPublish(
   ctx: PublishContext,
   plans: Planned[],
-): Promise<GraphLibraryPublishOutcome | GraphLibraryBlocked> {
+): Promise<GraphTeamPublishOutcome | GraphTeamBlocked> {
   const block = await syncPlannedEntries(ctx, plans, false);
   if (block) {
     return block;
@@ -907,7 +914,7 @@ async function runPublish(
 async function alignAndPublish(
   ctx: PublishContext,
   closure: GraphClosure,
-): Promise<GraphLibraryPublishResult> {
+): Promise<GraphTeamPublishResult> {
   const index = indexBy(await listCentral(ctx.remote, ctx.connId));
   const planned = await planAll(ctx, closure, index);
   if ("blocked" in planned) {
@@ -926,7 +933,7 @@ async function publishFlow(
   ctx: PublishContext,
   graphId: number,
   confirmed: boolean,
-): Promise<GraphLibraryPublishResult> {
+): Promise<GraphTeamPublishResult> {
   const closure = await loadLocalClosure(graphId, ctx.userId, ctx.rows);
   const block = closureBlock(closure);
   if (block) {
@@ -988,7 +995,7 @@ async function publishToTeam(
   input: unknown,
   remote: Remote,
   confirmed: boolean,
-): Promise<GraphLibraryPublishResult> {
+): Promise<GraphTeamPublishResult> {
   const graphId = requirePositiveInt(field(input, "graphId"), "graphId");
   const connId = requireText(field(input, "connId"), "connId");
   const root = await requireUnmappedRoot(graphId, userId);
@@ -1010,7 +1017,7 @@ interface CentralClosure {
 
 type CentralFetch =
   | { ok: true; closure: CentralClosure }
-  | { ok: false; block: GraphLibraryBlocked };
+  | { ok: false; block: GraphTeamBlocked };
 
 /** 深度优先取依赖闭包时的行走状态 */
 interface CentralWalk {
@@ -1064,22 +1071,33 @@ function namesInOrder(state: CentralClosure): string[] {
   );
 }
 
-/** 取不到的条目：根缺是 NOT_FOUND，依赖缺是 CLOSURE_MISSING（名字只有中心 id，server 不给名） */
+/** 一次访问的目标：中心条目 id + 指向它的那条引用边的名字（根图没有入边，refName 为空） */
+interface CentralTarget {
+  centralId: string;
+  refName: string;
+}
+
+/** 取不到的条目：根缺是 NOT_FOUND 带 id；依赖缺是 CLOSURE_MISSING 带引用边的名字
+ *  （设计 §6.4.1「带中心条目名」——server 不给名，用引用方给这条边起的 refName；边没名字才退回 id） */
 function centralMissingBlock(
-  centralId: string,
+  target: CentralTarget,
   isRoot: boolean,
-): GraphLibraryBlocked {
-  return blockOf(isRoot ? "GRAPH_LIB_NOT_FOUND" : "GRAPH_LIB_CLOSURE_MISSING", [
-    centralId,
+): GraphTeamBlocked {
+  if (isRoot) {
+    return blockOf("GRAPH_LIB_NOT_FOUND", [target.centralId]);
+  }
+  return blockOf("GRAPH_LIB_CLOSURE_MISSING", [
+    target.refName || target.centralId,
   ]);
 }
 
 /** 深度优先取依赖闭包：回边（指回当前路径上的条目）= 环；缺一条即中止 */
 async function visitCentral(
   walk: CentralWalk,
-  centralId: string,
+  target: CentralTarget,
   isRoot: boolean,
-): Promise<GraphLibraryBlocked | null> {
+): Promise<GraphTeamBlocked | null> {
+  const { centralId } = target;
   const { state } = walk;
   if (walk.onPath.has(centralId)) {
     return blockOf("GRAPH_LIB_CLOSURE_CYCLE", namesInOrder(state));
@@ -1089,25 +1107,41 @@ async function visitCentral(
   }
   const envelope = await getCentral(walk.remote, walk.connId, centralId);
   return isCentralNotFound(envelope)
-    ? centralMissingBlock(centralId, isRoot)
+    ? centralMissingBlock(target, isRoot)
     : enterCentral(walk, centralId, envelope);
+}
+
+/** 逐条引用边往下走（依赖先于被引用方入 postOrder）；任一条带回阻断即整组中止 */
+async function visitDeps(
+  walk: CentralWalk,
+  detail: GraphLibraryDetail,
+): Promise<GraphTeamBlocked | null> {
+  for (const ref of storedCentralRefsOf(detail)) {
+    const block = await visitCentral(
+      walk,
+      { centralId: ref.refCentralId, refName: ref.refName },
+      false,
+    );
+    if (block) {
+      return block;
+    }
+  }
+  return null;
 }
 
 async function enterCentral(
   walk: CentralWalk,
   centralId: string,
   envelope: Envelope,
-): Promise<GraphLibraryBlocked | null> {
+): Promise<GraphTeamBlocked | null> {
   const detail = requireData<GraphLibraryDetail>(envelope, "读取");
   const { state } = walk;
   state.details.set(centralId, detail);
   state.order.push(centralId);
   walk.onPath.add(centralId);
-  for (const ref of storedCentralRefsOf(detail)) {
-    const block = await visitCentral(walk, ref.refCentralId, false);
-    if (block) {
-      return block;
-    }
+  const block = await visitDeps(walk, detail);
+  if (block) {
+    return block;
   }
   walk.onPath.delete(centralId);
   state.postOrder.push(centralId);
@@ -1125,7 +1159,11 @@ async function fetchCentralClosure(
     state: { details: new Map(), order: [], postOrder: [] },
     onPath: new Set(),
   };
-  const block = await visitCentral(walk, rootId, true);
+  const block = await visitCentral(
+    walk,
+    { centralId: rootId, refName: "" },
+    true,
+  );
   return block ? { ok: false, block } : { ok: true, closure: walk.state };
 }
 
@@ -1162,13 +1200,27 @@ interface TeamLibraryDeps {
   ): Promise<GraphRecord>;
 }
 
-type LandedRecord = { id: number; version: number; created: boolean };
+type LandedRecord = {
+  id: number;
+  version: number;
+  created: boolean;
+  /** true = 镜像本就对齐、这一行没动（P-40：不写行、不写镜像列） */
+  aligned: boolean;
+};
 
 /** 落地一张图的输入：归谁、中心条目、改写后的图原文 */
 interface LandingInput {
   userId: number;
   detail: GraphLibraryDetail;
   graphJson: string;
+}
+
+/** 已有镜像行：除 id / version 外还要看镜像记的两版（P-40 的对齐判定） */
+interface MirrorRow {
+  id: number;
+  version: number;
+  centralVersion: number | null;
+  lastSyncedLocalVersion: number | null;
 }
 
 function landParamsOf(
@@ -1186,11 +1238,41 @@ function landParamsOf(
 function findMirror(
   userId: number,
   centralId: string,
-): Promise<{ id: number; version: number } | null> {
+): Promise<MirrorRow | null> {
   return prisma.graphDefinition.findUnique({
     where: { userId_centralId: { userId, centralId } },
-    select: { id: true, version: true },
+    select: {
+      id: true,
+      version: true,
+      centralVersion: true,
+      lastSyncedLocalVersion: true,
+    },
   });
+}
+
+/** 镜像已对齐（P-40）：中心版本就是镜像记的那一版，本地自那次同步后也没改过 */
+function isAligned(mirror: MirrorRow, detail: GraphLibraryDetail): boolean {
+  return (
+    mirror.centralVersion === detail.version &&
+    mirror.lastSyncedLocalVersion === mirror.version
+  );
+}
+
+/** 已有镜像：本就对齐就不动它（不重写行、不刷镜像列）；否则就地更新 */
+async function landExisting(
+  landing: LandingInput,
+  mirror: MirrorRow,
+  deps: TeamLibraryDeps,
+): Promise<LandedRecord> {
+  if (isAligned(mirror, landing.detail)) {
+    return {
+      id: mirror.id,
+      version: mirror.version,
+      created: false,
+      aligned: true,
+    };
+  }
+  return updateMirrorGraph(landing, mirror, deps);
 }
 
 /** 已有镜像：经仓库的 updateGraph 就地更新（带乐观锁 version，来源 import） */
@@ -1206,7 +1288,12 @@ async function updateMirrorGraph(
     userId,
     "import",
   );
-  return { id: record.id, version: record.version, created: false };
+  return {
+    id: record.id,
+    version: record.version,
+    created: false,
+    aligned: false,
+  };
 }
 
 /** Prisma 的唯一约束冲突（P2002）；消息兜一层——适配器层的错误不一定带 code */
@@ -1234,29 +1321,46 @@ async function landAfterRace(
   if (!raced) {
     throw e;
   }
-  return updateMirrorGraph(landing, raced, deps);
+  return landExisting(landing, raced, deps);
 }
 
-/** 落一张图：本地没有这条中心条目的镜像 → 新建；已有 → 就地更新（本地 id 不变） */
-async function landEntry(
+/** 新建行的落地记录 */
+function freshRecord(record: GraphRecord): LandedRecord {
+  return {
+    id: record.id,
+    version: record.version,
+    created: true,
+    aligned: false,
+  };
+}
+
+/** 没有镜像 → 新建本地行（来源 import）；撞唯一索引交 landAfterRace */
+async function createMirrorGraph(
   landing: LandingInput,
   deps: TeamLibraryDeps,
 ): Promise<LandedRecord> {
   const { userId, detail, graphJson } = landing;
-  const existing = await findMirror(userId, detail.id);
-  if (existing) {
-    return updateMirrorGraph(landing, existing, deps);
-  }
   try {
     const record = await deps.createGraph(
       landParamsOf(detail, graphJson),
       userId,
       "import",
     );
-    return { id: record.id, version: record.version, created: true };
+    return freshRecord(record);
   } catch (e) {
     return landAfterRace(e, landing, deps);
   }
+}
+
+/** 落一张图：本地没有这条中心条目的镜像 → 新建；已有 → 对齐就不动、否则就地更新（本地 id 不变） */
+async function landEntry(
+  landing: LandingInput,
+  deps: TeamLibraryDeps,
+): Promise<LandedRecord> {
+  const existing = await findMirror(landing.userId, landing.detail.id);
+  return existing
+    ? landExisting(landing, existing, deps)
+    : createMirrorGraph(landing, deps);
 }
 
 type OneLanding =
@@ -1306,7 +1410,20 @@ function rewriteOne(ctx: PullContext, detail: GraphLibraryDetail) {
   );
 }
 
-/** 落地一张：改写引用边（映射表是此前落下的依赖），经写入口落库，再记镜像三列 */
+/** 落地后记账：映射表记下它的本地 id（被引用方改写要用）；动了行的才写镜像列 */
+async function recordLanding(
+  ctx: PullContext,
+  detail: GraphLibraryDetail,
+  record: LandedRecord,
+): Promise<void> {
+  ctx.localOf.set(detail.id, record.id);
+  if (!record.aligned) {
+    await ctx.sink.set(record.id, pulledMirrorOf(detail, record.version));
+  }
+}
+
+/** 落地一张：改写引用边（映射表是此前落下的依赖），经写入口落库（已对齐的镜像
+ *  不重写，P-40），再记镜像三列 */
 async function landOne(
   ctx: PullContext,
   detail: GraphLibraryDetail,
@@ -1321,14 +1438,13 @@ async function landOne(
     graphJson: rewritten.graphJson,
   };
   const record = await landEntry(landing, ctx.deps);
-  ctx.localOf.set(detail.id, record.id);
-  await ctx.sink.set(record.id, pulledMirrorOf(detail, record.version));
+  await recordLanding(ctx, detail, record);
   const landed = landedOf(detail, record, rewritten.graphJson);
   return { ok: true, landed };
 }
 
 type Landing =
-  { ok: true; landed: Landed[] } | { ok: false; block: GraphLibraryBlocked };
+  { ok: true; landed: Landed[] } | { ok: false; block: GraphTeamBlocked };
 
 /** 后序落地：依赖先于被引用方；任一张的引用边对不上即整组按缺失阻断 */
 async function landClosure(
@@ -1456,7 +1572,7 @@ async function loadRebindLookup(
 function rebindHitsOf(
   landed: Landed[],
   lookup: RebindLookup,
-): GraphLibraryRebindHit[] {
+): GraphTeamRebindHit[] {
   return landed.flatMap((graph) =>
     scanRebindNeeded(graph.graphJson, lookup).map((hit) => ({
       graphId: graph.localId,
@@ -1466,7 +1582,7 @@ function rebindHitsOf(
   );
 }
 
-function pulledOf(landed: Landed[]): GraphLibraryPulled[] {
+function pulledOf(landed: Landed[]): GraphTeamPulled[] {
   return landed.map((g) => ({
     localId: g.localId,
     centralId: g.centralId,
@@ -1478,7 +1594,7 @@ function pulledOf(landed: Landed[]): GraphLibraryPulled[] {
 async function landAndScan(
   ctx: PullContext,
   closure: CentralClosure,
-): Promise<GraphLibraryPullResult> {
+): Promise<GraphTeamPullResult> {
   return withGraphsChanged(ctx.sink, async () => {
     const landing = await landClosure(ctx, closure);
     if (!landing.ok) {
@@ -1504,7 +1620,7 @@ async function pullFromTeam(
   input: unknown,
   remote: Remote,
   deps: TeamLibraryDeps,
-): Promise<GraphLibraryPullResult> {
+): Promise<GraphTeamPullResult> {
   const centralId = requireText(field(input, "centralId"), "centralId");
   const connId = requireText(field(input, "connId"), "connId");
   const fetched = await fetchCentralClosure(remote, connId, centralId);
@@ -1551,9 +1667,7 @@ function missingSubNames(ctx: SyncContext, listed: Set<string>): string[] {
 
 /** sync 撞 404：自己的中心条目确实没了 → detach（§7.4）；还在（list 里有）就是
  *  被引用的子图在中心没了——报缺，不把这张图误 detach */
-async function detachOrReport(
-  ctx: SyncContext,
-): Promise<GraphLibrarySyncResult> {
+async function detachOrReport(ctx: SyncContext): Promise<GraphTeamSyncResult> {
   const listed = new Set(
     (await listCentral(ctx.remote, ctx.connId)).map((entry) => entry.id),
   );
@@ -1564,7 +1678,7 @@ async function detachOrReport(
   }
   const missing = missingSubNames(ctx, listed);
   if (missing.length === 0) {
-    throw new Error("GRAPH_LIB_NOT_FOUND");
+    throw new Error("团队工作流库条目不存在（GRAPH_LIB_NOT_FOUND）");
   }
   return blockOf("GRAPH_LIB_CLOSURE_MISSING", missing);
 }
@@ -1572,7 +1686,7 @@ async function detachOrReport(
 function syncConflictOf(outcome: {
   version: number;
   lastModifiedBy: string;
-}): GraphLibraryVersionConflict {
+}): GraphTeamVersionConflict {
   return {
     conflict: {
       code: "GRAPH_LIB_VERSION_CONFLICT",
@@ -1587,7 +1701,7 @@ function syncConflictOf(outcome: {
 async function settleSync(
   ctx: SyncContext,
   envelope: Envelope,
-): Promise<GraphLibrarySyncResult> {
+): Promise<GraphTeamSyncResult> {
   if (isCentralNotFound(envelope)) {
     return detachOrReport(ctx);
   }
@@ -1651,7 +1765,7 @@ async function prepareSync(
 }
 
 /** 同步的前置阻断：闭包不闭合优先，其次是根图引用了未发布的本地图（P-11） */
-function syncPreconditionBlock(ctx: SyncContext): GraphLibraryBlocked | null {
+function syncPreconditionBlock(ctx: SyncContext): GraphTeamBlocked | null {
   const unpublished = unpublishedSubNames(ctx);
   const unpublishedBlock =
     unpublished.length > 0
@@ -1663,7 +1777,7 @@ function syncPreconditionBlock(ctx: SyncContext): GraphLibraryBlocked | null {
 async function syncGraph(
   ctx: SyncContext,
   force: boolean,
-): Promise<GraphLibrarySyncResult> {
+): Promise<GraphTeamSyncResult> {
   const payload = syncPayloadOf(
     ctx.root,
     ctx.rootEntry.refs,
@@ -1682,7 +1796,7 @@ async function syncToTeam(
   userId: number,
   input: unknown,
   remote: Remote,
-): Promise<GraphLibrarySyncResult> {
+): Promise<GraphTeamSyncResult> {
   const force = optionalBoolean(field(input, "force"), "force");
   const ctx = await prepareSync(userId, input, remote);
   const block = syncPreconditionBlock(ctx);
@@ -1699,7 +1813,7 @@ async function syncToTeam(
 async function statusOf(
   userId: number,
   input: unknown,
-): Promise<GraphLibraryStatusResult> {
+): Promise<GraphTeamStatusResult> {
   const graphIds = field(input, "graphIds");
   if (!Array.isArray(graphIds)) {
     throw new Error("graphIds 必须是数组");
@@ -1722,7 +1836,7 @@ function statusEntryOf(row: {
   centralId: string | null;
   centralVersion: number | null;
   lastSyncedLocalVersion: number | null;
-}): [string, GraphLibraryStatusRow] {
+}): [string, GraphTeamStatusRow] {
   return [
     String(row.id),
     {
@@ -1775,7 +1889,7 @@ async function confirmPublish(
   userId: number,
   input: unknown,
   remote: Remote,
-): Promise<GraphLibraryPublishResult> {
+): Promise<GraphTeamPublishResult> {
   if (field(input, "confirmSecrets") !== true) {
     throw new Error("confirmSecrets 必须为 true");
   }

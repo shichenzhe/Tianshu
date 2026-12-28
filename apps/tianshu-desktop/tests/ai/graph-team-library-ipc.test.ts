@@ -58,8 +58,8 @@ vi.mock("../../electron/commons/ipc-user", () => ({
 
 import {
   registerGraphTeamLibraryHandlers,
-  type GraphLibraryBlockCode,
-  type GraphLibraryPullResult,
+  type GraphTeamBlockCode,
+  type GraphTeamPullResult,
 } from "../../electron/domains/ai/orchestration/graph-team-library-ipc";
 import { scanEmbeddedSecrets } from "../../electron/domains/ai/orchestration/graph-team-library";
 import type {
@@ -404,12 +404,12 @@ function centralDetail(
   return { ...entry, graphJson: json, refsJson: JSON.stringify(refs) };
 }
 
-const blocked = (code: GraphLibraryBlockCode, names: string[]) => ({
+const blocked = (code: GraphTeamBlockCode, names: string[]) => ({
   blocked: { code, names },
 });
 
 /** 拉取结果的落地部分（阻断即测试失败）——取字段前先把联合收窄 */
-function landedOf(result: GraphLibraryPullResult) {
+function landedOf(result: GraphTeamPullResult) {
   if ("blocked" in result) {
     throw new Error(`拉取被阻断：${result.blocked.code}`);
   }
@@ -447,7 +447,7 @@ const pull = (centralId: string) =>
   handler("orchestration:graphLibraryPull")(undefined, UID, {
     centralId,
     connId: CONN,
-  }) as Promise<GraphLibraryPullResult>;
+  }) as Promise<GraphTeamPullResult>;
 
 const sync = (graphId: number, force?: boolean) =>
   handler("orchestration:graphLibrarySync")(undefined, UID, {
@@ -758,12 +758,12 @@ describe("orchestration:graphLibraryConfirmPublish 载荷与镜像列", () => {
 // ─── 发布：阻断 ───
 
 describe("orchestration:graphLibraryPublish 阻断", () => {
-  it("闭包缺失（引用的本地图已不在）：CLOSURE_MISSING，names = 闭包解析给的 missing；不到网络", async () => {
-    // 图 2 不存在：引用它的节点名进 missing
+  it("闭包缺失（引用的本地图已不在）：CLOSURE_MISSING，names = 闭包解析给的 missing（「引用方图名」 › 「节点名」，Task 5 fc8729a9 起的格式）；不到网络", async () => {
+    // 图 2 不存在：引用它的图名与节点名进 missing
     const root = seed("主流程", graphJson([subflow("s1", 2, "调子流程")]));
 
     await expect(publish(root.id)).resolves.toEqual(
-      blocked("GRAPH_LIB_CLOSURE_MISSING", ["调子流程"]),
+      blocked("GRAPH_LIB_CLOSURE_MISSING", ["「主流程」 › 「调子流程」"]),
     );
     expect(pathsOf()).toEqual([]);
     expect(rawSql).toEqual([]);
@@ -834,14 +834,27 @@ describe("orchestration:graphLibraryPublish 阻断", () => {
     expect(notified()).toHaveLength(0);
   });
 
-  it("server 回 NAME_TAKEN 但新 list 里找不到撞名：当意外失败抛 server 的消息", async () => {
+  it("server 回 NAME_TAKEN 但新 list 里找不到撞名：当意外失败抛——中文说明在前、错误码在尾", async () => {
     const root = seed("主流程", SIMPLE_GRAPH);
     onRequest("GET", LIST, () => OK([]));
     onRequest("POST", PUBLISH, () => FAIL(409, "GRAPH_LIB_NAME_TAKEN"));
 
     await expect(confirmPublish(root.id)).rejects.toThrow(
-      "GRAPH_LIB_NAME_TAKEN",
+      "团队工作流库发布失败：名称已被占用（GRAPH_LIB_NAME_TAKEN）",
     );
+    expect(rawSql).toEqual([]);
+  });
+
+  it("发布回包的 items 不是数组（远端回包形状不合）：按远端失败抛中文说明，不落任何列、不广播", async () => {
+    const root = seed("主流程", SIMPLE_GRAPH);
+    onRequest("GET", LIST, () => OK([]));
+    onRequest("POST", PUBLISH, () => OK({ items: null }));
+
+    await expect(confirmPublish(root.id)).rejects.toThrow(
+      "团队工作流库发布回包不是条目清单",
+    );
+    expect(rawSql).toEqual([]);
+    expect(notified()).toHaveLength(0);
   });
 
   it("意外失败才抛：5xx 带 server 消息；信封不是对象用中文兜底；网络错误原样", async () => {
@@ -1535,13 +1548,14 @@ describe("orchestration:graphLibraryPull 拉取落地", () => {
       id: 41,
       version: 5,
       centralId: "c-B",
-      centralVersion: 2,
+      // 中心已到 v2、镜像还记着 v1：没对齐 → 也要更新（对齐的不重写见下一条）
+      centralVersion: 1,
       lastSyncedLocalVersion: 5,
     });
 
     const result = await pull("c-A");
 
-    // 两张都是已有镜像：各走一次 updateGraph（先依赖 B、后根 A），都不新建
+    // 两张都是没对齐的已有镜像：各走一次 updateGraph（先依赖 B、后根 A），都不新建
     expect(createGraph).not.toHaveBeenCalled();
     expect(updateGraph).toHaveBeenCalledTimes(2);
     const [[idB], [id, p, userId, source]] = updateGraph.mock.calls;
@@ -1571,11 +1585,78 @@ describe("orchestration:graphLibraryPull 拉取落地", () => {
     expect(mirror.centralId).toBe("c-A");
   });
 
+  it("镜像本就对齐（P-40：中心版本 = 镜像记的 centralVersion、本地自那次同步后没改）：这一行不重写——createGraph / updateGraph 都不调、不出镜像列的裸 SQL；pulled 仍带它（created=false）、重绑清单照扫", async () => {
+    const refB: GraphLibraryStoredRef = {
+      nodeId: "s1",
+      refCentralId: "c-B",
+      refName: "子B",
+    };
+    onRequest("GET", getPath("c-A"), () =>
+      OK(
+        centralDetail(
+          central("c-A", "主A", 3),
+          graphJson([subflow("s1", 777, "调B")]),
+          [refB],
+        ),
+      ),
+    );
+    onRequest("GET", getPath("c-B"), () =>
+      OK(
+        centralDetail(
+          central("c-B", "子B", 2),
+          graphJson([llm("a", { modelId: 1 })]),
+        ),
+      ),
+    );
+    // B 的镜像已对齐：中心 v2 = centralVersion、本地 version 5 = lastSyncedLocalVersion
+    seed("子B", SIMPLE_GRAPH, {
+      id: 41,
+      version: 5,
+      centralId: "c-B",
+      centralVersion: 2,
+      lastSyncedLocalVersion: 5,
+    });
+    // A 没有镜像 → 照常新建
+    prismaStub.provider.findMany.mockResolvedValue([{ id: 10 }]);
+    prismaStub.model.findMany.mockResolvedValue([{ id: 1 }]);
+
+    const result = landedOf(await pull("c-A"));
+
+    expect(updateGraph).not.toHaveBeenCalled();
+    expect(createGraph).toHaveBeenCalledTimes(1);
+    expect(createGraph.mock.calls[0][0]).toMatchObject({ name: "主A" });
+    // 镜像列只写给新建的 A；B 的一行一字不动
+    expect(mirrorWrites()).toEqual([{ id: 1, values: ["c-A", 3, 1] }]);
+    expect(rowOf(41)).toMatchObject({
+      version: 5,
+      centralVersion: 2,
+      lastSyncedLocalVersion: 5,
+    });
+    expect(result).toEqual({
+      pulled: [
+        { localId: 41, centralId: "c-B", created: false },
+        { localId: 1, centralId: "c-A", created: true },
+      ],
+      rebind: [
+        {
+          graphId: 41,
+          graphName: "子B",
+          nodeName: "a",
+          nodeKind: "llm",
+          kind: "model",
+          refId: 1,
+          hit: true,
+        },
+      ],
+    });
+  });
+
   it("并发双拉撞 (userId, centralId) 唯一索引（P-22）：重读本地行，改走 updateGraph 路径", async () => {
     onRequest("GET", getPath("c-A"), () =>
       OK(centralDetail(central("c-A", "主A", 2), NO_REF_GRAPH)),
     );
-    // 先读没有 → 建行撞唯一索引（另一路刚建了同一行）→ 重读有了
+    // 先读没有 → 建行撞唯一索引（另一路刚建了同一行——按它当时看到的中心版本 v1
+    // 落的列，没对齐 v2）→ 重读有了 → 就地更新
     createGraph.mockImplementationOnce(async () => {
       rows.set(70, {
         id: 70,
@@ -1585,7 +1666,7 @@ describe("orchestration:graphLibraryPull 拉取落地", () => {
         graphJson: NO_REF_GRAPH,
         version: 1,
         centralId: "c-A",
-        centralVersion: 2,
+        centralVersion: 1,
         lastSyncedLocalVersion: 1,
       });
       throw Object.assign(
@@ -1617,6 +1698,41 @@ describe("orchestration:graphLibraryPull 拉取落地", () => {
     expect(mirrorWrites()).toEqual([{ id: 70, values: ["c-A", 2, 2] }]);
   });
 
+  it("撞唯一索引后重读到的行已对齐（另一路按同一中心版本落的列，P-40）：同样不重写、不写镜像列、不广播，只进 pulled", async () => {
+    onRequest("GET", getPath("c-A"), () =>
+      OK(centralDetail(central("c-A", "主A", 2), NO_REF_GRAPH)),
+    );
+    createGraph.mockImplementationOnce(async () => {
+      rows.set(70, {
+        id: 70,
+        userId: UID,
+        name: "主A",
+        description: null,
+        graphJson: NO_REF_GRAPH,
+        version: 1,
+        centralId: "c-A",
+        centralVersion: 2,
+        lastSyncedLocalVersion: 1,
+      });
+      throw Object.assign(
+        new Error(
+          "Unique constraint failed on the fields: (`userId`,`centralId`)",
+        ),
+        { code: "P2002" },
+      );
+    });
+
+    const result = await pull("c-A");
+
+    expect(updateGraph).not.toHaveBeenCalled();
+    expect(mirrorWrites()).toEqual([]);
+    expect(result).toEqual({
+      pulled: [{ localId: 70, centralId: "c-A", created: false }],
+      rebind: [],
+    });
+    expect(notified()).toEqual([]);
+  });
+
   it("建图失败（不是唯一索引冲突）原样上抛，不改走更新", async () => {
     onRequest("GET", getPath("c-A"), () =>
       OK(centralDetail(central("c-A", "主A"), NO_REF_GRAPH)),
@@ -1630,8 +1746,9 @@ describe("orchestration:graphLibraryPull 拉取落地", () => {
   });
 
   it("本地镜像行在更新前被改了（乐观锁不符）：VERSION_CONFLICT 原样上抛", async () => {
+    // 中心 v2、镜像记 v1：没对齐，要更新
     onRequest("GET", getPath("c-A"), () =>
-      OK(centralDetail(central("c-A", "主A"), SIMPLE_GRAPH)),
+      OK(centralDetail(central("c-A", "主A", 2), SIMPLE_GRAPH)),
     );
     seed("镜像", SIMPLE_GRAPH, {
       id: 80,
@@ -1665,7 +1782,7 @@ describe("orchestration:graphLibraryPull 阻断", () => {
     expect(notified()).toHaveLength(0);
   });
 
-  it("依赖 404：CLOSURE_MISSING，names = [缺失的中心 id]；整组不落地", async () => {
+  it("依赖 404：CLOSURE_MISSING，names = 指向它的那条引用边的 refName（设计 §6.4.1「带中心条目名」——server 不给名，用引用方起的名字）；整组不落地", async () => {
     onRequest("GET", getPath("c-A"), () =>
       OK(
         centralDetail(
@@ -1678,10 +1795,31 @@ describe("orchestration:graphLibraryPull 阻断", () => {
     onRequest("GET", getPath("c-B"), () => NOT_FOUND());
 
     await expect(pull("c-A")).resolves.toEqual(
-      blocked("GRAPH_LIB_CLOSURE_MISSING", ["c-B"]),
+      blocked("GRAPH_LIB_CLOSURE_MISSING", ["子B"]),
     );
     expect(createGraph).not.toHaveBeenCalled();
     expect(rawSql).toEqual([]);
+  });
+
+  it("依赖 404 而引用边没有 refName：退回报中心 id；根条目 404 仍报中心 id", async () => {
+    onRequest("GET", getPath("c-A"), () =>
+      OK(
+        centralDetail(
+          central("c-A", "主A"),
+          graphJson([subflow("s1", 9, "调B")]),
+          [{ nodeId: "s1", refCentralId: "c-B", refName: "" }],
+        ),
+      ),
+    );
+    onRequest("GET", getPath("c-B"), () => NOT_FOUND());
+    onRequest("GET", getPath("c-X"), () => NOT_FOUND());
+
+    await expect(pull("c-A")).resolves.toEqual(
+      blocked("GRAPH_LIB_CLOSURE_MISSING", ["c-B"]),
+    );
+    await expect(pull("c-X")).resolves.toEqual(
+      blocked("GRAPH_LIB_NOT_FOUND", ["c-X"]),
+    );
   });
 
   it("环（A→B→A）：CLOSURE_CYCLE，names = 已取到的条目名；不落地", async () => {
@@ -1994,6 +2132,20 @@ describe("orchestration:graphLibrarySync 同步", () => {
     expect(rawSql).toEqual([]);
   });
 
+  it("404 但自己与被引用的子图都还在 list 里（解释不通的 404）：当意外失败抛——中文说明在前、错误码在尾；三列不动、不广播", async () => {
+    const root = syncedRoot();
+    onRequest("POST", SYNC, () => NOT_FOUND());
+    onRequest("GET", LIST, () =>
+      OK([central("c-R", "主流程", 3), central("c-S", "子流程", 1)]),
+    );
+
+    await expect(sync(root.id)).rejects.toThrow(
+      "团队工作流库条目不存在（GRAPH_LIB_NOT_FOUND）",
+    );
+    expect(rawSql).toEqual([]);
+    expect(notified()).toEqual([]);
+  });
+
   it("路由级 404（无头端没有这一族端点，body 不是 GRAPH_LIB_NOT_FOUND 信封）：按意外失败抛 server 消息——不 detach、不写三列、不广播", async () => {
     const root = syncedRoot();
     onRequest("POST", SYNC, () => ({
@@ -2046,7 +2198,7 @@ describe("orchestration:graphLibrarySync 同步", () => {
       lastSyncedLocalVersion: 1,
     });
     await expect(sync(dangling.id)).resolves.toEqual(
-      blocked("GRAPH_LIB_CLOSURE_MISSING", ["调子流程"]),
+      blocked("GRAPH_LIB_CLOSURE_MISSING", ["「主流程」 › 「调子流程」"]),
     );
 
     const cyc = seed("环", graphJson([subflow("me", 5, "调自己")]), {

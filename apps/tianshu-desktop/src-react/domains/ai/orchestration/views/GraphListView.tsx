@@ -454,7 +454,8 @@ export default function GraphListView({
         onConfirm={() => void team.publish.confirmPublish()}
         returnFocusTo={team.publish.confirm?.returnFocusTo}
       />
-      {/* 从团队拉取（中心库浏览）：有连接才挂，开着才在（每次开框重取列表） */}
+      {/* 从团队拉取（中心库浏览）：有连接才挂，开着才在（每次开框重取列表）；镜像状态行表
+          经 prop 交给它——本地有未同步改动的镜像先确认（裁定 P-58） */}
       {!isRemote && team.pullOpen && team.conn.connId !== null && (
         <GraphPullDialog
           open
@@ -464,6 +465,7 @@ export default function GraphListView({
             }
           }}
           conn={team.conn}
+          mirrorStatus={team.mirrorStatus}
           returnFocusTo={pullButtonRef}
         />
       )}

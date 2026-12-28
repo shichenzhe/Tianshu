@@ -41,6 +41,10 @@ export interface GraphTeamLibraryOptions {
 
 /** 按图 id 查镜像状态（两个函数都随两份查询数据变、不随渲染变） */
 export interface GraphTeamStates {
+  /** 镜像状态行表原样（键是 graphId 的字符串；状态未到位 / 不取时 undefined）——拉取
+   *  对话框按 centralId 找镜像行、判「拉取前要不要先确认」用（api 的 mirrorStateOfEntry，
+   *  裁定 P-58）：列表页把这一份经 prop 传给对话框，对话框不再起一份查询、不读缓存 */
+  mirrorStatus: GraphTeamStatusResult | undefined;
   /** 某一行的镜像状态行（不是本人的 / 不存在的图、或状态未到位时 undefined） */
   statusOf: (graphId: number) => GraphTeamStatusResult[string] | undefined;
   /** 某一行的镜像状态（含「中心有更新」判定；中心列表不在手时只判本地可判的） */
@@ -86,7 +90,7 @@ export async function invalidateGraphTeamWrites(
   await queryClient.invalidateQueries({ queryKey: GRAPH_TEAM_STATUS_KEY });
 }
 
-/** 状态行表 + 中心当前版本表 → 按图 id 查询的两个函数 */
+/** 状态行表 + 中心当前版本表 → 行表原样 + 按图 id 查询的两个函数 */
 function resolveStates(
   status: GraphTeamStatusResult | undefined,
   entries: readonly GraphLibraryEntry[] | undefined,
@@ -96,6 +100,7 @@ function resolveStates(
   );
   const statusOf = (graphId: number) => status?.[String(graphId)];
   return {
+    mirrorStatus: status,
     statusOf,
     stateOf: (graphId) => {
       const row = statusOf(graphId);

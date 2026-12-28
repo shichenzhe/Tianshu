@@ -57,8 +57,12 @@ vi.mock(
 import "../../src-react/i18n";
 import type { ConnectionView } from "../../src-react/domains/ai/server/api/server.api";
 import { useHostStore } from "../../src-react/domains/ai/host-routing/host.store";
-import { blockedMessageKey } from "../../src-react/domains/ai/orchestration/api/graph-team-library.api";
+import {
+  blockedMessageKey,
+  type GraphTeamLibraryState,
+} from "../../src-react/domains/ai/orchestration/api/graph-team-library.api";
 import type { GraphTeamStatusRow } from "../../src-react/domains/ai/orchestration/api/graph-team-library.api";
+import GraphPullUpdateConfirm from "../../src-react/domains/ai/orchestration/components/graph-pull-update-confirm";
 import GraphListView from "../../src-react/domains/ai/orchestration/views/GraphListView";
 import zhChat from "../../src-react/i18n/locales/zh-CN/chat.json";
 import enChat from "../../src-react/i18n/locales/en-US/chat.json";
@@ -614,6 +618,26 @@ describe("同步到团队（裁定 P-49 / P-51）", () => {
 describe("拉取更新（裁定 P-52 / P-48）", () => {
   const updateConfirm = () =>
     screen.findByRole("alertdialog", { name: UPDATE_TITLE });
+
+  it("确认框的确认句按行状态分流（裁定 P-58）：本地有未同步改动的两种状态都带「丢失」——localChanged 是从「从团队拉取」对话框进来的新情形；中心有更新是普通一句", () => {
+    const cases: Array<[GraphTeamLibraryState, string]> = [
+      ["localChanged", UPDATE_DIVERGED],
+      ["diverged", UPDATE_DIVERGED],
+      ["centralAhead", UPDATE_PLAIN],
+    ];
+    for (const [state, text] of cases) {
+      const { unmount } = render(
+        <GraphPullUpdateConfirm
+          pending={{ state }}
+          onCancel={() => {}}
+          onConfirm={() => {}}
+        />,
+      );
+      const alert = screen.getByRole("alertdialog", { name: UPDATE_TITLE });
+      expect(within(alert).getByText(text), state).toBeTruthy();
+      unmount();
+    }
+  });
 
   it("两边都改的行：确认框带「本地未同步的改动会丢失」；「取消」不调通道、焦点回到「⋯」", async () => {
     stub();

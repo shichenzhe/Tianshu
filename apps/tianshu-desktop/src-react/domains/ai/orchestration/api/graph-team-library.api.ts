@@ -16,6 +16,8 @@
  *   两个错误类都只抛码不抛文案：api 层不知道当前语言。
  * - 行状态判定 libraryRowState（裁定 P-46）：三列镜像 + 本地 version 推出五态，
  *   「中心有更新」要中心当前版本（来自中心列表，列表不在手就只判本地可判的）。
+ *   mirrorStateOfEntry 反过来按中心条目找镜像行（拉取对话框用），needsPullConfirm 判
+ *   「拉取前要不要先确认」（本地有未同步改动的两种状态，裁定 P-58）。
  * - 查询键：状态 ["graphTeamLibrary","status"]（键不带图 id，图 id 清单在查询
  *   函数里——图集合变了由 hook 重取）；中心列表 ["graphTeamLibrary","centralList",
  *   connId]（连接域缓存）。
@@ -159,6 +161,31 @@ function isCentralAhead(
     return false;
   }
   return centralVersionNow > (status.centralVersion ?? 0);
+}
+
+/**
+ * 某条中心条目在本机的镜像状态（裁定 P-58）：状态行表里 centralId 对得上它的那一行
+ * （(userId, centralId) 唯一——至多一行），找到就按 libraryRowState 判（中心当前版本取
+ * 列表里这一条的 version）；本机没有它的镜像（表不在手也算）→ null。
+ */
+export function mirrorStateOfEntry(
+  status: GraphTeamStatusResult | undefined,
+  entry: Pick<GraphLibraryEntry, "id" | "version">,
+): GraphTeamLibraryState | null {
+  const row = Object.values(status ?? {}).find(
+    (candidate) => candidate.centralId === entry.id,
+  );
+  return row === undefined ? null : libraryRowState(row, entry.version);
+}
+
+/**
+ * 拉取前要不要先确认（裁定 P-58）：本地有未同步改动的两种状态——localChanged（中心
+ * 没动、本地改了）与 diverged（两边都改）——再拉就把本地改动盖掉了。确认框的警告句
+ * 也按它分流（同一个集合：这些状态下拉取会丢本地改动）。没镜像（null）与其余状态不用
+ * 确认：没有本地改动可丢。
+ */
+export function needsPullConfirm(state: GraphTeamLibraryState | null): boolean {
+  return state === "localChanged" || state === "diverged";
 }
 
 /** 图列表查询键（与 GraphListView 的 useGraphs 同一个） */

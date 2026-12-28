@@ -8,11 +8,16 @@
  * - 拉取结果：摘要（新建 / 更新计数）+ 重绑清单——每项「图 › 节点 › 引用种类 › #id」
  *   与一句提示（命中 ≠ 语义正确，只提醒核对；本机路径跨机器无意义，提醒改写）；
  *   没有要重绑的节点时明说。数据面在 hooks/use-graph-team-pull。
+ * - 覆盖确认（裁定 P-58）：某条中心条目本机已有镜像、且本地有未同步改动
+ *   （localChanged / diverged，按页面经 prop 传进来的镜像状态行表判）时，点「拉取」先过
+ *   确认框（components/graph-pull-update-confirm，与行菜单「拉取更新」同一个框）——确认
+ *   后走原来的拉取，结果仍是这里的摘要 + 重绑清单；取消只关框。关框后焦点还给那一行的
+ *   「拉取」按钮。其余条目（未镜像 / 已同步 / 只有中心更新）照旧直接拉。
  * - 删除：确认框（AlertDialog，破坏性红字）→ 直通 delete；回执由数据面 toast。
  * - 只看结果模式（Task 8，裁定 P-52）：resultOnly 给了就不出中心列表、不出删除，只出
  *   一份拉取结果（拉取更新之后重绑清单非空时由 hooks/use-graph-team-pull-update 开——
  *   A4：清单就是免责说明，必须看得见）+「关闭」。
- * - 还焦点：对话框由工具栏按钮打开（useReturnFocus 记打开那一刻的按钮）；确认框关框
+ * - 还焦点：对话框由工具栏按钮打开（useReturnFocus 记打开那一刻的按钮）；删除确认框关框
  *   后焦点还给那一行的「删除」按钮（经 request 的 returnFocusTo 显式给）；只看结果模式
  *   还给 resultOnly.returnFocusTo（经菜单项打开时是那一行的「⋯」触发器）。
  */
@@ -51,14 +56,18 @@ import {
 import type {
   GraphTeamRebindHit,
   GraphTeamRebindKind,
+  GraphTeamStatusResult,
 } from "../api/graph-team-library.api";
 import type { GraphTeamConn } from "../hooks/use-graph-team-conn";
+import GraphPullUpdateConfirm from "./graph-pull-update-confirm";
 import {
   useCentralDelete,
   useGraphTeamPull,
+  usePullOverwriteConfirm,
   type GraphCentralDelete,
   type GraphPullDone,
   type GraphTeamPull,
+  type PullOverwriteConfirm,
 } from "../hooks/use-graph-team-pull";
 import type { GraphPullResultOnly } from "../hooks/use-graph-team-pull-update";
 import { useGraphTeamCentralList } from "../hooks/use-graph-team-library";
@@ -75,6 +84,10 @@ interface GraphPullBrowseProps {
   resultOnly?: undefined;
   /** 团队连接与能力门（页面给；动作前再过一次前置） */
   conn: GraphTeamConn;
+  /** 镜像状态行表（列表页经 useGraphTeamLibrary 取到的那一份，页面显式传进来——对话框
+   *  不另起查询、不读缓存）：按 centralId 对上中心条目的那一行，本机已有镜像且本地有
+   *  未同步改动时「拉取」先确认（裁定 P-58）。未到位时 undefined = 按未镜像处理 */
+  mirrorStatus: GraphTeamStatusResult | undefined;
   /** 关框后焦点还给谁（工具栏按钮） */
   returnFocusTo?: ReturnFocusTarget;
 }
@@ -84,6 +97,7 @@ interface GraphPullResultOnlyProps {
   /** 一次拉取结果 + 对话框标题 + 关框后的焦点去向 */
   resultOnly: GraphPullResultOnly;
   conn?: undefined;
+  mirrorStatus?: undefined;
   returnFocusTo?: undefined;
 }
 
@@ -96,20 +110,27 @@ const STATE_CLASS =
 /** 中心列表查询（三态与重取都从这里读） */
 type CentralListQuery = ReturnType<typeof useGraphTeamCentralList>;
 
-/** 对话框内容层的入参：中心列表查询 + 拉取 / 删除两个数据面 */
+/** 对话框内容层的入参：中心列表查询 + 拉取 / 删除两个数据面 + 覆盖确认框 */
 interface PullView {
   list: CentralListQuery;
   pull: GraphTeamPull;
   del: GraphCentralDelete;
+  overwrite: PullOverwriteConfirm;
 }
 
-function usePullView(conn: GraphTeamConn, open: boolean): PullView {
+function usePullView(
+  conn: GraphTeamConn,
+  mirrorStatus: GraphTeamStatusResult | undefined,
+  open: boolean,
+): PullView {
   const list = useGraphTeamCentralList(conn.connId, open, true);
   const pull = useGraphTeamPull(conn);
-  return { list, pull, del: useCentralDelete(conn, list.data) };
+  const overwrite = usePullOverwriteConfirm(mirrorStatus, pull.pull);
+  return { list, pull, del: useCentralDelete(conn, list.data), overwrite };
 }
 
-/** 浏览模式的两处关框还焦点：对话框 → 打开它的按钮；确认框 → 那一行的「删除」按钮 */
+/** 浏览模式的两处关框还焦点：对话框 → 打开它的按钮；删除确认框 → 那一行的「删除」按钮。
+ *  覆盖确认框的还焦点在 components/graph-pull-update-confirm 里自己出 */
 function useDialogFocus(
   props: GraphPullDialogOpenProps & GraphPullBrowseProps,
   view: PullView,
@@ -134,12 +155,12 @@ export default function GraphPullDialog(
   return <BrowseDialog {...props} conn={props.conn} />;
 }
 
-/** 中心库浏览模式：对话框 + 删除确认框 */
+/** 中心库浏览模式：对话框 + 删除确认框 + 覆盖确认框 */
 function BrowseDialog(
   props: GraphPullDialogOpenProps & GraphPullBrowseProps,
 ): JSX.Element {
   const { open, onOpenChange, conn } = props;
-  const view = usePullView(conn, open);
+  const view = usePullView(conn, props.mirrorStatus, open);
   const focus = useDialogFocus(props, view, open);
   return (
     <>
@@ -150,6 +171,11 @@ function BrowseDialog(
         view={view}
       />
       <DeleteConfirm del={view.del} alertFocus={focus.alertFocus} />
+      <GraphPullUpdateConfirm
+        pending={view.overwrite.pending}
+        onCancel={view.overwrite.cancel}
+        onConfirm={view.overwrite.confirm}
+      />
     </>
   );
 }
@@ -263,7 +289,7 @@ function PullDialogBody({ view }: { view: PullView }): JSX.Element {
         list={view.list}
         pulling={view.pull.pulling}
         pullingId={view.pull.pullingId}
-        onPull={(entry) => void view.pull.pull(entry.id)}
+        onPull={view.overwrite.pullOrConfirm}
         onDelete={view.del.request}
       />
       {view.pull.result && <PullResult result={view.pull.result} />}
@@ -273,11 +299,16 @@ function PullDialogBody({ view }: { view: PullView }): JSX.Element {
 
 // ---- 列表 ----
 
-/** 行的两个动作（在途：全局一个守卫——所有「拉取」禁用；pullingId = 只有它在转圈的那条） */
+/** 行的两个动作（在途：全局一个守卫——所有「拉取」禁用；pullingId = 只有它在转圈的那条）。
+ *  两个都收 returnFocusTo：确认框关框后焦点还给这一行的那个按钮 */
 interface CentralRowActions {
   pulling: boolean;
   pullingId: string | null;
-  onPull: (entry: GraphLibraryEntry) => void;
+  /** 「拉取」：本机已有镜像且本地有未同步改动时先开确认框，否则直接拉 */
+  onPull: (
+    entry: GraphLibraryEntry,
+    options?: { returnFocusTo?: ReturnFocusTarget },
+  ) => void;
   onDelete: (
     entry: GraphLibraryEntry,
     options?: { returnFocusTo?: ReturnFocusTarget },
@@ -389,15 +420,22 @@ function CentralRow({
   );
 }
 
-/** 行的两个按钮：「删除」带着自己的元素给确认框——关框后焦点还给它 */
+/** 行的两个按钮：「拉取」「删除」各自带着自己的元素给确认框——关框后焦点还给它 */
 function CentralRowButtons({
   entry,
   ...actions
 }: { entry: GraphLibraryEntry } & CentralRowActions): JSX.Element {
+  const pullRef = useRef<HTMLButtonElement>(null);
   const deleteRef = useRef<HTMLButtonElement>(null);
   return (
     <div className="flex shrink-0 items-center gap-1">
-      <PullEntryButton entry={entry} {...actions} />
+      <PullEntryButton
+        ref={pullRef}
+        entry={entry}
+        pulling={actions.pulling}
+        pullingId={actions.pullingId}
+        onClick={() => actions.onPull(entry, { returnFocusTo: pullRef })}
+      />
       <DeleteEntryButton
         ref={deleteRef}
         onClick={() => actions.onDelete(entry, { returnFocusTo: deleteRef })}
@@ -406,23 +444,30 @@ function CentralRowButtons({
   );
 }
 
-/** 这一行的「拉取」的入参（行 + 在途状态 + 动作） */
-type PullEntryButtonProps = { entry: GraphLibraryEntry } & CentralRowActions;
+/** 这一行的「拉取」的入参（行 + 在途状态 + 点击） */
+interface PullEntryButtonProps {
+  ref?: Ref<HTMLButtonElement>;
+  entry: GraphLibraryEntry;
+  pulling: boolean;
+  pullingId: string | null;
+  onClick: () => void;
+}
 
 /** 这一行的「拉取」：有拉取在途就禁用（守卫全局）；只有它是被点的那个才转圈 */
 function PullEntryButton(props: PullEntryButtonProps): JSX.Element {
-  const { entry, pulling, pullingId, onPull } = props;
+  const { ref, entry, pulling, pullingId, onClick } = props;
   const { t } = useTranslation(["chat"]);
   const spinning = pullingId === entry.id;
   return (
     <Button
+      ref={ref}
       type="button"
       size="sm"
       variant="outline"
       className={HOVER_CLASS}
       disabled={pulling}
       aria-busy={spinning || undefined}
-      onClick={() => onPull(entry)}
+      onClick={onClick}
     >
       {spinning && <Loader2 className="animate-spin" aria-hidden="true" />}
       {t(`${TEAM_KEYS}.pull.pullButton`)}

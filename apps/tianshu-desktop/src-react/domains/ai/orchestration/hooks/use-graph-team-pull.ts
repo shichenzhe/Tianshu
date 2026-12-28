@@ -9,6 +9,12 @@
  *   这里；回执：成功 → 提示 + 中心列表重取；403 → 越权句；404 → 已不在；409
  *   GRAPH_LIB_IN_USE → 从已加载的中心列表按 refsJson 推导引用方名字（裁定 P-27：
  *   server 的信封不带明细）；其余 → 「删除失败：…」。
+ * - usePullOverwriteConfirm（裁定 P-58）：某条中心条目的「拉取」先判本机有没有它的镜像、
+ *   本地有没有未同步改动（api 的 mirrorStateOfEntry + needsPullConfirm，按列表页传进来的
+ *   镜像状态行表）——有就记下来开确认框（关框后焦点还给那一行的「拉取」按钮），没有
+ *   就直接拉（没有本地改动可丢，Task 7 的行为原样）。确认 = 关框后走同一条
+ *   useGraphTeamPull.pull（请求不带 mirrorGraphId；结果仍由对话框自己的摘要 + 重绑清单
+ *   呈现）；取消只关框、不调通道。
  */
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -22,10 +28,14 @@ import GraphLibraryApi, {
   GraphLibraryRequestError,
   GraphTeamLibraryApi,
   graphTeamCentralListKey,
+  mirrorStateOfEntry,
+  needsPullConfirm,
   referrerNamesOf,
+  type GraphTeamLibraryState,
   type GraphTeamPulled,
   type GraphTeamPullResult,
   type GraphTeamRebindHit,
+  type GraphTeamStatusResult,
 } from "../api/graph-team-library.api";
 import {
   blockedText,
@@ -277,4 +287,70 @@ export function useCentralDelete(
     [pending, conn, t, queryClient, entries, wrap],
   );
   return { pending, deleting, request, cancel, confirm };
+}
+
+// ─── 拉取前的覆盖确认（裁定 P-58） ───
+
+/** 覆盖确认框的一次请求：哪条中心条目、它在本机的镜像状态（定确认句）、关框后焦点
+ *  还给谁（那一行的「拉取」按钮） */
+export interface PullOverwriteRequest {
+  entry: GraphLibraryEntry;
+  state: GraphTeamLibraryState;
+  returnFocusTo?: ReturnFocusTarget;
+}
+
+export interface PullOverwriteConfirm {
+  /** 非空 = 确认框开着 */
+  pending: PullOverwriteRequest | null;
+  /** 某条中心条目点了「拉取」：本机已有镜像且本地有未同步改动 → 记下来开确认框；
+   *  否则（未镜像 / 已同步 / 只有中心更新）直接拉——没有本地改动可丢 */
+  pullOrConfirm: (
+    entry: GraphLibraryEntry,
+    options?: { returnFocusTo?: ReturnFocusTarget },
+  ) => void;
+  /** 确认框「取消」/ Esc / 点遮罩：只关框、不调通道 */
+  cancel: () => void;
+  /** 确认框「确认拉取更新」：关框后按记下的那条走原来的拉取 */
+  confirm: () => void;
+}
+
+/** 这条中心条目拉取前要不要确认：本机已有它的镜像且本地有未同步改动 → 回它的镜像状态
+ *  （确认框定确认句用）；否则 null（直接拉） */
+function overwriteStateOf(
+  mirrorStatus: GraphTeamStatusResult | undefined,
+  entry: GraphLibraryEntry,
+): GraphTeamLibraryState | null {
+  const state = mirrorStateOfEntry(mirrorStatus, entry);
+  return state !== null && needsPullConfirm(state) ? state : null;
+}
+
+/** 覆盖确认框的数据面：开合 + 「拉取」的前置判定 + 确认（组件只渲染） */
+export function usePullOverwriteConfirm(
+  mirrorStatus: GraphTeamStatusResult | undefined,
+  pull: GraphTeamPull["pull"],
+): PullOverwriteConfirm {
+  const [pending, setPending] = useState<PullOverwriteRequest | null>(null);
+  const cancel = useCallback(() => setPending(null), []);
+  const pullOrConfirm = useCallback(
+    (
+      entry: GraphLibraryEntry,
+      options?: { returnFocusTo?: ReturnFocusTarget },
+    ) => {
+      const state = overwriteStateOf(mirrorStatus, entry);
+      if (state === null) {
+        void pull(entry.id);
+        return;
+      }
+      setPending({ entry, state, returnFocusTo: options?.returnFocusTo });
+    },
+    [mirrorStatus, pull],
+  );
+  const confirm = useCallback(() => {
+    if (pending === null) {
+      return;
+    }
+    setPending(null);
+    void pull(pending.entry.id);
+  }, [pending, pull]);
+  return { pending, pullOrConfirm, cancel, confirm };
 }

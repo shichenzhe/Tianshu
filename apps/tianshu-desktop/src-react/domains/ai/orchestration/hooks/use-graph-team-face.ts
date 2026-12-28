@@ -21,6 +21,7 @@
 import { useCallback, useMemo, useState } from "react";
 import type { TFunction } from "i18next";
 import type { GraphRecord } from "../api/orchestration.api";
+import type { GraphTeamStatusResult } from "../api/graph-team-library.api";
 import type {
   GraphRowMenuOpenOptions,
   GraphTableTeamProps,
@@ -66,6 +67,9 @@ export interface GraphTeamFace {
   /** 某一行的镜像状态行（不是本人的 / 不存在的图、或状态未到位时 undefined）——
    *  中心版本链对话框从这里取 centralId，不必再接线 */
   statusOf: GraphTeamStates["statusOf"];
+  /** 镜像状态行表原样——页面把它经 prop 交给「从团队拉取」对话框：按 centralId 找镜像行，
+   *  本地有未同步改动的先确认（裁定 P-58）。对话框不另起查询、不读缓存 */
+  mirrorStatus: GraphTeamStatusResult | undefined;
   /** 给表格的团队共享面；远程主机为 undefined */
   table: GraphTableTeamProps | undefined;
   publish: GraphTeamPublish;
@@ -126,6 +130,7 @@ export function useGraphTeamFace(options: GraphTeamFaceOptions): GraphTeamFace {
   return {
     conn: library.conn,
     statusOf: library.statusOf,
+    mirrorStatus: library.mirrorStatus,
     ...actions,
     ...pull,
   };

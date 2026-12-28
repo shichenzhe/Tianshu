@@ -1,12 +1,20 @@
 // src-react/domains/ai/orchestration/components/graph-pull-update-confirm.tsx
 /**
- * 「拉取更新」的确认框（工作流团队共享批 Task 8，设计 §6.5；裁定 P-52）：行菜单的
- * 「拉取更新」先过这一道。确认句看行状态——两边都改时带「本地未同步的改动会丢失」，
- * 中心有更新（本地没改）是普通一句。
+ * 「拉取更新」的确认框（工作流团队共享批 Task 8，设计 §6.5；裁定 P-52 / P-58）：会对本地
+ * 有未同步改动的镜像动手的两条路先过这一道。确认句按行状态分——本地有未同步改动时带
+ * 「本地未同步的改动会丢失」，中心有更新（本地没改）是普通一句。两个入口：
+ * - 行菜单「拉取更新」：两边都改（diverged）带丢改动的那句，中心有更新是普通一句
+ *   （localChanged 的行菜单里没有这一项）；
+ * - 「从团队拉取」对话框里对某条中心条目点「拉取」（裁定 P-58）：本机已有它的镜像且本地
+ *   有未同步改动（localChanged / diverged）才进框，都带丢改动的那句——不确认就拉会把
+ *   本地改动悄悄盖掉（设计反目标 A1）。
  * - 确认框（AlertDialog）：「取消」只关框；「确认拉取更新」是 Radix 的 Action——点了
- *   就关框并发请求（提示与只看结果对话框由数据面 hooks/use-graph-team-pull-update 出）。
+ *   就关框并发请求。行菜单那条的提示与只看结果对话框由数据面
+ *   hooks/use-graph-team-pull-update 出；拉取对话框那条的结果仍由对话框自己的摘要 +
+ *   重绑清单呈现（数据面 hooks/use-graph-team-pull）。
  * - 还焦点：受控的、没有触发器——关框后走 uitest 的 use-return-focus，目标由数据面经
- *   pending.returnFocusTo 显式给（经菜单项打开时是那一行的「⋯」触发器）。
+ *   pending.returnFocusTo 显式给（经菜单项打开时是那一行的「⋯」触发器；从拉取对话框
+ *   进来时是那一行中心条目的「拉取」按钮）。
  */
 import type { JSX } from "react";
 import { useTranslation } from "react-i18next";
@@ -21,14 +29,27 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { useReturnFocus } from "@/domains/ai/uitest/hooks/use-return-focus";
+import {
+  useReturnFocus,
+  type ReturnFocusTarget,
+} from "@/domains/ai/uitest/hooks/use-return-focus";
 import { POPOVER_CLASS } from "@/domains/ai/uitest/components/ui-classes";
-import type { GraphPullUpdateRequest } from "../hooks/use-graph-team-pull-update";
+import {
+  needsPullConfirm,
+  type GraphTeamLibraryState,
+} from "../api/graph-team-library.api";
 import { TEAM_KEYS } from "../lib/graph-team-messages";
 
+/** 确认框只用到这两样：行状态（定确认句）与关框后的焦点去向。行菜单那条路给的
+ *  GraphPullUpdateRequest（多一个 graph）结构上仍可赋值，不必改 */
+export interface GraphPullUpdateConfirmPending {
+  state: GraphTeamLibraryState;
+  returnFocusTo?: ReturnFocusTarget;
+}
+
 export interface GraphPullUpdateConfirmProps {
-  /** 非空 = 确认框开着（记着哪张图、行状态、关框后焦点还给谁） */
-  pending: GraphPullUpdateRequest | null;
+  /** 非空 = 确认框开着（记着行状态、关框后焦点还给谁） */
+  pending: GraphPullUpdateConfirmPending | null;
   /** 「取消」与右上角关闭 / Esc / 点遮罩 */
   onCancel: () => void;
   /** 「确认拉取更新」 */
@@ -36,14 +57,15 @@ export interface GraphPullUpdateConfirmProps {
 }
 
 /** 行状态（没开框时按「中心有更新」占位——不渲染，取什么都不显示） */
-type ConfirmState = GraphPullUpdateRequest["state"];
+type ConfirmState = GraphPullUpdateConfirmPending["state"];
 
 const PLACEHOLDER_STATE: ConfirmState = "centralAhead";
 
-/** 确认句：两边都改带丢改动的警告，其余（中心有更新，本地没改）是普通一句 */
+/** 确认句：本地有未同步改动（localChanged / diverged）带丢改动的警告，其余（中心有更新，
+ *  本地没改）是普通一句。键名 confirmDiverged 是行菜单那时候起的，句子对两种状态都成立 */
 function confirmText(t: TFunction, state: ConfirmState): string {
   return t(
-    state === "diverged"
+    needsPullConfirm(state)
       ? `${TEAM_KEYS}.pullUpdate.confirmDiverged`
       : `${TEAM_KEYS}.pullUpdate.confirmPlain`,
   );

@@ -21,6 +21,9 @@ import { BusinessException } from 'src/commons/exception/bussiness-exception';
  * 凭据脱敏（终审必修 1）：url/query 的 token、authorization 头、请求体与
  * 响应体中的敏感键值（apiKey/authKey/token/accessToken/refreshToken）均
  * 打码为 *** 后才落日志——日志按 config.yml 落盘旋转保留，不可回传明文。
+ * 图体面（工作流团队共享批终审修复 A1）：graph-library 的 publish / sync
+ * 请求体与 get / version-get 响应含整份 graphJson（密钥藏在 JSON 字符串
+ * 里、键名打码盖不住），只记长度 + sha256 摘要（安全批 B6 同口径）。
  */
 /** 敏感键（小写比较）：对象直接持有即整值打码 */
 const SENSITIVE_VALUE_KEYS = new Set([
@@ -59,6 +62,14 @@ const SENSITIVE_VALUE_KEYS = new Set([
 /** 敏感值打码占位符（url/query 面共用口径已抽 url-sanitize.util） */
 /** 递归打码深度上限（防畸形深嵌套；超出层原样保留） */
 const MASK_MAX_DEPTH = 8;
+/** 请求体只记摘要的路径（安全批 B6 + 工作流团队共享批终审修复 A1：
+ *  graph-library/publish|sync 请求体含整份 graphJson，图内嵌密钥在里头） */
+const MESSAGE_PAYLOAD_PATH =
+  /\/session\/(send|editAndResend|regenerate|polish|compact)|\/graph\/(run|save)|\/automation\/(save|runNow)|\/webhook\/|\/graph-library\/(publish|sync)(?=[?#]|$)/;
+/** 响应体只记摘要的路径：graph-library/get|version-get 回包含整份 graphJson
+ *  （截断的前 4096 字恰是图体开头——密钥同样在里头） */
+const GRAPH_PAYLOAD_RESPONSE_PATH =
+  /\/graph-library\/(get|version-get)(?=[?#]|$)/;
 
 @Injectable()
 export class RequestLoggerInterceptor implements NestInterceptor {
@@ -89,7 +100,7 @@ export class RequestLoggerInterceptor implements NestInterceptor {
             status: response.statusCode,
             responseTime: new Date().toISOString(),
             duration,
-            response: this.sanitizeResponseData(responseData),
+            response: this.sanitizeResponseData(responseData, request.url),
           }),
         );
       }),
@@ -126,7 +137,7 @@ export class RequestLoggerInterceptor implements NestInterceptor {
     // 落 info 级按日日志曾使 e2e 内容防护在日志面旁路失效（日志采集/
     // 备份/运维读取即全量对话内容）；非载荷路径保持原打码记录
     const body = this.isMessagePayloadPath(request.url)
-      ? `<payload ${JSON.stringify(request.body ?? {}).length}B 摘要 ${this.payloadDigest(request.body)}>`
+      ? this.payloadSummary(request.body)
       : this.maskSensitiveData(request.body);
     const headers = this.extractHeaders(request.headers);
     const clientIp = IPUtil.getClientIP(request);
@@ -143,20 +154,31 @@ export class RequestLoggerInterceptor implements NestInterceptor {
     };
   }
 
-  /** 消息载荷路径判定（安全批 B6）：正文/提示词类请求体只记摘要 */
+  /** 消息载荷路径判定（安全批 B6）：正文/提示词类请求体只记摘要。工作流
+   *  团队共享批终审修复（2026-12-29，A1）加 graph-library 两条写面
+   *  publish / sync：整份 graphJson 随请求体进来（图内嵌的密钥经用户确认
+   *  后就是合法载荷，设计 §6.6）——密钥藏在 JSON 字符串里，键名打码盖不住，
+   *  只记摘要 */
   private isMessagePayloadPath(url: string): boolean {
-    return /\/session\/(send|editAndResend|regenerate|polish|compact)|\/graph\/(run|save)|\/automation\/(save|runNow)|\/webhook\//.test(
-      url,
-    );
+    return MESSAGE_PAYLOAD_PATH.test(url);
   }
 
-  /** 载荷摘要：全文 sha256 前 8 字（可区分不可还原） */
-  private payloadDigest(body: unknown): string {
+  /** 图体响应路径判定：graph-library 的 get / version-get 回包含整份
+   *  graphJson——响应面截断的前 4096 字恰是图体开头（密钥同样在里头），
+   *  与请求体同口径只记摘要；其余响应面照旧打码 + 截断 */
+  private isGraphPayloadResponsePath(url: string): boolean {
+    return GRAPH_PAYLOAD_RESPONSE_PATH.test(url);
+  }
+
+  /** 载荷摘要行：序列化长度（B）+ 全文 sha256 前 8 字（可区分不可还原）；
+   *  请求体与图体响应共用一个口径 */
+  private payloadSummary(body: unknown): string {
     try {
       const json = JSON.stringify(body ?? {});
-      return createHash('sha256').update(json).digest('hex').slice(0, 8);
+      const digest = createHash('sha256').update(json).digest('hex');
+      return `<payload ${json.length}B 摘要 ${digest.slice(0, 8)}>`;
     } catch {
-      return 'n/a';
+      return '<payload 摘要 n/a>';
     }
   }
 
@@ -242,9 +264,13 @@ export class RequestLoggerInterceptor implements NestInterceptor {
   }
 
   /**
-   * 清理响应数据：敏感键值递归打码后序列化，超长截断（4096 字符）
+   * 清理响应数据：图体响应路径只记摘要；其余敏感键值递归打码后序列化，
+   * 超长截断（4096 字符）
    */
-  private sanitizeResponseData(data: any): string {
+  private sanitizeResponseData(data: any, url: string): string {
+    if (this.isGraphPayloadResponsePath(url)) {
+      return this.payloadSummary(data);
+    }
     if (!data) return 'null';
 
     const dataString = JSON.stringify(this.maskSensitiveData(data));

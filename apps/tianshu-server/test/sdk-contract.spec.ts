@@ -130,6 +130,22 @@ export type GraphRunWorkspaceIdOptionalNumber = ExpectTrue<
     : false
 >;
 
+// graph-library publish / sync 的 description（工作流团队共享终审修复 A6）：
+// 生成形须收在 string | null | undefined 内——此前 DTO 未标 type，SDK 里渲染成
+// Record<string, never>（协议 GraphLibraryPublishEntry.description: string | null）
+export type GraphPublishDescriptionIsNullableString = ExpectTrue<
+  [Schemas['GraphPublishEntryDto']['description']] extends [
+    string | null | undefined,
+  ]
+    ? true
+    : false
+>;
+export type GraphSyncDescriptionIsNullableString = ExpectTrue<
+  [Schemas['GraphSyncDto']['description']] extends [string | null | undefined]
+    ? true
+    : false
+>;
+
 // session/query：starter 分页面——锚生成形字段在场（A11 批增 activityAfter
 // 时间筛选）
 export type SessionQueryFieldsPresent = ExpectTrue<
@@ -713,6 +729,17 @@ describeSdk('SDK 生成契约 ↔ @tianshu/protocol 手写契约（SK-2）', () 
       const uploadDto = openapi.components.schemas['LibraryUploadFileDto'];
       expect(uploadDto.required).toEqual(['name', 'base64']);
       expect(uploadDto.required).not.toContain('parentId');
+    });
+
+    it('graph-library 入参面（工作流团队共享终审修复 A6）：publish / sync 的 description 是 nullable string，不在 required 里', () => {
+      for (const name of ['GraphPublishEntryDto', 'GraphSyncDto']) {
+        const dto = openapi.components.schemas[name];
+        expect(dto.properties?.description).toMatchObject({
+          type: 'string',
+          nullable: true,
+        });
+        expect(dto.required).not.toContain('description');
+      }
     });
   });
 });

@@ -4053,7 +4053,7 @@ export interface components {
             /** @description 工作流名（非空；不与中心既有条目同名，设计 §6.3） */
             name: string;
             /** @description 描述（可缺省/null） */
-            description?: Record<string, never>;
+            description?: string | null;
             /** @description 图定义 JSON 文本（非空） */
             graphJson: string;
             /** @description 引用边（可为空数组） */
@@ -4079,7 +4079,7 @@ export interface components {
             /** @description 工作流名（非空） */
             name: string;
             /** @description 描述（可缺省/null） */
-            description?: Record<string, never>;
+            description?: string | null;
             /** @description 图定义 JSON 文本（非空） */
             graphJson: string;
             /** @description 引用边（可为空数组） */

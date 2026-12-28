@@ -9,10 +9,17 @@
 // 据此，裁定 P-3 / P-27）/ 五 action 审计进活动流（TEAM_ACTIVITY_ACTIONS
 // additive，P-12b）/ 无成员头 401（@TeamFace 强制）。真装配照
 // case-library.controller.spec harness（真实守卫链 + 拦截器 + 过滤器 + 临时库）。
+// 终审修复波 A（2026-12-29）追加：负向鉴权八端点 it.each 全覆盖（A4）/ 并发
+// 双删败者 404（A2 的 HTTP 面——事务边界的服务级钉在 graph-library.service
+// .spec）/ 回滚撞名 409（A3）/ 自引用边 409 CLOSURE_CYCLE（A8）/ 入参长度上限
+// 与 400 信封码（A7、A10）/ modifiedAt 钉 ISO 格式（A11）。
 import { INestApplication } from '@nestjs/common';
 import * as http from 'node:http';
 import request from 'supertest';
 import type { Response as SupertestResponse } from 'supertest';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
+import { GraphPublishEntryDto } from 'src/modules/team/graph-library.controller';
 import { TeamMemberService } from 'src/modules/team/team-member.service';
 import { REMOVED_MEMBER_NAME } from 'src/modules/team/member-display';
 import { LoggerFactory } from 'src/commons/log/logger-factory';
@@ -43,7 +50,15 @@ interface PublishItem {
 const NOT_FOUND = 'GRAPH_LIB_NOT_FOUND';
 const NAME_TAKEN = 'GRAPH_LIB_NAME_TAKEN';
 const IN_USE = 'GRAPH_LIB_IN_USE';
+const CYCLE = 'GRAPH_LIB_CLOSURE_CYCLE';
 const UNKNOWN_ID = '00000000-0000-0000-0000-000000000000';
+/** 入参校验失败（ValidationPipe → BadRequestException → TeamStatusFilter 直出
+ *  400）：400 在 ErrorCodeFactory 没有映射（team-status.filter 的 @Catch 集是
+ *  2026-11-29 uitest 三线批加的、本批未动），落 INTERNAL_SERVER_ERROR '5000'
+ *  ——存量口径，钉现状 */
+const VALIDATION_CODE = '5000';
+/** 线上时间字段：Date#toISOString() 的形（桌面端要 new Date() 解析） */
+const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const GRAPH_JSON = JSON.stringify({
   nodes: [{ id: 'm1', kind: 'llm' }],
   edges: [],
@@ -63,6 +78,22 @@ function expectEnvelope(
 ): void {
   expect(res.status).toBe(status);
   expect(res.body).toEqual({ code, success: false, data: null, message });
+}
+
+/** 入参校验失败的 400 信封（ValidationPipe → BadRequestException →
+ *  TeamStatusFilter 直出）：code '5000' 存量口径（A10）。message 走
+ *  exception.message——ValidationPipe 构造的 BadRequestException 在这里是 Nest 的
+ *  缺省文案（校验明细在 getResponse().message，不进信封），只钉非空字符串；
+ *  「拒的原因是长度」由边界值放行用例反证 */
+function expectValidation(res: SupertestResponse): void {
+  expect(res.status).toBe(400);
+  expect(res.body).toEqual({
+    code: VALIDATION_CODE,
+    success: false,
+    data: null,
+    message: expect.any(String) as string,
+  });
+  expect((res.body as { message: string }).message.length).toBeGreaterThan(0);
 }
 
 describe('GraphLibraryController（工作流团队共享 spec 2026-12-28）', () => {
@@ -293,6 +324,7 @@ describe('GraphLibraryController（工作流团队共享 spec 2026-12-28）', ()
         description: string | null;
         createdBy: string;
         lastModifiedBy: string;
+        lastModifiedAt: string;
       }>(await get('get', yiAk, { id: item.centralId }).expect(200));
       expect(body.success).toBe(true);
       expect(body.data).toMatchObject({
@@ -305,6 +337,8 @@ describe('GraphLibraryController（工作流团队共享 spec 2026-12-28）', ()
         createdBy: JIA_NAME,
         lastModifiedBy: JIA_NAME,
       });
+      // 线上时间字段是 ISO-8601 UTC 毫秒形（桌面端要解析，终审修复 A11）
+      expect(body.data.lastModifiedAt).toMatch(ISO_UTC);
       const log = await db.prisma.memberActionLog.findFirst({
         where: { action: 'graphPull', detail: `graphId=${item.centralId}` },
       });
@@ -446,7 +480,9 @@ describe('GraphLibraryController（工作流团队共享 spec 2026-12-28）', ()
       expect(await rowCount()).toEqual(before);
     });
 
-    const BAD_REF_CASES: Array<[string, EntryInput['refs']]> = [
+    const REF_MUST_BE_EXCLUSIVE =
+      '引用边的 clientKey 与 refCentralId 必须恰给其一';
+    const BAD_REF_CASES: Array<[string, EntryInput['refs'], string]> = [
       [
         'clientKey 与 refCentralId 同时给',
         [
@@ -457,23 +493,28 @@ describe('GraphLibraryController（工作流团队共享 spec 2026-12-28）', ()
             refCentralId: UNKNOWN_ID,
           },
         ],
+        REF_MUST_BE_EXCLUSIVE,
       ],
-      ['clientKey 与 refCentralId 都不给', [{ nodeId: 'n1', refName: 'x' }]],
+      [
+        'clientKey 与 refCentralId 都不给',
+        [{ nodeId: 'n1', refName: 'x' }],
+        REF_MUST_BE_EXCLUSIVE,
+      ],
       [
         'clientKey 不在本批条目中',
         [{ nodeId: 'n1', refName: 'x', clientKey: 'ghost' }],
+        '引用边的 clientKey 不在本批条目中',
       ],
     ];
 
     it.each(BAD_REF_CASES)(
-      '坏引用边（%s）→ 400，整批不写',
-      async (_label, refs) => {
+      '坏引用边（%s）→ 400（信封 code 5000 存量口径、message 恰 service 文案），整批不写',
+      async (_label, refs, message) => {
         const before = await rowCount();
         const res = await post('publish', jiaAk, {
           entries: [entry('a', '坏引用', { refs })],
         }).expect(400);
-        expect(asApiBody(res)).toMatchObject({ success: false, data: null });
-        expect(asApiBody(res).message.length).toBeGreaterThan(0);
+        expectEnvelope(res, 400, VALIDATION_CODE, message);
         expect(await rowCount()).toEqual(before);
       },
     );
@@ -483,9 +524,130 @@ describe('GraphLibraryController（工作流团队共享 spec 2026-12-28）', ()
       const res = await post('publish', jiaAk, {
         entries: [entry('k', '键重复甲'), entry('k', '键重复乙')],
       }).expect(400);
-      expect(asApiBody(res)).toMatchObject({ success: false, data: null });
-      expect(asApiBody(res).message.length).toBeGreaterThan(0);
+      expectEnvelope(res, 400, VALIDATION_CODE, '批次内 clientKey 重复');
       expect(await rowCount()).toEqual(before);
+    });
+
+    it('自引用边（ref 的 clientKey 指回自己那条）→ 409 GRAPH_LIB_CLOSURE_CYCLE，整批不写（终审修复 A8：桌面先拦环、这里纵深防御）', async () => {
+      const before = await rowCount();
+      const res = await post('publish', jiaAk, {
+        entries: [
+          entry('a', '自环甲', {
+            refs: [{ nodeId: 'n1', refName: '自环甲', clientKey: 'a' }],
+          }),
+          entry('b', '连带回滚乙'),
+        ],
+      }).expect(409);
+      expectEnvelope(res, 409, '4090', CYCLE);
+      expect(await rowCount()).toEqual(before);
+    });
+  });
+
+  describe('入参长度上限与形状（终审修复 A7 / A10）', () => {
+    it.each([
+      ['name 256 字', { name: '长'.repeat(256) }],
+      ['description 2001 字', { description: '长'.repeat(2001) }],
+    ])(
+      'publish 单项 %s → 400（信封 code 5000 存量口径），整批不写',
+      async (_label, extra) => {
+        const before = await rowCount();
+        const res = await post('publish', jiaAk, {
+          entries: [entry('long', '超长入参', extra)],
+        });
+        expectValidation(res);
+        expect(await rowCount()).toEqual(before);
+      },
+    );
+
+    it('publish 单项 refs 201 条 → 400（ArrayMaxSize 200），整批不写', async () => {
+      const before = await rowCount();
+      const res = await post('publish', jiaAk, {
+        entries: [
+          entry('refs', '超批引用', {
+            refs: Array.from({ length: 201 }, (_, i) => ({
+              nodeId: `n${i}`,
+              refName: 'x',
+              refCentralId: UNKNOWN_ID,
+            })),
+          }),
+        ],
+      });
+      expectValidation(res);
+      expect(await rowCount()).toEqual(before);
+    });
+
+    it('publish entries 空数组 → 400（至少一条）', async () => {
+      expectValidation(await post('publish', jiaAk, { entries: [] }));
+    });
+
+    it('publish entries 201 项 → 400（ArrayMaxSize 200），整批不写', async () => {
+      const before = await rowCount();
+      const res = await post('publish', jiaAk, {
+        entries: Array.from({ length: 201 }, (_, i) =>
+          entry(`k${i}`, `超批${i}`),
+        ),
+      });
+      expectValidation(res);
+      expect(await rowCount()).toEqual(before);
+    });
+
+    it('graphJson 2 000 001 字 → DTO 校验拒（maxLength）——HTTP 面走不到：测试装配的 Fastify 缺省 bodyLimit 1 MiB 先 413，生产 main.ts 是 16 MiB', async () => {
+      const dto = plainToInstance(GraphPublishEntryDto, {
+        clientKey: 'a',
+        name: '超长图体',
+        graphJson: 'x'.repeat(2_000_001),
+        refs: [],
+      });
+      const errors = await validate(dto);
+      expect(errors.map((e) => e.property)).toEqual(['graphJson']);
+      expect(errors[0].constraints).toHaveProperty('maxLength');
+      // 同一 DTO 恰 2 000 000 字过校验（上限含端点）
+      const edge = plainToInstance(GraphPublishEntryDto, {
+        clientKey: 'a',
+        name: '超长图体',
+        graphJson: 'x'.repeat(2_000_000),
+        refs: [],
+      });
+      expect(await validate(edge)).toEqual([]);
+    });
+
+    it('边界值放行：name 恰 255 字、description 恰 2000 字 → 200', async () => {
+      const items = await publish(jiaAk, [
+        entry('edge', '界'.repeat(255), { description: '描'.repeat(2000) }),
+      ]);
+      expect(await graphRow(items[0].centralId)).toMatchObject({
+        name: '界'.repeat(255),
+        description: '描'.repeat(2000),
+      });
+    });
+
+    it('sync：name 256 字 → 400，行不动', async () => {
+      const [item] = await publish(jiaAk, [entry('sv', '同步超长')]);
+      expectValidation(
+        await post(
+          'sync',
+          jiaAk,
+          syncBody(item.centralId, 1, '长'.repeat(256)),
+        ),
+      );
+      expect(await graphRow(item.centralId)).toMatchObject({
+        name: '同步超长',
+        version: 1,
+      });
+    });
+
+    it('sync：refs 201 条 → 400（ArrayMaxSize 200），行不动', async () => {
+      const [item] = await publish(jiaAk, [entry('sr', '同步超批')]);
+      const res = await post('sync', jiaAk, {
+        ...syncBody(item.centralId, 1, '同步超批'),
+        refs: Array.from({ length: 201 }, (_, i) => ({
+          nodeId: `n${i}`,
+          refCentralId: UNKNOWN_ID,
+          refName: 'x',
+        })),
+      });
+      expectValidation(res);
+      expect(await versionCount(item.centralId)).toBe(1);
     });
   });
 
@@ -545,9 +707,10 @@ describe('GraphLibraryController（工作流团队共享 spec 2026-12-28）', ()
       expect(log!.detail).toBe(`graphId=${item.centralId};version=2`);
     });
 
-    it('名字没变（同步不改名）不算重名 → 200', async () => {
+    it('名字没变（同步不改名）不算重名 → 200；别人的同名行不动（读库行，不看回包）', async () => {
       const [taken] = await publish(jiaAk, [entry('t', '已占用名甲')]);
       const [item] = await publish(jiaAk, [entry('same', '同名自留')]);
+      const takenBefore = await graphRow(taken.centralId);
       const res = await post(
         'sync',
         jiaAk,
@@ -558,7 +721,13 @@ describe('GraphLibraryController（工作流团队共享 spec 2026-12-28）', ()
       expect(asApiBody<{ version: number }>(res).data).toEqual({
         version: 2,
       });
-      expect(taken.version).toBe(1);
+      // 库行按值不变（终审修复 A10：原先断言的是 publish 回包里的常量 1）
+      expect(await graphRow(taken.centralId)).toEqual(takenBefore);
+      expect(await graphRow(item.centralId)).toMatchObject({
+        name: '同名自留',
+        description: '内容改了名字没改',
+        version: 2,
+      });
     });
 
     it('baseVersion 落后于中心 → 409 body 恰 {success:false, version, lastModifiedBy}；不落快照不落审计', async () => {
@@ -655,10 +824,30 @@ describe('GraphLibraryController（工作流团队共享 spec 2026-12-28）', ()
         lastModifiedByMemberId: jiaMemberId,
       });
     });
+
+    it('refs 指回自己这条 → 409 GRAPH_LIB_CLOSURE_CYCLE，行不动（终审修复 A8：桌面先拦环、这里纵深防御）', async () => {
+      const [item] = await publish(jiaAk, [entry('self', '同步自环')]);
+      const res = await post(
+        'sync',
+        yiAk,
+        syncBody(item.centralId, 1, '同步自环', {
+          refs: [
+            { nodeId: 'n1', refCentralId: item.centralId, refName: '同步自环' },
+          ],
+        }),
+      ).expect(409);
+      expectEnvelope(res, 409, '4090', CYCLE);
+      expect(await graphRow(item.centralId)).toMatchObject({
+        refsJson: '[]',
+        version: 1,
+        lastModifiedByMemberId: jiaMemberId,
+      });
+      expect(await versionCount(item.centralId)).toBe(1);
+    });
   });
 
   describe('POST /graph-library/delete（权限矩阵 + 被引用拒删）', () => {
-    it('member 删他人 → 403 且行保留、零 graphDelete 审计', async () => {
+    it('member 删他人 → 403（信封 code 4030、message 恰 service 文案）且行保留、零 graphDelete 审计', async () => {
       const [others] = await publish(jiaAk, [entry('o', '甲的工作流')]);
       const deleteBefore = await db.prisma.memberActionLog.count({
         where: { action: 'graphDelete' },
@@ -666,19 +855,48 @@ describe('GraphLibraryController（工作流团队共享 spec 2026-12-28）', ()
       const res = await post('delete', yiAk, { id: others.centralId }).expect(
         403,
       );
-      expect(res.status).toBe(403);
-      expect(asApiBody(res)).toMatchObject({
-        code: '4030',
-        success: false,
-        data: null,
-      });
-      expect(asApiBody(res).message.length).toBeGreaterThan(0);
+      expectEnvelope(
+        res,
+        403,
+        '4030',
+        '无权删除该工作流（仅创建者本人或 owner）',
+      );
       expect(await graphRow(others.centralId)).toBeTruthy();
       expect(
         await db.prisma.memberActionLog.count({
           where: { action: 'graphDelete' },
         }),
       ).toBe(deleteBefore);
+    });
+
+    it('并发双删同一条：恰一个 200、一个 404 GRAPH_LIB_NOT_FOUND（败者 deleteMany count=0，不再落意外错误——终审修复 A2）', async () => {
+      const [item] = await publish(jiaAk, [entry('dd', '并发双删')]);
+      const results = await Promise.all([
+        post('delete', jiaAk, { id: item.centralId }),
+        post('delete', ownerAk, { id: item.centralId }),
+      ]);
+      expect(results.map((r) => r.status).sort()).toEqual([200, 404]);
+      expectEnvelope(
+        results.find((r) => r.status === 404) as SupertestResponse,
+        404,
+        '4040',
+        NOT_FOUND,
+      );
+      expect(
+        asApiBody(results.find((r) => r.status === 200) as SupertestResponse)
+          .success,
+      ).toBe(true);
+      expect(await graphRow(item.centralId)).toBeNull();
+      expect(await versionCount(item.centralId)).toBe(0);
+      // 恰一条 graphDelete 审计（败者不落）
+      expect(
+        await db.prisma.memberActionLog.count({
+          where: {
+            action: 'graphDelete',
+            detail: { contains: item.centralId },
+          },
+        }),
+      ).toBe(1);
     });
 
     it('创建者删自己 → 成功：主行与版本行一并清 + graphDelete 审计（detail 携 graphId;version）', async () => {
@@ -804,7 +1022,7 @@ describe('GraphLibraryController（工作流团队共享 spec 2026-12-28）', ()
       ).expect(200);
     });
 
-    it('versions?graphId= → 倒序两行 {version,name,modifiedBy,modifiedAt}（不含 graphJson）', async () => {
+    it('versions?graphId= → 倒序两行 {version,name,modifiedBy,modifiedAt}（不含 graphJson；modifiedAt 是 ISO-8601 UTC 毫秒形——桌面端要解析，终审修复 A11）', async () => {
       const rows = asApiBody<Array<Record<string, unknown>>>(
         await get('versions', yiAk, { graphId }).expect(200),
       ).data;
@@ -813,19 +1031,30 @@ describe('GraphLibraryController（工作流团队共享 spec 2026-12-28）', ()
           version: 2,
           name: NAME_V2,
           modifiedBy: YI_NAME,
-          modifiedAt: expect.any(String) as string,
+          modifiedAt: expect.stringMatching(ISO_UTC) as string,
         },
         {
           version: 1,
           name: '版本链主图',
           modifiedBy: JIA_NAME,
-          modifiedAt: expect.any(String) as string,
+          modifiedAt: expect.stringMatching(ISO_UTC) as string,
         },
       ]);
       expect(rows.some((r) => 'graphJson' in r)).toBe(false);
+      // 与库行按值对上（Date#toISOString()），不是别的格式化
+      const stored = await db.prisma.centralGraphVersion.findMany({
+        where: { graphId },
+        orderBy: { version: 'desc' },
+      });
+      expect(rows.map((r) => r.modifiedAt)).toEqual(
+        stored.map((s) => s.modifiedAt.toISOString()),
+      );
+      expect(new Date(rows[0].modifiedAt as string).getTime()).toBe(
+        stored[0].modifiedAt.getTime(),
+      );
     });
 
-    it('version-get?graphId=&version= → 单版详情含 description/graphJson/refsJson', async () => {
+    it('version-get?graphId=&version= → 单版详情含 description/graphJson/refsJson（modifiedAt 同为 ISO-8601 UTC 毫秒形）', async () => {
       const body = asApiBody<Record<string, unknown>>(
         await get('version-get', yiAk, { graphId, version: 2 }).expect(200),
       );
@@ -836,8 +1065,12 @@ describe('GraphLibraryController（工作流团队共享 spec 2026-12-28）', ()
         graphJson: G2,
         refsJson: `[{"nodeId":"n1","refCentralId":"${subId}","refName":"版本链子图"}]`,
         modifiedBy: YI_NAME,
-        modifiedAt: expect.any(String) as string,
+        modifiedAt: expect.stringMatching(ISO_UTC) as string,
       });
+      const stored = await db.prisma.centralGraphVersion.findFirst({
+        where: { graphId, version: 2 },
+      });
+      expect(body.data.modifiedAt).toBe(stored!.modifiedAt.toISOString());
     });
 
     it('versions/version-get 图不存在、version-get 版本不存在 → 404 GRAPH_LIB_NOT_FOUND', async () => {
@@ -961,6 +1194,59 @@ describe('GraphLibraryController（工作流团队共享 spec 2026-12-28）', ()
       expect(await versionCount(item.centralId)).toBe(1);
     });
 
+    it('恢复目标版的名字已被别人占用 → 409 GRAPH_LIB_NAME_TAKEN，什么都不写、不落审计（终审修复 A3）', async () => {
+      // 甲发布「撞名foo」（v1）→ 同步改名「撞名bar」（v2）→ 乙发布「撞名foo」
+      // → 甲回滚到 v1 会把名字一起恢复成 foo——列表将出现两条 foo，破坏
+      // §6.3「名字是对齐键」；拒绝且甲那条停在 v2
+      const [a] = await publish(jiaAk, [entry('a', '撞名foo')]);
+      await post('sync', jiaAk, syncBody(a.centralId, 1, '撞名bar')).expect(
+        200,
+      );
+      const [b] = await publish(yiAk, [entry('b', '撞名foo')]);
+      const rbBefore = await db.prisma.memberActionLog.count({
+        where: { action: 'graphRollback' },
+      });
+      const before = await graphRow(a.centralId);
+      const res = await post('rollback', jiaAk, {
+        graphId: a.centralId,
+        targetVersion: 1,
+        expectedVersion: 2,
+      }).expect(409);
+      expectEnvelope(res, 409, '4090', NAME_TAKEN);
+      expect(await graphRow(a.centralId)).toEqual(before);
+      expect(await versionCount(a.centralId)).toBe(2);
+      expect(
+        await db.prisma.memberActionLog.count({
+          where: { action: 'graphRollback' },
+        }),
+      ).toBe(rbBefore);
+      // 列表里仍只有一个「撞名foo」——乙那条
+      const foo = (await listRows(yiAk)).filter((r) => r.name === '撞名foo');
+      expect(foo.map((r) => r.id)).toEqual([b.centralId]);
+    });
+
+    it('目标版的名字没被占用（别人后来改名让开）→ 回滚照常放行', async () => {
+      // 控制组：同名条目先改走，再回滚就不撞
+      const [a] = await publish(jiaAk, [entry('a', '让位foo')]);
+      await post('sync', jiaAk, syncBody(a.centralId, 1, '让位bar')).expect(
+        200,
+      );
+      const [b] = await publish(yiAk, [entry('b', '让位foo')]);
+      await post('sync', yiAk, syncBody(b.centralId, 1, '让位foo·乙改')).expect(
+        200,
+      );
+      const res = await post('rollback', jiaAk, {
+        graphId: a.centralId,
+        targetVersion: 1,
+        expectedVersion: 2,
+      }).expect(200);
+      expect(asApiBody<{ version: number }>(res).data).toEqual({ version: 3 });
+      expect(await graphRow(a.centralId)).toMatchObject({
+        name: '让位foo',
+        version: 3,
+      });
+    });
+
     it('目标版的引用目标已被删 → 404 GRAPH_LIB_NOT_FOUND，行不动、无快照无审计（裁定 P-28：闭包必须保持闭合）', async () => {
       const [a, b] = await publish(jiaAk, [
         entry('a', '闭包主图', {
@@ -1044,5 +1330,87 @@ describe('GraphLibraryController（工作流团队共享 spec 2026-12-28）', ()
       // MemberGuard authFail 审计 fire-and-forget——让出不污染后续断言
       await new Promise((resolve) => setTimeout(resolve, 100));
     });
+
+    /** 八端点负向鉴权面（终审修复 A4）：@TeamFace() 是逐处理器可选、类级
+     *  @Public()——任一端点漏标就匿名开放，此前只测了 list 一条。成员头两种
+     *  缺省形：无头 / 无效 AK，member.guard.ts 既有语义都是 401（本族端点全
+     *  无角色要求，403 不在这张表里） */
+    const ANONYMOUS_HEADERS: Array<[string, Record<string, string>]> = [
+      ['无成员头', bearer()],
+      ['无效成员 AK', { ...bearer(), 'X-Tianshu-Member': 'tsm-not-a-member' }],
+    ];
+    const ENDPOINT_FACES: Array<[string, () => request.Test]> = [
+      ['GET list', () => request(server).get('/graph-library/list')],
+      [
+        'GET get',
+        () =>
+          request(server).get('/graph-library/get').query({ id: UNKNOWN_ID }),
+      ],
+      [
+        'GET versions',
+        () =>
+          request(server)
+            .get('/graph-library/versions')
+            .query({ graphId: UNKNOWN_ID }),
+      ],
+      [
+        'GET version-get',
+        () =>
+          request(server)
+            .get('/graph-library/version-get')
+            .query({ graphId: UNKNOWN_ID, version: 1 }),
+      ],
+      [
+        'POST publish',
+        () =>
+          request(server)
+            .post('/graph-library/publish')
+            .send({ entries: [entry('a', '匿名发布')] }),
+      ],
+      [
+        'POST sync',
+        () =>
+          request(server)
+            .post('/graph-library/sync')
+            .send(syncBody(UNKNOWN_ID, 1, '匿名同步')),
+      ],
+      [
+        'POST delete',
+        () =>
+          request(server)
+            .post('/graph-library/delete')
+            .send({ id: UNKNOWN_ID }),
+      ],
+      [
+        'POST rollback',
+        () =>
+          request(server).post('/graph-library/rollback').send({
+            graphId: UNKNOWN_ID,
+            targetVersion: 1,
+            expectedVersion: 1,
+          }),
+      ],
+    ];
+    const ANONYMOUS_CASES = ENDPOINT_FACES.flatMap(([face, send]) =>
+      ANONYMOUS_HEADERS.map(
+        ([variant, headers]) =>
+          [`${face} · ${variant}`, send, headers] as const,
+      ),
+    );
+
+    it.each(ANONYMOUS_CASES)(
+      '%s → 401（信封 code 4010）',
+      async (_label, send, headers) => {
+        const res = await send().set(headers).expect(401);
+        expect(res.body).toMatchObject({
+          code: '4010',
+          success: false,
+          data: null,
+        });
+        // authFail 审计 fire-and-forget（同 IP 同分钟节流 10 条——超量静默
+        // 丢弃，不影响 401 裁决）——让出不污染后续断言
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      },
+    );
   });
 });

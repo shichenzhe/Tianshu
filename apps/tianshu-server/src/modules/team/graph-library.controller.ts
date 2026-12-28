@@ -21,6 +21,7 @@ import {
 } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
   ArrayMinSize,
   IsArray,
   IsBoolean,
@@ -28,6 +29,7 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  MaxLength,
   Min,
   ValidateNested,
 } from 'class-validator';
@@ -45,6 +47,7 @@ import type { MemberContext } from 'src/commons/auth/guard/member.guard';
 import { ApiWrappedOk } from 'src/commons/swagger/wrapped-response';
 import { VersionConflictError, type MemberActor } from './central-case.service';
 import {
+  GraphClosureCycleError,
   GraphInUseError,
   GraphLibraryForbiddenError,
   GraphLibraryNotFoundError,
@@ -55,6 +58,15 @@ import {
 import { TeamMemberService } from './team-member.service';
 import { TeamStatusFilter } from './team-status.filter';
 
+/** 入参长度上限（终审修复 A7）：短字符串（名字 / clientKey / nodeId / id
+ *  等）与 graph-save 的 name 同口径 255；描述 2000；graphJson 200 万字符
+ *  （真正的硬顶是 Fastify bodyLimit 16 MiB——逐字段上限是纵深防御）；数组
+ *  （发布批 / 引用边）200 项 */
+const SHORT_TEXT_MAX = 255;
+const DESCRIPTION_MAX = 2000;
+const GRAPH_JSON_MAX = 2_000_000;
+const ARRAY_MAX = 200;
+
 /** 发布载荷的引用边（协议 GraphLibraryPublishRef 同形）：clientKey 与
  *  refCentralId 恰其一——批内新建的用 clientKey，已在中心的用 refCentralId
  *  （设计 §6.2.4；「恰其一」在 service 判，不合法是 400） */
@@ -62,11 +74,13 @@ export class GraphPublishRefDto {
   @ApiProperty({ description: '本图内引用节点（subflow / iterate）的节点 id' })
   @IsString()
   @IsNotEmpty()
+  @MaxLength(SHORT_TEXT_MAX)
   nodeId: string;
 
   @ApiProperty({ description: '被引用工作流名（展示用冗余，随边落库）' })
   @IsString()
   @IsNotEmpty()
+  @MaxLength(SHORT_TEXT_MAX)
   refName: string;
 
   @ApiPropertyOptional({
@@ -75,6 +89,7 @@ export class GraphPublishRefDto {
   })
   @IsOptional()
   @IsString()
+  @MaxLength(SHORT_TEXT_MAX)
   clientKey?: string;
 
   @ApiPropertyOptional({
@@ -83,6 +98,7 @@ export class GraphPublishRefDto {
   })
   @IsOptional()
   @IsString()
+  @MaxLength(SHORT_TEXT_MAX)
   refCentralId?: string;
 }
 
@@ -93,6 +109,7 @@ export class GraphPublishEntryDto {
   })
   @IsString()
   @IsNotEmpty()
+  @MaxLength(SHORT_TEXT_MAX)
   clientKey: string;
 
   @ApiProperty({
@@ -100,16 +117,24 @@ export class GraphPublishEntryDto {
   })
   @IsString()
   @IsNotEmpty()
+  @MaxLength(SHORT_TEXT_MAX)
   name: string;
 
-  @ApiProperty({ description: '描述（可缺省/null）', required: false })
+  @ApiPropertyOptional({
+    description: '描述（可缺省/null）',
+    type: String,
+    nullable: true,
+    required: false,
+  })
   @IsOptional()
   @IsString()
+  @MaxLength(DESCRIPTION_MAX)
   description?: string | null;
 
   @ApiProperty({ description: '图定义 JSON 文本（非空）' })
   @IsString()
   @IsNotEmpty()
+  @MaxLength(GRAPH_JSON_MAX)
   graphJson: string;
 
   @ApiProperty({
@@ -117,6 +142,7 @@ export class GraphPublishEntryDto {
     type: [GraphPublishRefDto],
   })
   @IsArray()
+  @ArrayMaxSize(ARRAY_MAX)
   @ValidateNested({ each: true })
   @Type(() => GraphPublishRefDto)
   refs: GraphPublishRefDto[];
@@ -130,6 +156,7 @@ export class GraphPublishDto {
   })
   @IsArray()
   @ArrayMinSize(1)
+  @ArrayMaxSize(ARRAY_MAX)
   @ValidateNested({ each: true })
   @Type(() => GraphPublishEntryDto)
   entries: GraphPublishEntryDto[];
@@ -140,16 +167,19 @@ export class GraphSyncRefDto {
   @ApiProperty({ description: '本图内引用节点的节点 id' })
   @IsString()
   @IsNotEmpty()
+  @MaxLength(SHORT_TEXT_MAX)
   nodeId: string;
 
   @ApiProperty({ description: '被引用的中心条目 id（必须已在中心）' })
   @IsString()
   @IsNotEmpty()
+  @MaxLength(SHORT_TEXT_MAX)
   refCentralId: string;
 
   @ApiProperty({ description: '被引用工作流名（展示用冗余）' })
   @IsString()
   @IsNotEmpty()
+  @MaxLength(SHORT_TEXT_MAX)
   refName: string;
 }
 
@@ -158,6 +188,7 @@ export class GraphSyncDto {
   @ApiProperty({ description: '中心条目 id（uuid）' })
   @IsString()
   @IsNotEmpty()
+  @MaxLength(SHORT_TEXT_MAX)
   centralId: string;
 
   @ApiProperty({ description: '镜像所持的中心版本（乐观锁基准）' })
@@ -168,20 +199,29 @@ export class GraphSyncDto {
   @ApiProperty({ description: '工作流名（非空）' })
   @IsString()
   @IsNotEmpty()
+  @MaxLength(SHORT_TEXT_MAX)
   name: string;
 
-  @ApiProperty({ description: '描述（可缺省/null）', required: false })
+  @ApiPropertyOptional({
+    description: '描述（可缺省/null）',
+    type: String,
+    nullable: true,
+    required: false,
+  })
   @IsOptional()
   @IsString()
+  @MaxLength(DESCRIPTION_MAX)
   description?: string | null;
 
   @ApiProperty({ description: '图定义 JSON 文本（非空）' })
   @IsString()
   @IsNotEmpty()
+  @MaxLength(GRAPH_JSON_MAX)
   graphJson: string;
 
   @ApiProperty({ description: '引用边（可为空数组）', type: [GraphSyncRefDto] })
   @IsArray()
+  @ArrayMaxSize(ARRAY_MAX)
   @ValidateNested({ each: true })
   @Type(() => GraphSyncRefDto)
   refs: GraphSyncRefDto[];
@@ -200,6 +240,7 @@ export class GraphDeleteDto {
   @ApiProperty({ description: '中心条目 id（uuid）' })
   @IsString()
   @IsNotEmpty()
+  @MaxLength(SHORT_TEXT_MAX)
   id: string;
 }
 
@@ -208,6 +249,7 @@ export class GraphRollbackDto {
   @ApiProperty({ description: '中心条目 id（uuid）' })
   @IsString()
   @IsNotEmpty()
+  @MaxLength(SHORT_TEXT_MAX)
   graphId: string;
 
   @ApiProperty({ description: '目标版本号（历史只增，取既有快照）' })
@@ -226,6 +268,7 @@ export class GraphGetDto {
   @ApiProperty({ description: '中心条目 id（uuid）' })
   @IsString()
   @IsNotEmpty()
+  @MaxLength(SHORT_TEXT_MAX)
   id: string;
 }
 
@@ -234,6 +277,7 @@ export class GraphVersionsDto {
   @ApiProperty({ description: '中心条目 id（uuid）' })
   @IsString()
   @IsNotEmpty()
+  @MaxLength(SHORT_TEXT_MAX)
   graphId: string;
 }
 
@@ -242,6 +286,7 @@ export class GraphVersionGetDto {
   @ApiProperty({ description: '中心条目 id（uuid）' })
   @IsString()
   @IsNotEmpty()
+  @MaxLength(SHORT_TEXT_MAX)
   graphId: string;
 
   @ApiProperty({ description: '版本号' })
@@ -278,8 +323,10 @@ const ENTRY_PROPERTIES = {
  *   与 caseLibrary 不同：本族**写面不存在同样 404**，sync 的 detach 依赖它）；
  * - 409=乐观锁败者（VersionConflictError → 载荷型 ConflictException，body 恰
  *   {success:false, version, lastModifiedBy} 三键）/ 同名（GRAPH_LIB_NAME_TAKEN，
- *   普通信封）/ 被引用拒删（GRAPH_LIB_IN_USE，普通信封）——明细不随信封走
- *   （裁定 P-27），桌面从 list 的 refsJson 自行推导显示用的名字；
+ *   普通信封）/ 被引用拒删（GRAPH_LIB_IN_USE，普通信封）/ 自引用边
+ *   （GRAPH_LIB_CLOSURE_CYCLE，普通信封——桌面先拦环，这里是纵深防御）——
+ *   明细不随信封走（裁定 P-27），桌面从 list 的 refsJson 自行推导显示用的
+ *   名字；
  * - 403=delete 越权（member 既非创建者亦非 owner）；
  * - 400=引用边形状不合法（客户端 bug 路径——闭包解析在桌面主进程）。
  * 无 publish 直通（发布必经桌面主进程编排口，设计 §5.2）。审计：publish /
@@ -500,9 +547,10 @@ export class GraphLibraryController {
   }
 
   /** 域错误翻译（全端点共用）：不存在→404（message 恰错误码）、乐观锁败者
-   *  →载荷型 ConflictException（filter 直出恰三键 409）、同名 / 被引用→409
-   *  普通信封、删除越权→403、坏引用边→400；未知错误原样上抛落全局兜底。
-   *  三个 Graph*Error 的 message 即线上错误码，直接作 HttpException 文案。 */
+   *  →载荷型 ConflictException（filter 直出恰三键 409）、同名 / 被引用 / 自
+   *  引用边→409 普通信封（message 恰错误码）、删除越权→403、坏引用边→400；
+   *  未知错误原样上抛落全局兜底。Graph*Error 的 message 即线上错误码，直接作
+   *  HttpException 文案。 */
   private rethrow(e: unknown): never {
     if (e instanceof GraphLibraryNotFoundError) {
       throw new NotFoundException(e.message);
@@ -513,7 +561,11 @@ export class GraphLibraryController {
         lastModifiedBy: e.lastModifiedBy,
       });
     }
-    if (e instanceof GraphNameTakenError || e instanceof GraphInUseError) {
+    if (
+      e instanceof GraphNameTakenError ||
+      e instanceof GraphInUseError ||
+      e instanceof GraphClosureCycleError
+    ) {
       throw new ConflictException(e.message);
     }
     if (e instanceof GraphLibraryForbiddenError) {

@@ -12306,8 +12306,9 @@
             "description": "工作流名（非空；不与中心既有条目同名，设计 §6.3）"
           },
           "description": {
-            "type": "object",
-            "description": "描述（可缺省/null）"
+            "type": "string",
+            "description": "描述（可缺省/null）",
+            "nullable": true
           },
           "graphJson": {
             "type": "string",
@@ -12381,8 +12382,9 @@
             "description": "工作流名（非空）"
           },
           "description": {
-            "type": "object",
-            "description": "描述（可缺省/null）"
+            "type": "string",
+            "description": "描述（可缺省/null）",
+            "nullable": true
           },
           "graphJson": {
             "type": "string",

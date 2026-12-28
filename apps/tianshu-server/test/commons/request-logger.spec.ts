@@ -10,6 +10,9 @@ import { RequestLoggerInterceptor } from 'src/commons/web/interceptor/request-lo
  * 响应体（及请求体）中 apiKey/authKey/token/accessToken/refreshToken 键值
  * 打码为 ***——日志落盘旋转保留 7 天，不可回传明文。拦截器直构（LoggerFactory
  * 替身捕获 info 调用），不经 Nest 测试模块。
+ * 图体面（工作流团队共享批终审修复 A1，2026-12-29）：graph-library 的
+ * publish / sync 请求体与 get / version-get 响应含整份 graphJson（密钥藏在
+ * JSON 字符串里，键名打码盖不住）——只记长度 + sha256 摘要。
  */
 
 interface CapturedLog {
@@ -61,10 +64,11 @@ function buildContext(
   } as unknown as ExecutionContext;
 }
 
-/** 跑一轮拦截：返回 {请求行 JSON, 响应行 JSON, 响应体对象}（各取首条 info）。
- *  JSON.parse any 链在解析咽喉点单跳收窄（日志行形状由拦截器序列化逻辑决定，
- *  断言面字段逐一入注解——形状漂移由下游 expect red 兜底）；D=响应体 data
- *  载荷形状、B=请求体形状，需字段访问处传入，默认 unknown/Record。 */
+/** 跑一轮拦截：返回 {请求行 JSON, 响应行 JSON, 响应体对象, 全部日志行}（各取
+ *  首条 info）。JSON.parse any 链在解析咽喉点单跳收窄（日志行形状由拦截器
+ *  序列化逻辑决定，断言面字段逐一入注解——形状漂移由下游 expect red 兜底）；
+ *  D=响应体 data 载荷形状、B=请求体形状，需字段访问处传入，默认 unknown/
+ *  Record。 */
 async function runOnce<D = unknown, B = Record<string, unknown>>(
   request: Partial<FastifyRequest>,
   responseData: unknown,
@@ -72,6 +76,7 @@ async function runOnce<D = unknown, B = Record<string, unknown>>(
   requestLog: RequestLogLine<B>;
   responseLog: ResponseLogLine;
   responseBody: ResponseBody<D> | undefined;
+  logs: CapturedLog[];
 }> {
   const { interceptor, logs } = buildInterceptor();
   await firstValueFrom(
@@ -85,13 +90,23 @@ async function runOnce<D = unknown, B = Record<string, unknown>>(
   const responseLog = JSON.parse(
     logs.filter((l) => l.message.includes('response'))[0].message,
   ) as ResponseLogLine;
-  // response 字段为 sanitize 后的 JSON 字符串（未截断时可回解）
+  // response 字段为 sanitize 后的 JSON 字符串（未截断时可回解；图体路径的
+  // 摘要行不是 JSON——回解失败按「无响应体对象」处理，断言面看原字符串）
   const responseBody =
     typeof responseLog.response === 'string' &&
     responseLog.response.length < 4096
-      ? (JSON.parse(responseLog.response) as ResponseBody<D>)
+      ? parseJsonSafe<ResponseBody<D>>(responseLog.response)
       : undefined;
-  return { requestLog, responseLog, responseBody };
+  return { requestLog, responseLog, responseBody, logs };
+}
+
+/** JSON 回解（失败回 undefined——摘要行 / 截断行等非 JSON 形状） */
+function parseJsonSafe<T>(text: string): T | undefined {
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    return undefined;
+  }
 }
 
 describe('RequestLoggerInterceptor 凭据脱敏', () => {
@@ -353,5 +368,111 @@ describe('RequestLoggerInterceptor 凭据脱敏', () => {
       big,
     );
     expect((responseLog.response as string).length).toBe(4096);
+  });
+
+  /** 图体夹具：graphJson 是 JSON 字符串——token 藏在字符串里，键名打码盖不住 */
+  const EMBEDDED_TOKEN = 'sk-graph-embedded-secret';
+  const GRAPH_WITH_SECRET = JSON.stringify({
+    nodes: [
+      {
+        id: 'n1',
+        kind: 'http',
+        auth: { type: 'bearer', token: EMBEDDED_TOKEN },
+      },
+    ],
+    edges: [],
+  });
+  const PAYLOAD_DIGEST_LINE = /^<payload \d+B 摘要 [0-9a-f]{8}>$/;
+
+  it.each(['publish', 'sync'])(
+    'graph-library/%s 请求体只记摘要：graphJson 内嵌的 token 不落日志（工作流团队共享终审 A1）',
+    async (face) => {
+      const body =
+        face === 'publish'
+          ? {
+              entries: [
+                {
+                  clientKey: '1',
+                  name: '父流程',
+                  graphJson: GRAPH_WITH_SECRET,
+                },
+              ],
+            }
+          : {
+              centralId: 'c-1',
+              baseVersion: 1,
+              name: '父流程',
+              graphJson: GRAPH_WITH_SECRET,
+            };
+      const { requestLog, logs } = await runOnce<unknown, string>(
+        {
+          method: 'POST',
+          url: `/graph-library/${face}`,
+          body,
+          headers: {},
+        },
+        { code: '2000', success: true, data: {} },
+      );
+      expect(requestLog.body).toMatch(PAYLOAD_DIGEST_LINE);
+      // 整轮日志（请求行 + 响应行）都不含密钥与图体内容
+      const all = JSON.stringify(logs);
+      expect(all).not.toContain(EMBEDDED_TOKEN);
+      expect(all).not.toContain('父流程');
+    },
+  );
+
+  it.each([
+    '/graph-library/get?id=c-1',
+    '/graph-library/version-get?id=c-1&version=2',
+  ])(
+    '%s 响应只记摘要：graphJson 开头的 token 不落日志（截断的前 4096 字恰是图体开头）',
+    async (url) => {
+      const { responseLog, logs } = await runOnce(
+        { method: 'GET', url, headers: {} },
+        {
+          code: '2000',
+          success: true,
+          data: { id: 'c-1', name: '父流程', graphJson: GRAPH_WITH_SECRET },
+        },
+      );
+      expect(responseLog.response).toMatch(PAYLOAD_DIGEST_LINE);
+      const all = JSON.stringify(logs);
+      expect(all).not.toContain(EMBEDDED_TOKEN);
+      expect(all).not.toContain('父流程');
+    },
+  );
+
+  it('摘要规则只盖图体路径：list / versions 响应照旧打码记录，带查询串的 publish / get 照样命中', async () => {
+    // list 响应不含 graphJson——照旧是 JSON 文本（可回解）
+    const listed = await runOnce<Array<{ name: string }>>(
+      { method: 'GET', url: '/graph-library/list', headers: {} },
+      { code: '2000', success: true, data: [{ id: 'c-1', name: '列表行' }] },
+    );
+    expect(listed.responseBody!.data[0].name).toBe('列表行');
+    // versions 响应同为无图体的 JSON
+    const versions = await runOnce<Array<{ version: number }>>(
+      {
+        method: 'GET',
+        url: '/graph-library/versions?graphId=c-1',
+        headers: {},
+      },
+      { code: '2000', success: true, data: [{ version: 1 }] },
+    );
+    expect(versions.responseBody!.data[0].version).toBe(1);
+    // 路径判定锚在段尾：带查询串照样命中、同名前缀的别的段不误伤
+    const withQuery = await runOnce(
+      {
+        method: 'POST',
+        url: '/graph-library/publish?source=test',
+        headers: {},
+      },
+      { code: '2000', success: true, data: {} },
+    );
+    expect(withQuery.requestLog.body).toMatch(PAYLOAD_DIGEST_LINE);
+    const prefixed = await runOnce(
+      { method: 'GET', url: '/graph-library/getX?id=c-1', headers: {} },
+      { code: '2000', success: true, data: { id: 'c-1' } },
+    );
+    expect(prefixed.responseBody!.data).toEqual({ id: 'c-1' });
   });
 });

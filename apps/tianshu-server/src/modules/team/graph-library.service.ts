@@ -77,9 +77,23 @@ export class GraphRefsInvalidError extends Error {
   }
 }
 
+/** 自引用边（publish 的 clientKey 指回自己那条 / sync 的边指向自己）→ 409
+ *  GRAPH_LIB_CLOSURE_CYCLE。桌面编排口在闭包解析时先拦环（设计 §6.1.3），
+ *  这里是纵深防御——自环落库后拉取方的引用重写会把节点指回自己那张图 */
+export class GraphClosureCycleError extends Error {
+  constructor() {
+    super('GRAPH_LIB_CLOSURE_CYCLE');
+    this.name = 'GraphClosureCycleError';
+  }
+}
+
 /** 写径审计动作（全部已入 TEAM_ACTIVITY_ACTIONS 白名单，P-12b） */
 export type GraphAuditAction =
   'graphPublish' | 'graphSync' | 'graphDelete' | 'graphRollback';
+
+/** 列表行读取面：主行去掉 graphJson 的投影（list 的 omit 产物；get 的整行
+ *  可直接传入——结构子类型） */
+type GraphListRow = Omit<CentralGraph, 'graphJson'>;
 
 /** 版本化内容面：主行与版本快照同形的四字段（publish 建 v1 / sync 整份换 /
  *  rollback 从目标版快照还原都走这一个形状） */
@@ -156,8 +170,8 @@ function rejectDuplicateNames(entries: PublishEntryInput[]): void {
   if (duplicated.length > 0) throw new GraphNameTakenError(duplicated);
 }
 
-/** 批内单项 → 计划项：引用边换算成中心边（clientKey → uuid / refCentralId
- *  原样）并按协议键序序列化为 refsJson；形状不合法在此抛 400 */
+/** 批内单项 → 计划项：引用边换算成中心边并按协议键序序列化为 refsJson；
+ *  自引用边与形状不合法在此拒 */
 function planEntry(
   entry: PublishEntryInput,
   keyToId: Map<string, string>,
@@ -169,12 +183,25 @@ function planEntry(
     description: entry.description ?? null,
     graphJson: entry.graphJson,
     refsJson: JSON.stringify(
-      entry.refs.map((ref) => ({
-        nodeId: ref.nodeId,
-        refCentralId: resolveRefTarget(ref, keyToId),
-        refName: ref.refName,
-      })),
+      entry.refs.map((ref) => storedRefOf(entry.clientKey, ref, keyToId)),
     ),
+  };
+}
+
+/** 批内单项的一条引用边 → 中心边：自引用先拒（终审修复 A8，纵深防御——桌面
+ *  闭包解析先拦环；ref 的 clientKey 指回本条即自环。refCentralId 形在
+ *  publish 拿不到自己的 uuid，无需判，sync 的自指在 checkSync 另判），再
+ *  clientKey → uuid / refCentralId 原样（形状不合法在此抛 400） */
+function storedRefOf(
+  entryKey: string,
+  ref: GraphLibraryPublishRef,
+  keyToId: Map<string, string>,
+): GraphLibraryStoredRef {
+  if (ref.clientKey === entryKey) throw new GraphClosureCycleError();
+  return {
+    nodeId: ref.nodeId,
+    refCentralId: resolveRefTarget(ref, keyToId),
+    refName: ref.refName,
   };
 }
 
@@ -255,8 +282,9 @@ function contentOf(row: GraphContent): GraphContent {
  * 通道 / capability 归控制器与协议包；结构照 CentralCaseService）。乐观锁=
  * version 条件更新恰一行，count=0 按现值抛 VersionConflictError（displayName
  * 归因，复用 central-case 的错误类——通道层同一套翻译）；主写径（建行+快照 /
- * 升版+快照 / 删行+版本级联）事务一体；publish 整批一个事务（全成或全不成，
- * 裁定 P-15）；审计经 TeamMemberService.logAction 落活动流；displayName 经
+ * 升版+快照 / 删行+版本级联——删除的鉴权读与 IN_USE 读同在事务内）事务一体；
+ * publish 整批一个事务（全成或全不成，裁定 P-15）；审计经
+ * TeamMemberService.logAction 落活动流；displayName 经
  * member-display 批量取回（防 N+1，硬删成员回落占位名）。
  *
  * 与 CentralCaseService 的差异：无软租约（编辑发生在本地镜像，设计 §5.1）；
@@ -271,11 +299,13 @@ export class GraphLibraryService {
   ) {}
 
   /** 列表（lastModifiedAt 倒序，同值按 id 倒序——同批发布的时间戳相同，
-   *  次键让次序确定，裁定 P-29）：不含 graphJson（列表面瘦身）；refsJson 原样
+   *  次键让次序确定，裁定 P-29）：不含 graphJson（列表面瘦身——查询面
+   *  omit 不取整列，图体远大于列表所需，终审修复 A5）；refsJson 原样
    *  带出——桌面据它推导引用方 / 被引用方（裁定 P-27） */
   async list(): Promise<GraphLibraryEntry[]> {
     const rows = await this.prisma.centralGraph.findMany({
       orderBy: [{ lastModifiedAt: 'desc' }, { id: 'desc' }],
+      omit: { graphJson: true },
     });
     const names = await this.nameMapOf(rows);
     return rows.map((row) => this.toEntry(row, names));
@@ -326,14 +356,15 @@ export class GraphLibraryService {
   }
 
   /** 同步前置校验（事务内定序）：改名不撞他人（排除自身，409 NAME_TAKEN）→
-   *  引用目标都在（404）→ baseVersion 落后即冲突（三键 409；force 只跳过
-   *  这一道） */
+   *  边不指向自己（409 CLOSURE_CYCLE，终审修复 A8）→ 引用目标都在（404）→
+   *  baseVersion 落后即冲突（三键 409；force 只跳过这一道） */
   private async checkSync(
     tx: Prisma.TransactionClient,
     payload: SyncInput,
     current: CentralGraph,
   ): Promise<void> {
     await this.rejectTakenNames(tx, [payload.name], payload.centralId);
+    this.rejectSelfRefs(payload);
     await this.rejectDanglingRefs(
       tx,
       payload.refs.map((ref) => ref.refCentralId),
@@ -346,25 +377,46 @@ export class GraphLibraryService {
     }
   }
 
-  /** 删除（member 仅删自己创建的，owner 任意）：未知 404 → 越权 403 → 被引用
-   *  （其他条目的引用边指向它）409 IN_USE；主行 + 版本快照事务级联硬删
-   *  （无外键，手动清）；审计 graphDelete（detail 记删除时的版本号） */
-  async deleteGraph(id: string, by: MemberActor): Promise<void> {
-    const row = await this.prisma.centralGraph.findUnique({ where: { id } });
-    if (!row) throw new GraphLibraryNotFoundError();
-    if (by.role !== 'owner' && row.createdByMemberId !== by.memberId) {
-      throw new GraphLibraryForbiddenError();
+  /** 同步的自引用边：refs 里有边指回自己这条即自环（桌面先拦，纵深防御） */
+  private rejectSelfRefs(payload: SyncInput): void {
+    if (payload.refs.some((ref) => ref.refCentralId === payload.centralId)) {
+      throw new GraphClosureCycleError();
     }
-    await this.rejectInUse(id);
-    await this.prisma.$transaction(async (tx) => {
-      await tx.centralGraph.delete({ where: { id } });
-      await tx.centralGraphVersion.deleteMany({ where: { graphId: id } });
-    });
+  }
+
+  /** 删除（member 仅删自己创建的，owner 任意）：未知 404 → 越权 403 → 被引用
+   *  （其他条目的引用边指向它）409 IN_USE；鉴权读 + IN_USE 读 + 删除同一事务
+   *  （终审修复 A2：IN_USE 读在事务外时，并发 sync 能让父图的引用边指向已删
+   *  条目）；主行 + 版本快照事务级联硬删（无外键，手动清）；并发双删的败者
+   *  deleteMany count=0 → 404；审计 graphDelete 在事务后（detail 记删除时的
+   *  版本号） */
+  async deleteGraph(id: string, by: MemberActor): Promise<void> {
+    const row = await this.prisma.$transaction((tx) =>
+      this.deleteInTx(tx, id, by),
+    );
     await this.logAudit(
       by,
       'graphDelete',
       `graphId=${id};version=${row.version}`,
     );
+  }
+
+  /** 删除事务体：行在（404）→ 越权（403）→ 被引用（409）→ 主行 deleteMany
+   *  （count=0 即并发双删的败者，404）→ 版本快照级联 */
+  private async deleteInTx(
+    tx: Prisma.TransactionClient,
+    id: string,
+    by: MemberActor,
+  ): Promise<CentralGraph> {
+    const row = await this.requireRow(tx, id);
+    if (by.role !== 'owner' && row.createdByMemberId !== by.memberId) {
+      throw new GraphLibraryForbiddenError();
+    }
+    await this.rejectInUse(tx, id);
+    const deleted = await tx.centralGraph.deleteMany({ where: { id } });
+    if (deleted.count === 0) throw new GraphLibraryNotFoundError();
+    await tx.centralGraphVersion.deleteMany({ where: { graphId: id } });
+    return row;
   }
 
   /** 版本链（倒序，append-only 快照只读面）：不含 graphJson；图不存在 404 */
@@ -426,9 +478,11 @@ export class GraphLibraryService {
     return { version };
   }
 
-  /** 回滚事务体：图与目标版快照都必须在场（404）→ 目标版的引用目标也都
-   *  还在（404，裁定 P-28——闭包必须保持闭合，与 publish / sync 同一不变量）
-   *  → 以目标版内容条件升版；任一道拒时一行未写 */
+  /** 回滚事务体：图与目标版快照都必须在场（404）→ 恢复目标版的名字不撞
+   *  他人（409 NAME_TAKEN，终审修复 A3——回滚会把名字一起恢复，别人占了
+   *  同名时不写；设计 §6.3「名字是对齐键」）→ 目标版的引用目标也都还在
+   *  （404，裁定 P-28——闭包必须保持闭合，与 publish / sync 同一不变量）→
+   *  以目标版内容条件升版；任一道拒时一行未写、不落审计 */
   private async restoreVersion(
     tx: Prisma.TransactionClient,
     graphId: string,
@@ -438,6 +492,7 @@ export class GraphLibraryService {
   ): Promise<number> {
     await this.requireRow(tx, graphId);
     const target = await this.requireVersion(tx, graphId, targetVersion);
+    await this.rejectTakenNames(tx, [target.name], graphId);
     await this.rejectDanglingRefs(tx, refIdsOf(target.refsJson));
     return this.bumpVersion(
       tx,
@@ -545,9 +600,13 @@ export class GraphLibraryService {
   }
 
   /** 被引用拒删：引用边是 JSON 列（无索引可走），取全部其他条目解析后判
-   *  refCentralId 命中——中心库条目量级小，全表扫即可 */
-  private async rejectInUse(id: string): Promise<void> {
-    const others = await this.prisma.centralGraph.findMany({
+   *  refCentralId 命中——中心库条目量级小，全表扫即可。必须走删除事务的
+   *  tx（终审修复 A2：与删除同事务，读到的引用边与删除之间插不进并发 sync） */
+  private async rejectInUse(
+    tx: Prisma.TransactionClient,
+    id: string,
+  ): Promise<void> {
+    const others = await tx.centralGraph.findMany({
       where: { id: { not: id } },
       select: { name: true, refsJson: true },
     });
@@ -675,7 +734,7 @@ export class GraphLibraryService {
   }
 
   /** 创建人 + 修改人 displayName 批量取回（一次 where id in 防 N+1） */
-  private nameMapOf(rows: CentralGraph[]): Promise<Map<string, string>> {
+  private nameMapOf(rows: GraphListRow[]): Promise<Map<string, string>> {
     return fetchDisplayNameMap(
       this.prisma,
       rows.flatMap((row) => [
@@ -686,9 +745,9 @@ export class GraphLibraryService {
   }
 
   /** 主行 → 列表行（时间转 ISO 字符串——协议 GraphLibraryEntry 的线上形状；
-   *  成员硬删后回落占位名） */
+   *  成员硬删后回落占位名）。入参是去掉 graphJson 的投影——列表行本就不带图体 */
   private toEntry(
-    row: CentralGraph,
+    row: GraphListRow,
     names: Map<string, string>,
   ): GraphLibraryEntry {
     return {

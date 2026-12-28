@@ -191,11 +191,14 @@ describe("ipc-channels uitest 域通道（T9 装配）", () => {
     "uitest:harList",
     // 概览（DR 批4）：入参 { workspaceId, days }，出参整份概览
     "uitest:overview",
+    // 删该用例的 HAR 录制（清欠批 2026-12-28）：入参 (caseId[, fileName])，
+    // fileName 缺省清空该用例全部
+    "uitest:harDelete",
   ] as const;
 
-  it("invoke 放行 uitest 四十一通道（CRUD 四 + 用例查 + 重放 + 运行查一 + 截图预览 + trace 读（批 5 EN13）+ 用例运行统计（DR 批1 Task 7，取代抖动聚合）+ 设基线 + 凭据三 + 导出 spec + 中心库编排三 + 团队凭据上传 + 录制四 + 上传拾取（PA 批 4b）+ 目录与本地字段七（DR 批1 Task 4）+ 复制用例（DR 批1 Task 5）+ 批量运行二（DR 批1 Task 8）+ 运行记录查询与清理（DR 批2）+ 详情页四（DR 批3）+ 概览（DR 批4））", () => {
+  it("invoke 放行 uitest 四十二通道（CRUD 四 + 用例查 + 重放 + 运行查一 + 截图预览 + trace 读（批 5 EN13）+ 用例运行统计（DR 批1 Task 7，取代抖动聚合）+ 设基线 + 凭据三 + 导出 spec + 中心库编排三 + 团队凭据上传 + 录制四 + 上传拾取（PA 批 4b）+ 目录与本地字段七（DR 批1 Task 4）+ 复制用例（DR 批1 Task 5）+ 批量运行二（DR 批1 Task 8）+ 运行记录查询与清理（DR 批2）+ 详情页四（DR 批3）+ 概览（DR 批4）+ HAR 删除（清欠批 2026-12-28））", () => {
     // 清单长度与用例名里的计数一致（少登记一项名字就成了空话）
-    expect(UITEST_INVOKE).toHaveLength(41);
+    expect(UITEST_INVOKE).toHaveLength(42);
     for (const ch of UITEST_INVOKE) {
       expect(IPC_INVOKE_ALLOWLIST).toContain(ch);
       expect(isInvokeAllowed(ch)).toBe(true);

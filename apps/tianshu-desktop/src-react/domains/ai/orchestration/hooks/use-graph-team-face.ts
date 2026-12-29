@@ -9,8 +9,9 @@
  *   onPullUpdate（拉取更新）、onCentralVersions（中心版本链对话框，Task 9）都已接线；
  *   镜像状态在不在手（mirrorStatusKnown，裁定 P-59）与在途的拉取更新是哪一行也交给表格。
  * - 拉取入口 openPull：没连接 / 旧服务端在按钮处 toast（lib/graph-team-messages），
- *   有连接才开框。镜像状态行表、它在不在手、重取入口经页面交给拉取对话框（对话框不另起
- *   查询、不读缓存）：不可用时 fail-closed。
+ *   有连接才开框；连接掉线（清单读完且没有连接）时 pullOpen 复位——页面那一拍按闸卸掉
+ *   对话框、不经 closePull，不复位的话连接回来会不请自来地重新弹出。镜像状态行表、它在不在
+ *   手、重取入口经页面交给拉取对话框（对话框不另起查询、不读缓存）：不可用时 fail-closed。
  * - 中心版本链 open（Task 9，裁定 P-54）：centralId 取镜像状态行——不是镜像行就什么都
  *   不做（纯本地行的菜单里本来没有这一项）；连接前置同其它团队动作（没连接 / 旧服务端
  *   toast，清单还在读时静默）；开框请求带着那一行的「⋯」触发器作关框后的焦点去向。
@@ -21,7 +22,7 @@
  *   拉取更新 / 拉取对话框各数据面自己 useTranslation(["chat"])——同一个 i18n 实例、
  *   同一份资源，不是第二套翻译。
  */
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { TFunction } from "i18next";
 import type { GraphRecord } from "../api/orchestration.api";
 import type { GraphTeamStatusResult } from "../api/graph-team-library.api";
@@ -277,12 +278,21 @@ function useCentralVersionsDialog(
   return { target, open, close };
 }
 
-/** 「从团队拉取」对话框的开合：没连接 / 旧服务端在按钮处 toast，有连接才开框 */
+/** 「从团队拉取」对话框的开合：没连接 / 旧服务端在按钮处 toast，有连接才开框。连接清单读完
+ *  且没有连接 → 复位：页面在 connId 变 null 那一拍按闸卸掉对话框、不经 closePull，不复位的话
+ *  连接回来会不请自来地重新弹出 */
 function usePullDialog(
   conn: GraphTeamConn,
   t: TFunction,
 ): Pick<GraphTeamFace, "pullOpen" | "openPull" | "closePull"> {
   const [pullOpen, setPullOpen] = useState(false);
+  const loading = conn.loading;
+  const connId = conn.connId;
+  useEffect(() => {
+    if (!loading && connId === null) {
+      setPullOpen(false);
+    }
+  }, [loading, connId]);
   const openPull = useCallback(() => {
     if (teamConnIdOrToast(conn, t) !== null) {
       setPullOpen(true);

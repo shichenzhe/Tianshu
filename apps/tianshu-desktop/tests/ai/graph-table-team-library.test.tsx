@@ -1028,6 +1028,34 @@ describe("从团队拉取（中心库浏览）", () => {
     expect(callsOf("server:graphLibraryList")).toHaveLength(0);
   });
 
+  it("开框后连接掉线：对话框按闸卸掉、pullOpen 复位——连接回来不会不请自来地重新弹出（修复波后续 C4）", async () => {
+    let online = true;
+    stubPull({
+      "server:connectionList": () =>
+        online ? connections(CONN) : NO_CONNECTIONS,
+    });
+    const client = renderPage();
+    await screen.findByRole("table");
+    await openPullDialog();
+    expect(screen.getByRole("dialog", { name: "从团队拉取" })).toBeTruthy();
+    // 掉线：连接清单重取成「没有连接」→ 页面按闸卸掉对话框（不经 closePull）
+    online = false;
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ["server", "connections"] });
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    // 连接回来：按钮照常能点，对话框不重新弹出
+    online = true;
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ["server", "connections"] });
+    });
+    await pullButton();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("旧服务端：toast「当前服务端不支持工作流团队共享」、不开框", async () => {
     stubPull({
       "server:connectionList": connections({ ...CONN, capabilities: ["team"] }),

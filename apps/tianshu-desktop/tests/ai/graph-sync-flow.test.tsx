@@ -1271,11 +1271,17 @@ describe("同步的密钥确认（裁定 P-61）", () => {
     });
     renderPage();
     await settle();
+    const trigger = triggerOf(3);
     await choose(3, SYNC);
     const conflict = await conflictDialog();
     fireEvent.click(buttonNamed(conflict, FORCE));
     await within(conflict).findByText(FORCE_CONFIRM);
-    fireEvent.click(buttonNamed(conflict, CONFIRM_FORCE));
+    // 真浏览器里点按钮会先聚焦它（fireEvent.click 不聚焦）：开框那一刻聚焦的就是这个按钮
+    const confirmForce = buttonNamed(conflict, CONFIRM_FORCE);
+    act(() => {
+      confirmForce.focus();
+    });
+    fireEvent.click(confirmForce);
     const secret = await secretDialog();
     // 冲突框还开着（叠在下面——被 aria-hidden 盖住，按角色带名字查不到，直接找元素）；第一次
     // 强制请求什么都没写
@@ -1299,6 +1305,14 @@ describe("同步的密钥确认（裁定 P-61）", () => {
     await screen.findByRole("dialog", { name: CONFLICT_TITLE });
     expect(screen.getByText(FORCE_CONFIRM)).toBeTruthy();
     expect(callsOf("orchestration:graphLibrarySync")).toHaveLength(2);
+    // 取消后的焦点在冲突框里（开框那一刻聚焦的「确认强制覆盖」），不在行菜单的「⋯」上——
+    // 那个触发器被冲突框盖着（aria-hidden），还过去焦点会落到模态后面（修复波后续 C4）
+    const reopened = screen.getByRole("dialog", { name: CONFLICT_TITLE });
+    await waitFor(() =>
+      expect(document.activeElement).toBe(buttonNamed(reopened, CONFIRM_FORCE)),
+    );
+    expect(reopened.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).not.toBe(trigger);
     // 再来一遍：这次全勾确认
     fireEvent.click(
       buttonNamed(
@@ -1330,6 +1344,64 @@ describe("同步的密钥确认（裁定 P-61）", () => {
     });
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith(FORCED));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("叠放时按 Esc：只关最上面的密钥确认框、焦点回到冲突框里的控件（不在行触发器上）；再按 Esc 才关冲突框、焦点回「⋯」；两次都不重发（修复波后续 C4）", async () => {
+    let release!: (value: unknown) => void;
+    stub({
+      "orchestration:graphLibrarySync": (payload: {
+        force: boolean;
+        confirmSecrets?: boolean;
+      }) => {
+        if (payload.confirmSecrets === true) {
+          return SYNCED_FORCED;
+        }
+        return payload.force
+          ? new Promise((resolve) => {
+              release = resolve;
+            })
+          : CONFLICT;
+      },
+    });
+    renderPage();
+    await settle();
+    const trigger = triggerOf(3);
+    await choose(3, SYNC);
+    const conflict = await conflictDialog();
+    fireEvent.click(buttonNamed(conflict, FORCE));
+    await within(conflict).findByText(FORCE_CONFIRM);
+    // 真浏览器里点按钮会先聚焦它（fireEvent.click 不聚焦）。请求在途时按钮禁用——浏览器会把
+    // 焦点挪到 body（jsdom 不会自己 blur，这里模拟不了），所以密钥确认框关框后的焦点目标不靠
+    // 开框那一刻记下的元素，而是按 data-graph-conflict-confirm 现查冲突框里的「确认强制覆盖」
+    const confirmForce = buttonNamed(conflict, CONFIRM_FORCE);
+    act(() => {
+      confirmForce.focus();
+    });
+    fireEvent.click(confirmForce);
+    await waitFor(() => expect(confirmForce.disabled).toBe(true));
+    await act(async () => {
+      release(NEED_SECRET);
+    });
+    const secret = await secretDialog();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    fireEvent.keyDown(secret, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: SECRET_TITLE })).toBeNull(),
+    );
+    const open = await screen.findByRole("dialog", { name: CONFLICT_TITLE });
+    await waitFor(() =>
+      expect(document.activeElement).toBe(buttonNamed(open, CONFIRM_FORCE)),
+    );
+    expect(open.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).not.toBe(trigger);
+    expect(callsOf("orchestration:graphLibrarySync")).toHaveLength(2);
+    fireEvent.keyDown(open, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+    expect(callsOf("orchestration:graphLibrarySync")).toHaveLength(2);
+    expect(toast.success).not.toHaveBeenCalled();
   });
 });
 

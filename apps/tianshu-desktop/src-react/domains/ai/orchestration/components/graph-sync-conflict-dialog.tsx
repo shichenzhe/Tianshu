@@ -344,7 +344,8 @@ interface ConfirmButtonProps {
   onConfirm: () => void;
 }
 
-/** 「确认拉取更新」/「确认强制覆盖」（红字）；在途时禁用并转圈 */
+/** 「确认拉取更新」/「确认强制覆盖」（红字）；在途时禁用并转圈。data-graph-conflict-confirm：
+ *  强制路径的密钥确认框关框后焦点还给它（页面按它现查——GraphListView） */
 function ConfirmButton(props: ConfirmButtonProps): JSX.Element {
   const { t } = useTranslation(["chat"]);
   const { busy, force, describedBy, onConfirm } = props;
@@ -358,6 +359,7 @@ function ConfirmButton(props: ConfirmButtonProps): JSX.Element {
       disabled={busy}
       aria-busy={busy || undefined}
       aria-describedby={describedBy}
+      data-graph-conflict-confirm=""
       onClick={onConfirm}
     >
       {busy && <Loader2 className="animate-spin" aria-hidden="true" />}

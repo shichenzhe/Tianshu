@@ -93,6 +93,16 @@ const PAGE_CLASS = "flex h-full min-w-0 flex-col gap-2 overflow-hidden p-3";
 const EMPTY_PAGE_CLASS =
   "flex flex-1 flex-col items-center justify-center gap-3 text-center";
 
+/** 冲突对话框里在步的那个确认按钮（按钮带 data-graph-conflict-confirm）：强制路径的密钥确认框
+ *  关框后焦点还给它——冲突框还开在下面，还给行菜单的「⋯」会把焦点放到模态后面。关框那一刻
+ *  现查（照 C10 删除按钮的 data-central-delete 先例），不用开框那一刻记下的元素：那个按钮
+ *  在请求在途时禁用过，浏览器会把焦点挪到 body */
+const conflictConfirmButton: RefObject<HTMLElement | null> = {
+  get current() {
+    return document.querySelector<HTMLElement>("[data-graph-conflict-confirm]");
+  },
+};
+
 /** 模板 icon(lucide 名)→组件映射，未知名兜底 Workflow */
 const TEMPLATE_ICONS: Record<string, typeof Workflow> = {
   workflow: Workflow,
@@ -483,7 +493,13 @@ export default function GraphListView({
           }
         }}
         onConfirm={() => void team.sync.confirmSecretSync()}
-        returnFocusTo={team.sync.secretConfirm?.returnFocusTo}
+        // 强制路径：冲突对话框还开在下面——不还给行菜单的「⋯」（它被冲突框盖着、aria-hidden，
+        // 焦点会落到模态后面、回车在后面打开行菜单），还给冲突框里的「确认强制覆盖」
+        returnFocusTo={
+          team.sync.secretConfirm?.force
+            ? conflictConfirmButton
+            : team.sync.secretConfirm?.returnFocusTo
+        }
       />
       {/* 从团队拉取（中心库浏览）：有连接才挂，开着才在（每次开框重取列表）；镜像状态行表、
           它在不在手与重取入口经 prop 交给它——本地有未同步改动的镜像先确认（裁定 P-58）、

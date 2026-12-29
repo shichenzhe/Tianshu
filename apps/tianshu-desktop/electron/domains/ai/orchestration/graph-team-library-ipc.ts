@@ -53,6 +53,9 @@ import type {
   GraphRecord,
   GraphUpdateParams,
 } from "./graph.repo";
+// 单份纯函数在 @tianshu/core/graph-team-library 子路径（2026-12-30 移动端
+// 接入批自本仓上收——闭包解析 / 引用重写 / 密钥扫描 / 重绑扫描 / 五态判定
+// 桌面与无头端、移动端共用）
 import {
   assertCentralGraphsValid,
   resolveGraphClosure,
@@ -66,7 +69,7 @@ import {
   type RebindHit,
   type RebindLookup,
   type SecretHit,
-} from "./graph-team-library";
+} from "@tianshu/core/graph-team-library";
 
 // ─── 通道面：结局形状（渲染层契约） ───
 

@@ -1791,7 +1791,7 @@ describe("空列表时的「从团队拉取」（终审修复波 C1）", () => {
 
 const ELECTRON_SOURCE = path.resolve(
   import.meta.dirname,
-  "../../electron/domains/ai/orchestration/graph-team-library.ts",
+  "../../../../packages/tianshu-core/src/graph-team-library.ts",
 );
 const RULE_ID_PATTERN = /\brule:\s*"([^"]+)"/g;
 

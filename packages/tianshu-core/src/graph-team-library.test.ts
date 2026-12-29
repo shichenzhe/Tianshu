@@ -7,7 +7,7 @@
  * rawGraph 绕过体检。校验用真实现（@tianshu/core/graph-schema 子路径）。
  */
 import { describe, expect, it, vi } from "vitest";
-import { graphNodeSchema, validateGraph } from "@tianshu/core/graph-schema";
+import { graphNodeSchema, validateGraph } from "./graph-schema";
 import {
   REFERENCE_RULES,
   SECRET_FIELD_PATHS,
@@ -22,7 +22,7 @@ import {
   type RebindHit,
   type RebindLookup,
   type SecretFieldRule,
-} from "../../electron/domains/ai/orchestration/graph-team-library";
+} from "./graph-team-library";
 
 // ─── 夹具：节点（字段齐全，照 graph-schema 的节点形状）───
 

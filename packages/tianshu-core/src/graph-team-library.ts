@@ -1,9 +1,10 @@
 /**
- * 工作流团队共享的主进程纯函数（设计 2026-12-28-graph-team-library-design.md：
+ * 工作流团队共享的纯函数单份（设计 2026-12-28-graph-team-library-design.md：
  * §6.1 闭包解析 / §6.4.3 引用重写与落地前体检 / §6.6 内嵌密钥 / §6.7 重绑清单 /
- * §8 L5）。
+ * §8 L5 / §7.1 五态判定——2026-12-30 移动端接入批自桌面主进程原样上收，
+ * 桌面编排口与渲染层、移动端消费面（@tianshu/core/dist 深路径）共用）。
  * 只吃 graphJson 字符串与注入的取数 / 查表闭包，不碰 Prisma / IPC / Electron
- * ——发布与拉取的编排在 IPC 层。三条口径贯穿全文件：
+ * ——发布与拉取的编排留在各自宿主（桌面主进程编排口 / 无头端 pull 端点）。三条口径贯穿全文件：
  * - 落库的图恒为合法 JSON（保存口校验过才落库），「不是合法 JSON」是不变量
  *   违约：一律抛带码的 Error，不猜不吞（密钥扫描宁可抛也不放行——反目标 A2）。
  * - 闭包解析走 validateGraph：过不了校验的图发上去，拉取方落地前同样过不了
@@ -11,7 +12,7 @@
  * - 两个扫描与引用重写吃裸数据（JSON.parse 后鸭子类型读字段）：未知 kind、
  *   畸变字段不当命中、不动。
  */
-import { validateGraph, type GraphNode } from "@tianshu/core/graph-schema";
+import { validateGraph, type GraphNode } from "./graph-schema";
 
 // ─── 公共：带码错误与裸节点 ───
 
@@ -722,4 +723,122 @@ function isLocalAbsolutePath(node: RawNode): boolean {
     typeof node.body === "string" &&
     ABSOLUTE_PATH_PATTERN.test(node.body)
   );
+}
+
+// ─── 镜像五态判定（设计 §7.1；桌面渲染层裁定 P-46 / P-58 / P-66，
+// 2026-12-30 移动端接入批上收——桌面渲染层与移动端消费面共用）───
+
+/** 镜像三列 + 本地 version（编排口状态通道的一行；字段面与宿主无关） */
+export interface GraphTeamStatusRow {
+  centralId: string | null;
+  centralVersion: number | null;
+  lastSyncedLocalVersion: number | null;
+  localVersion: number;
+}
+
+/** 本地图 ↔ 中心条目的关联（发布 / 拉取回执行的基础） */
+export interface GraphTeamLink {
+  localId: number;
+  centralId: string;
+}
+
+/** 一次拉取落地的一行（pulledCounts / 拉取摘要的输入） */
+export interface GraphTeamPulled extends GraphTeamLink {
+  /** true = 本地新建了行；false = 已有镜像行（就地更新，或本就对齐没动） */
+  created: boolean;
+  /** true = 本地对齐、这次什么都没写；false = 这次写了行 */
+  aligned: boolean;
+}
+
+export type GraphTeamLibraryState =
+  "local" | "synced" | "localChanged" | "centralAhead" | "diverged";
+
+/**
+ * 列表行的镜像状态（§7.1，P-46）：
+ * - local：没有状态行，或 centralId 为空（纯本地）；
+ * - localChanged：lastSyncedLocalVersion !== 本地 version（出「同步到团队」）；
+ * - centralAhead：中心当前版本比镜像记录的 centralVersion 新（出「拉取更新」）——
+ *   centralVersionNow 不给（中心列表不在手）时永不成立；
+ * - 两者都成立 diverged，都不成立 synced。
+ */
+export function libraryRowState(
+  status: GraphTeamStatusRow | undefined,
+  centralVersionNow?: number,
+): GraphTeamLibraryState {
+  if (!status || status.centralId === null) {
+    return "local";
+  }
+  const localChanged = status.lastSyncedLocalVersion !== status.localVersion;
+  const ahead = isCentralAhead(status, centralVersionNow);
+  if (localChanged && ahead) {
+    return "diverged";
+  }
+  return localChanged ? "localChanged" : ahead ? "centralAhead" : "synced";
+}
+
+/** 中心当前版本比镜像记录的新（中心当前版本不在手 → 不成立） */
+function isCentralAhead(
+  status: GraphTeamStatusRow,
+  centralVersionNow: number | undefined,
+): boolean {
+  if (centralVersionNow === undefined) {
+    return false;
+  }
+  return centralVersionNow > (status.centralVersion ?? 0);
+}
+
+/** 状态行的最小读取面（mirrorStateOfEntry 的入参） */
+type StatusIndex = Record<string, GraphTeamStatusRow>;
+
+/**
+ * 某条中心条目在本机的镜像行是哪一张图（(userId, centralId) 唯一——至多一行）：
+ * 状态行表里 centralId 对得上它的那一行的键（本地图 id 字符串）；本机没有它的
+ * 镜像（表不在手也算）→ undefined（P-66：覆盖闸点名后去重要知道根图在本机叫什么）
+ */
+export function mirrorGraphIdOf(
+  status: StatusIndex | undefined,
+  centralId: string,
+): number | undefined {
+  const hit = Object.entries(status ?? {}).find(
+    ([, row]) => row.centralId === centralId,
+  );
+  return hit === undefined ? undefined : Number(hit[0]);
+}
+
+/** 中心条目的最小读取面（mirrorStateOfEntry 的入参） */
+interface CentralEntryVersion {
+  id: string;
+  version: number;
+}
+
+/**
+ * 某条中心条目在本机的镜像状态（P-58）：按 mirrorGraphIdOf 找到它的那一行，就按
+ * libraryRowState 判（中心当前版本取列表里这一条的 version）；本机没有它的镜像 → null。
+ */
+export function mirrorStateOfEntry(
+  status: StatusIndex | undefined,
+  entry: CentralEntryVersion,
+): GraphTeamLibraryState | null {
+  const graphId = mirrorGraphIdOf(status, entry.id);
+  const row = graphId === undefined ? undefined : status?.[String(graphId)];
+  return row === undefined ? null : libraryRowState(row, entry.version);
+}
+
+/**
+ * 拉取前要不要先确认（P-58）：本地有未同步改动的两种状态——localChanged（中心
+ * 没动、本地改了）与 diverged（两边都改）——再拉就把本地改动盖掉了。确认框的警告句
+ * 也按它分流（同一个集合：这些状态下拉取会丢本地改动）。没镜像（null）与其余状态
+ * 不用确认：没有本地改动可丢。
+ */
+export function needsPullConfirm(state: GraphTeamLibraryState | null): boolean {
+  return state === "localChanged" || state === "diverged";
+}
+
+/** 一批落地行的新建 / 更新计数（拉取对话框的摘要与拉取更新的提示共用一处算法） */
+export function pulledCounts(pulled: readonly GraphTeamPulled[]): {
+  created: number;
+  updated: number;
+} {
+  const created = pulled.filter((item) => item.created).length;
+  return { created, updated: pulled.length - created };
 }

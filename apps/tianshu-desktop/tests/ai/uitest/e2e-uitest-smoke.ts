@@ -735,6 +735,13 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
   copyCoreFile("graph-inputs.ts", [
     ['from "./graph-schema"', 'from "./graph-schema.ts"'],
   ]);
+  // 工作流团队共享纯函数（2026-12-30 移动端接入批上收子路径）：闭包解析 /
+  // 密钥扫描 / 引用重写 / 重绑扫描 / 五态判定——主进程编排口按子路径值导入
+  // 拖入（graph-team-library-ipc 在 E2E 模块图里）；唯一值导入是
+  // ./graph-schema，补 .ts 即命中上方拷贝件
+  copyCoreFile("graph-team-library.ts", [
+    ['from "./graph-schema"', 'from "./graph-schema.ts"'],
+  ]);
   copyCoreFile("schedule-schema.ts", [['from "zod"', `from ${zodUrl}`]]);
   copyCoreFile("automation-stats.ts", []);
   const hookFileUrl = (name: string): string =>
@@ -981,6 +988,9 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
   };
   const coreSubpaths = {
     "@tianshu/core/graph-schema": hookFileUrl("graph-schema.ts"),
+    // 工作流团队共享纯函数子路径（2026-12-30 移动端接入批——主进程编排口
+    // 按子路径值导入拖入 E2E 模块图）
+    "@tianshu/core/graph-team-library": hookFileUrl("graph-team-library.ts"),
     "@tianshu/core/graph-inputs": hookFileUrl("graph-inputs.ts"),
     "@tianshu/core/schedule-schema": hookFileUrl("schedule-schema.ts"),
     "@tianshu/core/automation-stats": hookFileUrl("automation-stats.ts"),

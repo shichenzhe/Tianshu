@@ -64,7 +64,7 @@ import {
   type GraphTeamBlockCode,
   type GraphTeamPullResult,
 } from "../../electron/domains/ai/orchestration/graph-team-library-ipc";
-import { scanEmbeddedSecrets } from "../../electron/domains/ai/orchestration/graph-team-library";
+import { scanEmbeddedSecrets } from "@tianshu/core/graph-team-library";
 import type {
   GraphCreateParams,
   GraphUpdateParams,

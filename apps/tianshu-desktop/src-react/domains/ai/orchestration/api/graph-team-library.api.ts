@@ -30,6 +30,19 @@ import type {
   GraphLibraryVersionDetail,
   GraphLibraryVersionRow,
 } from "@tianshu/protocol";
+// 行状态判定纯函数单份在 core 子路径（2026-12-30 移动端接入批上收——
+// 桌面渲染层与移动端消费面共用；P-46 / P-58 / P-66 裁定随迁）
+import {
+  libraryRowState,
+  mirrorGraphIdOf,
+  mirrorStateOfEntry,
+  needsPullConfirm,
+  pulledCounts,
+  type GraphTeamLibraryState,
+  type GraphTeamLink,
+  type GraphTeamPulled,
+  type GraphTeamStatusRow,
+} from "@tianshu/core/graph-team-library";
 import { invoke, type IPCChannel } from "@/lib/ipc";
 
 // ─── 编排通道的结局形状（与主进程 GraphTeam* 逐字同形） ───
@@ -61,11 +74,8 @@ export interface GraphTeamSecretHit {
   rule: string;
 }
 
-/** 本地图 ↔ 中心条目的关联 */
-export interface GraphTeamLink {
-  localId: number;
-  centralId: string;
-}
+/** 本地图 ↔ 中心条目的关联（类型单份在 core 子路径） */
+export type { GraphTeamLink };
 
 export type GraphTeamPublishOutcome =
   | { needSecretConfirm: GraphTeamSecretHit[] }
@@ -73,21 +83,8 @@ export type GraphTeamPublishOutcome =
 
 export type GraphTeamPublishResult = GraphTeamPublishOutcome | GraphTeamBlocked;
 
-export interface GraphTeamPulled extends GraphTeamLink {
-  /** true = 本地新建了行；false = 已有镜像行（就地更新，或本就对齐没动） */
-  created: boolean;
-  /** true = 本地对齐、这次什么都没写（内容与中心一致、镜像列也不用动）；false = 这次写了行 */
-  aligned: boolean;
-}
-
-/** 一批落地行的新建 / 更新计数（拉取对话框的摘要与拉取更新的提示共用一处算法） */
-export function pulledCounts(pulled: readonly GraphTeamPulled[]): {
-  created: number;
-  updated: number;
-} {
-  const created = pulled.filter((item) => item.created).length;
-  return { created, updated: pulled.length - created };
-}
+/** 一次拉取落地的一行（类型单份在 core 子路径） */
+export type { GraphTeamPulled };
 
 export type GraphTeamRebindKind =
   "model" | "provider" | "dataSource" | "localPath";
@@ -131,92 +128,23 @@ export type GraphTeamSyncResult =
   | { needSecretConfirm: GraphTeamSecretHit[] }
   | GraphTeamBlocked;
 
-export interface GraphTeamStatusRow {
-  centralId: string | null;
-  centralVersion: number | null;
-  lastSyncedLocalVersion: number | null;
-  localVersion: number;
-}
+/** 镜像状态行（类型单份在 core 子路径） */
+export type { GraphTeamStatusRow };
 
 /** 键是 graphId 的字符串形式（对象键只能是字符串） */
 export type GraphTeamStatusResult = Record<string, GraphTeamStatusRow>;
 
-// ─── 行状态（设计 §7.1；裁定 P-46） ───
+// ─── 行状态（设计 §7.1；裁定 P-46）───
 
-export type GraphTeamLibraryState =
-  "local" | "synced" | "localChanged" | "centralAhead" | "diverged";
-
-/**
- * 列表行的镜像状态：
- * - local：没有状态行，或 centralId 为空（纯本地）；
- * - localChanged：lastSyncedLocalVersion !== 本地 version（出「同步到团队」）；
- * - centralAhead：中心当前版本比镜像记录的 centralVersion 新（出「拉取更新」）——
- *   centralVersionNow 不给（中心列表不可用）时永不成立；
- * - 两者都成立 diverged，都不成立 synced。
- */
-export function libraryRowState(
-  status: GraphTeamStatusRow | undefined,
-  centralVersionNow?: number,
-): GraphTeamLibraryState {
-  if (!status || status.centralId === null) {
-    return "local";
-  }
-  const localChanged = status.lastSyncedLocalVersion !== status.localVersion;
-  const ahead = isCentralAhead(status, centralVersionNow);
-  if (localChanged && ahead) {
-    return "diverged";
-  }
-  return localChanged ? "localChanged" : ahead ? "centralAhead" : "synced";
-}
-
-/** 中心当前版本比镜像记录的新（中心当前版本不在手 → 不成立） */
-function isCentralAhead(
-  status: GraphTeamStatusRow,
-  centralVersionNow: number | undefined,
-): boolean {
-  if (centralVersionNow === undefined) {
-    return false;
-  }
-  return centralVersionNow > (status.centralVersion ?? 0);
-}
-
-/**
- * 某条中心条目在本机的镜像行是哪一张图（(userId, centralId) 唯一——至多一行）：状态行表
- * 里 centralId 对得上它的那一行的 graphId；本机没有它的镜像（表不在手也算）→ undefined。
- * 覆盖闸点名后去重要知道根图在本机叫什么（裁定 P-66，lib/graph-team-overwrite）
- */
-export function mirrorGraphIdOf(
-  status: GraphTeamStatusResult | undefined,
-  centralId: string,
-): number | undefined {
-  const hit = Object.entries(status ?? {}).find(
-    ([, row]) => row.centralId === centralId,
-  );
-  return hit === undefined ? undefined : Number(hit[0]);
-}
-
-/**
- * 某条中心条目在本机的镜像状态（裁定 P-58）：按 mirrorGraphIdOf 找到它的那一行，就按
- * libraryRowState 判（中心当前版本取列表里这一条的 version）；本机没有它的镜像 → null。
- */
-export function mirrorStateOfEntry(
-  status: GraphTeamStatusResult | undefined,
-  entry: Pick<GraphLibraryEntry, "id" | "version">,
-): GraphTeamLibraryState | null {
-  const graphId = mirrorGraphIdOf(status, entry.id);
-  const row = graphId === undefined ? undefined : status?.[String(graphId)];
-  return row === undefined ? null : libraryRowState(row, entry.version);
-}
-
-/**
- * 拉取前要不要先确认（裁定 P-58）：本地有未同步改动的两种状态——localChanged（中心
- * 没动、本地改了）与 diverged（两边都改）——再拉就把本地改动盖掉了。确认框的警告句
- * 也按它分流（同一个集合：这些状态下拉取会丢本地改动）。没镜像（null）与其余状态不用
- * 确认：没有本地改动可丢。
- */
-export function needsPullConfirm(state: GraphTeamLibraryState | null): boolean {
-  return state === "localChanged" || state === "diverged";
-}
+/** 五态（类型与判定纯函数单份在 core 子路径） */
+export type { GraphTeamLibraryState };
+export {
+  libraryRowState,
+  mirrorGraphIdOf,
+  mirrorStateOfEntry,
+  needsPullConfirm,
+  pulledCounts,
+};
 
 /** 图列表查询键（与 GraphListView 的 useGraphs 同一个） */
 export const GRAPHS_QUERY_KEY = ["orchestration", "graphs"] as const;

@@ -25,7 +25,8 @@
  * 起出现，来源类型当时已备）。内容字段变了才产生版本（启停、凭据、团队
  * 挂接、目录、优先级、内容没变的写入都不产生）；产生时用例行 version
  * 自增，版本行存落库后的完整快照；每个用例最多留 CASE_VERSION_KEEP 版。
- * 版本写入失败只记日志，不让保存失败；deleteCase 连带删版本行。
+ * 版本写入失败只记日志，不让保存失败；deleteCase 连带删版本行与 HAR 录制
+ * 目录（清欠批 2026-12-28）。
  * DR 批1 Task 7（DR28/DR72）：caseRunStats 取代工程版批 6 的 flakeSummaries
  * ——恒两条原生查询（从 testCase 左连接的每用例近 10 次终态窗口 + 正在
  * 运行的用例），查询次数不随用例数增长；归属在 SQL 里按 userId +
@@ -81,6 +82,7 @@ import {
 } from "../../../commons/paths";
 import { openSecret } from "../../security/secret-field";
 import { CREDENTIAL_FIELD } from "./uitest-storage-state";
+import { harCaseDir } from "./har-files";
 import {
   describeCause,
   type RunListStatus,
@@ -197,8 +199,10 @@ export interface CentralCacheInput {
  *  缺省）、ai（save_case 新建与非自愈更新）、heal（save_case 自愈）、team
  *  （拉取与同步）、rollback（详情页回滚——写入点 rollbackCase，DR 批3） */
 export type CaseVersionSource = "human" | "ai" | "heal" | "team" | "rollback";
-/** 每个用例最多留的版本数（DR65）：超出时删最旧的 */
-export const CASE_VERSION_KEEP = 100;
+/** 每个用例最多留的版本数（DR65）：超出时删最旧的。30 是 2026-12-28 用户
+ *  裁定（原 100——版本行是整份内容快照，留太久没有回看价值；存量超出的
+ *  不必迁移，下一次写入时按新值自然收敛） */
+export const CASE_VERSION_KEEP = 30;
 
 /** 产生版本的内容字段（DR62）：这六个变了才记一版——启停、凭据、团队挂接、
  *  目录、优先级不在其列，内容没变的写入也不算 */
@@ -1056,9 +1060,12 @@ export default class UitestRepo {
     });
     try {
       await UitestRepo.clearBaselines(id);
+      // HAR 录制目录一并清（清欠批 2026-12-28；基线同款容错——失败只留观，
+      // 不阻断已完成的删除）
+      rmSync(harCaseDir(id), { recursive: true, force: true });
     } catch (cause) {
       Log.warn(
-        `uitest 用例 ${id} 删除后清基线目录失败（用例已删，孤儿目录留观）: ` +
+        `uitest 用例 ${id} 删除后清基线/HAR 目录失败（用例已删，孤儿目录留观）: ` +
           `${cause instanceof Error ? cause.message : String(cause)}`,
       );
     }

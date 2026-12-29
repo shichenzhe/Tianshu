@@ -16,6 +16,8 @@
  * - listHarFiles（DR 批3 Task 5，DR66/DR67）：某个用例 HAR 目录里的全部
  *   .har 文件，按修改时间从新到旧——详情页的录制清单（uitest:harList）与
  *   uitest_har 工具的清单段共用这一次列举（工具段自己再按文件名排）。
+ * - deleteHarFiles（清欠批 2026-12-28）：删单个或清空该用例的 HAR 目录
+ *   （uitest:harDelete 的文件面；rm force 幂等，目录不存在视为已删）。
  * 穿越守卫的「两个分隔符任一出现即拒」：basename 按平台分隔符解析，
  * `..\x.har` 在 Linux 是合法文件名恒等原串而放行、流转到 Windows 消费侧即
  * 真穿越——所以不能只靠 basename；basename 复检并进来是为 Windows 上带盘符
@@ -27,7 +29,7 @@
  * （uitest:runCase 处理器照此排序，uitest-ipc.test 钉住）。
  */
 import { existsSync, type Dirent } from "node:fs";
-import { readdir, stat } from "node:fs/promises";
+import { readdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { uitestHarDir } from "../../../commons/paths";
 
@@ -117,6 +119,23 @@ export async function listHarFiles(caseDir: string): Promise<HarFileInfo[]> {
       b.recordedAt.getTime() - a.recordedAt.getTime() ||
       (a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
   );
+}
+
+/**
+ * 删除该用例的 HAR 录制（清欠批 2026-12-28）：fileName 给定删单个文件
+ * （rm force——不存在视为已删，幂等，正被某次运行回放引用时删掉、读盘
+ * 报错原样上抛的口径见 resolveHarReplayInput 头注）；缺省清空整个用例
+ * 目录（recursive force——目录是 HAR 专用目录，非 .har 残留一并删）。
+ * 目录本就不存在同样视为已删。fileName 的合法性（isHarFileName）由调用
+ * 方先验——这里不做守卫，与 resolveHarPath 同口径。
+ */
+export async function deleteHarFiles(
+  caseDir: string,
+  fileName?: string,
+): Promise<void> {
+  const target =
+    fileName === undefined ? caseDir : path.join(caseDir, fileName);
+  await rm(target, { recursive: true, force: true });
 }
 
 /**

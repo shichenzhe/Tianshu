@@ -328,8 +328,9 @@
  *   都不建行；⑤版本记录（DR 批1 Task 6）：caseCreate 后版本表恰一行 v1 /
  *   human，caseUpdate 改名后 version=2、多一行 v2（快照是新名），同名再存
  *   与 caseSetEnabled 只改启停都不产生版本，upsertCentralCache 同入参调两次
- *   恰一行 v1 / team、换步骤内容后多一行 v2，直接插满 100 行版本行后再改名
- *   → version=101、最旧的 v1 被裁掉、剩 2..101 恰 100 行，caseDelete 后版本
+ *   恰一行 v1 / team、换步骤内容后多一行 v2，直接插满 30 行版本行后再改名
+ *   → version=31、最旧的 v1 被裁掉、剩 2..31 恰 30 行（CASE_VERSION_KEEP，
+ *   2026-12-28 用户裁定从 100 降），caseDelete 后版本
  *   行一并没了。单测的 prisma 是桩，证不了这些（版本写入失败按规格只记
  *   日志，形状错了在桩上是静默的）；留下的数据没有后续路径可影响（路径 U
  *   在自己的工作空间里取数）；
@@ -9841,7 +9842,8 @@ async function pathTCreateAndDuplicate(deps: PathTDeps): Promise<void> {
  *  桩，而版本写入失败按规格只记日志（形状错了会静默），真引擎上要有牙：
  *  caseCreate 落第 1 版（human，快照是建时的名字）→ caseUpdate 改名加一版
  *  （快照是新名）→ 同名再存、只改启停都不产生版本 → 团队同步内容没变不
- *  产生版本、改了步骤产生一版（team）→ 版本到 101 时裁掉最旧的、恰留 100
+ *  产生版本、改了步骤产生一版（team）→ 版本到 31 时裁掉最旧的、恰留 30
+ *  （CASE_VERSION_KEEP，清欠批 2026-12-28 从 100 降）
  *  → caseDelete 连带删版本行。版本行经真 prisma 取证（自增是否真落库、
  *  唯一索引 (caseId, version) 下第 1 版恰一行、裁剪真删行）。 */
 async function pathTVersionRecord(deps: PathTDeps): Promise<void> {
@@ -9970,9 +9972,10 @@ async function pathTVersionRecord(deps: PathTDeps): Promise<void> {
     "团队同步的第 2 版快照应是刷新后的步骤",
   );
 
-  // e. 裁剪边界（DR65：每个用例最多留 100 版）：直接插满 100 行版本行
-  //    （version 1..100）并把用例 version 置成 100，再经 handler 改一次
-  //    名称 → version=101，最旧的 v1 被裁掉，剩 2..101 恰 100 行
+  // e. 裁剪边界（DR65：每个用例最多留 CASE_VERSION_KEEP=30 版，清欠批
+  //    2026-12-28 从 100 降）：直接插满 30 行版本行（version 1..30）并把
+  //    用例 version 置成 30，再经 handler 改一次名称 → version=31，最旧的
+  //    v1 被裁掉，剩 2..31 恰 30 行
   const FAT_NAME = "e2e 批1-裁剪用例";
   const FAT_RENAMED = "e2e 批1-裁剪用例（改名）";
   const fat = await prisma.testCase.create({
@@ -9981,11 +9984,11 @@ async function pathTVersionRecord(deps: PathTDeps): Promise<void> {
       workspaceId,
       name: FAT_NAME,
       stepsJson: PATH_T_SEED_STEPS,
-      version: 100,
+      version: 30,
     },
   });
   await prisma.testCaseVersion.createMany({
-    data: Array.from({ length: 100 }, (_, i) => ({
+    data: Array.from({ length: 30 }, (_, i) => ({
       userId: PATH_D_UID,
       caseId: fat.id,
       version: i + 1,
@@ -10002,14 +10005,14 @@ async function pathTVersionRecord(deps: PathTDeps): Promise<void> {
       first: seeded.versions[0]?.[0],
       last: seeded.versions.at(-1)?.[0],
     },
-    { version: 100, count: 100, first: 1, last: 100 },
-    "裁剪场景的前置：用例 version=100、版本表 1..100 恰 100 行（否则后面的断言空真）",
+    { version: 30, count: 30, first: 1, last: 30 },
+    "裁剪场景的前置：用例 version=30、版本表 1..30 恰 30 行（否则后面的断言空真）",
   );
   await call<PathTCaseRow>("uitest:caseUpdate", fat.id, {
     name: FAT_RENAMED,
   });
-  // 首尾 + 行数 + 唯一索引 (caseId, version)：100 行落在 [2, 101] 里即恰是
-  // 2..101——最旧的 v1 被裁掉
+  // 首尾 + 行数 + 唯一索引 (caseId, version)：30 行落在 [2, 31] 里即恰是
+  // 2..31——最旧的 v1 被裁掉
   const pruned = await versionFace(fat.id);
   deepStrictEqual(
     {
@@ -10019,16 +10022,16 @@ async function pathTVersionRecord(deps: PathTDeps): Promise<void> {
       last: pruned.versions.at(-1),
     },
     {
-      version: 101,
-      count: 100,
+      version: 31,
+      count: 30,
       first: [2, "human", FAT_NAME],
-      last: [101, "human", FAT_RENAMED],
+      last: [31, "human", FAT_RENAMED],
     },
-    "版本到 101：最旧的 v1 被裁掉，版本表剩 2..101 恰 100 行，第 101 版快照是新名",
+    "版本到 31：最旧的 v1 被裁掉，版本表剩 2..31 恰 30 行，第 31 版快照是新名",
   );
 
   // f. 删用例：版本行一并没了——两种有版本的用例各删一次（上面已取证它们
-  //    分别有 2 行、100 行版本行，「删后为 0」不是空真）
+  //    分别有 2 行、30 行版本行，「删后为 0」不是空真）
   for (const [what, caseId] of [
     ["改名用例", created.id],
     ["裁剪用例", fat.id],
@@ -10151,7 +10154,7 @@ async function runPathT(workspaceId: number): Promise<void> {
   await pathTVersionRecord(deps);
   pass(
     "路径T 目录与本地字段、新建与复制、版本记录（真库）",
-    `真 prisma + 真 SQLite 上经已注册的通道 handler：目录、改名撞名——根下建→子目录→同层重名报「同一目录下已有同名目录」（根下与子目录下各一次，唯一索引真触发）→改名撞名：给子目录建一个同级后把它改成同级的名字被拒（同一条文案——重名按同一父目录判）、改回自己现在的名字不算重名（回行 id 与 name 原样）、改成新名字成功→第 4 层下再建报「目录层级不能超过 4 层」，列表恰五个合法目录（user ${PATH_D_UID}，空间 ${workspaceId}）；本地字段——updatedAt 钉在 ${PATH_T_PINNED_UPDATED_AT.toISOString()}，caseSetPriority / caseSetFolder / 移到未分组之后不变，他空间（${PATH_T_OTHER_WORKSPACE_ID}）用例 id 计入 skipped 且未被改，folderId=null 读回 null；删目录——用例移未分组（updatedAt 不动）、子目录上移一级，子目录与被删目录同名照删，叔目录同名（「e2e 批1-撞名」）删被拒报「子目录「e2e 批1-撞名」上移后与上级目录下的目录重名，请先重命名」且子目录没上移、用例的 folderId 没动；新建与复制——caseCreate 带目录与优先级（priority=0 即 P0）建后读回 folderId / priority / version=1，目录在本人另一工作空间（${PATH_T_OTHER_WORKSPACE_ID}）被拒「目录不存在或无权访问」不建行，caseDuplicate 不传 folderId 照抄六个内容字段（名称换新）/ 凭据两列 / 目录 / 优先级且 centralId 为 null，folderId=null 的副本读回 null（未分组），只带登录态文件路径的老用例复制后副本原样带该路径，团队只读行（centralId 非空）复制出的副本 centralId 为 null，拿他人的用例 id（user ${PATH_T_OTHER_UID} 在场）复制报「uitest case <id> not found」，指定他人的目录 / 他空间的目录被拒「目录不存在或无权访问」——三种被拒都没建行；版本记录——caseCreate 后版本表恰一行 v1 / human（快照是建时的名字），caseUpdate 改名后用例 version=2、多一行 v2（快照是新名），同名再存与 caseSetEnabled 只改启停都不产生版本，upsertCentralCache 同入参调两次恰一行 v1 / team、换步骤内容后多一行 v2 / team（快照是刷新后的步骤），直接插满 100 行版本行（1..100）并置 version=100 后再改名 → version=101、最旧的 v1 被裁掉、剩 2..101 恰 100 行，caseDelete 后改名用例（2 行版本）与裁剪用例（100 行版本）的版本行一并没了`,
+    `真 prisma + 真 SQLite 上经已注册的通道 handler：目录、改名撞名——根下建→子目录→同层重名报「同一目录下已有同名目录」（根下与子目录下各一次，唯一索引真触发）→改名撞名：给子目录建一个同级后把它改成同级的名字被拒（同一条文案——重名按同一父目录判）、改回自己现在的名字不算重名（回行 id 与 name 原样）、改成新名字成功→第 4 层下再建报「目录层级不能超过 4 层」，列表恰五个合法目录（user ${PATH_D_UID}，空间 ${workspaceId}）；本地字段——updatedAt 钉在 ${PATH_T_PINNED_UPDATED_AT.toISOString()}，caseSetPriority / caseSetFolder / 移到未分组之后不变，他空间（${PATH_T_OTHER_WORKSPACE_ID}）用例 id 计入 skipped 且未被改，folderId=null 读回 null；删目录——用例移未分组（updatedAt 不动）、子目录上移一级，子目录与被删目录同名照删，叔目录同名（「e2e 批1-撞名」）删被拒报「子目录「e2e 批1-撞名」上移后与上级目录下的目录重名，请先重命名」且子目录没上移、用例的 folderId 没动；新建与复制——caseCreate 带目录与优先级（priority=0 即 P0）建后读回 folderId / priority / version=1，目录在本人另一工作空间（${PATH_T_OTHER_WORKSPACE_ID}）被拒「目录不存在或无权访问」不建行，caseDuplicate 不传 folderId 照抄六个内容字段（名称换新）/ 凭据两列 / 目录 / 优先级且 centralId 为 null，folderId=null 的副本读回 null（未分组），只带登录态文件路径的老用例复制后副本原样带该路径，团队只读行（centralId 非空）复制出的副本 centralId 为 null，拿他人的用例 id（user ${PATH_T_OTHER_UID} 在场）复制报「uitest case <id> not found」，指定他人的目录 / 他空间的目录被拒「目录不存在或无权访问」——三种被拒都没建行；版本记录——caseCreate 后版本表恰一行 v1 / human（快照是建时的名字），caseUpdate 改名后用例 version=2、多一行 v2（快照是新名），同名再存与 caseSetEnabled 只改启停都不产生版本，upsertCentralCache 同入参调两次恰一行 v1 / team、换步骤内容后多一行 v2 / team（快照是刷新后的步骤），直接插满 30 行版本行（1..30）并置 version=30 后再改名 → version=31、最旧的 v1 被裁掉、剩 2..31 恰 30 行（CASE_VERSION_KEEP，清欠批 2026-12-28 从 100 降），caseDelete 后改名用例（2 行版本）与裁剪用例（30 行版本）的版本行一并没了`,
   );
 }
 

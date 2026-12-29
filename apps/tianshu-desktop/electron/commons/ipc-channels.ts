@@ -302,6 +302,9 @@ export const IPC_INVOKE_ALLOWLIST = [
   // harList 该用例已录的 HAR 文件（名 / 字节数 / 修改时间，新到旧）——
   // 「运行 ▾」菜单挑一份录制回放的数据源
   "uitest:harList",
+  // harDelete 删该用例的 HAR 录制（清欠批 2026-12-28）：入参 (caseId[,
+  // fileName])，fileName 缺省清空该用例全部；rm force 幂等
+  "uitest:harDelete",
   // overview（uitest DR 批4 Task 3，DR66）：概览页的数据源——入参 { workspaceId,
   // days: 7|30 }，出参整份概览（时间窗 / 活动面 / 健康面 / 需要关注，主进程
   // 算好，日期字段是 Date）；注册在 uitest-ipc-overview.ts

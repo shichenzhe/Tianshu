@@ -4,7 +4,8 @@
  * DR41、DR43，裁定 B3-17）与相对时间纯函数 relativeTimeKey（DR40 的
  * 「x 由 <来源> 修改」）：
  * - InfoBar：一行「目录、优先级、入口地址、登录态凭据、标签、已启用 / 已停用、
- *   {{相对时间}}由{{来源}}修改」，末尾「编辑信息」（canEdit=false 时不出）；各格的
+ *   {{相对时间}}由{{来源}}修改」（「编辑信息」按钮已随清欠批 2026-12-28 去掉
+ *   ——与标题行「编辑」纯重复）；各格的
  *   空值各有去处（未分组 / — / 无（匿名重放）/ 没有来源就不出「修改」那一句）；
  * - 描述（DR41）默认一行，超过一行才出「展开 / 收起」。「超过一行」按实际量测判
  *   （单行截断后 scrollHeight > clientHeight；控制器裁定）：jsdom 的量测值恒为 0，
@@ -116,8 +117,6 @@ function renderBar(overrides: Partial<InfoBarProps> = {}) {
     folderName: null,
     credentialName: null,
     source: null,
-    canEdit: true,
-    onEdit: () => {},
     ...overrides,
   };
   return render(<InfoBar {...props} />);
@@ -126,8 +125,7 @@ function renderBar(overrides: Partial<InfoBarProps> = {}) {
 const LONG = "这是一段很长的说明，".repeat(30);
 
 describe("InfoBar（DR 批3 Task 10，DR40 / DR41）", () => {
-  it("信息条各项：目录名、P1、入口地址、凭据名、标签、已启用都在；两分钟前由 AI 修改；有「编辑信息」", () => {
-    const onEdit = vi.fn();
+  it("信息条各项：目录名、P1、入口地址、凭据名、标签、已启用都在；两分钟前由 AI 修改（「编辑信息」按钮已随清欠批 2026-12-28 去掉——与标题行「编辑」纯重复）", () => {
     renderBar({
       row: infoRow({
         description: "登录冒烟",
@@ -142,7 +140,6 @@ describe("InfoBar（DR 批3 Task 10，DR40 / DR41）", () => {
       folderName: "登录流程",
       credentialName: "管理员账号",
       source: "ai",
-      onEdit,
     });
     const bar = screen.getByTestId("case-info-bar");
     expect(within(bar).getByTestId("info-folder").textContent).toBe(
@@ -164,10 +161,7 @@ describe("InfoBar（DR 批3 Task 10，DR40 / DR41）", () => {
     expect(within(bar).getByTestId("info-modified").textContent).toBe(
       "2 分钟前由AI修改",
     );
-    const edit = within(bar).getByTestId("info-edit");
-    expect(edit.textContent).toBe("编辑信息");
-    fireEvent.click(edit);
-    expect(onEdit).toHaveBeenCalledTimes(1);
+    expect(within(bar).queryByTestId("info-edit")).toBeNull();
     // 说明一行也在
     expect(screen.getByTestId("info-description").textContent).toBe("登录冒烟");
   });
@@ -240,11 +234,6 @@ describe("InfoBar（DR 批3 Task 10，DR40 / DR41）", () => {
       "/admin/very/long/path",
     );
     expect(within(bar).getByTestId("info-tags").title).toBe("冒烟");
-  });
-
-  it("canEdit: false 时没有「编辑信息」", () => {
-    renderBar({ canEdit: false });
-    expect(screen.queryByTestId("info-edit")).toBeNull();
   });
 
   it("空值：目录 null →「未分组」；目录有 id 但名字没取到 →「—」（不看 folderName）；凭据 null →「无（匿名重放）」；source null → 没有「修改」那一句", () => {

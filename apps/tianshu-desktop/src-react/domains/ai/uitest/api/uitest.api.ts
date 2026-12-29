@@ -826,8 +826,11 @@ export class UitestApi {
 
   /** 停止录制（幂等；stopped 广播由主进程 host onStatus 回调承担——通道
    *  自身不广播，UI 态经 uitest:recordStatus 事件复位） */
-  static async recordStop(): Promise<void> {
-    return invoke<void>("uitest:recordStop");
+  /** 停录（清欠批 2026-12-28 起带出参）：出参是本会话登录态经主进程密封的
+   *  密文（保存用例时可铸新凭据 / 刷新既有凭据）；null = 无会话 / 空登录态 /
+   *  导出或密封失败（本会话没有登录态可保存） */
+  static async recordStop(): Promise<string | null> {
+    return invoke<string | null>("uitest:recordStop");
   }
 
   /** 进入拾取模式（四 kind）；无录制会话主进程抛错（调用方先确保会话） */
@@ -998,5 +1001,11 @@ export class UitestApi {
   static async harList(caseId: number): Promise<UitestHarFile[]> {
     const files = await invoke<HarWireFile[]>("uitest:harList", caseId);
     return files.map(toHarFile);
+  }
+
+  /** 删该用例的 HAR 录制（清欠批 2026-12-28）：fileName 缺省清空该用例全部；
+   *  rm force 幂等（文件已不在同样成功） */
+  static async harDelete(caseId: number, fileName?: string): Promise<void> {
+    return invoke<void>("uitest:harDelete", caseId, fileName);
   }
 }

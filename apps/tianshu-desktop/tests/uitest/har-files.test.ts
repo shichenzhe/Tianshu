@@ -15,11 +15,14 @@
  *   「文件已不在」跳过，别的读错误（EACCES 等）原样上抛——此前一律吞成
  *   跳过，与头注不符，权限错会被读成「没有录制」。取属性经 vi.mock 包一层
  *   可注入失败的 stat（真 fs 其余透传）。
+ * - deleteHarFiles（清欠批 2026-12-28）：删单个（rm force 幂等）或清空整
+ *   个用例目录（recursive force，非 .har 残留一并删）；目录不存在视为已删。
+ *   fileName 守卫不在这里（调用方先验，resolveHarPath 同口径）。
  * 文件在用例里现建于 uitest/har/12/，afterEach 删掉（uitest-ipc.test 的 HAR
  * 夹具同款）；electron app 照 uitest-ipc.test 替身（数据根取
  * TIANSHU_DATA_ROOT，由 tests/setup.ts 指到临时目录）。
  */
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import type * as Fsp from "node:fs/promises";
 import { stat } from "node:fs/promises";
 import path from "node:path";
@@ -39,6 +42,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 
 import { appDataHome } from "../../electron/commons/paths";
 import {
+  deleteHarFiles,
   isHarFileName,
   listHarFiles,
   resolveHarPath,
@@ -177,5 +181,44 @@ describe("listHarFiles（DR 批3 终审修复波 F-02：取属性的读错误不
         : realStat(target)) as typeof stat);
     const rows = await listHarFiles(path.join(HAR_DIR, "12"));
     expect(rows.map((row) => row.name)).toEqual(["a.har"]);
+  });
+});
+
+describe("deleteHarFiles（清欠批 2026-12-28：HAR 清理机制）", () => {
+  afterEach(() => {
+    rmSync(HAR_DIR, { recursive: true, force: true });
+  });
+
+  it("删单个：目标文件从盘上消失，其余不动", async () => {
+    writeHar("a.har");
+    writeHar("b.har");
+    await deleteHarFiles(path.join(HAR_DIR, "12"), "a.har");
+    expect(existsSync(path.join(HAR_DIR, "12", "a.har"))).toBe(false);
+    expect(existsSync(path.join(HAR_DIR, "12", "b.har"))).toBe(true);
+  });
+
+  it("清空（不给 fileName）：整个用例目录被删，非 .har 的残留一并删（目录是 HAR 专用目录）", async () => {
+    writeHar("a.har");
+    writeHar("b.har");
+    writeFileSync(path.join(HAR_DIR, "12", "stray.txt"), "x");
+    await deleteHarFiles(path.join(HAR_DIR, "12"));
+    expect(existsSync(path.join(HAR_DIR, "12"))).toBe(false);
+  });
+
+  it("单删不存在的文件：不抛（rm force 幂等）", async () => {
+    writeHar("b.har");
+    await expect(
+      deleteHarFiles(path.join(HAR_DIR, "12"), "gone.har"),
+    ).resolves.toBeUndefined();
+    expect(existsSync(path.join(HAR_DIR, "12", "b.har"))).toBe(true);
+  });
+
+  it("目录不存在：不抛（幂等）", async () => {
+    await expect(
+      deleteHarFiles(path.join(HAR_DIR, "99")),
+    ).resolves.toBeUndefined();
+    await expect(
+      deleteHarFiles(path.join(HAR_DIR, "99"), "a.har"),
+    ).resolves.toBeUndefined();
   });
 });

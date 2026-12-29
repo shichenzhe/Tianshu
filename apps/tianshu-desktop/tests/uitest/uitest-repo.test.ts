@@ -19,7 +19,9 @@
  * DR 批1 Task 6（DR61/DR62/DR64/DR65）：版本记录——createCase / updateCase /
  * upsertCentralCache 内容变了才落版本行（version 自增、快照取落库后的行、
  * 来源 human / ai / heal / team），非内容字段与没变的写入不产生版本，超过
- * 100 版裁最旧的，写入失败只记 warn，deleteCase 同事务删版本行。
+ * 30 版裁最旧的（CASE_VERSION_KEEP，2026-12-28 用户裁定从 100 降——测试桩
+ * version=31 断言删 lte:1，钉住的是常量当前值），写入失败只记 warn，
+ * deleteCase 同事务删版本行。
  * DR 批1 Task 7（DR28/DR72）：caseRunStats 取代工程版批 6 的 flakeSummaries
  * ——固定两次原生查询（从 testCase 左连接的近 10 次终态窗口 + 正在运行的
  * 用例），钉 SQL 形状与绑定参数、零 run 用例的零值行、整数结果归一 number。
@@ -435,7 +437,7 @@ describe("用例 CRUD", () => {
       spy.mockRestore();
     }
     expect(logMock.warn).toHaveBeenCalledWith(
-      expect.stringContaining("清基线目录失败"),
+      expect.stringContaining("清基线/HAR 目录失败"),
     );
     expect(logMock.warn.mock.calls[0][0]).toContain("EBUSY");
     // 事务（级联删除）已在清基线之前完成——删除语义不受影响
@@ -2992,9 +2994,9 @@ describe("版本记录（DR 批1 Task 6）", () => {
     expect(prismaStub.testCaseVersion.create).toHaveBeenCalledTimes(1);
   });
 
-  it("updateCase：来源可指定 heal；版本超过 100 时删最旧的", async () => {
+  it("updateCase：来源可指定 heal；版本超过 30 时删最旧的", async () => {
     prismaStub.testCase.findFirst.mockResolvedValue(CONTENT);
-    prismaStub.testCase.update.mockResolvedValue(makeCaseRow({ version: 101 }));
+    prismaStub.testCase.update.mockResolvedValue(makeCaseRow({ version: 31 }));
     await UitestRepo.updateCase(
       1,
       UID,
@@ -3029,6 +3031,23 @@ describe("版本记录（DR 批1 Task 6）", () => {
     });
   });
 
+  it("deleteCase：连带清 HAR 目录（清欠批 2026-12-28——基线同款口径：失败不阻断删除）", async () => {
+    await withTmpDataRoot(async (root) => {
+      // 第一次调用（用例 1）归属命中，第二次（用例 2）不命中 → 0
+      prismaStub.testCase.findFirst
+        .mockResolvedValueOnce({ id: 1, centralId: null })
+        .mockResolvedValueOnce(null);
+      prismaStub.testRun.findMany.mockResolvedValue([]);
+      const harDir = path.join(root, "dev", "uitest", "har", "1");
+      mkdirSync(harDir, { recursive: true });
+      writeFileSync(path.join(harDir, "1700000000000.har"), "{}");
+      await UitestRepo.deleteCase(1, UID);
+      expect(existsSync(harDir)).toBe(false);
+      // 目录本就不存在同样静默（rmSync force 语义）；非本人返回 0 不动文件
+      await expect(UitestRepo.deleteCase(2, UID)).resolves.toBe(0);
+    });
+  });
+
   it("updateCase：显式传 null 清掉已有配置也算内容变化；只换凭据引用、清登录态文件路径不算", async () => {
     prismaStub.testCase.findFirst.mockResolvedValue({
       ...CONTENT,
@@ -3058,9 +3077,9 @@ describe("版本记录（DR 批1 Task 6）", () => {
     expect(prismaStub.testCaseVersion.create).toHaveBeenCalledTimes(1);
   });
 
-  it("updateCase：来源可指定 ai（save_case 非自愈的更新）；版本恰好 100 不裁剪", async () => {
+  it("updateCase：来源可指定 ai（save_case 非自愈的更新）；版本恰好 30 不裁剪", async () => {
     prismaStub.testCase.findFirst.mockResolvedValue(CONTENT);
-    prismaStub.testCase.update.mockResolvedValue(makeCaseRow({ version: 100 }));
+    prismaStub.testCase.update.mockResolvedValue(makeCaseRow({ version: 30 }));
     await UitestRepo.updateCase(
       1,
       UID,
@@ -3068,7 +3087,7 @@ describe("版本记录（DR 批1 Task 6）", () => {
       { versionSource: "ai" },
     );
     expect(prismaStub.testCaseVersion.create).toHaveBeenLastCalledWith({
-      data: expect.objectContaining({ version: 100, source: "ai" }),
+      data: expect.objectContaining({ version: 30, source: "ai" }),
     });
     expect(prismaStub.testCaseVersion.deleteMany).not.toHaveBeenCalled();
   });

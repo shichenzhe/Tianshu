@@ -34,7 +34,7 @@
  *   地址）；内容区那层是它的面板（id case-tabpanel，aria-labelledby 指向选中的
  *   标签）。编辑态标签栏照常在（DR43：四个标签页在编辑态都还在），面板也照常。
  * 编辑态（DR43；裁定 B3-6 至 B3-8、B3-12、B3-21、B3-22）：
- * - 进入编辑态的五个入口——标题行「编辑」「录制」、信息条「编辑信息」、?edit=1、
+ * - 进入编辑态的四个入口——标题行「编辑」「录制」、?edit=1、
  *   「恢复草稿」——都经 enterEdit：先记乐观锁基准（B3-7：进入那一刻的 updatedAt，
  *   保存时用它而不是保存那一拍的行值——编辑期间 AI 存过一次、刷新会把行值换新，
  *   旧草稿会静默覆盖那一次修改；保存冲突后 toast 说明后果、基准换成拉回来的新行
@@ -120,7 +120,15 @@ import {
   useCaseDraft,
   type CaseEditDraft,
 } from "../components/editor/use-case-draft";
-import { HOVER_CLASS } from "../components/ui-classes";
+import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { HOVER_CLASS, POPOVER_CLASS } from "../components/ui-classes";
 import { folderListQueryOptions } from "../hooks/use-folder-list";
 import { invalidateAfterCaseWrite } from "../hooks/invalidate-after-case-write";
 import { useCaseActions, type CaseActions } from "../hooks/use-case-actions";
@@ -490,7 +498,45 @@ function CasePage({
         ? "loading"
         : "error";
 
-  // 私有行且步骤解析得了才可编辑（录制 / 编辑 / 编辑信息）；步骤解析不了的判定
+  // 删 HAR 录制（清欠批 2026-12-28）：单删与清空同一个 handler（fileName
+  // 缺省 = 清空），都过确认框；成功后失效 harList 查询（config 关着时列表
+  // 不显示，失效无副作用）。团队只读行也出（HAR 目录跟用例走，行本身可删
+  // 录制——与目录/优先级两个本地字段同口径）
+  const { confirm: confirmHar, dialog: harDeleteDialog } = useConfirm();
+  const [harBusy, setHarBusy] = useState(false);
+  async function handleDeleteHar(fileName?: string) {
+    if (harBusy) return; // 删除请求在途：忽略再点（rm 幂等，这里只为少弹框）
+    const confirmed = await confirmHar(
+      fileName !== undefined
+        ? {
+            title: t("uitest:config.harDeleteConfirmTitle"),
+            description: t("uitest:config.harDeleteConfirmBody", {
+              name: fileName,
+            }),
+            destructive: true,
+          }
+        : {
+            title: t("uitest:config.harClearConfirmTitle"),
+            description: t("uitest:config.harClearConfirmBody", {
+              count: harFiles?.length ?? 0,
+            }),
+            destructive: true,
+          },
+    );
+    if (!confirmed) return;
+    setHarBusy(true);
+    try {
+      await UitestApi.harDelete(row.id, fileName);
+      await queryClient.invalidateQueries({ queryKey: caseHarKey(row.id) });
+      toast.success(t("uitest:config.harDeleted"));
+    } catch (e) {
+      toast.error(t("uitest:list.actionFailed", { message: mapIpcError(e) }));
+    } finally {
+      setHarBusy(false);
+    }
+  }
+
+  // 私有行且步骤解析得了才可编辑（录制 / 编辑）；步骤解析不了的判定
   // 单份在 components/editor/step-forms 的 stepsSourceError（stepsJson 不是字符串的
   // 异常行同按解析失败处理）。回滚不绑在这上面（评审修复轮 1 M7）：查看态私有行都
   // 给——步骤解析不了的行不能编辑、导出 spec 也失败，回到能解析的旧版只剩这条路；
@@ -510,6 +556,19 @@ function CasePage({
     draft,
     updateDraft: draftState.update,
   });
+  // 登录态保存选项（清欠批 2026-12-28）：只在 recorder.sealedLoginState 非空
+  // （本会话停录拿到登录态）时随编辑态出。缺省对齐 AI 通道 save_case 语义
+  // ——已绑定凭据默认刷新它（就地重录，共享凭据一处重录多用例生效）、没有
+  // 默认铸新的；「不保存」是显式选项。mint 的名字缺省用例名，可改
+  const [loginCapture, setLoginCapture] = useState<"skip" | "mint" | "refresh">(
+    "skip",
+  );
+  const [mintName, setMintName] = useState("");
+  useEffect(() => {
+    if (recorder.sealedLoginState === null) return;
+    setLoginCapture(row.credentialId !== null ? "refresh" : "mint");
+    setMintName(row.name);
+  }, [recorder.sealedLoginState, row.credentialId, row.name]);
   // 编辑器的外部选中推进：两个来源——录制插入后 hook 把选中推到新插入的那一行
   // （recorder.externalSelect）、地址上的 ?step=N 指到第 N 步。谁后到谁生效，在页面
   // 合成一条流交给 StepsTab（StepsEditor 只认一个 externalSelect）
@@ -578,7 +637,7 @@ function CasePage({
   // 开录——同一拍草稿还是 null（setState 还没回流），直接调 toggleRecord 读不到凭据
   const wantRecordRef = useRef(false);
 
-  /** 进入编辑态（「编辑」「编辑信息」「录制」、?edit=1、恢复草稿五个入口都经这里）：
+  /** 进入编辑态（「编辑」「录制」、?edit=1、恢复草稿四个入口都经这里）：
    *  先记乐观锁基准，再按来源落草稿——盘上恢复的草稿由 restorePersisted 用当前基准
    *  补缺的键（批 3 之前落的草稿没有目录 / 优先级 / 配置）。record 为真是「录制」
    *  入口：进编辑态并开录（只对新建草稿有意义） */
@@ -586,6 +645,9 @@ function CasePage({
     restore = false,
     record = false,
   }: { restore?: boolean; record?: boolean } = {}) {
+    // 新一轮编辑：上一会话残留的登录态作废（清欠批 2026-12-28——只跟本次
+    // 录制会话走）
+    recorder.clearLoginState();
     lockBaseRef.current = row.updatedAt;
     setConfigIssues([]);
     if (restore) draftState.restorePersisted();
@@ -771,6 +833,20 @@ function CasePage({
         return;
       }
     }
+    // 登录态保存（清欠批 2026-12-28）：铸新凭据必须有名字。录制中直接保存
+    // 不带这一段（还没停录、没有出参）——停录拿到的登录态在退出编辑后作废
+    const capture =
+      recorder.sealedLoginState !== null && loginCapture !== "skip"
+        ? {
+            sealed: recorder.sealedLoginState,
+            mode: loginCapture,
+            ...(loginCapture === "mint" ? { name: mintName.trim() } : {}),
+          }
+        : undefined;
+    if (capture !== undefined && capture.mode === "mint" && !capture.name) {
+      toast.error(t("uitest:detail.loginStateNameRequired"));
+      return;
+    }
     setConfigIssues([]);
     setSaving(true);
     try {
@@ -784,13 +860,16 @@ function CasePage({
           ? { stepsJson: serializeSteps(current.steps) }
           : {}),
         ...(configJson !== undefined ? { configJson } : {}),
+        ...(capture !== undefined ? { loginStateCapture: capture } : {}),
         expectedUpdatedAt: lockBaseRef.current,
       });
       draftState.clearPersisted();
       draftState.cancelEdit();
       // 保存成功即退出编辑：录制中先停录（fix #3——同取消路径，本条已落库、后续
-      // 录制步骤无处落地的会话不悬空）
+      // 录制步骤无处落地的会话不悬空）；登录态选项一并清（已随保存落库或被
+      // 显式跳过，不再留给下一轮编辑）
       if (recorder.recording) recorder.stopOwnedRecording();
+      recorder.clearLoginState();
       await applyMetaEdit(current, row);
       // 详情键在 ["uitest","cases"] 前缀之下（B3-5）：invalidateAfterCaseWrite 的
       // 前缀失效一并盖到它，不再单独失效详情键——两次失效同一拍各触发一次重取
@@ -900,8 +979,6 @@ function CasePage({
             folderName={folderName}
             credentialName={credentialName}
             source={source}
-            canEdit={canEdit}
-            onEdit={() => enterEdit()}
           />
         )}
       </div>
@@ -941,6 +1018,8 @@ function CasePage({
               harFiles={harFiles}
               harStatus={harStatus}
               onRetryHar={() => void har.refetch()}
+              onDeleteHar={(name) => void handleDeleteHar(name)}
+              onClearHar={() => void handleDeleteHar()}
             />
           ) : (
             <ConfigTab
@@ -950,6 +1029,8 @@ function CasePage({
               harFiles={harFiles}
               harStatus={harStatus}
               onRetryHar={() => void har.refetch()}
+              onDeleteHar={(name) => void handleDeleteHar(name)}
+              onClearHar={() => void handleDeleteHar()}
               // 查看态的「查看 JSON」显示库内原文（终审修复波 C-05）
               rawJson={row.configJson}
               // 「回放并运行」查看态随标题行「运行 ▾」：两种行都给（DR46 回放是运行，
@@ -971,6 +1052,63 @@ function CasePage({
           />
         )}
       </div>
+      {editing && recorder.sealedLoginState !== null && (
+        // 本会话停录拿到登录态（清欠批 2026-12-28）：保存前选「铸新凭据 /
+        // 刷新既有凭据 / 不保存」，随那一次「保存」经 loginStateCapture 落库
+        <div
+          data-testid="login-state-capture"
+          className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border/50 px-3 py-2"
+        >
+          <span className="text-xs text-muted-foreground">
+            {t("uitest:detail.loginStateFound")}
+          </span>
+          <Select
+            value={loginCapture}
+            onValueChange={(next) =>
+              setLoginCapture(next as "skip" | "mint" | "refresh")
+            }
+          >
+            <SelectTrigger
+              aria-label={t("uitest:detail.loginStateFound")}
+              className="h-7 w-44"
+            >
+              <SelectValue>
+                {loginCapture === "refresh"
+                  ? t("uitest:detail.loginStateRefresh", {
+                      name: credentialName ?? `#${String(row.credentialId)}`,
+                    })
+                  : loginCapture === "mint"
+                    ? t("uitest:detail.loginStateMint")
+                    : t("uitest:detail.loginStateSkip")}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent className={POPOVER_CLASS}>
+              {row.credentialId !== null && (
+                <SelectItem value="refresh">
+                  {t("uitest:detail.loginStateRefresh", {
+                    name: credentialName ?? `#${String(row.credentialId)}`,
+                  })}
+                </SelectItem>
+              )}
+              <SelectItem value="mint">
+                {t("uitest:detail.loginStateMint")}
+              </SelectItem>
+              <SelectItem value="skip">
+                {t("uitest:detail.loginStateSkip")}
+              </SelectItem>
+            </SelectContent>
+          </Select>
+          {loginCapture === "mint" && (
+            <Input
+              aria-label={t("uitest:detail.loginStateNameLabel")}
+              placeholder={row.name}
+              value={mintName}
+              onChange={(event) => setMintName(event.target.value)}
+              className="h-7 w-40"
+            />
+          )}
+        </div>
+      )}
       {editing && (
         // 编辑态底部固定「取消」「保存」（DR43）；保存期间「保存」禁用并转圈
         <div
@@ -1004,6 +1142,8 @@ function CasePage({
         </div>
       )}
       {actions.confirmDialog}
+      {/* HAR 删除 / 清空的确认框（清欠批 2026-12-28） */}
+      {harDeleteDialog}
       {/* 离开守卫的确认框 */}
       {leaveDialog}
       {/* 登录态用例发布携带对话框：团队只读行没有发布入口，对话框也不挂；

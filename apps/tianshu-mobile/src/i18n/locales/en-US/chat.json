@@ -175,5 +175,7 @@
   "usageMember": "Member dispatch: {{calls}} calls · {{tokens}} tokens",
   "memberReportTitle": "Member {{member}} · Round {{round}}",
   "memberReportExpand": "Expand",
-  "memberReportCollapse": "Collapse"
+  "memberReportCollapse": "Collapse",
+  "messageTruncatedLimited": "The output hit the length limit ({{limit}} tokens) and the rest was cut off.",
+  "messageTruncatedUnlimited": "No output limit was set, so the provider's default limit applied and the rest was cut off."
 }

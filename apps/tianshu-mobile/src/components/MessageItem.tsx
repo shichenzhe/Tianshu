@@ -6,12 +6,14 @@ import { useColorScheme } from "nativewind";
 
 import type { MessageBlock } from "@/logic/blocks";
 import { splitFileRefPrefix } from "@/logic/file-refs";
+import { truncatedMarkOf } from "@/logic/truncated-notice";
 import type { FileRefBlock, SkillRefBlock } from "@tianshu/protocol";
 import { RECOMMEND_TOOL_NAME, WIDGET_TOOL_NAME } from "@/logic/group-blocks";
 import { AppIcon } from "@/components/AppIcon";
 import { MarkdownLite } from "@/components/MarkdownLite";
 import { MemberReportCard } from "@/components/MemberReportCard";
 import { MessageFileRef } from "@/components/MessageFileRef";
+import { OutputTruncatedNotice } from "@/components/OutputTruncatedNotice";
 import { SkillRefCard } from "@/components/SkillRefCard";
 import { MessageImage } from "@/components/MessageImage";
 import { PseudoToolCallNotice } from "@/components/PseudoToolCallNotice";
@@ -252,17 +254,12 @@ export const MessageItem = memo(function MessageItem({
         style={{ marginBottom: 12, alignItems: "flex-end" }}
       >
         {blocks
-          .filter(
-            (block): block is SkillRefBlock =>
-              block.type === "skill_ref",
-          )
+          .filter((block): block is SkillRefBlock => block.type === "skill_ref")
           .map((block, index) => (
             <SkillRefCard key={`sr-${index}-${block.name}`} name={block.name} />
           ))}
         {blocks
-          .filter(
-            (block): block is FileRefBlock => block.type === "file_ref",
-          )
+          .filter((block): block is FileRefBlock => block.type === "file_ref")
           .map((block, index) => (
             <MessageFileRef
               key={`fr-${index}-${block.path}`}
@@ -306,6 +303,15 @@ export const MessageItem = memo(function MessageItem({
     );
   }
 
+  // 输出截断提示（对齐桌面）：标记在内容块上，core 落库序 usage 块恒在
+  // 截断内容块之后——内容块渲染后、用量小字前插提示（无 usage 块时气泡
+  // 末尾）。搜索高亮按全量块下标键控，内容块即前缀切片、下标不变
+  const usageStart = blocks.findIndex((block) => block.type === "usage");
+  const contentBlocks =
+    usageStart === -1 ? blocks : blocks.slice(0, usageStart);
+  const usageBlocks = usageStart === -1 ? [] : blocks.slice(usageStart);
+  const truncatedMark = truncatedMarkOf(contentBlocks);
+
   return (
     <Animated.View entering={entering} style={{ marginBottom: 12 }}>
       <View className="flex-row items-start gap-2.5">
@@ -321,12 +327,16 @@ export const MessageItem = memo(function MessageItem({
             backgroundColor: colorScheme === "dark" ? "#1C1C1E" : "#FFFFFF",
           }}
         >
-          {blocks.map((block, i) => (
+          {contentBlocks.map((block, i) => (
             <BlockView
               key={i}
               block={block}
               highlight={searchHighlight?.get(i)}
             />
+          ))}
+          {truncatedMark && <OutputTruncatedNotice mark={truncatedMark} />}
+          {usageBlocks.map((block, i) => (
+            <BlockView key={`usage-${usageStart + i}`} block={block} />
           ))}
         </View>
       </View>

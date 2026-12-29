@@ -175,5 +175,7 @@
   "usageMember": "成员调度：{{calls}} 次调用 · {{tokens}} token",
   "memberReportTitle": "成员 {{member}} · 第 {{round}} 轮",
   "memberReportExpand": "展开",
-  "memberReportCollapse": "收起"
+  "memberReportCollapse": "收起",
+  "messageTruncatedLimited": "输出达到长度上限（{{limit}} tokens），后面的内容被截断了。",
+  "messageTruncatedUnlimited": "没有设置输出上限，用的是服务商的默认上限，后面的内容被截断了。"
 }

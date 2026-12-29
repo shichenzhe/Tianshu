@@ -1,11 +1,13 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Alert,
   Platform,
   Pressable,
   ScrollView,
+  Switch,
   Text,
+  TextInput,
   View,
 } from "react-native";
 import { Play, Square } from "lucide-react-native";
@@ -13,6 +15,17 @@ import type { GraphRecord, GraphRunStatus } from "@tianshu/protocol";
 
 import { DetailSheet } from "@/components/DetailSheet";
 import { toast } from "@/lib/toast-bus";
+import {
+  fieldsOfGraphJson,
+  firstIssueOf,
+  initialValueOf,
+  runPayloadOf,
+} from "@/logic/graph-run-fields";
+import { useConnectionsStore } from "@/store/connections.store";
+import {
+  getLastRunInputs,
+  saveLastRunInputs,
+} from "@/store/graph-run-inputs.store";
 import {
   describeGraphError,
   useOrchestrationStore,
@@ -50,10 +63,19 @@ export function GraphCard({ graph, isLast = false }: Props) {
   const runGraph = useOrchestrationStore((s) => s.runGraph);
   const abortRun = useOrchestrationStore((s) => s.abortRun);
   const deleteGraph = useOrchestrationStore((s) => s.deleteGraph);
+  const activeConnId = useConnectionsStore((s) => s.activeConnId);
   const [busy, setBusy] = useState(false);
   // 终态详情底部面板（Alert 替换批）：非空即展示，output/error 截断移入
   // 渲染层（DETAIL_MAX 同值）
   const [detail, setDetail] = useState<GraphRunEntry | null>(null);
+  // 试运行输入面（输入记忆批）：图声明了输入变量才有（无声明直跑与旧版
+  // 一致）；打开时上次输入回填初值，没记过的字段按 default 展开
+  const fields = useMemo(
+    () => fieldsOfGraphJson(graph.graphJson),
+    [graph.graphJson],
+  );
+  const [inputsOpen, setInputsOpen] = useState(false);
+  const [values, setValues] = useState<Record<string, string>>({});
 
   const inFlight = run?.state === "running" || run?.state === "queued";
 
@@ -103,6 +125,48 @@ export function GraphCard({ graph, isLast = false }: Props) {
     if (!r.ok) {
       toast.error(describeGraphError(r.code, r.message, t));
     }
+  }
+
+  /** 运行入口：声明了输入变量先开输入面（上次输入回填）；无声明直跑
+   *  （无活动连接时输入面记忆无法键控，与 busy 同款直接忽略点击） */
+  async function openRun() {
+    if (busy || activeConnId == null) return;
+    if (fields.length === 0) {
+      await handleRun();
+      return;
+    }
+    const last = await getLastRunInputs(activeConnId, graph.id);
+    const next: Record<string, string> = {};
+    for (const field of fields) {
+      next[field.key] = initialValueOf(field, last);
+    }
+    setValues(next);
+    setInputsOpen(true);
+  }
+
+  /** 输入面提交：先校验（必填缺值 / json 非容器，出 toast 留在面板改），
+   *  202 受理即关面板并落记忆（桌面同语义：发起成功后写） */
+  async function submitInputs() {
+    if (busy || activeConnId == null) return;
+    const issue = firstIssueOf(fields, values);
+    if (issue) {
+      toast.error(
+        issue.code === "required"
+          ? t("orchestration:runInputsMissing", { key: issue.key })
+          : t("orchestration:runInputsInvalidJson", { key: issue.key }),
+      );
+      return;
+    }
+    const payload = runPayloadOf(fields, values);
+    setBusy(true);
+    const r = await runGraph(graph.id, payload);
+    setBusy(false);
+    if (!r.ok) {
+      toast.error(describeGraphError(r.code, r.message, t));
+      return;
+    }
+    void saveLastRunInputs(activeConnId, graph.id, payload);
+    setInputsOpen(false);
   }
 
   return (
@@ -178,7 +242,7 @@ export function GraphCard({ graph, isLast = false }: Props) {
             </Pressable>
           ) : (
             <Pressable
-              onPress={() => void handleRun()}
+              onPress={() => void openRun()}
               disabled={busy}
               className="flex-row items-center gap-1 rounded-lg px-3 py-1.5"
               style={{
@@ -224,6 +288,81 @@ export function GraphCard({ graph, isLast = false }: Props) {
             })()}
           </Text>
         </ScrollView>
+      </DetailSheet>
+      <DetailSheet
+        visible={inputsOpen}
+        title={t("orchestration:runInputsTitle")}
+        onClose={() => setInputsOpen(false)}
+      >
+        <ScrollView style={{ maxHeight: 420 }}>
+          {fields.map((field) => (
+            <View key={field.key} className="mb-3">
+              <View className="mb-1 flex-row items-center gap-1.5">
+                <Text className="text-sm text-black dark:text-white">
+                  {field.key}
+                </Text>
+                {field.required && (
+                  <Text className="text-xs" style={{ color: "#FF3B30" }}>
+                    {t("orchestration:runInputsRequiredMark")}
+                  </Text>
+                )}
+                {field.description ? (
+                  <Text
+                    numberOfLines={1}
+                    className="flex-1 text-xs text-label3 dark:text-[#EBEBF54D]"
+                  >
+                    {field.description}
+                  </Text>
+                ) : null}
+              </View>
+              {field.type === "boolean" ? (
+                <Switch
+                  value={values[field.key] === "true"}
+                  onValueChange={(v) =>
+                    setValues((prev) => ({
+                      ...prev,
+                      [field.key]: v ? "true" : "false",
+                    }))
+                  }
+                />
+              ) : (
+                <TextInput
+                  multiline={field.type === "json"}
+                  textAlignVertical={field.type === "json" ? "top" : undefined}
+                  className="rounded-lg border border-sep px-2.5 py-2 text-sm text-black dark:border-[#545458A6] dark:text-white"
+                  style={field.type === "json" ? { minHeight: 72 } : undefined}
+                  placeholder={
+                    field.type === "json"
+                      ? t("orchestration:runInputsJsonHint")
+                      : undefined
+                  }
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  value={values[field.key] ?? ""}
+                  onChangeText={(text) =>
+                    setValues((prev) => ({ ...prev, [field.key]: text }))
+                  }
+                />
+              )}
+              {field.type === "enum" && field.enumValues ? (
+                <Text className="mt-0.5 text-xs text-label3 dark:text-[#EBEBF54D]">
+                  {t("orchestration:runInputsEnumHint", {
+                    values: field.enumValues.join(" | "),
+                  })}
+                </Text>
+              ) : null}
+            </View>
+          ))}
+        </ScrollView>
+        <Pressable
+          onPress={() => void submitInputs()}
+          disabled={busy}
+          className="mt-1 flex-row items-center justify-center gap-1 rounded-lg px-3 py-2"
+          style={{ backgroundColor: colors.primary, opacity: busy ? 0.6 : 1 }}
+        >
+          <Play size={13} color="#fff" />
+          <Text className="text-sm text-white">{t("orchestration:run")}</Text>
+        </Pressable>
       </DetailSheet>
     </>
   );

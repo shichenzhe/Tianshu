@@ -117,8 +117,12 @@ interface OrchestrationState {
   loadRunNodes(runId: number): Promise<void>;
   /** 离开详情页清理该 run 的节点载荷与 loading（防驻留+guard 复位） */
   clearRunNodes(runId: number): void;
-  /** 202 受理 → 乐观置 running（事件流接管后续状态） */
-  runGraph(graphId: number): Promise<ActionOutcome>;
+  /** 202 受理 → 乐观置 running（事件流接管后续状态）；inputs 为试运行
+   *  提交的输入（输入记忆批——GraphCard 输入面构造，缺席裸跑与旧版一致） */
+  runGraph(
+    graphId: number,
+    inputs?: Record<string, string>,
+  ): Promise<ActionOutcome>;
   /** 中止受理即成功——aborted 态交由事件回传，勿本地合成 */
   abortRun(graphId: number): Promise<ActionOutcome>;
   /** save 全量（Ruling 12 无 toggle 端点）：乐观翻转，失败重拉还原 */
@@ -363,8 +367,12 @@ export const useOrchestrationStore = create<OrchestrationState>((set, get) => {
       return fetchTasks(tasksPage + 1, true);
     },
 
-    runGraph: async (graphId) => {
-      const r = await graphRun(graphId);
+    runGraph: async (graphId, inputs) => {
+      // inputs 缺席时不带第二参（旧调用语义逐字节一致，graphRun 按参构造 body）
+      const r =
+        inputs === undefined
+          ? await graphRun(graphId)
+          : await graphRun(graphId, inputs);
       if (!r.ok) return { ok: false, code: r.code, message: r.message };
       set((s) => ({
         runs: {

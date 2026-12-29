@@ -52,9 +52,8 @@ const apiMock = vi.hoisted(() => ({
 }));
 
 vi.mock("../transport/graph-api", async (importOriginal) => {
-  const actual = await importOriginal<
-    typeof import("../transport/graph-api")
-  >();
+  const actual =
+    await importOriginal<typeof import("../transport/graph-api")>();
   return { ...actual, ...apiMock };
 });
 
@@ -64,7 +63,10 @@ import type {
   GraphRecord,
   TaskRecord,
 } from "@tianshu/protocol";
-import { describeGraphError, useOrchestrationStore } from "./orchestration.store";
+import {
+  describeGraphError,
+  useOrchestrationStore,
+} from "./orchestration.store";
 
 const ISO = "2026-10-17T01:00:00.000Z";
 
@@ -91,10 +93,7 @@ function graphRow(
   };
 }
 
-function taskRow(
-  id: number,
-  overrides: Partial<TaskRecord> = {},
-): TaskRecord {
+function taskRow(id: number, overrides: Partial<TaskRecord> = {}): TaskRecord {
   return {
     id,
     name: `任务${id}`,
@@ -259,8 +258,25 @@ describe("orchestration store（mock graph-api 层）", () => {
     });
 
     const badOut = await useOrchestrationStore.getState().runGraph(2);
-    expect(badOut).toEqual({ ok: false, code: "4000", message: "RUN_IN_FLIGHT" });
+    expect(badOut).toEqual({
+      ok: false,
+      code: "4000",
+      message: "RUN_IN_FLIGHT",
+    });
     expect(useOrchestrationStore.getState().runs[2]).toBeUndefined();
+  });
+
+  it("runGraph：携 inputs 透传 graphRun（试运行输入记忆批）", async () => {
+    apiMock.graphRun.mockResolvedValueOnce({ ok: true, data: { runId: 9 } });
+    const out = await useOrchestrationStore
+      .getState()
+      .runGraph(3, { city: "北京" });
+    expect(out).toEqual({ ok: true, code: "", message: "" });
+    expect(apiMock.graphRun).toHaveBeenCalledWith(3, { city: "北京" });
+    expect(useOrchestrationStore.getState().runs[3]).toEqual({
+      runId: 9,
+      state: "running",
+    });
   });
 
   it("graph.run.updated 事件归档：running→succeeded(output)/failed(error)", () => {
@@ -381,7 +397,9 @@ describe("orchestration store（mock graph-api 层）", () => {
 
     expect(apiMock.automationList).toHaveBeenCalledTimes(2);
     // automation.changed 不得触碰 runs 投影（GA-T8 审查修 1）
-    useOrchestrationStore.setState({ runs: { 1: { runId: 7, state: "succeeded" } } });
+    useOrchestrationStore.setState({
+      runs: { 1: { runId: 7, state: "succeeded" } },
+    });
     connMock.emit({ type: "automation.changed", payload: { taskId: 4 } });
     await flush();
     expect(useOrchestrationStore.getState().runs[1].state).toBe("succeeded");
@@ -429,11 +447,15 @@ describe("orchestration store（mock graph-api 层）", () => {
     useOrchestrationStore.getState().clearRunNodes(7); // 卸载清理
     const second = useOrchestrationStore.getState().loadRunNodes(7); // 立即重进
     await second;
-    expect(useOrchestrationStore.getState().runNodes[7]?.map((n) => n.id)).toEqual([2]);
+    expect(
+      useOrchestrationStore.getState().runNodes[7]?.map((n) => n.id),
+    ).toEqual([2]);
     // 卸载前的慢响应后到——序号被 clear 重置的话它会撞号覆写新数据
     stale.resolve({ ok: true, data: [nodeRow(1, 7)] });
     await first;
-    expect(useOrchestrationStore.getState().runNodes[7]?.map((n) => n.id)).toEqual([2]);
+    expect(
+      useOrchestrationStore.getState().runNodes[7]?.map((n) => n.id),
+    ).toEqual([2]);
   });
 
   it("loadRunNodes：wire 失败 loading 复位、旧值保守不动", async () => {
@@ -453,11 +475,15 @@ describe("orchestration store（mock graph-api 层）", () => {
     const first = useOrchestrationStore.getState().loadRunNodes(7);
     const second = useOrchestrationStore.getState().loadRunNodes(7);
     await second;
-    expect(useOrchestrationStore.getState().runNodes[7]?.map((n) => n.id)).toEqual([2]);
+    expect(
+      useOrchestrationStore.getState().runNodes[7]?.map((n) => n.id),
+    ).toEqual([2]);
     slow.resolve({ ok: true, data: [nodeRow(1, 7)] });
     await first;
     // 迟到的首响应不得覆写末值
-    expect(useOrchestrationStore.getState().runNodes[7]?.map((n) => n.id)).toEqual([2]);
+    expect(
+      useOrchestrationStore.getState().runNodes[7]?.map((n) => n.id),
+    ).toEqual([2]);
   });
 
   it("loadRunNodes 按 runId 拆分：两 run 并发互不干扰（防跨资源误判过期）", async () => {
@@ -472,8 +498,12 @@ describe("orchestration store（mock graph-api 层）", () => {
     slowRun1.resolve({ ok: true, data: [nodeRow(8, 1)] });
     await p1;
     // run2 的快响应不曾取消 run1 的慢响应（全局 seq 会误杀）
-    expect(useOrchestrationStore.getState().runNodes[1]?.map((n) => n.id)).toEqual([8]);
-    expect(useOrchestrationStore.getState().runNodes[2]?.map((n) => n.id)).toEqual([9]);
+    expect(
+      useOrchestrationStore.getState().runNodes[1]?.map((n) => n.id),
+    ).toEqual([8]);
+    expect(
+      useOrchestrationStore.getState().runNodes[2]?.map((n) => n.id),
+    ).toEqual([9]);
   });
 
   it("graph.run.updated：浏览中 run（已拉节点）终态/节点完成事件重拉；纯 running 进度不拉；未浏览不拉", async () => {
@@ -487,7 +517,12 @@ describe("orchestration store（mock graph-api 层）", () => {
     // 节点起跑事件：节点行只在完成时落库，重拉无新数据——跳过
     connMock.emit({
       type: "graph.run.updated",
-      payload: { runId: 7, graphId: 1, state: "running", progress: { nodeId: "n1", nodeStatus: "running" } },
+      payload: {
+        runId: 7,
+        graphId: 1,
+        state: "running",
+        progress: { nodeId: "n1", nodeStatus: "running" },
+      },
     });
     await flush();
     expect(apiMock.automationRunNodes).toHaveBeenCalledTimes(1);
@@ -495,7 +530,12 @@ describe("orchestration store（mock graph-api 层）", () => {
     // 节点完成事件（run 仍 running）：重拉
     connMock.emit({
       type: "graph.run.updated",
-      payload: { runId: 7, graphId: 1, state: "running", progress: { nodeId: "n1", nodeStatus: "success" } },
+      payload: {
+        runId: 7,
+        graphId: 1,
+        state: "running",
+        progress: { nodeId: "n1", nodeStatus: "success" },
+      },
     });
     await flush();
     expect(apiMock.automationRunNodes).toHaveBeenCalledTimes(2);
@@ -534,7 +574,9 @@ describe("orchestration store（mock graph-api 层）", () => {
     expect(useOrchestrationStore.getState().runs).toEqual({});
     // 节点详情不清（执行详情批裁定）：浏览中重连不得空白已开的时间线，
     // 驻留内存由详情页卸载 clearRunNodes 负责
-    expect(useOrchestrationStore.getState().runNodes).toEqual({ 7: [nodeRow(1, 7)] });
+    expect(useOrchestrationStore.getState().runNodes).toEqual({
+      7: [nodeRow(1, 7)],
+    });
     expect(apiMock.graphQuery).toHaveBeenCalledTimes(1);
     expect(apiMock.automationList).toHaveBeenCalledTimes(1);
   });
@@ -574,7 +616,10 @@ describe("orchestration store（mock graph-api 层）", () => {
 
     resolveSave({
       ok: true,
-      data: taskRow(3, { enabled: false, updatedAt: "2026-10-17T02:00:00.000Z" }),
+      data: taskRow(3, {
+        enabled: false,
+        updatedAt: "2026-10-17T02:00:00.000Z",
+      }),
     });
     const out = await pending;
     expect(out.ok).toBe(true);
@@ -610,10 +655,16 @@ describe("orchestration store（mock graph-api 层）", () => {
     const task = taskRow(3, { enabled: true });
     useOrchestrationStore.setState({ tasks: [task], tasksTotal: 1 });
     apiMock.automationSave.mockResolvedValueOnce(failOf("VERSION_CONFLICT"));
-    apiMock.automationList.mockResolvedValueOnce(pageOf([taskRow(3, { enabled: true })]));
+    apiMock.automationList.mockResolvedValueOnce(
+      pageOf([taskRow(3, { enabled: true })]),
+    );
 
     const out = await useOrchestrationStore.getState().toggleTask(task, false);
-    expect(out).toEqual({ ok: false, code: "4000", message: "VERSION_CONFLICT" });
+    expect(out).toEqual({
+      ok: false,
+      code: "4000",
+      message: "VERSION_CONFLICT",
+    });
     await flush(); // 失败分支 void loadTasks() 冲刷
     expect(useOrchestrationStore.getState().tasks[0].enabled).toBe(true);
   });
@@ -695,7 +746,10 @@ describe("toTaskSaveParams（真实纯函数：scheduleJson 往返）", () => {
   });
 
   it("坏 scheduleJson 兜底空对象", () => {
-    const params = toTaskSaveParams(taskRow(1, { scheduleJson: "not-json" }), true);
+    const params = toTaskSaveParams(
+      taskRow(1, { scheduleJson: "not-json" }),
+      true,
+    );
     expect(params.schedule).toEqual({});
   });
 

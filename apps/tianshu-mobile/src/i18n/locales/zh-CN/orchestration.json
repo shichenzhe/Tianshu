@@ -136,5 +136,11 @@
   "fallbackLabel": "降级继续",
   "noNodes": "无节点级详情（早期运行未留档节点数据）",
   "nodeLoadFailed": "节点详情加载失败（网络异常或连接已断开）",
-  "nodeRetry": "点击重试"
+  "nodeRetry": "点击重试",
+  "runInputsTitle": "试运行输入",
+  "runInputsRequiredMark": "必填",
+  "runInputsJsonHint": "JSON 对象或数组",
+  "runInputsEnumHint": "可选值：{{values}}",
+  "runInputsMissing": "请填写「{{key}}」",
+  "runInputsInvalidJson": "「{{key}}」须为 JSON 对象/数组"
 }

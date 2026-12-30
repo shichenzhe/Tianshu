@@ -32,6 +32,7 @@ import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import * as core from '@tianshu/core';
 import type { ChatStreamChunk } from '@tianshu/protocol';
+import type { TurnResult } from 'src/core/chat/chat-stream-orchestrator';
 import {
   runChatStream,
   type ChatRunnerRunOptions,
@@ -123,13 +124,14 @@ const warmUpThread = async (threadId: string): Promise<void> => {
 // ---------- runChatStream 请求面捕获（③④⑤ 装配观测） ----------
 
 type StreamAndPersistFace = {
+  /** 私有回合包装的实际返回：首轮的回合结局（编排器替身不交回结局时 undefined） */
   streamAndPersist: (
     sessionId: number,
     userId: number,
     abort: AbortController,
     options: ChatRunnerRunOptions,
     resume?: { threadId: string; turnKey: string },
-  ) => Promise<void>;
+  ) => Promise<TurnResult | undefined>;
 };
 
 // —— @tianshu/core runChatStream spy（desktop vi.mock importOriginal 透传

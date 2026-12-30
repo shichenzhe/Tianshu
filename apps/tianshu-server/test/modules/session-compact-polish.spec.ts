@@ -263,7 +263,66 @@ describe('session/compact + session/polish (A9 会话内工具批)', () => {
       expect(events.some((e) => e.type === 'session.error')).toBe(false);
     }, 20000);
 
-    it('中止：不回填、旧压缩态保留、本轮两行回滚', async () => {
+    it('非压缩回合不变：压缩后的普通发送 system 带新摘要、模型历史只剩压缩点之后', async () => {
+      const { session } = await seedSession(db, makeDirs());
+      await seedWithOldCompaction(session.id);
+      activeModel = new ScriptedChatModel([
+        { steps: [{ kind: 'text', delta: '新摘要内容' }] },
+        { steps: [{ kind: 'text', delta: '答' }] },
+      ]);
+      await post('/session/compact', { sessionId: session.id }).expect(202);
+      await waitSessionUpdated(session.id);
+      events.length = 0;
+      await post('/session/send', {
+        sessionId: session.id,
+        content: '问题二',
+      }).expect(202);
+      await waitSessionUpdated(session.id);
+
+      // 两次模型调用：摘要轮、发送轮——发送轮是 model 视图
+      expect(activeModel.callsLog).toHaveLength(2);
+      const seen = activeModel.callsLog[1].messages;
+      expect(seen[0]?.getType()).toBe('system');
+      expect(textOf(seen[0]?.content)).toContain(
+        '【此前对话摘要】\n新摘要内容',
+      );
+      expect(textOf(seen[0]?.content)).not.toContain('旧摘要');
+      // 历史只剩压缩点之后：压缩点之前的原始历史与摘要轮自己的两行都不回喂
+      const texts = seen.map((message) => textOf(message.content));
+      expect(texts.some((t) => t.includes('问题一'))).toBe(false);
+      expect(texts.some((t) => t.includes('旧回答'))).toBe(false);
+      expect(texts.some((t) => t.includes('压缩为一份简洁'))).toBe(false);
+      expect(seen.slice(1).map((message) => message.getType())).toEqual([
+        'human',
+      ]);
+      expect(textOf(seen[1]?.content)).toContain('问题二');
+    }, 20000);
+
+    it('非压缩回合不变：普通发送的终态 error chunk 不带 quiet 键', async () => {
+      const { session } = await seedSession(db, makeDirs());
+      activeModel = new ScriptedChatModel([
+        { steps: [], error: new Error('UPSTREAM_DOWN') },
+      ]);
+
+      await post('/session/send', {
+        sessionId: session.id,
+        content: '问题',
+      }).expect(202);
+      await waitSessionUpdated(session.id);
+
+      const errors = chunksOf(session.id).filter(
+        (chunk) => chunk.type === 'error',
+      );
+      expect(errors).toHaveLength(1);
+      expect('quiet' in errors[0]).toBe(false);
+      expect(Object.keys(errors[0]).sort()).toEqual([
+        'errorCode',
+        'message',
+        'type',
+      ]);
+    }, 15000);
+
+    it('中止：不回填、旧压缩态保留、本轮落的行回滚', async () => {
       const { session } = await seedSession(db, makeDirs());
       const oldAssistant = await seedWithOldCompaction(session.id);
       activeModel = new HangingChatModel();
@@ -279,7 +338,8 @@ describe('session/compact + session/polish (A9 会话内工具批)', () => {
       });
       expect(after.summary).toBe('旧摘要');
       expect(after.compactedUpToId).toBe(oldAssistant.id);
-      // 本轮两行（指令 user 行 + 残文 assistant 行）回滚——只剩基线的两行
+      // 本轮落的行回滚——中止轮模型挂起、没有输出，不落 assistant 行，实际
+      // 回滚的只有指令 user 行：只剩基线的两行
       const remaining = await db.prisma.messageRecord.findMany({
         where: { sessionId: session.id },
         orderBy: { id: 'asc' },

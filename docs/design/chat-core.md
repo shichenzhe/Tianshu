@@ -216,13 +216,24 @@ union（对齐 Vercel AI SDK UIMessage 形态的设计取向）：
   改写，保留原 skill_ref/image 块，删其后重跑）。压缩点消息被删时同步清
   `summary/compactedUpToId`（否则历史过滤会得到空上下文）。均为**破坏性覆盖**，
   无分叉树（§5 对比）。
-- **续跑/压缩**：`/compact` 指令 `COMPACT_DIRECTIVE` 走一次普通流式轮，末条 assistant
-  文本回填 `session.summary` + `compactedUpToId`；自动压缩 `autoCompactIfBudgeted()`
-  在用户消息落库前探测预算（`probeSendCost` 与回喂同口径估算），超
+- **续跑/压缩**（2026-12-31 会话压缩加固批 1）：`/compact` 指令 `COMPACT_DIRECTIVE` 走一次
+  **摘要视图**的流式轮（`assembleChatContext(…, view = "summary")`：不注入旧摘要、不带
+  压缩点之前的历史），回合结束后按**结局**验收（`@tianshu/core` 的 `judgeSummaryTurn`：
+  正常完成且摘要正文非空才算成功；被停止、出错、被截断、正文为空都判失败）——成功才
+  一次写入 `session.summary` + `compactedUpToId`（成功前库里不动，没有崩溃窗口）；失败
+  把本轮落的行（`id ≥` 指令行）回滚、清本会话残留的 checkpoint thread、转录对账留
+  墓碑，并推 `notice` chunk（`COMPACT_FAILED` / `AUTO_COMPACT_FAILED`；失败轮的终态
+  `error` 带 `quiet: true`——桌面只弹一条提示，原始错误不另弹）。压缩轮从中止槽位注册
+  到结算结束一直持有槽位（编排器的 `onStreamEnd` 与回合包装对压缩种回合都不释放——
+  回滚按范围删行的前提）。自动压缩 `autoCompactIfBudgeted()` 在用户消息落库前探测
+  预算（`probeSendCost` 与回喂同口径估算；探测之后信号已中止就不压），超
   `AUTO_COMPACT_TRIGGER_RATIO = 0.8` 触发，冷却带 `AUTO_COMPACT_COOLDOWN_GROWTH =
-  1.2`（会话粒度内存 Map 基线），失败静默放行（硬截兜底在 truncateHistory）。
-  server 端 chat-runner **不移植自动压缩**，但压缩态读取保留（桌面写入的摘要可消费）
-  ——无头端的超窗兜底完全依赖 `truncateHistory` 硬截。
+  1.2`；策略单份在 `compaction-policy.ts`（判定次序：不到阈值 / 可压缩正文不足 →
+  暂停 → 退避 → 冷却；失败按已失败的次数跳过 1 / 2 / 4 / 8 次超限发送、不永久暂停；
+  压缩轮进行中点「停止」即暂停本会话的自动压缩，手动压缩成功或换模型后恢复；压完
+  仍接近上限只提示一次）；失败不再静默——提示一次，原发送照常进行（硬截兜底仍在
+  truncateHistory）。server 端 chat-runner 是同形 twin（手动压缩同语义；**不移植自动
+  压缩**，超窗兜底完全依赖 `truncateHistory` 硬截）。
 - **辅助补全族**（同一 createChatModel 工厂的短路径）：AI 起标题
   `titleModelText()`（SystemMessage「不超过 12 字中文标题」+ 双轮文本截 200 字，
   30s 超时，失败静默降级）；专家团成员单轮 `memberModelText()`（120s 熔断 + 会话

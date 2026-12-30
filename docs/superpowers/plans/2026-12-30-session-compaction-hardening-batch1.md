@@ -393,9 +393,12 @@
 
 ## 执行期勘误（执行与评审以本节为准，原文保留作记录）
 
-- **C1-1（任务 2 评审修复）`persistUserTurn` / `streamRound` 的形状与本计划原先写的不同**：为守住 20 行约束，请求级上下文的拼接从 `persistUserTurn` 上移到 `sendRound`（派生 `turn = { ...params, systemContext: joinContextParts(params.systemContext, hookContext) }`，落库轮与流式轮共用同一份）。现行签名：`persistUserTurn(params, session, userId)` → `{ userMessageId: number | undefined; requestSystem: string | undefined }`（`requestSystem` 是入参回显）；`streamRound(params, userId, abort, sender, turnKind)` → `Promise<TurnResult | undefined>`；另抽了 `applyRequestModel(params, userId)`（请求级模型选择）。任务 4 的 `runSummaryRound` 相应为 `(params, userId, sender, abort)`，内部调 `streamRound(params, userId, abort, sender, "compact")`——**接口段与 Step 4 已按此订正**。
+- **C1-1（任务 2 评审修复）`persistUserTurn` / `streamRound` 的形状与本计划原先写的不同**：为守住 20 行约束，请求级上下文的拼接从 `persistUserTurn` 上移到 `sendRound`（派生 `turn = { ...params, systemContext: joinContextParts(params.systemContext, hookContext) }`，落库轮与流式轮共用同一份）。现行签名：`persistUserTurn(params, session, userId)` → `number | undefined`（落库的用户消息行 id；原先的 `requestSystem` 回显字段无人消费、已删——整批终审修复波后订正）；`streamRound(params, userId, abort, sender, turnKind)` → `Promise<TurnResult | undefined>`；另抽了 `applyRequestModel(params, userId)`（请求级模型选择）。任务 4 的 `runSummaryRound` 相应为 `(params, userId, sender, abort)`，内部调 `streamRound(params, userId, abort, sender, "compact")`——**接口段与 Step 4 已按此订正**。
 - **C1-2（任务 2 评审修复）`runTurn` 返回 `Promise<{ continuation: string | undefined; result: TurnResult | undefined }>`**（没有外层 `| undefined`；`result` 为 `undefined` 只出现在编排器替身不交回结局的测试里）——原简报签名里的外层 `| undefined` 不可达，已去掉。
 - **C1-3（任务 2 评审修复）编排器里 `turnResult` 无初值声明**（`let turnResult: TurnResult;`）：简报写的初值永远读不到，触发 `no-useless-assignment`；catch 恒重抛，try 末尾必赋值。
+
+- **C1-4（整批终审）任务 5 Step 5 末句只对前置段成立**：无头端编排器在摘要轮内抛错不再上抛——`runSummaryRound` 把它折成 `exception` 判定，`compact()` 照常 resolve、回滚并发 `notice COMPACT_FAILED`；只有前置段（会话校验、落指令行）的抛错才上抛、经 `dispatchCompact` 走 `session.error`。桌面同形。
+- **C1-5（整批终审修复波）压缩轮从中止槽位注册到结算结束一直持有槽位**：任务 4 / 5 里编排器 `onStreamEnd` 对压缩轮无条件释放槽位、靠结算前的「重注册」接回——收尾窗口（await 转录 turnEnd、推终态 chunk）里并发流能落行、被范围回滚误删。现为 `onStreamEnd` 与回合包装末尾的释放都对压缩轮跳过，「重注册」降为兜底。同一波一并落地的还有：摘要轮以编排器抛错收场时服务层在回滚之后补发带 `quiet` 的终态 `error`（再发 notice）、回滚后清本会话残留 checkpoint thread、`judgeSummaryRound` 上收共享包、预算探测后复核中止信号、`judgeSummaryTurn` 对畸形的 `blocks` 不抛。
 
 ## 收尾（控制器，不派单）
 

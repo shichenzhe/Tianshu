@@ -360,4 +360,40 @@ describe('B. chat-runner 装配注入（resumeTurn 远程化批 Task 1）', () =
     expect(turn?.threadId).toBe(threadId);
     expect(await chatThreadLastCheckpointAt(threadId)).not.toBeNull();
   }, 20000);
+
+  it('压缩回滚后本会话不再有可恢复的 thread：摘要轮 assistant 落库失败逃逸（编排器保留 thread）→ 回滚删行并清掉', async () => {
+    const { session } = await seedSession(db, dirs);
+    const { runner } = makeRunner(db, dirs, [
+      { steps: [{ kind: 'text', delta: '摘要' }] },
+    ]);
+    // 指令 user 行照常落库、摘要 assistant 行落库时抛错（实例 patch 私有
+    // appendMessage——同上一条用例的手法，只拦 assistant 行）
+    const face = runner as unknown as {
+      appendMessage: (message: { role: string }) => Promise<number | undefined>;
+    };
+    const appendOriginal = face.appendMessage.bind(runner) as (message: {
+      role: string;
+    }) => Promise<number | undefined>;
+    face.appendMessage = (message) =>
+      message.role === 'assistant'
+        ? Promise.reject(new Error('PERSIST_FAILED'))
+        : appendOriginal(message);
+    const chunks: ChatStreamChunk[] = [];
+    // 判定失败不是异常：compact 正常收尾
+    await expect(
+      runner.compact({
+        sessionId: session.id,
+        onChunk: (chunk) => chunks.push(chunk),
+      }),
+    ).resolves.toBeUndefined();
+    // 摘要轮的 thread 随回滚清掉——控制端不再出「从中断处继续」
+    expect(latestPendingChatTurn(session.id)).toBeNull();
+    // 指令行已回滚（本会话一行不剩）、失败经 notice 说明原因
+    expect(
+      await db.prisma.messageRecord.count({
+        where: { sessionId: session.id },
+      }),
+    ).toBe(0);
+    expect(chunks.filter((chunk) => chunk.type === 'notice')).toHaveLength(1);
+  }, 20000);
 });

@@ -40,13 +40,16 @@ import { PrismaService } from 'src/commons/database/prisma.service';
 import { COMPANION_USER_ID } from 'src/commons/config/tianshu-config.entity';
 // 纯逻辑实现自 @tianshu/core 包消费（RC-T5 接入，mirror 为准——原
 // src/core/chat/ 本地副本已删）；块类型契约在 @tianshu/protocol；摘要轮验收
-// 判定（judgeSummaryTurn / exceptionVerdict）单份在共享包，两端同源
+// 判定（judgeSummaryRound / judgeSummaryTurn / exceptionVerdict）单份在共享
+// 包，两端同源
 import {
+  classifyError,
   exceptionVerdict,
   joinContextParts,
-  judgeSummaryTurn,
+  judgeSummaryRound,
   serializeBlocks,
   type CompactionVerdict,
+  type SummaryRoundOutcome,
 } from '@tianshu/core';
 import {
   STOP_HOOK_LIMIT_MESSAGE,
@@ -68,6 +71,7 @@ import {
   chatThreadId,
   chatThreadLastCheckpointAt,
   deleteChatThread,
+  deleteChatThreadsBySession,
   getCheckpointSaver,
   latestPendingChatTurn,
 } from './graph/checkpoint-store';
@@ -232,12 +236,6 @@ interface TurnRequest {
 /** 流式 chunk 出口（run 入参与压缩结算的 notice 提示共用） */
 type OnChunk = (chunk: ChatStreamChunk) => void;
 
-/** 摘要轮结局：编排器交回的回合结局，或编排器自身抛错的 error（二者恰其一） */
-interface SummaryRoundOutcome {
-  result: TurnResult | undefined;
-  error?: unknown;
-}
-
 /** Nest 注入 token（缺席时构造缺省依赖，直连单测无需装配） */
 export const CHAT_RUNNER_DEPS = Symbol('CHAT_RUNNER_DEPS');
 
@@ -248,13 +246,6 @@ export const CHAT_RUNNER_DEPS = Symbol('CHAT_RUNNER_DEPS');
  */
 const COMPACT_DIRECTIVE =
   '请把以上对话压缩为一份简洁的上下文摘要,供后续对话直接引用:保留关键事实、已做的决定、未决事项、重要的文件路径/引用与代码要点,关键事项的发生日期与路径保留原样(供 search_history 检索回捞),舍弃寒暄与过程细节。直接输出摘要正文,不要任何前言。';
-
-/** 摘要轮验收：编排器抛错判 exception，否则按回合结局判定（判定单份在共享包） */
-function judgeSummaryOutcome(round: SummaryRoundOutcome): CompactionVerdict {
-  return round.error !== undefined
-    ? exceptionVerdict(round.error)
-    : judgeSummaryTurn(round.result);
-}
 
 @Injectable()
 export class ChatRunnerService implements OnModuleInit {
@@ -687,7 +678,7 @@ export class ChatRunnerService implements OnModuleInit {
   /**
    * 摘要轮（流式可见的普通 agent 轮，经 runTurn 的 summary 视图读全量历史）：
    * 吞编排器异常进 error——回滚范围取「id ≥ 指令行」，不依赖 assistant 行 id
-   * （编排器抛错时拿不到）
+   * （编排器抛错时拿不到）；抛错收场先补发终态 chunk（见 emitSummaryRoundCrash）
    */
   private runSummaryRound(
     sessionId: number,
@@ -705,7 +696,33 @@ export class ChatRunnerService implements OnModuleInit {
       'compact',
     )
       .then((result) => ({ result }))
-      .catch((error: unknown) => ({ result: undefined, error }));
+      .catch((error: unknown) =>
+        this.emitSummaryRoundCrash(sessionId, error, onChunk),
+      );
+  }
+
+  /**
+   * 摘要轮以编排器抛错收场：异常逃逸路径编排器不推终态 chunk——此前有增量
+   * 输出的话控制端会停在流式态直到切走会话。补发一条静默 error（quiet：控制端
+   * 照常收尾流态、不弹通用错误，原因由结算处的 notice 说明），记一条带原始
+   * 错误堆栈的日志，交回抛错回执
+   */
+  private emitSummaryRoundCrash(
+    sessionId: number,
+    error: unknown,
+    onChunk: OnChunk | undefined,
+  ): SummaryRoundOutcome {
+    this.logger.warn(
+      `压缩摘要轮编排器抛错 (session ${sessionId})`,
+      error instanceof Error ? error.stack : String(error),
+    );
+    onChunk?.({
+      type: 'error',
+      errorCode: classifyError(error),
+      message: error instanceof Error ? error.message : String(error),
+      quiet: true,
+    });
+    return { result: undefined, error };
   }
 
   /** 重注册中止槽位（摘要轮返回后、结算之前）——防御性：压缩轮期间槽位本就由
@@ -747,7 +764,7 @@ export class ChatRunnerService implements OnModuleInit {
     directiveId: number | undefined,
     round: SummaryRoundOutcome,
   ): Promise<CompactionVerdict> {
-    let verdict = judgeSummaryOutcome(round);
+    let verdict = judgeSummaryRound(round);
     const rowId = round.result?.savedMessageId;
     if (verdict.kind === 'success') {
       verdict =
@@ -828,29 +845,58 @@ export class ChatRunnerService implements OnModuleInit {
    * 失败回滚：删掉本轮落的行（指令 user 行 + 摘要 assistant 行）——范围取
    * 「本会话 id ≥ 指令行」：压缩期间中止槽位由本流持有（编排器收尾与回合包装
    * 对压缩轮都不释放——见 runTurn），没有别的流往这个会话写行，编排器抛错拿
-   * 不到 assistant 行 id 时同样成立；删行成功后转录对账一次（既有规则落墓碑；
-   * 对账在删行的 try 之外——它自吞错，也不会被记成「删行失败」）。删行抛错只
-   * 记日志——回滚失败不炸调用方
+   * 不到 assistant 行 id 时同样成立；删行成功后清本会话的残留 thread 与转录
+   * 对账一次（既有规则落墓碑；对账在删行的 try 之外——它自吞错，也不会被记成
+   * 「删行失败」）。删行抛错只记日志——回滚失败不炸调用方
    */
   private async rollbackCompaction(
     sessionId: number,
     directiveId: number | undefined,
   ): Promise<void> {
-    if (directiveId === undefined) {
+    if (
+      directiveId === undefined ||
+      !(await this.deleteRoundRows(sessionId, directiveId))
+    ) {
       return;
     }
+    await this.clearResidualThread(sessionId);
+    void this.transcripts?.sync(sessionId);
+  }
+
+  /** 删掉本轮落的行（本会话 id ≥ 指令行）；删行抛错只记日志并返回 false——
+   *  回滚失败不炸调用方 */
+  private async deleteRoundRows(
+    sessionId: number,
+    directiveId: number,
+  ): Promise<boolean> {
     try {
       await this.prisma.messageRecord.deleteMany({
         where: { sessionId, id: { gte: directiveId } },
       });
+      return true;
     } catch (e) {
       this.logger.warn(
         `压缩回滚删行失败 (session ${sessionId})`,
         e instanceof Error ? e.stack : String(e),
       );
-      return;
+      return false;
     }
-    void this.transcripts?.sync(sessionId);
+  }
+
+  /**
+   * 回滚后清本会话的残留 thread：摘要轮以编排器异常逃逸收场时编排器不删
+   * thread，留着控制端会出「从中断处继续」、点下去续出一条没有指令行的孤儿
+   * assistant 消息。best-effort，失败只记日志（清理面自身吞错，这里再兜一层）
+   */
+  private async clearResidualThread(sessionId: number): Promise<void> {
+    try {
+      await deleteChatThreadsBySession(sessionId);
+    } catch (e) {
+      this.logger.warn(
+        `压缩回滚清残留 thread 失败 (session ${sessionId})`,
+        e instanceof Error ? e.stack : String(e),
+      );
+    }
   }
 
   /**

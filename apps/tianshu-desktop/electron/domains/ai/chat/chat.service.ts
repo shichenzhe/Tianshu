@@ -25,10 +25,11 @@ import path from "node:path";
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import {
   DEFAULT_MAX_STEPS,
+  classifyError,
   exceptionVerdict,
   effectiveContextWindow as effectiveContextWindowOf,
   isRememberedPermission,
-  judgeSummaryTurn,
+  judgeSummaryRound,
   lookupModelCatalog,
   runChatStream as runChatStreamCore,
   modelFamilyKey,
@@ -37,6 +38,7 @@ import {
   type ChatStreamOptions as ChatStreamOptionsCore,
   type ChatStreamResult,
   type CompactionVerdict,
+  type SummaryRoundOutcome,
 } from "@tianshu/core";
 import prisma from "../../../commons/prisma-client";
 import {
@@ -127,6 +129,7 @@ import {
   chatThreadId,
   chatThreadLastCheckpointAt,
   deleteChatThread,
+  deleteChatThreadsBySession,
   latestPendingChatTurn,
   type PendingChatTurn,
 } from "../orchestration/checkpoint-store";
@@ -411,14 +414,6 @@ type SendRoundOutcome = {
 /** 压缩触发来源：manual = /compact 指令 / IPC；auto = send 预算检测 */
 type CompactTrigger = "manual" | "auto";
 
-/** 摘要轮回执（runSummaryRound）：编排器交回的回合结局，或编排器自身抛出的
- *  异常——生产里二者必有其一在场；result 为 undefined 只出现在编排器替身
- *  不交回结局的测试里 */
-type SummaryRoundOutcome = {
-  result: TurnResult | undefined;
-  error?: unknown;
-};
-
 /** 压缩指令的发送参数：指令即一条不带请求级上下文的 ChatSendParams（落库
  *  为指令 user 行，行 id 供失败的摘要轮回滚定位范围）；自动触发时带
  *  「[自动压缩]」前缀落库——自动触发时用户并未输入指令，前缀标明该轮来源
@@ -432,13 +427,6 @@ function compactionDirective(
     sessionId,
     content: trigger === "auto" ? AUTO_COMPACT_DIRECTIVE : COMPACT_DIRECTIVE,
   };
-}
-
-/** 摘要轮验收（CH2）：编排器抛错判 exception，否则按回合结局判定 */
-function judgeSummaryOutcome(outcome: SummaryRoundOutcome): CompactionVerdict {
-  return outcome.error !== undefined
-    ? exceptionVerdict(outcome.error)
-    : judgeSummaryTurn(outcome.result);
 }
 
 /** 被停止提示（CH5）：自动压缩轮被用户停止，本会话的自动压缩已暂停 */
@@ -933,7 +921,8 @@ export default class ChatService {
   /**
    * 摘要轮（流式可见的普通 agent 轮，经 runTurn 的 summary 视图读全量历史）：
    * 编排包装的固定参数调用点，吞编排器异常进 error——回滚范围取「id ≥ 指令
-   * 行」，不依赖 assistant 行 id（编排器抛错时拿不到）
+   * 行」，不依赖 assistant 行 id（编排器抛错时拿不到）；抛错收场先补发终态
+   * chunk（见 emitSummaryRoundCrash）
    */
   private async runSummaryRound(
     params: ChatSendParams,
@@ -952,8 +941,28 @@ export default class ChatService {
         ),
       };
     } catch (error) {
-      return { result: undefined, error };
+      return this.emitSummaryRoundCrash(params.sessionId, error);
     }
+  }
+
+  /**
+   * 摘要轮以编排器抛错收场：异常逃逸路径编排器不推终态 chunk——此前有增量
+   * 输出的话界面会停在流式态直到切走会话。补发一条静默 error（quiet：渲染层
+   * 照常收尾流态、不弹通用 toast，原因由结算处的 notice 说明），记一条带原始
+   * 错误的日志，交回抛错回执
+   */
+  private emitSummaryRoundCrash(
+    sessionId: number,
+    error: unknown,
+  ): SummaryRoundOutcome {
+    Log.warn(`压缩摘要轮编排器抛错 (session ${sessionId})`, error);
+    this.emit(sessionId, {
+      type: "error",
+      errorCode: classifyError(error),
+      message: error instanceof Error ? error.message : String(error),
+      quiet: true,
+    });
+    return { result: undefined, error };
   }
 
   /**
@@ -968,7 +977,7 @@ export default class ChatService {
     directiveId: number | undefined,
     round: SummaryRoundOutcome,
   ): Promise<CompactionVerdict> {
-    let verdict = judgeSummaryOutcome(round);
+    let verdict = judgeSummaryRound(round);
     const rowId = round.result?.savedMessageId;
     if (verdict.kind === "success") {
       verdict =
@@ -1045,9 +1054,9 @@ export default class ChatService {
    * 失败回滚（CH3）：删掉本轮落的行（指令 user 行 + 摘要 assistant 行）——
    * 范围取「本会话 id ≥ 指令行」：压缩期间中止槽位由本流持有（编排器收尾与
    * 回合包装对压缩轮都不释放——见 runTurn），没有别的流往这个会话写行，编排
-   * 器抛错拿不到 assistant 行 id 时同样成立；删行成功后转录对账一次（既有规则
-   * 落墓碑；对账在删行的 try 之外——它自吞错，也不会被记成「删行失败」）。
-   * 删行抛错只记日志——回滚失败不炸原发送
+   * 器抛错拿不到 assistant 行 id 时同样成立；删行成功后清本会话的残留 thread
+   * 与转录对账一次（既有规则落墓碑；对账在删行的 try 之外——它自吞错，也不
+   * 会被记成「删行失败」）。删行抛错只记日志——回滚失败不炸原发送
    */
   private async rollbackCompaction(
     sessionId: number,
@@ -1064,7 +1073,21 @@ export default class ChatService {
       Log.warn(`压缩回滚删行失败 (session ${sessionId})`, e);
       return;
     }
+    await this.clearResidualThread(sessionId);
     void sessionTranscripts().sync(sessionId);
+  }
+
+  /**
+   * 回滚后清本会话的残留 thread：摘要轮以编排器异常逃逸收场时编排器不删
+   * thread，留着客户端会出「从中断处继续」、点下去续出一条没有指令行的孤儿
+   * assistant 消息。best-effort，失败只记日志
+   */
+  private async clearResidualThread(sessionId: number): Promise<void> {
+    try {
+      await deleteChatThreadsBySession(sessionId);
+    } catch (e) {
+      Log.warn(`压缩回滚清残留 thread 失败 (session ${sessionId})`, e);
+    }
   }
 
   /**

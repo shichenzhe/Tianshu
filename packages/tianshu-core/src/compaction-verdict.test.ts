@@ -1,10 +1,12 @@
 /**
  * 摘要轮验收判定（会话压缩加固设计 §5 CH2）：判定次序 被停止 → 模型出错
- * → 被截断 → 没有正文 → 成功，每种结局钉住条件与产物；异常路径的判定
+ * → 被截断 → 没有正文 → 成功，每种结局钉住条件与产物；异常路径的判定；
+ * 摘要轮回执的验收（编排器抛错 / 交回结局二选一）
  */
 import { describe, expect, it } from "vitest";
 import {
   exceptionVerdict,
+  judgeSummaryRound,
   judgeSummaryTurn,
   type SummaryTurnOutcome,
 } from "./compaction-verdict";
@@ -152,6 +154,39 @@ describe("judgeSummaryTurn（CH2 判定表）", () => {
       kind: "failure",
       reason: "truncated",
     });
+  });
+});
+
+describe("judgeSummaryRound（摘要轮回执：抛错 / 结局二选一）", () => {
+  it("编排器抛错 → failure/exception，detail = 错误文本（不看 result）", () => {
+    expect(
+      judgeSummaryRound({
+        result: undefined,
+        error: new Error("PERSIST_FAILED"),
+      }),
+    ).toStrictEqual({
+      kind: "failure",
+      reason: "exception",
+      detail: "PERSIST_FAILED",
+    });
+    // 抛错时即便带着看似成功的结局也按 exception
+    expect(
+      judgeSummaryRound({ result: outcome(), error: new Error("x") }),
+    ).toStrictEqual({ kind: "failure", reason: "exception", detail: "x" });
+  });
+
+  it("不抛错 → 与 judgeSummaryTurn 同结论（成功 / 各种失败逐一对照）", () => {
+    const cases: Array<SummaryTurnOutcome | undefined> = [
+      outcome(),
+      outcome({ aborted: true }),
+      outcome({ errorCode: "UPSTREAM_ERROR", errorMessage: "boom" }),
+      outcome({ blocks: [{ type: "text", text: "", truncated: true }] }),
+      outcome({ savedMessageId: undefined }),
+      undefined,
+    ];
+    for (const result of cases) {
+      expect(judgeSummaryRound({ result })).toEqual(judgeSummaryTurn(result));
+    }
   });
 });
 

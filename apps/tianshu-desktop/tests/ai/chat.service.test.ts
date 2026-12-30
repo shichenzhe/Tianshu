@@ -313,6 +313,7 @@ import {
   type StepScript,
 } from "./helpers/scripted-chat-model";
 import { onChatChunk } from "../../electron/domains/face/chat-tap";
+import { latestPendingChatTurn } from "../../electron/domains/ai/orchestration/checkpoint-store";
 import type { CompactionProbe } from "../../electron/domains/ai/chat/compaction-policy";
 import type { SessionRepository } from "../../electron/domains/ai/chat/session.repo";
 import {
@@ -3119,15 +3120,23 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
   });
 
   /** 订阅 chat 流 chunk 收集压缩提示面（CH5）：notices 收 notice、errors 收
-   *  终态 error（quiet 标记断言用）；用例末 off() 退订 */
+   *  终态 error（quiet 标记断言用）、terminals 按发生序收 error 与 notice
+   *  （次序断言用）；用例末 off() 退订 */
   const emittedNotices = () => {
     const notices: Extract<ChatStreamChunk, { type: "notice" }>[] = [];
     const errors: Extract<ChatStreamChunk, { type: "error" }>[] = [];
+    const terminals: ChatStreamChunk[] = [];
     const off = onChatChunk((_sessionId, chunk) => {
-      if (chunk.type === "notice") notices.push(chunk);
-      if (chunk.type === "error") errors.push(chunk);
+      if (chunk.type === "notice") {
+        notices.push(chunk);
+        terminals.push(chunk);
+      }
+      if (chunk.type === "error") {
+        errors.push(chunk);
+        terminals.push(chunk);
+      }
     });
-    return { notices, errors, off };
+    return { notices, errors, terminals, off };
   };
 
   /** 等到流里出现首个指定类型的 chunk（摘要轮起流后才按「停止」） */
@@ -3588,6 +3597,23 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
         detail: "DB 写失败",
       },
     ]);
+    // 异常逃逸路径编排器不推终态 chunk：服务层补发一条静默 error 收尾流态
+    // （quiet——不弹通用 toast），且先于说明原因的 notice
+    expect(emitted.terminals).toEqual([
+      {
+        type: "error",
+        errorCode: "UNKNOWN",
+        message: "DB 写失败",
+        quiet: true,
+      },
+      {
+        type: "notice",
+        code: "AUTO_COMPACT_FAILED",
+        level: "error",
+        reason: "exception",
+        detail: "DB 写失败",
+      },
+    ]);
     expect(persistedTextsOf(sessions, "user")).toEqual([
       AUTO_COMPACT_DIRECTIVE,
       "用户问题",
@@ -3598,6 +3624,37 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
       "摘要内容",
       "回答",
     ]);
+  });
+
+  it("手动 /compact 摘要轮落库抛错：回滚后本会话不再有可恢复的 thread（否则客户端出「从中断处继续」）", async () => {
+    const { sessions, service, setModelRow, takeId } = makeAutoService();
+    setModelRow(10000);
+    useScriptedModel("摘要内容");
+    sessions.appendMessage.mockImplementation(async (params) => {
+      if (params.role === "assistant") {
+        throw new Error("DB 写失败");
+      }
+      return { id: takeId() };
+    });
+    const emitted = emittedNotices();
+    try {
+      // 判定失败不是异常：compact() 正常 resolve，指令行回滚
+      await expect(service.compact(1, 1)).resolves.toBeUndefined();
+    } finally {
+      emitted.off();
+    }
+    expect(prismaStub.messageDeleteMany).toHaveBeenCalledWith({
+      where: { sessionId: 1, id: { gte: 100 } },
+    });
+    expect(emitted.notices).toEqual([
+      expect.objectContaining({
+        type: "notice",
+        code: "COMPACT_FAILED",
+        reason: "exception",
+      }),
+    ]);
+    // 摘要轮以异常逃逸收场：编排器保留本轮 thread 供恢复——回滚把它清掉
+    expect(latestPendingChatTurn(1)).toBeNull();
   });
 
   it("手动 /compact：成功只回填一次；写冷却基线——下一次发送不再立刻自动压", async () => {

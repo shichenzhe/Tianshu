@@ -83,6 +83,28 @@ export function judgeSummaryTurn(
   return bodyVerdict(result);
 }
 
+/**
+ * 摘要轮回执（两端服务层摘要轮的返回形状）：编排器交回的回合结局，或编排器
+ * 自身抛出的异常——生产里二者必有其一在场；result 为 undefined 只出现在编排器
+ * 替身不交回结局的测试里
+ */
+export interface SummaryRoundOutcome {
+  result: SummaryTurnOutcome | undefined;
+  error?: unknown;
+}
+
+/**
+ * 摘要轮验收（编排器抛错判 exception，否则按回合结局判定）——两端服务层
+ * 的摘要轮结算都从这里取
+ */
+export function judgeSummaryRound(
+  round: SummaryRoundOutcome,
+): CompactionVerdict {
+  return round.error !== undefined
+    ? exceptionVerdict(round.error)
+    : judgeSummaryTurn(round.result);
+}
+
 /** 异常路径的判定（编排器 / 回填抛错）：原始错误文本进 detail 供提示 */
 export function exceptionVerdict(error: unknown): CompactionVerdict {
   return {

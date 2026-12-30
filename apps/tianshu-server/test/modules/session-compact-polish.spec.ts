@@ -407,6 +407,17 @@ describe('session/compact + session/polish (A9 会话内工具批)', () => {
       expect(String((notices[0] as { detail?: unknown }).detail)).toContain(
         'PERSIST_FAILED',
       );
+      // 异常逃逸路径编排器不推终态 chunk：runner 补发一条静默 error 收尾流态
+      // （quiet——控制端不弹通用错误），且先于说明原因的 notice
+      const terminal = chunksOf(session.id).filter(
+        (chunk) => chunk.type === 'error' || chunk.type === 'notice',
+      );
+      expect(terminal).toHaveLength(2);
+      expect(terminal[0]).toMatchObject({ type: 'error', quiet: true });
+      expect(terminal[1]).toMatchObject({
+        type: 'notice',
+        code: 'COMPACT_FAILED',
+      });
     }, 15000);
 
     it('回滚删行时点中止槽位由本流持有：收尾窗口里（终态 chunk 推送时）到达的并发流被挡在门外', async () => {

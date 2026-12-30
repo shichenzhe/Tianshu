@@ -912,8 +912,8 @@ export default class ChatService {
   /**
    * 摘要轮（流式可见的普通 agent 轮，经 runTurn 的 summary 视图读全量历史）：
    * 编排包装的固定参数调用点，吞编排器异常进 error——回滚范围取「id ≥ 指令
-   * 行」，不依赖 assistant 行 id（编排器抛错时拿不到）；抛错收场先补发终态
-   * chunk（见 emitSummaryRoundCrash）
+   * 行」，不依赖 assistant 行 id（编排器抛错时拿不到）；终态 chunk 由结算处在
+   * 回滚之后补发（见 emitSummaryRoundCrash）
    */
   private async runSummaryRound(
     params: ChatSendParams,
@@ -932,35 +932,48 @@ export default class ChatService {
         ),
       };
     } catch (error) {
-      return this.emitSummaryRoundCrash(params.sessionId, error);
+      return this.noteSummaryRoundCrash(params.sessionId, error);
     }
   }
 
   /**
-   * 摘要轮以编排器抛错收场：异常逃逸路径编排器不推终态 chunk——此前有增量
-   * 输出的话界面会停在流式态直到切走会话。补发一条静默 error（quiet：渲染层
-   * 照常收尾流态、不弹通用 toast，原因由结算处的 notice 说明），记一条带原始
-   * 错误的日志，交回抛错回执
+   * 摘要轮以编排器抛错收场：记一条带原始错误的日志，交回抛错回执（终态
+   * chunk 不在这里发——见 emitSummaryRoundCrash）
    */
-  private emitSummaryRoundCrash(
+  private noteSummaryRoundCrash(
     sessionId: number,
     error: unknown,
   ): SummaryRoundOutcome {
     Log.warn(`压缩摘要轮编排器抛错 (session ${sessionId})`, error);
+    return { result: undefined, error };
+  }
+
+  /**
+   * 摘要轮以编排器抛错收场时补发终态 chunk（回执带 error 才发——提交失败改判
+   * 出来的 exception 已有编排器推过的终态 chunk，不能重复发）：异常逃逸路径
+   * 编排器不推终态 chunk，此前有增量输出的话界面会停在流式态直到切走会话。
+   * 静默 error（quiet：渲染层照常收尾流态、不弹通用 toast，原因由随后的 notice
+   * 说明）。必须在回滚之后发：渲染层收到终态 error 即重拉会话状态刷新「从中
+   * 断处继续」标记——回滚前发会读到还没清掉的 thread
+   */
+  private emitSummaryRoundCrash(sessionId: number, error: unknown): void {
+    if (error === undefined) {
+      return;
+    }
     this.emit(sessionId, {
       type: "error",
       errorCode: classifyError(error),
       message: error instanceof Error ? error.message : String(error),
       quiet: true,
     });
-    return { result: undefined, error };
   }
 
   /**
    * 摘要轮结算（CH2 验收 / CH3 回滚）：编排器抛错判 exception，否则按回合
-   * 结局判定；成功回填（抛错改判 exception）；非成功删掉本轮落的行。判成功
-   * 却拿不到摘要行 id（judgeSummaryTurn 的成功前提是有 assistant 行，目前
-   * 不可达）同样判 exception 走回滚——不让指令行静默留在历史里
+   * 结局判定；成功回填（抛错改判 exception）；非成功删掉本轮落的行，之后才给
+   * 以编排器抛错收场的摘要轮补发终态 chunk（次序原因见 emitSummaryRoundCrash）。
+   * 判成功却拿不到摘要行 id（judgeSummaryTurn 的成功前提是有 assistant 行，
+   * 目前不可达）同样判 exception 走回滚——不让指令行静默留在历史里
    */
   private async settleSummaryRound(
     sessionId: number,
@@ -978,6 +991,7 @@ export default class ChatService {
     }
     if (verdict.kind !== "success") {
       await this.rollbackCompaction(sessionId, directiveId);
+      this.emitSummaryRoundCrash(sessionId, round.error);
     }
     return verdict;
   }

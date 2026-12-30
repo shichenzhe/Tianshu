@@ -50,14 +50,15 @@ function summaryTextOf(blocks: SummaryTurnOutcome["blocks"]): string {
     .join("\n");
 }
 
-/** 模型出错的判定产物：原始错误文本在场且非空才带 detail 键 */
+/** 模型出错的判定产物：原始错误文本在场且非空才带 detail 键（截到上限——
+ *  上游报文原文不该撑爆提示详情行） */
 function modelErrorVerdict(
   errorMessage: string | undefined,
 ): CompactionVerdict {
   return {
     kind: "failure",
     reason: "modelError",
-    ...(errorMessage ? { detail: errorMessage } : {}),
+    ...(errorMessage ? { detail: clipDetail(errorMessage) } : {}),
   };
 }
 

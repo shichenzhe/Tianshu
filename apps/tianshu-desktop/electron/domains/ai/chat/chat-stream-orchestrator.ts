@@ -108,7 +108,8 @@ export interface StreamDeps {
   agentRunner: ReturnType<typeof createLangChainAgentRunner>;
   /** 在飞轮判定（服务 aborts 表——快照累积门） */
   isStreaming(sessionId: number): boolean;
-  /** 轮收尾状态清理（aborts + snapshots 两表删行） */
+  /** 轮收尾状态清理：删快照；中止槽位——评估 Stop 的轮次留到评估之后释放、
+   *  压缩轮留到结算结束（槽位由本流持有，清理归调用方）、其余轮次在此释放 */
   onStreamEnd(sessionId: number): void;
   accumulateSnapshot(sessionId: number, chunk: ChatStreamChunk): void;
   emit(sessionId: number, chunk: ChatStreamChunk): void;

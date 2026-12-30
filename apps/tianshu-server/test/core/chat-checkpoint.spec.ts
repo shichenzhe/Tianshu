@@ -31,6 +31,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import * as core from '@tianshu/core';
+import type { Prisma } from '@prisma/client';
 import type { ChatStreamChunk } from '@tianshu/protocol';
 import type { TurnResult } from 'src/core/chat/chat-stream-orchestrator';
 import {
@@ -381,13 +382,49 @@ describe('B. chat-runner 装配注入（resumeTurn 远程化批 Task 1）', () =
         ? Promise.reject(new Error('PERSIST_FAILED'))
         : appendOriginal(message);
     const chunks: ChatStreamChunk[] = [];
+    // 时点快照：静默终态 error 推出的那一刻读两样同步状态——thread 探测 + 回滚
+    // 删行完成（deleteMany 兑现）后置位的标志（不能靠在 chunk 回调里现发查询：
+    // 查询是异步的，读到什么取决于调度，不作时点证据）
+    type DeleteMany = (
+      args: Prisma.MessageRecordDeleteManyArgs | undefined,
+    ) => Prisma.PrismaPromise<Prisma.BatchPayload>;
+    const messages = db.prisma.messageRecord as unknown as {
+      deleteMany: DeleteMany;
+    };
+    const deleteOriginal = messages.deleteMany.bind(messages) as DeleteMany;
+    let rowsDeleted = false;
+    const deleteSpy = jest
+      .spyOn(db.prisma.messageRecord, 'deleteMany')
+      .mockImplementation(((
+        args: Prisma.MessageRecordDeleteManyArgs | undefined,
+      ) =>
+        deleteOriginal(args).then((result) => {
+          rowsDeleted = true;
+          return result;
+        })) as DeleteMany);
+    const stateOnQuietError: Array<{
+      pending: ReturnType<typeof latestPendingChatTurn>;
+      rowsDeleted: boolean;
+    }> = [];
     // 判定失败不是异常：compact 正常收尾
-    await expect(
-      runner.compact({
-        sessionId: session.id,
-        onChunk: (chunk) => chunks.push(chunk),
-      }),
-    ).resolves.toBeUndefined();
+    try {
+      await expect(
+        runner.compact({
+          sessionId: session.id,
+          onChunk: (chunk) => {
+            chunks.push(chunk);
+            if (chunk.type === 'error') {
+              stateOnQuietError.push({
+                pending: latestPendingChatTurn(session.id),
+                rowsDeleted,
+              });
+            }
+          },
+        }),
+      ).resolves.toBeUndefined();
+    } finally {
+      deleteSpy.mockRestore();
+    }
     // 摘要轮的 thread 随回滚清掉——控制端不再出「从中断处继续」
     expect(latestPendingChatTurn(session.id)).toBeNull();
     // 指令行已回滚（本会话一行不剩）、失败经 notice 说明原因
@@ -397,5 +434,12 @@ describe('B. chat-runner 装配注入（resumeTurn 远程化批 Task 1）', () =
       }),
     ).toBe(0);
     expect(chunks.filter((chunk) => chunk.type === 'notice')).toHaveLength(1);
+    // 时点：静默 error 推出的那一刻回滚已经做完——行已删、thread 已清（控制端
+    // 收到终态 error 即重拉会话状态，读到的恒是回滚后的状态）；且先于 notice
+    expect(stateOnQuietError).toEqual([{ pending: null, rowsDeleted: true }]);
+    expect(chunks.map((chunk) => chunk.type)).toContain('error');
+    expect(chunks.findIndex((chunk) => chunk.type === 'error')).toBeLessThan(
+      chunks.findIndex((chunk) => chunk.type === 'notice'),
+    );
   }, 20000);
 });

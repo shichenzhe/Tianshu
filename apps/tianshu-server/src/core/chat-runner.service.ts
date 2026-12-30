@@ -678,7 +678,8 @@ export class ChatRunnerService implements OnModuleInit {
   /**
    * 摘要轮（流式可见的普通 agent 轮，经 runTurn 的 summary 视图读全量历史）：
    * 吞编排器异常进 error——回滚范围取「id ≥ 指令行」，不依赖 assistant 行 id
-   * （编排器抛错时拿不到）；抛错收场先补发终态 chunk（见 emitSummaryRoundCrash）
+   * （编排器抛错时拿不到）；终态 chunk 由结算处在回滚之后补发（见
+   * emitSummaryRoundCrash）
    */
   private runSummaryRound(
     sessionId: number,
@@ -696,33 +697,48 @@ export class ChatRunnerService implements OnModuleInit {
       'compact',
     )
       .then((result) => ({ result }))
-      .catch((error: unknown) =>
-        this.emitSummaryRoundCrash(sessionId, error, onChunk),
-      );
+      .catch((error: unknown) => this.noteSummaryRoundCrash(sessionId, error));
   }
 
   /**
-   * 摘要轮以编排器抛错收场：异常逃逸路径编排器不推终态 chunk——此前有增量
-   * 输出的话控制端会停在流式态直到切走会话。补发一条静默 error（quiet：控制端
-   * 照常收尾流态、不弹通用错误，原因由结算处的 notice 说明），记一条带原始
-   * 错误堆栈的日志，交回抛错回执
+   * 摘要轮以编排器抛错收场：记一条带原始错误堆栈的日志，交回抛错回执（终态
+   * chunk 不在这里发——见 emitSummaryRoundCrash）
    */
-  private emitSummaryRoundCrash(
+  private noteSummaryRoundCrash(
     sessionId: number,
     error: unknown,
-    onChunk: OnChunk | undefined,
   ): SummaryRoundOutcome {
     this.logger.warn(
       `压缩摘要轮编排器抛错 (session ${sessionId})`,
       error instanceof Error ? error.stack : String(error),
     );
+    return { result: undefined, error };
+  }
+
+  /**
+   * 摘要轮以编排器抛错收场时补发终态 chunk（回执带 error 才发——提交失败改判
+   * 出来的 exception 已有编排器推过的终态 chunk，不能重复发）：异常逃逸路径
+   * 编排器不推终态 chunk，此前有增量输出的话控制端会停在流式态直到切走会话。
+   * 静默 error（quiet：控制端照常收尾流态、不弹通用错误，原因由随后的 notice
+   * 说明）。必须在回滚之后发：控制端收到终态 error 即重拉会话状态刷新「从中
+   * 断处继续」标记——回滚前发会读到还没清掉的 thread
+   */
+  private emitSummaryRoundCrash(
+    sessionId: number,
+    error: unknown,
+    onChunk: OnChunk | undefined,
+  ): void {
+    const text = error instanceof Error ? error.message : String(error);
+    // 回执不带 error（非编排器抛错收场）不发
+    if (error === undefined) {
+      return;
+    }
     onChunk?.({
       type: 'error',
       errorCode: classifyError(error),
-      message: error instanceof Error ? error.message : String(error),
+      message: text,
       quiet: true,
     });
-    return { result: undefined, error };
   }
 
   /** 重注册中止槽位（摘要轮返回后、结算之前）——防御性：压缩轮期间槽位本就由
@@ -748,6 +764,7 @@ export class ChatRunnerService implements OnModuleInit {
       sessionId,
       directiveId,
       round,
+      onChunk,
     );
     if (verdict.kind === 'failure') {
       this.emitCompactionFailure(sessionId, verdict, onChunk);
@@ -756,13 +773,15 @@ export class ChatRunnerService implements OnModuleInit {
 
   /**
    * 摘要轮结算（验收 / 回滚）：编排器抛错判 exception，否则按回合结局判定；
-   * 成功回填（抛错改判 exception）；非成功删掉本轮落的行。判成功却拿不到
-   * 摘要行 id 同样判 exception 走回滚——不让指令行静默留在历史里
+   * 成功回填（抛错改判 exception）；非成功删掉本轮落的行，之后才给以编排器抛错
+   * 收场的摘要轮补发终态 chunk（次序原因见 emitSummaryRoundCrash）。判成功却
+   * 拿不到摘要行 id 同样判 exception 走回滚——不让指令行静默留在历史里
    */
   private async settleSummaryRound(
     sessionId: number,
     directiveId: number | undefined,
     round: SummaryRoundOutcome,
+    onChunk: OnChunk | undefined,
   ): Promise<CompactionVerdict> {
     let verdict = judgeSummaryRound(round);
     const rowId = round.result?.savedMessageId;
@@ -774,6 +793,7 @@ export class ChatRunnerService implements OnModuleInit {
     }
     if (verdict.kind !== 'success') {
       await this.rollbackCompaction(sessionId, directiveId);
+      this.emitSummaryRoundCrash(sessionId, round.error, onChunk);
     }
     return verdict;
   }

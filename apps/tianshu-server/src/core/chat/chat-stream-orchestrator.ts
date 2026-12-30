@@ -97,7 +97,8 @@ export interface ChatStreamDeps {
     durationMs?: number;
   }): Promise<unknown>;
   resolveChatCheckpointer(): SqliteSaver | undefined;
-  /** 在飞轮删除（aborts 表）——finally 收尾 */
+  /** 轮收尾状态清理（aborts 表）：评估 Stop 的轮次留到评估之后释放、压缩轮
+   *  留到结算结束（槽位由本流持有，清理归调用方）、其余轮次在此释放 */
   onStreamEnd(sessionId: number): void;
   /** 作废本会话未决审批（voidAll）——finally 收尾 */
   voidApprovals(sessionId: number): void;

@@ -51,7 +51,7 @@ describe("judgeSummaryTurn（CH2 判定表）", () => {
     });
   });
 
-  it("模型出错：没有 errorMessage 时 detail 键缺席", () => {
+  it("模型出错：errorMessage 为空串时 detail 键缺席", () => {
     expect(
       judgeSummaryTurn(outcome({ errorCode: "UPSTREAM_ERROR" })),
     ).toStrictEqual({ kind: "failure", reason: "modelError" });
@@ -61,6 +61,23 @@ describe("judgeSummaryTurn（CH2 判定表）", () => {
         outcome({ errorCode: "UPSTREAM_ERROR", errorMessage: "" }),
       ),
     ).toStrictEqual({ kind: "failure", reason: "modelError" });
+  });
+
+  it("模型出错：detail 同样截到 500 字符（上游报文原文不撑爆详情行）", () => {
+    const exact = "y".repeat(500);
+    const judged = judgeSummaryTurn(
+      outcome({ errorCode: "UPSTREAM_ERROR", errorMessage: `${exact}z` }),
+    );
+    expect(judged).toStrictEqual({
+      kind: "failure",
+      reason: "modelError",
+      detail: `${exact}…`,
+    });
+    expect(
+      judgeSummaryTurn(
+        outcome({ errorCode: "UPSTREAM_ERROR", errorMessage: exact }),
+      ),
+    ).toStrictEqual({ kind: "failure", reason: "modelError", detail: exact });
   });
 
   it("blocks 畸形（缺席 / null / 含 null 元素）按空处理，不抛——判 empty，回滚不被跳过", () => {

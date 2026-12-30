@@ -183,6 +183,7 @@ vi.mock("../../electron/domains/ai/chat/chat-stream-orchestrator", () => ({
 
 import ChatService from "../../electron/domains/ai/chat/chat.service";
 import type { CompactionVerdict } from "@tianshu/core";
+import type { TurnResult } from "../../electron/domains/ai/chat/chat-stream-orchestrator";
 import type { SessionRepository } from "../../electron/domains/ai/chat/session.repo";
 
 // 编排器替身是模块级单例：记录、脚本与形态开关逐测试清空（vi.clearAllMocks
@@ -224,7 +225,7 @@ type Internals = {
     maxSteps?: number,
     resume?: { threadId: string; turnKey: string },
     turnKind?: string,
-  ): Promise<void>;
+  ): Promise<TurnResult | undefined>;
   resolveAgentOptions(
     session: { workspaceId: number },
     sessionId: number,

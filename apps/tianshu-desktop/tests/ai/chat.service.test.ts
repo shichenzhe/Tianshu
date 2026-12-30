@@ -3141,6 +3141,22 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
     return { notices, errors, terminals, off };
   };
 
+  /** 静默终态 error（quiet）推出那一刻的状态快照：回滚删行是否已发生、本会话
+   *  是否还有可恢复的 thread——渲染层收到终态 error 即重拉会话状态，此刻读到
+   *  的必须恒是回滚后的状态；用例末 off() 退订 */
+  const stateOnQuietError = () => {
+    const seen: Array<{ deletes: number; pending: unknown }> = [];
+    const off = onChatChunk((_sessionId, chunk) => {
+      if (chunk.type === "error" && chunk.quiet) {
+        seen.push({
+          deletes: prismaStub.messageDeleteMany.mock.calls.length,
+          pending: latestPendingChatTurn(1),
+        });
+      }
+    });
+    return { seen, off };
+  };
+
   /** 等到流里出现首个指定类型的 chunk（摘要轮起流后才按「停止」） */
   const firstChunkOf = (type: ChatStreamChunk["type"]) =>
     new Promise<ChatStreamChunk>((resolve) => {
@@ -3301,6 +3317,8 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
         reason: "empty",
       }),
     ]);
+    // 摘要轮正常收尾（finish 已推）：不补发终态 error
+    expect(emitted.errors).toEqual([]);
     expect(prismaStub.messageDeleteMany).toHaveBeenCalledTimes(1);
     expect(persistedTextsOf(sessions, "user")).toEqual([
       AUTO_COMPACT_DIRECTIVE,
@@ -3343,6 +3361,8 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
       expect(emitted.notices).toEqual([
         { type: "notice", code: "AUTO_COMPACT_STOPPED", level: "warning" },
       ]);
+      // 被停止的摘要轮正常收尾（finish 已推）：不补发终态 error
+      expect(emitted.errors).toEqual([]);
       // 被停止的原发送带着已中止的信号跑空轮：不调模型（既有行为，脚本不消费）
       expect(model.calls).toBe(1);
       expect(sessions.updateSummary).not.toHaveBeenCalled();
@@ -3694,12 +3714,14 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
       return { count: 0 };
     });
     const emitted = emittedNotices();
+    const onQuietError = stateOnQuietError();
     try {
       await expect(
         service.send({ sessionId: 1, content: "用户问题" }, 1),
       ).resolves.toBeUndefined();
     } finally {
       emitted.off();
+      onQuietError.off();
     }
     expect(registeredOnAppend).toEqual([true, true, true, true]);
     expect(registeredOnRollback).toEqual([true]);
@@ -3733,6 +3755,9 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
         detail: "DB 写失败",
       },
     ]);
+    // 时点：静默 error 推出的那一刻回滚已经做完——行已删、残留 thread 已清
+    // （渲染层收到终态 error 即重拉会话状态，读到的恒是回滚后的状态）
+    expect(onQuietError.seen).toEqual([{ deletes: 1, pending: null }]);
     expect(persistedTextsOf(sessions, "user")).toEqual([
       AUTO_COMPACT_DIRECTIVE,
       "用户问题",
@@ -3756,11 +3781,13 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
       return { id: takeId() };
     });
     const emitted = emittedNotices();
+    const onQuietError = stateOnQuietError();
     try {
       // 判定失败不是异常：compact() 正常 resolve，指令行回滚
       await expect(service.compact(1, 1)).resolves.toBeUndefined();
     } finally {
       emitted.off();
+      onQuietError.off();
     }
     expect(prismaStub.messageDeleteMany).toHaveBeenCalledWith({
       where: { sessionId: 1, id: { gte: 100 } },
@@ -3774,6 +3801,47 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
     ]);
     // 摘要轮以异常逃逸收场：编排器保留本轮 thread 供恢复——回滚把它清掉
     expect(latestPendingChatTurn(1)).toBeNull();
+    // 时点：静默 error 推出的那一刻回滚已经做完（行已删、thread 已清），
+    // 且它先于 notice——手动路径与自动路径共用结算，次序一致
+    expect(onQuietError.seen).toEqual([{ deletes: 1, pending: null }]);
+    expect(emitted.terminals.map((chunk) => chunk.type)).toEqual([
+      "error",
+      "notice",
+    ]);
+  });
+
+  it("回填抛错改判 exception：回滚、提示原因 exception；编排器已推过 finish，不补发第二条终态 error", async () => {
+    const { sessions, service, setModelRow } = makeAutoService();
+    setModelRow(10000);
+    useScriptedTurns("摘要内容", "回答");
+    sessions.updateSummary.mockRejectedValueOnce(new Error("DB 写摘要失败"));
+    const emitted = emittedNotices();
+    try {
+      await expect(
+        service.send({ sessionId: 1, content: "用户问题" }, 1),
+      ).resolves.toBeUndefined();
+    } finally {
+      emitted.off();
+    }
+    expect(prismaStub.messageDeleteMany).toHaveBeenCalledWith({
+      where: { sessionId: 1, id: { gte: 100 } },
+    });
+    // 补发终态 error 的判据是「回执带 error」而不是「判定是 exception」：这
+    // 条路径的摘要轮正常收尾（finish 已推），只有 notice
+    expect(emitted.errors).toEqual([]);
+    expect(emitted.terminals).toEqual([
+      {
+        type: "notice",
+        code: "AUTO_COMPACT_FAILED",
+        level: "error",
+        reason: "exception",
+        detail: "DB 写摘要失败",
+      },
+    ]);
+    expect(persistedTextsOf(sessions, "user")).toEqual([
+      AUTO_COMPACT_DIRECTIVE,
+      "用户问题",
+    ]);
   });
 
   it("手动 /compact：成功只回填一次；写冷却基线——下一次发送不再立刻自动压", async () => {

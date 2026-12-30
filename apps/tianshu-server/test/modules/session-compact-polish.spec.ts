@@ -349,6 +349,10 @@ describe('session/compact + session/polish (A9 会话内工具批)', () => {
       expect(remaining.some((m) => m.blocks.includes('压缩为一份简洁'))).toBe(
         false,
       );
+      // 被停止的摘要轮正常收尾（finish 已推）：不补发终态 error
+      expect(
+        chunksOf(session.id).filter((chunk) => chunk.type === 'error'),
+      ).toEqual([]);
       expect(
         chunksOf(session.id).some((chunk) => chunk.type === 'notice'),
       ).toBe(false);
@@ -430,11 +434,45 @@ describe('session/compact + session/polish (A9 会话内工具批)', () => {
             ? Promise.reject(new Error('PERSIST_FAILED'))
             : appendOriginal(message),
         );
+      // 时点快照：回滚删行完成（deleteMany 兑现）后置位的同步标志 + 静默 error
+      // 推出那一刻读它——控制端收到终态 error 即重拉会话状态，此刻库态必须是
+      // 回滚后的（不能靠在 chunk 回调里现发查询：查询是异步的，读到什么取决于
+      // 调度，不作时点证据）
+      let rowsDeleted = false;
+      type DeleteMany = (
+        args: Prisma.MessageRecordDeleteManyArgs | undefined,
+      ) => Prisma.PrismaPromise<Prisma.BatchPayload>;
+      const messages = db.prisma.messageRecord as unknown as {
+        deleteMany: DeleteMany;
+      };
+      const deleteOriginal = messages.deleteMany.bind(messages) as DeleteMany;
+      const deleteSpy = jest
+        .spyOn(db.prisma.messageRecord, 'deleteMany')
+        .mockImplementation(((
+          args: Prisma.MessageRecordDeleteManyArgs | undefined,
+        ) =>
+          deleteOriginal(args).then((result) => {
+            rowsDeleted = true;
+            return result;
+          })) as DeleteMany);
+      let rowsDeletedOnQuietError: boolean | undefined;
+      const offTiming = bus.subscribe((event) => {
+        if (
+          event.type !== 'message.chunk' ||
+          event.payload.sessionId !== session.id ||
+          event.payload.chunk.type !== 'error'
+        ) {
+          return;
+        }
+        rowsDeletedOnQuietError = rowsDeleted;
+      });
       try {
         await post('/session/compact', { sessionId: session.id }).expect(202);
         await waitSessionUpdated(session.id);
       } finally {
         appendSpy.mockRestore();
+        deleteSpy.mockRestore();
+        offTiming();
       }
       // 判定失败不是异常：compact 正常收尾，不经 session.error
       expect(events.some((e) => e.type === 'session.error')).toBe(false);
@@ -453,6 +491,9 @@ describe('session/compact + session/polish (A9 会话内工具批)', () => {
       expect(remaining.some((m) => m.blocks.includes('压缩为一份简洁'))).toBe(
         false,
       );
+      // 时点：静默 error 推出的那一刻回滚删行已经做完（控制端收到终态 error
+      // 即重拉会话状态，读到的恒是回滚后的状态）
+      expect(rowsDeletedOnQuietError).toBe(true);
       // 失败经 notice 说明原因：reason exception，详情行带原始错误文本
       const notices = chunksOf(session.id).filter(
         (chunk) => chunk.type === 'notice',
@@ -551,6 +592,62 @@ describe('session/compact + session/polish (A9 会话内工具批)', () => {
       // 修复前：终态 chunk 推送时槽位已被 onStreamEnd 释放——并发流抢占成功
       expect(attempts).toEqual(['rejected']);
       expect(slotOnRollback).toBe(own);
+    }, 15000);
+
+    it('回填抛错改判 exception：回滚、notice reason exception；摘要轮正常收尾（finish 已推），不补发第二条终态 error', async () => {
+      const { session } = await seedSession(db, makeDirs());
+      const oldAssistant = await seedWithOldCompaction(session.id);
+      activeModel = new ScriptedChatModel([
+        { steps: [{ kind: 'text', delta: '新摘要' }] },
+      ]);
+      // 写 summary 抛错 → 改判 exception 交回滚（实例 patch 私有 commitCompaction）
+      const runner = app.get(ChatRunnerService);
+      const face = runner as unknown as {
+        commitCompaction(
+          sessionId: number,
+          summaryText: string,
+          summaryMessageId: number,
+        ): Promise<void>;
+      };
+      const commitSpy = jest
+        .spyOn(face, 'commitCompaction')
+        .mockRejectedValueOnce(new Error('UPDATE_FAILED'));
+      try {
+        await post('/session/compact', { sessionId: session.id }).expect(202);
+        await waitSessionUpdated(session.id);
+      } finally {
+        commitSpy.mockRestore();
+      }
+      const after = await db.prisma.sessionRecord.findUniqueOrThrow({
+        where: { id: session.id },
+      });
+      expect(after.summary).toBe('旧摘要');
+      expect(after.compactedUpToId).toBe(oldAssistant.id);
+      const remaining = await db.prisma.messageRecord.findMany({
+        where: { sessionId: session.id },
+        orderBy: { id: 'asc' },
+        select: { role: true, blocks: true },
+      });
+      expect(remaining.map((m) => m.role)).toEqual(['user', 'assistant']);
+      // 补发终态 error 的判据是「回执带 error」而不是「判定是 exception」：这
+      // 条路径的摘要轮正常收尾，error chunk 一条都没有，只有 notice
+      expect(
+        chunksOf(session.id).filter((chunk) => chunk.type === 'error'),
+      ).toEqual([]);
+      const notices = chunksOf(session.id).filter(
+        (chunk) => chunk.type === 'notice',
+      );
+      expect(notices).toHaveLength(1);
+      expect(notices[0]).toMatchObject({
+        type: 'notice',
+        code: 'COMPACT_FAILED',
+        level: 'error',
+        reason: 'exception',
+      });
+      expect(String((notices[0] as { detail?: unknown }).detail)).toContain(
+        'UPDATE_FAILED',
+      );
+      expect(events.some((e) => e.type === 'session.error')).toBe(false);
     }, 15000);
 
     it('会话不存在：业务错 4040', async () => {

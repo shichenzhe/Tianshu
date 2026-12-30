@@ -394,9 +394,18 @@ interface TurnRequest {
   stop?: StopEvaluation;
 }
 
+/** persistUserTurn 的回执：指令 / 用户消息行 id（失败的摘要轮据此回滚；
+ *  替身库不带 id 时 undefined）+ 该轮的请求级上下文（即传入的
+ *  params.systemContext，回传供调用方转交流式轮；缺席为 undefined） */
+type PersistedUserTurn = {
+  userMessageId: number | undefined;
+  requestSystem: string | undefined;
+};
+
 /** 单轮发送体的回执（会话压缩加固批 1，CH2 / CH3）：指令 / 用户消息行 id
- *  （失败的摘要轮据此回滚；替身库不带 id 时 undefined）+ 本轮结局（编排器
- *  没跑任何一轮——如续跑前被停止——时 undefined） */
+ *  （失败的摘要轮据此回滚；替身库不带 id 时 undefined）+ 本轮结局。result
+ *  为 undefined 只出现在编排器替身不交回结局的测试里——生产里编排器要么
+ *  交回结局、要么抛错（抛错时没有回执，走调用方的异常路径） */
 type SendRoundOutcome = {
   userMessageId: number | undefined;
   result: TurnResult | undefined;
@@ -1008,9 +1017,11 @@ export default class ChatService {
 
   /**
    * 单轮发送体（send 与压缩摘要轮共用，调用方已注册 abort）：会话校验 →
-   * 请求级模型选择 → 用户消息落库 → 流式执行与持久化。回执（会话压缩加固
-   * 批 1，CH2 / CH3 管道）：指令行 id 供失败的摘要轮回滚定位范围、本轮
-   * 结局供摘要轮验收（续跑前被停止而没跑任何一轮时 undefined）
+   * 请求级模型选择 → 请求级上下文拼进本轮参数（调用方 systemContext 接
+   * hook 的 additionalContext，仅本轮——UserPromptSubmit 已在 send() 评估，
+   * 拦截 = 不进这里，此处只做拼接；落库轮与流式轮共用同一份）→ 用户消息
+   * 落库 → 流式执行与持久化。回执（会话压缩加固批 1，CH2 / CH3 管道）：
+   * 指令行 id 供失败的摘要轮回滚定位范围、本轮结局供摘要轮验收
    */
   private async sendRound(
     params: ChatSendParams,
@@ -1021,8 +1032,23 @@ export default class ChatService {
     hookContext?: string,
   ): Promise<SendRoundOutcome> {
     const session = await this.assertSessionSendable(params.sessionId, userId);
+    await this.applyRequestModel(params, userId);
+    const turn: ChatSendParams = {
+      ...params,
+      systemContext: joinContextParts(params.systemContext, hookContext),
+    };
+    const persisted = await this.persistUserTurn(turn, session, userId);
+    return {
+      userMessageId: persisted.userMessageId,
+      result: await this.streamRound(turn, userId, abort, sender, turnKind),
+    };
+  }
 
-    // 请求级模型选择写入会话当前值（会话记住上次选择，spec §4.2）
+  /** 请求级模型选择写入会话当前值（会话记住上次选择，spec §4.2） */
+  private async applyRequestModel(
+    params: ChatSendParams,
+    userId: number,
+  ): Promise<void> {
     if (params.modelId) {
       await this.sessions.setSessionModel(
         params.sessionId,
@@ -1030,53 +1056,33 @@ export default class ChatService {
         userId,
       );
     }
-    const { userMessageId, requestSystem } = await this.persistUserTurn(
-      params,
-      session,
-      userId,
-      hookContext,
-    );
-    const result = await this.streamRound(
-      params.sessionId,
-      userId,
-      abort,
-      sender,
-      params.overrides,
-      requestSystem || undefined,
-      turnKind,
-    );
-    return { userMessageId, result };
   }
 
   /**
    * 指令 / 用户消息落库（自 sendRound 拆出——压缩轮的调用方需要指令行 id
-   * 才能回滚，而编排器抛错时 sendRound 没有返回值，R5）：请求级上下文
-   * 拼接 → 图片块 → appendMessage → 首条消息自动起标题。返回落库行 id
-   * （替身库不带 id 时 undefined）与请求级 system（全空时为空串——下游按
-   * 缺席处理）。HK：UserPromptSubmit 的 additionalContext 已在 send() 评估
-   * （拦截 = 不落库、发 HOOK_PROMPT_BLOCKED、渲染层回填草稿）；此处只做
-   * 拼接——接在调用方 systemContext 之后（仅本轮）
+   * 才能回滚，而编排器抛错时 sendRound 没有返回值，R5）：图片块 →
+   * appendMessage → 首条消息自动起标题。params.systemContext 须已是拼好的
+   * 请求级上下文（sendRound 负责；压缩指令轮没有）。回执：落库行 id（替身库
+   * 不带 id 时 undefined）与该请求级 system（回传供调用方转交流式轮）
    */
   private async persistUserTurn(
     params: ChatSendParams,
     session: Awaited<ReturnType<ChatService["assertSessionSendable"]>>,
     userId: number,
-    hookContext?: string,
-  ): Promise<{ userMessageId: number | undefined; requestSystem: string }> {
-    const requestSystem =
-      joinContextParts(params.systemContext, hookContext) ?? "";
+  ): Promise<PersistedUserTurn> {
     const saved = await this.sessions.appendMessage({
       sessionId: params.sessionId,
       role: "user",
       blocks: await this.serializeUserTurn(params, session),
       assistantId: session.assistantId ?? undefined,
     } satisfies AppendMessageParams);
+    const userMessageId = messageIdOf(saved);
     await this.sessions.autotitleIfDefault(
       params.sessionId,
       params.content,
       userId,
     );
-    return { userMessageId: messageIdOf(saved), requestSystem };
+    return { userMessageId, requestSystem: params.systemContext };
   }
 
   /**
@@ -1098,24 +1104,23 @@ export default class ChatService {
     return serializeBlocks(userTurnBlocks(params, imageBlocks));
   }
 
-  /** 编排包装的固定参数调用点（sendRound 用：maxSteps / resume 缺省）；
-   *  回传首轮的回合结局（CH2） */
+  /** 编排包装的固定参数调用点（sendRound 用：maxSteps / resume 缺省）：会话、
+   *  请求级参数与请求级上下文（systemContext 已拼好）都取自 params；回传首轮
+   *  的回合结局（CH2） */
   private async streamRound(
-    sessionId: number,
+    params: ChatSendParams,
     userId: number,
     abort: AbortController,
     sender: WebContents | undefined,
-    overrides: ChatModelParams | undefined,
-    requestSystem: string | undefined,
     turnKind: TurnKind,
   ): Promise<TurnResult | undefined> {
     return this.streamAndPersist(
-      sessionId,
+      params.sessionId,
       userId,
       abort,
       sender,
-      overrides,
-      requestSystem,
+      params.overrides,
+      params.systemContext,
       undefined,
       undefined,
       turnKind,
@@ -1891,8 +1896,8 @@ export default class ChatService {
    * 界面仍是流式态、「停止」可中断评估、finish 一到会话即可发送。续跑 = 全新
    * 一轮（turnKind=stopHook），指令以合成 user 轮交付；恢复参数不沿用（R2）、
    * 请求级上下文沿用（R57）。压缩轮 / 中止轮 / 错误终态轮不评估。返回首轮
-   * 的回合结局（CH2；续跑轮不覆盖——摘要轮只跑一轮）；续跑前被停止而没跑
-   * 任何一轮时 undefined
+   * 的回合结局（CH2；续跑轮不覆盖——摘要轮只跑一轮）；返回 undefined 只在
+   * 编排器替身不交回结局的测试里（生产里编排器要么交回结局、要么抛错）
    */
   private async streamAndPersist(
     sessionId: number,
@@ -1941,8 +1946,8 @@ export default class ChatService {
                 },
         },
       );
-      first ??= turn?.result;
-      if (!turn || turn.continuation === undefined || abort.signal.aborted) {
+      first ??= turn.result;
+      if (turn.continuation === undefined || abort.signal.aborted) {
         // 续跑意图已登记（注册留给续跑轮）而评估后的收尾窗口内被「停止」：
         // 释放本流注册（身份守卫，不动并发流）——R59′
         this.releaseAbort(sessionId, abort);
@@ -2033,8 +2038,8 @@ export default class ChatService {
    * StreamDeps 注入下行（成员见该接口定义：组装/工具集/fallback/快照/
    * 事件面/记录钩子等）。返回 Stop 续跑指令（评估由编排器在 finish 之前
    * 回调——R59；不评估 / 不续跑为 undefined）与本轮结局（CH2，编排器的
-   * 返回值——编排器没抛错却没交回结局时 result 为 undefined，只可能出现在
-   * 测试替身里，包装层按「没有结局」透传，R7）
+   * 返回值——result 为 undefined 只出现在编排器替身不交回结局的测试里，
+   * 包装层按「没有结局」透传，R7）
    */
   private async runTurn(
     sessionId: number,
@@ -2044,9 +2049,10 @@ export default class ChatService {
     overrides?: ChatModelParams,
     maxSteps: number = DEFAULT_MAX_STEPS,
     request: TurnRequest = { kind: "send" },
-  ): Promise<
-    { continuation: string | undefined; result: TurnResult } | undefined
-  > {
+  ): Promise<{
+    continuation: string | undefined;
+    result: TurnResult | undefined;
+  }> {
     // HK：会话常驻上下文（SessionStart 的 additionalContext）并入请求级上下文；
     // 压缩轮不带；Stop 续跑轮沿用既有常驻（不再触发 SessionStart）；信号已
     // 中止（如 UserPromptSubmit 评估中被停止）不评估——F.3 视同未触发

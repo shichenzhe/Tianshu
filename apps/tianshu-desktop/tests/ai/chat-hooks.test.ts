@@ -30,7 +30,7 @@ const prismaStub = vi.hoisted(() => ({
   message: {
     count: vi.fn(async () => 0),
     findMany: vi.fn(async () => []),
-    deleteMany: vi.fn(),
+    deleteMany: vi.fn(async () => ({ count: 0 })),
     update: vi.fn(),
     create: vi.fn(),
   },
@@ -45,6 +45,12 @@ vi.mock("../../electron/commons/prisma-client", () => ({
 }));
 const chatTap = vi.hoisted(() => ({ emitChatChunk: vi.fn() }));
 vi.mock("../../electron/domains/face/chat-tap", () => chatTap);
+
+/** 转录门面替身：压缩留痕面（recordCompact / 回滚对账 sync）是可断言的 spy */
+const fakeTranscripts = vi.hoisted(() => ({
+  recordCompact: vi.fn(async () => undefined),
+  sync: vi.fn(async () => null),
+}));
 
 const fakeHooks = vi.hoisted(() => ({
   onTurnStart: vi.fn(async () => undefined),
@@ -79,9 +85,19 @@ vi.mock("../../electron/domains/ai/chat/session-transcript", () => ({
       turnEnd: async () => undefined,
     }),
     turnInterrupted: async () => undefined,
-    recordCompact: async () => undefined,
+    recordCompact: fakeTranscripts.recordCompact,
+    sync: fakeTranscripts.sync,
   }),
 }));
+
+/** 编排器交回的回合结局（CH2）——压缩轮验收的输入 */
+type TurnOutcome = {
+  savedMessageId?: number;
+  blocks: Array<{ type: string; text?: string }>;
+  errorCode?: string;
+  errorMessage?: string;
+  aborted: boolean;
+};
 
 interface TurnCall {
   requestSystem: string | undefined;
@@ -109,11 +125,17 @@ const orchestrator = vi.hoisted(() => ({
   /** evaluateStop 之后、编排器返回之前的钩子（真身此窗口 = emit(finish) →
    *  await transcript.turnEnd 的 I/O 让出点——R59′ 评估后窗口） */
   afterEvaluate: null as null | (() => void),
+  /** 压缩轮交回的回合结局（真身恒交回；测试可覆写成失败轮） */
+  compactOutcome: {
+    blocks: [{ type: "text", text: "摘要" }],
+    savedMessageId: 5,
+    aborted: false,
+  } as TurnOutcome,
 }));
 vi.mock("../../electron/domains/ai/chat/chat-stream-orchestrator", () => ({
   // R59 形态替身：收尾序列 = 脚本步 → onStreamEnd →（未中止且非错误轮）
   // evaluateStop（在 finish 之前）→ 让出一拍（真身的 turnEnd I/O 窗口）→
-  // afterEvaluate 钩子 → 返回
+  // afterEvaluate 钩子 → 返回（压缩轮交回回合结局，CH2）
   streamAndPersist: async (
     deps: {
       onStreamEnd: (id: number) => void;
@@ -129,7 +151,7 @@ vi.mock("../../electron/domains/ai/chat/chat-stream-orchestrator", () => ({
     _maxSteps?: number,
     resume?: { threadId: string; turnKey: string },
     turnKind = "send",
-  ) => {
+  ): Promise<TurnOutcome | undefined> => {
     (orchestrator.calls as TurnCall[]).push({
       requestSystem,
       turnKind,
@@ -155,10 +177,12 @@ vi.mock("../../electron/domains/ai/chat/chat-stream-orchestrator", () => ({
       await new Promise((resolve) => setImmediate(resolve));
       orchestrator.afterEvaluate?.();
     }
+    return turnKind === "compact" ? orchestrator.compactOutcome : undefined;
   },
 }));
 
 import ChatService from "../../electron/domains/ai/chat/chat.service";
+import type { CompactionVerdict } from "@tianshu/core";
 import type { SessionRepository } from "../../electron/domains/ai/chat/session.repo";
 
 // 编排器替身是模块级单例：记录、脚本与形态开关逐测试清空（vi.clearAllMocks
@@ -171,6 +195,11 @@ beforeEach(() => {
   orchestrator.beforeEvaluate = null;
   orchestrator.afterStreamEnd = null;
   orchestrator.afterEvaluate = null;
+  orchestrator.compactOutcome = {
+    blocks: [{ type: "text", text: "摘要" }],
+    savedMessageId: 5,
+    aborted: false,
+  };
   fakeHooks.residentContext.mockReturnValue(undefined);
 });
 
@@ -184,7 +213,7 @@ type Internals = {
     sender: undefined,
     abort: AbortController,
     trigger: "manual" | "auto",
-  ): Promise<void>;
+  ): Promise<CompactionVerdict>;
   streamAndPersist(
     sessionId: number,
     userId: number,
@@ -351,28 +380,91 @@ describe("SessionStart 与常驻上下文", () => {
 });
 
 describe("压缩轮", () => {
-  it("PreCompact（带中止信号）先于清摘要；摘要回填后 noteCompact；压缩轮不触发 SessionStart、不评估 Stop", async () => {
-    vi.clearAllMocks();
+  beforeEach(() => vi.clearAllMocks());
+
+  it("PreCompact 先于摘要轮；成功才回填与 noteCompact；不再清态", async () => {
     const { internals, sessions } = makeService();
-    prismaStub.message.findMany.mockResolvedValueOnce([
-      { id: 5, blocks: JSON.stringify([{ type: "text", text: "摘要" }]) },
-    ]);
     const abort = new AbortController();
     internals.aborts.set(1, abort);
-    await internals.compactRound(1, 1, undefined, abort, "manual");
+    // R4：摘要轮返回之后、结算之前重注册中止槽位——回填的 I/O 期间注册在场
+    const registeredOnCommit: unknown[] = [];
+    sessions.updateSummary.mockImplementation(async () => {
+      registeredOnCommit.push(internals.aborts.get(1));
+    });
+    await expect(
+      internals.compactRound(1, 1, undefined, abort, "manual"),
+    ).resolves.toEqual({ kind: "success", summaryText: "摘要" });
     expect(fakeHooks.preCompact).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId: 1, trigger: "manual" }),
     );
     expect(fakeHooks.preCompact.mock.calls[0][0].signal).toBe(abort.signal);
-    expect(sessions.updateSummary).toHaveBeenLastCalledWith(1, "摘要", 5);
-    expect(fakeHooks.preCompact.mock.invocationCallOrder[0]).toBeLessThan(
-      sessions.updateSummary.mock.invocationCallOrder[0],
-    );
+    // 一次回填（摘要 = 本轮正文、压缩点 = 本轮 assistant 行 id），从不清态
+    expect(sessions.updateSummary.mock.calls).toEqual([[1, "摘要", 5]]);
+    expect(registeredOnCommit).toEqual([abort]);
+    // CH8：一次成功压缩只有一条 compact_boundary（trigger manual）、不再有 clear；
+    // noteCompact 只在成功回填之后
+    expect(fakeTranscripts.recordCompact.mock.calls).toEqual([[1, "manual"]]);
     expect(fakeHooks.noteCompact).toHaveBeenCalledWith(1);
+    expect(fakeHooks.preCompact.mock.invocationCallOrder[0]).toBeLessThan(
+      sessions.appendMessage.mock.invocationCallOrder[0],
+    );
+    expect(sessions.updateSummary.mock.invocationCallOrder[0]).toBeLessThan(
+      fakeHooks.noteCompact.mock.invocationCallOrder[0],
+    );
     expect(calls()[0].turnKind).toBe("compact");
     expect(calls()[0].evaluateStop).toBeUndefined();
     expect(fakeHooks.onTurnStart).not.toHaveBeenCalled();
     expect(fakeHooks.stop).not.toHaveBeenCalled();
+  });
+
+  it("摘要轮失败：不回填、不 noteCompact、删掉指令行", async () => {
+    const { internals, sessions } = makeService();
+    orchestrator.compactOutcome = {
+      blocks: [],
+      errorCode: "UPSTREAM_ERROR",
+      errorMessage: "x",
+      aborted: false,
+    };
+    const abort = new AbortController();
+    internals.aborts.set(1, abort);
+    // R4：失败同样先重注册再回滚——删行的 I/O 期间注册在场
+    const registeredOnRollback: unknown[] = [];
+    prismaStub.message.deleteMany.mockImplementation(async () => {
+      registeredOnRollback.push(internals.aborts.get(1));
+      return { count: 0 };
+    });
+    await expect(
+      internals.compactRound(1, 1, undefined, abort, "manual"),
+    ).resolves.toEqual({ kind: "failure", reason: "modelError", detail: "x" });
+    expect(sessions.updateSummary).not.toHaveBeenCalled();
+    expect(fakeHooks.noteCompact).not.toHaveBeenCalled();
+    expect(fakeTranscripts.recordCompact).not.toHaveBeenCalled();
+    // 指令行（替身库返回 id 2）起的全部行删掉，转录按既有对账落墓碑
+    expect(prismaStub.message.deleteMany).toHaveBeenCalledWith({
+      where: { sessionId: 1, id: { gte: 2 } },
+    });
+    expect(registeredOnRollback).toEqual([abort]);
+    expect(fakeTranscripts.sync).toHaveBeenCalledWith(1);
+  });
+
+  it("摘要轮被停止：重注册后回滚、不回填；槽位仍归调用方清理", async () => {
+    const { internals, sessions } = makeService();
+    orchestrator.compactOutcome = {
+      blocks: [{ type: "text", text: "半截" }],
+      savedMessageId: 5,
+      aborted: true,
+    };
+    const abort = new AbortController();
+    internals.aborts.set(1, abort);
+    await expect(
+      internals.compactRound(1, 1, undefined, abort, "manual"),
+    ).resolves.toEqual({ kind: "aborted" });
+    expect(sessions.updateSummary).not.toHaveBeenCalled();
+    expect(fakeHooks.noteCompact).not.toHaveBeenCalled();
+    expect(prismaStub.message.deleteMany).toHaveBeenCalledWith({
+      where: { sessionId: 1, id: { gte: 2 } },
+    });
+    expect(internals.aborts.get(1)).toBe(abort);
   });
 });
 

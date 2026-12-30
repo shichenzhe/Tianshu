@@ -299,13 +299,13 @@
 
 **Interfaces:**
 
-- Consumes: 任务 2 的 `TurnResult` / `SendRoundOutcome` / `persistUserTurn` / `streamRound` / `assembleContext(…, view)`；任务 3 的 `createCompactionPolicy` / `compactionFailureNotice` / `NoticeChunk` / `CompactionProbe` / `AUTO_COMPACT_*` 常量（桌面 `./compaction-policy`）与 `judgeSummaryTurn` / `exceptionVerdict` / `CompactionVerdict`（共享包 `@tianshu/core`）。
+- Consumes: 任务 2 的 `TurnResult` / `persistUserTurn(params, session, userId)`（返回 `{ userMessageId, requestSystem }`）/ `streamRound(params, userId, abort, sender, turnKind)` / `assembleContext(…, view)`；任务 3 的 `createCompactionPolicy` / `compactionFailureNotice` / `NoticeChunk` / `CompactionProbe` / `AUTO_COMPACT_*` 常量（桌面 `./compaction-policy`）与 `judgeSummaryTurn` / `exceptionVerdict` / `CompactionVerdict`（共享包 `@tianshu/core`）。
 - Produces（私有）：
 
   ```ts
   private readonly compactionPolicy = createCompactionPolicy();   // 取代 autoCompactBaselines
   private async compactRound(sessionId, userId, sender, abort, trigger: "manual" | "auto"): Promise<CompactionVerdict>
-  private async runSummaryRound(sessionId, userId, sender, abort, requestSystem: string | undefined): Promise<{ result: TurnResult | undefined; error?: unknown }>
+  private async runSummaryRound(params: ChatSendParams, userId, sender, abort): Promise<{ result: TurnResult | undefined; error?: unknown }>   // 包 streamRound(params, userId, abort, sender, "compact")，吞编排器异常进 error
   private async commitCompaction(sessionId, trigger, summaryText: string, summaryMessageId: number): Promise<void>
   private async rollbackCompaction(sessionId: number, directiveMessageId: number | undefined): Promise<void>
   private async settleAutoCompaction(params: ChatSendParams, userId: number, verdict: CompactionVerdict): Promise<void>
@@ -334,7 +334,7 @@
 - [ ] **Step 4: 改 `chat.service.ts`**：
   - 删 `autoCompactBaselines` 与文件头的 `AUTO_COMPACT_TRIGGER_RATIO` / `AUTO_COMPACT_COOLDOWN_GROWTH`（改从 `./compaction-policy` 取）。
   - `probeSendCost`：返回值加 `historyTokens`（现有的 `historyCost`）与 `modelKey`。
-  - `compactRound`：`preCompact` → `assertSessionSendable` → `persistUserTurn(指令)` → `runSummaryRound` → **重注册中止槽位**（槽位未被接管即 `set`，被停止时同样重注册——R4）→ 判定（`error` 在场走 `exceptionVerdict`，否则 `judgeSummaryTurn`）→ 成功走 `commitCompaction`（抛错改判 `exception`）→ 非成功 `rollbackCompaction(sessionId, userMessageId)` → 返回判定。
+  - `compactRound`：`preCompact` → `assertSessionSendable` → `persistUserTurn(指令, session, userId)`（指令即一个 `ChatSendParams`：`{ sessionId, content }`，不带请求级上下文）→ `runSummaryRound(指令, userId, sender, abort)` → **重注册中止槽位**（槽位未被接管即 `set`，被停止时同样重注册——R4）→ 判定（`error` 在场走 `exceptionVerdict`，否则 `judgeSummaryTurn`）→ 成功走 `commitCompaction`（抛错改判 `exception`）→ 非成功 `rollbackCompaction(sessionId, userMessageId)` → 返回判定。
   - `commitCompaction`：`updateSummary(sessionId, summaryText, summaryMessageId)` → `void sessionTranscripts().recordCompact(sessionId, trigger)` → `hooks().noteCompact(sessionId)`。
   - `rollbackCompaction`：`directiveMessageId` 缺席直接返回；`prisma.message.deleteMany({ where: { sessionId, id: { gte: directiveMessageId } } })` 后 `void sessionTranscripts().sync(sessionId)`；抛错只 `Log.warn`。
   - `autoCompactIfBudgeted`：指令豁免 → 探测 → `compactionPolicy.decide` → `compactRound(..., "auto")` → `settleAutoCompaction`；catch（`preCompact` / 会话校验 / 指令行落库抛错——此时没有可回滚的行）：重注册、`Log.warn`、`recordFailure(…, "exception")`、发 `AUTO_COMPACT_FAILED`。
@@ -390,6 +390,12 @@
 - [ ] **Step 8: 提交** `git commit -m "feat(server): 会话压缩加固批 1——无头端 twin（摘要视图、回合结局验收、失败回滚、COMPACT_FAILED 透传；CH7）"`。
 
 ---
+
+## 执行期勘误（执行与评审以本节为准，原文保留作记录）
+
+- **C1-1（任务 2 评审修复）`persistUserTurn` / `streamRound` 的形状与本计划原先写的不同**：为守住 20 行约束，请求级上下文的拼接从 `persistUserTurn` 上移到 `sendRound`（派生 `turn = { ...params, systemContext: joinContextParts(params.systemContext, hookContext) }`，落库轮与流式轮共用同一份）。现行签名：`persistUserTurn(params, session, userId)` → `{ userMessageId: number | undefined; requestSystem: string | undefined }`（`requestSystem` 是入参回显）；`streamRound(params, userId, abort, sender, turnKind)` → `Promise<TurnResult | undefined>`；另抽了 `applyRequestModel(params, userId)`（请求级模型选择）。任务 4 的 `runSummaryRound` 相应为 `(params, userId, sender, abort)`，内部调 `streamRound(params, userId, abort, sender, "compact")`——**接口段与 Step 4 已按此订正**。
+- **C1-2（任务 2 评审修复）`runTurn` 返回 `Promise<{ continuation: string | undefined; result: TurnResult | undefined }>`**（没有外层 `| undefined`；`result` 为 `undefined` 只出现在编排器替身不交回结局的测试里）——原简报签名里的外层 `| undefined` 不可达，已去掉。
+- **C1-3（任务 2 评审修复）编排器里 `turnResult` 无初值声明**（`let turnResult: TurnResult;`）：简报写的初值永远读不到，触发 `no-useless-assignment`；catch 恒重抛，try 末尾必赋值。
 
 ## 收尾（控制器，不派单）
 

@@ -4,7 +4,7 @@
  * 各有用例钉住。测试进程没装配分词器，计数回落 ceil(len/2)：夹具用
  * "x".repeat(n) 造体量，每 2 字符记 1 token，取值可精确推算
  */
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { MessageBlock, ToolCallBlock } from "@tianshu/protocol";
 import {
   FIRST_SUMMARY_DIRECTIVE,
@@ -23,7 +23,12 @@ import {
   type CompactionState,
   type SummaryRequestInput,
 } from "./compaction-summary";
-import { countTextTokens } from "./token-count";
+import {
+  countTextTokens,
+  ensureTokenCounting,
+  resetTokenCountingForTests,
+  type TokenCountingLoader,
+} from "./token-count";
 
 // ---------------------------------------------------------------------------
 // 夹具
@@ -447,6 +452,18 @@ describe("serializeConversation（对话文本化）", () => {
     ];
     expect(serializeConversation(rows, 10)).toBe("[用户]: 一\n\n[用户]: 二");
   });
+
+  it("引用文件内容：数值档截到 limit 并带省略标记（N = 原长 − limit，恰好 limit 不截）", () => {
+    const refs = (content: string) =>
+      serializeConversation(
+        [row(1, "user", [{ type: "file_ref", path: "p", content }])],
+        10,
+      );
+    expect(refs("文".repeat(11))).toBe(
+      "[引用文件 p]\n文文文文文文文文文文……（已省略 1 字符）",
+    );
+    expect(refs("文".repeat(10))).toBe("[引用文件 p]\n文文文文文文文文文文");
+  });
 });
 
 describe("fitConversation（摘要输入的预算适配）", () => {
@@ -572,6 +589,31 @@ describe("buildSummaryRequest（摘要请求）", () => {
   it("旧摘要的文本计入固定开销：同窗口下有旧摘要丢得更多", () => {
     expect(omittedTurnsIn(build("s".repeat(10000), 16000).userText)).toBe(4);
     expect(omittedTurnsIn(build(null, 16000).userText)).toBe(2);
+  });
+
+  // —— 预算公式：max(0, floor((窗口 − 输出上限 − 摘要系统提示词 − 指令与旧摘要文本) × 0.8))
+  // 回落计数 ceil(len/2)：摘要系统提示词 76 + 首次指令 126 = 202；六轮各 2005 token、
+  // 连接符 1、标注行 14：留 5 轮 = 10025 + 5 + 14 = 10044，留 4 轮 = 8038，留 6 轮 = 12035
+  it("预算扣了摘要系统提示词与指令：窗口 16652 → 预算 floor(12450 × 0.8) = 9960 留 4 轮（丢 2）；不扣这两项预算是 10121、能留 5 轮", () => {
+    expect(omittedTurnsIn(build(null, 16652).userText)).toBe(2);
+    // 窗口补上 202 / 0.8 ≈ 253 恰好补回被扣的两项 → 预算 10162 过线，留 5 轮
+    expect(omittedTurnsIn(build(null, 16652 + 253).userText)).toBe(1);
+  });
+
+  it("预算留了两成余量：窗口 15202 → 扣完剩 11000、乘 0.8 = 8800 留 4 轮（丢 2）；不留余量 11000 能留 5 轮", () => {
+    expect(omittedTurnsIn(build(null, 15202).userText)).toBe(2);
+    // 窗口加 2750 → 剩 13750、乘 0.8 = 11000 过线
+    expect(omittedTurnsIn(build(null, 15202 + 2750).userText)).toBe(1);
+  });
+
+  it("旧摘要文本计入固定开销：窗口 20291 + 一万字旧摘要 → 预算 8800 丢 2；若只扣指令不扣旧摘要，预算 12816 六轮全进", () => {
+    expect(omittedTurnsIn(build("s".repeat(10000), 20291).userText)).toBe(2);
+  });
+
+  it("预算下限 0：窗口 1000 → 扣完为负、预算取 0，只留最后一轮（丢 5）", () => {
+    const { userText } = build(null, 1000);
+    expect(omittedTurnsIn(userText)).toBe(5);
+    expect(occurrences(userText, "[用户]:")).toBe(1);
   });
 });
 
@@ -749,5 +791,98 @@ describe("摘要提示词（常量原文照抄）", () => {
       "- 已经不再相关的项可以移除。",
     ].join("\n");
     expect(UPDATE_SUMMARY_DIRECTIVE).toBe(`${intro}\n\n${FORMAT_RULES}`);
+  });
+});
+
+describe("fitConversation 的计数粒度（伪编码器：CJK / 全角标点 / 换行各 1 token，其余 ASCII 每 4 字符 1 token）", () => {
+  const CJK_PROSE =
+    "我先看一下这个函数的调用链，确认入参在哪里被改写；如果没有别的调用方，就直接把默认值收进公共的配置里，这样两边的键序也就一致了。";
+  /** n 轮 user 行、每行 chars 个 CJK 字符；前缀序号让各行文本互不相同（计数器按内容缓存，相同文本只编码一次） */
+  const cjkTurns = (count: number, chars: number): CompactionRow[] =>
+    Array.from({ length: count }, (_, i) =>
+      row(i + 1, "user", [
+        text(`${i}${CJK_PROSE.repeat(Math.ceil(chars / 60)).slice(0, chars)}`),
+      ]),
+    );
+  /** 伪编码器：encode 按 64 字符分块调用，counter 记调用次数 */
+  const fakeEncoder =
+    (counter: { encodeCalls: number }): TokenCountingLoader =>
+    async () => ({
+      getEncoding: () => ({
+        encode: (chunk: string) => {
+          counter.encodeCalls += 1;
+          let dense = 0;
+          for (const ch of chunk) {
+            dense += ch === "\n" || ch.charCodeAt(0) >= 0x2e80 ? 1 : 0;
+          }
+          return new Array(dense + Math.floor((chunk.length - dense) / 4)).fill(
+            0,
+          );
+        },
+      }),
+    });
+  /** 逐段求和（不含连接符）——与整篇计数对照用 */
+  const perSegmentTokens = (segments: readonly string[]): number =>
+    segments.reduce((sum, segment) => sum + countTextTokens(segment), 0);
+  /** 序列化探针：工具调用参数值带计数的 toJSON——文本化时 JSON.stringify 每调一次计一次 */
+  const probeValue = (counter: { calls: number }) => ({
+    toJSON: () => {
+      counter.calls += 1;
+      return "[probe]";
+    },
+  });
+
+  beforeEach(resetTokenCountingForTests);
+  afterEach(resetTokenCountingForTests);
+
+  /** 开头一段 3000 字符英文、后面 10 轮中文（各 600 字符）的对话 */
+  const mismatchRows = (): CompactionRow[] => {
+    const english = "the quick brown fox jumps over the lazy dog. ".repeat(70);
+    return [
+      row(1, "user", [text(english.slice(0, 3000))]),
+      ...cjkTurns(10, 600),
+    ];
+  };
+
+  it("开头是长英文段、正文是中文段：整篇外推值远小于逐段求和——预算落在两者之间时按逐段求和判（丢轮），不按整篇值判「放得下」", async () => {
+    await ensureTokenCounting(fakeEncoder({ encodeCalls: 0 }));
+    const rows = mismatchRows();
+    const segments = serializeConversation(rows, "omit").split("\n\n");
+    // 前提：整篇计数按开头 512 字符（英文）的密度外推 ≈ 2300 < 预算 4000 < 逐段求和 ≈ 6800
+    expect(countTextTokens(segments.join("\n\n"))).toBeLessThan(4000);
+    expect(perSegmentTokens(segments)).toBeGreaterThan(4000);
+    const fitted = fitConversation(rows, 4000);
+    // 留 6 个中文轮（各 ≈ 604 token + 连接）≈ 3660 ≤ 4000；留 7 轮 ≈ 4264 超预算
+    expect(fitted.omittedTurns).toBe(5);
+    expect(occurrences(fitted.text, "[用户]:")).toBe(6);
+    expect(fitted.text).not.toContain("quick brown fox");
+    const note = "[更早的 5 轮对话因超出篇幅未纳入，摘要不必涉及]\n\n";
+    expect(fitted.text.startsWith(note)).toBe(true);
+  });
+
+  it("每段每档至多编码一次：40 轮要丢 32 轮，编码调用次数有上界（不随丢弃轮数增长）；丢的是最小轮数（少丢一轮就超预算）", async () => {
+    const counter = { encodeCalls: 0 };
+    await ensureTokenCounting(fakeEncoder(counter));
+    const rows = cjkTurns(40, 1000); // 每轮一段 ≈ 1003 token、16 个 64 字符块
+    const fitted = fitConversation(rows, 8500);
+    // 留 8 轮 = 8024 + 连接 16 + 标注 22 = 8062 ≤ 8500；留 9 轮 = 9067 超
+    expect(fitted.omittedTurns).toBe(32);
+    // 2000 / 400 两档 2 × 40 × 16 + omit 档 40 × 16 + 候选标注行 32 + 连接符 1 = 1953
+    expect(counter.encodeCalls).toBeLessThanOrEqual(2000);
+    expect(fitConversation(rows, 9100).omittedTurns).toBe(31);
+  });
+
+  it("丢轮不逐轮重序列化：每轮的工具调用参数只被序列化 3 次（三档各一次）——逐轮重序列化的写法是 80 + 40 + Σ(40 − d) = 872 次", async () => {
+    await ensureTokenCounting(fakeEncoder({ encodeCalls: 0 }));
+    const probe = { calls: 0 };
+    const rows = cjkTurns(40, 1000).flatMap((user, i) => [
+      user,
+      row(100 + i, "assistant", [
+        toolCall("write", { path: `f${i}.txt`, content: probeValue(probe) }),
+      ]),
+    ]);
+    const fitted = fitConversation(rows, 8500);
+    expect(fitted.omittedTurns).toBe(32);
+    expect(probe.calls).toBe(3 * 40);
   });
 });

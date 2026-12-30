@@ -282,9 +282,10 @@ export function planCompaction(
 // 对话文本化与预算适配（CH9 / CH13）
 // ---------------------------------------------------------------------------
 
-/** 序列化降级档：工具结果上限 2000 → 400 → 只留「[工具结果已省略]」（工具调用的
- *  参数值三档都截：数值档按 limit、omit 档按中间档上限 OMIT_ARG_CHARS，都带省略标记） */
-const SERIALIZATION_LIMITS: readonly (number | "omit")[] = [2000, 400, "omit"];
+/** 序列化降级档的数值两档（次序即降级次序）：工具结果上限 2000 → 400，之后是 omit 档
+ *  （只留「[工具结果已省略]」）。工具调用的参数值三档都截：数值档按 limit、omit 档按
+ *  中间档上限 OMIT_ARG_CHARS，都带省略标记 */
+const NUMERIC_LIMITS: readonly number[] = [2000, 400];
 
 /** omit 档的参数上限（字符）：取中间档的 400 */
 const OMIT_ARG_CHARS = 400;
@@ -369,6 +370,23 @@ function assistantSegments(
 }
 
 /**
+ * 对话文本化的段列表（serializeConversation 按 "\n\n" 连接前的元素）——预算适配
+ * 逐段计数用
+ */
+function conversationSegments(
+  rows: readonly CompactionRow[],
+  limit: number | "omit",
+): string[] {
+  return rows.flatMap((row) =>
+    row.blocks.flatMap((block) =>
+      row.role === "user"
+        ? userSegments(block, limit)
+        : assistantSegments(block, limit),
+    ),
+  );
+}
+
+/**
  * 对话文本化：每行产出若干段、段间空一行连接。user 行录 text / image /
  * skill_ref / file_ref；assistant 行录 text / tool_call（调用表达式 + 工具
  * 结果）。limit 是工具结果、引用文件内容与参数值的字符上限，"omit" 把工具结果
@@ -378,15 +396,26 @@ export function serializeConversation(
   rows: readonly CompactionRow[],
   limit: number | "omit",
 ): string {
-  return rows
-    .flatMap((row) =>
-      row.blocks.flatMap((block) =>
-        row.role === "user"
-          ? userSegments(block, limit)
-          : assistantSegments(block, limit),
-      ),
-    )
-    .join("\n\n");
+  return conversationSegments(rows, limit).join("\n\n");
+}
+
+/** 段间连接符 "\n\n" 的 token 开销（按当前计数口径现计；计数器按内容缓存，重复调用不再编码） */
+const joinerTokens = (): number => countTextTokens("\n\n");
+
+/** 若干段按 "\n\n" 连接后的 token：逐段求和 + 每个连接符的开销。不整篇计数——
+ *  countTextTokens 对超过 1024 字符的文本只精数开头 512 字符、再按这个密度外推
+ *  全文，整篇计数拿到的是开头几段的密度：开头英文、正文中文的会话整篇只有逐段
+ *  求和的 0.31 倍，预算会误判「放得下」、摘要请求超窗（开头密、正文是代码则反
+ *  过来多丢轮）；仓库既有的 estimateMessageTokens 也是逐块计数 */
+function joinedTokens(segments: readonly string[]): number {
+  if (segments.length === 0) {
+    return 0;
+  }
+  const sum = segments.reduce(
+    (total, segment) => total + countTextTokens(segment),
+    0,
+  );
+  return sum + joinerTokens() * (segments.length - 1);
 }
 
 /** 丢轮标注行（正文最前面一行） */
@@ -403,42 +432,102 @@ function withOmittedNote(
   };
 }
 
-/** 三档都超：用 omit 档按轮从最早处丢弃，直到放得下；只剩最后一轮仍超也保留它 */
+/** 一段范围（某几轮）的段数与段 token 和（不含连接符） */
+interface GroupTokens {
+  count: number;
+  tokens: number;
+}
+
+/** 每轮 omit 档的段只计一次 token，从后往前累成后缀和：suffix[d] = 第 d 轮到最后一轮的合计 */
+function suffixSums(groups: readonly string[][]): GroupTokens[] {
+  const suffix: GroupTokens[] = Array.from(
+    { length: groups.length + 1 },
+    () => ({ count: 0, tokens: 0 }),
+  );
+  for (let i = groups.length - 1; i >= 0; i -= 1) {
+    const tokens = groups[i].reduce(
+      (sum, segment) => sum + countTextTokens(segment),
+      0,
+    );
+    suffix[i] = {
+      count: suffix[i + 1].count + groups[i].length,
+      tokens: suffix[i + 1].tokens + tokens,
+    };
+  }
+  return suffix;
+}
+
+/** 若干轮（第 dropped 轮到最后一轮）按 "\n\n" 连接后的 token：段求和 + 段间连接符 */
+function remainingTokens(
+  suffix: readonly GroupTokens[],
+  dropped: number,
+): number {
+  const { count, tokens } = suffix[dropped];
+  return count === 0 ? 0 : tokens + joinerTokens() * (count - 1);
+}
+
+/** 「标注行 + 第 dropped 轮到最后一轮」的 token */
+function notedTokens(dropped: number, suffix: readonly GroupTokens[]): number {
+  return (
+    countTextTokens(omittedNote(dropped)) +
+    joinerTokens() +
+    remainingTokens(suffix, dropped)
+  );
+}
+
+/** 三档都超：按轮从最早处丢弃。每轮的 token 只算一次（后缀和），取最小的 dropped
+ *  使「标注行 + 第 dropped 轮到最后一轮」≤ 预算；没有这样的 dropped 就只留最后
+ *  一轮（仍超也保留，不返回空）。正文只在选定后拼接一次，不逐轮重序列化 */
 function dropEarliestTurns(
-  groups: readonly CompactionRow[][],
+  groups: readonly string[][],
+  suffix: readonly GroupTokens[],
   budgetTokens: number,
 ): FittedConversation {
+  if (remainingTokens(suffix, 0) <= budgetTokens) {
+    return { text: groups.flat().join("\n\n"), omittedTurns: 0 };
+  }
+  for (let dropped = 1; dropped < groups.length; dropped += 1) {
+    if (notedTokens(dropped, suffix) <= budgetTokens) {
+      return withOmittedNote(
+        dropped,
+        groups.slice(dropped).flat().join("\n\n"),
+      );
+    }
+  }
+  const last = groups.length - 1;
+  return withOmittedNote(last, groups[last].join("\n\n"));
+}
+
+/** omit 档：每轮的段只序列化一次，token 按后缀和直接找最小的丢弃数 */
+function fitOmitting(
+  rows: readonly CompactionRow[],
+  budgetTokens: number,
+): FittedConversation {
+  const groups = groupTurns(rows).map((group) =>
+    conversationSegments(group, "omit"),
+  );
   if (groups.length === 0) {
     return { text: "", omittedTurns: 0 };
   }
-  for (let dropped = 1; dropped < groups.length; dropped += 1) {
-    const text = serializeConversation(groups.slice(dropped).flat(), "omit");
-    const fitted = withOmittedNote(dropped, text);
-    if (countTextTokens(fitted.text) <= budgetTokens) {
-      return fitted;
-    }
-  }
-  return withOmittedNote(
-    groups.length - 1,
-    serializeConversation(groups[groups.length - 1], "omit"),
-  );
+  return dropEarliestTurns(groups, suffixSums(groups), budgetTokens);
 }
 
 /**
  * 摘要输入的预算适配：依次用 2000 / 400 / omit 三档序列化，放得下即返回；
- * 三档都超则从最早处按轮丢弃并标注省略的轮数（丢弃的轮不进摘要）
+ * 三档都超则从最早处按轮丢弃并标注省略的轮数（丢弃的轮不进摘要）。token 逐段
+ * 计数（见 joinedTokens）
  */
 export function fitConversation(
   rows: readonly CompactionRow[],
   budgetTokens: number,
 ): FittedConversation {
-  for (const limit of SERIALIZATION_LIMITS) {
-    const text = serializeConversation(rows, limit);
-    if (countTextTokens(text) <= budgetTokens) {
-      return { text, omittedTurns: 0 };
+  for (const limit of NUMERIC_LIMITS) {
+    const segments = conversationSegments(rows, limit);
+    if (joinedTokens(segments) <= budgetTokens) {
+      return { text: segments.join("\n\n"), omittedTurns: 0 };
     }
   }
-  return dropEarliestTurns(groupTurns(rows), budgetTokens);
+  return fitOmitting(rows, budgetTokens);
 }
 
 // ---------------------------------------------------------------------------

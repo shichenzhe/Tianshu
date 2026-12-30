@@ -69,6 +69,15 @@ export interface GraphRecord {
   createdAt: string;
   updatedAt: string;
   nodeCount: number;
+  // —— 工作流团队共享镜像三列（2026-12-30 移动端接入批，无头端迁移 20；
+  // 桌面 v23 同形态。旧服务端不带字段——undefined 按纯本地图处理，不做
+  // 存量回填，NULL = 纯本地）——
+  /** 中心工作流库条目 id（uuid）；null/缺省 = 纯本地 */
+  centralId?: string | null;
+  /** 上次拉取/同步时中心的版本号 */
+  centralVersion?: number | null;
+  /** 上次对齐时本地的乐观锁 version（「本地有改」判定基线） */
+  lastSyncedLocalVersion?: number | null;
 }
 
 export interface TaskRecord {

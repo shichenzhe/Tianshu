@@ -802,6 +802,10 @@ export const ENDPOINTS = {
     versions: "graph-library/versions",
     versionGet: "graph-library/version-get",
     rollback: "graph-library/rollback",
+    // 无头端拉取编排（2026-12-30 移动端接入批）：移动端遥控无头端从中心库
+    // 拉取落地到无头端自己的图库——桌面拉取仍是主进程本地编排（落桌面本地
+    // 库），两边编排宿主不同、纯函数单份在 @tianshu/core/graph-team-library
+    pull: "graph-library/pull",
   },
 } as const;
 
@@ -949,6 +953,73 @@ export const GRAPH_LIB_ERROR_CODES = [
 ] as const;
 
 export type GraphLibErrorCode = (typeof GRAPH_LIB_ERROR_CODES)[number];
+
+// ─── graph-library/pull（2026-12-30 移动端接入批）：无头端拉取编排端点。
+// 桌面拉取是主进程本地编排（不落 wire）；本端点把同一套编排语义搬进无头端
+// ——可预期结局一律 200 成功信封按 outcome 分臂返回（桌面编排口「可预期
+// 结局是返回值、意外失败才抛」的线上形态，裁定 R-M2），HTTP 语义只留给
+// 意外失败（500 / 团队面 401）与鉴权分层 ───
+
+/** pull 载荷：confirmOverwrite 只在用户确认覆盖本机镜像未同步改动后给
+ *  （桌面裁定 P-62 同语义——不给时闭包里有这种镜像 → needOverwriteConfirm
+ *  臂、什么都不写） */
+export interface GraphLibraryPullPayload {
+  centralId: string;
+  confirmOverwrite?: boolean;
+}
+
+/** 拉取落地的一行：localId 是落地方（无头端）的本地图 id */
+export interface GraphLibraryPulledItem {
+  localId: number;
+  centralId: string;
+  /** true = 无头端新建了图行；false = 已有镜像行（就地更新，或本就对齐没动） */
+  created: boolean;
+  /** true = 镜像本就对齐、这一行没动；false = 新建或就地更新了 */
+  aligned: boolean;
+}
+
+/** 重绑清单的一项（字段语义对齐桌面编排口 GraphTeamRebindHit）：引用的
+ *  本机资源 + 无头端本地是否命中（命中 ≠ 语义正确——同号可能是别的模型）；
+ *  dataSource 项在无头端恒 hit=false（无 PG 凭据库，引用必缺） */
+export interface GraphLibraryPullRebindHit {
+  graphId: number;
+  graphName: string;
+  nodeName: string;
+  nodeKind: string;
+  kind: "model" | "provider" | "dataSource" | "localPath";
+  /** 引用的本地 id（localPath 项为 null） */
+  refId: number | null;
+  hit: boolean;
+}
+
+/** pull 可预期的阻断：闭包缺失 / 成环 / 根条目不存在（无可 detach 的镜像） */
+export type GraphLibraryPullBlockCode = Extract<
+  GraphLibErrorCode,
+  | "GRAPH_LIB_CLOSURE_MISSING"
+  | "GRAPH_LIB_CLOSURE_CYCLE"
+  | "GRAPH_LIB_NOT_FOUND"
+>;
+
+/** graph-library/pull 回包 data（outcome 判别联合）：
+ *  - pulled：闭包落地完成（pulled 依赖在前、根在后）+ 重绑清单；
+ *  - needOverwriteConfirm：闭包成员的本机镜像有未同步改动且没带
+ *    confirmOverwrite——什么都不写，names 是这些镜像行的名字（根在前）；
+ *  - detached：根条目在中心已删、无头端确有其镜像 → 已清镜像三列转回
+ *    纯本地（设计 §7.4，与桌面拉取更新撞 404 同款）；
+ *  - localChanged：落地途中镜像行被人改过（乐观锁竞态）——该行不落，
+ *    重试按新状态再来；
+ *  - blocked：闭包缺失 / 成环 / 根条目不在中心（codes 带给人看的指认）
+ */
+export type GraphLibraryPullResult =
+  | {
+      outcome: "pulled";
+      pulled: GraphLibraryPulledItem[];
+      rebind: GraphLibraryPullRebindHit[];
+    }
+  | { outcome: "needOverwriteConfirm"; names: string[] }
+  | { outcome: "detached" }
+  | { outcome: "localChanged" }
+  | { outcome: "blocked"; code: GraphLibraryPullBlockCode; names: string[] };
 
 /** provider/delete 载荷（批量删除，与 save upsert 数组语义对称）：
  * providerIds 删除级联清其 models；modelIds 单删模型行 */

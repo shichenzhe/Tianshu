@@ -384,16 +384,36 @@ describe("serializeConversation（对话文本化）", () => {
     expect(out).not.toContain("y".repeat(1000));
   });
 
-  it("omit 档：工具结果换成「[工具结果已省略]」、引用文件内容换成「[引用文件内容已省略]」——原文不出现；参数不截（只有数值档截）", () => {
+  it("omit 档：工具结果换成「[工具结果已省略]」、引用文件内容换成「[引用文件内容已省略]」——原文不出现", () => {
     const out = serializeConversation(ROWS, "omit");
     expect(occurrences(out, "[工具结果已省略]")).toBe(2);
     expect(out).toContain("[引用文件 p]\n[引用文件内容已省略]");
-    expect(out).toContain(
-      `[助手工具调用]: write(path="b.txt", content=${JSON.stringify(LONG_CONTENT)})`,
-    );
     expect(out).not.toContain("z".repeat(50));
     expect(out).not.toContain("文件正文内容");
     expect(out).not.toContain("秘密思考");
+  });
+
+  it("omit 档的参数值按中间档上限 400 截：write 的长 content 保留 JSON 串前 400 字符、以「……（已省略 N 字符）」结尾且 N = 原长 − 400", () => {
+    const out = serializeConversation(ROWS, "omit");
+    // LONG_CONTENT 是 5000 个 y，JSON 串 5002 字符（两头引号）→ N = 4602；前 400 字符 = 引号 + 399 个 y
+    expect(out).toContain(
+      `[助手工具调用]: write(path="b.txt", content="${"y".repeat(399)}……（已省略 4602 字符）)`,
+    );
+    expect(out).not.toContain("y".repeat(400));
+  });
+
+  it("omit 档参数上限的边界：JSON 串恰好 400 字符不截；401 即截、N = 1", () => {
+    const calls = (value: string) =>
+      serializeConversation(
+        [row(1, "assistant", [toolCall("write", { content: value })])],
+        "omit",
+      );
+    expect(calls("y".repeat(398))).toContain(
+      `content=${JSON.stringify("y".repeat(398))})`,
+    );
+    expect(calls("y".repeat(399))).toContain(
+      `content="${"y".repeat(399)}……（已省略 1 字符）)`,
+    );
   });
 
   it("output 为 undefined 的工具调用只出调用段；usage / memberReport 不录", () => {

@@ -282,8 +282,12 @@ export function planCompaction(
 // 对话文本化与预算适配（CH9 / CH13）
 // ---------------------------------------------------------------------------
 
-/** 序列化降级档：工具结果上限 2000 → 400 → 只留「[工具结果已省略]」 */
+/** 序列化降级档：工具结果上限 2000 → 400 → 只留「[工具结果已省略]」（工具调用的
+ *  参数值在 omit 档仍按中间档上限 OMIT_ARG_CHARS 截） */
 const SERIALIZATION_LIMITS: readonly (number | "omit")[] = [2000, 400, "omit"];
+
+/** omit 档的参数上限（字符）：取中间档的 400 */
+const OMIT_ARG_CHARS = 400;
 
 /** 截断记法：保留前 limit 个字符，接省略标记（N = 原文长度 − limit） */
 function clip(text: string, limit: number): string {
@@ -293,13 +297,16 @@ function clip(text: string, limit: number): string {
   return `${text.slice(0, limit)}……（已省略 ${text.length - limit} 字符）`;
 }
 
-/** 参数值：JSON 串超过 limit 先截到 limit 个字符（不另加省略标记——括号结构
- *  不破坏即可；write 的 content 这类长文本）；omit 档没有数值上限、不截 */
+/** 参数值：数值档 JSON 串超过 limit 先截到 limit 个字符（不另加省略标记——括号
+ *  结构不破坏即可；write 的 content 这类长文本）；omit 档按中间档上限 400 截、
+ *  带省略标记——omit 是第三级降级，前两级缩不下来才走到它，这一档再不截参数，
+ *  长 write 的会话就缩不下来、直接掉到从最早处丢轮，摘要能看到的对话更少 */
 function argValue(value: unknown, limit: number | "omit"): string {
   const json = JSON.stringify(value) ?? String(value);
-  return typeof limit === "number" && json.length > limit
-    ? json.slice(0, limit)
-    : json;
+  if (limit === "omit") {
+    return clip(json, OMIT_ARG_CHARS);
+  }
+  return json.length > limit ? json.slice(0, limit) : json;
 }
 
 /** 调用表达式 `tool(k=v, …)`：参数按 Object.keys 的顺序拼 */
@@ -366,7 +373,8 @@ function assistantSegments(
 /**
  * 对话文本化：每行产出若干段、段间空一行连接。user 行录 text / image /
  * skill_ref / file_ref；assistant 行录 text / tool_call（调用表达式 + 工具
- * 结果）。limit 是工具结果、引用文件内容与参数值的字符上限，"omit" 只留标记
+ * 结果）。limit 是工具结果、引用文件内容与参数值的字符上限，"omit" 把工具结果
+ * 与引用文件内容换成标记、参数值按中间档上限 400 截
  */
 export function serializeConversation(
   rows: readonly CompactionRow[],

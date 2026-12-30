@@ -166,16 +166,22 @@ export interface ChatAssemblyDeps {
   respondApproval(toolCallId: string, approved: boolean): boolean;
 }
 
+/** 上下文视图（CH1）：model = 模型回喂（压缩点之后 + system 带摘要）；summary = 摘要轮专用（全量历史、system 不带摘要） */
+export type ChatContextView = "model" | "summary";
+
 /**
  * 聊天上下文组装（原 chat.service.assembleContext 迁出，行为逐行等价）：
  * 会话/模型/助手解析 → 参数合并 → 历史截断点下推读取 + 时间行注入 →
- * 模式/工具门控/技能/项目隔离/专家团/个性化/场景/工作流挂载说明全链组装
+ * 模式/工具门控/技能/项目隔离/专家团/个性化/场景/工作流挂载说明全链组装。
+ * view（会话压缩加固批 1，CH1）：summary 视图忽略压缩点过滤、system 不拼
+ * 旧摘要——摘要轮读到全量原始历史；model 视图为现状
  */
 export async function assembleChatContext(
   deps: ChatAssemblyDeps,
   sessionId: number,
   userId: number,
   overrides?: ChatModelParams,
+  view: ChatContextView = "model",
 ) {
   const session = await deps.getSession(sessionId);
   if (!session || session.userId !== userId) {
@@ -222,7 +228,12 @@ export async function assembleChatContext(
 
   // /compact 压缩态:历史只取压缩点之后(摘要经 system 注入替代旧消息)
   // 宽松判空:旧会话/测试 stub 字段可能为 undefined,均视为未压缩
-  const compacted = session.compactedUpToId != null && session.summary != null;
+  // summary 视图(CH1)恒按未压缩:既有的 where 下推与 systemWithSummary
+  // 拼接都挂在 compacted 上,为假时自然不生效
+  const compacted =
+    view === "model" &&
+    session.compactedUpToId != null &&
+    session.summary != null;
   // 压缩点下推到 SQL(id gt),已压缩的旧消息不再读回大 blocks 字段
   const history = (
     await prisma.message.findMany({

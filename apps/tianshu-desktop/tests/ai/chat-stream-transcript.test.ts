@@ -285,19 +285,24 @@ describe("streamAndPersist 回合起止留痕", () => {
     // 调用的钩子；必抛钩子一旦真挂上去，起点即抛（钩子契约是宿主自吞
     // 错，编排器不设防）——故以缺席组 / 注入组对照钉住可证的事实：
     // ① 缺席组流程照常完成并推终态 chunk；② 两组跑同一脚本，链路的
-    // emit / 落库调用序列逐项相同（记录面不改变聊天链路行为）；③ 注入
-    // 组钩子各调用恰一次（同一链路对注入组不漏调，反证缺席组无钩子可调）
+    // emit / 落库调用序列与交回的回合结局逐项相同（记录面不改变聊天链路
+    // 行为）；③ 注入组钩子各调用恰一次（同一链路对注入组不漏调，反证
+    // 缺席组无钩子可调）
     const absent = makeDeps();
     expect(absent.transcript).toBeUndefined();
-    await expect(
-      streamAndPersist(absent, 12, 1, new AbortController()),
-    ).resolves.toBeUndefined();
+    const absentResult = await streamAndPersist(
+      absent,
+      12,
+      1,
+      new AbortController(),
+    );
+    expect(absentResult).toEqual({ blocks: [], aborted: false });
     expect(absent.emit).toHaveBeenCalledWith(12, { type: "finish" });
     const record = hooks();
     const injected = makeDeps(undefined, record);
-    await expect(
-      streamAndPersist(injected, 12, 1, new AbortController()),
-    ).resolves.toBeUndefined();
+    expect(
+      await streamAndPersist(injected, 12, 1, new AbortController()),
+    ).toEqual(absentResult);
     expect(record.turnStart).toHaveBeenCalledTimes(1);
     expect(record.turnEnd).toHaveBeenCalledTimes(1);
     expect(vi.mocked(injected.emit).mock.calls).toEqual(
@@ -401,7 +406,7 @@ describe("streamAndPersist Stop 评估时序（HK 修复轮 R59）", () => {
     };
     await expect(
       streamAndPersist(deps, 12, 1, new AbortController()),
-    ).resolves.toBeUndefined();
+    ).resolves.toEqual({ blocks: [], aborted: false });
     expect(deps.emit).toHaveBeenCalledWith(12, { type: "finish" });
     expect(transcript.turnEnd).toHaveBeenCalledWith(
       12,
@@ -430,5 +435,119 @@ describe("streamAndPersist 收尾段「停止」的回合状态（HK 修复轮 E
     expect(
       vi.mocked(deleteChatThread).mock.invocationCallOrder[0],
     ).toBeLessThan(evaluateStop.mock.invocationCallOrder[0]);
+  });
+});
+
+/**
+ * 回合结局（会话压缩加固批 1，CH2）：编排器把本轮结果作为返回值交还调用
+ * 方——摘要轮据此验收（取代「按 id 倒序读末条 assistant 行」）；编排器自身
+ * 抛错时没有返回值（调用方的异常路径）
+ */
+describe("streamAndPersist 回合结局（CH2）", () => {
+  const textResult = (text: string): RunResult => ({
+    blocks: [{ type: "text", text }] as never[],
+    fallbackUsed: false,
+  });
+  const errorResult: RunResult = {
+    blocks: [],
+    errorCode: "TIMEOUT",
+    errorMessage: "请求超时",
+    fallbackUsed: false,
+  };
+
+  it("正常完成：交回 savedMessageId / blocks / aborted=false", async () => {
+    const deps = makeDeps(textResult("摘要正文"));
+    deps.appendMessage = vi.fn(async () => ({ id: 77 }));
+    const result = await streamAndPersist(deps, 12, 1, new AbortController());
+    expect(result).toMatchObject({ savedMessageId: 77, aborted: false });
+    expect(result.blocks).toEqual([{ type: "text", text: "摘要正文" }]);
+    expect(result.errorCode).toBeUndefined();
+    expect(result.errorMessage).toBeUndefined();
+  });
+
+  it("用户中止：aborted=true、无错误码", async () => {
+    const abort = new AbortController();
+    abort.abort();
+    const result = await streamAndPersist(
+      makeDeps(textResult("半截")),
+      12,
+      1,
+      abort,
+    );
+    // 中止不是错误：引擎不记错误码；残文行照常落库、id 交回
+    expect(result).toEqual({
+      savedMessageId: 42,
+      blocks: [{ type: "text", text: "半截" }],
+      aborted: true,
+    });
+  });
+
+  it("错误轮：errorCode 与 errorMessage 交回", async () => {
+    const result = await streamAndPersist(
+      makeDeps(errorResult),
+      12,
+      1,
+      new AbortController(),
+    );
+    expect(result).toMatchObject({
+      errorCode: "TIMEOUT",
+      errorMessage: "请求超时",
+      aborted: false,
+    });
+    // fallback 全灭：文案带尾缀（与落库 error / UI error chunk 同源）
+    const fallback = makeDeps({ ...errorResult, fallbackUsed: true });
+    await expect(
+      streamAndPersist(fallback, 12, 1, new AbortController()),
+    ).resolves.toMatchObject({
+      errorMessage: "请求超时 [fallback retried]",
+    });
+  });
+
+  it("压缩轮的终态 error 带 quiet:true；非压缩轮不带", async () => {
+    const compact = makeDeps(errorResult);
+    await streamAndPersist(
+      compact,
+      12,
+      1,
+      new AbortController(),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      "compact",
+    );
+    expect(compact.emit).toHaveBeenCalledWith(12, {
+      type: "error",
+      errorCode: "TIMEOUT",
+      message: "请求超时",
+      quiet: true,
+    });
+    const plain = makeDeps(errorResult);
+    await streamAndPersist(plain, 12, 1, new AbortController());
+    // 非压缩轮的终态 error 不带 quiet 键（渲染层照旧弹通用 toast）
+    expect(vi.mocked(plain.emit).mock.calls).toStrictEqual([
+      [12, { type: "error", errorCode: "TIMEOUT", message: "请求超时" }],
+    ]);
+  });
+
+  it("编排器抛错：原异常上抛、没有返回值", async () => {
+    // 预检段抛错（不经 finally）
+    const precheck = makeDeps();
+    precheck.assembleContext = vi.fn(async () => {
+      throw new Error("NO_MODEL");
+    });
+    await expect(
+      streamAndPersist(precheck, 12, 1, new AbortController()),
+    ).rejects.toThrow("NO_MODEL");
+    // try 体内逃逸（摘要 assistant 行落库抛错——摘要轮回滚所走的异常路径）
+    const escaped = makeDeps(textResult("半截"));
+    const boom = new Error("DB_DOWN");
+    escaped.appendMessage = vi.fn(async () => {
+      throw boom;
+    });
+    await expect(
+      streamAndPersist(escaped, 12, 1, new AbortController()),
+    ).rejects.toBe(boom);
   });
 });

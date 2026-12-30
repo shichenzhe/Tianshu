@@ -59,8 +59,11 @@ import { createLangChainAgentRunner } from "./agent-runner";
 import { parseBlocks, serializeBlocks, type ImageBlock } from "./blocks";
 import type { MessageBlock, SkillRefBlock } from "@tianshu/protocol";
 import { mergeParams, type ChatModelParams } from "./param-merge";
-import { assembleChatContext } from "./chat-context-assembly";
-import { streamAndPersist } from "./chat-stream-orchestrator";
+import {
+  assembleChatContext,
+  type ChatContextView,
+} from "./chat-context-assembly";
+import { streamAndPersist, type TurnResult } from "./chat-stream-orchestrator";
 import {
   allowExpertRecommend as allowExpertRecommendOf,
   collectChatToolDefinitions,
@@ -122,7 +125,11 @@ import type { HandoverModelTextFn } from "./handover-summary";
 import { SessionRepository, type AppendMessageParams } from "./session.repo";
 import { sessionTranscripts } from "./session-transcript";
 import { extractAssistantText } from "./assistant-text";
-import type { TruncateInput, TurnKind } from "@tianshu/core/session-transcript";
+import {
+  messageIdOf,
+  type TruncateInput,
+  type TurnKind,
+} from "@tianshu/core/session-transcript";
 import { registerTools } from "../agent/tool-registry";
 import {
   WORKFLOW_CREATOR_SKILL_NAME,
@@ -196,6 +203,31 @@ export function tailTruncateInput(
     ...(turnKind === "editResend" ? { rewrittenMessageId: keepId } : {}),
     ...(clearsCompact ? { compactTrigger: "clear" as const } : {}),
   };
+}
+
+/**
+ * 用户消息的落库块（原 sendRound 内联段，随会话压缩加固批 1 的
+ * persistUserTurn 拆分迁出）：skill_ref 引用块前置（组装侧 loadSkill 展开注入，
+ * 消息库只存技能名不膨胀）→ file_ref 内容注入式文件引用块（内容随块——core
+ * 组装侧直取展开旧前缀口径，渲染零泄漏）→ 正文 text 块 → 图片附件块
+ */
+function userTurnBlocks(
+  params: ChatSendParams,
+  imageBlocks: MessageBlock[],
+): MessageBlock[] {
+  return [
+    ...(params.skillRefs ?? []).map((name) => ({
+      type: "skill_ref" as const,
+      name,
+    })),
+    ...(params.contentRefs ?? []).map((ref) => ({
+      type: "file_ref" as const,
+      path: ref.path,
+      content: ref.content,
+    })),
+    { type: "text", text: params.content },
+    ...imageBlocks,
+  ];
 }
 
 // plan_* 工具组静态注册进聚合 registry（模块加载一次；create_skill 经
@@ -361,6 +393,14 @@ interface TurnRequest {
   /** Stop 评估入参；undefined = 本轮不评估（压缩轮） */
   stop?: StopEvaluation;
 }
+
+/** 单轮发送体的回执（会话压缩加固批 1，CH2 / CH3）：指令 / 用户消息行 id
+ *  （失败的摘要轮据此回滚；替身库不带 id 时 undefined）+ 本轮结局（编排器
+ *  没跑任何一轮——如续跑前被停止——时 undefined） */
+type SendRoundOutcome = {
+  userMessageId: number | undefined;
+  result: TurnResult | undefined;
+};
 
 export default class ChatService {
   private aborts = new Map<number, AbortController>();
@@ -968,7 +1008,9 @@ export default class ChatService {
 
   /**
    * 单轮发送体（send 与压缩摘要轮共用，调用方已注册 abort）：会话校验 →
-   * 请求级模型选择 → 用户消息落库 → 流式执行与持久化
+   * 请求级模型选择 → 用户消息落库 → 流式执行与持久化。回执（会话压缩加固
+   * 批 1，CH2 / CH3 管道）：指令行 id 供失败的摘要轮回滚定位范围、本轮
+   * 结局供摘要轮验收（续跑前被停止而没跑任何一轮时 undefined）
    */
   private async sendRound(
     params: ChatSendParams,
@@ -977,7 +1019,7 @@ export default class ChatService {
     abort: AbortController,
     turnKind: TurnKind = "send",
     hookContext?: string,
-  ): Promise<void> {
+  ): Promise<SendRoundOutcome> {
     const session = await this.assertSessionSendable(params.sessionId, userId);
 
     // 请求级模型选择写入会话当前值（会话记住上次选择，spec §4.2）
@@ -988,41 +1030,45 @@ export default class ChatService {
         userId,
       );
     }
-
-    // HK：UserPromptSubmit 的 additionalContext 已在 send() 评估（拦截 =
-    // 不落库、发 HOOK_PROMPT_BLOCKED、渲染层回填草稿）；此处只做拼接——
-    // 接在调用方 systemContext 之后（仅本轮）
-    const requestSystem = joinContextParts(params.systemContext, hookContext);
-
-    // 用户消息立即落库 + 首条消息自动起标题；图片附件（多模态输入）
-    // 一并写入 blocks（ImageBlock 存相对数据根路径，回喂时读盘转
-    // image part；读不到的单图降级占位，不阻断整条消息）。workspace
-    // 图片先收编进 attachments（T11 文件窗图片 tab：空间目录在数据根
-    // 外，不收编会被白名单+防越根校验降级成「无法读取」占位）
-    const imageBlocks = await imageAttachmentBlocks(
-      appDataHome(),
-      [attachmentsDir(), libraryDir()],
-      await this.stageWorkspaceImages(session, params.images ?? []),
+    const { userMessageId, requestSystem } = await this.persistUserTurn(
+      params,
+      session,
+      userId,
+      hookContext,
     );
-    await this.sessions.appendMessage({
+    const result = await this.streamRound(
+      params.sessionId,
+      userId,
+      abort,
+      sender,
+      params.overrides,
+      requestSystem || undefined,
+      turnKind,
+    );
+    return { userMessageId, result };
+  }
+
+  /**
+   * 指令 / 用户消息落库（自 sendRound 拆出——压缩轮的调用方需要指令行 id
+   * 才能回滚，而编排器抛错时 sendRound 没有返回值，R5）：请求级上下文
+   * 拼接 → 图片块 → appendMessage → 首条消息自动起标题。返回落库行 id
+   * （替身库不带 id 时 undefined）与请求级 system（全空时为空串——下游按
+   * 缺席处理）。HK：UserPromptSubmit 的 additionalContext 已在 send() 评估
+   * （拦截 = 不落库、发 HOOK_PROMPT_BLOCKED、渲染层回填草稿）；此处只做
+   * 拼接——接在调用方 systemContext 之后（仅本轮）
+   */
+  private async persistUserTurn(
+    params: ChatSendParams,
+    session: Awaited<ReturnType<ChatService["assertSessionSendable"]>>,
+    userId: number,
+    hookContext?: string,
+  ): Promise<{ userMessageId: number | undefined; requestSystem: string }> {
+    const requestSystem =
+      joinContextParts(params.systemContext, hookContext) ?? "";
+    const saved = await this.sessions.appendMessage({
       sessionId: params.sessionId,
       role: "user",
-      blocks: serializeBlocks([
-        // skill_ref 批：引用块前置（组装侧 loadSkill 展开注入，消息库
-        // 只存技能名不膨胀）；file_ref 批：内容注入式文件引用块化（内容
-        // 随块——core 组装侧直取展开旧前缀口径，渲染零泄漏）；正文 text 块
-        ...(params.skillRefs ?? []).map((name) => ({
-          type: "skill_ref" as const,
-          name,
-        })),
-        ...(params.contentRefs ?? []).map((ref) => ({
-          type: "file_ref" as const,
-          path: ref.path,
-          content: ref.content,
-        })),
-        { type: "text", text: params.content },
-        ...imageBlocks,
-      ]),
+      blocks: await this.serializeUserTurn(params, session),
       assistantId: session.assistantId ?? undefined,
     } satisfies AppendMessageParams);
     await this.sessions.autotitleIfDefault(
@@ -1030,14 +1076,46 @@ export default class ChatService {
       params.content,
       userId,
     );
+    return { userMessageId: messageIdOf(saved), requestSystem };
+  }
 
-    await this.streamAndPersist(
-      params.sessionId,
+  /**
+   * 用户消息落库的 blocks JSON（原 sendRound 内联段迁出）：图片附件按
+   * ImageBlock 存相对数据根路径（回喂时读盘转 image part；读不到的单图
+   * 降级占位，不阻断整条消息）。workspace 图片先收编进 attachments（T11
+   * 文件窗图片 tab：空间目录在数据根外，不收编会被白名单+防越根校验降级
+   * 成「无法读取」占位）
+   */
+  private async serializeUserTurn(
+    params: ChatSendParams,
+    session: { workspaceId?: number | null },
+  ): Promise<string> {
+    const imageBlocks = await imageAttachmentBlocks(
+      appDataHome(),
+      [attachmentsDir(), libraryDir()],
+      await this.stageWorkspaceImages(session, params.images ?? []),
+    );
+    return serializeBlocks(userTurnBlocks(params, imageBlocks));
+  }
+
+  /** 编排包装的固定参数调用点（sendRound 用：maxSteps / resume 缺省）；
+   *  回传首轮的回合结局（CH2） */
+  private async streamRound(
+    sessionId: number,
+    userId: number,
+    abort: AbortController,
+    sender: WebContents | undefined,
+    overrides: ChatModelParams | undefined,
+    requestSystem: string | undefined,
+    turnKind: TurnKind,
+  ): Promise<TurnResult | undefined> {
+    return this.streamAndPersist(
+      sessionId,
       userId,
       abort,
       sender,
-      params.overrides,
-      requestSystem || undefined,
+      overrides,
+      requestSystem,
       undefined,
       undefined,
       turnKind,
@@ -1812,7 +1890,9 @@ export default class ChatService {
    * 编排器在推 finish 之前回调（runTurn 注入 evaluateStop 依赖）——评估期间
    * 界面仍是流式态、「停止」可中断评估、finish 一到会话即可发送。续跑 = 全新
    * 一轮（turnKind=stopHook），指令以合成 user 轮交付；恢复参数不沿用（R2）、
-   * 请求级上下文沿用（R57）。压缩轮 / 中止轮 / 错误终态轮不评估。
+   * 请求级上下文沿用（R57）。压缩轮 / 中止轮 / 错误终态轮不评估。返回首轮
+   * 的回合结局（CH2；续跑轮不覆盖——摘要轮只跑一轮）；续跑前被停止而没跑
+   * 任何一轮时 undefined
    */
   private async streamAndPersist(
     sessionId: number,
@@ -1824,10 +1904,12 @@ export default class ChatService {
     maxSteps: number = DEFAULT_MAX_STEPS,
     resume?: { threadId: string; turnKey: string },
     turnKind: TurnKind = "send",
-  ): Promise<void> {
+  ): Promise<TurnResult | undefined> {
     let kind = turnKind;
     let resumeArg = resume;
     let trailing: string | undefined;
+    /** 首轮的回合结局（CH2）：摘要轮据此验收 */
+    let first: TurnResult | undefined;
     for (let continuations = 0; ; continuations += 1) {
       const before =
         kind === "compact" ? null : await hooks().lastAssistantId(sessionId);
@@ -1835,9 +1917,9 @@ export default class ChatService {
       // 没有任何终态 chunk 可收场，必须照常进 runTurn）
       if (continuations > 0 && abort.signal.aborted) {
         this.releaseAbort(sessionId, abort);
-        return;
+        return first;
       }
-      const continuation = await this.runTurn(
+      const turn = await this.runTurn(
         sessionId,
         userId,
         abort,
@@ -1859,16 +1941,17 @@ export default class ChatService {
                 },
         },
       );
-      if (continuation === undefined || abort.signal.aborted) {
+      first ??= turn?.result;
+      if (!turn || turn.continuation === undefined || abort.signal.aborted) {
         // 续跑意图已登记（注册留给续跑轮）而评估后的收尾窗口内被「停止」：
         // 释放本流注册（身份守卫，不动并发流）——R59′
         this.releaseAbort(sessionId, abort);
-        return;
+        return first;
       }
       // 续跑 = 全新一轮（R2）：恢复参数不沿用；请求级上下文沿用（R57）
       kind = "stopHook";
       resumeArg = undefined;
-      trailing = continuation;
+      trailing = turn.continuation;
     }
   }
 
@@ -1923,14 +2006,16 @@ export default class ChatService {
     }
   }
 
-  /** 回喂副本末尾追加合成 user 轮（Stop 续跑指令，不落库——裁定 R2） */
+  /** 回喂副本末尾追加合成 user 轮（Stop 续跑指令，不落库——裁定 R2）；
+   *  view 透传上下文组装（CH1：压缩轮用 summary 视图） */
   private async assembleTurnContext(
     sessionId: number,
     userId: number,
     overrides: ChatModelParams | undefined,
     trailingUserTurn?: string,
+    view: ChatContextView = "model",
   ) {
-    const ctx = await this.assembleContext(sessionId, userId, overrides);
+    const ctx = await this.assembleContext(sessionId, userId, overrides, view);
     return trailingUserTurn
       ? {
           ...ctx,
@@ -1947,7 +2032,9 @@ export default class ChatService {
    * 实现迁 chat-stream-orchestrator.streamAndPersist——服务核心能力经
    * StreamDeps 注入下行（成员见该接口定义：组装/工具集/fallback/快照/
    * 事件面/记录钩子等）。返回 Stop 续跑指令（评估由编排器在 finish 之前
-   * 回调——R59；不评估 / 不续跑为 undefined）
+   * 回调——R59；不评估 / 不续跑为 undefined）与本轮结局（CH2，编排器的
+   * 返回值——编排器没抛错却没交回结局时 result 为 undefined，只可能出现在
+   * 测试替身里，包装层按「没有结局」透传，R7）
    */
   private async runTurn(
     sessionId: number,
@@ -1957,7 +2044,9 @@ export default class ChatService {
     overrides?: ChatModelParams,
     maxSteps: number = DEFAULT_MAX_STEPS,
     request: TurnRequest = { kind: "send" },
-  ): Promise<string | undefined> {
+  ): Promise<
+    { continuation: string | undefined; result: TurnResult } | undefined
+  > {
     // HK：会话常驻上下文（SessionStart 的 additionalContext）并入请求级上下文；
     // 压缩轮不带；Stop 续跑轮沿用既有常驻（不再触发 SessionStart）；信号已
     // 中止（如 UserPromptSubmit 评估中被停止）不评估——F.3 视同未触发
@@ -1973,12 +2062,15 @@ export default class ChatService {
               signal: abort.signal,
             });
     const effectiveSystem = joinContextParts(request.requestSystem, resident);
+    // CH1：压缩摘要轮读全量历史、system 不带旧摘要
+    const view: ChatContextView =
+      request.kind === "compact" ? "summary" : "model";
     let continuation: string | undefined;
     const stop = request.stop;
     return streamAndPersist(
       {
         assembleContext: (id, uid, ov) =>
-          this.assembleTurnContext(id, uid, ov, request.trailingUserTurn),
+          this.assembleTurnContext(id, uid, ov, request.trailingUserTurn, view),
         effectiveContextWindow: (modelRow, providerRow) =>
           this.effectiveContextWindow(modelRow, providerRow),
         collectToolDefinitions: (...args) =>
@@ -2027,7 +2119,7 @@ export default class ChatService {
       request.resume,
       request.kind,
     )
-      .then(() => continuation)
+      .then((result) => ({ continuation, result }))
       .catch(async (error: unknown) => {
         // TR：编排器收尾面之外的异常逃逸（预检段抛错）——未收尾回合补记
         // interrupted 后原样上抛（门面自吞错，不改既有错误传播）
@@ -2041,12 +2133,14 @@ export default class ChatService {
 
   /**
    * 上下文组装（send 与用量拆解共用）：会话/模型/助手 → 参数合并 →
-   * 压缩态过滤历史 → agent/模式/技能 → system（含压缩摘要）
+   * 压缩态过滤历史 → agent/模式/技能 → system（含压缩摘要）。view 缺省
+   * model；压缩摘要轮由 runTurn 闭包带入 summary（CH1）
    */
   private async assembleContext(
     sessionId: number,
     userId: number,
     overrides?: ChatModelParams,
+    view: ChatContextView = "model",
   ) {
     // AR-T5 首刀：实现整体迁 chat-context-assembly.ts（行为逐行等价，
     // this 依赖经 ChatAssemblyDeps 显式注入面注入）；本薄委托保留四
@@ -2080,6 +2174,7 @@ export default class ChatService {
       sessionId,
       userId,
       overrides,
+      view,
     );
   }
 

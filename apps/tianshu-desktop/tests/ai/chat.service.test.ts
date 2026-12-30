@@ -3273,6 +3273,51 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
     expect(persistedTextsOf(sessions, "assistant")).toEqual(["摘要内容"]);
   });
 
+  /** 会话已是压缩态（静态替身行：压缩点 2 + 旧摘要）——摘要视图的夹具 */
+  const useCompactedSession = async (
+    sessions: ReturnType<typeof makeAutoService>["sessions"],
+  ) => {
+    sessions.getSession.mockResolvedValue({
+      ...(await sessions.getSession()),
+      compactedUpToId: 2,
+      summary: "旧摘要",
+    });
+  };
+
+  it("摘要视图：已压缩会话的压缩轮读全量历史（CH1）", async () => {
+    const { sessions, service, setModelRow } = makeAutoService();
+    setModelRow(10000);
+    useScriptedModel("摘要内容");
+    await useCompactedSession(sessions);
+    await service.compact(1, 1);
+    // 摘要轮的历史读不带压缩点过滤（model 视图为 { sessionId, id: { gt } }）
+    const wheres = prismaStub.messageFindMany.mock.calls.map(
+      (call) => call[0]?.where,
+    );
+    expect(wheres).toContainEqual({ sessionId: 1 });
+  });
+
+  it("摘要视图：压缩轮的 system 不带旧摘要；普通发送轮照旧（model 视图不变）", async () => {
+    const { sessions, service, setModelRow } = makeAutoService();
+    // 大窗：普通发送不触发自动压缩（只留手动压缩轮 + 发送轮两次模型调用）
+    setModelRow(1000000);
+    const model = useScriptedModel("摘要内容", "回答");
+    await useCompactedSession(sessions);
+    await service.compact(1, 1);
+    await service.send({ sessionId: 1, content: "用户问题" }, 1);
+    const systemOf = (call: number) =>
+      String(model.callsLog[call].messages[0].content);
+    // 摘要轮 = 原始全量历史，不是「旧摘要 + 压缩点之后」
+    expect(systemOf(0)).not.toContain("旧摘要");
+    // 发送轮（model 视图）：压缩点之前的行不回喂、旧摘要经 system 注入
+    expect(systemOf(1)).toContain("【此前对话摘要】\n旧摘要");
+    const wheres = prismaStub.messageFindMany.mock.calls.map(
+      (call) => call[0]?.where,
+    );
+    expect(wheres).toContainEqual({ sessionId: 1 });
+    expect(wheres).toContainEqual({ sessionId: 1, id: { gt: 2 } });
+  });
+
   it("chat:compact handler 接线不变：IPC 直达手动压缩且指令无前缀", async () => {
     const { sessions, setModelRow } = makeAutoService();
     setModelRow(10000);

@@ -132,11 +132,26 @@ export interface StreamDeps {
   evaluateStop?: () => Promise<void>;
 }
 
+/** 回合结局（CH2）：编排器交还调用方的本轮结果——摘要轮据此验收；编排器自身抛错时没有返回值 */
+export interface TurnResult {
+  /** 本轮落库的 assistant 行 id（零可见块且无错误码的轮次不落库 → 缺席） */
+  savedMessageId?: number;
+  /** 本轮最终块（含成员产出块） */
+  blocks: MessageBlock[];
+  errorCode?: string;
+  /** 含 fallback 全灭尾缀（与落库 error / UI error chunk 同源） */
+  errorMessage?: string;
+  /** 终态落定时中止信号已触发（用户中止不是错误：引擎不记错误码） */
+  aborted: boolean;
+}
+
 /**
  * 通用编排：解析模型/助手 → 合并参数 → 截断历史 → agent 流式执行 → 持久化
  * （AbortController 由调用方在首个 await 前注册并传入，此处负责 finally 清理）。
  * resume（A2 批 Task 4）：中断轮 null 重入——thread/turnKey 复用探测出的
- * pending 轮（不重分配、不批清、输入 null 重入），收尾照常终态清理
+ * pending 轮（不重分配、不批清、输入 null 重入），收尾照常终态清理。
+ * 返回回合结局（CH2）：try 内算定、收尾后交还；预检段 / try 体内抛错即
+ * 调用方的异常路径（没有返回值）
  */
 export async function streamAndPersist(
   deps: StreamDeps,
@@ -149,7 +164,7 @@ export async function streamAndPersist(
   maxSteps: number = DEFAULT_MAX_STEPS,
   resume?: { threadId: string; turnKey: string },
   turnKind: TurnKind = "send",
-): Promise<void> {
+): Promise<TurnResult> {
   const startedAt = Date.now();
   // 每轮 thread（A2 批 Task 3 裁定 1）：turnKey 发送时分配 uuid——assistant
   // 行落库在流收尾后、行 id 无法先行承载；恢复探测与会话批清均按
@@ -263,6 +278,9 @@ export async function streamAndPersist(
   ]);
   /** TR：回合收尾留痕素材（try 内算定，finally 消费） */
   let turnOutcome: Partial<TranscriptTurnEndInput> = {};
+  /** 回合结局（CH2）：try 体末尾算定，收尾后交还调用方（catch 一律上抛，
+   *  未算定的路径到不了 return） */
+  let turnResult: TurnResult;
   try {
     // AR-T1 接缝消费：编排层经 agentRunner（AgentRunner 契约——chunks
     // 流 + result 终值）驱动引擎；桥接层聚合 chunk 出口（onChunk 不直传）
@@ -435,6 +453,9 @@ export async function streamAndPersist(
         errorCode: result.errorCode,
         // 落库 error 与此处同源（上方 errorMessage，含 fallback 尾缀）
         message: errorMessage,
+        // CH5：压缩摘要轮自己的终态错误带 quiet——渲染层照常收尾流状态、
+        // 不弹通用 toast（由紧随其后的 notice 说明原因）；其它回合不带
+        ...(turnKind === "compact" ? { quiet: true } : {}),
       };
     } else {
       terminalChunk = { type: "finish" };
@@ -448,6 +469,15 @@ export async function streamAndPersist(
         modelId: ctx.modelRow.modelId,
       };
     }
+    // 回合结局（CH2）：aborted 取终态落定时的信号（与下方 abortedAtConclusion
+    // 同一读数——收尾窗口里才落下的「停止」不改写）
+    turnResult = {
+      savedMessageId,
+      blocks: finalBlocks,
+      errorCode: result.errorCode,
+      errorMessage: errorMessage || undefined,
+      aborted: abort.signal.aborted,
+    };
     // 终态落定（A2 批 Task 3 裁定 3）：流收尾 + 落库 + 埋点 + 终态 chunk
     // 算定全部走完——finally 据此清本轮 thread 后推终态（异常路径保持
     // false 保留 thread，无终态 chunk）
@@ -507,4 +537,7 @@ export async function streamAndPersist(
       });
     }
   }
+  // 回合结局在收尾之后交还（CH2 / R1）：终态 chunk 与 turn_end 留痕都已落地，
+  // 摘要轮的验收与回填在其后——转录里 turn_end 先于 compact_boundary
+  return turnResult;
 }

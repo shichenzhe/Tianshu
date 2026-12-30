@@ -232,6 +232,7 @@ type Internals = {
   ): Promise<{
     hooks?: { abortTurn: (reason: string) => void };
   }>;
+  releaseAbort(sessionId: number, abort: AbortController): void;
 };
 
 function makeService(): {
@@ -465,6 +466,42 @@ describe("压缩轮", () => {
       where: { sessionId: 1, id: { gte: 2 } },
     });
     expect(internals.aborts.get(1)).toBe(abort);
+  });
+
+  it("压缩态写入后的留痕与通知抛错：不回滚、仍判成功（改判范围只有写 summary 这一步）", async () => {
+    const { internals, sessions } = makeService();
+    fakeTranscripts.recordCompact.mockImplementationOnce(() => {
+      throw new Error("转录留痕炸");
+    });
+    fakeHooks.noteCompact.mockImplementationOnce(() => {
+      throw new Error("hook 通知炸");
+    });
+    const abort = new AbortController();
+    internals.aborts.set(1, abort);
+    await expect(
+      internals.compactRound(1, 1, undefined, abort, "manual"),
+    ).resolves.toEqual({ kind: "success", summaryText: "摘要" });
+    expect(sessions.updateSummary.mock.calls).toEqual([[1, "摘要", 5]]);
+    expect(fakeHooks.noteCompact).toHaveBeenCalledWith(1);
+    expect(prismaStub.message.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it("槽位被并发流接管：摘要轮返回后不覆盖，调用方收尾只释放本流注册", async () => {
+    const { internals, sessions } = makeService();
+    const foreign = new AbortController();
+    // 摘要轮期间（编排器收尾之前）并发流接管槽位
+    orchestrator.script.push(() => {
+      internals.aborts.set(1, foreign);
+    });
+    const abort = new AbortController();
+    internals.aborts.set(1, abort);
+    await internals.compactRound(1, 1, undefined, abort, "manual");
+    // 编排器收尾的释放与本流的重注册都不动别人的注册；结算照常
+    expect(internals.aborts.get(1)).toBe(foreign);
+    expect(sessions.updateSummary.mock.calls).toEqual([[1, "摘要", 5]]);
+    // 调用方收尾（compact() 的 finally）只释放本流注册
+    internals.releaseAbort(1, abort);
+    expect(internals.aborts.get(1)).toBe(foreign);
   });
 });
 

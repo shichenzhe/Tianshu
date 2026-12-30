@@ -907,7 +907,9 @@ export default class ChatService {
    * 视图读全量历史）。摘要轮返回之后、结算之前重注册中止槽位（被停止时同样
    * 重注册）：回填与回滚都有真实 I/O，槽位空着就是并发双流窗口；槽位已被
    * 并发流接管时不覆盖，最终清理归调用方。只有前置段（PreCompact / 会话
-   * 校验 / 指令行落库——此时没有可回滚的行）会抛错
+   * 校验 / 指令行落库——此时没有可回滚的行）会抛错。PreCompact 先于会话
+   * 校验是既定次序（沿袭改动前的行为，不是遗漏）：归档会话的 /compact 会在
+   * compact() 拒绝之前触发 hook；send() 刻意相反（可发送性先于 UserPromptSubmit）
    */
   private async compactRound(
     sessionId: number,
@@ -955,9 +957,9 @@ export default class ChatService {
 
   /**
    * 摘要轮结算（CH2 验收 / CH3 回滚）：编排器抛错判 exception，否则按回合
-   * 结局判定；成功回填（抛错改判 exception）；非成功删掉本轮落的行。
-   * judgeSummaryTurn 判成功的前提是有 assistant 行（没有即 empty），下方对
-   * 行 id 的 undefined 守卫只为类型收窄
+   * 结局判定；成功回填（抛错改判 exception）；非成功删掉本轮落的行。判成功
+   * 却拿不到摘要行 id（judgeSummaryTurn 的成功前提是有 assistant 行，目前
+   * 不可达）同样判 exception 走回滚——不让指令行静默留在历史里
    */
   private async settleSummaryRound(
     sessionId: number,
@@ -967,8 +969,11 @@ export default class ChatService {
   ): Promise<CompactionVerdict> {
     let verdict = judgeSummaryOutcome(round);
     const rowId = round.result?.savedMessageId;
-    if (verdict.kind === "success" && rowId !== undefined) {
-      verdict = await this.commitOrRejudge(sessionId, trigger, verdict, rowId);
+    if (verdict.kind === "success") {
+      verdict =
+        rowId === undefined
+          ? exceptionVerdict(new Error("摘要 assistant 行 id 缺席"))
+          : await this.commitOrRejudge(sessionId, trigger, verdict, rowId);
     }
     if (verdict.kind !== "success") {
       await this.rollbackCompaction(sessionId, directiveId);
@@ -976,26 +981,32 @@ export default class ChatService {
     return verdict;
   }
 
-  /** 成功判定的回填；回填抛错改判 exception（交调用方回滚） */
+  /**
+   * 成功判定的回填。改判（回滚）范围只有「写 summary / 压缩点」这一步：
+   * 抛错判 exception 交调用方回滚；写入成功之后的留痕与通知在改判范围之外
+   * （见 commitCompaction），即便抛出也不会触发回滚
+   */
   private async commitOrRejudge(
     sessionId: number,
     trigger: CompactTrigger,
     verdict: Extract<CompactionVerdict, { kind: "success" }>,
     rowId: number,
   ): Promise<CompactionVerdict> {
+    const { summaryText } = verdict;
     try {
-      const { summaryText } = verdict;
       await this.commitCompaction(sessionId, trigger, summaryText, rowId);
-      return verdict;
     } catch (error) {
       return exceptionVerdict(error);
     }
+    return verdict;
   }
 
   /**
    * 成功回填（CH1 原子化：库里的摘要到这里才一次写入）：summary / 压缩点 →
    * 转录 compact_boundary（CH8：一次成功压缩只有一条，trigger 为 manual /
-   * auto）→ HK noteCompact。抛错原样上抛（调用方改判 exception 并回滚）
+   * auto）→ HK noteCompact。只有第一步会抛错（交调用方改判 exception 并回滚）；
+   * 后两步是留痕与通知，noteCompactionCommitted 各自兜错——压缩态已写入，
+   * 不因它们抛错而回滚
    */
   private async commitCompaction(
     sessionId: number,
@@ -1004,16 +1015,37 @@ export default class ChatService {
     summaryMessageId: number,
   ): Promise<void> {
     await this.sessions.updateSummary(sessionId, summaryText, summaryMessageId);
-    void sessionTranscripts().recordCompact(sessionId, trigger);
-    // HK：压缩完成——下一回合补发 SessionStart(source=compact) 并刷新常驻上下文
-    hooks().noteCompact(sessionId);
+    this.noteCompactionCommitted(sessionId, trigger);
+  }
+
+  /**
+   * 压缩态写入之后的留痕与通知：转录 compact_boundary、HK noteCompact（下一
+   * 回合补发 SessionStart(source=compact) 并刷新常驻上下文）。两道门面本就
+   * fail-open，这里再兜一层只记日志——「压缩态写入后不再抛错」不依赖门面的
+   * 实现约定
+   */
+  private noteCompactionCommitted(
+    sessionId: number,
+    trigger: CompactTrigger,
+  ): void {
+    try {
+      void sessionTranscripts().recordCompact(sessionId, trigger);
+    } catch (e) {
+      Log.warn(`压缩转录留痕失败 (session ${sessionId})`, e);
+    }
+    try {
+      hooks().noteCompact(sessionId);
+    } catch (e) {
+      Log.warn(`压缩完成通知失败 (session ${sessionId})`, e);
+    }
   }
 
   /**
    * 失败回滚（CH3）：删掉本轮落的行（指令 user 行 + 摘要 assistant 行）——
    * 范围取「本会话 id ≥ 指令行」：压缩期间中止槽位由本流持有，没有别的流往
-   * 这个会话写行，编排器抛错拿不到 assistant 行 id 时同样成立；删行后转录
-   * 对账一次（既有规则落墓碑）。抛错只记日志——回滚失败不炸原发送
+   * 这个会话写行，编排器抛错拿不到 assistant 行 id 时同样成立；删行成功后
+   * 转录对账一次（既有规则落墓碑；对账在删行的 try 之外——它自吞错，也不会
+   * 被记成「删行失败」）。删行抛错只记日志——回滚失败不炸原发送
    */
   private async rollbackCompaction(
     sessionId: number,
@@ -1026,10 +1058,11 @@ export default class ChatService {
       await prisma.message.deleteMany({
         where: { sessionId, id: { gte: directiveId } },
       });
-      void sessionTranscripts().sync(sessionId);
     } catch (e) {
       Log.warn(`压缩回滚删行失败 (session ${sessionId})`, e);
+      return;
     }
+    void sessionTranscripts().sync(sessionId);
   }
 
   /**
@@ -1344,10 +1377,8 @@ export default class ChatService {
       if (!this.aborts.has(sessionId)) {
         this.aborts.set(sessionId, abort);
       }
-      Log.warn(
-        "自动压缩异常,静默放行继续原发送",
-        e instanceof Error ? e.message : e,
-      );
+      // 异常折成失败判定：结算处会记一条摘要日志并发失败提示，原发送继续
+      Log.warn("自动压缩轮异常,已折成失败判定并提示,原发送继续", e);
       return exceptionVerdict(e);
     }
   }
@@ -1397,16 +1428,19 @@ export default class ChatService {
   }
 
   /** 失败提示（CH5）：按原因发 AUTO_COMPACT_FAILED / COMPACT_FAILED notice，
-   *  原始错误文本进详情行 */
+   *  原始错误文本进详情行；自动与手动两条路径共用这一处，顺带记一条日志
+   *  （会话 id、提示码、原因与详情） */
   private emitCompactionFailure(
     sessionId: number,
     code: "AUTO_COMPACT_FAILED" | "COMPACT_FAILED",
     verdict: Extract<CompactionVerdict, { kind: "failure" }>,
   ): void {
-    this.emit(
-      sessionId,
-      compactionFailureNotice(code, verdict.reason, verdict.detail),
+    const { reason, detail } = verdict;
+    Log.warn(
+      `会话压缩失败已提示 (session ${sessionId}, ${code}, ${reason})` +
+        (detail ? `: ${detail}` : ""),
     );
+    this.emit(sessionId, compactionFailureNotice(code, reason, detail));
   }
 
   /**

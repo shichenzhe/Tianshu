@@ -313,6 +313,7 @@ import {
   type StepScript,
 } from "./helpers/scripted-chat-model";
 import { onChatChunk } from "../../electron/domains/face/chat-tap";
+import type { CompactionProbe } from "../../electron/domains/ai/chat/compaction-policy";
 import type { SessionRepository } from "../../electron/domains/ai/chat/session.repo";
 import {
   registerTools,
@@ -3503,7 +3504,17 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
     const { sessions, service, setModelRow } = makeAutoService();
     setModelRow(500);
     useScriptedModel("回答", "摘要内容", "回答");
-    // 窗口 500：成本超 80% 阈值，但历史只有一条短消息——压了也腾不出空间
+    // 探测真身照跑，只旁路记录返回值——钉「不压」是可压缩正文不足而不是没到阈值
+    const probe = vi.spyOn(
+      service as unknown as {
+        probeSendCost: (
+          params: { sessionId: number; content: string },
+          userId: number,
+        ) => Promise<CompactionProbe | null>;
+      },
+      "probeSendCost",
+    );
+    // 窗口 500：成本过 80% 阈值（400），但历史只有一条短消息——压了也腾不出空间
     prismaStub.messages = [
       {
         id: 1,
@@ -3516,6 +3527,9 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
     await service.send({ sessionId: 1, content: "用户问题" }, 1);
     expect(sessions.updateSummary).not.toHaveBeenCalled();
     expect(persistedTextsOf(sessions, "user")).toEqual(["用户问题"]);
+    const first = await probe.mock.results[0].value;
+    expect(first!.cost).toBeGreaterThanOrEqual(400);
+    expect(first!.historyTokens).toBeLessThan(256);
     // 对照组：同一窗口下换回大历史种子 → 压
     prismaStub.messages = seedHistory();
     await service.send({ sessionId: 1, content: "用户问题" }, 1);

@@ -39,6 +39,11 @@ export type AutoCompactDecision =
   { action: "compact" } | { action: "skip"; reason: AutoCompactSkipReason };
 
 export interface CompactionPolicy {
+  /**
+   * 这次发送要不要自动压缩。不是纯查询：返回 backoff 的那次调用会消耗一次
+   * 跳过计数，模型键变化时整份状态重置；其余结局（belowThreshold /
+   * tooLittleHistory / paused / cooldown / compact）不改状态
+   */
   decide(sessionId: number, probe: CompactionProbe): AutoCompactDecision;
   /** after 缺席（探测失败）= 清基线；返回「是否该提示压缩无效」（进入无效态才为真） */
   recordSuccess(
@@ -117,9 +122,14 @@ function inCooldownBand(state: SessionState, probe: CompactionProbe): boolean {
   );
 }
 
+/** 成本还没到窗口的 80%——「要不要压」与「压了有没有效」共用同一道线 */
+function isBelowThreshold(probe: CompactionProbe): boolean {
+  return probe.cost < probe.contextWindow * AUTO_COMPACT_TRIGGER_RATIO;
+}
+
 /** 只看探测结果的两道门（与会话状态无关）：不到阈值、可压缩正文不足 */
 function probeGate(probe: CompactionProbe): AutoCompactDecision | undefined {
-  if (probe.cost < probe.contextWindow * AUTO_COMPACT_TRIGGER_RATIO) {
+  if (isBelowThreshold(probe)) {
     return { action: "skip", reason: "belowThreshold" };
   }
   if (probe.historyTokens < MIN_COMPACTABLE_HISTORY_TOKENS) {
@@ -177,7 +187,7 @@ function entersIneffective(
   if (!after) {
     return false;
   }
-  if (after.cost < after.contextWindow * AUTO_COMPACT_TRIGGER_RATIO) {
+  if (isBelowThreshold(after)) {
     state.ineffectiveNotified = false;
     return false;
   }
@@ -200,13 +210,20 @@ function countFailure(
 }
 
 /** 手动压缩成功（CH6）：清失败计数 / 退避 / 暂停，写冷却基线——地板 ≥ 80%
- *  的会话手动压完，下一次发送不会再立刻自动压；不评估「压缩无效」 */
+ *  的会话手动压完，下一次发送不会再立刻自动压。不提示「压缩无效」，手动
+ *  压完仍 ≥ 80% 也不算进入无效态（标记不动）；但手动压到有效（< 80%）就是
+ *  「重新有效」——已提示标记复位，之后的自动压缩再无效时重新提示一次。
+ *  探测失败判不出有效无效：标记不动 */
 function manualSuccess(
   states: Map<number, SessionState>,
   sessionId: number,
   after: CompactionProbe | undefined,
 ): void {
-  settleSuccess(states, sessionId, after).paused = undefined;
+  const state = settleSuccess(states, sessionId, after);
+  state.paused = undefined;
+  if (after && isBelowThreshold(after)) {
+    state.ineffectiveNotified = false;
+  }
 }
 
 /** 每会话一份内存态的策略实例（ChatService 构造时建一个） */

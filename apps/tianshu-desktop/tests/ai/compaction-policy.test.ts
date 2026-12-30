@@ -203,12 +203,33 @@ describe("停止暂停与手动恢复（CH4 / CH6）", () => {
     expect(policy.decide(1, over({ cost: 8900 }))).toEqual(skip("cooldown"));
   });
 
-  it("手动成功不算「进入无效态」（CH6 不提示）：之后自动压缩仍无效时要提示这一次", () => {
+  it("手动压完仍无效不占掉那一次提示（CH6 不提示、不算进入无效态）：自动有效 → 手动仍无效 → 自动仍无效 → 提示", () => {
     const policy = createCompactionPolicy();
+    policy.recordSuccess(1, over({ cost: 7500 }));
     policy.recordManualSuccess(1, over({ cost: 8500 }));
     expect(
       policy.recordSuccess(1, over({ cost: 8500 })).ineffectiveNotice,
     ).toBe(true);
+  });
+
+  it("手动压到有效 = 重新有效：自动无效（已提示）→ 手动压到有效 → 自动仍无效 → 重新提示", () => {
+    const policy = createCompactionPolicy();
+    expect(
+      policy.recordSuccess(1, over({ cost: 8500 })).ineffectiveNotice,
+    ).toBe(true);
+    policy.recordManualSuccess(1, over({ cost: 7999 }));
+    expect(
+      policy.recordSuccess(1, over({ cost: 8500 })).ineffectiveNotice,
+    ).toBe(true);
+  });
+
+  it("手动成功后探测失败（after 缺席）：判不出有效无效，「压缩无效」已提示标记不动", () => {
+    const policy = createCompactionPolicy();
+    policy.recordSuccess(1, over({ cost: 8500 }));
+    policy.recordManualSuccess(1, undefined);
+    expect(
+      policy.recordSuccess(1, over({ cost: 8500 })).ineffectiveNotice,
+    ).toBe(false);
   });
 
   it("手动成功后探测失败（after 缺席）：暂停与退避照清，基线不设", () => {

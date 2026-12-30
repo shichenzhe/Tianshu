@@ -55,6 +55,11 @@ export * from "./llm-stop-reason";
 // 判 被停止 / 模型出错 / 被截断 / 没有正文 / 成功（裁定 R8 单份），桌面
 // chat.service 压缩轮与无头端 ChatRunnerService.compact 同源消费；零依赖
 export * from "./compaction-verdict";
+// 会话压缩加固批 2（2026-12-31，CH9–CH13）：压缩计划（保留窗口切点 + 待摘要范围）、
+// 对话文本化与摘要输入的预算适配、摘要提示词、文件清单的纯函数——两端服务层
+// 压缩段的前置段同源消费（入口 prepareCompaction / withFileLists）；零运行时
+// 依赖（只引包内的 token 计数函数与协议包类型）
+export * from "./compaction-summary";
 // 输出长度上限：聊天流的回调追踪器（挂 streamEvents callbacks，只读）
 export * from "./agent-stop-reason";
 export * from "./agent-chunk-emitter";

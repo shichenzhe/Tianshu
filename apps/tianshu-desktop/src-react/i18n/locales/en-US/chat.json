@@ -318,7 +318,7 @@
     "COMPACT_FAILED": "Compaction failed; the context was left unchanged",
     "reasons": {
       "modelError": "The model call failed",
-      "truncated": "The summary hit the output length limit",
+      "truncated": "The summary hit the output length limit — raise the output limit and try again",
       "empty": "The model produced no summary text",
       "exception": "Processing failed in the app"
     },

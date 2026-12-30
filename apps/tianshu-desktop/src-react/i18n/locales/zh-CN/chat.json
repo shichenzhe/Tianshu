@@ -318,7 +318,7 @@
     "COMPACT_FAILED": "会话压缩失败，上下文未改动",
     "reasons": {
       "modelError": "模型调用出错",
-      "truncated": "摘要撞到了输出长度上限",
+      "truncated": "摘要撞到了输出长度上限——把输出上限调大后再试",
       "empty": "模型没有给出摘要正文",
       "exception": "处理过程出错"
     },

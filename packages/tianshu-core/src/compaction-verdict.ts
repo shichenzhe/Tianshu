@@ -31,6 +31,17 @@ export type CompactionVerdict =
   | { kind: "aborted" }
   | { kind: "failure"; reason: CompactionFailureReason; detail?: string };
 
+/** 块列表的运行时归一：结局来自编排器（生产里形状可靠，测试替身未必）——
+ *  不是数组（缺席 / null）或含 null 元素即视为畸形，按空处理。判定不抛错：
+ *  抛错会让调用处的回滚被跳过；畸形结果也不会被判成功 */
+function blocksOf(result: SummaryTurnOutcome): SummaryTurnOutcome["blocks"] {
+  const blocks = result.blocks as unknown;
+  if (!Array.isArray(blocks) || blocks.some((block) => block == null)) {
+    return [];
+  }
+  return blocks;
+}
+
 /** 全部 text 块按换行拼接（与回填摘要的现状口径一致；非 text 块不进摘要） */
 function summaryTextOf(blocks: SummaryTurnOutcome["blocks"]): string {
   return blocks
@@ -39,20 +50,20 @@ function summaryTextOf(blocks: SummaryTurnOutcome["blocks"]): string {
     .join("\n");
 }
 
-/** 模型出错的判定产物：原始错误文本在场才带 detail 键 */
+/** 模型出错的判定产物：原始错误文本在场且非空才带 detail 键 */
 function modelErrorVerdict(
   errorMessage: string | undefined,
 ): CompactionVerdict {
   return {
     kind: "failure",
     reason: "modelError",
-    ...(errorMessage !== undefined ? { detail: errorMessage } : {}),
+    ...(errorMessage ? { detail: errorMessage } : {}),
   };
 }
 
 /** 有没有正文：没有 assistant 行，或 text 块拼完去空白后为空——都没有摘要 */
 function bodyVerdict(result: SummaryTurnOutcome): CompactionVerdict {
-  const summaryText = summaryTextOf(result.blocks);
+  const summaryText = summaryTextOf(blocksOf(result));
   if (result.savedMessageId === undefined || summaryText.trim() === "") {
     return { kind: "failure", reason: "empty" };
   }
@@ -77,7 +88,7 @@ export function judgeSummaryTurn(
   if (result.errorCode) {
     return modelErrorVerdict(result.errorMessage);
   }
-  if (result.blocks.some((block) => block.truncated)) {
+  if (blocksOf(result).some((block) => block.truncated)) {
     return { kind: "failure", reason: "truncated" };
   }
   return bodyVerdict(result);
@@ -105,11 +116,31 @@ export function judgeSummaryRound(
     : judgeSummaryTurn(round.result);
 }
 
-/** 异常路径的判定（编排器 / 回填抛错）：原始错误文本进 detail 供提示 */
+/** detail 上限（字符）：提示行与日志不放整段上游报文 / 堆栈 */
+const DETAIL_MAX_CHARS = 500;
+
+/** 超出上限截断并加省略号 */
+function clipDetail(text: string): string {
+  return text.length > DETAIL_MAX_CHARS
+    ? `${text.slice(0, DETAIL_MAX_CHARS)}…`
+    : text;
+}
+
+/** 错误文本：Error 取 message；非 Error 但带字符串 message 的对象取之（provider
+ *  错误的常见形状）；其余 String(error) */
+function errorTextOf(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  const message = (error as { message?: unknown } | null)?.message;
+  return typeof message === "string" ? message : String(error);
+}
+
+/** 异常路径的判定（编排器 / 回填抛错）：原始错误文本进 detail 供提示（截到上限） */
 export function exceptionVerdict(error: unknown): CompactionVerdict {
   return {
     kind: "failure",
     reason: "exception",
-    detail: error instanceof Error ? error.message : String(error),
+    detail: clipDetail(errorTextOf(error)),
   };
 }

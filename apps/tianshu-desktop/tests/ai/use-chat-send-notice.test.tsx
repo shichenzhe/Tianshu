@@ -1,16 +1,17 @@
 // @vitest-environment jsdom
 /**
  * useChatSend 的 notice / error.quiet 消费链（会话压缩加固批 1，CH5）：
- * notice chunk 按 code 出 toast、失效本会话消息查询、不改流状态；摘要轮
- * 自己的终态 error 带 quiet 时照常收尾流状态但不弹通用 toast（由紧随其后
- * 的 notice 说明原因）；不带 quiet 的 error 照旧弹（回归——对端是旧版本
- * 时行为不变）；不在词表里的提示码静默忽略不抛（对端版本更新）。
+ * notice chunk 按 code 出 toast、失效本会话消息查询、不改流状态（先挂流再
+ * 喂 notice 才看得出）；摘要轮自己的终态 error 带 quiet 时照常收尾流状态但
+ * 不弹通用 toast（由紧随其后的 notice 说明原因）；不带 quiet 的 error 照旧弹
+ * （回归——对端是旧版本时行为不变）；不在词表里的提示码静默忽略不抛、色调
+ * 三值之外回落 info（对端版本更新）；详情包在 pre-line 的 span 里成行。
  * mock 骨架同 use-chat-send-member-stream.test.tsx。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, renderHook } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createElement, type ReactNode } from "react";
+import { createElement, type ReactElement, type ReactNode } from "react";
 
 vi.mock("react-i18next", async (importOriginal) => {
   const actual = await importOriginal<typeof import("react-i18next")>();
@@ -64,6 +65,15 @@ const mount = () => {
 const streaming = (): boolean =>
   useChatStore.getState().isStreaming[1] ?? false;
 
+/** toast 第二参里的详情：包在 pre-line 的 span 里的文本（换行成行）——取出文本
+ *  并钉住包装 */
+const descriptionText = (options: unknown): string => {
+  const node = (options as { description: ReactElement }).description;
+  expect(node.type).toBe("span");
+  expect(node.props.className).toBe("whitespace-pre-line");
+  return String(node.props.children);
+};
+
 const toastCalls = (): unknown[][] => [
   ...toastMock.info.mock.calls,
   ...toastMock.warning.mock.calls,
@@ -80,8 +90,11 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("useChatSend notice 消费链（会话压缩加固批 1，CH5）", () => {
-  it("notice：按 code 出 toast，不改流状态", () => {
+  it("notice：按 code 出 toast，不改流状态——先挂流再喂 notice，流态仍为真", () => {
     const { emit } = mount();
+    // 先挂流：没有流在跑时「不改流态」即使被改坏了也看不出来
+    emit({ type: "text-delta", text: "x" });
+    expect(streaming()).toBe(true);
 
     emit({
       type: "notice",
@@ -94,10 +107,38 @@ describe("useChatSend notice 消费链（会话压缩加固批 1，CH5）", () =
     expect(toastMock.error).toHaveBeenCalledTimes(1);
     const [title, options] = toastMock.error.mock.calls[0];
     expect(title).toBe("chat:notices.AUTO_COMPACT_FAILED");
-    expect(options.description).toContain("chat:notices.reasons.modelError");
-    expect(options.description).toContain("boom");
-    // 没有流在跑时 notice 不挂流态
+    expect(descriptionText(options)).toContain(
+      "chat:notices.reasons.modelError",
+    );
+    expect(descriptionText(options)).toContain("boom");
+    // notice 分支不收尾流态：流还在跑
+    expect(streaming()).toBe(true);
+  });
+
+  it("串联：text-delta → quiet error → notice → text-delta：恰一条 toast，流态先落后起", () => {
+    const { emit } = mount();
+    // 摘要轮的真实次序：增量输出 → 编排器抛错后补发的静默 error（收尾流态、
+    // 不弹通用 toast）→ 结算的 notice（说明原因、唯一一条 toast）→ 原发送起流
+    emit({ type: "text-delta", text: "摘要半截" });
+    expect(streaming()).toBe(true);
+    emit({ type: "error", errorCode: "UNKNOWN", message: "x", quiet: true });
     expect(streaming()).toBe(false);
+    emit({
+      type: "notice",
+      code: "AUTO_COMPACT_FAILED",
+      level: "error",
+      reason: "exception",
+      detail: "x",
+    });
+    expect(streaming()).toBe(false);
+    emit({ type: "text-delta", text: "回答" });
+    expect(streaming()).toBe(true);
+
+    expect(toastCalls()).toHaveLength(1);
+    expect(toastMock.error).toHaveBeenCalledTimes(1);
+    expect(toastMock.error.mock.calls[0][0]).toBe(
+      "chat:notices.AUTO_COMPACT_FAILED",
+    );
   });
 
   it("notice 后失效本会话消息查询", () => {
@@ -140,6 +181,25 @@ describe("useChatSend notice 消费链（会话压缩加固批 1，CH5）", () =
 
     expect(toastCalls()).toEqual([]);
   });
+
+  it("色调三值之外（对端版本更新）回落 info，不抛", () => {
+    const { emit } = mount();
+
+    expect(() =>
+      emit({
+        type: "notice",
+        code: "AUTO_COMPACT_INEFFECTIVE",
+        level: "future-level",
+      } as never),
+    ).not.toThrow();
+
+    expect(toastMock.info).toHaveBeenCalledTimes(1);
+    expect(toastMock.warning).not.toHaveBeenCalled();
+    expect(toastMock.error).not.toHaveBeenCalled();
+    expect(toastMock.info.mock.calls[0][0]).toBe(
+      "chat:notices.AUTO_COMPACT_INEFFECTIVE",
+    );
+  });
 });
 
 describe("notice 详情行规则（CH5）", () => {
@@ -148,10 +208,10 @@ describe("notice 详情行规则（CH5）", () => {
 
     emit({ type: "notice", code: "AUTO_COMPACT_STOPPED", level: "warning" });
 
-    expect(toastMock.warning).toHaveBeenCalledWith(
-      "chat:notices.AUTO_COMPACT_STOPPED",
-      { description: "chat:notices.hints.resume" },
-    );
+    expect(toastMock.warning).toHaveBeenCalledTimes(1);
+    const [title, options] = toastMock.warning.mock.calls[0];
+    expect(title).toBe("chat:notices.AUTO_COMPACT_STOPPED");
+    expect(descriptionText(options)).toBe("chat:notices.hints.resume");
   });
 
   it("压缩无效：出路提示作详情", () => {
@@ -163,10 +223,10 @@ describe("notice 详情行规则（CH5）", () => {
       level: "info",
     });
 
-    expect(toastMock.info).toHaveBeenCalledWith(
-      "chat:notices.AUTO_COMPACT_INEFFECTIVE",
-      { description: "chat:notices.hints.ineffective" },
-    );
+    expect(toastMock.info).toHaveBeenCalledTimes(1);
+    const [title, options] = toastMock.info.mock.calls[0];
+    expect(title).toBe("chat:notices.AUTO_COMPACT_INEFFECTIVE");
+    expect(descriptionText(options)).toBe("chat:notices.hints.ineffective");
   });
 
   it("失败：只有原因、没有 detail 时详情只有原因一行", () => {
@@ -179,10 +239,10 @@ describe("notice 详情行规则（CH5）", () => {
       reason: "truncated",
     });
 
-    expect(toastMock.error).toHaveBeenCalledWith(
-      "chat:notices.COMPACT_FAILED",
-      { description: "chat:notices.reasons.truncated" },
-    );
+    expect(toastMock.error).toHaveBeenCalledTimes(1);
+    const [title, options] = toastMock.error.mock.calls[0];
+    expect(title).toBe("chat:notices.COMPACT_FAILED");
+    expect(descriptionText(options)).toBe("chat:notices.reasons.truncated");
   });
 
   it("失败：原因与 detail 依次换行，原因在前", () => {
@@ -196,11 +256,11 @@ describe("notice 详情行规则（CH5）", () => {
       detail: "ECONNRESET",
     });
 
-    expect(toastMock.error).toHaveBeenCalledWith(
-      "chat:notices.COMPACT_FAILED",
-      {
-        description: "chat:notices.reasons.exception\nECONNRESET",
-      },
+    expect(toastMock.error).toHaveBeenCalledTimes(1);
+    const [title, options] = toastMock.error.mock.calls[0];
+    expect(title).toBe("chat:notices.COMPACT_FAILED");
+    expect(descriptionText(options)).toBe(
+      "chat:notices.reasons.exception\nECONNRESET",
     );
   });
 
@@ -215,10 +275,9 @@ describe("notice 详情行规则（CH5）", () => {
       detail: "boom",
     } as never);
 
-    expect(toastMock.error).toHaveBeenCalledWith(
-      "chat:notices.AUTO_COMPACT_FAILED",
-      { description: "boom" },
-    );
+    expect(toastMock.error).toHaveBeenCalledTimes(1);
+    const [, options] = toastMock.error.mock.calls[0];
+    expect(descriptionText(options)).toBe("boom");
   });
 
   it("失败：没有原因也没有 detail 时不带详情参数；空白 detail 不算在场", () => {
@@ -237,10 +296,8 @@ describe("notice 详情行规则（CH5）", () => {
       1,
       "chat:notices.COMPACT_FAILED",
     );
-    expect(toastMock.error).toHaveBeenNthCalledWith(
-      2,
-      "chat:notices.COMPACT_FAILED",
-      { description: "chat:notices.reasons.empty" },
-    );
+    expect(toastMock.error).toHaveBeenCalledTimes(2);
+    const [, options] = toastMock.error.mock.calls[1];
+    expect(descriptionText(options)).toBe("chat:notices.reasons.empty");
   });
 });

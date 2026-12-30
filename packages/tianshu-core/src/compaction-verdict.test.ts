@@ -55,6 +55,36 @@ describe("judgeSummaryTurn（CH2 判定表）", () => {
     expect(
       judgeSummaryTurn(outcome({ errorCode: "UPSTREAM_ERROR" })),
     ).toStrictEqual({ kind: "failure", reason: "modelError" });
+    // 空串同样不带键（提示里不出空的详情行）
+    expect(
+      judgeSummaryTurn(
+        outcome({ errorCode: "UPSTREAM_ERROR", errorMessage: "" }),
+      ),
+    ).toStrictEqual({ kind: "failure", reason: "modelError" });
+  });
+
+  it("blocks 畸形（缺席 / null / 含 null 元素）按空处理，不抛——判 empty，回滚不被跳过", () => {
+    const malformed = [
+      undefined,
+      null,
+      [null],
+      [text("正文"), null],
+    ] as unknown as Array<SummaryTurnOutcome["blocks"]>;
+    for (const blocks of malformed) {
+      expect(judgeSummaryTurn(outcome({ blocks }))).toEqual({
+        kind: "failure",
+        reason: "empty",
+      });
+    }
+    // 判定次序不变：畸形块不挡在前面的被停止 / 模型出错
+    expect(
+      judgeSummaryTurn(outcome({ blocks: null as never, aborted: true })),
+    ).toEqual({ kind: "aborted" });
+    expect(
+      judgeSummaryTurn(
+        outcome({ blocks: null as never, errorCode: "UPSTREAM_ERROR" }),
+      ),
+    ).toStrictEqual({ kind: "failure", reason: "modelError" });
   });
 
   it("被截断：任一块带 truncated → failure/truncated（半截摘要不回填）", () => {
@@ -210,5 +240,31 @@ describe("exceptionVerdict（编排器 / 回填抛错的异常路径）", () => 
       reason: "exception",
       detail: "[object Object]",
     });
+    expect(exceptionVerdict(null)).toStrictEqual({
+      kind: "failure",
+      reason: "exception",
+      detail: "null",
+    });
+  });
+
+  it("非 Error 但带字符串 message 的对象取 message（provider 错误的常见形状）；message 不是字符串回落 String", () => {
+    expect(exceptionVerdict({ message: "boom", status: 500 })).toStrictEqual({
+      kind: "failure",
+      reason: "exception",
+      detail: "boom",
+    });
+    expect(exceptionVerdict({ message: 42 })).toStrictEqual({
+      kind: "failure",
+      reason: "exception",
+      detail: "[object Object]",
+    });
+  });
+
+  it("detail 截到 500 字符：超出截断并加省略号，恰好 500 不动", () => {
+    const exact = "x".repeat(500);
+    expect(exceptionVerdict(new Error(exact)).detail).toBe(exact);
+    const clipped = exceptionVerdict(new Error(`${exact}y`)).detail;
+    expect(clipped).toBe(`${exact}…`);
+    expect(clipped).toHaveLength(501);
   });
 });

@@ -1,6 +1,7 @@
 // A9 会话内工具批（spec 2026-10-26 §1 阶段 2/3）：POST session/compact
-// （202 受理 + 异步写链——清态 → 摘要轮 → 回填 summary/compactedUpToId，
-// 中止不回填，照桌面 chat.service compact 行为 golden）与 POST
+// （202 受理 + 异步写链——摘要轮读全量历史 → 按回合结局验收：成功才回填
+// summary/compactedUpToId，中止 / 失败回滚本轮的行、失败经 notice 提示，
+// 照桌面 chat.service compact 行为 golden）与 POST
 // session/polish（同步一次性补全 30s 超时；模型解析回退链
 // workspace 默认模型 → 首个启用 provider 的 id 最小启用模型）。
 // fake model 经 CHAT_RUNNER_DEPS 注入点（session-send.spec 同款手法）。
@@ -14,7 +15,7 @@ import { EventModule } from 'src/modules/event/event.module';
 import { SessionModule } from 'src/modules/session/session.module';
 import { EventBusModule } from 'src/commons/event-bus/event-bus.module';
 import { EventBusService } from 'src/commons/event-bus/event-bus.service';
-import type { ServerEvent } from '@tianshu/protocol';
+import type { ChatStreamChunk, ServerEvent } from '@tianshu/protocol';
 import type { ChatResult } from '@langchain/core/outputs';
 import type { BaseMessage } from '@langchain/core/messages';
 import { createTestDb, type TestDb } from '../support/test-db';
@@ -106,33 +107,117 @@ describe('session/compact + session/polish (A9 会话内工具批)', () => {
   });
 
   describe('POST /session/compact', () => {
-    it('202 受理 → 清旧压缩态 → 摘要轮落库 → 末条 assistant 文本回填 summary/compactedUpToId + session.updated 事件', async () => {
-      const { session } = await seedSession(db, makeDirs());
-      // 既有历史 + 旧压缩态（验证「清态先行」：摘要基于全量历史）
+    /** 既有历史 + 旧压缩态：摘要轮读全量历史、旧态在成功前不动、失败 / 中止
+     *  回滚到这两行——各条压缩用例的共同基线；返回旧压缩点（断言用）。
+     *  绑一个带提示词的助手让 SystemMessage 在场——「摘要轮 system 不带旧摘要」
+     *  的断言才有区分力（无助手提示 / 技能 / 摘要的会话不前置 SystemMessage） */
+    const seedWithOldCompaction = async (
+      sessionId: number,
+    ): Promise<{ id: number }> => {
       await db.prisma.messageRecord.create({
         data: {
-          sessionId: session.id,
+          sessionId,
           role: 'user',
           blocks: JSON.stringify([{ type: 'text', text: '问题一' }]),
         },
       });
       const oldAssistant = await db.prisma.messageRecord.create({
         data: {
-          sessionId: session.id,
+          sessionId,
           role: 'assistant',
           blocks: JSON.stringify([{ type: 'text', text: '旧回答' }]),
         },
       });
+      const assistant = await db.prisma.assistant.create({
+        data: {
+          name: `compact-assist-${sessionId}`,
+          systemPrompt: '助手提示锚',
+        },
+      });
       await db.prisma.sessionRecord.update({
+        where: { id: sessionId },
+        data: {
+          summary: '旧摘要',
+          compactedUpToId: oldAssistant.id,
+          assistantId: assistant.id,
+        },
+      });
+      return oldAssistant;
+    };
+
+    /** 本会话经 message.chunk 事件下发过的 chunk 序列（按发生序） */
+    const chunksOf = (sessionId: number): ChatStreamChunk[] =>
+      events.flatMap((event) =>
+        event.type === 'message.chunk' && event.payload.sessionId === sessionId
+          ? [event.payload.chunk]
+          : [],
+      );
+
+    const waitSessionUpdated = (sessionId: number): Promise<void> =>
+      waitFor(() =>
+        expect(
+          events.some(
+            (e) => e.type === 'session.updated' && e.payload.id === sessionId,
+          ),
+        ).toBe(true),
+      );
+
+    /** LangChain MessageContent → 纯文本（字符串原样；文本块数组按块拼接） */
+    const textOf = (content: unknown): string =>
+      typeof content === 'string'
+        ? content
+        : Array.isArray(content)
+          ? content
+              // eslint-disable-next-line @typescript-eslint/no-base-to-string -- 断言取 LangChain MessageContent 的字符串形态（桌面 vitest 无此规则）
+              .map((part) => String((part as { text?: unknown }).text ?? ''))
+              .join('\n')
+          : String(content);
+
+    it('摘要轮进行中旧压缩态原样保留（原子化：摘要轮读全量历史，库里的压缩态成功前不动）', async () => {
+      const { session } = await seedSession(db, makeDirs());
+      const oldAssistant = await seedWithOldCompaction(session.id);
+      activeModel = new HangingChatModel();
+
+      await post('/session/compact', { sessionId: session.id }).expect(202);
+      // 等摘要轮进入模型节点（指令已落库）——此刻库里的压缩态仍是旧值
+      await waitFor(() => expect(activeModel.calls).toBe(1));
+      const during = await db.prisma.sessionRecord.findUniqueOrThrow({
         where: { id: session.id },
-        data: { summary: '旧摘要', compactedUpToId: oldAssistant.id },
       });
-      // createdAt 拉开档次：compact 回填按 createdAt desc 取末条——同毫秒
-      // 并列时排序不确定（桌面 golden 语义，真实场景消息间隔秒级）
-      await db.prisma.messageRecord.update({
-        where: { id: oldAssistant.id },
-        data: { createdAt: new Date(Date.now() - 60_000) },
-      });
+      expect(during.summary).toBe('旧摘要');
+      expect(during.compactedUpToId).toBe(oldAssistant.id);
+      // 摘要视图：模型读到压缩点之前的全量历史，system 在场（助手提示词）
+      // 但不带旧摘要（LangChain 1.x HumanMessage.getType() = 'human'）
+      const seen = activeModel.seenInputs[0] ?? [];
+      expect(seen[0]?.getType()).toBe('system');
+      expect(textOf(seen[0]?.content)).toContain('助手提示锚');
+      expect(textOf(seen[0]?.content)).not.toContain('旧摘要');
+      expect(
+        seen.some(
+          (message) =>
+            message.getType() === 'human' &&
+            textOf(message.content).includes('问题一'),
+        ),
+      ).toBe(true);
+      expect(
+        seen.some(
+          (message) =>
+            message.getType() === 'ai' &&
+            textOf(message.content).includes('旧回答'),
+        ),
+      ).toBe(true);
+      // 指令是最后一条 user 消息
+      expect(seen.at(-1)?.getType()).toBe('human');
+      expect(textOf(seen.at(-1)?.content)).toContain('压缩为一份简洁');
+
+      // 收尾：中止摘要轮（中止路径的断言见下一条用例）
+      await post('/session/abort', { sessionId: session.id }).expect(200);
+      await waitSessionUpdated(session.id);
+    }, 20000);
+
+    it('成功路径：摘要轮回填 summary/compactedUpToId（压缩点 = 本轮 assistant 行）+ session.updated；无 notice、无 session.error', async () => {
+      const { session } = await seedSession(db, makeDirs());
+      await seedWithOldCompaction(session.id);
       activeModel = new ScriptedChatModel([
         { steps: [{ kind: 'text', delta: '新摘要内容' }] },
       ]);
@@ -143,28 +228,23 @@ describe('session/compact + session/polish (A9 会话内工具批)', () => {
       expect((res.body as WrappedBody<{ accepted: boolean }>).data).toEqual({
         accepted: true,
       });
-
       // 完成信号：enriched session.updated（写链已提交——含中止在内的
       // 正常收尾都发该事件，DB 断言在其后做，避免轮询异步断言）
-      await waitFor(() =>
-        expect(
-          events.some(
-            (e) => e.type === 'session.updated' && e.payload.id === session.id,
-          ),
-        ).toBe(true),
-      );
+      await waitSessionUpdated(session.id);
 
       const row = await db.prisma.sessionRecord.findUniqueOrThrow({
         where: { id: session.id },
       });
       expect(row.summary).toBe('新摘要内容');
-      expect(row.compactedUpToId).not.toBe(oldAssistant.id);
-      // 回填点 = 摘要轮 assistant 消息 id（倒序末条）
-      const summaryMessage = await db.prisma.messageRecord.findUniqueOrThrow({
-        where: { id: row.compactedUpToId ?? -1 },
+      // 回填点 = 摘要轮 assistant 消息 id（本轮落库的那条，不是按时间猜的末条）
+      const summaryMessage = await db.prisma.messageRecord.findFirstOrThrow({
+        where: {
+          sessionId: session.id,
+          role: 'assistant',
+          blocks: { contains: '新摘要内容' },
+        },
       });
-      expect(summaryMessage.role).toBe('assistant');
-      expect(summaryMessage.blocks).toContain('新摘要内容');
+      expect(row.compactedUpToId).toBe(summaryMessage.id);
       // 指令轮：user 行落库（压缩指令走普通发送轮——流式可见同桌面）
       const userRows = await db.prisma.messageRecord.findMany({
         where: { sessionId: session.id, role: 'user' },
@@ -172,36 +252,95 @@ describe('session/compact + session/polish (A9 会话内工具批)', () => {
       expect(userRows.some((m) => m.blocks.includes('压缩为一份简洁'))).toBe(
         true,
       );
+      expect(chunksOf(session.id).at(-1)).toEqual({ type: 'finish' });
+      expect(
+        chunksOf(session.id).some((chunk) => chunk.type === 'notice'),
+      ).toBe(false);
       expect(events.some((e) => e.type === 'session.error')).toBe(false);
     }, 20000);
 
-    it('中止不回填：清态保持 null，无 summary/compactedUpToId 写入（桌面 golden）', async () => {
+    it('中止：不回填、旧压缩态保留、本轮两行回滚', async () => {
       const { session } = await seedSession(db, makeDirs());
-      await db.prisma.sessionRecord.update({
-        where: { id: session.id },
-        data: { summary: '旧摘要', compactedUpToId: 1 },
-      });
+      const oldAssistant = await seedWithOldCompaction(session.id);
       activeModel = new HangingChatModel();
 
       await post('/session/compact', { sessionId: session.id }).expect(202);
-      // 等摘要轮进入模型节点（指令已落库、清态已发生）
       await waitFor(() => expect(activeModel.calls).toBe(1));
-      const cleared = await db.prisma.sessionRecord.findUniqueOrThrow({
-        where: { id: session.id },
-      });
-      expect(cleared.summary).toBeNull();
-      expect(cleared.compactedUpToId).toBeNull();
-
       await post('/session/abort', { sessionId: session.id }).expect(200);
-      await waitFor(() =>
-        expect(events.some((e) => e.type === 'session.updated')).toBe(true),
-      );
-      // 中止后不回填：压缩态维持清空态（摘要轮为残文，桌面同语义）
+      await waitSessionUpdated(session.id);
+
+      // 被停止不是失败：不回填、不提示，库里的压缩态原样是旧值
       const after = await db.prisma.sessionRecord.findUniqueOrThrow({
         where: { id: session.id },
       });
-      expect(after.summary).toBeNull();
-      expect(after.compactedUpToId).toBeNull();
+      expect(after.summary).toBe('旧摘要');
+      expect(after.compactedUpToId).toBe(oldAssistant.id);
+      // 本轮两行（指令 user 行 + 残文 assistant 行）回滚——只剩基线的两行
+      const remaining = await db.prisma.messageRecord.findMany({
+        where: { sessionId: session.id },
+        orderBy: { id: 'asc' },
+        select: { role: true, blocks: true },
+      });
+      expect(remaining.map((m) => m.role)).toEqual(['user', 'assistant']);
+      expect(remaining.some((m) => m.blocks.includes('压缩为一份简洁'))).toBe(
+        false,
+      );
+      expect(
+        chunksOf(session.id).some((chunk) => chunk.type === 'notice'),
+      ).toBe(false);
+      expect(events.some((e) => e.type === 'session.error')).toBe(false);
+    }, 15000);
+
+    it('模型出错：notice COMPACT_FAILED(modelError) 经 message.chunk 透传、本轮两行回滚、旧压缩态保留、无 session.error', async () => {
+      const { session } = await seedSession(db, makeDirs());
+      const oldAssistant = await seedWithOldCompaction(session.id);
+      activeModel = new ScriptedChatModel([
+        { steps: [], error: new Error('UPSTREAM_DOWN') },
+      ]);
+
+      await post('/session/compact', { sessionId: session.id }).expect(202);
+      await waitSessionUpdated(session.id);
+
+      // 摘要轮自己的终态错误带 quiet（控制端照常收尾流状态），紧随其后
+      // 的 notice 说明原因
+      const terminal = chunksOf(session.id).filter(
+        (chunk) => chunk.type === 'error' || chunk.type === 'notice',
+      );
+      expect(terminal).toHaveLength(2);
+      expect(terminal[0]).toMatchObject({ type: 'error', quiet: true });
+      const notice = terminal[1] as { type: string } & Record<string, unknown>;
+      expect(notice).toMatchObject({
+        type: 'notice',
+        code: 'COMPACT_FAILED',
+        level: 'error',
+        reason: 'modelError',
+      });
+      // 详情行带原始错误文本；除这五个字段外不带别的键
+      expect(String(notice.detail)).toContain('UPSTREAM_DOWN');
+      expect(Object.keys(notice).sort()).toEqual([
+        'code',
+        'detail',
+        'level',
+        'reason',
+        'type',
+      ]);
+      const after = await db.prisma.sessionRecord.findUniqueOrThrow({
+        where: { id: session.id },
+      });
+      expect(after.summary).toBe('旧摘要');
+      expect(after.compactedUpToId).toBe(oldAssistant.id);
+      // 本轮两行（指令 user 行 + 出错 assistant 行）回滚
+      const remaining = await db.prisma.messageRecord.findMany({
+        where: { sessionId: session.id },
+        orderBy: { id: 'asc' },
+        select: { role: true, blocks: true },
+      });
+      expect(remaining.map((m) => m.role)).toEqual(['user', 'assistant']);
+      expect(remaining.some((m) => m.blocks.includes('压缩为一份简洁'))).toBe(
+        false,
+      );
+      // 判定失败不是异常：compact 正常收尾，不经 session.error
+      expect(events.some((e) => e.type === 'session.error')).toBe(false);
     }, 15000);
 
     it('会话不存在：业务错 4040', async () => {

@@ -248,9 +248,9 @@ export class SessionController {
   }
 
   /**
-   * 会话压缩（A9 批）：202 受理即返回，后台执行清态→摘要轮→回填
-   * summary/compactedUpToId（中止不回填），完成后 session.updated 事件
-   * 刷新（控制端重拉 getById）
+   * 会话压缩：202 受理即返回，后台执行摘要轮→成功回填 summary/compactedUpToId
+   * （中止 / 失败回滚本轮落的行，失败经 notice chunk 提示原因），完成后
+   * session.updated 事件刷新（控制端重拉 getById）
    */
   @Post('compact')
   @HttpCode(HttpStatus.ACCEPTED)

@@ -216,6 +216,12 @@ export class SessionTranscriptService implements OnModuleInit, OnModuleDestroy {
       .then(() => undefined);
   }
 
+  /** 对账同步（不带显式触发；桌面门面同名同义）：压缩回滚删行之后调一次，
+   *  让记录文件与库对齐——既有规则落墓碑。投影器自吞错，失败只记 warn */
+  sync(sessionId: number): Promise<void> {
+    return this.projector.sync(sessionId).then(() => undefined);
+  }
+
   /** 回合起止钩子（注入 ChatStreamDeps.transcript；投影器自身即满足） */
   turnHooks(): TranscriptTurnHooks {
     return this.projector;

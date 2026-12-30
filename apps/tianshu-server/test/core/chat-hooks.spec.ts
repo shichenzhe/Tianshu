@@ -428,6 +428,28 @@ describe('聊天链路 × 生命周期 hook（无头端）', () => {
     ).toEqual(['compact']);
   });
 
+  it('摘要轮失败：不 noteCompact——随后的回合 SessionStart 不按 compact 补发', async () => {
+    const { sessionId, workspaceId } = await seedHookSession(db, dirs);
+    writeHookConfig(['PreCompact', 'SessionStart']);
+    const { hooks, runs } = makeHooks({});
+    await approveAll(hooks, workspaceId);
+    // 首个脚本 = 摘要轮模型出错（错误轮，不是中止）
+    const { runner } = makeRunner(
+      [{ steps: [], error: new Error('SUMMARY_BROKEN') }, say('好的')],
+      hooks,
+    );
+    await runner.compact({ sessionId });
+    await runner.run({ sessionId, content: '继续' });
+
+    expect(runs.filter((run) => run.event === 'PreCompact')).toHaveLength(1);
+    const sources = runs
+      .filter((run) => run.event === 'SessionStart')
+      .map((run) => run.payload.source);
+    // 随后的回合确实评估了 SessionStart（断言不空转），且来源不是 compact
+    expect(sources.length).toBeGreaterThan(0);
+    expect(sources).not.toContain('compact');
+  });
+
   it('工具 hook：PreToolUse deny——工具不执行、hook 理由回喂模型、留痕 hookDenied、不评估 Post', async () => {
     const { sessionId, workspaceId } = await seedHookSession(db, dirs);
     writeFileSync(join(dirs.workspace, 'secret.txt'), 'TOP-SECRET');

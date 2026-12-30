@@ -564,10 +564,11 @@ export class SessionService {
   }
 
   /**
-   * 会话压缩（A9 批；202 受理即返回，dispatch 同构——runner 换 compact；
-   * 行为桌面 golden：清态 → 摘要轮 → 回填 summary/compactedUpToId，中止
-   * 不回填）：正常收尾（含中止）发 enriched session.updated，runner 抛错
-   * 经 session.error 回传
+   * 会话压缩（202 受理即返回，dispatch 同构——runner 换 compact）：摘要轮读
+   * 全量历史，按回合结局验收——成功才回填 summary/compactedUpToId，中止 /
+   * 失败回滚本轮落的行、失败经 notice chunk 提示原因。正常收尾（含中止与
+   * 判定失败）发 enriched session.updated；只有前置段抛错（并发 / 会话不存在 /
+   * 归档）经 session.error 回传
    */
   async compact(dto: { sessionId: number }): Promise<{ accepted: true }> {
     const session = await this.sessionRepository.findById(

@@ -185,10 +185,20 @@ async function collectChatSkills(
   );
 }
 
+/** 上下文视图：model = 模型回喂（压缩点之后 + system 带摘要）；summary = 摘要轮专用（全量历史、system 不带摘要） */
+export type ChatContextView = 'model' | 'summary';
+
+/**
+ * 聊天上下文组装（mirror desktop assembleChatContext 同构）：会话/模型/助手
+ * 解析 → 参数合并 → 压缩态过滤历史（+时间行注入）→ agent/模式/技能 → system。
+ * view：summary 视图忽略压缩点过滤、system 不拼旧摘要——摘要轮读到全量原始
+ * 历史（库里的压缩态在摘要轮期间不动）；model 视图为现状
+ */
 export async function assembleChatContext(
   sessionId: number,
   userId: number,
   deps: ChatContextAssemblyDeps,
+  view: ChatContextView = 'model',
 ): Promise<AssembledContext> {
   const session = await deps.prisma.sessionRecord.findFirst({
     where: { id: sessionId, userId },
@@ -238,8 +248,12 @@ export async function assembleChatContext(
   ]);
 
   // /compact 压缩态：历史只取压缩点之后（摘要经 system 注入替代旧消息）；
-  // 宽松判空与 mirror 同口径
-  const compacted = session.compactedUpToId != null && session.summary != null;
+  // 宽松判空与 mirror 同口径。summary 视图恒按未压缩：既有的 where 下推与
+  // systemWithSummary 拼接都挂在 compacted 上，为假时自然不生效
+  const compacted =
+    view === 'model' &&
+    session.compactedUpToId != null &&
+    session.summary != null;
   const history = (
     await deps.prisma.messageRecord.findMany({
       where: {

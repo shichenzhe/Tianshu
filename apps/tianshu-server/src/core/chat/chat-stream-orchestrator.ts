@@ -28,7 +28,7 @@ import {
   type ChatStreamResult,
   mergeParams,
 } from '@tianshu/core';
-import type { ChatStreamChunk } from '@tianshu/protocol';
+import type { ChatStreamChunk, MessageBlock } from '@tianshu/protocol';
 import {
   messageIdOf,
   transcriptErrorMessageOf,
@@ -48,7 +48,10 @@ import {
   deleteChatThreadsBySession,
 } from '../graph/checkpoint-store';
 import { saveCalibrationState, usagePairingInput } from '../calibration-store';
-import type { AssembledContext } from './chat-context-assembly';
+import type {
+  AssembledContext,
+  ChatContextView,
+} from './chat-context-assembly';
 // 边界例外（type-only 回引）：run 入口类型定义在服务——类型面回引无运行时
 // 循环；后续批次可把 ChatRunnerRunOptions 下沉独立小模块
 import type { ChatRunnerRunOptions } from '../chat-runner.service';
@@ -77,7 +80,12 @@ export interface ChatStreamDeps {
   logger: Pick<Console, 'warn'>;
   modelFactory: typeof createChatModel;
   config(): { dataRoot: string };
-  assembleContext(sessionId: number, userId: number): Promise<AssembledContext>;
+  /** 上下文组装（view 由编排器按回合入参透传：压缩摘要轮用 summary 视图） */
+  assembleContext(
+    sessionId: number,
+    userId: number,
+    view: ChatContextView,
+  ): Promise<AssembledContext>;
   collectToolDefinitions(ctx: AssembledContext): ToolDefinition[];
   appendMessage(params: {
     sessionId: number;
@@ -108,6 +116,23 @@ export interface TurnInput {
   requestSystem?: string;
   /** 回喂副本末尾追加的合成 user 轮（Stop 续跑指令，不落库——裁定 R2） */
   trailingUserTurn?: string;
+  /** 上下文视图：压缩摘要轮传 summary（全量历史、system 不带旧摘要）；
+   *  缺席 = model（现状） */
+  view?: ChatContextView;
+}
+
+/** 回合结局：编排器交还调用方的本轮结果——摘要轮据此验收；编排器自身抛错时
+ *  没有返回值（结构上是共享包 SummaryTurnOutcome 的超集，可直接喂判定） */
+export interface TurnResult {
+  /** 本轮落库的 assistant 行 id（零可见块且无错误码的轮次不落库 → 缺席） */
+  savedMessageId?: number;
+  /** 本轮最终块 */
+  blocks: MessageBlock[];
+  errorCode?: string;
+  /** 含 fallback 全灭尾缀（与落库 error / 终态 error chunk 同源） */
+  errorMessage?: string;
+  /** 终态落定时中止信号已触发（用户中止不是错误：引擎不记错误码） */
+  aborted: boolean;
 }
 
 /** ImageBlock mime 按扩展名（mirror workspace-files IMAGE_MIME 同口径） */
@@ -264,6 +289,10 @@ export async function loadFallbackModel(
  * Stop 续跑指令以合成 user 轮追加在回喂副本末尾（TurnInput）——system 恒为
  * systemWithSummary（前缀稳定），基线计数与 runChatStream 同源同值；正常完成的
  * 回合在推 finish 之前回调 evaluateStop。
+ * 返回回合结局：try 内算定、收尾后交还（终态 chunk 与 turn_end 留痕都已落地）；
+ * 预检段 / try 体内抛错即调用方的异常路径（没有返回值）。压缩摘要轮自己的
+ * 终态错误带 quiet——控制端照常收尾流状态、不弹通用错误（由调用方紧随其后
+ * 的 notice 说明原因）
  */
 export async function streamAndPersist(
   sessionId: number,
@@ -274,7 +303,7 @@ export async function streamAndPersist(
   deps: ChatStreamDeps,
   turnKind: TurnKind = 'send',
   turn: TurnInput = {},
-): Promise<void> {
+): Promise<TurnResult> {
   const startedAt = Date.now();
   // 每轮 thread（desktop A2 批 Task 3 裁定 1 mirror）：turnKey 发送时分配
   // uuid——assistant 行落库在流收尾后、行 id 无法先行承载；恢复探测与会话
@@ -309,7 +338,14 @@ export async function streamAndPersist(
    *  恢复标记时不得见到「终态已判、thread 未删」的残留窗口；异常逃逸
    *  路径无终态 chunk */
   let terminalChunk: ChatStreamChunk | null = null;
-  const ctx = await deps.assembleContext(sessionId, userId);
+  /** 回合结局：try 体末尾算定，收尾后交还调用方（catch 一律上抛，未算定的
+   *  路径到不了 return）；view 按回合入参透传组装面 */
+  let turnResult: TurnResult;
+  const ctx = await deps.assembleContext(
+    sessionId,
+    userId,
+    turn.view ?? 'model',
+  );
   // HK 批 3（裁定 R103）：system 恒为 systemWithSummary（B4 批 Task 3 前缀稳定
   // 改造——连续轮次 system 字节一致是 Anthropic 前缀缓存生效前提）。hook 上下文
   // （UserPromptSubmit 的 additionalContext 与 SessionStart 常驻上下文）经
@@ -524,10 +560,24 @@ export async function streamAndPersist(
         message: result.fallbackUsed
           ? `${result.errorMessage ?? ''} [fallback retried]`
           : (result.errorMessage ?? ''),
+        // 压缩摘要轮自己的终态错误带 quiet——控制端照常收尾流状态、不弹
+        // 通用错误 toast（由紧随其后的 notice 说明原因）；其它回合不带
+        ...(turnKind === 'compact' ? { quiet: true } : {}),
       };
     } else {
       terminalChunk = { type: 'finish' };
     }
+    // 回合结局：aborted 取终态落定时的信号（与下方 abortedAtConclusion 同一
+    // 读数——收尾窗口里才落下的「停止」不改写）
+    turnResult = {
+      savedMessageId: messageIdOf(saved),
+      blocks: result.blocks,
+      errorCode: result.errorCode,
+      errorMessage: result.fallbackUsed
+        ? `${result.errorMessage ?? ''} [fallback retried]`
+        : (result.errorMessage ?? undefined),
+      aborted: abort.signal.aborted,
+    };
     // 终态落定（desktop A2 批 Task 3 裁定 3 mirror）：流收尾 + 落库 +
     // 埋点 + 终态 chunk 算定全部走完——finally 据此清本轮 thread 后推
     // 终态（异常路径保持 false 保留 thread，无终态 chunk）
@@ -594,4 +644,7 @@ export async function streamAndPersist(
       }
     }
   }
+  // 回合结局在收尾之后交还：终态 chunk 与 turn_end 留痕都已落地，摘要轮的
+  // 验收与回填在其后——转录里 turn_end 先于 compact_boundary
+  return turnResult;
 }

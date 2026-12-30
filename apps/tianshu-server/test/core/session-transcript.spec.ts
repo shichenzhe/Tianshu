@@ -2,7 +2,8 @@
 // 真临时库 + scripted 假模型驱动 ChatRunnerService 全链——锚定接线点与落盘
 // 行序：run 回合（meta → user → turn_start → assistant → turn_end）、
 // regenerate / editAndResend 的显式 truncate（编辑重发 rev 2 重录）、compact
-// 两处 compact_boundary、SessionRepository.delete / WorkspaceService.delete
+// 每次成功压缩一条 compact_boundary（manual）、SessionRepository.delete /
+// WorkspaceService.delete
 // 删文件、启动清扫孤儿（onModuleInit / sweepOrphans 两面）、回合起止三角
 // （turn_start.kind 四值 / 预检段与 try 体内逃逸的 interrupted 带文案 /
 // turnInterrupted 对开着的回合）。
@@ -241,15 +242,14 @@ describe('会话记录无头端接线', () => {
     expect(kindsOf(session.id)).toEqual(['send', 'editResend']);
   }, 15000);
 
-  it('compact：清态与回填两处 compact_boundary（clear / manual）', async () => {
+  it('compact：每次成功压缩一条 compact_boundary（manual）', async () => {
     const { session } = await seedSession(db, dirs);
     const { runner, transcripts } = makeTranscriptRunner([
       say('摘要正文'),
       say('摘要正文二'),
     ]);
-    // 首轮 compact：新会话无既有压缩态，清态差分为空（'clear' 按差分语义
-    // 不落行），回填落 manual；次轮 compact 清既有压缩态 → 'clear' 与回填
-    // 'manual' 两处齐落。touch 为同会话尾链冲刷屏障（recordCompact 是
+    // 压缩不再先清态（库里的压缩态成功前不动）——每轮成功压缩恰落一条
+    // manual，两轮两条。touch 为同会话尾链冲刷屏障（recordCompact 是
     // fire-and-forget，读文件前须等其落盘）
     await runner.compact({ sessionId: session.id });
     await transcripts.touch(session.id);
@@ -261,7 +261,7 @@ describe('会话记录无头端接线', () => {
         (record) =>
           (record as { trigger: string; summary: string | null }).trigger,
       );
-    expect(boundaries).toEqual(['manual', 'clear', 'manual']);
+    expect(boundaries).toEqual(['manual', 'manual']);
     expect(typesOf(session.id).at(-1)).toBe('compact_boundary');
     expect(kindsOf(session.id)).toEqual(['compact', 'compact']);
   }, 15000);

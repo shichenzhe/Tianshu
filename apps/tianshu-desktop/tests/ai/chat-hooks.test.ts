@@ -503,6 +503,26 @@ describe("压缩轮", () => {
     internals.releaseAbort(1, abort);
     expect(internals.aborts.get(1)).toBe(foreign);
   });
+
+  it("压缩轮：编排包装收尾不释放中止槽位——摘要轮跑完槽位仍由本流持有，留给结算与调用方", async () => {
+    const { internals } = makeService();
+    const abort = new AbortController();
+    internals.aborts.set(1, abort);
+    // 修复前：编排器 onStreamEnd 对压缩轮无条件释放，包装返回时槽位已空
+    await internals.streamAndPersist(
+      1,
+      1,
+      abort,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      "compact",
+    );
+    expect(calls()[0].turnKind).toBe("compact");
+    expect(internals.aborts.get(1)).toBe(abort);
+  });
 });
 
 describe("Stop（评估由编排器在 finish 之前回调——R59）", () => {
@@ -638,7 +658,7 @@ describe("Stop（评估由编排器在 finish 之前回调——R59）", () => {
     expect(internals.aborts.get(1)).toBe(foreign);
   });
 
-  it("评估 Stop 的轮次：onStreamEnd 之后注册仍在位；压缩轮在 onStreamEnd 释放；信号已中止的轮次在 onStreamEnd 释放（R69）", async () => {
+  it("评估 Stop 的轮次与压缩轮：onStreamEnd 之后注册仍在位；信号已中止的非压缩轮在 onStreamEnd 释放", async () => {
     // 本用例自足：stop 替身复位为缺省（不续跑）——先前用例的持久实现不残留
     fakeHooks.stop.mockReset();
     fakeHooks.stop.mockResolvedValue(null);
@@ -664,15 +684,17 @@ describe("Stop（评估由编排器在 finish 之前回调——R59）", () => {
     ).toBeInstanceOf(AbortController);
     expect(fakeHooks.stop).toHaveBeenCalledTimes(1);
 
-    // 压缩轮不评估 Stop：注册照常在 onStreamEnd 释放（调用方 compact 已注册）
+    // 压缩轮同样不释放：编排器收尾之后还有转录 turnEnd 等真实 I/O，摘要轮
+    // 返回后才是结算（回滚删行）——槽位从头到尾由本流持有，窗口里并发流
+    // 进不来（修复前压缩轮在 onStreamEnd 释放，此刻是 undefined）
     orchestrator.calls.length = 0;
+    const compactAbort = new AbortController();
     expect(
       await slotAfterStreamEnd(async (_service, internals) => {
-        const abort = new AbortController();
-        internals.aborts.set(1, abort);
-        await internals.compactRound(1, 1, undefined, abort, "manual");
+        internals.aborts.set(1, compactAbort);
+        await internals.compactRound(1, 1, undefined, compactAbort, "manual");
       }),
-    ).toBeUndefined();
+    ).toBe(compactAbort);
     expect(calls()[0].turnKind).toBe("compact");
 
     // 信号已中止的轮次不评估（编排器不再回调）：注册照常在 onStreamEnd 释放

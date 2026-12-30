@@ -8,8 +8,12 @@
 import request from 'supertest';
 import * as http from 'node:http';
 import { INestApplication } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
 import { ChatCoreModule } from 'src/core/chat-core.module';
-import { CHAT_RUNNER_DEPS } from 'src/core/chat-runner.service';
+import {
+  CHAT_RUNNER_DEPS,
+  ChatRunnerService,
+} from 'src/core/chat-runner.service';
 import type { ProviderRuntimeInfo } from 'src/core/provider/model-factory';
 import { EventModule } from 'src/modules/event/event.module';
 import { SessionModule } from 'src/modules/session/session.module';
@@ -341,6 +345,141 @@ describe('session/compact + session/polish (A9 会话内工具批)', () => {
       );
       // 判定失败不是异常：compact 正常收尾，不经 session.error
       expect(events.some((e) => e.type === 'session.error')).toBe(false);
+    }, 15000);
+
+    it('编排器在摘要轮内抛错：compact 正常收尾、指令行已删、旧压缩态原样；notice COMPACT_FAILED(exception) 经 message.chunk 透传、无 session.error', async () => {
+      const { session } = await seedSession(db, makeDirs());
+      const oldAssistant = await seedWithOldCompaction(session.id);
+      activeModel = new ScriptedChatModel([
+        { steps: [{ kind: 'text', delta: '新摘要' }] },
+      ]);
+      // 意外中断形态：摘要 assistant 行落库时抛错（指令 user 行照常落库）——
+      // 实例 patch 私有 appendMessage 同步抛错（chat-checkpoint.spec 同款手法）
+      const runner = app.get(ChatRunnerService);
+      const face = runner as unknown as {
+        appendMessage(message: { role: string }): Promise<number | undefined>;
+      };
+      // tsconfig 关闭 strictBindCallApply——bind 的结果显式标注类型（否则 any）
+      const appendOriginal = face.appendMessage.bind(face) as (message: {
+        role: string;
+      }) => Promise<number | undefined>;
+      const appendSpy = jest
+        .spyOn(face, 'appendMessage')
+        .mockImplementation((message) =>
+          message.role === 'assistant'
+            ? Promise.reject(new Error('PERSIST_FAILED'))
+            : appendOriginal(message),
+        );
+      try {
+        await post('/session/compact', { sessionId: session.id }).expect(202);
+        await waitSessionUpdated(session.id);
+      } finally {
+        appendSpy.mockRestore();
+      }
+      // 判定失败不是异常：compact 正常收尾，不经 session.error
+      expect(events.some((e) => e.type === 'session.error')).toBe(false);
+      const after = await db.prisma.sessionRecord.findUniqueOrThrow({
+        where: { id: session.id },
+      });
+      expect(after.summary).toBe('旧摘要');
+      expect(after.compactedUpToId).toBe(oldAssistant.id);
+      // 指令行已删（assistant 行本就没落库）——只剩基线的两行
+      const remaining = await db.prisma.messageRecord.findMany({
+        where: { sessionId: session.id },
+        orderBy: { id: 'asc' },
+        select: { role: true, blocks: true },
+      });
+      expect(remaining.map((m) => m.role)).toEqual(['user', 'assistant']);
+      expect(remaining.some((m) => m.blocks.includes('压缩为一份简洁'))).toBe(
+        false,
+      );
+      // 失败经 notice 说明原因：reason exception，详情行带原始错误文本
+      const notices = chunksOf(session.id).filter(
+        (chunk) => chunk.type === 'notice',
+      );
+      expect(notices).toHaveLength(1);
+      expect(notices[0]).toMatchObject({
+        type: 'notice',
+        code: 'COMPACT_FAILED',
+        level: 'error',
+        reason: 'exception',
+      });
+      expect(String((notices[0] as { detail?: unknown }).detail)).toContain(
+        'PERSIST_FAILED',
+      );
+    }, 15000);
+
+    it('回滚删行时点中止槽位由本流持有：收尾窗口里（终态 chunk 推送时）到达的并发流被挡在门外', async () => {
+      const { session } = await seedSession(db, makeDirs());
+      await seedWithOldCompaction(session.id);
+      // 模型出错 → 失败判定 → 回滚删行
+      activeModel = new ScriptedChatModel([
+        { steps: [], error: new Error('UPSTREAM_DOWN') },
+      ]);
+      const runner = app.get(ChatRunnerService);
+      const internals = runner as unknown as {
+        aborts: Map<number, AbortController>;
+      };
+      // 本流的控制器：指令行落库时点读槽位（compact() 已注册、摘要轮还没起）
+      let own: AbortController | undefined;
+      const face = runner as unknown as {
+        persistCompactDirective(sessionId: number): Promise<number | undefined>;
+      };
+      const persistOriginal = face.persistCompactDirective.bind(face) as (
+        sessionId: number,
+      ) => Promise<number | undefined>;
+      const persistSpy = jest
+        .spyOn(face, 'persistCompactDirective')
+        .mockImplementation((sessionId) => {
+          own = internals.aborts.get(sessionId);
+          return persistOriginal(sessionId);
+        });
+      // 收尾窗口里的并发流：终态 chunk 在 onStreamEnd 之后、摘要轮返回之前
+      // 推送——此刻到达的并发 run 按「槽位不在才注册」抢占槽位
+      const foreign = new AbortController();
+      const attempts: string[] = [];
+      const offAttempt = bus.subscribe((event) => {
+        if (
+          event.type !== 'message.chunk' ||
+          event.payload.sessionId !== session.id ||
+          event.payload.chunk.type !== 'error'
+        ) {
+          return;
+        }
+        if (internals.aborts.has(session.id)) {
+          attempts.push('rejected');
+          return;
+        }
+        attempts.push('taken');
+        internals.aborts.set(session.id, foreign);
+      });
+      // 回滚删行时点读槽位
+      let slotOnRollback: unknown = '未取样';
+      type DeleteMany = (
+        args: Prisma.MessageRecordDeleteManyArgs | undefined,
+      ) => Prisma.PrismaPromise<Prisma.BatchPayload>;
+      const messages = db.prisma.messageRecord as unknown as {
+        deleteMany: DeleteMany;
+      };
+      const deleteOriginal = messages.deleteMany.bind(messages) as DeleteMany;
+      const deleteSpy = jest
+        .spyOn(db.prisma.messageRecord, 'deleteMany')
+        .mockImplementation((args) => {
+          slotOnRollback = internals.aborts.get(session.id);
+          return deleteOriginal(args);
+        });
+      try {
+        await post('/session/compact', { sessionId: session.id }).expect(202);
+        await waitSessionUpdated(session.id);
+      } finally {
+        offAttempt();
+        persistSpy.mockRestore();
+        deleteSpy.mockRestore();
+      }
+      expect(own).toBeInstanceOf(AbortController);
+      // 修复前：终态 chunk 推送时槽位已被 onStreamEnd 释放——并发流抢占成功
+      expect(attempts).toEqual(['rejected']);
+      expect(slotOnRollback).toBe(own);
     }, 15000);
 
     it('会话不存在：业务错 4040', async () => {

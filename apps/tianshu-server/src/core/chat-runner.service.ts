@@ -646,10 +646,11 @@ export class ChatRunnerService implements OnModuleInit {
   /**
    * 压缩轮主体（compact() 已校验会话、注册中止槽位）：PreCompact → 指令行落库
    * （取行 id 供回滚）→ 摘要轮 → 验收 → 成功回填 / 非成功回滚。库里的压缩态在
-   * 成功之前不动（原子化——摘要轮经 summary 视图读全量历史）。摘要轮返回之后、
-   * 结算之前重注册中止槽位（被停止时同样重注册）：回填与回滚都有真实 I/O，
-   * 槽位空着就是并发双流窗口。只有前置段（PreCompact / 指令行落库——此时没有
-   * 可回滚的行）会抛错
+   * 成功之前不动（原子化——摘要轮经 summary 视图读全量历史）。压缩轮期间中止
+   * 槽位由本流持有：编排器的 onStreamEnd 与回合包装对压缩轮都不释放（见
+   * runTurn），回填与回滚的真实 I/O 期间并发流进不来；摘要轮返回之后、结算之前
+   * 的重注册只是防御（槽位不该空着；已被并发流接管时不覆盖）。只有前置段
+   * （PreCompact / 指令行落库——此时没有可回滚的行）会抛错
    */
   private async compactRound(
     sessionId: number,
@@ -707,8 +708,9 @@ export class ChatRunnerService implements OnModuleInit {
       .catch((error: unknown) => ({ result: undefined, error }));
   }
 
-  /** 重注册中止槽位（摘要轮返回后、结算之前）：槽位空着才注册——已被并发流
-   *  接管时不覆盖，最终清理归 compact() 的 finally */
+  /** 重注册中止槽位（摘要轮返回后、结算之前）——防御性：压缩轮期间槽位本就由
+   *  本流持有（编排器收尾对压缩轮不释放），槽位空着才注册；已被并发流接管时不
+   *  覆盖，最终清理归 compact() 的 finally */
   private reclaimAbortSlot(sessionId: number, abort: AbortController): void {
     if (!this.aborts.has(sessionId)) {
       this.aborts.set(sessionId, abort);
@@ -824,10 +826,11 @@ export class ChatRunnerService implements OnModuleInit {
 
   /**
    * 失败回滚：删掉本轮落的行（指令 user 行 + 摘要 assistant 行）——范围取
-   * 「本会话 id ≥ 指令行」：压缩期间中止槽位由本流持有，没有别的流往这个会话
-   * 写行，编排器抛错拿不到 assistant 行 id 时同样成立；删行成功后转录对账
-   * 一次（既有规则落墓碑；对账在删行的 try 之外——它自吞错，也不会被记成
-   * 「删行失败」）。删行抛错只记日志——回滚失败不炸调用方
+   * 「本会话 id ≥ 指令行」：压缩期间中止槽位由本流持有（编排器收尾与回合包装
+   * 对压缩轮都不释放——见 runTurn），没有别的流往这个会话写行，编排器抛错拿
+   * 不到 assistant 行 id 时同样成立；删行成功后转录对账一次（既有规则落墓碑；
+   * 对账在删行的 try 之外——它自吞错，也不会被记成「删行失败」）。删行抛错只
+   * 记日志——回滚失败不炸调用方
    */
   private async rollbackCompaction(
     sessionId: number,
@@ -1191,8 +1194,11 @@ export class ChatRunnerService implements OnModuleInit {
       first ??= turn.result;
       if (turn.continuation === undefined || abort.signal.aborted) {
         // 续跑意图已登记（注册留给续跑轮）而评估后的收尾窗口内被「停止」：
-        // 释放本流注册（身份守卫，不动并发流）
-        this.releaseAbort(sessionId, abort);
+        // 释放本流注册（身份守卫，不动并发流）。压缩轮不释放：槽位留给结算
+        // 与调用方（压缩轮不续跑，kind 恒为初值 compact）
+        if (kind !== 'compact') {
+          this.releaseAbort(sessionId, abort);
+        }
         return first;
       }
       // 续跑 = 全新一轮（R2）：恢复参数不沿用；请求级上下文沿用（R57）
@@ -1315,8 +1321,12 @@ export class ChatRunnerService implements OnModuleInit {
         onStreamEnd: (id) => {
           // 将评估 Stop 的轮次：中止注册留到评估之后再释放——评估期间「停止」须
           // 可达（R69；注册在 evaluateStop 的 finally 或包装层收尾处按身份守卫释放）。
-          // 不评估 Stop 的轮次与信号已中止的轮次照常在此释放
-          if (!stop || abort.signal.aborted) {
+          // 压缩轮同样不在此释放：编排器收尾之后还有回合留痕 turnEnd / 删 thread /
+          // 推终态 chunk 等真实 I/O，摘要轮返回后才是结算（失败回滚删行）——槽位
+          // 从注册到结算结束由本流持有，窗口里并发流进不来（结算期的释放归调用方
+          // compact() 的 finally）。不评估 Stop 的非压缩轮与信号已中止的非压缩轮
+          // 照常在此释放
+          if (request.kind !== 'compact' && (!stop || abort.signal.aborted)) {
             this.releaseAbort(id, abort);
           }
         },

@@ -53,6 +53,8 @@ export const TRANSCRIPT_SESSION_SELECT = {
   createdAt: true,
   summary: true,
   compactedUpToId: true,
+  compactedKeptFromId: true,
+  compactedKeptToId: true,
 } as const;
 
 /** 投影面所需消息列（TranscriptMessageRow 八列）——宿主把 Prisma findMany 的
@@ -179,6 +181,8 @@ function asSessionRow(row: unknown): TranscriptSessionRow | null {
     createdAt: (record.createdAt ?? new Date(0)) as Date | string,
     summary: stringOrNull(record.summary),
     compactedUpToId: numberOrNull(record.compactedUpToId),
+    compactedKeptFromId: numberOrNull(record.compactedKeptFromId),
+    compactedKeptToId: numberOrNull(record.compactedKeptToId),
   };
 }
 

@@ -253,6 +253,42 @@ describe("SessionTranscriptProjector", () => {
     expect(types(12)).toEqual(["session_meta", "user", "compact_boundary"]);
   });
 
+  it("压缩态带保留窗口 → compact_boundary 带 keptFromId / keptToId", async () => {
+    const { state, db } = makeDb();
+    state.sessions.push(sessionRow());
+    state.messages.push(
+      messageRow(1),
+      messageRow(2, "assistant"),
+      messageRow(3),
+    );
+    const projector = makeProjector(db);
+    await projector.sync(12);
+    state.sessions[0] = sessionRow({
+      summary: "摘要",
+      compactedUpToId: 3,
+      compactedKeptFromId: 1,
+      compactedKeptToId: 2,
+    });
+    await projector.sync(12, { compactTrigger: "manual" });
+    expect(types(12)).toEqual([
+      "session_meta",
+      "user",
+      "assistant",
+      "user",
+      "compact_boundary",
+    ]);
+    const boundary = parseTranscriptText(readFileSync(fileOf(12), "utf8"))
+      .records[4];
+    expect(boundary).toMatchObject({
+      type: "compact_boundary",
+      trigger: "manual",
+      summary: "摘要",
+      compactedUpToId: 3,
+      keptFromId: 1,
+      keptToId: 2,
+    });
+  });
+
   it("开关关闭 → sync / touch 返回空且不建文件", async () => {
     const { state, db } = makeDb();
     state.sessions.push(sessionRow());

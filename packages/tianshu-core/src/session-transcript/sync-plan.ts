@@ -47,6 +47,9 @@ export interface TranscriptSessionRow {
   createdAt: Date | string;
   summary: string | null;
   compactedUpToId: number | null;
+  /** 保留窗口两端（CH11）；旧替身没有这两列 → 视为没有保留窗口 */
+  compactedKeptFromId?: number | null;
+  compactedKeptToId?: number | null;
 }
 
 export interface TranscriptSessionState {
@@ -61,6 +64,9 @@ export interface TranscriptSessionState {
 export interface TranscriptCompactState {
   summary: string | null;
   compactedUpToId: number | null;
+  /** 保留窗口两端（原 messageId）：没有保留窗口即两个 null */
+  keptFromId: number | null;
+  keptToId: number | null;
 }
 
 export interface IndexedMessage {
@@ -112,12 +118,27 @@ export function sessionStateOf(
   };
 }
 
+/** 保留窗口的记录字段（CH11）：两个都非空才算有保留窗口——任一为空即没有，
+ *  与模型历史读取的口径一致（两列任一为空 = 只取压缩点之后的旧行为）；没有
+ *  保留窗口返回空对象，记录上不出现这两个键 */
+function keptFieldsOf(
+  fromId: number | null | undefined,
+  toId: number | null | undefined,
+): Pick<CompactBoundaryRecord, "keptFromId" | "keptToId"> {
+  return fromId != null && toId != null
+    ? { keptFromId: fromId, keptToId: toId }
+    : {};
+}
+
 export function compactStateOf(
   session: TranscriptSessionRow,
 ): TranscriptCompactState {
   return {
     summary: session.summary,
     compactedUpToId: session.compactedUpToId,
+    keptFromId: null,
+    keptToId: null,
+    ...keptFieldsOf(session.compactedKeptFromId, session.compactedKeptToId),
   };
 }
 
@@ -204,6 +225,9 @@ function replay(index: TranscriptIndex, record: TranscriptLine): void {
     index.compact = {
       summary: boundary.summary,
       compactedUpToId: boundary.compactedUpToId,
+      keptFromId: null,
+      keptToId: null,
+      ...keptFieldsOf(boundary.keptFromId, boundary.keptToId),
     };
   } else if (isMessageRecordType(record.type)) {
     replayMessage(index, record as MessageTranscriptRecord);
@@ -222,7 +246,12 @@ function indexFromMeta(
     origin: meta.origin,
     messages: new Map<number, IndexedMessage>(),
     state: stateFrom(meta),
-    compact: { summary: null, compactedUpToId: null },
+    compact: {
+      summary: null,
+      compactedUpToId: null,
+      keptFromId: null,
+      keptToId: null,
+    },
     byteSize,
   };
 }
@@ -501,27 +530,39 @@ function planSessionState(
   index.state = next;
 }
 
-/** 规则 8：压缩态差分（显式路径带 trigger，对账补 reconcile） */
+/** 压缩态四字段逐一相等：摘要 / 压缩点 / 保留窗口两端（窗口写入、改变、
+ *  清除都算变化） */
+function sameCompact(
+  a: TranscriptCompactState,
+  b: TranscriptCompactState,
+): boolean {
+  return (
+    a.summary === b.summary &&
+    a.compactedUpToId === b.compactedUpToId &&
+    a.keptFromId === b.keptFromId &&
+    a.keptToId === b.keptToId
+  );
+}
+
+/** 规则 8：压缩态差分（显式路径带 trigger，对账补 reconcile）；保留窗口存在
+ *  才带 keptFromId / keptToId 两个字段 */
 function planCompact(
   input: PlanTranscriptSyncInput,
   index: TranscriptIndex,
   records: TranscriptRecord[],
 ): void {
   const next = compactStateOf(input.session);
-  if (
-    next.summary === index.compact.summary &&
-    next.compactedUpToId === index.compact.compactedUpToId
-  ) {
+  if (sameCompact(next, index.compact)) {
     return;
   }
-  const record: CompactBoundaryRecord = {
+  records.push({
     type: "compact_boundary",
     trigger: input.compactTrigger ?? "reconcile",
     summary: next.summary,
     compactedUpToId: next.compactedUpToId,
+    ...keptFieldsOf(next.keptFromId, next.keptToId),
     ...envelopeOf(index, input.ids),
-  };
-  records.push(record);
+  });
   index.compact = next;
 }
 

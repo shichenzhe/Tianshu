@@ -611,6 +611,17 @@ describe("importFromFile", () => {
     encodeRecord(message(2, "assistant")),
     encodeRecord(boundary()),
   ].join("");
+  /** 三条消息 + 末尾带保留窗口的边界（压缩点 3，窗口 (1, 2] 落在压缩点之前） */
+  const windowedSource = (
+    window: Pick<CompactBoundaryRecord, "keptFromId" | "keptToId">,
+  ) =>
+    [
+      encodeRecord(meta()),
+      encodeRecord(message(1, "user")),
+      encodeRecord(message(2, "assistant")),
+      encodeRecord(message(3, "user")),
+      encodeRecord({ ...boundary(), compactedUpToId: 3, ...window }),
+    ].join("");
 
   it("坏文件四态各自映射错误码；读失败 → TRANSCRIPT_IMPORT_FAILED", async () => {
     const service = makeService();
@@ -711,7 +722,12 @@ describe("importFromFile", () => {
     );
     expect(tx.session.update).toHaveBeenCalledWith({
       where: { id: 77 },
-      data: { summary: "摘要", compactedUpToId: 901 },
+      data: {
+        summary: "摘要",
+        compactedUpToId: 901,
+        compactedKeptFromId: null,
+        compactedKeptToId: null,
+      },
     });
     expect(result.id).toBe(77);
     expect(result.mode).toBe("ask");
@@ -765,7 +781,55 @@ describe("importFromFile", () => {
     await makeService().importFromFile(1, 3, file);
     expect(tx.session.update).toHaveBeenCalledWith({
       where: { id: 77 },
-      data: { summary: null, compactedUpToId: null },
+      data: {
+        summary: null,
+        compactedUpToId: null,
+        compactedKeptFromId: null,
+        compactedKeptToId: null,
+      },
+    });
+  });
+
+  // 保留窗口（CH11）：边界带 keptFromId / keptToId → 会话行两列经新 id 映射回填
+  it("导入：边界带保留窗口 → 会话行的两列经新 id 映射回填", async () => {
+    const file = path.join(dir, "..", "in.jsonl");
+    writeFileSync(file, windowedSource({ keptFromId: 1, keptToId: 2 }));
+    const { tx } = importTxOf(77, [901, 902, 903], []);
+    prismaStub.$transaction.mockImplementation(
+      async (run: (client: typeof tx) => Promise<unknown>) => run(tx),
+    );
+    prismaStub.workspace.findFirst.mockResolvedValue({ id: 3 });
+    prismaStub.assistant.findFirst.mockResolvedValue(null);
+    await makeService().importFromFile(1, 3, file);
+    expect(tx.session.update).toHaveBeenCalledWith({
+      where: { id: 77 },
+      data: {
+        summary: "摘要",
+        compactedUpToId: 903,
+        compactedKeptFromId: 901,
+        compactedKeptToId: 902,
+      },
+    });
+  });
+
+  it("导入：保留窗口的原 id 不在活链（映射不到）→ 两列为 null，摘要与压缩点照常回填", async () => {
+    const file = path.join(dir, "..", "in.jsonl");
+    writeFileSync(file, windowedSource({ keptFromId: 1, keptToId: 9 }));
+    const { tx } = importTxOf(77, [901, 902, 903], []);
+    prismaStub.$transaction.mockImplementation(
+      async (run: (client: typeof tx) => Promise<unknown>) => run(tx),
+    );
+    prismaStub.workspace.findFirst.mockResolvedValue({ id: 3 });
+    prismaStub.assistant.findFirst.mockResolvedValue(null);
+    await makeService().importFromFile(1, 3, file);
+    expect(tx.session.update).toHaveBeenCalledWith({
+      where: { id: 77 },
+      data: {
+        summary: "摘要",
+        compactedUpToId: 903,
+        compactedKeptFromId: null,
+        compactedKeptToId: null,
+      },
     });
   });
 

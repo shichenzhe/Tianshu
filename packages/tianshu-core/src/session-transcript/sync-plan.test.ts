@@ -194,7 +194,74 @@ describe("buildTranscriptIndex", () => {
       assistantId: null,
       projectId: null,
     });
-    expect(index.compact).toEqual({ summary: "摘要", compactedUpToId: 7 });
+    expect(index.compact).toEqual({
+      summary: "摘要",
+      compactedUpToId: 7,
+      keptFromId: null,
+      keptToId: null,
+    });
+  });
+
+  it("回放：带保留窗口的边界恢复 index.compact；不带字段的旧边界两个字段为 null", () => {
+    const gen = ids();
+    const first = planTranscriptSync({
+      ...base,
+      ids: gen,
+      index: null,
+      messageIds: [],
+      rows: [],
+    });
+    const windowed = session({
+      summary: "摘要",
+      compactedUpToId: 7,
+      compactedKeptFromId: 5,
+      compactedKeptToId: 6,
+    });
+    const compacted = planTranscriptSync({
+      ...base,
+      ids: gen,
+      session: windowed,
+      index: first.index,
+      messageIds: [],
+      rows: [],
+    });
+    const replayed = buildIndexOrThrow([
+      ...first.records,
+      ...compacted.records,
+    ]);
+    expect(replayed.compact).toEqual({
+      summary: "摘要",
+      compactedUpToId: 7,
+      keptFromId: 5,
+      keptToId: 6,
+    });
+    // 回放出的窗口与库一致：再同步零记录（冷加载不重复落边界）
+    expect(
+      planTranscriptSync({
+        ...base,
+        session: windowed,
+        index: replayed,
+        messageIds: [],
+        rows: [],
+      }).records,
+    ).toEqual([]);
+    // 旧文件的边界没有这两个字段
+    const legacy: TranscriptLine = {
+      type: "compact_boundary",
+      trigger: "manual",
+      summary: "旧摘要",
+      compactedUpToId: 3,
+      uuid: "c-legacy",
+      timestamp: "2026-12-19T00:00:00.000Z",
+      sessionId: 12,
+      sessionUuid: first.index.sessionUuid,
+    };
+    expect(buildIndexOrThrow([...first.records, legacy]).compact).toEqual({
+      summary: "旧摘要",
+      compactedUpToId: 3,
+      keptFromId: null,
+      keptToId: null,
+    });
   });
 });
 
@@ -463,6 +530,154 @@ describe("planTranscriptSync", () => {
       trigger: "reconcile",
       summary: null,
     });
+  });
+
+  it("规则 8：写入保留窗口 → compact_boundary 带 keptFromId / keptToId；清除后下一条边界不带这两个字段", () => {
+    const first = planTranscriptSync({
+      ...base,
+      index: null,
+      messageIds: [],
+      rows: [],
+    });
+    const windowed = planTranscriptSync({
+      ...base,
+      session: session({
+        summary: "摘要",
+        compactedUpToId: 7,
+        compactedKeptFromId: 5,
+        compactedKeptToId: 6,
+      }),
+      index: first.index,
+      messageIds: [],
+      rows: [],
+      compactTrigger: "manual",
+    });
+    expect(windowed.records[0]).toMatchObject({
+      type: "compact_boundary",
+      trigger: "manual",
+      summary: "摘要",
+      compactedUpToId: 7,
+      keptFromId: 5,
+      keptToId: 6,
+    });
+    const cleared = planTranscriptSync({
+      ...base,
+      index: windowed.index,
+      messageIds: [],
+      rows: [],
+    });
+    expect(cleared.records[0]).toMatchObject({
+      type: "compact_boundary",
+      summary: null,
+    });
+    // 没有保留窗口的边界与改动前逐字节相同：两个键都不出现（不是写成 null）
+    expect(cleared.records[0]).toEqual({
+      type: "compact_boundary",
+      trigger: "reconcile",
+      summary: null,
+      compactedUpToId: null,
+      uuid: expect.any(String),
+      timestamp: expect.any(String),
+      sessionId: 12,
+      sessionUuid: expect.any(String),
+    });
+    expect(cleared.records[0]).not.toHaveProperty("keptFromId");
+    expect(cleared.records[0]).not.toHaveProperty("keptToId");
+    expect(cleared.index.compact).toEqual({
+      summary: null,
+      compactedUpToId: null,
+      keptFromId: null,
+      keptToId: null,
+    });
+  });
+
+  it("保留窗口变了但摘要与压缩点没变 → 仍落一条边界；窗口不变 → 零记录", () => {
+    const first = planTranscriptSync({
+      ...base,
+      index: null,
+      messageIds: [],
+      rows: [],
+    });
+    const windowed = session({
+      summary: "摘要",
+      compactedUpToId: 7,
+      compactedKeptFromId: 5,
+      compactedKeptToId: 6,
+    });
+    const plan = planTranscriptSync({
+      ...base,
+      session: windowed,
+      index: first.index,
+      messageIds: [],
+      rows: [],
+      compactTrigger: "manual",
+    });
+    const widened = { ...windowed, compactedKeptFromId: 4 };
+    const changed = planTranscriptSync({
+      ...base,
+      session: widened,
+      index: plan.index,
+      messageIds: [],
+      rows: [],
+      compactTrigger: "manual",
+    });
+    expect(changed.records).toHaveLength(1);
+    expect(changed.records[0]).toMatchObject({
+      type: "compact_boundary",
+      summary: "摘要",
+      compactedUpToId: 7,
+      keptFromId: 4,
+      keptToId: 6,
+    });
+    expect(
+      planTranscriptSync({
+        ...base,
+        session: widened,
+        index: changed.index,
+        messageIds: [],
+        rows: [],
+      }).records,
+    ).toEqual([]);
+  });
+
+  it("两列只给一列（半截窗口）→ 按没有保留窗口处理，与库列口径一致", () => {
+    const first = planTranscriptSync({
+      ...base,
+      index: null,
+      messageIds: [],
+      rows: [],
+    });
+    const half = session({
+      summary: "摘要",
+      compactedUpToId: 7,
+      compactedKeptFromId: 5,
+    });
+    const plan = planTranscriptSync({
+      ...base,
+      session: half,
+      index: first.index,
+      messageIds: [],
+      rows: [],
+    });
+    expect(plan.records[0]).not.toHaveProperty("keptFromId");
+    expect(plan.records[0]).not.toHaveProperty("keptToId");
+    expect(plan.index.compact).toEqual({
+      summary: "摘要",
+      compactedUpToId: 7,
+      keptFromId: null,
+      keptToId: null,
+    });
+    // 索引与落盘的边界口径一致：回放后再同步不重复落边界
+    const replayed = buildIndexOrThrow([...first.records, ...plan.records]);
+    expect(
+      planTranscriptSync({
+        ...base,
+        session: half,
+        index: replayed,
+        messageIds: [],
+        rows: [],
+      }).records,
+    ).toEqual([]);
   });
 
   it("库列 blocks 非法 JSON → 落 blocksRaw 保全；未知 role 归 system", () => {

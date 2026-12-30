@@ -269,6 +269,14 @@ export function sessionTranscripts(): SessionTranscriptService {
 
 // ---------- 导入落库 ----------
 
+/** 导入回填的压缩态（会话 update 的压缩四列；保留窗口两列见 CH11） */
+type ImportedCompaction = {
+  summary: string | null;
+  compactedUpToId: number | null;
+  compactedKeptFromId: number | null;
+  compactedKeptToId: number | null;
+};
+
 interface ImportClient {
   session: {
     create(args: {
@@ -284,7 +292,7 @@ interface ImportClient {
     }): Promise<{ id: number }>;
     update(args: {
       where: { id: number };
-      data: { summary: string | null; compactedUpToId: number | null };
+      data: ImportedCompaction;
     }): Promise<unknown>;
     findUnique(args: { where: { id: number } }): Promise<SessionRow | null>;
   };
@@ -437,25 +445,37 @@ async function importMessages(
   return rows.map((row) => row.id);
 }
 
-/** 压缩点经新 id 映射回填（非活链成员 → 压缩态丢弃） */
+/** 原 id → 新 id（映射不到回 null） */
+function mappedIdOf(
+  newIdOf: ReadonlyMap<number, number>,
+  originalId: number | null,
+): number | null {
+  return originalId === null ? null : (newIdOf.get(originalId) ?? null);
+}
+
+/** 压缩点经新 id 映射回填（非活链成员 → 压缩态丢弃）；保留窗口两端同样
+ *  经新 id 映射，任一端映射不到即两端都置 null（不写半截窗口） */
 function importedCompaction(
   value: TranscriptImport,
   newIds: number[],
-): { summary: string | null; compactedUpToId: number | null } {
+): ImportedCompaction {
   const newIdOf = new Map<number, number>(
     value.messages.map((message, i) => [message.originalId, newIds[i]]),
   );
-  const compactedUpToId =
-    value.compactedUpToOriginalId === null
-      ? null
-      : (newIdOf.get(value.compactedUpToOriginalId) ?? null);
+  const compactedUpToId = mappedIdOf(newIdOf, value.compactedUpToOriginalId);
+  const keptFromId = mappedIdOf(newIdOf, value.compactedKeptFromOriginalId);
+  const keptToId = mappedIdOf(newIdOf, value.compactedKeptToOriginalId);
+  const windowIntact = keptFromId !== null && keptToId !== null;
   return {
     summary: compactedUpToId === null ? null : value.summary,
     compactedUpToId,
+    compactedKeptFromId: windowIntact ? keptFromId : null,
+    compactedKeptToId: windowIntact ? keptToId : null,
   };
 }
 
-/** 事务体：建会话 → 按原 id 升序写消息（保留 createdAt）→ 压缩点经新 id 映射回填 */
+/** 事务体：建会话 → 按原 id 升序写消息（保留 createdAt）→ 压缩态（压缩点与
+ *  保留窗口两端）经新 id 映射回填 */
 async function importTransaction(
   tx: ImportClient,
   input: ImportTransactionInput,

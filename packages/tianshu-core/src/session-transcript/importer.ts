@@ -37,6 +37,10 @@ export interface TranscriptImport {
   summary: string | null;
   /** 压缩点的原 messageId；压缩态被丢弃时 summary 与此字段均为 null */
   compactedUpToOriginalId: number | null;
+  /** 保留窗口两端的原 messageId（CH11）：末条边界带窗口、压缩态恢复且两个
+   *  原 id 都是活链成员才给；否则均为 null（丢弃窗口，摘要与压缩点照常恢复） */
+  compactedKeptFromOriginalId: number | null;
+  compactedKeptToOriginalId: number | null;
 }
 
 export type TranscriptImportError =
@@ -103,22 +107,55 @@ function activeMessages(
   return alive.sort((a, b) => a.record.messageId - b.record.messageId);
 }
 
-/** 末条压缩边界：压缩点仍是活链成员才恢复压缩态 */
-function compactStateOfImport(
+type ImportCompactState = Pick<
+  TranscriptImport,
+  | "summary"
+  | "compactedUpToOriginalId"
+  | "compactedKeptFromOriginalId"
+  | "compactedKeptToOriginalId"
+>;
+
+/** 末条压缩边界（文件里没有压缩边界即 undefined） */
+function lastBoundaryOf(
   records: ParsedRecords,
-  messages: LiveMessage[],
-): Pick<TranscriptImport, "summary" | "compactedUpToOriginalId"> {
+): CompactBoundaryRecord | undefined {
   const boundaries = records.filter(
     (record): record is CompactBoundaryRecord =>
       record.type === "compact_boundary",
   );
-  const last = boundaries[boundaries.length - 1];
+  return boundaries[boundaries.length - 1];
+}
+
+/** 末条边界的保留窗口原 id：两个都带且都是活链成员才恢复，否则两个 null */
+function keptOriginalIdsOf(
+  last: CompactBoundaryRecord | undefined,
+  isAlive: (id: number) => boolean,
+): Pick<
+  TranscriptImport,
+  "compactedKeptFromOriginalId" | "compactedKeptToOriginalId"
+> {
+  const fromId = last?.keptFromId ?? null;
+  const toId = last?.keptToId ?? null;
+  return fromId !== null && toId !== null && isAlive(fromId) && isAlive(toId)
+    ? { compactedKeptFromOriginalId: fromId, compactedKeptToOriginalId: toId }
+    : { compactedKeptFromOriginalId: null, compactedKeptToOriginalId: null };
+}
+
+/** 末条压缩边界：压缩点仍是活链成员才恢复压缩态；保留窗口随压缩态——压缩态
+ *  丢弃时窗口一并不恢复 */
+function compactStateOfImport(
+  records: ParsedRecords,
+  messages: LiveMessage[],
+): ImportCompactState {
+  const last = lastBoundaryOf(records);
   const point = last?.compactedUpToId ?? null;
-  const alive =
-    point !== null && messages.some((live) => live.record.messageId === point);
+  const isAlive = (id: number) =>
+    messages.some((live) => live.record.messageId === id);
+  const restored = point !== null && isAlive(point);
   return {
-    summary: alive ? (last?.summary ?? null) : null,
-    compactedUpToOriginalId: alive ? point : null,
+    summary: restored ? (last?.summary ?? null) : null,
+    compactedUpToOriginalId: restored ? point : null,
+    ...keptOriginalIdsOf(restored ? last : undefined, isAlive),
   };
 }
 

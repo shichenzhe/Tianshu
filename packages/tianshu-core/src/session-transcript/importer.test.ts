@@ -49,6 +49,32 @@ const message = (
   ...(supersedes ? { supersedes } : {}),
 });
 
+/** 末条压缩边界：缺省压缩点 3（活链末条），可覆盖任意字段 */
+const boundaryWith = (
+  overrides: Partial<CompactBoundaryRecord> = {},
+): CompactBoundaryRecord => ({
+  type: "compact_boundary",
+  trigger: "manual",
+  summary: "摘要",
+  compactedUpToId: 3,
+  uuid: "c",
+  timestamp: ts,
+  ...env,
+  ...overrides,
+});
+
+/** meta + 三条消息 + 末尾压缩边界的记录文本（压缩态用例共用） */
+const transcriptWith = (boundary: CompactBoundaryRecord): string =>
+  [
+    meta(),
+    message(1, "user"),
+    message(2, "assistant"),
+    message(3, "user"),
+    boundary,
+  ]
+    .map(encodeRecord)
+    .join("");
+
 describe("parseTranscriptImport", () => {
   it("活链重建：墓碑行剔除、改写取最高 rev、标题取最后 session_state", () => {
     const truncate: TruncateRecord = {
@@ -122,6 +148,70 @@ describe("parseTranscriptImport", () => {
     expect(parseTranscriptImport(withBoundary(99))).toMatchObject({
       ok: true,
       value: { summary: null, compactedUpToOriginalId: null },
+    });
+  });
+
+  it("边界带保留窗口且两个原 id 都是活链成员 → 恢复两个原 id", () => {
+    expect(
+      parseTranscriptImport(
+        transcriptWith(boundaryWith({ keptFromId: 1, keptToId: 2 })),
+      ),
+    ).toMatchObject({
+      ok: true,
+      value: {
+        summary: "摘要",
+        compactedUpToOriginalId: 3,
+        compactedKeptFromOriginalId: 1,
+        compactedKeptToOriginalId: 2,
+      },
+    });
+  });
+
+  it("旧文件的边界没有这两个字段 → 两个原 id 为 null，摘要与压缩点照常恢复", () => {
+    expect(parseTranscriptImport(transcriptWith(boundaryWith()))).toMatchObject(
+      {
+        ok: true,
+        value: {
+          summary: "摘要",
+          compactedUpToOriginalId: 3,
+          compactedKeptFromOriginalId: null,
+          compactedKeptToOriginalId: null,
+        },
+      },
+    );
+  });
+
+  it("保留窗口的原 id 不在活链 → 保留窗口丢弃，摘要与压缩点仍在", () => {
+    expect(
+      parseTranscriptImport(
+        transcriptWith(boundaryWith({ keptFromId: 1, keptToId: 9 })),
+      ),
+    ).toMatchObject({
+      ok: true,
+      value: {
+        summary: "摘要",
+        compactedUpToOriginalId: 3,
+        compactedKeptFromOriginalId: null,
+        compactedKeptToOriginalId: null,
+      },
+    });
+  });
+
+  it("压缩点不在活链 → 压缩态整体丢弃：保留窗口的原 id 即使在活链也不恢复", () => {
+    expect(
+      parseTranscriptImport(
+        transcriptWith(
+          boundaryWith({ compactedUpToId: 99, keptFromId: 1, keptToId: 2 }),
+        ),
+      ),
+    ).toMatchObject({
+      ok: true,
+      value: {
+        summary: null,
+        compactedUpToOriginalId: null,
+        compactedKeptFromOriginalId: null,
+        compactedKeptToOriginalId: null,
+      },
     });
   });
 

@@ -99,6 +99,10 @@ export interface CompactBoundaryRecord extends TranscriptEnvelope {
   trigger: CompactTrigger;
   summary: string | null;
   compactedUpToId: number | null;
+  /** 保留窗口两端的原 messageId（CH11）：窗口存在（两个都非空）才写——没有
+   *  保留窗口的边界不带这两个键，与加字段前逐字节相同（旧文件照常可读） */
+  keptFromId?: number;
+  keptToId?: number;
 }
 
 export interface TurnStartRecord extends TranscriptEnvelope {

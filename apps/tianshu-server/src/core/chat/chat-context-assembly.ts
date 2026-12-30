@@ -6,6 +6,7 @@
  * 反向 import 服务（回调倒置，AR-T5 同款纪律）。
  */
 import path from 'node:path';
+import type { Prisma, SessionRecord } from '@prisma/client';
 import { openSecret } from 'src/commons/security/secret-field';
 import type { PrismaService } from 'src/commons/database/prisma.service';
 import {
@@ -189,6 +190,32 @@ async function collectChatSkills(
 export type ChatContextView = 'model' | 'summary';
 
 /**
+ * 模型视图的历史读取范围（CH11 保留窗口）：未压缩 = 会话全量；压缩态 = 压缩点
+ * 之后 ∪ 保留窗口 (compactedKeptFromId, compactedKeptToId]。窗口只在两列齐全且
+ * from < to < 压缩点时生效——两列为空是存量会话（改动前没有窗口）；次序不成立
+ * 说明数据被手改坏，按旧行为读：宁可不带窗口，也不把旧的指令行与摘要行带回
+ * 模型历史
+ */
+function modelHistoryWhere(
+  session: SessionRecord,
+  sessionId: number,
+  compacted: boolean,
+): Prisma.MessageRecordWhereInput {
+  if (!compacted) {
+    return { sessionId };
+  }
+  const upToId = session.compactedUpToId ?? 0;
+  const { compactedKeptFromId: fromId, compactedKeptToId: toId } = session;
+  if (fromId == null || toId == null || fromId >= toId || toId >= upToId) {
+    return { sessionId, id: { gt: upToId } };
+  }
+  return {
+    sessionId,
+    OR: [{ id: { gt: upToId } }, { id: { gt: fromId, lte: toId } }],
+  };
+}
+
+/**
  * 聊天上下文组装（mirror desktop assembleChatContext 同构）：会话/模型/助手
  * 解析 → 参数合并 → 压缩态过滤历史（+时间行注入）→ agent/模式/技能 → system。
  * view：summary 视图忽略压缩点过滤、system 不拼旧摘要——摘要轮读到全量原始
@@ -249,17 +276,16 @@ export async function assembleChatContext(
 
   // /compact 压缩态：历史只取压缩点之后（摘要经 system 注入替代旧消息）；
   // 宽松判空与 mirror 同口径。summary 视图恒按未压缩：既有的 where 下推与
-  // systemWithSummary 拼接都挂在 compacted 上，为假时自然不生效
+  // systemWithSummary 拼接都挂在 compacted 上，为假时自然不生效。
+  // 压缩点下推到 SQL（id gt），已压缩的旧消息不再读回大 blocks 字段；保留窗口
+  // （CH11）另起一个 OR 分支带回最近的原文——范围判定单份在 modelHistoryWhere
   const compacted =
     view === 'model' &&
     session.compactedUpToId != null &&
     session.summary != null;
   const history = (
     await deps.prisma.messageRecord.findMany({
-      where: {
-        sessionId,
-        ...(compacted ? { id: { gt: session.compactedUpToId ?? 0 } } : {}),
-      },
+      where: modelHistoryWhere(session, sessionId, compacted),
       orderBy: { id: 'asc' },
       select: { role: true, blocks: true, error: true },
     })

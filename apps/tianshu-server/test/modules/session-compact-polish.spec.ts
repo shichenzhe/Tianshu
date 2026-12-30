@@ -8,7 +8,7 @@
 import request from 'supertest';
 import * as http from 'node:http';
 import { INestApplication } from '@nestjs/common';
-import type { Prisma } from '@prisma/client';
+import type { Prisma, MessageRecord } from '@prisma/client';
 import { ChatCoreModule } from 'src/core/chat-core.module';
 import {
   CHAT_RUNNER_DEPS,
@@ -29,6 +29,7 @@ import { makeDirs, seedSession } from '../support/chat-fixture';
 import {
   HangingChatModel,
   ScriptedChatModel,
+  type StepScript,
 } from '../helpers/scripted-chat-model';
 
 /** polish 超时用假模型：非流式 _generate 挂起至 signal 中止后 reject
@@ -111,6 +112,37 @@ describe('session/compact + session/polish (A9 会话内工具批)', () => {
   });
 
   describe('POST /session/compact', () => {
+    /** 发送轮脚本模型的一轮纯文本回复（不带工具调用——一轮即一次模型调用） */
+    const ANSWER_SCRIPT: StepScript[] = [
+      { steps: [{ kind: 'text', delta: '答' }] },
+    ];
+
+    /** 落一条文本消息（blocks = 单 text 块），返回落库行 */
+    const appendText = (
+      sessionId: number,
+      role: string,
+      text: string,
+    ): Promise<MessageRecord> =>
+      db.prisma.messageRecord.create({
+        data: {
+          sessionId,
+          role,
+          blocks: JSON.stringify([{ type: 'text', text }]),
+        },
+      });
+
+    /** 按脚本顺序落行（id 单调递增），返回落库行（按落序） */
+    const appendScript = async (
+      sessionId: number,
+      script: Array<[string, string]>,
+    ): Promise<MessageRecord[]> => {
+      const rows: MessageRecord[] = [];
+      for (const [role, text] of script) {
+        rows.push(await appendText(sessionId, role, text));
+      }
+      return rows;
+    };
+
     /** 既有历史 + 旧压缩态：摘要轮读全量历史、旧态在成功前不动、失败 / 中止
      *  回滚到这两行——各条压缩用例的共同基线；返回旧压缩点（断言用）。
      *  绑一个带提示词的助手让 SystemMessage 在场——「摘要轮 system 不带旧摘要」
@@ -297,6 +329,223 @@ describe('session/compact + session/polish (A9 会话内工具批)', () => {
       ]);
       expect(textOf(seen[1]?.content)).toContain('问题二');
     }, 20000);
+
+    it('模型历史带保留窗口：压缩点之前的保留窗口里的消息也回到历史', async () => {
+      const { session } = await seedSession(db, makeDirs());
+      // 压缩态夹具（两列直接写会话行）：窗口之前的原始历史两行、保留窗口
+      // 两行、压缩指令行与摘要行（摘要行 = 压缩点）——按序落行让 id 单调
+      const rows = await appendScript(session.id, [
+        ['user', '窗口之前的问'],
+        ['assistant', '窗口之前的答'],
+        ['user', '保留窗口的问'],
+        ['assistant', '保留窗口的答'],
+        ['user', '压缩指令'],
+        ['assistant', '摘要行'],
+      ]);
+      await db.prisma.sessionRecord.update({
+        where: { id: session.id },
+        data: {
+          summary: '摘要',
+          compactedUpToId: rows[5].id, // 摘要行
+          compactedKeptFromId: rows[1].id, // 窗口之前的答（开区间下界）
+          compactedKeptToId: rows[3].id, // 保留窗口的答
+        },
+      });
+      activeModel = new ScriptedChatModel(ANSWER_SCRIPT);
+
+      await post('/session/send', {
+        sessionId: session.id,
+        content: '新问题',
+      }).expect(202);
+      await waitSessionUpdated(session.id);
+
+      // 范围 (窗口之前的答, 保留窗口的答] ∪ (摘要行, ∞)：保留窗口两行回到
+      // 历史；窗口之前只剩摘要；压缩指令与摘要行不回喂
+      expect(activeModel.callsLog).toHaveLength(1);
+      const seen = activeModel.callsLog[0].messages;
+      const systemTexts = seen
+        .filter((message) => message.getType() === 'system')
+        .map((message) => textOf(message.content));
+      expect(
+        systemTexts.some((t) => t.includes('【此前对话摘要】\n摘要')),
+      ).toBe(true);
+      const dialog = seen.filter((message) => message.getType() !== 'system');
+      expect(dialog.map((message) => message.getType())).toEqual([
+        'human',
+        'ai',
+        'human',
+      ]);
+      expect(dialog.map((message) => textOf(message.content))).toEqual([
+        expect.stringContaining('保留窗口的问'),
+        expect.stringContaining('保留窗口的答'),
+        expect.stringContaining('新问题'),
+      ]);
+      const texts = seen.map((message) => textOf(message.content));
+      expect(texts.some((t) => t.includes('窗口之前'))).toBe(false);
+      expect(texts.some((t) => t.includes('压缩指令'))).toBe(false);
+      expect(texts.some((t) => t.includes('摘要行'))).toBe(false);
+    }, 15000);
+
+    describe('模型历史的保留窗口读取范围（CH11）', () => {
+      /** 两次压缩后的历史脚本（落序即行号，文本带「行N」标记供断言）：行1–4
+       *  上一轮压缩点之前的历史、行5 上一轮指令、行6 上一轮摘要（= 上一次压缩
+       *  点）、行7–8 之后的问答、行9 本轮指令、行10 本轮摘要（= 压缩点）、行11–12
+       *  压缩点之后的问答；本轮发送的 user 行是行13 */
+      const TWICE_COMPACTED_SCRIPT: Array<[string, string]> = [
+        ['user', '行1 更早的问'],
+        ['assistant', '行2 更早的答'],
+        ['user', '行3 上一轮窗口之前的问'],
+        ['assistant', '行4 上一轮窗口之前的答'],
+        ['user', '行5 上一轮指令'],
+        ['assistant', '行6 上一轮摘要'],
+        ['user', '行7 保留窗口的问'],
+        ['assistant', '行8 保留窗口的答'],
+        ['user', '行9 本轮指令'],
+        ['assistant', '行10 本轮摘要'],
+        ['user', '行11 压缩点之后的问'],
+        ['assistant', '行12 压缩点之后的答'],
+      ];
+      const NEW_MESSAGE = '行13 新问题';
+      /** messageRecord.findMany 委托方法的类型（bind 结果的显式标注用） */
+      type FindMany = typeof db.prisma.messageRecord.findMany;
+      /** 保留窗口两列的行号（null = 不带该列） */
+      type KeptWindow = { from: number | null; to: number | null };
+      /** 夹具返回面：会话 id + 行号 → 落库 id 的映射 */
+      type SeededSession = {
+        sessionId: number;
+        idAt: (position: number) => number;
+      };
+
+      /** 夹具：按脚本落十二行，会话行写摘要 + 压缩点（= 行10）+ 保留窗口两列
+       *  （用例给行号，null = 不带）；落库 id 是全库自增，经 idAt 映射 */
+      const seedTwiceCompacted = async (
+        kept: KeptWindow,
+      ): Promise<SeededSession> => {
+        const { session } = await seedSession(db, makeDirs());
+        const rows = await appendScript(session.id, TWICE_COMPACTED_SCRIPT);
+        const idAt = (position: number): number => rows[position - 1].id;
+        await db.prisma.sessionRecord.update({
+          where: { id: session.id },
+          data: {
+            summary: '摘要正文',
+            compactedUpToId: idAt(10),
+            compactedKeptFromId: kept.from == null ? null : idAt(kept.from),
+            compactedKeptToId: kept.to == null ? null : idAt(kept.to),
+          },
+        });
+        return { sessionId: session.id, idAt };
+      };
+
+      /** 历史查询（chat-context-assembly 那条）的 select 签名：恰为 role /
+       *  blocks / error 三列——同一轮里转录投影（八列或只取 id）与 hook 的
+       *  lastAssistantMessage（id / blocks）也查 message 表，按它认 */
+      const isHistoryQuery = (
+        args: Prisma.MessageRecordFindManyArgs,
+      ): boolean =>
+        Object.keys(args.select ?? {})
+          .sort()
+          .join() === 'blocks,error,role';
+
+      /** 捕获历史查询推到 messageRecord.findMany 的 where：jest.spyOn 原样透传
+       *  只记参数；restore 还原。bind 的结果显式标注类型——tsconfig 关闭
+       *  strictBindCallApply，否则它是 any */
+      const captureHistoryWheres = (): {
+        wheres: () => Array<Prisma.MessageRecordWhereInput | undefined>;
+        restore: () => void;
+      } => {
+        const captured: Array<Prisma.MessageRecordWhereInput | undefined> = [];
+        const messages = db.prisma.messageRecord;
+        const original = messages.findMany.bind(messages) as FindMany;
+        const spy = jest
+          .spyOn(messages, 'findMany')
+          .mockImplementation(
+            (args: Prisma.MessageRecordFindManyArgs | undefined) => {
+              if (args && isHistoryQuery(args)) {
+                captured.push(args.where);
+              }
+              return original(args);
+            },
+          );
+        return { wheres: () => captured, restore: () => spy.mockRestore() };
+      };
+
+      type SentRound = {
+        seen: BaseMessage[];
+        wheres: Array<Prisma.MessageRecordWhereInput | undefined>;
+      };
+
+      /** 发送一轮并等收尾：返回模型收到的消息与历史查询推到 findMany 的 where */
+      const sendAndCapture = async (
+        sessionId: number,
+        content: string,
+      ): Promise<SentRound> => {
+        activeModel = new ScriptedChatModel(ANSWER_SCRIPT);
+        const captured = captureHistoryWheres();
+        try {
+          await post('/session/send', { sessionId, content }).expect(202);
+          await waitSessionUpdated(sessionId);
+        } finally {
+          captured.restore();
+        }
+        return {
+          seen: activeModel.callsLog[0].messages,
+          wheres: captured.wheres(),
+        };
+      };
+
+      /** 模型收到的对话消息（system 除外）里的「行N」标记，按出现序——回喂历史
+       *  的 id 面（时间行只加在最后一条 user 行头部，不含「行」字） */
+      const fedRows = (seen: BaseMessage[]): string[] =>
+        seen
+          .filter((message) => message.getType() !== 'system')
+          .flatMap((message) =>
+            [...textOf(message.content).matchAll(/行(\d+)/g)].map(
+              (match) => `行${match[1]}`,
+            ),
+          );
+
+      it('再压缩：窗口下界落在上一次压缩点上——上一轮的指令行与摘要行不回到模型历史', async () => {
+        // 窗口 (行6, 行8] ∪ (行10, ∞)：行7、行8 与压缩点之后的行回到历史；
+        // 上一轮的指令与摘要（行5、行6）在窗口下界之下、本轮的指令与摘要（行9、
+        // 行10）在窗口上界之上——都不回喂
+        const { sessionId, idAt } = await seedTwiceCompacted({
+          from: 6,
+          to: 8,
+        });
+        const { seen, wheres } = await sendAndCapture(sessionId, NEW_MESSAGE);
+        expect(fedRows(seen)).toEqual(['行7', '行8', '行11', '行12', '行13']);
+        // 读取范围下推到 SQL：压缩点之后 ∪ 保留窗口，两个分支
+        expect(wheres).toEqual([
+          {
+            sessionId,
+            OR: [
+              { id: { gt: idAt(10) } },
+              { id: { gt: idAt(6), lte: idAt(8) } },
+            ],
+          },
+        ]);
+      }, 15000);
+
+      it.each<[string, number | null, number | null]>([
+        ['compactedKeptFromId 为空（存量会话）', null, 8],
+        ['compactedKeptToId 为空（存量会话）', 6, null],
+        ['窗口上界落在压缩点上', 6, 10],
+        ['窗口上界越过压缩点', 6, 11],
+        ['窗口为空区间', 8, 8],
+        ['窗口两端倒置', 8, 7],
+      ])(
+        '窗口不生效、按旧行为读——%s：只回喂压缩点之后，where 是旧的顶层 id 区间',
+        async (_case, from, to) => {
+          const { sessionId, idAt } = await seedTwiceCompacted({ from, to });
+          const { seen, wheres } = await sendAndCapture(sessionId, NEW_MESSAGE);
+          // 宁可不带窗口，也不把指令行与摘要行（行9、行10）带回模型历史
+          expect(fedRows(seen)).toEqual(['行11', '行12', '行13']);
+          // 与改动前逐字相同：恰一次历史查询、顶层 id 区间、没有 OR
+          expect(wheres).toEqual([{ sessionId, id: { gt: idAt(10) } }]);
+        },
+        15000,
+      );
+    });
 
     it('非压缩回合不变：普通发送的终态 error chunk 不带 quiet 键', async () => {
       const { session } = await seedSession(db, makeDirs());

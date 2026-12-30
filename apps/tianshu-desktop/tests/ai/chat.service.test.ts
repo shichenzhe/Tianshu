@@ -3199,16 +3199,19 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
           (JSON.parse(call[0].blocks)[0] as { text?: string }).text ?? "",
       );
 
-  /** 会话已是压缩态（静态替身行：压缩点 2 + 旧摘要）——摘要视图 / 原子化的夹具 */
-  const useCompactedSession = async (
+  /** 把 sessions.getSession 的返回行换成「缺省行 + 覆盖值」（压缩态 / 保留窗口夹具共用） */
+  const useSessionState = async (
     sessions: ReturnType<typeof makeAutoService>["sessions"],
+    overrides: Record<string, unknown>,
   ) => {
     sessions.getSession.mockResolvedValue({
       ...(await sessions.getSession()),
-      compactedUpToId: 2,
-      summary: "旧摘要",
+      ...overrides,
     });
   };
+
+  /** 会话已是压缩态（静态替身行：压缩点 2 + 旧摘要）——摘要视图 / 原子化的夹具 */
+  const COMPACTED_SESSION_STATE = { compactedUpToId: 2, summary: "旧摘要" };
 
   /** 冷却带外的历史涨幅：追加一条 2 万 CJK 字符的消息（校准基线 2 万 token /
    *  回退 1 万）——压缩后成本再涨 ≥ 20% */
@@ -3265,7 +3268,7 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
     const { sessions, service, setModelRow } = makeAutoService();
     setModelRow(10000);
     useScriptedModel("摘要内容", "回答");
-    await useCompactedSession(sessions);
+    await useSessionState(sessions, COMPACTED_SESSION_STATE);
     // 每次落库时点的回填次数快照：摘要 assistant 行落库时还没回填（旧摘要
     // 原样在库），原用户消息落库时已回填恰好一次
     const summaryCallsOnAppend: number[] = [];
@@ -3923,7 +3926,7 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
     const { sessions, service, setModelRow } = makeAutoService();
     setModelRow(10000);
     useScriptedModel("摘要内容");
-    await useCompactedSession(sessions);
+    await useSessionState(sessions, COMPACTED_SESSION_STATE);
     await service.compact(1, 1);
     // 摘要轮的历史读不带压缩点过滤（model 视图为 { sessionId, id: { gt } }）
     const wheres = prismaStub.messageFindMany.mock.calls.map(
@@ -3937,7 +3940,7 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
     // 大窗：普通发送不触发自动压缩（只留手动压缩轮 + 发送轮两次模型调用）
     setModelRow(1000000);
     const model = useScriptedModel("摘要内容", "回答");
-    await useCompactedSession(sessions);
+    await useSessionState(sessions, COMPACTED_SESSION_STATE);
     await service.compact(1, 1);
     await service.send({ sessionId: 1, content: "用户问题" }, 1);
     const systemOf = (call: number) =>
@@ -3963,21 +3966,8 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
       error: null,
     }));
 
-  /** 压缩态会话替身（压缩点 6 + 摘要）；保留窗口两列由用例给定 */
-  const useKeptWindowSession = async (
-    sessions: ReturnType<typeof makeAutoService>["sessions"],
-    kept: {
-      compactedKeptFromId: number | null;
-      compactedKeptToId: number | null;
-    },
-  ) => {
-    sessions.getSession.mockResolvedValue({
-      ...(await sessions.getSession()),
-      compactedUpToId: 6,
-      summary: "摘要",
-      ...kept,
-    });
-  };
+  /** 压缩态会话替身的覆盖值（压缩点 6 + 摘要）；保留窗口两列由用例给定、在其后展开 */
+  const WINDOWED_SESSION_STATE = { compactedUpToId: 6, summary: "摘要" };
 
   /** 首次模型调用收到的对话消息（system 除外）里出现的「行N」标记，按出现序
    *  ——回喂历史的 id 面（时间行只加在 user 行头部，不影响标记） */
@@ -4003,7 +3993,8 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
       const { sessions, service, setModelRow } = makeAutoService();
       setModelRow(1000000);
       const model = useScriptedModel("回答");
-      await useKeptWindowSession(sessions, {
+      await useSessionState(sessions, {
+        ...WINDOWED_SESSION_STATE,
         compactedKeptFromId: 3,
         compactedKeptToId: 5,
       });
@@ -4017,23 +4008,23 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
       });
     });
 
-    it("再压缩：窗口下界落在上一次压缩点上——旧的指令行与摘要行不回到历史", async () => {
-      // 第二次压缩后：上一次的指令行（5）与摘要行（6 = 上一次压缩点）都在
-      // 窗口下界 6 之下（范围是开区间 (6, 9]），新的压缩点是 10
+    it("再压缩：窗口下界落在上一次压缩点上——上一轮的指令行与摘要行不回到历史", async () => {
+      // 第二次压缩后（种子奇数 user / 偶数 assistant）：上一轮的指令行（5）与
+      // 摘要行（6 = 上一次压缩点）在窗口下界 6 之下——范围是开区间 (6, 8]；
+      // 本轮的指令行（9）与摘要行（10 = 新压缩点）在窗口上界之上
       prismaStub.messages = seedRows(12);
       const { sessions, service, setModelRow } = makeAutoService();
       setModelRow(1000000);
       const model = useScriptedModel("回答");
-      sessions.getSession.mockResolvedValue({
-        ...(await sessions.getSession()),
+      await useSessionState(sessions, {
         compactedUpToId: 10,
         summary: "新摘要",
         compactedKeptFromId: 6,
-        compactedKeptToId: 9,
+        compactedKeptToId: 8,
       });
       await service.send({ sessionId: 1, content: "用户问题" }, 1);
-      // 范围 (6, 9] ∪ (10, ∞)：5、6 不回喂
-      expect(fedRows(model)).toEqual(["行7", "行8", "行9", "行11", "行12"]);
+      // 范围 (6, 8] ∪ (10, ∞)：5、6（上一轮）与 9、10（本轮）都不回喂
+      expect(fedRows(model)).toEqual(["行7", "行8", "行11", "行12"]);
     });
 
     it.each([
@@ -4051,7 +4042,7 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
         const { sessions, service, setModelRow } = makeAutoService();
         setModelRow(1000000);
         const model = useScriptedModel("回答");
-        await useKeptWindowSession(sessions, kept);
+        await useSessionState(sessions, { ...WINDOWED_SESSION_STATE, ...kept });
         await service.send({ sessionId: 1, content: "用户问题" }, 1);
         expect(fedRows(model)).toEqual(["行7", "行8"]);
         // 与改动前逐字相同：顶层 id 区间、没有 OR
@@ -4067,7 +4058,7 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
       const { sessions, service, setModelRow } = makeAutoService();
       setModelRow(1000000);
       const model = useScriptedModel("回答");
-      await useKeptWindowSession(sessions, kept);
+      await useSessionState(sessions, { ...WINDOWED_SESSION_STATE, ...kept });
       await service.send({ sessionId: 1, content: "用户问题" }, 1);
       // 宁可不带窗口，也不把旧的指令行与摘要行（6）带回模型历史
       expect(fedRows(model)).toEqual(["行7", "行8"]);

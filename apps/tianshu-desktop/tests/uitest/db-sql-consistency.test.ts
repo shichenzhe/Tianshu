@@ -15,8 +15,9 @@
  * inputJson / degraded 与 graphDefinition 的 runPresetsJson）与
  * automationRun 两条覆盖索引、v22（工作流版本历史批）graphDefinitionVersion
  * 新表（建表列逐列对齐 + 唯一索引 / 索引）、v23（工作流团队共享批）
- * graphDefinition 三个镜像列（ALTER 与 pragma 列守卫）与防并发双拉唯一索引
- * （v21–v23 的对照在文件末尾的 describe）——prisma/
+ * graphDefinition 三个镜像列（ALTER 与 pragma 列守卫）与防并发双拉唯一索引、
+ * v24（会话压缩加固批 2）session 两个保留窗口列（ALTER 与 pragma 列守卫）
+ * （v21–v24 的对照在文件末尾的 describe）——prisma/
  * schema.prisma 与 electron/
  * infrastructure/script/vN/upgrade-table.sql 必须逐列对齐——列名序列 /
  * 类型映射 / 可空性（`?` ↔ NULL|NOT NULL）/ 默认值存在性（@default ↔
@@ -802,5 +803,62 @@ describe("prisma schema ↔ v23 代码步骤（工作流团队共享：graphDefi
         true,
       );
     }
+  });
+});
+
+/** steps.ts 的 v24 段源文本（v24 补列清单起到文件末尾）——守卫断言只看这一段，
+ *  理由同 v20StepsText */
+function v24StepsText(): string {
+  const start = stepsText.indexOf("const COMPACTION_KEPT_WINDOW_COLUMNS");
+  if (start < 0) {
+    throw new Error("steps.ts 缺 v24 补列清单 COMPACTION_KEPT_WINDOW_COLUMNS");
+  }
+  return stepsText.slice(start);
+}
+
+describe("prisma schema ↔ v24 代码步骤（会话压缩加固批 2：session 两个保留窗口列）", () => {
+  const added: Array<
+    [table: string, name: string, type: string, nullable: boolean, ddl: string]
+  > = [
+    [
+      "session",
+      "compactedKeptFromId",
+      "Int",
+      true,
+      "ALTER TABLE session ADD COLUMN compactedKeptFromId INTEGER",
+    ],
+    [
+      "session",
+      "compactedKeptToId",
+      "Int",
+      true,
+      "ALTER TABLE session ADD COLUMN compactedKeptToId INTEGER",
+    ],
+  ];
+
+  it("两个保留窗口列：schema 字段（类型/可空/默认值）↔ v24 段的 ALTER 语句", () => {
+    for (const [table, name, type, nullable, ddl] of added) {
+      const field = schemaFields(table).find((f) => f.name === name);
+      expect(field, `${table} 缺 ${name}`).toBeDefined();
+      expect(field!.type).toBe(type);
+      expect(field!.nullable).toBe(nullable);
+      expect(
+        field!.attrs.includes("@default("),
+        `${name} 的 @default 有无`,
+      ).toBe(ddl.includes(" DEFAULT "));
+      // ALTER 只认 v24 段（v23 段读的是整个文件）：两列的 DDL 出现在这里才算数
+      expect(v24StepsText().includes(ddl), `steps.ts v24 段缺：${ddl}`).toBe(
+        true,
+      );
+    }
+  });
+
+  it("补列前有 pragma 守卫：v24 段含 session 的列存在性查询", () => {
+    // 守卫只认 v24 段（v20StepsText 注，v20–v23 同法）：与两条 ALTER 同在
+    // v24 补列清单里才算数，别的步骤碰巧带同一句不算
+    expect(
+      v24StepsText().includes("SELECT name FROM pragma_table_info('session')"),
+      "steps.ts v24 段缺 session 的 pragma 列守卫",
+    ).toBe(true);
   });
 });

@@ -64,6 +64,12 @@ import {
   type ChatContextView,
 } from "./chat-context-assembly";
 import { streamAndPersist, type TurnResult } from "./chat-stream-orchestrator";
+// 自动压缩阈值与冷却带倍率单份在策略模块（会话压缩加固批 1，CH4）；判定与
+// 结算的接线随任务 4 接入
+import {
+  AUTO_COMPACT_COOLDOWN_GROWTH,
+  AUTO_COMPACT_TRIGGER_RATIO,
+} from "./compaction-policy";
 import {
   allowExpertRecommend as allowExpertRecommendOf,
   collectChatToolDefinitions,
@@ -276,11 +282,6 @@ export const AUTO_COMPACT_DIRECTIVE = `[自动压缩] ${COMPACT_DIRECTIVE}`;
 /** 压缩指令轮豁免判定：指令原文 send 不再触发自动压缩（防递归/重复压缩） */
 const isCompactDirective = (content: string): boolean =>
   content === COMPACT_DIRECTIVE || content === AUTO_COMPACT_DIRECTIVE;
-
-/** 自动压缩触发阈值：估算预算占 contextWindow 比例（spec §18 项 2） */
-const AUTO_COMPACT_TRIGGER_RATIO = 0.8;
-/** 自动压缩冷却带：上次压缩后成本需再涨 20% 才可再压（防每轮连压） */
-const AUTO_COMPACT_COOLDOWN_GROWTH = 1.2;
 
 /**
  * 数据安全装配（SP4）：ChatService 构造注入，闭包实时读安全中心配置

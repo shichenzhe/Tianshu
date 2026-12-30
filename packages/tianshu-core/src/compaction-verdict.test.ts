@@ -1,0 +1,179 @@
+/**
+ * 摘要轮验收判定（会话压缩加固设计 §5 CH2）：判定次序 被停止 → 模型出错
+ * → 被截断 → 没有正文 → 成功，每种结局钉住条件与产物；异常路径的判定
+ */
+import { describe, expect, it } from "vitest";
+import {
+  exceptionVerdict,
+  judgeSummaryTurn,
+  type SummaryTurnOutcome,
+} from "./compaction-verdict";
+
+const text = (value: string) => ({ type: "text", text: value });
+
+/** 一个没出错、没被停止、落了 assistant 行的回合结局（按需覆盖） */
+const outcome = (
+  overrides: Partial<SummaryTurnOutcome> = {},
+): SummaryTurnOutcome => ({
+  savedMessageId: 7,
+  blocks: [text("摘要正文")],
+  aborted: false,
+  ...overrides,
+});
+
+describe("judgeSummaryTurn（CH2 判定表）", () => {
+  it("被停止：终态落定时中止信号已触发 → aborted——有正文、带错误码都不算数", () => {
+    expect(judgeSummaryTurn(outcome({ aborted: true }))).toEqual({
+      kind: "aborted",
+    });
+    expect(
+      judgeSummaryTurn(
+        outcome({
+          aborted: true,
+          errorCode: "UPSTREAM_ERROR",
+          errorMessage: "boom",
+        }),
+      ),
+    ).toEqual({ kind: "aborted" });
+  });
+
+  it("模型出错：errorCode 在场 → failure/modelError，detail = errorMessage", () => {
+    expect(
+      judgeSummaryTurn(
+        outcome({ errorCode: "UPSTREAM_ERROR", errorMessage: "boom" }),
+      ),
+    ).toStrictEqual({
+      kind: "failure",
+      reason: "modelError",
+      detail: "boom",
+    });
+  });
+
+  it("模型出错：没有 errorMessage 时 detail 键缺席", () => {
+    expect(
+      judgeSummaryTurn(outcome({ errorCode: "UPSTREAM_ERROR" })),
+    ).toStrictEqual({ kind: "failure", reason: "modelError" });
+  });
+
+  it("被截断：任一块带 truncated → failure/truncated（半截摘要不回填）", () => {
+    expect(
+      judgeSummaryTurn(
+        outcome({
+          blocks: [
+            text("半截摘要"),
+            { type: "text", text: "", truncated: true },
+          ],
+        }),
+      ),
+    ).toEqual({ kind: "failure", reason: "truncated" });
+    // 推理块上的截断标记同样算（推理把额度花光、正文一个字没出的情形）
+    expect(
+      judgeSummaryTurn(
+        outcome({
+          blocks: [
+            { type: "thinking", text: "…", truncated: true },
+            text("正文"),
+          ],
+        }),
+      ),
+    ).toEqual({ kind: "failure", reason: "truncated" });
+    // truncated: false 不算截断
+    expect(
+      judgeSummaryTurn(
+        outcome({
+          blocks: [{ type: "text", text: "正文", truncated: false }],
+        }),
+      ),
+    ).toEqual({ kind: "success", summaryText: "正文" });
+  });
+
+  it("没有正文：没有 assistant 行 → failure/empty（块里齐全也不行）", () => {
+    expect(judgeSummaryTurn(outcome({ savedMessageId: undefined }))).toEqual({
+      kind: "failure",
+      reason: "empty",
+    });
+  });
+
+  it("没有正文：text 块拼完去空白后为空 → failure/empty（非 text 块不算正文）", () => {
+    expect(judgeSummaryTurn(outcome({ blocks: [] }))).toEqual({
+      kind: "failure",
+      reason: "empty",
+    });
+    expect(
+      judgeSummaryTurn(outcome({ blocks: [text("  \n"), text("\t")] })),
+    ).toEqual({ kind: "failure", reason: "empty" });
+    expect(
+      judgeSummaryTurn(
+        outcome({ blocks: [{ type: "thinking", text: "只有思考" }] }),
+      ),
+    ).toEqual({ kind: "failure", reason: "empty" });
+  });
+
+  it("没有正文：编排器没交回结局（undefined）同样按 empty（裁定 R7）", () => {
+    expect(judgeSummaryTurn(undefined)).toEqual({
+      kind: "failure",
+      reason: "empty",
+    });
+  });
+
+  it("成功：summaryText = 全部 text 块按换行拼接，非 text 块不进摘要", () => {
+    expect(
+      judgeSummaryTurn(
+        outcome({
+          blocks: [
+            { type: "thinking", text: "思考不进摘要" },
+            text("第一段"),
+            { type: "usage", input: 1, output: 2 },
+            text("第二段"),
+          ],
+        }),
+      ),
+    ).toEqual({ kind: "success", summaryText: "第一段\n第二段" });
+  });
+
+  it("Review Focus 2：「停止」落在收尾窗口——aborted: false + 有正文 + 无错误 → success", () => {
+    expect(judgeSummaryTurn(outcome())).toEqual({
+      kind: "success",
+      summaryText: "摘要正文",
+    });
+  });
+
+  it("判定次序：出错先于截断，截断先于没有正文", () => {
+    const truncatedEmpty = {
+      blocks: [{ type: "text", text: "", truncated: true }],
+      savedMessageId: undefined,
+    };
+    expect(
+      judgeSummaryTurn(
+        outcome({ ...truncatedEmpty, errorCode: "UPSTREAM_ERROR" }),
+      ),
+    ).toEqual({ kind: "failure", reason: "modelError" });
+    expect(judgeSummaryTurn(outcome(truncatedEmpty))).toEqual({
+      kind: "failure",
+      reason: "truncated",
+    });
+  });
+});
+
+describe("exceptionVerdict（编排器 / 回填抛错的异常路径）", () => {
+  it("Error → failure/exception，detail = message", () => {
+    expect(exceptionVerdict(new Error("x"))).toStrictEqual({
+      kind: "failure",
+      reason: "exception",
+      detail: "x",
+    });
+  });
+
+  it("非 Error 抛出值取 String", () => {
+    expect(exceptionVerdict("boom")).toStrictEqual({
+      kind: "failure",
+      reason: "exception",
+      detail: "boom",
+    });
+    expect(exceptionVerdict({ code: 1 })).toStrictEqual({
+      kind: "failure",
+      reason: "exception",
+      detail: "[object Object]",
+    });
+  });
+});

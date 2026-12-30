@@ -1,0 +1,93 @@
+/**
+ * 摘要轮验收判定（会话压缩加固设计 §5 CH2；裁定 R8 单份）：编排器把回合
+ * 结局作为返回值交还，这里按结局判成五种——被停止 / 模型出错 / 被截断 /
+ * 没有正文 / 成功，前四种都是失败。取代「按 id 倒序读末条 assistant 行再
+ * 猜」：用户中止不是错误（引擎不记错误码，单看错误码认不出来），残文与半截
+ * 摘要也不能回填。零运行时依赖：桌面与无头端两端编排器的同形判定都从这
+ * 里取（桌面 chat.service 的压缩轮、无头端 ChatRunnerService.compact）
+ */
+import type { CompactionFailureReason } from "@tianshu/protocol";
+
+/** 摘要轮的回合结局（两端编排器 TurnResult 的结构子集——只取判定用得上的） */
+export interface SummaryTurnOutcome {
+  /** 本轮落库的 assistant 行 id（没有可见块的轮次不落库 → 缺席） */
+  savedMessageId?: number;
+  /** 本轮最终块：text 块是摘要正文来源，任一块的 truncated 是「被截断」 */
+  blocks: ReadonlyArray<{ type: string; text?: string; truncated?: boolean }>;
+  /** 模型调用的错误码（classifyError 产出） */
+  errorCode?: string;
+  /** 原始错误文本（含 fallback 全灭尾缀） */
+  errorMessage?: string;
+  /** 终态落定时中止信号已触发 */
+  aborted: boolean;
+}
+
+/**
+ * 摘要轮的结局：成功带摘要正文（压缩点由调用方取 assistant 行 id）；
+ * 失败带原因与原始错误文本（经 notice chunk 提示给用户）
+ */
+export type CompactionVerdict =
+  | { kind: "success"; summaryText: string }
+  | { kind: "aborted" }
+  | { kind: "failure"; reason: CompactionFailureReason; detail?: string };
+
+/** 全部 text 块按换行拼接（与回填摘要的现状口径一致；非 text 块不进摘要） */
+function summaryTextOf(blocks: SummaryTurnOutcome["blocks"]): string {
+  return blocks
+    .filter((block) => block.type === "text")
+    .map((block) => block.text ?? "")
+    .join("\n");
+}
+
+/** 模型出错的判定产物：原始错误文本在场才带 detail 键 */
+function modelErrorVerdict(
+  errorMessage: string | undefined,
+): CompactionVerdict {
+  return {
+    kind: "failure",
+    reason: "modelError",
+    ...(errorMessage !== undefined ? { detail: errorMessage } : {}),
+  };
+}
+
+/** 有没有正文：没有 assistant 行，或 text 块拼完去空白后为空——都没有摘要 */
+function bodyVerdict(result: SummaryTurnOutcome): CompactionVerdict {
+  const summaryText = summaryTextOf(result.blocks);
+  if (result.savedMessageId === undefined || summaryText.trim() === "") {
+    return { kind: "failure", reason: "empty" };
+  }
+  return { kind: "success", summaryText };
+}
+
+/**
+ * CH2 验收：判定次序 被停止 → 模型出错 → 被截断 → 没有正文 → 成功。
+ * 「停止」落在摘要轮收尾窗口时输出已完整，但中止信号已触发就是用户不想压
+ * ——按被停止处理（回滚、暂停自动压缩），与成功严格分开
+ */
+export function judgeSummaryTurn(
+  result: SummaryTurnOutcome | undefined,
+): CompactionVerdict {
+  // 编排器没抛错却没交回结局（只可能出现在测试替身里）：没有 assistant 行
+  if (!result) {
+    return { kind: "failure", reason: "empty" };
+  }
+  if (result.aborted) {
+    return { kind: "aborted" };
+  }
+  if (result.errorCode) {
+    return modelErrorVerdict(result.errorMessage);
+  }
+  if (result.blocks.some((block) => block.truncated)) {
+    return { kind: "failure", reason: "truncated" };
+  }
+  return bodyVerdict(result);
+}
+
+/** 异常路径的判定（编排器 / 回填抛错）：原始错误文本进 detail 供提示 */
+export function exceptionVerdict(error: unknown): CompactionVerdict {
+  return {
+    kind: "failure",
+    reason: "exception",
+    detail: error instanceof Error ? error.message : String(error),
+  };
+}

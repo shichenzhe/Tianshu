@@ -51,6 +51,10 @@ export * from "./scenario-prompt";
 // 输出长度上限「识别并明说」（2026-12-27）：模型输出结束原因的归一函数——
 // 四家适配器字段名与取值各不相同，聊天回调追踪器与工作流 LLM 节点共用；零依赖
 export * from "./llm-stop-reason";
+// 会话压缩加固批 1（2026-12-30，CH2）：摘要轮验收判定纯函数——按回合结局
+// 判 被停止 / 模型出错 / 被截断 / 没有正文 / 成功（裁定 R8 单份），桌面
+// chat.service 压缩轮与无头端 ChatRunnerService.compact 同源消费；零依赖
+export * from "./compaction-verdict";
 // 输出长度上限：聊天流的回调追踪器（挂 streamEvents callbacks，只读）
 export * from "./agent-stop-reason";
 export * from "./agent-chunk-emitter";

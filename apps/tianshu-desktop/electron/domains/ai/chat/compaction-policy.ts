@@ -52,7 +52,8 @@ export interface CompactionPolicy {
   ): { ineffectiveNotice: boolean };
   recordFailure(sessionId: number, reason: CompactionFailureReason): void;
   recordAborted(sessionId: number): void;
-  /** 手动压缩成功：清失败计数 / 退避 / 暂停，写冷却基线 */
+  /** 手动压缩成功：清失败计数 / 退避 / 暂停，写冷却基线；压到有效时复位
+   *  压缩无效标记（之后自动压缩再无效时重新提示一次） */
   recordManualSuccess(
     sessionId: number,
     after: CompactionProbe | undefined,
@@ -177,6 +178,18 @@ function settleSuccess(
   return state;
 }
 
+/** 「压到有效 ⇒ 复位无效标记」：压缩后成本 < 80% 窗口就是重新有效——已提示
+ *  标记复位，之后再进入无效态时重新提示一次。探测缺席（判不出有效无效）或
+ *  仍无效：标记不动 */
+function regainsEffective(
+  state: SessionState,
+  after: CompactionProbe | undefined,
+): void {
+  if (after && isBelowThreshold(after)) {
+    state.ineffectiveNotified = false;
+  }
+}
+
 /** 「压缩无效」按进入无效态触发（CH4）：压缩后成本仍 ≥ 80% 窗口 = 无效；
  *  已提示过不再提示，直到某次压缩重新有效——再进入时再提示一次。探测
  *  失败判不出有效无效：标记不动、不提示 */
@@ -184,11 +197,8 @@ function entersIneffective(
   state: SessionState,
   after: CompactionProbe | undefined,
 ): boolean {
-  if (!after) {
-    return false;
-  }
-  if (isBelowThreshold(after)) {
-    state.ineffectiveNotified = false;
+  if (!after || isBelowThreshold(after)) {
+    regainsEffective(state, after);
     return false;
   }
   if (state.ineffectiveNotified) {
@@ -221,9 +231,7 @@ function manualSuccess(
 ): void {
   const state = settleSuccess(states, sessionId, after);
   state.paused = undefined;
-  if (after && isBelowThreshold(after)) {
-    state.ineffectiveNotified = false;
-  }
+  regainsEffective(state, after);
 }
 
 /** 每会话一份内存态的策略实例（ChatService 构造时建一个） */

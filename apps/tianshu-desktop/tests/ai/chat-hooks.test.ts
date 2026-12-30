@@ -468,6 +468,29 @@ describe("压缩轮", () => {
     expect(internals.aborts.get(1)).toBe(abort);
   });
 
+  it("摘要轮被截断：判 truncated、提示原因、本轮落的行回滚、不回填", async () => {
+    const { internals, service, sessions } = makeService();
+    orchestrator.compactOutcome = {
+      blocks: [{ type: "text", text: "半截", truncated: true }],
+      savedMessageId: 5,
+      aborted: false,
+    };
+    // 手动压缩的完整链路：compact() 校验 → 压缩轮 → 结算（失败经 notice 提示）
+    await expect(service.compact(1, 1)).resolves.toBeUndefined();
+    expect(sessions.updateSummary).not.toHaveBeenCalled();
+    expect(prismaStub.message.deleteMany).toHaveBeenCalledWith({
+      where: { sessionId: 1, id: { gte: 2 } },
+    });
+    expect(chatTap.emitChatChunk).toHaveBeenCalledWith(1, {
+      type: "notice",
+      code: "COMPACT_FAILED",
+      level: "error",
+      reason: "truncated",
+    });
+    // 槽位最终清理归 compact()
+    expect(internals.aborts.has(1)).toBe(false);
+  });
+
   it("压缩态写入后的留痕与通知抛错：不回滚、仍判成功（改判范围只有写 summary 这一步）", async () => {
     const { internals, sessions } = makeService();
     fakeTranscripts.recordCompact.mockImplementationOnce(() => {

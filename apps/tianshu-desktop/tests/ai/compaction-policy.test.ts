@@ -223,6 +223,17 @@ describe("停止暂停与手动恢复（CH4 / CH6）", () => {
     ).toBe(true);
   });
 
+  it("手动压完仍无效不复位已提示标记：已提示 → 手动压完仍 ≥ 80% → 自动仍无效 → 不再提示", () => {
+    const policy = createCompactionPolicy();
+    expect(
+      policy.recordSuccess(1, over({ cost: 8500 })).ineffectiveNotice,
+    ).toBe(true);
+    policy.recordManualSuccess(1, over({ cost: 8500 }));
+    expect(
+      policy.recordSuccess(1, over({ cost: 8500 })).ineffectiveNotice,
+    ).toBe(false);
+  });
+
   it("手动成功后探测失败（after 缺席）：判不出有效无效，「压缩无效」已提示标记不动", () => {
     const policy = createCompactionPolicy();
     policy.recordSuccess(1, over({ cost: 8500 }));

@@ -402,15 +402,6 @@ interface TurnRequest {
   stop?: StopEvaluation;
 }
 
-/** 单轮发送体的回执（会话压缩加固批 1，CH2 / CH3）：指令 / 用户消息行 id
- *  （失败的摘要轮据此回滚；替身库不带 id 时 undefined）+ 本轮结局。result
- *  为 undefined 只出现在编排器替身不交回结局的测试里——生产里编排器要么
- *  交回结局、要么抛错（抛错时没有回执，走调用方的异常路径） */
-type SendRoundOutcome = {
-  userMessageId: number | undefined;
-  result: TurnResult | undefined;
-};
-
 /** 压缩触发来源：manual = /compact 指令 / IPC；auto = send 预算检测 */
 type CompactTrigger = "manual" | "auto";
 
@@ -1216,12 +1207,11 @@ export default class ChatService {
   }
 
   /**
-   * 单轮发送体（send 与压缩摘要轮共用，调用方已注册 abort）：会话校验 →
-   * 请求级模型选择 → 请求级上下文拼进本轮参数（调用方 systemContext 接
-   * hook 的 additionalContext，仅本轮——UserPromptSubmit 已在 send() 评估，
-   * 拦截 = 不进这里，此处只做拼接；落库轮与流式轮共用同一份）→ 用户消息
-   * 落库 → 流式执行与持久化。回执（会话压缩加固批 1，CH2 / CH3 管道）：
-   * 指令行 id 供失败的摘要轮回滚定位范围、本轮结局供摘要轮验收
+   * 单轮发送体（send 用，调用方已注册 abort；压缩摘要轮不经这里——它自己
+   * 持久化指令行取行 id）：会话校验 → 请求级模型选择 → 请求级上下文拼进本轮
+   * 参数（调用方 systemContext 接 hook 的 additionalContext，仅本轮——
+   * UserPromptSubmit 已在 send() 评估，拦截 = 不进这里，此处只做拼接；落库
+   * 轮与流式轮共用同一份）→ 用户消息落库 → 流式执行与持久化
    */
   private async sendRound(
     params: ChatSendParams,
@@ -1230,18 +1220,15 @@ export default class ChatService {
     abort: AbortController,
     turnKind: TurnKind = "send",
     hookContext?: string,
-  ): Promise<SendRoundOutcome> {
+  ): Promise<void> {
     const session = await this.assertSessionSendable(params.sessionId, userId);
     await this.applyRequestModel(params, userId);
     const turn: ChatSendParams = {
       ...params,
       systemContext: joinContextParts(params.systemContext, hookContext),
     };
-    const userMessageId = await this.persistUserTurn(turn, session, userId);
-    return {
-      userMessageId,
-      result: await this.streamRound(turn, userId, abort, sender, turnKind),
-    };
+    await this.persistUserTurn(turn, session, userId);
+    await this.streamRound(turn, userId, abort, sender, turnKind);
   }
 
   /** 请求级模型选择写入会话当前值（会话记住上次选择，spec §4.2） */
@@ -1259,11 +1246,10 @@ export default class ChatService {
   }
 
   /**
-   * 指令 / 用户消息落库（自 sendRound 拆出——压缩轮的调用方需要指令行 id
-   * 才能回滚，而编排器抛错时 sendRound 没有返回值，R5）：图片块 →
+   * 指令 / 用户消息落库（send 的用户消息与压缩指令行共用）：图片块 →
    * appendMessage → 首条消息自动起标题。params.systemContext 须已是拼好的
-   * 请求级上下文（sendRound 负责；压缩指令轮没有）。返回落库行 id（替身库
-   * 不带 id 时 undefined——失败的摘要轮无从定位回滚范围）
+   * 请求级上下文（sendRound 负责；压缩指令轮没有）。返回落库行 id——压缩轮
+   * 据此定位失败回滚的范围（替身库不带 id 时 undefined，回滚无从定位）
    */
   private async persistUserTurn(
     params: ChatSendParams,
@@ -1304,9 +1290,9 @@ export default class ChatService {
     return serializeBlocks(userTurnBlocks(params, imageBlocks));
   }
 
-  /** 编排包装的固定参数调用点（sendRound 用：maxSteps / resume 缺省）：会话、
-   *  请求级参数与请求级上下文（systemContext 已拼好）都取自 params；回传首轮
-   *  的回合结局（CH2） */
+  /** 编排包装的固定参数调用点（sendRound 与压缩摘要轮共用：maxSteps / resume
+   *  缺省）：会话、请求级参数与请求级上下文（systemContext 已拼好）都取自
+   *  params；回传首轮的回合结局（摘要轮据此验收） */
   private async streamRound(
     params: ChatSendParams,
     userId: number,
@@ -1361,7 +1347,9 @@ export default class ChatService {
    * 判定（CH4：不到阈值 / 可压缩正文不足 / 本会话已暂停 / 退避期内 / 冷却带
    * 内，命中即不压）→ 压缩轮 → 结算（基线、退避、暂停与 notice 提示）。
    * 压缩失败 / 被停止不挡原发送——退避与暂停记进策略，硬截兜底在包内
-   * runChatStream 的 truncateHistory 环节
+   * runChatStream 的 truncateHistory 环节。摘要指令轮豁免（防递归）；探测失败
+   * （归档 / 未配模型 / 未配窗口）不挡原发送；探测期间被「停止」同样不压——
+   * 否则仍会落指令行、触发 PreCompact、弹「已暂停」（用户按的就是不想压）
    */
   private async autoCompactIfBudgeted(
     params: ChatSendParams,
@@ -1370,13 +1358,14 @@ export default class ChatService {
     abort: AbortController,
   ): Promise<void> {
     const { sessionId } = params;
-    // 摘要指令轮豁免（防递归）；探测失败（归档 / 未配模型 / 未配窗口）不挡原发送
     if (isCompactDirective(params.content)) {
       return;
     }
     const probe = await this.probeSendCost(params, userId);
-    const decision = probe && this.compactionPolicy.decide(sessionId, probe);
-    if (!decision || decision.action !== "compact") {
+    if (!probe || abort.signal.aborted) {
+      return;
+    }
+    if (this.compactionPolicy.decide(sessionId, probe).action !== "compact") {
       return;
     }
     const verdict = await this.autoCompactRound(params, userId, sender, abort);

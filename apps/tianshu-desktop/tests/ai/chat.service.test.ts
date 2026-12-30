@@ -314,6 +314,8 @@ import {
 } from "./helpers/scripted-chat-model";
 import { onChatChunk } from "../../electron/domains/face/chat-tap";
 import { latestPendingChatTurn } from "../../electron/domains/ai/orchestration/checkpoint-store";
+import { hooks } from "../../electron/domains/ai/hooks/hook-service";
+import { sessionTranscripts } from "../../electron/domains/ai/chat/session-transcript";
 import type { CompactionProbe } from "../../electron/domains/ai/chat/compaction-policy";
 import type { SessionRepository } from "../../electron/domains/ai/chat/session.repo";
 import {
@@ -3548,6 +3550,123 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
       "用户问题",
     ]);
     expect(sessions.updateSummary).toHaveBeenCalledTimes(1);
+  });
+
+  it("探测期间被「停止」：不压——不落指令行、不触发 PreCompact、不提示、不暂停，原发送照常收尾", async () => {
+    const { sessions, service, setModelRow } = makeAutoService();
+    setModelRow(10000);
+    // 首次发送的探测超限但「停止」落在探测期间（原发送带着已中止的信号跑
+    // 空轮、不消费脚本）；第二次发送照常探测 → 压缩 → 回答
+    useScriptedModel("摘要内容", "回答2");
+    const internal = service as unknown as {
+      aborts: Map<number, AbortController>;
+    };
+    const probe = vi.spyOn(
+      service as unknown as {
+        probeSendCost(
+          params: { sessionId: number; content: string },
+          userId: number,
+        ): Promise<CompactionProbe | null>;
+      },
+      "probeSendCost",
+    );
+    probe.mockImplementationOnce(async () => {
+      internal.aborts.get(1)?.abort();
+      return {
+        cost: 9000,
+        contextWindow: 10000,
+        historyTokens: 5000,
+        modelKey: "openai-compatible:m:10000",
+      };
+    });
+    const preCompact = vi.spyOn(hooks(), "preCompact");
+    const emitted = emittedNotices();
+    try {
+      await service.send({ sessionId: 1, content: "用户问题" }, 1);
+      // 不压：没有指令行、没有 PreCompact、没有提示、不回填
+      expect(persistedTextsOf(sessions, "user")).toEqual(["用户问题"]);
+      expect(preCompact).not.toHaveBeenCalled();
+      expect(emitted.notices).toEqual([]);
+      expect(sessions.updateSummary).not.toHaveBeenCalled();
+      // 不暂停：修复前这一轮会被判「被停止」记进策略，之后的超限发送不再自动压
+      await service.send({ sessionId: 1, content: "问题2" }, 1);
+      expect(persistedTextsOf(sessions, "user")).toEqual([
+        "用户问题",
+        AUTO_COMPACT_DIRECTIVE,
+        "问题2",
+      ]);
+      expect(sessions.updateSummary).toHaveBeenCalledTimes(1);
+      expect(preCompact).toHaveBeenCalledWith(
+        expect.objectContaining({ sessionId: 1, trigger: "auto" }),
+      );
+    } finally {
+      emitted.off();
+      preCompact.mockRestore();
+      probe.mockRestore();
+    }
+  });
+
+  it("回滚删行抛错：只记日志、不做转录对账、失败提示照发、原发送照常进行", async () => {
+    const { sessions, service, setModelRow } = makeAutoService();
+    setModelRow(10000);
+    useScriptedTurns(failingSummary(), "回答");
+    prismaStub.messageDeleteMany.mockRejectedValueOnce(new Error("DB 删失败"));
+    const warnSpy = vi.spyOn(Log, "warn").mockImplementation(() => {});
+    const transcripts = sessionTranscripts();
+    const sync = vi
+      .spyOn(transcripts, "sync")
+      .mockImplementation(async () => null);
+    const emitted = emittedNotices();
+    try {
+      await expect(
+        service.send({ sessionId: 1, content: "用户问题" }, 1),
+      ).resolves.toBeUndefined();
+      expect(prismaStub.messageDeleteMany).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining("压缩回滚删行失败"),
+        expect.any(Error),
+      );
+      // 删行都没成功，不对账（库里的行还在）
+      expect(sync).not.toHaveBeenCalled();
+      expect(emitted.notices).toEqual([
+        expect.objectContaining({
+          type: "notice",
+          code: "AUTO_COMPACT_FAILED",
+          reason: "modelError",
+        }),
+      ]);
+    } finally {
+      emitted.off();
+      sync.mockRestore();
+      warnSpy.mockRestore();
+    }
+    expect(persistedTextsOf(sessions, "user")).toEqual([
+      AUTO_COMPACT_DIRECTIVE,
+      "用户问题",
+    ]);
+    expect(persistedTextsOf(sessions, "assistant")).toEqual(["半截", "回答"]);
+    expect(
+      (service as unknown as { aborts: Map<number, unknown> }).aborts.has(1),
+    ).toBe(false);
+  });
+
+  it("自动路径的触发来源是 auto：PreCompact 与转录 compact_boundary 都带 trigger auto", async () => {
+    const { sessions, service, setModelRow } = makeAutoService();
+    setModelRow(10000);
+    useScriptedModel("摘要内容", "回答");
+    const preCompact = vi.spyOn(hooks(), "preCompact");
+    const recordCompact = vi.spyOn(sessionTranscripts(), "recordCompact");
+    try {
+      await service.send({ sessionId: 1, content: "用户问题" }, 1);
+      expect(sessions.updateSummary).toHaveBeenCalledTimes(1);
+      expect(preCompact).toHaveBeenCalledWith(
+        expect.objectContaining({ sessionId: 1, trigger: "auto" }),
+      );
+      expect(recordCompact).toHaveBeenCalledWith(1, "auto");
+    } finally {
+      preCompact.mockRestore();
+      recordCompact.mockRestore();
+    }
   });
 
   it("压缩轮摘要落库抛错：回滚期间注册在场、原发送期间注册不缺位（spec §19 项 2）", async () => {

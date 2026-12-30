@@ -3,7 +3,7 @@ import { useRouter } from "expo-router";
 import { useTranslation } from "react-i18next";
 import { FlatList, Pressable, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { History, MessageSquarePlus } from "lucide-react-native";
+import { History, MessageSquarePlus, UsersRound } from "lucide-react-native";
 import type { GraphRecord, TaskRecord } from "@tianshu/protocol";
 
 import { AutomationCard } from "@/components/AutomationCard";
@@ -38,6 +38,8 @@ export default function OrchestrationScreen() {
   const activeConnId = useConnectionsStore((s) => s.activeConnId);
   const capabilities = useConnectionCapabilities(activeConnId);
   const hasGraph = capabilities?.includes("graph") ?? false;
+  // 团队工作流库入口（graphLibrary 能力门控——未知不视为具备，桌面先例）
+  const hasTeamLibrary = capabilities?.includes("graphLibrary") ?? false;
 
   const graphs = useOrchestrationStore((s) => s.graphs);
   const graphsLoading = useOrchestrationStore((s) => s.graphsLoading);
@@ -152,6 +154,25 @@ export default function OrchestrationScreen() {
     </View>
   );
 
+  /** graphs 段头：团队工作流库入口（graphLibrary 能力门控——无头端升级
+   *  后 server.connected 自愈出现） */
+  const graphsHeader = (
+    <View className="flex-row items-center justify-end px-1 pb-2 pt-1">
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={t("orchestration:teamLibrary.title")}
+        onPress={() => router.push("/team-library")}
+        hitSlop={8}
+        className="rounded-full p-1"
+        style={({ pressed }) => ({
+          backgroundColor: pressed ? colors.subtle : "transparent",
+        })}
+      >
+        <UsersRound size={17} color={colors.primary} />
+      </Pressable>
+    </View>
+  );
+
   return (
     <SafeAreaView style={{ flex: 1 }} edges={["bottom"]}>
       <View className="flex-1 bg-grouped dark:bg-black">
@@ -213,7 +234,13 @@ export default function OrchestrationScreen() {
             borderRadius: 16,
           }}
           ListEmptyComponent={renderEmpty}
-          ListHeaderComponent={activeTab === "tasks" ? automationHeader : null}
+          ListHeaderComponent={
+            activeTab === "tasks"
+              ? automationHeader
+              : hasTeamLibrary
+                ? graphsHeader
+                : null
+          }
         />
       </View>
     </SafeAreaView>

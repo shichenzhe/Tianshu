@@ -229,6 +229,17 @@ describe("notice 详情行规则（CH5）", () => {
     expect(descriptionText(options)).toBe("chat:notices.hints.ineffective");
   });
 
+  it("COMPACT_NOT_NEEDED：info 级 toast，详情是出路提示", () => {
+    const { emit } = mount();
+
+    emit({ type: "notice", code: "COMPACT_NOT_NEEDED", level: "info" });
+
+    expect(toastMock.info).toHaveBeenCalledTimes(1);
+    const [title, options] = toastMock.info.mock.calls[0];
+    expect(title).toBe("chat:notices.COMPACT_NOT_NEEDED");
+    expect(descriptionText(options)).toBe("chat:notices.hints.notNeeded");
+  });
+
   it("失败：只有原因、没有 detail 时详情只有原因一行", () => {
     const { emit } = mount();
 

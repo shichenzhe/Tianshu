@@ -10,7 +10,7 @@
  * 双语（zh-CN/en-US）同断言。
  * 会话压缩加固批 1（CH5）起同文件另守 chat:notices.*：提示码
  * CHAT_NOTICE_CODES 与失败原因 COMPACTION_FAILURE_REASONS 对两份语言包
- * 双向断言，并钉住 notices 子树的深层键集（hints 两个出路提示不在任何
+ * 双向断言，并钉住 notices 子树的深层键集（hints 的出路提示不在任何
  * 词表里，只靠这条钉住）。
  */
 import { describe, expect, it } from "vitest";
@@ -114,13 +114,15 @@ describe("chat 提示码 ↔ i18n", () => {
     },
   );
 
-  it("两份语言包 notices 子树深层键集相同（含 hints 两个出路提示）", () => {
+  it("两份语言包 notices 子树深层键集相同（含 hints 的出路提示）", () => {
     const expected = [
       "AUTO_COMPACT_FAILED",
       "AUTO_COMPACT_INEFFECTIVE",
       "AUTO_COMPACT_STOPPED",
       "COMPACT_FAILED",
+      "COMPACT_NOT_NEEDED",
       "hints.ineffective",
+      "hints.notNeeded",
       "hints.resume",
       "reasons.empty",
       "reasons.exception",

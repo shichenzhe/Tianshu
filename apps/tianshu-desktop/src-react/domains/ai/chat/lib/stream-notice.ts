@@ -1,6 +1,7 @@
 /**
  * 流式 notice chunk → 渲染层提示（会话压缩加固批 1，CH5）：主进程在自动
- * 压缩失败 / 被停止 / 压缩无效 / 手动压缩失败时下发 `{ type: "notice" }`
+ * 压缩失败 / 被停止 / 压缩无效 / 手动压缩失败 / 手动压缩没有可摘要的内容
+ * 时下发 `{ type: "notice" }`
  * chunk（经既有流式通道原样透传——本地 IPC、远程主机、中继同一条路），
  * 此处按 code 出 toast：标题 chat:notices.<code>；详情行 = 失败类的原因
  * chat:notices.reasons.<reason> 与原始错误 detail（依次换行），或出路提示
@@ -52,8 +53,9 @@ const failureLines: DetailLines = (chunk, t) => [
   chunk.detail,
 ];
 
-/** 各提示码的详情行来源：失败类 = 原因 + 原始错误；被停止 / 压缩无效 =
- *  出路提示（Record 按 ChatNoticeCode 取全——新增提示码不给出路即编译期报错） */
+/** 各提示码的详情行来源：失败类 = 原因 + 原始错误；被停止 / 压缩无效 /
+ *  不需要压缩 = 出路提示（Record 按 ChatNoticeCode 取全——新增提示码不给
+ *  出路即编译期报错） */
 const DETAIL_LINES: Record<ChatNoticeCode, DetailLines> = {
   AUTO_COMPACT_FAILED: failureLines,
   COMPACT_FAILED: failureLines,
@@ -61,6 +63,7 @@ const DETAIL_LINES: Record<ChatNoticeCode, DetailLines> = {
   AUTO_COMPACT_INEFFECTIVE: (_chunk, t) => [
     t("chat:notices.hints.ineffective"),
   ],
+  COMPACT_NOT_NEEDED: (_chunk, t) => [t("chat:notices.hints.notNeeded")],
 };
 
 /** 详情 = 详情行的非空白项依次换行；一行都没有返回 undefined（toast 不带详情） */

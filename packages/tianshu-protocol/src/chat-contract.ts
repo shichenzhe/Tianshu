@@ -350,7 +350,8 @@ export const REDACTED_SECRET = "__REDACTED__";
 /**
  * 流式 notice chunk 的提示码（会话压缩加固批 1，CH5；裁定 R6：词表放
  * 协议包单处声明）——主进程在自动压缩失败 / 被停止 / 压缩无效 / 手动
- * 压缩失败时经 `{ type: "notice" }` chunk 下发；桌面渲染层按
+ * 压缩失败时经 `{ type: "notice" }` chunk 下发；手动压缩没有可摘要的内容
+ * 时下发 COMPACT_NOT_NEEDED（info）。桌面渲染层按
  * chat:notices.<code> 出 toast，不在本表的码（对端版本更新）静默忽略
  */
 export const CHAT_NOTICE_CODES = [
@@ -358,6 +359,7 @@ export const CHAT_NOTICE_CODES = [
   "AUTO_COMPACT_STOPPED",
   "AUTO_COMPACT_INEFFECTIVE",
   "COMPACT_FAILED",
+  "COMPACT_NOT_NEEDED",
 ] as const;
 export type ChatNoticeCode = (typeof CHAT_NOTICE_CODES)[number];
 

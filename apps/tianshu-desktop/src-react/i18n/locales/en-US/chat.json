@@ -316,6 +316,7 @@
     "AUTO_COMPACT_STOPPED": "Auto-compaction stopped; it is paused for this session",
     "AUTO_COMPACT_INEFFECTIVE": "Context is still near the limit after compaction",
     "COMPACT_FAILED": "Compaction failed; the context was left unchanged",
+    "COMPACT_NOT_NEEDED": "No compaction needed",
     "reasons": {
       "modelError": "The model call failed",
       "truncated": "The summary hit the output length limit — raise the output limit and try again",
@@ -324,7 +325,8 @@
     },
     "hints": {
       "resume": "Run /compact once successfully to resume; switching the model or context window also resets it",
-      "ineffective": "Tool definitions, the system prompt and the output limit take up most of the window: trim tools or the system prompt, or use a model with a larger context window"
+      "ineffective": "Tool definitions, the system prompt and the output limit take up most of the window: trim tools or the system prompt, or use a model with a larger context window",
+      "notNeeded": "The conversation is short enough that the recent messages are left verbatim for the model"
     }
   },
   "settings": {

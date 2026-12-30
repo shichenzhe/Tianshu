@@ -892,15 +892,23 @@ export class SessionRepository {
   /**
    * /compact 会话压缩(v8):summary 为空串/null 即清压缩态;
    * upToId 为覆盖到的最后一条消息 id(后续上下文只取其后)
+   * 保留窗口(CH11):kept 给出时一次写四列——(fromId, toId] 的原文压缩后仍回
+   * 模型历史;kept 缺席即两列置 null(清态路径与改动前的三参调用不必改)
    */
   async updateSummary(
     id: number,
     summary: string | null,
     compactedUpToId: number | null,
+    kept?: { fromId: number; toId: number },
   ): Promise<void> {
     await prisma.session.update({
       where: { id },
-      data: { summary, compactedUpToId },
+      data: {
+        summary,
+        compactedUpToId,
+        compactedKeptFromId: kept?.fromId ?? null,
+        compactedKeptToId: kept?.toId ?? null,
+      },
     });
   }
 

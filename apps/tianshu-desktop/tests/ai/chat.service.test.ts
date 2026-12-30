@@ -36,17 +36,31 @@ type MessageDeleteManyArgs = {
     id: { in: number[] } | { gte: number };
   };
 };
+/** message.findMany 的 id 区间（prisma 语义：gt 开区间下界 / lte 闭区间上界） */
+type MessageIdRange = { gt?: number; lte?: number };
 type MessageFindManyArgs = {
   where?: {
     sessionId?: number;
     role?: string | { not?: string };
     error?: null;
+    /** 顶层 id 区间（未压缩视图无此键；压缩点下推为 { gt }） */
+    id?: MessageIdRange;
+    /** 保留窗口（CH11）：任一分支命中即返回——分支是 id 区间 */
+    OR?: Array<{ id?: MessageIdRange }>;
   };
   /** prisma 语义：orderBy 为顶层字段（兼容旧形态 where.orderBy） */
-  orderBy?: { createdAt?: "asc" | "desc" };
+  orderBy?: { id?: "asc" | "desc"; createdAt?: "asc" | "desc" };
   take?: number;
   select?: { blocks?: boolean };
 };
+
+/** 行是否落在 id 区间内（gt / lte 任一缺席即不限）：顶层 id 与 OR 各分支共用 */
+const inIdRange = (
+  row: { id: number },
+  range: MessageIdRange | undefined,
+): boolean =>
+  (range?.gt === undefined || row.id > range.gt) &&
+  (range?.lte === undefined || row.id <= range.lte);
 
 // runChatStream 为纯函数；屏蔽 prisma-client 模块初始化对 electron app 路径的依赖。
 // prismaStub 供自动标题守卫测试注入 message.findMany 结果（既有 runChatStream 测试不触 prisma 方法）
@@ -75,7 +89,8 @@ const prismaStub = {
    * message.findMany 读通道：模拟 prisma 查询语义（where 过滤 / orderBy /
    * take / select 投影），守卫测试断言查询参数用；无参形态退化为全量返回。
    * orderBy 为 args 顶层字段（prisma 语义）；role 支持等值与 { not } 形态
-   * （compact 摘要回填按 role=assistant 倒序取末条）
+   * （compact 摘要回填按 role=assistant 倒序取末条）；id 认顶层区间与 OR
+   * 分支（压缩点下推 / 保留窗口，CH11），区间判定共用 inIdRange
    */
   messageFindMany: vi.fn<(args?: MessageFindManyArgs) => Promise<unknown>>(
     async (args) => {
@@ -88,7 +103,9 @@ const prismaStub = {
             (typeof where.role === "string"
               ? row.role === where.role
               : !where.role?.not || row.role !== where.role.not) &&
-            (!("error" in where) || row.error === where.error),
+            (!("error" in where) || row.error === where.error) &&
+            inIdRange(row, where.id) &&
+            (!where.OR || where.OR.some((branch) => inIdRange(row, branch.id))),
         )
         // id 自增与 createdAt 同向，以 id 代理排序（orderBy 为 args 顶层，
         // 兼容旧形态嵌在 where 内的调用；2026-11-01 审查快修后生产消息
@@ -1011,12 +1028,14 @@ describe("ChatService.editAndResend（编辑重发）", () => {
     expect(prismaStub.messageDeleteMany).not.toHaveBeenCalled();
   });
 
-  it("压缩点在被删尾部 → 摘要失效清空", async () => {
+  it("压缩点在被删尾部 → 摘要与保留窗口一并清空", async () => {
     prismaStub.messages = fourChatRows();
     const { sessions, service } = makeService({ compactedUpToId: 4 });
     await expect(service.editAndResend(1, 1, 3, "改")).rejects.toThrow(
       "NO_MODEL",
     );
+    // 清态路径仍是三参（kept 缺席即仓储把保留窗口两列置 null——仓储真身的
+    // 落库载荷钉在 tests/ai/session-repo.test.ts 的 updateSummary 用例）
     expect(sessions.updateSummary).toHaveBeenCalledWith(1, null, null);
   });
 
@@ -3932,6 +3951,128 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
     );
     expect(wheres).toContainEqual({ sessionId: 1 });
     expect(wheres).toContainEqual({ sessionId: 1, id: { gt: 2 } });
+  });
+
+  /** 问答种子（id 1..count，user / assistant 交替）：保留窗口用例按 id 钉回喂面 */
+  const seedRows = (count = 8) =>
+    Array.from({ length: count }, (_, i) => ({
+      id: i + 1,
+      sessionId: 1,
+      role: i % 2 === 0 ? "user" : "assistant",
+      blocks: JSON.stringify([{ type: "text", text: `行${i + 1}` }]),
+      error: null,
+    }));
+
+  /** 压缩态会话替身（压缩点 6 + 摘要）；保留窗口两列由用例给定 */
+  const useKeptWindowSession = async (
+    sessions: ReturnType<typeof makeAutoService>["sessions"],
+    kept: {
+      compactedKeptFromId: number | null;
+      compactedKeptToId: number | null;
+    },
+  ) => {
+    sessions.getSession.mockResolvedValue({
+      ...(await sessions.getSession()),
+      compactedUpToId: 6,
+      summary: "摘要",
+      ...kept,
+    });
+  };
+
+  /** 首次模型调用收到的对话消息（system 除外）里出现的「行N」标记，按出现序
+   *  ——回喂历史的 id 面（时间行只加在 user 行头部，不影响标记） */
+  const fedRows = (model: ReturnType<typeof useScriptedModel>): string[] =>
+    model.callsLog[0]!.messages.filter((m) => m.type !== "system")
+      .map((m) =>
+        typeof m.content === "string" ? m.content : JSON.stringify(m.content),
+      )
+      .flatMap((text) =>
+        [...text.matchAll(/行(\d+)/g)].map((m) => `行${m[1]}`),
+      );
+
+  /** 模型视图历史查询推到 SQL 的 where（按调用序） */
+  const historyWheres = () =>
+    prismaStub.messageFindMany.mock.calls.map((call) => call[0]?.where);
+
+  describe("模型历史带保留窗口（CH11）", () => {
+    beforeEach(() => {
+      prismaStub.messages = seedRows();
+    });
+
+    it("模型历史带保留窗口：压缩点之前的保留窗口里的消息也回到历史", async () => {
+      const { sessions, service, setModelRow } = makeAutoService();
+      setModelRow(1000000);
+      const model = useScriptedModel("回答");
+      await useKeptWindowSession(sessions, {
+        compactedKeptFromId: 3,
+        compactedKeptToId: 5,
+      });
+      await service.send({ sessionId: 1, content: "用户问题" }, 1);
+      // 范围 (3, 5] ∪ (6, ∞)：4、5 回到历史；1–3 只剩摘要，6（摘要行）不回喂
+      expect(fedRows(model)).toEqual(["行4", "行5", "行7", "行8"]);
+      // 读取范围下推到 SQL：压缩点之后 ∪ 保留窗口，两个分支
+      expect(historyWheres()).toContainEqual({
+        sessionId: 1,
+        OR: [{ id: { gt: 6 } }, { id: { gt: 3, lte: 5 } }],
+      });
+    });
+
+    it("再压缩：窗口下界落在上一次压缩点上——旧的指令行与摘要行不回到历史", async () => {
+      // 第二次压缩后：上一次的指令行（5）与摘要行（6 = 上一次压缩点）都在
+      // 窗口下界 6 之下（范围是开区间 (6, 9]），新的压缩点是 10
+      prismaStub.messages = seedRows(12);
+      const { sessions, service, setModelRow } = makeAutoService();
+      setModelRow(1000000);
+      const model = useScriptedModel("回答");
+      sessions.getSession.mockResolvedValue({
+        ...(await sessions.getSession()),
+        compactedUpToId: 10,
+        summary: "新摘要",
+        compactedKeptFromId: 6,
+        compactedKeptToId: 9,
+      });
+      await service.send({ sessionId: 1, content: "用户问题" }, 1);
+      // 范围 (6, 9] ∪ (10, ∞)：5、6 不回喂
+      expect(fedRows(model)).toEqual(["行7", "行8", "行9", "行11", "行12"]);
+    });
+
+    it.each([
+      [
+        "compactedKeptFromId",
+        { compactedKeptFromId: null, compactedKeptToId: 5 },
+      ],
+      [
+        "compactedKeptToId",
+        { compactedKeptFromId: 3, compactedKeptToId: null },
+      ],
+    ])(
+      "两个新列任一为空（存量会话）：历史只取压缩点之后——%s 为空",
+      async (_column, kept) => {
+        const { sessions, service, setModelRow } = makeAutoService();
+        setModelRow(1000000);
+        const model = useScriptedModel("回答");
+        await useKeptWindowSession(sessions, kept);
+        await service.send({ sessionId: 1, content: "用户问题" }, 1);
+        expect(fedRows(model)).toEqual(["行7", "行8"]);
+        // 与改动前逐字相同：顶层 id 区间、没有 OR
+        expect(historyWheres()).toContainEqual({ sessionId: 1, id: { gt: 6 } });
+      },
+    );
+
+    it.each([
+      ["窗口上界越过压缩点", { compactedKeptFromId: 3, compactedKeptToId: 9 }],
+      ["窗口为空区间", { compactedKeptFromId: 5, compactedKeptToId: 5 }],
+      ["窗口两端倒置", { compactedKeptFromId: 7, compactedKeptToId: 5 }],
+    ])("窗口与压缩点的次序不成立：按旧行为读——%s", async (_case, kept) => {
+      const { sessions, service, setModelRow } = makeAutoService();
+      setModelRow(1000000);
+      const model = useScriptedModel("回答");
+      await useKeptWindowSession(sessions, kept);
+      await service.send({ sessionId: 1, content: "用户问题" }, 1);
+      // 宁可不带窗口，也不把旧的指令行与摘要行（6）带回模型历史
+      expect(fedRows(model)).toEqual(["行7", "行8"]);
+      expect(historyWheres()).toContainEqual({ sessionId: 1, id: { gt: 6 } });
+    });
   });
 
   it("chat:compact handler 接线不变：IPC 直达手动压缩且指令无前缀", async () => {

@@ -127,4 +127,11 @@ export const MIGRATIONS: readonly Migration[] = [
     id: "graph-team-library",
     up: steps.ensureGraphTeamLibrary,
   },
+  // v24（会话压缩加固批 2，2026-12-31）：session 两个保留窗口列
+  // （compactedKeptFromId / compactedKeptToId）；只加列，不回填存量会话
+  {
+    version: 24,
+    id: "compaction-kept-window",
+    up: steps.ensureCompactionKeptWindow,
+  },
 ];

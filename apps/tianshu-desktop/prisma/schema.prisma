@@ -134,6 +134,10 @@ model session {
   projectId      Int?
   summary        String?
   compactedUpToId Int?
+  /// 保留窗口（会话压缩加固批 2，CH11）：压缩后仍回到模型历史的最近几轮原文，
+  /// 范围 (compactedKeptFromId, compactedKeptToId]；两列任一为空 = 旧行为（只取压缩点之后）
+  compactedKeptFromId Int?
+  compactedKeptToId   Int?
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
   lastMessageAt  DateTime?

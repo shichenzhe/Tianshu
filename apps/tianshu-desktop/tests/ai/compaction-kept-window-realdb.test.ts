@@ -1,0 +1,73 @@
+/**
+ * 迁移 v24 的两列经模型面写读（真库）：钉住「生成的 Prisma 客户端已随 schema 重新
+ * 生成」——替身测试与迁移重放都看不到「客户端不认识新列」这种漏。
+ */
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+// 失败即停闸（早于一切 import 的副作用）：数据根由 tests/setup.ts 指到临时目录——
+// 环境变量缺席时路径解析会落到真实的 ~/.tianshu
+const dataRoot = vi.hoisted(() => {
+  const root = process.env.TIANSHU_DATA_ROOT;
+  if (!root) {
+    throw new Error(
+      "真库测试要求 TIANSHU_DATA_ROOT 指向临时数据根（tests/setup.ts 负责）",
+    );
+  }
+  return root;
+});
+
+vi.mock("electron", () => ({
+  app: {
+    getPath: vi.fn(() => `${dataRoot}/electron-user-data`),
+    getAppPath: vi.fn(() => `${dataRoot}/electron-app`),
+    isPackaged: false,
+    getName: vi.fn(() => "tianshu"),
+    getVersion: vi.fn(() => "0.0.0-test"),
+    on: vi.fn(),
+  },
+  ipcMain: { handle: vi.fn(), on: vi.fn() },
+  BrowserWindow: { getAllWindows: () => [] },
+}));
+
+vi.mock("../../electron/commons/Log", () => ({
+  default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+}));
+
+import prisma from "../../electron/commons/prisma-client";
+import { Constants } from "../../electron/Constants";
+import { runMigrations } from "../../electron/infrastructure/migrations/runner";
+
+beforeAll(async () => {
+  await runMigrations(Constants.DATABASE_VERSION);
+});
+
+afterAll(async () => {
+  await prisma.$disconnect();
+});
+
+describe("v24 的两列（真库）", () => {
+  it("v24：session 的两列经模型面写读，缺省为 null", async () => {
+    const created = await prisma.session.create({ data: { workspaceId: 1 } });
+    expect(created).toMatchObject({
+      compactedKeptFromId: null,
+      compactedKeptToId: null,
+    });
+    const updated = await prisma.session.update({
+      where: { id: created.id },
+      data: { compactedKeptFromId: 3, compactedKeptToId: 6 },
+    });
+    expect(updated).toMatchObject({
+      compactedKeptFromId: 3,
+      compactedKeptToId: 6,
+    });
+  });
+
+  it("两列在库上", async () => {
+    const rows = await prisma.$queryRawUnsafe<Array<{ name: string }>>(
+      "SELECT name FROM pragma_table_info('session')",
+    );
+    expect(rows.map((row) => row.name)).toEqual(
+      expect.arrayContaining(["compactedKeptFromId", "compactedKeptToId"]),
+    );
+  });
+});

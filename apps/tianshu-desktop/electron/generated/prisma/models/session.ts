@@ -33,6 +33,8 @@ export type SessionAvgAggregateOutputType = {
   currentModelId: number | null
   projectId: number | null
   compactedUpToId: number | null
+  compactedKeptFromId: number | null
+  compactedKeptToId: number | null
   userId: number | null
   planItemId: number | null
   lastReadMessageId: number | null
@@ -48,6 +50,8 @@ export type SessionSumAggregateOutputType = {
   currentModelId: number | null
   projectId: number | null
   compactedUpToId: number | null
+  compactedKeptFromId: number | null
+  compactedKeptToId: number | null
   userId: number | null
   planItemId: number | null
   lastReadMessageId: number | null
@@ -69,6 +73,8 @@ export type SessionMinAggregateOutputType = {
   projectId: number | null
   summary: string | null
   compactedUpToId: number | null
+  compactedKeptFromId: number | null
+  compactedKeptToId: number | null
   createdAt: Date | null
   updatedAt: Date | null
   lastMessageAt: Date | null
@@ -93,6 +99,8 @@ export type SessionMaxAggregateOutputType = {
   projectId: number | null
   summary: string | null
   compactedUpToId: number | null
+  compactedKeptFromId: number | null
+  compactedKeptToId: number | null
   createdAt: Date | null
   updatedAt: Date | null
   lastMessageAt: Date | null
@@ -117,6 +125,8 @@ export type SessionCountAggregateOutputType = {
   projectId: number
   summary: number
   compactedUpToId: number
+  compactedKeptFromId: number
+  compactedKeptToId: number
   createdAt: number
   updatedAt: number
   lastMessageAt: number
@@ -137,6 +147,8 @@ export type SessionAvgAggregateInputType = {
   currentModelId?: true
   projectId?: true
   compactedUpToId?: true
+  compactedKeptFromId?: true
+  compactedKeptToId?: true
   userId?: true
   planItemId?: true
   lastReadMessageId?: true
@@ -152,6 +164,8 @@ export type SessionSumAggregateInputType = {
   currentModelId?: true
   projectId?: true
   compactedUpToId?: true
+  compactedKeptFromId?: true
+  compactedKeptToId?: true
   userId?: true
   planItemId?: true
   lastReadMessageId?: true
@@ -173,6 +187,8 @@ export type SessionMinAggregateInputType = {
   projectId?: true
   summary?: true
   compactedUpToId?: true
+  compactedKeptFromId?: true
+  compactedKeptToId?: true
   createdAt?: true
   updatedAt?: true
   lastMessageAt?: true
@@ -197,6 +213,8 @@ export type SessionMaxAggregateInputType = {
   projectId?: true
   summary?: true
   compactedUpToId?: true
+  compactedKeptFromId?: true
+  compactedKeptToId?: true
   createdAt?: true
   updatedAt?: true
   lastMessageAt?: true
@@ -221,6 +239,8 @@ export type SessionCountAggregateInputType = {
   projectId?: true
   summary?: true
   compactedUpToId?: true
+  compactedKeptFromId?: true
+  compactedKeptToId?: true
   createdAt?: true
   updatedAt?: true
   lastMessageAt?: true
@@ -332,6 +352,8 @@ export type SessionGroupByOutputType = {
   projectId: number | null
   summary: string | null
   compactedUpToId: number | null
+  compactedKeptFromId: number | null
+  compactedKeptToId: number | null
   createdAt: Date
   updatedAt: Date
   lastMessageAt: Date | null
@@ -379,6 +401,8 @@ export type sessionWhereInput = {
   projectId?: Prisma.IntNullableFilter<"session"> | number | null
   summary?: Prisma.StringNullableFilter<"session"> | string | null
   compactedUpToId?: Prisma.IntNullableFilter<"session"> | number | null
+  compactedKeptFromId?: Prisma.IntNullableFilter<"session"> | number | null
+  compactedKeptToId?: Prisma.IntNullableFilter<"session"> | number | null
   createdAt?: Prisma.DateTimeFilter<"session"> | Date | string
   updatedAt?: Prisma.DateTimeFilter<"session"> | Date | string
   lastMessageAt?: Prisma.DateTimeNullableFilter<"session"> | Date | string | null
@@ -403,6 +427,8 @@ export type sessionOrderByWithRelationInput = {
   projectId?: Prisma.SortOrderInput | Prisma.SortOrder
   summary?: Prisma.SortOrderInput | Prisma.SortOrder
   compactedUpToId?: Prisma.SortOrderInput | Prisma.SortOrder
+  compactedKeptFromId?: Prisma.SortOrderInput | Prisma.SortOrder
+  compactedKeptToId?: Prisma.SortOrderInput | Prisma.SortOrder
   createdAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
   lastMessageAt?: Prisma.SortOrderInput | Prisma.SortOrder
@@ -430,6 +456,8 @@ export type sessionWhereUniqueInput = Prisma.AtLeast<{
   projectId?: Prisma.IntNullableFilter<"session"> | number | null
   summary?: Prisma.StringNullableFilter<"session"> | string | null
   compactedUpToId?: Prisma.IntNullableFilter<"session"> | number | null
+  compactedKeptFromId?: Prisma.IntNullableFilter<"session"> | number | null
+  compactedKeptToId?: Prisma.IntNullableFilter<"session"> | number | null
   createdAt?: Prisma.DateTimeFilter<"session"> | Date | string
   updatedAt?: Prisma.DateTimeFilter<"session"> | Date | string
   lastMessageAt?: Prisma.DateTimeNullableFilter<"session"> | Date | string | null
@@ -454,6 +482,8 @@ export type sessionOrderByWithAggregationInput = {
   projectId?: Prisma.SortOrderInput | Prisma.SortOrder
   summary?: Prisma.SortOrderInput | Prisma.SortOrder
   compactedUpToId?: Prisma.SortOrderInput | Prisma.SortOrder
+  compactedKeptFromId?: Prisma.SortOrderInput | Prisma.SortOrder
+  compactedKeptToId?: Prisma.SortOrderInput | Prisma.SortOrder
   createdAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
   lastMessageAt?: Prisma.SortOrderInput | Prisma.SortOrder
@@ -486,6 +516,8 @@ export type sessionScalarWhereWithAggregatesInput = {
   projectId?: Prisma.IntNullableWithAggregatesFilter<"session"> | number | null
   summary?: Prisma.StringNullableWithAggregatesFilter<"session"> | string | null
   compactedUpToId?: Prisma.IntNullableWithAggregatesFilter<"session"> | number | null
+  compactedKeptFromId?: Prisma.IntNullableWithAggregatesFilter<"session"> | number | null
+  compactedKeptToId?: Prisma.IntNullableWithAggregatesFilter<"session"> | number | null
   createdAt?: Prisma.DateTimeWithAggregatesFilter<"session"> | Date | string
   updatedAt?: Prisma.DateTimeWithAggregatesFilter<"session"> | Date | string
   lastMessageAt?: Prisma.DateTimeNullableWithAggregatesFilter<"session"> | Date | string | null
@@ -509,6 +541,8 @@ export type sessionCreateInput = {
   projectId?: number | null
   summary?: string | null
   compactedUpToId?: number | null
+  compactedKeptFromId?: number | null
+  compactedKeptToId?: number | null
   createdAt?: Date | string
   updatedAt?: Date | string
   lastMessageAt?: Date | string | null
@@ -533,6 +567,8 @@ export type sessionUncheckedCreateInput = {
   projectId?: number | null
   summary?: string | null
   compactedUpToId?: number | null
+  compactedKeptFromId?: number | null
+  compactedKeptToId?: number | null
   createdAt?: Date | string
   updatedAt?: Date | string
   lastMessageAt?: Date | string | null
@@ -556,6 +592,8 @@ export type sessionUpdateInput = {
   projectId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   summary?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   compactedUpToId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  compactedKeptFromId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  compactedKeptToId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   lastMessageAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
@@ -580,6 +618,8 @@ export type sessionUncheckedUpdateInput = {
   projectId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   summary?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   compactedUpToId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  compactedKeptFromId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  compactedKeptToId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   lastMessageAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
@@ -604,6 +644,8 @@ export type sessionCreateManyInput = {
   projectId?: number | null
   summary?: string | null
   compactedUpToId?: number | null
+  compactedKeptFromId?: number | null
+  compactedKeptToId?: number | null
   createdAt?: Date | string
   updatedAt?: Date | string
   lastMessageAt?: Date | string | null
@@ -627,6 +669,8 @@ export type sessionUpdateManyMutationInput = {
   projectId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   summary?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   compactedUpToId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  compactedKeptFromId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  compactedKeptToId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   lastMessageAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
@@ -651,6 +695,8 @@ export type sessionUncheckedUpdateManyInput = {
   projectId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   summary?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   compactedUpToId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  compactedKeptFromId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  compactedKeptToId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   lastMessageAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
@@ -675,6 +721,8 @@ export type sessionCountOrderByAggregateInput = {
   projectId?: Prisma.SortOrder
   summary?: Prisma.SortOrder
   compactedUpToId?: Prisma.SortOrder
+  compactedKeptFromId?: Prisma.SortOrder
+  compactedKeptToId?: Prisma.SortOrder
   createdAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
   lastMessageAt?: Prisma.SortOrder
@@ -693,6 +741,8 @@ export type sessionAvgOrderByAggregateInput = {
   currentModelId?: Prisma.SortOrder
   projectId?: Prisma.SortOrder
   compactedUpToId?: Prisma.SortOrder
+  compactedKeptFromId?: Prisma.SortOrder
+  compactedKeptToId?: Prisma.SortOrder
   userId?: Prisma.SortOrder
   planItemId?: Prisma.SortOrder
   lastReadMessageId?: Prisma.SortOrder
@@ -714,6 +764,8 @@ export type sessionMaxOrderByAggregateInput = {
   projectId?: Prisma.SortOrder
   summary?: Prisma.SortOrder
   compactedUpToId?: Prisma.SortOrder
+  compactedKeptFromId?: Prisma.SortOrder
+  compactedKeptToId?: Prisma.SortOrder
   createdAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
   lastMessageAt?: Prisma.SortOrder
@@ -738,6 +790,8 @@ export type sessionMinOrderByAggregateInput = {
   projectId?: Prisma.SortOrder
   summary?: Prisma.SortOrder
   compactedUpToId?: Prisma.SortOrder
+  compactedKeptFromId?: Prisma.SortOrder
+  compactedKeptToId?: Prisma.SortOrder
   createdAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
   lastMessageAt?: Prisma.SortOrder
@@ -756,6 +810,8 @@ export type sessionSumOrderByAggregateInput = {
   currentModelId?: Prisma.SortOrder
   projectId?: Prisma.SortOrder
   compactedUpToId?: Prisma.SortOrder
+  compactedKeptFromId?: Prisma.SortOrder
+  compactedKeptToId?: Prisma.SortOrder
   userId?: Prisma.SortOrder
   planItemId?: Prisma.SortOrder
   lastReadMessageId?: Prisma.SortOrder
@@ -779,6 +835,8 @@ export type sessionSelect<ExtArgs extends runtime.Types.Extensions.InternalArgs 
   projectId?: boolean
   summary?: boolean
   compactedUpToId?: boolean
+  compactedKeptFromId?: boolean
+  compactedKeptToId?: boolean
   createdAt?: boolean
   updatedAt?: boolean
   lastMessageAt?: boolean
@@ -803,6 +861,8 @@ export type sessionSelectCreateManyAndReturn<ExtArgs extends runtime.Types.Exten
   projectId?: boolean
   summary?: boolean
   compactedUpToId?: boolean
+  compactedKeptFromId?: boolean
+  compactedKeptToId?: boolean
   createdAt?: boolean
   updatedAt?: boolean
   lastMessageAt?: boolean
@@ -827,6 +887,8 @@ export type sessionSelectUpdateManyAndReturn<ExtArgs extends runtime.Types.Exten
   projectId?: boolean
   summary?: boolean
   compactedUpToId?: boolean
+  compactedKeptFromId?: boolean
+  compactedKeptToId?: boolean
   createdAt?: boolean
   updatedAt?: boolean
   lastMessageAt?: boolean
@@ -851,6 +913,8 @@ export type sessionSelectScalar = {
   projectId?: boolean
   summary?: boolean
   compactedUpToId?: boolean
+  compactedKeptFromId?: boolean
+  compactedKeptToId?: boolean
   createdAt?: boolean
   updatedAt?: boolean
   lastMessageAt?: boolean
@@ -862,7 +926,7 @@ export type sessionSelectScalar = {
   runGraphId?: boolean
 }
 
-export type sessionOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "workspaceId" | "assistantId" | "currentModelId" | "title" | "mode" | "scenario" | "pinnedAt" | "archivedAt" | "projectId" | "summary" | "compactedUpToId" | "createdAt" | "updatedAt" | "lastMessageAt" | "userId" | "planItemId" | "lastReadMessageId" | "appId" | "automationTaskId" | "runGraphId", ExtArgs["result"]["session"]>
+export type sessionOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "workspaceId" | "assistantId" | "currentModelId" | "title" | "mode" | "scenario" | "pinnedAt" | "archivedAt" | "projectId" | "summary" | "compactedUpToId" | "compactedKeptFromId" | "compactedKeptToId" | "createdAt" | "updatedAt" | "lastMessageAt" | "userId" | "planItemId" | "lastReadMessageId" | "appId" | "automationTaskId" | "runGraphId", ExtArgs["result"]["session"]>
 
 export type $sessionPayload<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
   name: "session"
@@ -880,6 +944,12 @@ export type $sessionPayload<ExtArgs extends runtime.Types.Extensions.InternalArg
     projectId: number | null
     summary: string | null
     compactedUpToId: number | null
+    /**
+     * 保留窗口（会话压缩加固批 2，CH11）：压缩后仍回到模型历史的最近几轮原文，
+     * 范围 (compactedKeptFromId, compactedKeptToId]；两列任一为空 = 旧行为（只取压缩点之后）
+     */
+    compactedKeptFromId: number | null
+    compactedKeptToId: number | null
     createdAt: Date
     updatedAt: Date
     lastMessageAt: Date | null
@@ -1334,6 +1404,8 @@ export interface sessionFieldRefs {
   readonly projectId: Prisma.FieldRef<"session", 'Int'>
   readonly summary: Prisma.FieldRef<"session", 'String'>
   readonly compactedUpToId: Prisma.FieldRef<"session", 'Int'>
+  readonly compactedKeptFromId: Prisma.FieldRef<"session", 'Int'>
+  readonly compactedKeptToId: Prisma.FieldRef<"session", 'Int'>
   readonly createdAt: Prisma.FieldRef<"session", 'DateTime'>
   readonly updatedAt: Prisma.FieldRef<"session", 'DateTime'>
   readonly lastMessageAt: Prisma.FieldRef<"session", 'DateTime'>

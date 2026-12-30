@@ -898,3 +898,39 @@ export async function ensureGraphTeamLibrary(): Promise<void> {
     "CREATE UNIQUE INDEX IF NOT EXISTS graphDefinition_userId_centralId_key ON graphDefinition (userId, centralId)",
   );
 }
+
+/** v24 补列清单的一行：[查列的 SQL, [列名, ALTER 语句]…] */
+const COMPACTION_KEPT_WINDOW_COLUMNS: ReadonlyArray<
+  readonly [
+    guardSql: string,
+    columns: ReadonlyArray<readonly [column: string, ddl: string]>,
+  ]
+> = [
+  [
+    "SELECT name FROM pragma_table_info('session')",
+    [
+      [
+        "compactedKeptFromId",
+        "ALTER TABLE session ADD COLUMN compactedKeptFromId INTEGER",
+      ],
+      [
+        "compactedKeptToId",
+        "ALTER TABLE session ADD COLUMN compactedKeptToId INTEGER",
+      ],
+    ],
+  ],
+];
+
+/** v24（会话压缩加固批 2，2026-12-31，设计 2026-12-30-session-compaction-hardening §6 CH11）：
+ *  session 的两个保留窗口列——压缩把旧对话摘要成一段 summary 之后，最近几轮的原文
+ *  仍然回到模型历史：范围是 (compactedKeptFromId, compactedKeptToId]，与压缩点之后的
+ *  (compactedUpToId, ∞) 取并集；两列全可空无默认。读取方（chat-context-assembly）只在
+ *  两列齐全且 from < to < 压缩点时带窗口——两列为空是存量会话（改动前没有窗口），
+ *  次序不成立说明数据被手改坏，都按旧行为读（宁可不带窗口，也不把旧的指令行与摘要行
+ *  带回模型历史）；清压缩态的路径（压缩点被删）两列随之置 null。全程幂等——补列 pragma
+ *  判缺（addMissingColumns，v20–v23 同法）；不走 v1 快照（同 v20 的理由：指纹变化会触发
+ *  旧开发库 drop 重建）；只用不带绑定参数的裸 SQL、不调模型面（真库重放测试的 Prisma
+ *  替身只有 raw 面）。不回填存量会话（两列保持 NULL = 旧行为，下一次压缩起带窗口） */
+export async function ensureCompactionKeptWindow(): Promise<void> {
+  await addMissingColumns(COMPACTION_KEPT_WINDOW_COLUMNS);
+}

@@ -912,3 +912,39 @@ describe("SessionRepository P1 尾：本地 IPC 接线（enriched 列表 + read 
     });
   });
 });
+
+describe("SessionRepository updateSummary（压缩态一次写四列）", () => {
+  let repo: SessionRepository;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    repo = new SessionRepository();
+  });
+
+  it("kept 给出：摘要 / 压缩点 / 保留窗口两列一次写入", async () => {
+    await repo.updateSummary(1, "摘要", 6, { fromId: 3, toId: 5 });
+    expect(prismaStub.session.update).toHaveBeenCalledTimes(1);
+    expect(prismaStub.session.update).toHaveBeenCalledWith({
+      where: { id: 1 },
+      data: {
+        summary: "摘要",
+        compactedUpToId: 6,
+        compactedKeptFromId: 3,
+        compactedKeptToId: 5,
+      },
+    });
+  });
+
+  it("kept 缺席（清态路径仍是三参）：两列置 null——压缩点被删时摘要与保留窗口一并清空", async () => {
+    await repo.updateSummary(1, null, null);
+    expect(prismaStub.session.update).toHaveBeenCalledWith({
+      where: { id: 1 },
+      data: {
+        summary: null,
+        compactedUpToId: null,
+        compactedKeptFromId: null,
+        compactedKeptToId: null,
+      },
+    });
+  });
+});

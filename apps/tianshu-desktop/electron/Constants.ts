@@ -69,5 +69,10 @@ export class Constants {
   // graphDefinition 的 centralId / centralVersion / lastSyncedLocalVersion 三个镜像列 +
   // 唯一索引 (userId, centralId) 防并发双拉；只加列与索引、不回填——存量图三列为
   // NULL 即纯本地；代码步骤 steps.ensureGraphTeamLibrary 幂等补列/建索引）
-  static readonly DATABASE_VERSION: number = 23;
+  // v24 = 会话压缩加固批 2（2026-12-31，设计 2026-12-30-session-compaction-hardening
+  // §6 CH11：session 的 compactedKeptFromId / compactedKeptToId 两个保留窗口列——
+  // 压缩后仍回到模型历史的最近几轮原文，范围 (from, to]；只加列、不回填——存量
+  // 会话两列为 NULL 即旧行为（模型历史只取压缩点之后）；代码步骤
+  // steps.ensureCompactionKeptWindow 幂等补列）
+  static readonly DATABASE_VERSION: number = 24;
 }

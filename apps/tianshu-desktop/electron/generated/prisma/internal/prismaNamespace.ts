@@ -3727,6 +3727,8 @@ export const SessionScalarFieldEnum = {
   projectId: 'projectId',
   summary: 'summary',
   compactedUpToId: 'compactedUpToId',
+  compactedKeptFromId: 'compactedKeptFromId',
+  compactedKeptToId: 'compactedKeptToId',
   createdAt: 'createdAt',
   updatedAt: 'updatedAt',
   lastMessageAt: 'lastMessageAt',

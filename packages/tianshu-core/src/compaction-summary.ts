@@ -283,7 +283,7 @@ export function planCompaction(
 // ---------------------------------------------------------------------------
 
 /** 序列化降级档：工具结果上限 2000 → 400 → 只留「[工具结果已省略]」（工具调用的
- *  参数值在 omit 档仍按中间档上限 OMIT_ARG_CHARS 截） */
+ *  参数值三档都截：数值档按 limit、omit 档按中间档上限 OMIT_ARG_CHARS，都带省略标记） */
 const SERIALIZATION_LIMITS: readonly (number | "omit")[] = [2000, 400, "omit"];
 
 /** omit 档的参数上限（字符）：取中间档的 400 */
@@ -297,16 +297,14 @@ function clip(text: string, limit: number): string {
   return `${text.slice(0, limit)}……（已省略 ${text.length - limit} 字符）`;
 }
 
-/** 参数值：数值档 JSON 串超过 limit 先截到 limit 个字符（不另加省略标记——括号
- *  结构不破坏即可；write 的 content 这类长文本）；omit 档按中间档上限 400 截、
- *  带省略标记——omit 是第三级降级，前两级缩不下来才走到它，这一档再不截参数，
- *  长 write 的会话就缩不下来、直接掉到从最早处丢轮，摘要能看到的对话更少 */
+/** 参数值：JSON 串超过上限就截并带省略标记（三档同形，与工具结果同一套截断——
+ *  截了就标注省略量，静默截会让读摘要的模型不知道参数被截过；标记接在截断后的
+ *  串尾、仍在 JSON 引号里面，括号结构不受影响）。数值档上限 = limit；omit 档按
+ *  中间档上限 400——omit 是第三级降级，前两级缩不下来才走到它，这一档再不截
+ *  参数，长 write 的会话就缩不下来、直接掉到从最早处丢轮，摘要能看到的对话更少 */
 function argValue(value: unknown, limit: number | "omit"): string {
   const json = JSON.stringify(value) ?? String(value);
-  if (limit === "omit") {
-    return clip(json, OMIT_ARG_CHARS);
-  }
-  return json.length > limit ? json.slice(0, limit) : json;
+  return clip(json, limit === "omit" ? OMIT_ARG_CHARS : limit);
 }
 
 /** 调用表达式 `tool(k=v, …)`：参数按 Object.keys 的顺序拼 */

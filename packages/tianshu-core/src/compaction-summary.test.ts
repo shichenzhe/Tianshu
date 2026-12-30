@@ -375,13 +375,19 @@ describe("serializeConversation（对话文本化）", () => {
     );
   });
 
-  it("工具调用参数值的 JSON 串超过 limit 先截到 limit 个字符（write 的长 content），不另加省略标记", () => {
+  it("工具调用参数值的 JSON 串超过 limit 截到 limit 个字符、带省略标记（三档同形）：write 的长 content 以「……（已省略 N 字符）」结尾且 N = 原长 − limit", () => {
     const out = serializeConversation(ROWS, 1000);
-    const json = JSON.stringify(LONG_CONTENT);
+    // LONG_CONTENT 是 5000 个 y，JSON 串 5002 字符 → N = 4002；前 1000 字符 = 引号 + 999 个 y
     expect(out).toContain(
-      `[助手工具调用]: write(path="b.txt", content=${json.slice(0, 1000)})`,
+      `[助手工具调用]: write(path="b.txt", content="${"y".repeat(999)}……（已省略 4002 字符）)`,
     );
     expect(out).not.toContain("y".repeat(1000));
+    // 恰好 limit 个字符不截
+    const exact = serializeConversation(
+      [row(1, "assistant", [toolCall("write", { content: "y".repeat(998) })])],
+      1000,
+    );
+    expect(exact).toContain(`content=${JSON.stringify("y".repeat(998))})`);
   });
 
   it("omit 档：工具结果换成「[工具结果已省略]」、引用文件内容换成「[引用文件内容已省略]」——原文不出现", () => {

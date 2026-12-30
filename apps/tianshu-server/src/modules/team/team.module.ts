@@ -22,6 +22,8 @@ import { UitestExecutorService } from './uitest-executor.service';
 import { UitestRunController } from './uitest-run.controller';
 import { HooksModule } from 'src/core/hooks/hooks.module';
 import { HooksController } from './hooks.controller';
+import { GraphLibraryPullService } from './graph-library-pull.service';
+import { GraphModule } from 'src/modules/graph/graph.module';
 
 /**
  * 团队成员域（一线团队鉴权 spec 2026-11-28 + 四期二线中心用例库
@@ -51,10 +53,14 @@ import { HooksController } from './hooks.controller';
  * 工作流团队共享批（spec 2026-12-28）增 GraphLibraryService 中心工作流库
  * 纯逻辑与 GraphLibraryController 通道全集（graph-library/* 八段——级联发布
  * 整批一个事务 / 乐观锁同步 / 创建者或 owner 删除 / 被引用拒删 / 版本链与
- * 回滚；发布必经桌面主进程编排口，无 publish 直通）。
+ * 回滚；发布必经桌面主进程编排口，无 publish 直通）。2026-12-30 移动端接入
+ * 批增 GraphLibraryPullService 无头端拉取编排（graph-library/pull——闭包
+ * DFS 读自家 CentralGraph 表、坏边体检、镜像预检与落地、重绑扫描，纯函数
+ * 单份 @tianshu/core/dist/graph-team-library），imports GraphModule 取
+ * GraphRepository（WebhookModule 只依赖 PrismaModule，无环）。
  */
 @Module({
-  imports: [PrismaModule, EventBusModule, HooksModule],
+  imports: [PrismaModule, EventBusModule, HooksModule, GraphModule],
   controllers: [
     TeamController,
     CaseLibraryController,
@@ -68,6 +74,7 @@ import { HooksController } from './hooks.controller';
     TeamMemberService,
     CentralCaseService,
     GraphLibraryService,
+    GraphLibraryPullService,
     TeamFollowService,
     VaultService,
     UitestRunRepository,

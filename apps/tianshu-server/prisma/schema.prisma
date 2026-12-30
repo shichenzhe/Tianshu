@@ -261,10 +261,16 @@ model GraphDefinition {
   version     Int      @default(1)
   enabled     Boolean  @default(true)
   userId      Int? // 多用户隔离
+  // —— 工作流团队共享镜像三列（2026-12-30 移动端接入批，迁移 20；桌面 v23
+  // 同形态。NULL = 纯本地，不做存量回填；(userId, centralId) 唯一防并发双拉）——
+  centralId              String? // 中心工作流库条目 id（uuid）
+  centralVersion         Int? // 上次拉取/同步时中心的版本号
+  lastSyncedLocalVersion Int? // 上次对齐时本地的乐观锁 version（「本地有改」判定基线）
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
   @@index([userId], map: "graphDefinition_userId_index")
+  @@unique([userId, centralId], map: "graphDefinition_userId_centralId_key")
   @@map("graphDefinition")
 }
 

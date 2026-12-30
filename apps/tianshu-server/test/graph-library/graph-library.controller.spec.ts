@@ -1390,6 +1390,13 @@ describe('GraphLibraryController（工作流团队共享 spec 2026-12-28）', ()
             expectedVersion: 1,
           }),
       ],
+      [
+        'POST pull',
+        () =>
+          request(server)
+            .post('/graph-library/pull')
+            .send({ centralId: UNKNOWN_ID }),
+      ],
     ];
     const ANONYMOUS_CASES = ENDPOINT_FACES.flatMap(([face, send]) =>
       ANONYMOUS_HEADERS.map(
@@ -1412,5 +1419,157 @@ describe('GraphLibraryController（工作流团队共享 spec 2026-12-28）', ()
         await new Promise((resolve) => setTimeout(resolve, 20));
       },
     );
+  });
+
+  describe('POST /graph-library/pull（2026-12-30 移动端接入批：无头端拉取编排）', () => {
+    /** pull 用合法图（repo 保存期 validateGraph + normalizeGraph；GRAPH_JSON
+     *  常量是发布面夹具——server publish 不校验，拉取面会整组拒） */
+    const PULL_GRAPH_JSON = JSON.stringify({
+      version: 1,
+      inputSchema: {},
+      nodes: [
+        {
+          id: 'n1',
+          name: 'n1',
+          onError: 'abort',
+          kind: 'llm',
+          modelId: 999,
+          prompt: 'p',
+          outputMode: 'text',
+          tools: false,
+          timeoutMs: 180_000,
+          retries: 0,
+        },
+      ],
+      edges: [{ from: 'n1', to: 'END' }],
+    });
+
+    it('新拉取 → 200 成功信封 outcome=pulled（镜像三列落库 + graphPull 审计），重绑清单带 modelId 未命中项', async () => {
+      const [item] = await publish(jiaAk, [
+        entry('p1', '拉取甲', { graphJson: PULL_GRAPH_JSON }),
+      ]);
+      const res = await post('pull', jiaAk, {
+        centralId: item.centralId,
+      }).expect(200);
+      const body = asApiBody<{ outcome: string }>(res);
+      expect(body.success).toBe(true);
+      expect(body.data.outcome).toBe('pulled');
+      const data = body.data as {
+        outcome: 'pulled';
+        pulled: Array<{
+          localId: number;
+          centralId: string;
+          created: boolean;
+          aligned: boolean;
+        }>;
+        rebind: Array<{ kind: string; hit: boolean; refId: number | null }>;
+      };
+      expect(data.pulled).toHaveLength(1);
+      expect(data.pulled[0]).toMatchObject({
+        centralId: item.centralId,
+        created: true,
+        aligned: false,
+      });
+      // 落地图行（伴生用户名下）+ 镜像三列
+      const row = await db.prisma.graphDefinition.findUniqueOrThrow({
+        where: { id: data.pulled[0].localId },
+      });
+      expect(row.userId).toBe(1);
+      expect(row.centralId).toBe(item.centralId);
+      expect(row.centralVersion).toBe(item.version);
+      expect(row.lastSyncedLocalVersion).toBe(row.version);
+      // 重绑：modelId 999 无头端没有 → hit=false
+      expect(data.rebind).toEqual([
+        expect.objectContaining({ kind: 'model', refId: 999, hit: false }),
+      ]);
+      // graphPull 审计 await 落行（确定性口径）
+      const audit = await db.prisma.memberActionLog.findFirst({
+        where: { action: 'graphPull', memberId: jiaMemberId },
+        orderBy: { id: 'desc' },
+      });
+      expect(audit?.detail).toContain(item.centralId);
+    });
+
+    it('覆盖闸：闭包成员镜像有未同步改动、没带 confirmOverwrite → 200 信封 outcome=needOverwriteConfirm（什么都不写）；带 true → 就地更新', async () => {
+      const [item] = await publish(jiaAk, [
+        entry('p2', '拉取乙', { graphJson: PULL_GRAPH_JSON }),
+      ]);
+      // 造一条未同步改动的镜像行（centralVersion 落后、本地 version 领先）
+      await db.prisma.graphDefinition.create({
+        data: {
+          name: '拉取乙的本地镜像',
+          graphJson: PULL_GRAPH_JSON,
+          userId: 1,
+          centralId: item.centralId,
+          centralVersion: 1,
+          lastSyncedLocalVersion: 1,
+        },
+      });
+      await db.prisma.graphDefinition.updateMany({
+        where: { centralId: item.centralId, userId: 1 },
+        data: { version: { increment: 1 } },
+      });
+      const gate = await post('pull', jiaAk, {
+        centralId: item.centralId,
+      }).expect(200);
+      const gateBody = asApiBody<{ outcome: string }>(gate);
+      expect(gateBody.data.outcome).toBe('needOverwriteConfirm');
+      expect((gateBody.data as { names?: string[] }).names).toEqual([
+        '拉取乙的本地镜像',
+      ]);
+      // 带 confirmOverwrite → pulled（就地更新、行 id 不变）
+      const pulled = await post('pull', jiaAk, {
+        centralId: item.centralId,
+        confirmOverwrite: true,
+      }).expect(200);
+      const pulledData = asApiBody<{ outcome: string }>(pulled).data as {
+        outcome: 'pulled';
+        pulled: Array<{ localId: number; centralId: string }>;
+      };
+      const landed = pulledData.pulled[0];
+      expect(landed.centralId).toBe(item.centralId);
+      const row = await db.prisma.graphDefinition.findFirstOrThrow({
+        where: { centralId: item.centralId, userId: 1 },
+      });
+      expect(row.id).toBe(landed.localId);
+      expect(row.centralVersion).toBe(item.version);
+    });
+
+    it('中心已删：根缺 + 本地镜像在场 → 200 信封 outcome=detached（三列清空）；再拉 → blocked NOT_FOUND', async () => {
+      const [item] = await publish(jiaAk, [
+        entry('p3', '拉取丙', { graphJson: PULL_GRAPH_JSON }),
+      ]);
+      // 直接造镜像行（centralId 对齐条目；publish 面不经校验，pull 面只读
+      // 镜像三列与本行 id——graphJson 用合法夹具防误用）
+      await db.prisma.graphDefinition.create({
+        data: {
+          name: '拉取丙的本地镜像',
+          graphJson: PULL_GRAPH_JSON,
+          userId: 1,
+          centralId: item.centralId,
+          centralVersion: 1,
+          lastSyncedLocalVersion: 1,
+        },
+      });
+      // 删中心条目（发布人自己删）
+      await post('delete', jiaAk, { id: item.centralId }).expect(200);
+      const res = await post('pull', jiaAk, {
+        centralId: item.centralId,
+      }).expect(200);
+      expect(asApiBody<{ outcome: string }>(res).data.outcome).toBe('detached');
+      // 三列已清空、行本体保留（转回纯本地）；(userId, centralId) 唯一索引
+      // 保证 detached 后再拉走 blocked NOT_FOUND
+      const row = await db.prisma.graphDefinition.findFirstOrThrow({
+        where: { name: '拉取丙的本地镜像', userId: 1 },
+      });
+      expect(row.centralId).toBeNull();
+      expect(row.centralVersion).toBeNull();
+      expect(row.lastSyncedLocalVersion).toBeNull();
+      expect(
+        asApiBody<{ outcome: string }>(
+          await post('pull', jiaAk, { centralId: item.centralId }).expect(200),
+        ).data.outcome,
+      ).toBe('blocked');
+    });
   });
 });

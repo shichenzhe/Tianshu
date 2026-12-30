@@ -35,7 +35,7 @@ describe('graphLibrary 协议契约', () => {
     ]);
   });
 
-  it('ENDPOINTS.graphLibrary = graph-library/* 八端点字典（kebab-case，照 uitestRun 先例）', () => {
+  it('ENDPOINTS.graphLibrary = graph-library/* 九端点字典（kebab-case，照 uitestRun 先例；pull 为 2026-12-30 移动端接入批新增——无头端拉取编排）', () => {
     expect(ENDPOINTS.graphLibrary).toEqual({
       list: 'graph-library/list',
       get: 'graph-library/get',
@@ -45,6 +45,7 @@ describe('graphLibrary 协议契约', () => {
       versions: 'graph-library/versions',
       versionGet: 'graph-library/version-get',
       rollback: 'graph-library/rollback',
+      pull: 'graph-library/pull',
     });
   });
 

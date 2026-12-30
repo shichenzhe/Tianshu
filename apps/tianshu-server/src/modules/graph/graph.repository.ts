@@ -43,11 +43,16 @@ type RunRow = AutomationRun;
 /** 图运行历史分页大小（对齐 mirror listRuns 的 PAGE_SIZE=20） */
 const RUN_PAGE_SIZE = 20;
 
-/** 前端图记录（nodeCount 由 graphJson 派生，列表卡片直显） */
+/** 前端图记录（nodeCount 由 graphJson 派生，列表卡片直显）。镜像三列：
+ *  工作流团队共享（2026-12-30 移动端接入批，迁移 20）——旧服务端不带字段
+ *  （undefined 按纯本地处理），NULL = 纯本地 */
 export interface GraphRecord {
   id: number;
   name: string;
   description?: string;
+  centralId?: string | null;
+  centralVersion?: number | null;
+  lastSyncedLocalVersion?: number | null;
   graphJson: string;
   version: number;
   enabled: boolean;
@@ -62,6 +67,10 @@ export function toGraphRecord(row: GraphRow): GraphRecord {
     id: row.id,
     name: row.name,
     description: row.description ?? undefined,
+    // 镜像三列原样透出（迁移 20；旧行 NULL）
+    centralId: row.centralId,
+    centralVersion: row.centralVersion,
+    lastSyncedLocalVersion: row.lastSyncedLocalVersion,
     graphJson: row.graphJson,
     version: row.version,
     enabled: row.enabled,

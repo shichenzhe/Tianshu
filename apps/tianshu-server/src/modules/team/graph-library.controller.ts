@@ -37,6 +37,7 @@ import type {
   GraphLibraryDetail,
   GraphLibraryEntry,
   GraphLibraryPublishResult,
+  GraphLibraryPullResult,
   GraphLibraryVersionDetail,
   GraphLibraryVersionRow,
 } from '@tianshu/protocol';
@@ -55,6 +56,7 @@ import {
   GraphNameTakenError,
   GraphRefsInvalidError,
 } from './graph-library.service';
+import { GraphLibraryPullService } from './graph-library-pull.service';
 import { TeamMemberService } from './team-member.service';
 import { TeamStatusFilter } from './team-status.filter';
 
@@ -263,6 +265,24 @@ export class GraphRollbackDto {
   expectedVersion: number;
 }
 
+/** pull 入参（2026-12-30 移动端接入批）：无头端拉取编排——confirmOverwrite
+ *  只在确认覆盖本机镜像未同步改动后给（桌面 P-62 同语义） */
+export class GraphPullDto {
+  @ApiProperty({ description: '中心条目 id（uuid）' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(SHORT_TEXT_MAX)
+  centralId: string;
+
+  @ApiPropertyOptional({
+    description: '覆盖闸：闭包成员的本机镜像有未同步改动时，带了 true 才覆盖',
+    required: false,
+  })
+  @IsOptional()
+  @IsBoolean()
+  confirmOverwrite?: boolean;
+}
+
 /** GET get 入参 */
 export class GraphGetDto {
   @ApiProperty({ description: '中心条目 id（uuid）' })
@@ -330,7 +350,10 @@ const ENTRY_PROPERTIES = {
  * - 403=delete 越权（member 既非创建者亦非 owner）；
  * - 400=引用边形状不合法（客户端 bug 路径——闭包解析在桌面主进程）。
  * 无 publish 直通（发布必经桌面主进程编排口，设计 §5.2）。审计：publish /
- * sync / delete / rollback 由 service 落行，pull 由本控制器 get 端点补记。
+ * sync / delete / rollback 由 service 落行，中心内容读取面（get / pull 落地）
+ * 的 graphPull 审计分别由各端点补记。2026-12-30 移动端接入批增 pull 端点
+ * （无头端拉取编排，GraphLibraryPullService——桌面拉取仍是主进程本地编排，
+ * 两边编排宿主不同、纯函数单份在 @tianshu/core/dist/graph-team-library）。
  */
 @ApiTags('团队-中心工作流库')
 @Public()
@@ -340,6 +363,7 @@ const ENTRY_PROPERTIES = {
 export class GraphLibraryController {
   constructor(
     private readonly graphs: GraphLibraryService,
+    private readonly pulls: GraphLibraryPullService,
     private readonly teamMembers: TeamMemberService,
   ) {}
 
@@ -353,6 +377,59 @@ export class GraphLibraryController {
   })
   async list(): Promise<GraphLibraryEntry[]> {
     return this.graphs.list();
+  }
+
+  /**
+   * 无头端拉取编排（2026-12-30 移动端接入批）：闭包 DFS 读自家 CentralGraph
+   * 表 → 坏边体检 → 整组 validateGraph → 镜像预检（needOverwriteConfirm，
+   * P-62）→ 后序落地（引用重写 + 建行/就地更新 + 镜像三列裸 UPDATE）→ 重绑
+   * 清单。可预期结局一律 200 成功信封按 outcome 分臂（协议
+   * GraphLibraryPullResult——桌面编排口「可预期结局是返回值」的线上形态，
+   * R-M2）；意外失败才抛。审计 graphPull 对 landed 拉取 await 落行（与 get
+   * 端点确定性口径一致）。
+   */
+  @Post('pull')
+  @TeamFace()
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: '无头端拉取编排（闭包落地自家图库；outcome 判别联合回包）',
+  })
+  @ApiWrappedOk({
+    type: 'object',
+    properties: {
+      outcome: {
+        type: 'string',
+        enum: [
+          'pulled',
+          'needOverwriteConfirm',
+          'detached',
+          'localChanged',
+          'blocked',
+        ],
+      },
+    },
+    required: ['outcome'],
+  })
+  async pull(
+    @MemberAuth() actor: MemberContext,
+    @Body() dto: GraphPullDto,
+  ): Promise<GraphLibraryPullResult> {
+    try {
+      const result = await this.pulls.pull(
+        dto.centralId,
+        dto.confirmOverwrite === true,
+      );
+      if (result.outcome === 'pulled') {
+        await this.teamMembers.logAction(
+          actor.memberId,
+          'graphPull',
+          `graphId=${dto.centralId} (pulled=${result.pulled.length})`,
+        );
+      }
+      return result;
+    } catch (e) {
+      this.rethrow(e);
+    }
   }
 
   /**

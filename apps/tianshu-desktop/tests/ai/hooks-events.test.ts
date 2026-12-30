@@ -181,14 +181,16 @@ describe("initHookEvents 远程帧（HK 批 3，裁定 R81）", () => {
 });
 
 describe("hook 事件接线守护（Mi-8b，读源码断言非注释行）", () => {
-  it("main.tsx 调用 initHookEvents()；use-chat-send 流错误 toast 被抑制谓词包住，远程主机拦截桥另弹同款文案", () => {
+  it("main.tsx 调用 initHookEvents()；use-chat-send 流错误 toast 被抑制谓词包住（且 quiet 的摘要轮终态错误不弹），远程主机拦截桥另弹同款文案", () => {
     const main = nonCommentLines("../../src-react/main.tsx");
     expect(main).toMatch(/initHookEvents\(\);/);
     const send = nonCommentLines(
       "../../src-react/domains/ai/chat/hooks/use-chat-send.ts",
     );
+    // 会话压缩加固批 1（CH5）：通用 toast 的条件多了 !chunk.quiet——压缩摘要轮
+    // 自己的终态错误由紧随其后的 notice 说明原因；抑制谓词仍在同一条件里
     expect(send).toMatch(
-      /if \(!isStreamErrorToastSuppressed\(chunk\.errorCode\)\)/,
+      /if \(\s*!chunk\.quiet &&\s*!isStreamErrorToastSuppressed\(chunk\.errorCode\)\s*\)/,
     );
     expect(send).toMatch(/toast\.error\(t\(`chat:errors\./);
     // HK 批 3 远程拦截桥（裁定 R80）：远程主机下 HOOK_PROMPT_BLOCKED 错误

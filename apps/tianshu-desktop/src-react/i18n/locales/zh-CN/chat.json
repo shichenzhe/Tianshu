@@ -311,6 +311,22 @@
     "HOOK_WORKSPACE_UNBOUND": "该工作空间未绑定目录",
     "HOOK_OPEN_FAILED": "打开配置文件失败：{{detail}}"
   },
+  "notices": {
+    "AUTO_COMPACT_FAILED": "自动压缩失败，已按原样发送（上下文未改动）",
+    "AUTO_COMPACT_STOPPED": "已停止自动压缩，本会话的自动压缩已暂停",
+    "AUTO_COMPACT_INEFFECTIVE": "压缩后上下文仍接近上限",
+    "COMPACT_FAILED": "会话压缩失败，上下文未改动",
+    "reasons": {
+      "modelError": "模型调用出错",
+      "truncated": "摘要撞到了输出长度上限",
+      "empty": "模型没有给出摘要正文",
+      "exception": "处理过程出错"
+    },
+    "hints": {
+      "resume": "手动执行一次压缩成功后恢复；更换模型或上下文窗口也会重置",
+      "ineffective": "工具定义、系统提示词与输出上限占了大半窗口：可精简工具组与系统提示词，或换用上下文窗口更大的模型"
+    }
+  },
   "settings": {
     "skills": "打开技能目录",
     "expertPresets": "专家预设",

@@ -311,6 +311,22 @@
     "HOOK_WORKSPACE_UNBOUND": "This workspace has no bound directory",
     "HOOK_OPEN_FAILED": "Failed to open the config file: {{detail}}"
   },
+  "notices": {
+    "AUTO_COMPACT_FAILED": "Auto-compaction failed; the message was sent as is (context unchanged)",
+    "AUTO_COMPACT_STOPPED": "Auto-compaction stopped; it is paused for this session",
+    "AUTO_COMPACT_INEFFECTIVE": "Context is still near the limit after compaction",
+    "COMPACT_FAILED": "Compaction failed; the context was left unchanged",
+    "reasons": {
+      "modelError": "The model call failed",
+      "truncated": "The summary hit the output length limit",
+      "empty": "The model produced no summary text",
+      "exception": "Processing failed in the app"
+    },
+    "hints": {
+      "resume": "Run /compact once successfully to resume; switching the model or context window also resets it",
+      "ineffective": "Tool definitions, the system prompt and the output limit take up most of the window: trim tools or the system prompt, or use a model with a larger context window"
+    }
+  },
   "settings": {
     "skills": "Open Skills Folder",
     "expertPresets": "Expert Presets",

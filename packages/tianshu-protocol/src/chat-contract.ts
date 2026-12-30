@@ -52,7 +52,35 @@ export type ChatStreamChunk =
   | { type: "text-delta"; text: string }
   | { type: "reasoning-delta"; text: string }
   | { type: "finish" }
-  | { type: "error"; errorCode: string; message: string }
+  | {
+      type: "error";
+      errorCode: string;
+      message: string;
+      /**
+       * 压缩摘要轮自己的终态错误带 true（会话压缩加固批 1，CH5）：渲染层
+       * 照常收尾流状态，但通用错误 toast 不弹——由紧随其后的 notice 说明
+       * 原因；其它回合不带，行为不变。可选字段：旧渲染层不认时照旧弹
+       * 通用 toast（协议向后兼容）
+       */
+      quiet?: boolean;
+    }
+  | {
+      /**
+       * 主进程提示（会话压缩加固批 1，CH5）：自动压缩失败 / 被停止 / 压缩
+       * 无效 / 手动压缩失败时下发，走现有流式通道原样透传。消费端对未知
+       * code 与未知 chunk 类型静默忽略（对端版本更新的向后兼容；移动端
+       * 本就不消费）；notice 不改变流状态
+       */
+      type: "notice";
+      /** 提示码（CHAT_NOTICE_CODES）——渲染层文案键 chat:notices.<code> */
+      code: ChatNoticeCode;
+      /** 提示色调：渲染层据此选 toast 的 info / warning / error */
+      level: "info" | "warning" | "error";
+      /** 失败原因（COMPACTION_FAILURE_REASONS）——仅失败类提示携带 */
+      reason?: CompactionFailureReason;
+      /** 原始错误文本——仅失败类提示携带，作详情行 */
+      detail?: string;
+    }
   | { type: "title-updated"; title: string }
   | {
       type: "tool-update";
@@ -318,6 +346,37 @@ export const REDACTED_SECRET = "__REDACTED__";
  * 消费方一律派生；守护测试双向断言 i18n 资源覆盖（desktop
  * tests/ai/chat-error-codes.test.ts）。
  */
+
+/**
+ * 流式 notice chunk 的提示码（会话压缩加固批 1，CH5；裁定 R6：词表放
+ * 协议包单处声明）——主进程在自动压缩失败 / 被停止 / 压缩无效 / 手动
+ * 压缩失败时经 `{ type: "notice" }` chunk 下发；桌面渲染层按
+ * chat:notices.<code> 出 toast，不在本表的码（对端版本更新）静默忽略
+ */
+export const CHAT_NOTICE_CODES = [
+  "AUTO_COMPACT_FAILED",
+  "AUTO_COMPACT_STOPPED",
+  "AUTO_COMPACT_INEFFECTIVE",
+  "COMPACT_FAILED",
+] as const;
+export type ChatNoticeCode = (typeof CHAT_NOTICE_CODES)[number];
+
+/**
+ * 压缩失败原因词表（notice chunk 的 reason，仅 AUTO_COMPACT_FAILED /
+ * COMPACT_FAILED 携带）：modelError 模型调用出错 / truncated 摘要撞到输出
+ * 长度上限 / empty 没有摘要正文（CH2 判定表三类失败）/ exception 编排器
+ * 自身抛错（R8）。被停止不是失败原因（另成 AUTO_COMPACT_STOPPED 提示码）。
+ * 桌面策略模块与无头端 twin 都从这里取类型，渲染层按
+ * chat:notices.reasons.<reason> 出文案
+ */
+export const COMPACTION_FAILURE_REASONS = [
+  "modelError",
+  "truncated",
+  "empty",
+  "exception",
+] as const;
+export type CompactionFailureReason =
+  (typeof COMPACTION_FAILURE_REASONS)[number];
 
 /**
  * 上游 provider 错误分类码——@tianshu/core classifyError 产出，流式

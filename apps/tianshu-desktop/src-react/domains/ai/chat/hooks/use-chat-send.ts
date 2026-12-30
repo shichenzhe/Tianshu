@@ -1,6 +1,8 @@
 /**
  * 发送链路：invoke chat:send → 订阅 chat:stream → StreamBuffer 节流写 store
  * → finish/error 后 invalidate messages 并清空缓冲；error 附错误码映射的 i18n 提示
+ * （带 quiet 的摘要轮终态错误不弹——由紧随其后的 notice 说明原因）；
+ * notice（会话压缩加固批 1，CH5）按 code 出 toast 并失效 messages，不改流状态
  */
 import { useCallback, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
@@ -23,6 +25,7 @@ import {
   appendOptimisticMessage,
   buildOptimisticUserMessage,
 } from "../lib/optimistic-user-message";
+import { showStreamNotice } from "../lib/stream-notice";
 
 export function useChatSend(sessionId: number) {
   const queryClient = useQueryClient();
@@ -107,19 +110,30 @@ export function useChatSend(sessionId: number) {
         // 主文案用错误码映射的 i18n 文案，原始 upstream 信息作详情；
         // HK：本地主机的 Hook 拦截由 send() 的 reject 链弹（前缀码文案，理由
         // 内插），此处不重复；远程主机 send 202 即受理、不因拦截拒绝——拦截
-        // 只经这条 error chunk 到达，弹与本地 reject 链同款文案（裁定 R80）
+        // 只经这条 error chunk 到达，弹与本地 reject 链同款文案（裁定 R80）。
+        // quiet（CH5）：压缩摘要轮自己的终态错误——照常收尾流状态，但通用
+        // toast 不弹，由紧随其后的 notice 说明原因
         if (
           chunk.errorCode === "HOOK_PROMPT_BLOCKED" &&
           activeHost().kind === "remote"
         ) {
           toast.error(hookPromptBlockedMessage(chunk.message));
-        } else if (!isStreamErrorToastSuppressed(chunk.errorCode)) {
+        } else if (
+          !chunk.quiet &&
+          !isStreamErrorToastSuppressed(chunk.errorCode)
+        ) {
           toast.error(t(`chat:errors.${chunk.errorCode ?? "UNKNOWN"}`), {
             description: chunk.message,
           });
         }
       } else if (chunk.type === "finish") {
         endStream();
+      } else if (chunk.type === "notice") {
+        // CH5：主进程提示——不改流状态；失败回滚后重取消息（那一轮的指令与残文行已删）
+        void queryClient.invalidateQueries({
+          queryKey: ["messages", sessionId],
+        });
+        showStreamNotice(chunk, t);
       } else if (chunk.type === "title-updated") {
         // AI 起名完成 → 刷新侧边栏会话列表（spec §6）
         void queryClient.invalidateQueries({ queryKey: ["sessions"] });

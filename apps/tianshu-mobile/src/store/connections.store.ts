@@ -7,32 +7,49 @@ import {
   clearRelayAccess,
   resolveRelayAccessToken,
 } from "../transport/relay-ak";
-import { createTransport, isValidConfig, type ConnectionConfig } from "../transport/connection";
-import { Emitter, type Transport, type TransportState } from "../transport/types";
+import {
+  createTransport,
+  isValidConfig,
+  type ConnectionConfig,
+} from "../transport/connection";
+import {
+  Emitter,
+  type Transport,
+  type TransportState,
+} from "../transport/types";
 
 /** 持久化 key（对齐桌面 option 表存档语义：整块 JSON 读写） */
 const STORAGE_KEY = "tianshu-mobile.connections";
 
 /** 连接凭证 secure-store key（安全批 H：token 迁出 AsyncStorage——
  *  AsyncStorage 明文落盘在越狱/备份提取面下不可信，凭证走钥匙串） */
-const secureKeyFor = (connId: string): string => `tianshu-mobile.token.${connId}`;
+const secureKeyFor = (connId: string): string =>
+  `tianshu-mobile.token.${connId}`;
 
 /** relay AK 密钥 secure-store key（多租户 T16：akSecret 与 token 同口径，
  *  剥离 AsyncStorage；access 换发记录的 key 归 relay-ak 模块自理） */
-const akSecretKeyFor = (connId: string): string => `tianshu-mobile.ak-secret.${connId}`;
+const akSecretKeyFor = (connId: string): string =>
+  `tianshu-mobile.ak-secret.${connId}`;
+
+/** 成员身份 AK secure-store key（团队面第二凭证——AK 是凭据，剥离口径同
+ *  token/akSecret；桌面持久明文配置是桌面存储面的既有语义，移动端不跟） */
+const memberAkKeyFor = (connId: string): string =>
+  `tianshu-mobile.member-ak.${connId}`;
 
 /** 凭证字段取值（direct=token / relay=relayToken——剥离与回填对称） */
 function secretOf(cfg: ConnectionConfig): string | undefined {
   return cfg.mode === "direct" ? cfg.token : cfg.relayToken;
 }
 
-/** 持久化剥离形态（凭证字段整体剔除，非置 undefined） */
+/** 持久化剥离形态（凭证字段整体剔除，非置 undefined；memberAk 与 akSecret
+ *  同口径剥离——secure-store 回填） */
 function sanitizedForDisk(cfg: ConnectionConfig): ConnectionConfig {
-  if (cfg.mode === "direct") {
-    const { token: _token, ...rest } = cfg;
+  const { memberAk: _memberAk, ...common } = cfg;
+  if (common.mode === "direct") {
+    const { token: _token, ...rest } = common;
     return rest as ConnectionConfig;
   }
-  const { relayToken: _relayToken, akSecret: _akSecret, ...rest } = cfg;
+  const { relayToken: _relayToken, akSecret: _akSecret, ...rest } = common;
   return rest as ConnectionConfig;
 }
 
@@ -44,8 +61,19 @@ function withSecret(cfg: ConnectionConfig, secret: string): ConnectionConfig {
 }
 
 /** AK 密钥回填（内存态完整形态） */
-function withAkSecret(cfg: ConnectionConfig, akSecret: string): ConnectionConfig {
+function withAkSecret(
+  cfg: ConnectionConfig,
+  akSecret: string,
+): ConnectionConfig {
   return { ...cfg, akSecret };
+}
+
+/** 成员 AK 回填（内存态完整形态） */
+function withMemberAk(
+  cfg: ConnectionConfig,
+  memberAk: string,
+): ConnectionConfig {
+  return { ...cfg, memberAk };
 }
 
 interface PersistedConnections {
@@ -64,7 +92,9 @@ const transports = new Map<string, TransportEntry>();
 /** 激活连接事件外发总线（T13 会话层经 subscribeTransportEvents 消费） */
 const eventSink = new Emitter<ServerEvent>();
 
-export function subscribeTransportEvents(cb: (e: ServerEvent) => void): () => void {
+export function subscribeTransportEvents(
+  cb: (e: ServerEvent) => void,
+): () => void {
   return eventSink.on(cb);
 }
 
@@ -131,6 +161,21 @@ function persist(): void {
       );
     }
   }
+  // 成员 AK（双模式通用——循环内 continue 分支会漏 relay 之外的键处理，
+  // 独立一段按连接处理）
+  for (const cfg of configs) {
+    if (cfg.memberAk !== undefined) {
+      void SecureStore.setItemAsync(memberAkKeyFor(cfg.id), cfg.memberAk).catch(
+        () => {
+          /* 静默：下次 persist 重试 */
+        },
+      );
+    } else {
+      void SecureStore.deleteItemAsync(memberAkKeyFor(cfg.id)).catch(
+        () => undefined,
+      );
+    }
+  }
   void AsyncStorage.setItem(
     STORAGE_KEY,
     JSON.stringify({
@@ -182,9 +227,10 @@ export const useConnectionsStore = create<ConnectionsState>((set, get) => ({
           const embeddedAk = c.mode === "relay" ? c.akSecret : undefined;
           if (embeddedAk !== undefined) {
             migrated = true;
-            await SecureStore.setItemAsync(akSecretKeyFor(c.id), embeddedAk).catch(
-              () => undefined,
-            );
+            await SecureStore.setItemAsync(
+              akSecretKeyFor(c.id),
+              embeddedAk,
+            ).catch(() => undefined);
           }
           const akSecret =
             embeddedAk ??
@@ -197,6 +243,13 @@ export const useConnectionsStore = create<ConnectionsState>((set, get) => ({
             secret !== null && secret !== undefined ? withSecret(c, secret) : c;
           if (akSecret !== null && akSecret !== undefined) {
             out = withAkSecret(out, akSecret);
+          }
+          // 成员 AK 回填（新增字段恒剥离形态——无内嵌分支）
+          const storedMemberAk = await SecureStore.getItemAsync(
+            memberAkKeyFor(c.id),
+          ).catch(() => null);
+          if (storedMemberAk !== null && storedMemberAk !== undefined) {
+            out = withMemberAk(out, storedMemberAk);
           }
           return out;
         }),
@@ -230,6 +283,7 @@ export const useConnectionsStore = create<ConnectionsState>((set, get) => ({
     // AK 密钥与换发记录一并清（多租户 T16）
     void SecureStore.deleteItemAsync(secureKeyFor(id)).catch(() => undefined);
     void SecureStore.deleteItemAsync(akSecretKeyFor(id)).catch(() => undefined);
+    void SecureStore.deleteItemAsync(memberAkKeyFor(id)).catch(() => undefined);
     void clearRelayAccess(id);
     set((s) => {
       const states = { ...s.states };
@@ -293,12 +347,18 @@ export const useConnectionsStore = create<ConnectionsState>((set, get) => ({
       });
       // 两工厂构造即同步进入 connecting（先于上方订阅发射）——初值对齐现实，
       // 后续发射（connected/reconnecting/...）覆写
-      set((s) => ({ activeConnId: id, states: { ...s.states, [id]: "connecting" } }));
+      set((s) => ({
+        activeConnId: id,
+        states: { ...s.states, [id]: "connecting" },
+      }));
       persist();
     };
     if (cfg.mode === "relay" && !cfg.relayToken && akTriplePresent(cfg)) {
       // 换新期间即呈 connecting（不悬空）；迟到结果凭代际/激活项守卫落地
-      set((s) => ({ activeConnId: id, states: { ...s.states, [id]: "connecting" } }));
+      set((s) => ({
+        activeConnId: id,
+        states: { ...s.states, [id]: "connecting" },
+      }));
       persist();
       void resolveRelayAccessToken(cfg.id, {
         adminUrl: cfg.adminUrl!,
@@ -331,7 +391,9 @@ export function activeTransport(): Transport | null {
 /** 连接能力面 selector（M2b）：读 server.connected 写入的缓存。null =
  * 未知（未激活/尚未收到 server.connected/已拆除），消费端按无能力处理
  * （如 ModelPicker 灰胶囊——能力协商门禁语义：未知不视为具备） */
-export function useConnectionCapabilities(connId: string | null): string[] | null {
+export function useConnectionCapabilities(
+  connId: string | null,
+): string[] | null {
   return useConnectionsStore((s) =>
     connId ? (s.capabilitiesByConn[connId] ?? null) : null,
   );

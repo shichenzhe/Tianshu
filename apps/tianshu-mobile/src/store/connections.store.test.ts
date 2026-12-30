@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { classifyTestFailure, testConnection, type ConnectionConfig } from "../transport/connection";
+import {
+  classifyTestFailure,
+  testConnection,
+  type ConnectionConfig,
+} from "../transport/connection";
 import {
   activeTransport,
   subscribeTransportEvents,
@@ -107,20 +111,36 @@ function sanitized(cfg: ConnectionConfig): ConnectionConfig {
 function resetStore(): void {
   const s = useConnectionsStore.getState();
   for (const c of s.list()) s.remove(c.id);
-  useConnectionsStore.setState({ configs: [], activeConnId: null, states: {}, capabilitiesByConn: {} });
+  useConnectionsStore.setState({
+    configs: [],
+    activeConnId: null,
+    states: {},
+    capabilitiesByConn: {},
+  });
 }
 
 describe("classifyTestFailure", () => {
   it("401/4010 → invalid-token", () => {
-    expect(classifyTestFailure({ status: 200, body: { code: "4010" } })).toBe("invalid-token");
-    expect(classifyTestFailure({ status: 401, body: null })).toBe("invalid-token");
+    expect(classifyTestFailure({ status: 200, body: { code: "4010" } })).toBe(
+      "invalid-token",
+    );
+    expect(classifyTestFailure({ status: 401, body: null })).toBe(
+      "invalid-token",
+    );
   });
   it("status 0 → timeout/unreachable 归 timeout", () => {
     expect(classifyTestFailure({ status: 0, body: null })).toBe("timeout");
   });
   it("其余 → unreachable", () => {
-    expect(classifyTestFailure({ status: 200, body: { code: "2000", success: true, data: { capabilities: ["chat"] } } })).toBe("unreachable"); // 成功不该进此函数，防御口径
-    expect(classifyTestFailure({ status: 500, body: null })).toBe("unreachable");
+    expect(
+      classifyTestFailure({
+        status: 200,
+        body: { code: "2000", success: true, data: { capabilities: ["chat"] } },
+      }),
+    ).toBe("unreachable"); // 成功不该进此函数，防御口径
+    expect(classifyTestFailure({ status: 500, body: null })).toBe(
+      "unreachable",
+    );
   });
 });
 
@@ -200,7 +220,11 @@ describe("connections store", () => {
   });
 
   it("load：坏档条目经 isValidConfig 过滤自愈，悬挂激活 id 一并清", async () => {
-    const badCfg: ConnectionConfig = { id: "bad", name: "坏档", mode: "direct" }; // 缺 baseUrl/token
+    const badCfg: ConnectionConfig = {
+      id: "bad",
+      name: "坏档",
+      mode: "direct",
+    }; // 缺 baseUrl/token
     storageMock.storage.set(
       "tianshu-mobile.connections",
       JSON.stringify({ connections: [badCfg, directCfg], activeConnId: "bad" }),
@@ -256,7 +280,11 @@ describe("connections store", () => {
     const relay = transportMocks.makeTransport();
     transportMocks.createRelayTransport.mockImplementation(() => relay);
     const s = useConnectionsStore.getState();
-    s.save({ ...relayCfg, e2eMode: "required", fingerprint: "aabb001122334455" });
+    s.save({
+      ...relayCfg,
+      e2eMode: "required",
+      fingerprint: "aabb001122334455",
+    });
     s.activate("r1");
     expect(transportMocks.createRelayTransport).toHaveBeenCalledWith({
       relayUrl: "wss://relay.example/ws",
@@ -314,7 +342,10 @@ describe("connections store", () => {
     );
     transportMocks.createDirectTransport.mockImplementation(() => dead);
 
-    await expect(testConnection(directCfg)).resolves.toEqual({ ok: false, reason: "unreachable" });
+    await expect(testConnection(directCfg)).resolves.toEqual({
+      ok: false,
+      reason: "unreachable",
+    });
     expect(dead.close).toHaveBeenCalled();
   });
 
@@ -329,18 +360,25 @@ describe("connections store", () => {
       type: "session.updated",
       payload: { id: 1, title: null, updatedAt: "2026-10-17T00:00:00Z" },
     });
-    expect(useConnectionsStore.getState().capabilitiesByConn["d1"]).toBeUndefined();
+    expect(
+      useConnectionsStore.getState().capabilitiesByConn["d1"],
+    ).toBeUndefined();
 
     direct.emitEvent({
       type: "server.connected",
-      payload: { instanceId: "inst-1", capabilities: ["chat", "provider", "graph"] },
+      payload: {
+        instanceId: "inst-1",
+        capabilities: ["chat", "provider", "graph"],
+      },
     });
     expect(useConnectionsStore.getState().capabilitiesByConn["d1"]).toEqual([
       "chat",
       "provider",
       "graph",
     ]);
-    expect(useConnectionsStore.getState().capabilitiesByConn["r1"]).toBeUndefined();
+    expect(
+      useConnectionsStore.getState().capabilitiesByConn["r1"],
+    ).toBeUndefined();
   });
 
   it("teardown 清能力缓存（remove 与切换 activate 同经 teardown）", () => {
@@ -356,21 +394,32 @@ describe("connections store", () => {
       type: "server.connected",
       payload: { instanceId: "inst-1", capabilities: ["chat", "provider"] },
     });
-    expect(useConnectionsStore.getState().capabilitiesByConn["d1"]).toEqual(["chat", "provider"]);
+    expect(useConnectionsStore.getState().capabilitiesByConn["d1"]).toEqual([
+      "chat",
+      "provider",
+    ]);
 
     // 切换激活：旧连接 teardown（close+退订）应清旧缓存，新连接待
     // server.connected 重写（未知门禁灰态）
     s.activate("r1");
-    expect(useConnectionsStore.getState().capabilitiesByConn["d1"]).toBeUndefined();
-    expect(useConnectionsStore.getState().capabilitiesByConn["r1"]).toBeUndefined();
+    expect(
+      useConnectionsStore.getState().capabilitiesByConn["d1"],
+    ).toBeUndefined();
+    expect(
+      useConnectionsStore.getState().capabilitiesByConn["r1"],
+    ).toBeUndefined();
     relay.emitEvent({
       type: "server.connected",
       payload: { instanceId: "inst-2", capabilities: ["chat"] },
     });
-    expect(useConnectionsStore.getState().capabilitiesByConn["r1"]).toEqual(["chat"]);
+    expect(useConnectionsStore.getState().capabilitiesByConn["r1"]).toEqual([
+      "chat",
+    ]);
 
     s.remove("r1");
-    expect(useConnectionsStore.getState().capabilitiesByConn["r1"]).toBeUndefined();
+    expect(
+      useConnectionsStore.getState().capabilitiesByConn["r1"],
+    ).toBeUndefined();
   });
 
   it("subscribeTransportEvents：转发激活连接的 onEvent，退订即止", () => {
@@ -382,12 +431,73 @@ describe("connections store", () => {
     const s = useConnectionsStore.getState();
     s.save(directCfg);
     s.activate("d1");
-    const evt = { type: "server.connected", payload: { instanceId: "x", capabilities: [] } };
+    const evt = {
+      type: "server.connected",
+      payload: { instanceId: "x", capabilities: [] },
+    };
     direct.emitEvent(evt);
     expect(seen).toEqual([evt]);
 
     unsub();
     direct.emitEvent(evt);
     expect(seen).toHaveLength(1);
+  });
+
+  it("成员 AK 双模式透传传输层（团队面第二凭证，团队库通道）", () => {
+    const relay = transportMocks.makeTransport();
+    const direct = transportMocks.makeTransport();
+    transportMocks.createRelayTransport.mockImplementation(() => relay);
+    transportMocks.createDirectTransport.mockImplementation(() => direct);
+    const s = useConnectionsStore.getState();
+    s.save({ ...relayCfg, memberAk: "ak-relay" });
+    s.activate("r1");
+    expect(transportMocks.createRelayTransport).toHaveBeenCalledWith(
+      expect.objectContaining({ memberAk: "ak-relay" }),
+    );
+    s.save({ ...directCfg, memberAk: "ak-direct" });
+    s.activate("d1");
+    expect(transportMocks.createDirectTransport).toHaveBeenCalledWith(
+      expect.objectContaining({ memberAk: "ak-direct" }),
+    );
+  });
+
+  it("成员 AK 剥离/回填：AsyncStorage 档不含 memberAk，secure-store 回填出完整态", async () => {
+    resetStore();
+    secureMock.storage.clear();
+    storageMock.storage.clear();
+    const s = useConnectionsStore.getState();
+    s.save({ ...directCfg, memberAk: "ak-xyz" });
+    const persisted = JSON.parse(
+      storageMock.storage.get("tianshu-mobile.connections")!,
+    ) as { connections: Array<Record<string, unknown>> };
+    expect(persisted.connections[0]).not.toHaveProperty("memberAk");
+    expect(secureMock.storage.get("tianshu-mobile.member-ak.d1")).toBe(
+      "ak-xyz",
+    );
+    // 新进程形态：清内存态再 load
+    useConnectionsStore.setState({
+      configs: [],
+      activeConnId: null,
+      states: {},
+      capabilitiesByConn: {},
+    });
+    await useConnectionsStore.getState().load();
+    const restored = useConnectionsStore
+      .getState()
+      .list()
+      .find((c) => c.id === "d1");
+    expect(restored?.memberAk).toBe("ak-xyz");
+  });
+
+  it("成员 AK 空串归缺省：save 不写 secure 键、remove 随配置清键", async () => {
+    resetStore();
+    secureMock.storage.clear();
+    const s = useConnectionsStore.getState();
+    s.save({ ...directCfg, memberAk: "ak-temp" });
+    s.save({ ...directCfg });
+    expect(secureMock.storage.has("tianshu-mobile.member-ak.d1")).toBe(false);
+    s.save({ ...directCfg, memberAk: "ak-temp" });
+    s.remove("d1");
+    expect(secureMock.storage.has("tianshu-mobile.member-ak.d1")).toBe(false);
   });
 });

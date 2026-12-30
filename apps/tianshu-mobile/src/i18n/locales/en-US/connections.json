@@ -15,6 +15,8 @@
   "akId": "AK ID",
   "akSecret": "AK Secret",
   "akHint": "AK credentials or relay token — the static token wins when both are set",
+  "memberAk": "Member AK (optional)",
+  "memberAkHint": "For team-scope channels (team graph library); sent alongside the access token — omitting it does not affect normal control",
   "save": "Save",
   "saved": "Connection saved",
   "cancel": "Cancel",

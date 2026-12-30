@@ -21,10 +21,7 @@ vi.mock("expo-crypto", () => {
   };
 });
 
-import {
-  createRelayTransport,
-  type RelayConfig,
-} from "./relay-transport";
+import { createRelayTransport, type RelayConfig } from "./relay-transport";
 import type { TransportState } from "./types";
 
 const CONNECTION_ID = "instance-e2e-1";
@@ -90,7 +87,10 @@ describe("relay-transport e2e（控制端状态机）", () => {
     const frames = ws.frames();
     expect(frames[0]).toMatchObject({ kind: "auth", role: "client" });
     expect((frames[0] as { token?: string }).token).toBe("tok");
-    expect(frames[1]).toMatchObject({ kind: "open", connectionId: CONNECTION_ID });
+    expect(frames[1]).toMatchObject({
+      kind: "open",
+      connectionId: CONNECTION_ID,
+    });
     expect(frames[2]).toMatchObject({ kind: "e2e-hello" });
     const hello = frames[2] as { ephemeralKey: string };
 
@@ -102,13 +102,26 @@ describe("relay-transport e2e（控制端状态机）", () => {
     // request 出站为密文信封；被控端解得明文 req 并密文回 res
     const reqPromise = t.request("GET", "info");
     await Promise.resolve();
-    const outbound = ws.frames().at(-1) as { kind: string; n: string; ct: string };
+    const outbound = ws.frames().at(-1) as {
+      kind: string;
+      n: string;
+      ct: string;
+    };
     expect(outbound.kind).toBe("e2e-secure");
     const inner = JSON.parse(
       serverEnd.session.open(outbound as never).toString("utf8"),
     );
     expect(inner).toMatchObject({ kind: "req", method: "GET" });
-    ws.push(serverEnd.session.seal(JSON.stringify({ kind: "res", id: inner.id, status: 200, body: { ok: true } })));
+    ws.push(
+      serverEnd.session.seal(
+        JSON.stringify({
+          kind: "res",
+          id: inner.id,
+          status: 200,
+          body: { ok: true },
+        }),
+      ),
+    );
     const res = await reqPromise;
     expect(res.status).toBe(200);
 
@@ -149,7 +162,11 @@ describe("relay-transport e2e（控制端状态机）", () => {
     // 降级后业务帧明文（synthConnected 的 info req 已占 id——按最后出站 req 配对）
     const reqPromise = t.request("GET", "info");
     await Promise.resolve();
-    const lastReq = ws.frames().at(-1) as { kind: string; id: number; method: string };
+    const lastReq = ws.frames().at(-1) as {
+      kind: string;
+      id: number;
+      method: string;
+    };
     expect(lastReq).toMatchObject({ kind: "req", method: "GET" });
     ws.push({ kind: "res", id: lastReq.id, status: 200, body: null });
     const res = await reqPromise;
@@ -221,6 +238,30 @@ describe("relay-transport e2e（控制端状态机）", () => {
     ws.push({ kind: "ping" });
     expect(ws.frames().at(-1)).toEqual({ kind: "pong" });
     expect(ws.sent.length).toBe(before + 1);
+    t.close();
+  });
+
+  it("成员 AK：req 帧携带 memberAk 字段（团队面第二凭证出站面）", async () => {
+    const t = createRelayTransport(baseConfig({ memberAk: "ak-team" }));
+    const ws = FakeWebSocket.instances.at(-1)!;
+    ws.onopen?.();
+    void t.request("GET", "info");
+    // request 先等 e2e 握手落定门闩（无 ack → HANDSHAKE_MS 后降级明文）
+    await new Promise((r) => setTimeout(r, HANDSHAKE_MS + 30));
+    expect(ws.frames().at(-1)).toMatchObject({
+      kind: "req",
+      memberAk: "ak-team",
+    });
+    t.close();
+  });
+
+  it("成员 AK 缺省：req 帧不带 memberAk 键（两向降级零噪音）", async () => {
+    const t = createRelayTransport(baseConfig());
+    const ws = FakeWebSocket.instances.at(-1)!;
+    ws.onopen?.();
+    void t.request("GET", "info");
+    await new Promise((r) => setTimeout(r, HANDSHAKE_MS + 30));
+    expect(ws.frames().at(-1)).not.toHaveProperty("memberAk");
     t.close();
   });
 });

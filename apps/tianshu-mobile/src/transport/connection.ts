@@ -24,11 +24,19 @@ export interface ConnectionConfig {
   e2eMode?: "auto" | "required";
   /** 已存被控端 e2e 指纹（TOFU 首连空缺省；ack 不匹配即断 mitm-suspect） */
   fingerprint?: string;
+  /** 成员身份 AK（团队面第二凭证，桌面 R58 双模式通用同语义）：direct 走
+   *  x-tianshu-member 头、relay 走 req 帧 memberAk 字段；缺省=未注册连接
+   *  （团队面端点 401，其余零影响）。存储剥离进 secure-store（akSecret 同
+   *  口径），见 connections.store */
+  memberAk?: string;
 }
 
 export type TestResult =
   | { ok: true; info: RemoteInstanceInfo }
-  | { ok: false; reason: "invalid-config" | "invalid-token" | "unreachable" | "timeout" };
+  | {
+      ok: false;
+      reason: "invalid-config" | "invalid-token" | "unreachable" | "timeout";
+    };
 
 export function isValidConfig(c: ConnectionConfig): boolean {
   if (c.mode === "direct") return Boolean(c.baseUrl && c.token);
@@ -77,11 +85,16 @@ export function createTransport(
   hooks?: CreateTransportHooks,
 ): Transport {
   return c.mode === "direct"
-    ? createDirectTransport({ baseUrl: c.baseUrl!, token: c.token! })
+    ? createDirectTransport({
+        baseUrl: c.baseUrl!,
+        token: c.token!,
+        ...(c.memberAk ? { memberAk: c.memberAk } : {}),
+      })
     : createRelayTransport({
         relayUrl: c.relayUrl!,
         relayToken: c.relayToken!,
         connectionId: c.connectionId!,
+        ...(c.memberAk ? { memberAk: c.memberAk } : {}),
         ...(c.e2eMode ? { e2eMode: c.e2eMode } : {}),
         ...(c.fingerprint ? { fingerprint: c.fingerprint } : {}),
         ...(hooks?.onFingerprintPinned
@@ -90,7 +103,9 @@ export function createTransport(
       });
 }
 
-export function classifyTestFailure(r: TransportRequestResult): Exclude<TestResult, { ok: true }>["reason"] {
+export function classifyTestFailure(
+  r: TransportRequestResult,
+): Exclude<TestResult, { ok: true }>["reason"] {
   if (r.status === 401) return "invalid-token";
   const body = r.body as { code?: string } | null;
   if (r.status === 200 && body?.code === "4010") return "invalid-token";
@@ -113,7 +128,8 @@ export async function testConnection(c: ConnectionConfig): Promise<TestResult> {
     if (!outcome.ok) {
       return {
         ok: false,
-        reason: outcome.reason === "invalid-ak" ? "invalid-token" : "unreachable",
+        reason:
+          outcome.reason === "invalid-ak" ? "invalid-token" : "unreachable",
       };
     }
     cfg = { ...c, relayToken: outcome.accessToken };
@@ -127,7 +143,9 @@ export async function testConnection(c: ConnectionConfig): Promise<TestResult> {
         timer = setTimeout(() => r({ status: 0, body: null }), 8_000);
       }),
     ]);
-    const body = res.body as RemoteInstanceInfo & { success?: boolean; data?: RemoteInstanceInfo } | null;
+    const body = res.body as
+      | (RemoteInstanceInfo & { success?: boolean; data?: RemoteInstanceInfo })
+      | null;
     if (res.status === 200 && body?.success && body.data) {
       // username 缺省（旧被控端）归一 null——控制端按未知显示
       return {

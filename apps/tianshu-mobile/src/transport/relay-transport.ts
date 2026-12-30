@@ -44,13 +44,22 @@ import {
   generateEphemeralPair,
   type E2ESession,
 } from "./e2e-crypto";
-import { Emitter, type Transport, type TransportRequestResult, type TransportState } from "./types";
+import {
+  Emitter,
+  type Transport,
+  type TransportRequestResult,
+  type TransportState,
+} from "./types";
 
 export interface RelayConfig {
   relayUrl: string;
   relayToken: string;
   /** 目标被控端 instanceId（带外获取：桌面端关于页/无头端 handshake 日志） */
   connectionId: string;
+  /** 成员身份 AK（团队面第二凭证，桌面 R51/R58 同语义）：req 帧携带
+   *  memberAk 字段，被控端 inject 时重建为 x-tianshu-member 头（R56 唯一
+   *  重建点）；缺省帧不带键=未注册连接（两向降级零噪音） */
+  memberAk?: string;
   /** 连接级 E2E 模式（安全批 H）：auto（缺省）=握手无 ack 降级明文；
    *  required=拒降级直接断开（required-failed 终局，不再重连） */
   e2eMode?: "auto" | "required";
@@ -73,6 +82,8 @@ export function createRelayTransport(config: RelayConfig): Transport {
   let closed = false;
   /** 终局旗标（mitm-suspect/required-failed）：粘滞不重连（重连只会复现同一终局） */
   let terminal = false;
+  /** 成员身份 AK（配置只读快照——req 帧出站时携带，缺省帧不带键） */
+  const memberAk = config.memberAk || undefined;
   let attempt = 0;
   let ws: WebSocket | null = null;
   let nextId = 1;
@@ -90,7 +101,10 @@ export function createRelayTransport(config: RelayConfig): Transport {
   let settleE2e: (() => void) | null = null;
   const pending = new Map<
     number,
-    { resolve: (r: TransportRequestResult) => void; timer: ReturnType<typeof setTimeout> }
+    {
+      resolve: (r: TransportRequestResult) => void;
+      timer: ReturnType<typeof setTimeout>;
+    }
   >();
 
   const setState = (s: TransportState) => {
@@ -197,7 +211,10 @@ export function createRelayTransport(config: RelayConfig): Transport {
    */
   function handleE2eAck(raw: unknown): void {
     const ack = raw as Partial<E2eAckFrame>;
-    if (typeof ack.staticKey !== "string" || typeof ack.fingerprint !== "string") {
+    if (
+      typeof ack.staticKey !== "string" ||
+      typeof ack.fingerprint !== "string"
+    ) {
       return; // 形状非法忽略（等握手超时降级）
     }
     let fingerprint: string;
@@ -351,7 +368,10 @@ export function createRelayTransport(config: RelayConfig): Transport {
         if (frame.kind === "event") {
           // wire 形态 {kind:'event',type,payload}：帧级 type/payload 重组回
           // ServerEvent（mirror dispatchEventFrame 同款）
-          events.emit({ type: frame.type, payload: frame.payload } as ServerEvent);
+          events.emit({
+            type: frame.type,
+            payload: frame.payload,
+          } as ServerEvent);
         } else {
           const p = pending.get(frame.id);
           if (p) {
@@ -425,6 +445,8 @@ export function createRelayTransport(config: RelayConfig): Transport {
         method,
         path: path.replace(/^\//, ""),
         ...(body !== undefined ? { body } : {}),
+        // 成员身份 AK（R51/R58 接线）：缺省帧不带键（旧端忽略未知字段无害）
+        ...(memberAk ? { memberAk } : {}),
       });
     });
   }

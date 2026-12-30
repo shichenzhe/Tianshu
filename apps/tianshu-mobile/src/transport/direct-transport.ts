@@ -12,6 +12,9 @@ import {
 export interface DirectConfig {
   baseUrl: string;
   token: string;
+  /** 成员身份 AK（团队面第二凭证，桌面 R45 双头并存在场同语义）：配置可缺省
+   *  ——缺省不带头=未注册连接（团队面端点 401，非团队面端点零影响） */
+  memberAk?: string;
 }
 
 export function createDirectTransport(config: DirectConfig): Transport {
@@ -29,8 +32,10 @@ export function createDirectTransport(config: DirectConfig): Transport {
     state = s;
     states.emit(s);
   };
+  // 双头并存在场（桌面 R45）：Authorization 静态 token + x-tianshu-member 成员 AK
   const headers = () => ({
     Authorization: `Bearer ${config.token}`,
+    ...(config.memberAk ? { "x-tianshu-member": config.memberAk } : {}),
   });
   const clearLiveness = () => {
     if (livenessTimer) {

@@ -15,6 +15,8 @@
   "akId": "AK ID",
   "akSecret": "AK 密钥",
   "akHint": "AK 三要素与中继令牌二选一；两者同存时静态令牌优先",
+  "memberAk": "成员身份 AK（可选）",
+  "memberAkHint": "团队工作流库等团队面通道用；与访问令牌同存，缺省不影响普通遥控",
   "save": "保存",
   "saved": "连接已保存",
   "cancel": "取消",

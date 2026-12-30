@@ -76,6 +76,8 @@ export function ConnectionForm({ initial, defaultMode, onDone }: Props) {
   const [adminUrl, setAdminUrl] = useState(initial?.adminUrl ?? "");
   const [akId, setAkId] = useState(initial?.akId ?? "");
   const [akSecret, setAkSecret] = useState(initial?.akSecret ?? "");
+  // —— 成员 AK（团队面第二凭证，双模式通用；桌面 R58 同语义） ——
+  const [memberAk, setMemberAk] = useState(initial?.memberAk ?? "");
   // —— relay e2e（安全批 H）：模式两段 + TOFU 指纹（编辑态回填） ——
   const [e2eMode, setE2eMode] = useState<"auto" | "required">(
     initial?.e2eMode ?? "auto",
@@ -87,6 +89,9 @@ export function ConnectionForm({ initial, defaultMode, onDone }: Props) {
     id: initial?.id ?? Math.random().toString(36).slice(2),
     name: name.trim() || (mode === "direct" ? baseUrl.trim() : relayUrl.trim()),
     mode,
+    // 成员 AK 双模式通用（团队面在无头端，direct/relay 承载均可达）；空串
+    // 归缺省=未注册连接（桌面归一口径）
+    ...(memberAk.trim() ? { memberAk: memberAk.trim() } : {}),
     ...(mode === "direct"
       ? { baseUrl: baseUrl.trim(), token: token.trim() }
       : {
@@ -267,6 +272,18 @@ export function ConnectionForm({ initial, defaultMode, onDone }: Props) {
           />
         </>
       )}
+
+      {/* 成员 AK（团队面第二凭证，双模式通用）：团队库浏览/拉取等团队面
+          通道用；无 AK 时团队面端点 401，其余功能零影响 */}
+      <TextField
+        label={t("connections:memberAk")}
+        value={memberAk}
+        onChange={setMemberAk}
+        secure
+      />
+      <Text className="-mt-1 mb-3 text-xs text-label2 dark:text-[#EBEBF599]">
+        {t("connections:memberAkHint")}
+      </Text>
 
       <View className="mb-3">
         <PressableButton

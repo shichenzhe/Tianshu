@@ -189,7 +189,9 @@ const VERDICTS: ReadonlySet<string> = new Set([
   "undetermined",
 ]);
 
-/** 三态宽解析（AJ3/裁定 11）：剥代码围栏 → JSON → 兜底正文词匹配。
+/** 三态宽解析（AJ3/裁定 11）：剥代码围栏 → JSON → 兜底正文词匹配——
+ *  词兜底只服务「全文非 JSON」形态，任一候选 JSON 合法解析成功即跳过
+ *  （防合法 JSON 的 reason 散文里 verdict 词误触发；final review fix 波）。
  *  返回 null = 完全解析不出（调用方落 undetermined，reason 用原文摘要）。 */
 export function parseVisionVerdict(
   raw: string,
@@ -202,9 +204,11 @@ export function parseVisionVerdict(
   const candidates = [fenced?.[1], text].filter(
     (s): s is string => typeof s === "string",
   );
+  let jsonParsed = false;
   for (const candidate of candidates) {
     try {
       const parsed: unknown = JSON.parse(candidate);
+      jsonParsed = true;
       if (typeof parsed === "object" && parsed !== null) {
         const { verdict, reason } = parsed as {
           verdict?: unknown;
@@ -220,6 +224,10 @@ export function parseVisionVerdict(
     } catch {
       // 换下一候选
     }
+  }
+  if (jsonParsed) {
+    // 全文（或围栏内）已是合法 JSON：词兜底只服务「全文非 JSON」形态
+    return null;
   }
   // 兜底：正文里直接含 verdict 词（模型没按 JSON 回时的最低保障）
   const word = /\b(agrees|disagrees|undetermined)\b/.exec(text);

@@ -160,6 +160,13 @@ describe("parseVisionVerdict（AJ3）", () => {
     });
   });
 
+  it("合法 JSON 但 verdict 非三态：reason 散文含 verdict 词也不兜底（词兜底只服务全文非 JSON——final review fix 波）", () => {
+    // 词兜底曾会扫这段 reason 散文里的 agrees 误判（verdict:"ok" 被当成 agrees）
+    expect(
+      parseVisionVerdict('{"verdict":"ok","reason":"与 agrees 一致"}'),
+    ).toBeNull();
+  });
+
   it("完全垃圾与空串 → null", () => {
     expect(parseVisionVerdict("页面加载失败")).toBeNull();
     expect(parseVisionVerdict("")).toBeNull();

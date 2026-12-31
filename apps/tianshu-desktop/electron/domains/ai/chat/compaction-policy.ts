@@ -45,6 +45,9 @@ export interface CompactionPolicy {
    * tooLittleHistory / paused / cooldown / compact）不改状态
    */
   decide(sessionId: number, probe: CompactionProbe): AutoCompactDecision;
+  /** 只读：本会话的自动压缩是否处于「被停止」的暂停（decide 回 paused 的那个
+   *  态）。不改状态——首步溢出的恢复入口据此判定要不要自动恢复 */
+  isPaused(sessionId: number): boolean;
   /** after 缺席（探测失败）= 清基线；返回「是否该提示压缩无效」（进入无效态才为真） */
   recordSuccess(
     sessionId: number,
@@ -240,6 +243,7 @@ export function createCompactionPolicy(): CompactionPolicy {
   return {
     decide: (sessionId, probe) =>
       decideWith(alignedState(states, sessionId, probe.modelKey), probe),
+    isPaused: (sessionId) => states.get(sessionId)?.paused === "stopped",
     recordSuccess: (sessionId, after) => {
       const state = settleSuccess(states, sessionId, after);
       return { ineffectiveNotice: entersIneffective(state, after) };

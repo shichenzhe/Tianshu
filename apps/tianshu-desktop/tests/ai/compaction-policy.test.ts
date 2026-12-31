@@ -258,6 +258,30 @@ describe("停止暂停与手动恢复（CH4 / CH6）", () => {
     expect(policy.decide(1, over())).toEqual(skip("paused"));
     expect(policy.decide(2, over())).toEqual(skip("backoff"));
   });
+
+  it("isPaused 只读：recordAborted 后为真，recordManualSuccess 后为假；换模型后的 decide 重置也为假；失败与 forget 不置暂停", () => {
+    const policy = createCompactionPolicy();
+    expect(policy.isPaused(1)).toBe(false);
+    policy.recordAborted(1);
+    expect(policy.isPaused(1)).toBe(true);
+    expect(policy.isPaused(2)).toBe(false);
+    // 只读：不改状态——之后的 decide 仍回 paused，读完还是暂停
+    expect(policy.decide(1, over())).toEqual(skip("paused"));
+    expect(policy.isPaused(1)).toBe(true);
+    policy.recordManualSuccess(1, over({ cost: 7500 }));
+    expect(policy.isPaused(1)).toBe(false);
+    // 换模型：decide 对齐模型键时整份重置，暂停随之解除
+    policy.recordAborted(1);
+    expect(policy.isPaused(1)).toBe(true);
+    expect(policy.decide(1, over({ modelKey: OTHER_MODEL }))).toEqual(compact);
+    expect(policy.isPaused(1)).toBe(false);
+    // 失败不置暂停；forget 清暂停
+    policy.recordFailure(1, "modelError");
+    expect(policy.isPaused(1)).toBe(false);
+    policy.recordAborted(1);
+    policy.forget(1);
+    expect(policy.isPaused(1)).toBe(false);
+  });
 });
 
 describe("模型键变化 → 全部重置（CH4；Review Focus 6）", () => {

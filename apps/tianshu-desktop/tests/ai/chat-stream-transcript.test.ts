@@ -623,6 +623,23 @@ describe("streamAndPersist 首步溢出暂挂（CH15）", () => {
     expect(emittedChunks(deps)).toStrictEqual([[12, overflowTerminal]]);
   });
 
+  it("fail() 落库抛错：终态不推、异常上抛；已收尾——再调 fail() / stop() 都不生效", async () => {
+    const deps = hold(overflowResult);
+    const boom = new Error("DB_DOWN");
+    deps.appendMessage = vi.fn(async () => {
+      throw boom;
+    });
+    const result = await streamAndPersist(deps, 12, 1, new AbortController());
+    await expect(result.overflowHeld!.fail()).rejects.toBe(boom);
+    // 落行失败就不推终态（与普通错误轮的异常逃逸同形：原异常上抛、无终态 chunk）
+    expect(emittedChunks(deps)).toEqual([]);
+    await result.overflowHeld!.fail();
+    result.overflowHeld!.stop();
+    // 只落过一次行、始终没有终态 chunk 出去
+    expect(deps.appendMessage).toHaveBeenCalledTimes(1);
+    expect(emittedChunks(deps)).toEqual([]);
+  });
+
   it("暂挂轮 fail() 落行的 durationMs 是模型调用本身的耗时——不含其后的压缩耗时", async () => {
     // 只假造 Date（定时器照旧）：耗时在结果到手时记定，压缩轮之后再 fail() 也不变
     vi.useFakeTimers({ toFake: ["Date"] });

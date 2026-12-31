@@ -420,6 +420,10 @@ interface TurnRequest {
   /** 首步溢出暂挂（CH15）：用户发送回合的首轮置真——首步即溢出时编排器不落
    *  行、不推终态，结局经 overflowHeld 交回服务层恢复；续跑轮与其余种类不置 */
   overflowHold?: boolean;
+  /** 对控制端静默（CH15）：恢复用的压缩摘要轮置真——摘要轮的增量与它自己的
+   *  终态都不发给界面 / 被控面订阅方、也不进流态快照（一次发送只有一个终态）；
+   *  落库、转录、钩子与中止槽位照旧 */
+  muted?: boolean;
 }
 
 /** 压缩触发来源：manual = /compact 指令 / IPC；auto = send 预算检测 */
@@ -454,6 +458,9 @@ interface CompactionRun {
   sender: WebContents | undefined;
   abort: AbortController;
   trigger: CompactTrigger;
+  /** 对控制端静默（CH15）：恢复用的压缩轮为真——摘要轮的增量、它自己的终态
+   *  与抛错时补发的终态都不出主进程；手动 /compact 与发送前自动压缩为假 */
+  muted: boolean;
 }
 
 /**
@@ -518,6 +525,11 @@ const OVERFLOW_RECOVER_STOPPED_NOTICE: NoticeChunk = {
   code: "CONTEXT_OVERFLOW_RECOVER_STOPPED",
   level: "warning",
 };
+
+/** 静默的摘要轮交给编排器的发射口与快照口（CH15）：什么都不做——摘要轮的
+ *  增量既不推给界面 / 被控面订阅方，也不进「切回会话恢复」的流态快照。只管
+ *  chunk 与快照预览：落库 / 转录 / 钩子 / 中止槽位不经过它们，照旧 */
+const ignoreChunk = (): void => {};
 
 /** 首步溢出恢复的语境（CH15）：暂挂那一轮的入参（会话、请求级参数与上下文）、
  *  用户、渲染层 sender、本流的中止控制器，以及编排器交回的两个收尾出口 */
@@ -991,7 +1003,10 @@ export default class ChatService {
    * 空着；已被并发流接管时不覆盖），最终清理归调用方。只有前置段（会话校验 /
    * 装配 / PreCompact / 指令行落库——此时没有可回滚的行）会抛错。会话校验先于
    * PreCompact（与无头端对齐）：被拒的请求（归档 / 不属本人）与被跳过的压缩都
-   * 不触发 hook；send() 同样先校验可发送性再评估 hook
+   * 不触发 hook；send() 同样先校验可发送性再评估 hook。muted（CH15）为真的
+   * 压缩轮对控制端静默——首步溢出的恢复用：摘要轮的增量、它自己的终态与抛错
+   * 时补发的终态都不出主进程（控制端把一次发送中途的第一个 finish 当作发送
+   * 结束），指令行 / 摘要行落库、压缩态提交 / 回滚、转录与钩子照旧
    */
   private async compactRound(
     sessionId: number,
@@ -999,10 +1014,12 @@ export default class ChatService {
     sender: WebContents | undefined,
     abort: AbortController,
     trigger: CompactTrigger,
+    muted = false,
   ): Promise<CompactionRoundOutcome> {
     const opening = await this.planCompactionRound(sessionId, userId, abort);
     if ("kind" in opening) return opening;
-    const run: CompactionRun = { sessionId, userId, sender, abort, trigger };
+    // 调用语境（字段与 CompactionRun 同形，openCompaction 按该类型收）
+    const run = { sessionId, userId, sender, abort, trigger, muted };
     const attempt = await this.openCompaction(run, opening);
     if ("kind" in attempt) return attempt;
     const round = await this.runSummaryRound(attempt);
@@ -1139,7 +1156,8 @@ export default class ChatService {
     }
   }
 
-  /** 摘要请求的单轮编排调用（不经回合包装）：交回回合结局供验收 */
+  /** 摘要请求的单轮编排调用（不经回合包装）：交回回合结局供验收；静默的
+   *  压缩轮把 muted 带给单轮编排——编排器的 emit 换成不发的发射口 */
   private async summaryTurn(
     attempt: CompactionAttempt,
   ): Promise<TurnResult | undefined> {
@@ -1150,7 +1168,11 @@ export default class ChatService {
       attempt.sender,
       undefined,
       DEFAULT_MAX_STEPS,
-      { kind: "compact", summaryInput: attempt.preparation.input },
+      {
+        kind: "compact",
+        summaryInput: attempt.preparation.input,
+        muted: attempt.muted,
+      },
     );
     return turn.result;
   }
@@ -1173,13 +1195,15 @@ export default class ChatService {
    * 编排器不推终态 chunk，此前有增量输出的话界面会停在流式态直到切走会话。
    * 静默 error（quiet：渲染层照常收尾流态、不弹通用 toast，原因由随后的 notice
    * 说明）。必须在回滚之后发：渲染层收到终态 error 即重拉会话状态刷新「从中
-   * 断处继续」标记——回滚前发会读到还没清掉的 thread
+   * 断处继续」标记——回滚前发会读到还没清掉的 thread。静默的压缩轮（CH15
+   * 恢复用）不发：这次发送的终态由服务层按恢复结局收尾（提示 + 重跑的
+   * finish，或被停止的 finish，或暂挂轮照普通错误轮的 error）
    */
-  private emitSummaryRoundCrash(sessionId: number, error: unknown): void {
-    if (error === undefined) {
+  private emitSummaryRoundCrash(run: CompactionRun, error: unknown): void {
+    if (error === undefined || run.muted) {
       return;
     }
-    this.emit(sessionId, {
+    this.emit(run.sessionId, {
       type: "error",
       errorCode: classifyError(error),
       // 与同一轮 notice 的详情共用一处取文本（非 Error 但带字符串 message 的
@@ -1208,7 +1232,7 @@ export default class ChatService {
     }
     if (verdict.kind !== "success") {
       await this.rollbackCompaction(attempt.sessionId, attempt.directiveId);
-      this.emitSummaryRoundCrash(attempt.sessionId, round.error);
+      this.emitSummaryRoundCrash(attempt, round.error);
     }
     return verdict;
   }
@@ -1284,11 +1308,12 @@ export default class ChatService {
 
   /**
    * 失败回滚（CH3）：删掉本轮落的行（指令 user 行 + 摘要 assistant 行）——
-   * 范围取「本会话 id ≥ 指令行」：压缩期间中止槽位由本流持有（编排器收尾与
-   * 回合包装对压缩轮都不释放——见 runTurn），没有别的流往这个会话写行，编排
-   * 器抛错拿不到 assistant 行 id 时同样成立；删行成功后清本会话的残留 thread
-   * 与转录对账一次（既有规则落墓碑；对账在删行的 try 之外——它自吞错，也不
-   * 会被记成「删行失败」）。删行抛错只记日志——回滚失败不炸原发送
+   * 范围取「本会话 id ≥ 指令行」：压缩期间中止槽位由本流持有（摘要轮不经回合
+   * 包装；编排器收尾对压缩轮不释放——见 runTurn，释放归调用方），没有别的流
+   * 往这个会话写行，编排器抛错拿不到 assistant 行 id 时同样成立；删行成功后清
+   * 本会话的残留 thread 与转录对账一次（既有规则落墓碑；对账在删行的 try 之外
+   * ——它自吞错，也不会被记成「删行失败」）。删行抛错只记日志——回滚失败不炸
+   * 原发送
    */
   private async rollbackCompaction(
     sessionId: number,
@@ -1578,34 +1603,71 @@ export default class ChatService {
   }
 
   /**
-   * 首步溢出恢复（CH15）：暂挂的回合先走一次压缩轮，再按结局结算——成功 → 发
-   * 提示并重跑本回合；被停止 → 暂挂轮以 finish 收尾并提示（不重跑）；失败 /
-   * 没有可摘要的内容（skipped：用户这条消息本身就超窗时保留窗口至少保留最后
-   * 一轮，没有可摘要的行）→ 照常报 CONTEXT_OVERFLOW。「停止」落在摘要完成之后、
-   * 提交压缩态的窗口里时压缩已经成功（压缩态保留、不回滚），但用户不要回答
-   * ——同样按被停止收尾，不发恢复提示、不重跑。恢复段全程持有中止槽位——首段
-   * 结束时回合包装已释放，本函数头一句同步重注册（从释放到重新持有之间不插
-   * 任何 await；槽位已被并发流接管时不覆盖）；重跑成功后槽位由回合包装的常规
-   * 路径释放，这里的 finally 幂等。压缩轮走 trigger auto 但不经自动压缩结算
-   * （不记退避 / 暂停 / 冷却、不发失败提示）——它是这一条消息的恢复动作，不是
-   * 预算探测触发的自动压缩
+   * 首步溢出恢复（CH15）：暂挂的回合先走一次压缩轮，再按结局结算（见
+   * settleOverflowRecovery）。两处提前收场：「停止」已落在暂挂轮的收尾窗口里
+   * （编排器 finally 落 turn_end 的 I/O 期间）——不再校验会话、不装配压缩前置段，
+   * 直接按被停止结局走；自动压缩处于暂停的会话（发送前自动压缩曾被停止，且
+   * 此后没有手动压缩成功或换模型）——不自动恢复，暂挂轮照常报带建议的
+   * CONTEXT_OVERFLOW（用户按「停止」就是不想压：不暂停就是每次超窗的发送都
+   * 再来一遍，而压缩不可撤销）。恢复段全程持有中止槽位——首段结束时回合包装
+   * 已释放，本函数头一句同步重注册（从释放到重新持有之间不插任何 await；槽位
+   * 已被并发流接管时不覆盖）；重跑成功后槽位由回合包装的常规路径释放，这里的
+   * finally 幂等。压缩轮走 trigger auto 但不经自动压缩结算（不记退避 / 冷却、
+   * 不发失败提示）——它是这一条消息的恢复动作，不是预算探测触发的自动压缩；
+   * 且对控制端静默（muted：一次发送的流里只有一个终态）
    */
   private async recoverOverflow(run: OverflowRecovery): Promise<void> {
-    const { turn, userId, sender, abort, held } = run;
+    const { turn, abort, held } = run;
     this.holdAbortSlot(turn.sessionId, abort);
     try {
-      const outcome = await this.autoCompactRound(turn, userId, sender, abort);
-      if (outcome.kind === "success" && !abort.signal.aborted) {
-        await this.rerunAfterOverflow(run);
-      } else if (outcome.kind === "aborted" || outcome.kind === "success") {
-        // 压缩轮被停止，或压缩成功但提交窗口里被停止：finish + 被停止提示
-        held.stop();
-        this.emit(turn.sessionId, OVERFLOW_RECOVER_STOPPED_NOTICE);
-      } else {
+      if (abort.signal.aborted) {
+        await this.settleOverflowRecovery(run, { kind: "aborted" });
+      } else if (this.compactionPolicy.isPaused(turn.sessionId)) {
         await held.fail();
+      } else {
+        const outcome = await this.recoverCompaction(run);
+        await this.settleOverflowRecovery(run, outcome);
       }
     } finally {
       this.releaseAbort(turn.sessionId, abort);
+    }
+  }
+
+  /** 恢复用的压缩轮：trigger auto、对控制端静默（CH15）；压缩轮之外的抛错
+   *  已折成 exception 判定（见 autoCompactRound） */
+  private recoverCompaction(
+    run: OverflowRecovery,
+  ): Promise<CompactionRoundOutcome> {
+    return this.autoCompactRound(
+      run.turn,
+      run.userId,
+      run.sender,
+      run.abort,
+      true,
+    );
+  }
+
+  /**
+   * 恢复结局的结算：成功且未被停止 → 发恢复提示并重跑本回合；被停止（含「压缩
+   * 成功但提交窗口里被停止」——压缩已经成功，压缩态保留、不回滚，但用户不要
+   * 回答）→ 暂挂轮以 finish 收尾并提示，且暂停本会话之后的自动压缩（与发送前
+   * 自动压缩被停止共享同一个暂停：手动压缩成功或换模型解除）；失败 / 没有可
+   * 摘要的内容（skipped：用户这条消息本身就超窗时保留窗口至少保留最后一轮，
+   * 没有可摘要的行）→ 照常报 CONTEXT_OVERFLOW
+   */
+  private async settleOverflowRecovery(
+    run: OverflowRecovery,
+    outcome: CompactionRoundOutcome,
+  ): Promise<void> {
+    const { turn, abort, held } = run;
+    if (outcome.kind === "success" && !abort.signal.aborted) {
+      await this.rerunAfterOverflow(run);
+    } else if (outcome.kind === "aborted" || outcome.kind === "success") {
+      held.stop();
+      this.compactionPolicy.recordAborted(turn.sessionId);
+      this.emit(turn.sessionId, OVERFLOW_RECOVER_STOPPED_NOTICE);
+    } else {
+      await held.fail();
     }
   }
 
@@ -1689,28 +1751,45 @@ export default class ChatService {
 
   /**
    * 自动压缩轮：压缩轮之外抛错（会话校验 / 前置段装配 / PreCompact / 指令行
-   * 落库——此时没有可回滚的行）折成 exception 判定交结算。压缩轮期间槽位由本流
-   * 持有（编排器收尾对压缩轮不释放），这里「不在则重注册」只是防御：send 原
-   * 消息轮继续用同一个控制器，注册缺位则原发送期间 stop / 并发守卫失效。只
-   * 返回结局不结算——结算在调用方：预算探测的自动压缩走 settleAutoCompaction，
-   * 首步溢出的恢复走 recoverOverflow（CH15）
+   * 落库——此时没有可回滚的行）折成 exception 判定交结算（见
+   * crashedAutoCompact），原流程继续。压缩轮期间槽位由本流持有（编排器收尾对
+   * 压缩轮不释放）。只返回结局不结算——结算在调用方：预算探测的自动压缩走
+   * settleAutoCompaction，首步溢出的恢复走 recoverOverflow（CH15，muted 传真：
+   * 压缩轮对控制端静默）
    */
   private async autoCompactRound(
     params: ChatSendParams,
     userId: number,
     sender: WebContents | undefined,
     abort: AbortController,
+    muted = false,
   ): Promise<CompactionRoundOutcome> {
-    const { sessionId } = params;
     try {
-      return await this.compactRound(sessionId, userId, sender, abort, "auto");
+      return await this.compactRound(
+        params.sessionId,
+        userId,
+        sender,
+        abort,
+        "auto",
+        muted,
+      );
     } catch (e) {
-      this.holdAbortSlot(sessionId, abort);
-      // 异常折成失败判定交调用方结算（自动压缩路径发失败提示、首步溢出的恢复
-      // 路径照常报溢出错误），原流程继续
-      Log.warn("自动压缩轮异常,已折成失败判定交调用方结算,原流程继续", e);
-      return exceptionVerdict(e);
+      return this.crashedAutoCompact(params.sessionId, abort, e);
     }
+  }
+
+  /** 自动压缩轮之外的抛错折成 exception 判定（自动压缩路径发失败提示、首步溢出
+   *  的恢复路径照常报溢出错误）：重注册槽位（防御——send 原消息轮继续用同一个
+   *  控制器，注册缺位则原发送期间 stop / 并发守卫失效），记一条带原始错误的
+   *  日志，原流程继续 */
+  private crashedAutoCompact(
+    sessionId: number,
+    abort: AbortController,
+    error: unknown,
+  ): CompactionRoundOutcome {
+    this.holdAbortSlot(sessionId, abort);
+    Log.warn("自动压缩轮异常,已折成失败判定交调用方结算,原流程继续", error);
+    return exceptionVerdict(error);
   }
 
   /**
@@ -2698,15 +2777,19 @@ export default class ChatService {
           // 落下的「停止」会落空。压缩轮同样不在此释放：编排器收尾之后还有
           // 转录 turnEnd / 删 thread / 推终态 chunk 等真实 I/O，摘要轮返回后
           // 才是结算（失败回滚删行）——槽位从注册到结算结束由本流持有，窗口
-          // 里并发流进不来（结算期的释放归调用方：compact() 的 finally /
-          // send() 的原消息轮）。不评估 Stop 的非压缩轮与信号已中止的非压缩
-          // 轮照常在此释放
+          // 里并发流进不来（结算期的释放归调用方：compact() 的 finally / 首步
+          // 溢出恢复段的 finally / send() 的原消息轮）。不评估 Stop 的非压缩
+          // 轮与信号已中止的非压缩轮照常在此释放
           if (request.kind !== "compact" && (!stop || abort.signal.aborted)) {
             this.releaseAbort(id, abort);
           }
         },
-        accumulateSnapshot: (id, chunk) => this.accumulateSnapshot(id, chunk),
-        emit: (id, chunk) => this.emit(id, chunk),
+        // 静默的压缩轮（CH15 恢复用）：编排器的发射口与快照口换成不做的——摘要轮
+        // 的增量与终态不出主进程、也不进流态快照；落库 / 转录 / 钩子不经它们，照旧
+        accumulateSnapshot: request.muted
+          ? ignoreChunk
+          : (id, chunk) => this.accumulateSnapshot(id, chunk),
+        emit: request.muted ? ignoreChunk : (id, chunk) => this.emit(id, chunk),
         appendMessage: (p) => this.sessions.appendMessage(p),
         voidApprovals: (id) => this.approvals.voidAll(id),
         generateTitle: (id, uid, snd, titleCtx) =>

@@ -18,10 +18,11 @@
 import { createReactAgent, ToolNode } from "@langchain/langgraph/prebuilt";
 import { GraphRecursionError } from "@langchain/langgraph";
 import type { LangGraphRunnableConfig } from "@langchain/langgraph";
+import type { CreateReactAgentParams } from "@langchain/langgraph/prebuilt";
 import type { Command } from "@langchain/langgraph";
 import type { BaseCheckpointSaver } from "@langchain/langgraph-checkpoint";
 import type { ToolCall } from "@langchain/core/messages/tool";
-import type { ToolMessage } from "@langchain/core/messages";
+import { SystemMessage, type ToolMessage } from "@langchain/core/messages";
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import type { StructuredToolInterface } from "@langchain/core/tools";
 import type { StreamEvent } from "@langchain/core/tracers/log_stream";
@@ -40,6 +41,7 @@ import {
 } from "./blocks-to-messages";
 import { estimateReserveTokens, truncateHistory } from "./history-truncate";
 import type { TokenModelRef } from "./token-count";
+import { createMidrunTrimmer } from "./midrun-trim";
 import { trimHistoryToolOutputs } from "./tool-output-trim";
 import {
   anthropicSystemBreakpoint,
@@ -71,10 +73,12 @@ export const NESTED_AGENT_EVENT_TAG = "tianshu-nested-agent";
 /**
  * 瞬态错误码重试面（chat-core §6 项 2，Task 9 批 5）：限流/网络/超时
  * 退避后可同模型重试；配置类（AUTH_FAILED/MODEL_NOT_FOUND/
- * IMAGE_UNSUPPORTED）与 UNKNOWN 不重试直报（UNKNOWN 面太杂——上游 4xx
- * 未收录形态、provider 包装错误等，盲目重试放大副作用）。与
- * automation-retry 的 isRetryableErrorCode 口径不同（那边 UNKNOWN 默认
- * 可重试：定时任务无交互者在场；聊天有人在场，直报换取确定性）。
+ * IMAGE_UNSUPPORTED/CONTEXT_OVERFLOW）与 UNKNOWN 不重试直报（UNKNOWN 面
+ * 太杂——上游 4xx 未收录形态、provider 包装错误等，盲目重试放大副作用；
+ * 溢出是确定性失败，重试只会原样再超窗——首步溢出的恢复由两端回合编排
+ * 压缩后重跑，不经这里）。与 automation-retry 的 isRetryableErrorCode
+ * 口径不同（那边 UNKNOWN 默认可重试：定时任务无交互者在场；聊天有人在
+ * 场，直报换取确定性）。
  */
 const TRANSIENT_ERROR_CODES: ReadonlySet<string> = new Set([
   "RATE_LIMITED",
@@ -163,6 +167,11 @@ export interface ChatStreamOptions<
    * 构造注入，runChatStream 内不再消费下发模型；仅 maxTokens 仍供
    * estimateReserveTokens 截断预算——勿误以为 params 直接下发模型 */
   params: ChatModelParams;
+  /**
+   * 上下文窗口：在场时起跑截断按它算预算，并另启用回合中途的确定性
+   * 裁剪（CH16，midrunPrompt）——每次模型调用前超预算先截旧工具结果、
+   * 再丢最旧整轮，只影响喂给模型的那一份；缺席 = 两者都不做（现状）
+   */
   contextWindow?: number;
   abortSignal?: AbortSignal;
   onChunk?: (chunk: ChatStreamChunk) => void;
@@ -281,6 +290,54 @@ export interface ChatStreamResult {
   retried?: boolean;
   /** 走过 fallback 备用模型尝试（无论成败） */
   fallbackUsed?: boolean;
+}
+
+/**
+ * createReactAgent 的函数形 prompt（安装版 d.ts 的 Prompt 函数分支：入参
+ * (state, config)，返回喂给模型的消息列表；Prompt 本体未从 prebuilt 导出，
+ * 经 CreateReactAgentParams["prompt"] 取，不用 any）
+ */
+type PromptFunction = Extract<
+  NonNullable<CreateReactAgentParams["prompt"]>,
+  (...args: never[]) => unknown
+>;
+type PromptState = Parameters<PromptFunction>[0];
+
+/** 函数形 prompt 的预算输入：与本次 attempt 的起跑截断同一份窗口 / 预留 / 校准 */
+interface MidrunBudget {
+  contextWindow: number;
+  reserveTokens: number;
+  calibration?: TokenModelRef;
+}
+
+/**
+ * 函数形 prompt（会话压缩加固批 3，设计 §7 CH16 回合中途的确定性裁剪）：
+ * 窗口在场时 createReactAgent 的 prompt 用函数形——每次模型调用前拿到将要
+ * 发送的消息列表（state.messages = 起跑历史 + 循环中追加的 AI / Tool 消息）
+ * 做预算检查，超出时先截旧工具结果、再丢最旧的整轮（createMidrunTrimmer）。
+ * - 返回值整体替换喂给模型的消息列表，不写回图状态 / checkpoint / 事件流
+ *   （LangGraph 1.6.0：函数 → RunnableLambda，与模型同一个超步——
+ *   promptRunnable.pipe(model) 在模型节点内部，recursionLimit 保险丝语义不变）；
+ * - 函数形不自动前置 system，所以这里自己拼：字符串 → SystemMessage（空串
+ *   也前置内容为空的 SystemMessage，与字符串形态逐字节一致）、anthropic 族
+ *   断点的 SystemMessage 原样前置、缺席不前置；不超预算时返回的列表与
+ *   字符串 / SystemMessage 形态逐字节相同。
+ */
+function midrunPrompt(
+  budget: MidrunBudget,
+  systemPrompt: string | SystemMessage | undefined,
+): PromptFunction {
+  const trim = createMidrunTrimmer(budget);
+  const systemMessage =
+    typeof systemPrompt === "string"
+      ? new SystemMessage(systemPrompt)
+      : systemPrompt;
+  return (state: PromptState) => {
+    const messages = trim(state.messages ?? []);
+    return systemMessage === undefined
+      ? messages
+      : [systemMessage, ...messages];
+  };
 }
 
 /**
@@ -486,6 +543,10 @@ export async function runChatStream<
     annotateBreakpoints = false,
     /** 调用方声明的输出上限（主模型或备用模型各自的合并结果——与构造模型时的上限同源，由调用方保证一致）；没配置为 undefined */
     outputLimit: number | undefined,
+    /** 本次 attempt 的上下文窗口（与 buildAttemptMessages 同一实参）；缺席 = 不启用回合中途裁剪 */
+    contextWindow: number | undefined,
+    /** 本次 attempt 的校准引用（与 buildAttemptMessages 同一实参），函数形 prompt 的预算计数同一份 */
+    calibration?: TokenModelRef,
   ): Promise<ChatStreamResult> => {
     // resume 形态（A2 批 Task 4）：null 重入三件齐备才生效——缺任一按
     // 普通形态走（输入形态不变，既有调用方零变化）
@@ -523,20 +584,41 @@ export async function runChatStream<
           })
         : [];
 
+    // langgraph prebuilt 系统提示注入参数名为 prompt（安装版 d.ts 核对：
+    // string | SystemMessage | fn | Runnable；string 即前置 SystemMessage）
+    // anthropic 族缓存断点（B4 批 Task 4）：system 尾块单文本块标
+    // ephemeral（覆盖 tools+system 前缀，文本逐字节保真）；缺席/非
+    // anthropic 族原字符串透传（零行为变化）。两种形态共用这一求法
+    const systemPrompt =
+      annotateBreakpoints && options.system
+        ? anthropicSystemBreakpoint(options.system)
+        : options.system;
+    // 回合中途裁剪（CH16）：窗口在场用函数形（midrunPrompt 头注释），预算
+    // 与本次 attempt 的起跑截断同一公式（窗口 − 输出上限/system/工具定义
+    // 的预留，同一份校准）；窗口缺席保持字符串 / SystemMessage 形态不动
+    const prompt =
+      contextWindow === undefined
+        ? systemPrompt
+        : midrunPrompt(
+            {
+              contextWindow,
+              reserveTokens: estimateReserveTokens(
+                outputLimit,
+                options.system,
+                options.toolDefinitions ?? [],
+                calibration,
+              ),
+              calibration,
+            },
+            systemPrompt,
+          );
+
     const agentExecutor = createReactAgent({
       llm: model,
       // ToolNode 形参：绑定面（node.tools=新名集）与执行面（runTool 归一）
       // 分离——老名分发经 AliasToolNode 兑现，见类注释
       tools: new AliasToolNode(tools),
-      // langgraph prebuilt 系统提示注入参数名为 prompt（安装版 d.ts 核对：
-      // string | SystemMessage | fn | Runnable；string 即前置 SystemMessage）
-      // anthropic 族缓存断点（B4 批 Task 4）：system 尾块单文本块标
-      // ephemeral（覆盖 tools+system 前缀，文本逐字节保真）；缺席/非
-      // anthropic 族原字符串透传（零行为变化）
-      prompt:
-        annotateBreakpoints && options.system
-          ? anthropicSystemBreakpoint(options.system)
-          : options.system,
+      prompt,
       // checkpointer 透传（A2 批 Task 3）：缺席不增键（缺席路径零变化）
       ...(options.checkpointer ? { checkpointer: options.checkpointer } : {}),
     });
@@ -716,6 +798,8 @@ export async function runChatStream<
     mainMessages,
     mainCacheFamily,
     options.params.maxTokens,
+    options.contextWindow,
+    options.calibrationModel,
   );
 
   // —— 瞬态同模型重试 1 次（流建立前失败；同模型沿用主预算）——
@@ -737,6 +821,8 @@ export async function runChatStream<
         mainMessages,
         mainCacheFamily,
         options.params.maxTokens,
+        options.contextWindow,
+        options.calibrationModel,
       );
     }
   }
@@ -770,6 +856,8 @@ export async function runChatStream<
       fallbackMessages,
       fallbackCacheFamily,
       (plan.params ?? options.params).maxTokens,
+      plan.contextWindow ?? options.contextWindow,
+      plan.calibrationModel,
     );
   }
 

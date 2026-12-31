@@ -22,8 +22,8 @@ import type { MessageBlock, ToolCallBlock } from "@tianshu/protocol";
  */
 export const TOOL_OUTPUT_TOKEN_BUDGETS = [3000, 1500, 500] as const;
 
-/** 触发瘦身的 output token 阈值（超过才截） */
-const TRIM_THRESHOLD_TOKENS = TOOL_OUTPUT_TOKEN_BUDGETS[0];
+/** 触发瘦身的 output token 阈值（超过才截）——回合中途裁剪（midrun-trim）同阈值 */
+export const TOOL_OUTPUT_TRIM_THRESHOLD_TOKENS = TOOL_OUTPUT_TOKEN_BUDGETS[0];
 /** 瘦身保留头部 token 预算 */
 const TRIM_HEAD_TOKENS = TOOL_OUTPUT_TOKEN_BUDGETS[1];
 /** 瘦身保留尾部 token 预算 */
@@ -56,9 +56,10 @@ export interface TrimHistoryOptions {
 /**
  * 截断标注：被移除字符数动态计算。中文常量——这是给模型看的提示而非
  * UI 文案，不适用 i18n；不提示「原文见历史」（DB 原文对模型不可达，
- * 防误导）
+ * 防误导）。回合中途裁剪（midrun-trim，设计 CH16）对 LangChain ToolMessage
+ * 用同一函数——比例与标注同一套
  */
-function trimOutput(output: string): string {
+export function trimToolOutputText(output: string): string {
   const total = countTextTokens(output);
   const head = sliceTokenPortion(output, total, TRIM_HEAD_TOKENS, false);
   const tail = sliceTokenPortion(output, total, TRIM_TAIL_TOKENS, true);
@@ -107,8 +108,8 @@ export function trimToolOutputs(
   return blocks.map((block) =>
     isToolCall(block) &&
     typeof block.output === "string" &&
-    countTextTokens(block.output) > TRIM_THRESHOLD_TOKENS
-      ? { ...block, output: trimOutput(block.output) }
+    countTextTokens(block.output) > TOOL_OUTPUT_TRIM_THRESHOLD_TOKENS
+      ? { ...block, output: trimToolOutputText(block.output) }
       : block,
   );
 }

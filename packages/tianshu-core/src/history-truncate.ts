@@ -90,7 +90,9 @@ export interface TruncateHistoryOptions {
   calibration?: TokenModelRef;
 }
 
-const DEFAULT_HEADROOM_RATIO = 0.2;
+/** 缺省滞回比例（truncateHistory 超预算后一次裁到预算的 80%）；回合中途
+ * 裁剪（midrun-trim）丢轮的落点同一比例 */
+export const DEFAULT_HEADROOM_RATIO = 0.2;
 
 /** maxTokens 未配置时的输出预留兜底，输入预算需为其让位 */
 export const DEFAULT_RESERVE_OUTPUT_TOKENS = 4096;

@@ -36,6 +36,11 @@ export * from "./node-step-rows";
 export * from "./workspace-files-scan";
 export * from "./history-truncate";
 export * from "./tool-output-trim";
+// 会话压缩加固批 3（2026-12-31，CH16）：回合中途的确定性裁剪——createReactAgent
+// 函数形 prompt 每次模型调用前的预算检查（超预算先截旧工具结果、再丢最旧整轮；
+// 只影响发给模型的副本）与 LangChain 消息级 token 计数；运行时只依赖
+// @langchain/core/messages 的消息类与包内的计数 / 瘦身函数
+export * from "./midrun-trim";
 export * from "./param-merge";
 export * from "./error-classify";
 // 会话压缩加固批 3（2026-12-31，CH14 / CH15）：上下文溢出识别（各家上游溢出

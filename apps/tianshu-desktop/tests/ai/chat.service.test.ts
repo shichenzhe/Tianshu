@@ -346,6 +346,7 @@ import ChatService, {
 import {
   AUTO_COMPACT_DIRECTIVE,
   COMPACT_DIRECTIVE,
+  isCompactDirective,
 } from "../../electron/domains/ai/chat/compaction-directive";
 import { createChatModel } from "../../electron/domains/ai/orchestration/langchain-model-factory";
 import { ToolMessage } from "@langchain/core/messages";
@@ -359,7 +360,10 @@ import { latestPendingChatTurn } from "../../electron/domains/ai/orchestration/c
 import { hooks } from "../../electron/domains/ai/hooks/hook-service";
 import { sessionTranscripts } from "../../electron/domains/ai/chat/session-transcript";
 import type { CompactionProbe } from "../../electron/domains/ai/chat/compaction-policy";
-import type { SessionRepository } from "../../electron/domains/ai/chat/session.repo";
+import type {
+  AppendMessageParams,
+  SessionRepository,
+} from "../../electron/domains/ai/chat/session.repo";
 import {
   registerTools,
   unregisterTools,
@@ -4784,6 +4788,579 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
       expect(now).toBeLessThanOrEqual(after);
       // 模型实收的摘要请求带着时间行（CH12：日期原样保留的基准）
       expect(summaryRequestOf(model).userTexts[0]).toContain("当前时间：");
+    });
+  });
+
+  /**
+   * 首步溢出恢复（CH15）：用户发送的回合首步即溢出（零可见块 + 错误码
+   * CONTEXT_OVERFLOW）→ 编排器暂挂（不落行、不推终态）→ 服务层走一次压缩轮
+   * （trigger auto、不进自动压缩策略的账）→ 成功后发提示、不落新输入重跑本回合
+   * （regenerate、不再暂挂）；失败 / 没有可摘要的内容照常报带建议的溢出错误；
+   * 被停止推 finish + warning 提示。恢复发生在用户消息落库之后——用例的历史
+   * 种子装成真库（落库回写、回滚删行、压缩态写回会话）
+   */
+  describe("首步溢出恢复（CH15）", () => {
+    type Made = ReturnType<typeof makeAutoService>;
+    /** appendMessage 的带参替身视图（夹具里的原类型不带参数） */
+    type Appender = Mock<(p: AppendMessageParams) => Promise<{ id: number }>>;
+    type PolicyFace = {
+      recordFailure(): void;
+      recordAborted(): void;
+      recordSuccess(): void;
+    };
+
+    /** 首步溢出的上游报错（Anthropic 形态：HTTP 400 + prompt is too long） */
+    const overflowError = () =>
+      Object.assign(
+        new Error("prompt is too long: 215001 tokens > 200000 maximum"),
+        { status: 400 },
+      );
+    /** 首步即溢出的脚本步：零可见块后上游抛错 */
+    const overflowTurn = (): StepScript => ({
+      steps: [],
+      error: overflowError(),
+    });
+    const sendTooLong = (service: ChatService) =>
+      service.send({ sessionId: 1, content: "这条消息放不下" }, 1);
+    /** 待摘要的长历史：一轮超长问答（两条 4 万 CJK 字符——两种计数口径下都超出
+     *  保留窗口预算 20000）；其后就是用户这条消息（id 100），进保留窗口 */
+    const longTurn = () => [
+      {
+        id: 1,
+        sessionId: 1,
+        role: "user",
+        blocks: JSON.stringify([{ type: "text", text: "巨".repeat(40000) }]),
+        error: null,
+      },
+      {
+        id: 2,
+        sessionId: 1,
+        role: "assistant",
+        blocks: JSON.stringify([{ type: "text", text: "巭".repeat(40000) }]),
+        error: null,
+      },
+    ];
+
+    /** appendMessage 回写历史种子（缺省替身只发行 id）：恢复发生在用户消息落库
+     *  之后，压缩的前置段与重跑的历史读都要读到新落的行。成功轮编排器传的
+     *  error 是空串——这里与种子行一样记 null（读通道按 error: null 过滤） */
+    const appendIntoHistory = (made: Made) => {
+      const appendMock = made.sessions.appendMessage as unknown as Appender;
+      appendMock.mockImplementation(async (p) => {
+        const id = made.takeId();
+        prismaStub.messages.push({
+          id,
+          sessionId: p.sessionId,
+          role: p.role,
+          blocks: p.blocks,
+          error: p.error || null,
+        });
+        return { id };
+      });
+    };
+
+    /** 回滚删行真的删（缺省替身只回 count）：sessionId 过滤 + id ≥ 指令行 / id in；
+     *  afterEach 还原缺省实现 */
+    const deleteForReal = async (
+      args: MessageDeleteManyArgs,
+    ): Promise<{ count: number }> => {
+      const { where } = args;
+      const inScope = (row: (typeof prismaStub.messages)[number]) =>
+        (where.sessionId === undefined || row.sessionId === where.sessionId) &&
+        ("in" in where.id
+          ? where.id.in.includes(row.id)
+          : row.id >= where.id.gte);
+      const before = prismaStub.messages.length;
+      prismaStub.messages = prismaStub.messages.filter((row) => !inScope(row));
+      return { count: before - prismaStub.messages.length };
+    };
+
+    const useHistoryDb = (made: Made) => {
+      appendIntoHistory(made);
+      prismaStub.messageDeleteMany.mockImplementation(deleteForReal);
+    };
+
+    /** 压缩态回填写进会话替身（生产里 updateSummary 落库）：重跑按新压缩态读历史 */
+    const commitIntoSession = (sessions: Made["sessions"]) => {
+      sessions.updateSummary.mockImplementation(
+        async (
+          _id: number,
+          summary: string,
+          upToId: number,
+          kept?: { fromId: number; toId: number },
+        ) => {
+          await useSessionState(sessions, {
+            summary,
+            compactedUpToId: upToId,
+            compactedKeptFromId: kept?.fromId,
+            compactedKeptToId: kept?.toId,
+          });
+        },
+      );
+    };
+
+    /** 自动压缩策略的三个结算面 spy（透传真实对象）：钉「恢复用的压缩不进策略的
+     *  账」；restore 逐个还原 */
+    const policySpies = (service: ChatService) => {
+      const policy = (service as unknown as { compactionPolicy: PolicyFace })
+        .compactionPolicy;
+      const spies = {
+        recordFailure: vi.spyOn(policy, "recordFailure"),
+        recordAborted: vi.spyOn(policy, "recordAborted"),
+        recordSuccess: vi.spyOn(policy, "recordSuccess"),
+      };
+      return {
+        ...spies,
+        restore: () => Object.values(spies).forEach((spy) => spy.mockRestore()),
+      };
+    };
+
+    /** 主模型行（id 5）带备选 id 7；备选是另一家同用户的服务商（id 2）下的 llm */
+    const modelRowsWithFallback: Record<number, Record<string, unknown>> = {
+      5: {
+        id: 5,
+        providerId: 1,
+        modelId: "m",
+        type: "llm",
+        temperature: null,
+        topP: null,
+        maxTokens: 100,
+        contextWindow: 200000,
+        fallbackModelId: 7,
+      },
+      7: {
+        id: 7,
+        providerId: 2,
+        modelId: "fb",
+        type: "llm",
+        temperature: null,
+        topP: null,
+        maxTokens: null,
+        contextWindow: null,
+        fallbackModelId: null,
+      },
+    };
+    const providerRowsWithFallback: Record<number, Record<string, unknown>> = {
+      1: providerRow,
+      2: {
+        id: 2,
+        type: "openai-compatible",
+        baseUrl: "http://fb",
+        apiKey: null,
+        extraHeaders: null,
+        contextWindow: null,
+        userId: 1,
+      },
+    };
+
+    /** 模型行 / 服务商行的 findUnique 按 id 分发（备选模型与主模型共用
+     *  createChatModel 替身——同一脚本序列） */
+    const withFallbackModel = () => {
+      assembleReads.model.findUnique.mockImplementation(
+        async ({ where }: { where: { id: number } }) =>
+          modelRowsWithFallback[where.id],
+      );
+      assembleReads.provider.findUnique.mockImplementation(
+        async ({ where }: { where: { id: number } }) =>
+          providerRowsWithFallback[where.id],
+      );
+    };
+
+    /** 终态 chunk 的标签（非终态不出现）：finish / error(quiet):码 / notice:码 */
+    const terminalLabel = (chunk: ChatStreamChunk): string[] =>
+      chunk.type === "finish"
+        ? ["finish"]
+        : chunk.type === "error"
+          ? [`error${chunk.quiet ? "(quiet)" : ""}:${chunk.errorCode}`]
+          : chunk.type === "notice"
+            ? [`notice:${chunk.code}`]
+            : [];
+
+    /** chat 流 chunk 的订阅与读法（本组用例共用）：按发生序收全部 chunk。
+     *  errorChunks 只收用户可见的终态 error——压缩摘要轮自己的 quiet error 是
+     *  压缩轮的收尾，不算在用户回合的账上；用例末 off() 退订 */
+    const streamTap = () => {
+      const chunks: ChatStreamChunk[] = [];
+      const off = onChatChunk((_sessionId, chunk) => chunks.push(chunk));
+      const notices = () => chunks.filter((chunk) => chunk.type === "notice");
+      return {
+        off,
+        chunks,
+        notices,
+        noticeCodes: () => notices().map((notice) => notice.code),
+        errorChunks: () =>
+          chunks.filter((chunk) => chunk.type === "error" && !chunk.quiet),
+        finishCount: () =>
+          chunks.filter((chunk) => chunk.type === "finish").length,
+        terminals: () => chunks.flatMap(terminalLabel),
+        /** 第一个 JSON 文本含给定片段的 chunk 下标（-1 = 没出现） */
+        chunkIndex: (needle: string) =>
+          chunks.findIndex((chunk) => JSON.stringify(chunk).includes(needle)),
+      };
+    };
+
+    const rowText = (row: { blocks: string }): string =>
+      (JSON.parse(row.blocks)[0] as { text?: string }).text ?? "";
+    /** 本次流程里落的行（夹具的落库行 id 从 100 起、种子行都在 100 以下；回滚
+     *  删掉的行不在） */
+    const appendedRows = () =>
+      prismaStub.messages.filter((row) => row.id >= 100);
+    /** 本次落的用户行（压缩指令行除外） */
+    const userRows = () =>
+      appendedRows()
+        .filter(
+          (row) => row.role === "user" && !isCompactDirective(rowText(row)),
+        )
+        .map(rowText);
+    /** 本次落的压缩指令行 */
+    const directiveRows = () =>
+      appendedRows()
+        .filter(
+          (row) => row.role === "user" && isCompactDirective(rowText(row)),
+        )
+        .map(rowText);
+    /** 库里带错误的 assistant 行 */
+    const errorRows = () =>
+      prismaStub.messages.filter(
+        (row) => row.role === "assistant" && !!row.error,
+      );
+    /** updateSummary 的保留窗口（第四参） */
+    const keptOfUpdate = (sessions: Made["sessions"]) =>
+      sessions.updateSummary.mock.calls[0]?.[3];
+    /** 中止槽位是否仍注册着会话 1 */
+    const abortSlotHeld = (service: ChatService) =>
+      (service as unknown as { aborts: Map<number, unknown> }).aborts.has(1);
+
+    afterEach(() => {
+      // 回滚删行还原缺省替身（只回 count）——其余用例的断言依赖它
+      prismaStub.messageDeleteMany.mockImplementation(async () => ({
+        count: 0,
+      }));
+    });
+
+    it("首步溢出 → 压缩成功 → 重跑成功：不落错误行、提示一次、重跑按新摘要读历史、用户行只落一次、不进自动压缩策略的账", async () => {
+      const made = makeAutoService();
+      made.setModelRow(200000);
+      prismaStub.messages = longTurn();
+      useHistoryDb(made);
+      commitIntoSession(made.sessions);
+      const policy = policySpies(made.service);
+      const model = useScriptedTurns(
+        overflowTurn(),
+        "摘要正文",
+        "重跑后的回答",
+      );
+      const tap = streamTap();
+      try {
+        await sendTooLong(made.service);
+        expect(model.calls).toBe(3);
+        // 没有 error 终态；终态序列 = 压缩摘要轮自己的 finish → 恢复提示 →
+        // 重跑轮的 finish（用户回合以一次 finish 收尾）
+        expect(tap.errorChunks()).toEqual([]);
+        expect(tap.finishCount()).toBe(2);
+        expect(tap.terminals()).toEqual([
+          "finish",
+          "notice:CONTEXT_OVERFLOW_RECOVERED",
+          "finish",
+        ]);
+        expect(tap.noticeCodes()).toEqual(["CONTEXT_OVERFLOW_RECOVERED"]);
+        expect(tap.notices()).toEqual([
+          { type: "notice", code: "CONTEXT_OVERFLOW_RECOVERED", level: "info" },
+        ]);
+        // 提示在重跑之前：重跑的回答出现在提示之后
+        expect(tap.chunkIndex("CONTEXT_OVERFLOW_RECOVERED")).toBeLessThan(
+          tap.chunkIndex("重跑后的回答"),
+        );
+        // 第 3 次调用 = 新摘要 + 用户这条消息（旧的原始历史不在）
+        expect(String(model.callsLog[2].messages[0].content)).toContain(
+          "摘要正文",
+        );
+        const fed = fedTexts(model, 2);
+        expect(fed).toHaveLength(1);
+        expect(fed[0]).toContain("这条消息放不下");
+        expect(fed[0]).not.toContain("巨");
+        // 用户行只落一次；指令行是自动压缩指令；压缩态一次写入、窗口含用户这条
+        // 消息（id 100，压缩点 = 摘要行 102）
+        expect(userRows()).toEqual(["这条消息放不下"]);
+        expect(directiveRows()).toEqual([AUTO_COMPACT_DIRECTIVE]);
+        expect(made.sessions.updateSummary).toHaveBeenCalledTimes(1);
+        expect(made.sessions.updateSummary.mock.calls[0].slice(0, 3)).toEqual([
+          1,
+          "摘要正文",
+          102,
+        ]);
+        expect(keptOfUpdate(made.sessions)).toEqual({ fromId: 2, toId: 100 });
+        expect(errorRows()).toEqual([]);
+        // 不进自动压缩策略的账
+        expect(policy.recordFailure).not.toHaveBeenCalled();
+        expect(policy.recordAborted).not.toHaveBeenCalled();
+        expect(policy.recordSuccess).not.toHaveBeenCalled();
+        expect(abortSlotHeld(made.service)).toBe(false);
+      } finally {
+        tap.off();
+        policy.restore();
+      }
+    });
+
+    it("压缩失败 → 照常报 CONTEXT_OVERFLOW：终态 error 一次、错误行落库、回滚、不发失败提示", async () => {
+      const made = makeAutoService();
+      made.setModelRow(200000);
+      prismaStub.messages = longTurn();
+      useHistoryDb(made);
+      const policy = policySpies(made.service);
+      const model = useScriptedTurns(overflowTurn(), failingSummary());
+      const tap = streamTap();
+      try {
+        await sendTooLong(made.service);
+        expect(model.calls).toBe(2);
+        // 终态序列 = 摘要轮自己的静默 error → 暂挂轮照普通错误轮推的终态 error
+        expect(tap.terminals()).toEqual([
+          "error(quiet):UNKNOWN",
+          "error:CONTEXT_OVERFLOW",
+        ]);
+        expect(tap.errorChunks()).toHaveLength(1);
+        expect(tap.errorChunks()[0]).toMatchObject({
+          errorCode: "CONTEXT_OVERFLOW",
+        });
+        expect(tap.errorChunks()[0].message).toContain("prompt is too long");
+        // 带错误的 assistant 行恰一条（摘要轮的残文行已随指令行回滚）
+        expect(errorRows()).toHaveLength(1);
+        expect(errorRows()[0]).toMatchObject({
+          blocks: "[]",
+          error: expect.stringContaining("prompt is too long"),
+        });
+        expect(tap.noticeCodes()).toEqual([]);
+        // 回滚：删本会话 id ≥ 指令行（101）的行；最终行里没有指令行
+        expect(prismaStub.messageDeleteMany).toHaveBeenCalledWith({
+          where: { sessionId: 1, id: { gte: 101 } },
+        });
+        expect(directiveRows()).toEqual([]);
+        expect(userRows()).toEqual(["这条消息放不下"]);
+        expect(made.sessions.updateSummary).not.toHaveBeenCalled();
+        expect(policy.recordFailure).not.toHaveBeenCalled();
+        expect(abortSlotHeld(made.service)).toBe(false);
+      } finally {
+        tap.off();
+        policy.restore();
+      }
+    });
+
+    it("压缩被停止 → finish + warning 提示，不重跑；恢复段全程持有中止槽位", async () => {
+      const made = makeAutoService();
+      made.setModelRow(200000);
+      prismaStub.messages = longTurn();
+      useHistoryDb(made);
+      const policy = policySpies(made.service);
+      const internal = made.service as unknown as {
+        aborts: Map<number, AbortController>;
+      };
+      // 摘要轮脚本：首段推送后挂起直至「停止」
+      const hold = new AbortController();
+      const model = useScriptedTurns(overflowTurn(), {
+        steps: [
+          { kind: "text", delta: "半" },
+          { kind: "text", delta: "截" },
+        ],
+        holdForAbort: hold.signal,
+      });
+      const tap = streamTap();
+      try {
+        const sending = sendTooLong(made.service);
+        // send 在首个 await 前注册中止控制器：恢复段重注册的是同一个——镜像到
+        // 脚本的挂起信号上
+        const registered = internal.aborts.get(1)!;
+        registered.signal.addEventListener("abort", () => hold.abort());
+        // 摘要轮起流后按「停止」
+        await firstChunkOf("text-delta");
+        // 恢复段全程持有槽位——此刻（压缩轮里）槽位里就是本流的控制器；槽位
+        // 空着的话 stop 落空、压缩会成功并重跑，下面的断言即红
+        expect(internal.aborts.get(1)).toBe(registered);
+        await made.service.stop(1);
+        await sending;
+        expect(model.calls).toBe(2);
+        // 终态序列 = 摘要轮自己的 finish → 暂挂轮的 finish → 被停止提示；没有 error
+        expect(tap.finishCount()).toBe(2);
+        expect(tap.terminals()).toEqual([
+          "finish",
+          "finish",
+          "notice:CONTEXT_OVERFLOW_RECOVER_STOPPED",
+        ]);
+        expect(tap.notices()).toEqual([
+          {
+            type: "notice",
+            code: "CONTEXT_OVERFLOW_RECOVER_STOPPED",
+            level: "warning",
+          },
+        ]);
+        expect(tap.errorChunks()).toEqual([]);
+        // 没有重跑：库里只有用户行（指令行与残文摘要行已回滚）、压缩态不动、
+        // 不进策略的账
+        expect(userRows()).toEqual(["这条消息放不下"]);
+        expect(directiveRows()).toEqual([]);
+        expect(errorRows()).toEqual([]);
+        expect(made.sessions.updateSummary).not.toHaveBeenCalled();
+        expect(policy.recordAborted).not.toHaveBeenCalled();
+        expect(policy.recordFailure).not.toHaveBeenCalled();
+        expect(abortSlotHeld(made.service)).toBe(false);
+      } finally {
+        tap.off();
+        policy.restore();
+      }
+    });
+
+    it("重跑仍溢出 → 普通错误轮，不再恢复（每次用户发送至多恢复一次）", async () => {
+      const made = makeAutoService();
+      made.setModelRow(200000);
+      prismaStub.messages = longTurn();
+      useHistoryDb(made);
+      commitIntoSession(made.sessions);
+      const model = useScriptedTurns(
+        overflowTurn(),
+        "摘要正文",
+        overflowTurn(),
+      );
+      const tap = streamTap();
+      try {
+        await sendTooLong(made.service);
+        expect(model.calls).toBe(3);
+        expect(tap.terminals()).toEqual([
+          "finish",
+          "notice:CONTEXT_OVERFLOW_RECOVERED",
+          "error:CONTEXT_OVERFLOW",
+        ]);
+        expect(tap.errorChunks()).toHaveLength(1);
+        expect(errorRows()).toHaveLength(1);
+        expect(tap.noticeCodes()).toEqual(["CONTEXT_OVERFLOW_RECOVERED"]);
+        expect(made.sessions.updateSummary).toHaveBeenCalledTimes(1);
+        // 成功的压缩不回滚：指令行与摘要行留在库里
+        expect(directiveRows()).toEqual([AUTO_COMPACT_DIRECTIVE]);
+        expect(abortSlotHeld(made.service)).toBe(false);
+      } finally {
+        tap.off();
+      }
+    });
+
+    it("用户这条消息本身就超窗（单轮会话）→ 没有可摘要的内容：不重跑、照常报错、不落指令行", async () => {
+      const made = makeAutoService();
+      made.setModelRow(200000);
+      prismaStub.messages = [];
+      useHistoryDb(made);
+      const model = useScriptedTurns(overflowTurn());
+      const tap = streamTap();
+      try {
+        await sendTooLong(made.service);
+        expect(model.calls).toBe(1);
+        expect(tap.terminals()).toEqual(["error:CONTEXT_OVERFLOW"]);
+        expect(tap.errorChunks()).toHaveLength(1);
+        expect(tap.noticeCodes()).toEqual([]);
+        expect(directiveRows()).toEqual([]);
+        expect(prismaStub.messageDeleteMany).not.toHaveBeenCalled();
+        expect(errorRows()).toHaveLength(1);
+        expect(userRows()).toEqual(["这条消息放不下"]);
+        expect(abortSlotHeld(made.service)).toBe(false);
+      } finally {
+        tap.off();
+      }
+    });
+
+    it("已产出内容后溢出：不进恢复——普通错误轮落半截行与错误、无提示", async () => {
+      const made = makeAutoService();
+      made.setModelRow(200000);
+      prismaStub.messages = longTurn();
+      useHistoryDb(made);
+      const model = useScriptedTurns({
+        steps: [{ kind: "text", delta: "半截回答" }],
+        error: overflowError(),
+      });
+      const tap = streamTap();
+      try {
+        await sendTooLong(made.service);
+        expect(model.calls).toBe(1);
+        expect(tap.terminals()).toEqual(["error:CONTEXT_OVERFLOW"]);
+        expect(tap.noticeCodes()).toEqual([]);
+        expect(errorRows()).toHaveLength(1);
+        expect(rowText(errorRows()[0])).toBe("半截回答");
+        expect(errorRows()[0].error).toContain("prompt is too long");
+        expect(directiveRows()).toEqual([]);
+      } finally {
+        tap.off();
+      }
+    });
+
+    it("非 send 轮不进恢复：重新生成的回合首步溢出是普通错误轮", async () => {
+      const made = makeAutoService();
+      made.setModelRow(200000);
+      prismaStub.messages = seedRows(2);
+      useHistoryDb(made);
+      const model = useScriptedTurns(overflowTurn());
+      const tap = streamTap();
+      try {
+        await made.service.regenerate(1, 1);
+        expect(model.calls).toBe(1);
+        expect(tap.terminals()).toEqual(["error:CONTEXT_OVERFLOW"]);
+        expect(tap.noticeCodes()).toEqual([]);
+        expect(directiveRows()).toEqual([]);
+        expect(errorRows()).toHaveLength(1);
+        expect(abortSlotHeld(made.service)).toBe(false);
+      } finally {
+        tap.off();
+      }
+    });
+
+    it("备选模型也溢出：结局同样是首步溢出，进恢复", async () => {
+      const made = makeAutoService();
+      made.setModelRow(200000);
+      withFallbackModel();
+      prismaStub.messages = longTurn();
+      useHistoryDb(made);
+      commitIntoSession(made.sessions);
+      // 主、备共用脚本模型：主一次溢出 → 备一次溢出（fallbackUsed）→ 摘要 → 重跑
+      const model = useScriptedTurns(
+        overflowTurn(),
+        overflowTurn(),
+        "摘要正文",
+        "重跑后的回答",
+      );
+      const tap = streamTap();
+      try {
+        await sendTooLong(made.service);
+        expect(model.calls).toBe(4);
+        expect(tap.terminals()).toEqual([
+          "finish",
+          "notice:CONTEXT_OVERFLOW_RECOVERED",
+          "finish",
+        ]);
+        expect(tap.noticeCodes()).toEqual(["CONTEXT_OVERFLOW_RECOVERED"]);
+        expect(tap.errorChunks()).toEqual([]);
+        expect(errorRows()).toEqual([]);
+        expect(abortSlotHeld(made.service)).toBe(false);
+      } finally {
+        tap.off();
+      }
+    });
+
+    it("备选也溢出且没有可摘要的内容：报出的溢出错误保留 [fallback retried] 尾缀", async () => {
+      const made = makeAutoService();
+      made.setModelRow(200000);
+      withFallbackModel();
+      prismaStub.messages = [];
+      useHistoryDb(made);
+      const model = useScriptedTurns(overflowTurn(), overflowTurn());
+      const tap = streamTap();
+      try {
+        await sendTooLong(made.service);
+        expect(model.calls).toBe(2);
+        expect(tap.errorChunks()).toHaveLength(1);
+        expect(tap.errorChunks()[0]).toMatchObject({
+          errorCode: "CONTEXT_OVERFLOW",
+        });
+        expect(tap.errorChunks()[0].message).toMatch(
+          /^prompt is too long.*\[fallback retried\]$/,
+        );
+        expect(errorRows()[0].error).toBe(tap.errorChunks()[0].message);
+      } finally {
+        tap.off();
+      }
     });
   });
 

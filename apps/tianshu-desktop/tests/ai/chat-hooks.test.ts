@@ -636,26 +636,6 @@ describe("压缩轮", () => {
     internals.releaseAbort(1, abort);
     expect(internals.aborts.get(1)).toBe(foreign);
   });
-
-  it("回合包装以 compact 轮调用时收尾不释放中止槽位（摘要轮现已直接走单轮编排、不经包装——这个分支没有生产调用方，暂留）：包装返回时槽位仍归调用方", async () => {
-    const { internals } = makeService();
-    const abort = new AbortController();
-    internals.aborts.set(1, abort);
-    // 修复前：编排器 onStreamEnd 对压缩轮无条件释放，包装返回时槽位已空
-    await internals.streamAndPersist(
-      1,
-      1,
-      abort,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      "compact",
-    );
-    expect(calls()[0].turnKind).toBe("compact");
-    expect(internals.aborts.get(1)).toBe(abort);
-  });
 });
 
 describe("Stop（评估由编排器在 finish 之前回调——R59）", () => {

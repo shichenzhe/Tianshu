@@ -417,6 +417,9 @@ interface TurnRequest {
   stop?: StopEvaluation;
   /** 摘要请求（CH9；压缩摘要轮专用）：固定系统提示词 + 一条 user 消息，不带工具 */
   summaryInput?: SummaryRequestInput;
+  /** 首步溢出暂挂（CH15）：用户发送回合的首轮置真——首步即溢出时编排器不落
+   *  行、不推终态，结局经 overflowHeld 交回服务层恢复；续跑轮与其余种类不置 */
+  overflowHold?: boolean;
 }
 
 /** 压缩触发来源：manual = /compact 指令 / IPC；auto = send 预算检测 */
@@ -500,6 +503,31 @@ const COMPACT_NOT_NEEDED_NOTICE: NoticeChunk = {
   code: "COMPACT_NOT_NEEDED",
   level: "info",
 };
+
+/** 溢出已恢复提示（CH15）：首步溢出的回合压缩后已自动重跑 */
+const OVERFLOW_RECOVERED_NOTICE: NoticeChunk = {
+  type: "notice",
+  code: "CONTEXT_OVERFLOW_RECOVERED",
+  level: "info",
+};
+
+/** 溢出恢复被停止提示（CH15）：首步溢出的恢复途中用户按了「停止」——本回合
+ *  没有重跑，错误也没有落行 */
+const OVERFLOW_RECOVER_STOPPED_NOTICE: NoticeChunk = {
+  type: "notice",
+  code: "CONTEXT_OVERFLOW_RECOVER_STOPPED",
+  level: "warning",
+};
+
+/** 首步溢出恢复的语境（CH15）：暂挂那一轮的入参（会话、请求级参数与上下文）、
+ *  用户、渲染层 sender、本流的中止控制器，以及编排器交回的两个收尾出口 */
+interface OverflowRecovery {
+  turn: ChatSendParams;
+  userId: number;
+  sender: WebContents | undefined;
+  abort: AbortController;
+  held: NonNullable<TurnResult["overflowHeld"]>;
+}
 
 export default class ChatService {
   private aborts = new Map<number, AbortController>();
@@ -1421,10 +1449,9 @@ export default class ChatService {
 
   /**
    * 单轮发送体（send 用，调用方已注册 abort；压缩摘要轮不经这里——它自己
-   * 持久化指令行取行 id）：会话校验 → 请求级模型选择 → 请求级上下文拼进本轮
-   * 参数（调用方 systemContext 接 hook 的 additionalContext，仅本轮——
-   * UserPromptSubmit 已在 send() 评估，拦截 = 不进这里，此处只做拼接；落库
-   * 轮与流式轮共用同一份）→ 用户消息落库 → 流式执行与持久化
+   * 持久化指令行取行 id）：请求级上下文拼进本轮参数、用户消息落库（见
+   * persistSendTurn）→ 流式执行与持久化（streamRound）→ 首步溢出被编排器暂挂时
+   * 恢复（CH15：结局带 overflowHeld 才进恢复段）
    */
   private async sendRound(
     params: ChatSendParams,
@@ -1434,6 +1461,29 @@ export default class ChatService {
     turnKind: TurnKind = "send",
     hookContext?: string,
   ): Promise<void> {
+    const turn = await this.persistSendTurn(params, userId, hookContext);
+    const result = await this.streamRound(
+      turn,
+      userId,
+      abort,
+      sender,
+      turnKind,
+    );
+    const held = result?.overflowHeld;
+    if (held) await this.recoverOverflow({ turn, userId, sender, abort, held });
+  }
+
+  /**
+   * 发送前的装配与落库：会话校验 → 请求级模型选择 → 请求级上下文拼进本轮参数
+   * （调用方 systemContext 接 hook 的 additionalContext，仅本轮——UserPromptSubmit
+   * 已在 send() 评估，拦截 = 不进这里，此处只做拼接；落库轮与流式轮共用同一份）
+   * → 用户消息落库。交回拼好的本轮参数供流式执行与首步溢出的恢复
+   */
+  private async persistSendTurn(
+    params: ChatSendParams,
+    userId: number,
+    hookContext?: string,
+  ): Promise<ChatSendParams> {
     const session = await this.assertSessionSendable(params.sessionId, userId);
     await this.applyRequestModel(params, userId);
     const turn: ChatSendParams = {
@@ -1441,7 +1491,7 @@ export default class ChatService {
       systemContext: joinContextParts(params.systemContext, hookContext),
     };
     await this.persistUserTurn(turn, session, userId);
-    await this.streamRound(turn, userId, abort, sender, turnKind);
+    return turn;
   }
 
   /** 请求级模型选择写入会话当前值（会话记住上次选择，spec §4.2） */
@@ -1505,7 +1555,8 @@ export default class ChatService {
 
   /** 编排包装的固定参数调用点（sendRound 用；压缩摘要轮不经这里——见
    *  runSummaryRound。maxSteps / resume 缺省）：会话、请求级参数与请求级上下文
-   *  （systemContext 已拼好）都取自 params；回传回合结局 */
+   *  （systemContext 已拼好）都取自 params；回传回合结局——首步溢出被暂挂的
+   *  回合带 overflowHeld（CH15），由调用方接手恢复 */
   private async streamRound(
     params: ChatSendParams,
     userId: number,
@@ -1523,6 +1574,54 @@ export default class ChatService {
       undefined,
       undefined,
       turnKind,
+    );
+  }
+
+  /**
+   * 首步溢出恢复（CH15）：暂挂的回合先走一次压缩轮，再按结局结算——成功 → 发
+   * 提示并重跑本回合；被停止 → 暂挂轮以 finish 收尾并提示（不重跑）；失败 /
+   * 没有可摘要的内容（skipped：用户这条消息本身就超窗时保留窗口至少保留最后
+   * 一轮，没有可摘要的行）→ 照常报 CONTEXT_OVERFLOW。恢复段全程持有中止槽位
+   * ——首段结束时回合包装已释放，本函数头一句同步重注册（从释放到重新持有之间
+   * 不插任何 await；槽位已被并发流接管时不覆盖）；重跑成功后槽位由回合包装的
+   * 常规路径释放，这里的 finally 幂等。压缩轮走 trigger auto 但不经自动压缩
+   * 结算（不记退避 / 暂停 / 冷却、不发失败提示）——它是这一条消息的恢复动作，
+   * 不是预算探测触发的自动压缩
+   */
+  private async recoverOverflow(run: OverflowRecovery): Promise<void> {
+    const { turn, userId, sender, abort, held } = run;
+    this.holdAbortSlot(turn.sessionId, abort);
+    try {
+      const outcome = await this.autoCompactRound(turn, userId, sender, abort);
+      if (outcome.kind === "success") {
+        await this.rerunAfterOverflow(run);
+      } else if (outcome.kind === "aborted") {
+        held.stop();
+        this.emit(turn.sessionId, OVERFLOW_RECOVER_STOPPED_NOTICE);
+      } else {
+        await held.fail();
+      }
+    } finally {
+      this.releaseAbort(turn.sessionId, abort);
+    }
+  }
+
+  /** 恢复成功后的重跑：与重新生成同款——不落新输入、回合种类 regenerate、不带
+   *  暂挂标记（每次用户发送至多恢复一次：重跑仍溢出就是普通错误轮）、不重评
+   *  UserPromptSubmit；请求级参数与上下文沿用暂挂那一轮；先发恢复提示再起流 */
+  private async rerunAfterOverflow(run: OverflowRecovery): Promise<void> {
+    const { turn, abort } = run;
+    this.emit(turn.sessionId, OVERFLOW_RECOVERED_NOTICE);
+    await this.streamAndPersist(
+      turn.sessionId,
+      run.userId,
+      abort,
+      run.sender,
+      turn.overrides,
+      turn.systemContext,
+      DEFAULT_MAX_STEPS,
+      undefined,
+      "regenerate",
     );
   }
 
@@ -1589,7 +1688,9 @@ export default class ChatService {
    * 自动压缩轮：压缩轮之外抛错（会话校验 / 前置段装配 / PreCompact / 指令行
    * 落库——此时没有可回滚的行）折成 exception 判定交结算。压缩轮期间槽位由本流
    * 持有（编排器收尾对压缩轮不释放），这里「不在则重注册」只是防御：send 原
-   * 消息轮继续用同一个控制器，注册缺位则原发送期间 stop / 并发守卫失效
+   * 消息轮继续用同一个控制器，注册缺位则原发送期间 stop / 并发守卫失效。只
+   * 返回结局不结算——结算在调用方：预算探测的自动压缩走 settleAutoCompaction，
+   * 首步溢出的恢复走 recoverOverflow（CH15）
    */
   private async autoCompactRound(
     params: ChatSendParams,
@@ -2380,11 +2481,11 @@ export default class ChatService {
    * 界面仍是流式态、「停止」可中断评估、finish 一到会话即可发送。续跑 = 全新
    * 一轮（turnKind=stopHook），指令以合成 user 轮交付；恢复参数不沿用（R2）、
    * 请求级上下文沿用（R57）。压缩摘要轮不经这个包装（直接走 runTurn，见
-   * summaryTurn）——包装里针对 compact 轮的分支（不取 lastAssistantId、不评估
-   * Stop、收尾不释放槽位）现在没有生产调用方，留到包装下次改动时一并清理；
-   * 中止轮 / 错误终态轮不评估。返回首轮的回合结局（续跑轮不覆盖）；返回
-   * undefined 只在编排器替身不交回结局的测试里（生产里编排器要么交回结局、
-   * 要么抛错）
+   * summaryTurn）。首步溢出的暂挂只对用户发送回合的首轮置真（CH15）：续跑轮
+   * 与其余种类（重新生成 / 中断恢复）不暂挂，重跑一轮也按重新生成走——每次用户
+   * 发送至多恢复一次。中止轮 / 错误终态轮不评估。返回首轮的回合结局（续跑轮
+   * 不覆盖）；返回 undefined 只在编排器替身不交回结局的测试里（生产里编排器
+   * 要么交回结局、要么抛错）
    */
   private async streamAndPersist(
     sessionId: number,
@@ -2403,8 +2504,7 @@ export default class ChatService {
     /** 首轮的回合结局：交回调用方（续跑轮不覆盖） */
     let first: TurnResult | undefined;
     for (let continuations = 0; ; continuations += 1) {
-      const before =
-        kind === "compact" ? null : await hooks().lastAssistantId(sessionId);
+      const before = await hooks().lastAssistantId(sessionId);
       // 续跑轮起跑前已被「停止」：不空跑一轮（R59′——首轮不适用：首轮之前
       // 没有任何终态 chunk 可收场，必须照常进 runTurn）
       if (continuations > 0 && abort.signal.aborted) {
@@ -2423,24 +2523,20 @@ export default class ChatService {
           trailingUserTurn: trailing,
           resume: resumeArg,
           requestSystem,
-          stop:
-            kind === "compact"
-              ? undefined
-              : {
-                  before,
-                  limitReached: continuations >= STOP_HOOK_MAX_CONTINUATIONS,
-                  stopHookActive: kind === "stopHook",
-                },
+          // 首步溢出的自动恢复只对用户发送的回合（CH15）
+          overflowHold: continuations === 0 && kind === "send",
+          stop: {
+            before,
+            limitReached: continuations >= STOP_HOOK_MAX_CONTINUATIONS,
+            stopHookActive: kind === "stopHook",
+          },
         },
       );
       first ??= turn.result;
       if (turn.continuation === undefined || abort.signal.aborted) {
         // 续跑意图已登记（注册留给续跑轮）而评估后的收尾窗口内被「停止」：
-        // 释放本流注册（身份守卫，不动并发流）——R59′。compact 分支不释放
-        //（摘要轮不经包装，见头注释）
-        if (kind !== "compact") {
-          this.releaseAbort(sessionId, abort);
-        }
+        // 释放本流注册（身份守卫，不动并发流）——R59′
+        this.releaseAbort(sessionId, abort);
         return first;
       }
       // 续跑 = 全新一轮（R2）：恢复参数不沿用；请求级上下文沿用（R57）
@@ -2618,6 +2714,8 @@ export default class ChatService {
                 continuation = text;
               })
           : undefined,
+        // 首步溢出暂挂（CH15）：只有用户发送回合的首轮置真（回合包装给定）
+        overflowHold: request.overflowHold,
         // TR：会话记录回合钩子（门面自吞错；开关关 / 替身库缺委托时 no-op）
         transcript: sessionTranscripts().turnHooks(),
       },

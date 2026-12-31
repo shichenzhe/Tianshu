@@ -69,6 +69,7 @@ import {
   type StreamDeps,
 } from "../../electron/domains/ai/chat/chat-stream-orchestrator";
 import { deleteChatThread } from "../../electron/domains/ai/orchestration/checkpoint-store";
+import type { TranscriptTurnEndInput } from "@tianshu/core/session-transcript";
 
 const ctx = {
   systemWithSummary: "sys",
@@ -549,5 +550,151 @@ describe("streamAndPersist 回合结局（CH2）", () => {
     await expect(
       streamAndPersist(escaped, 12, 1, new AbortController()),
     ).rejects.toBe(boom);
+  });
+});
+
+/**
+ * 首步溢出暂挂（会话压缩加固批 3，CH15）：调用方声明 overflowHold 时，首步溢出
+ * （未中止 + 错误码 CONTEXT_OVERFLOW + 零可见块）的回合不落行、不推终态，两个
+ * 收尾出口经 TurnResult.overflowHeld 交回调用方——压缩成功由调用方重跑，失败走
+ * fail()（与普通错误轮同一段落库与终态推送）、被停止走 stop()
+ */
+describe("streamAndPersist 首步溢出暂挂（CH15）", () => {
+  /** 转录钩子替身（turn_end 入参带类型，供按字段断言） */
+  const record = () => ({
+    turnStart: vi.fn(async () => undefined),
+    turnEnd: vi.fn<
+      (sessionId: number, input: TranscriptTurnEndInput) => Promise<void>
+    >(async () => undefined),
+  });
+  const overflowResult: RunResult = {
+    blocks: [],
+    errorCode: "CONTEXT_OVERFLOW",
+    errorMessage: "prompt is too long",
+    fallbackUsed: false,
+  };
+  const hold = (
+    result: RunResult,
+    transcript?: StreamDeps["transcript"],
+  ): StreamDeps => ({ ...makeDeps(result, transcript), overflowHold: true });
+  const emittedChunks = (deps: StreamDeps) => vi.mocked(deps.emit).mock.calls;
+  const overflowTerminal = {
+    type: "error",
+    errorCode: "CONTEXT_OVERFLOW",
+    message: "prompt is too long",
+  };
+
+  it("首步溢出 + overflowHold：不落行、不推终态、交回 overflowHeld；turn_end 记 error", async () => {
+    const transcript = record();
+    const deps = hold(overflowResult, transcript);
+    const result = await streamAndPersist(deps, 12, 1, new AbortController());
+    expect(deps.appendMessage).not.toHaveBeenCalled();
+    expect(emittedChunks(deps)).toEqual([]);
+    expect(result.overflowHeld).toEqual({
+      fail: expect.any(Function),
+      stop: expect.any(Function),
+    });
+    // 转录照错误轮留痕：状态 error、带错误码与文案、没有 assistant 行 id
+    const [sessionId, end] = transcript.turnEnd.mock.calls[0];
+    expect(sessionId).toBe(12);
+    expect(end).toMatchObject({
+      status: "error",
+      errorCode: "CONTEXT_OVERFLOW",
+      errorMessage: "prompt is too long",
+    });
+    expect(end.assistantMessageId).toBeUndefined();
+  });
+
+  it("fail()：照普通错误轮落行并推终态 error；重复调用是 no-op", async () => {
+    const deps = hold(overflowResult);
+    const result = await streamAndPersist(deps, 12, 1, new AbortController());
+    await result.overflowHeld!.fail();
+    await result.overflowHeld!.fail();
+    expect(deps.appendMessage).toHaveBeenCalledTimes(1);
+    expect(deps.appendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sessionId: 12,
+        role: "assistant",
+        blocks: "[]",
+        error: "prompt is too long",
+      }),
+    );
+    // 终态 error 恰一次、不带 quiet（渲染层照常弹带建议的提示）
+    expect(emittedChunks(deps)).toStrictEqual([[12, overflowTerminal]]);
+  });
+
+  it("stop()：不落行、推 finish；之后的 fail() 是 no-op", async () => {
+    const deps = hold(overflowResult);
+    const result = await streamAndPersist(deps, 12, 1, new AbortController());
+    result.overflowHeld!.stop();
+    await result.overflowHeld!.fail();
+    expect(emittedChunks(deps)).toStrictEqual([[12, { type: "finish" }]]);
+    expect(deps.appendMessage).not.toHaveBeenCalled();
+  });
+
+  it("不带 overflowHold：首步溢出是普通错误轮", async () => {
+    const deps = makeDeps(overflowResult);
+    const result = await streamAndPersist(deps, 12, 1, new AbortController());
+    expect(result.overflowHeld).toBeUndefined();
+    expect(deps.appendMessage).toHaveBeenCalledTimes(1);
+    expect(emittedChunks(deps)).toStrictEqual([[12, overflowTerminal]]);
+  });
+
+  it("不暂挂的两种：已产出内容后溢出、被中止", async () => {
+    const produced = hold({
+      ...overflowResult,
+      blocks: [{ type: "text", text: "半截" }] as never[],
+    });
+    const producedResult = await streamAndPersist(
+      produced,
+      12,
+      1,
+      new AbortController(),
+    );
+    expect(producedResult.overflowHeld).toBeUndefined();
+    expect(produced.appendMessage).toHaveBeenCalledTimes(1);
+    expect(produced.appendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ blocks: expect.stringContaining("半截") }),
+    );
+    expect(emittedChunks(produced)).toStrictEqual([[12, overflowTerminal]]);
+    const abort = new AbortController();
+    abort.abort();
+    const stopped = hold(overflowResult);
+    const stoppedResult = await streamAndPersist(stopped, 12, 1, abort);
+    expect(stoppedResult.overflowHeld).toBeUndefined();
+    // 带错误码的中止轮照既有规则落行、推终态 error
+    expect(stopped.appendMessage).toHaveBeenCalledTimes(1);
+    expect(emittedChunks(stopped)).toStrictEqual([[12, overflowTerminal]]);
+  });
+
+  it("只有 usage 块也算首步溢出", async () => {
+    const usageOnly = hold({
+      ...overflowResult,
+      blocks: [{ type: "usage", input: 11, output: 0 }] as never[],
+    });
+    const result = await streamAndPersist(
+      usageOnly,
+      12,
+      1,
+      new AbortController(),
+    );
+    expect(result.overflowHeld).toBeDefined();
+    expect(usageOnly.appendMessage).not.toHaveBeenCalled();
+    expect(emittedChunks(usageOnly)).toEqual([]);
+  });
+
+  it("暂挂轮的其余收尾与普通错误轮相同：onStreamEnd、作废审批、删 thread、转录 turn_end 各一次", async () => {
+    const transcript = record();
+    const deps = hold(overflowResult, transcript);
+    // deleteChatThread 是模块级 spy（调用记录跨用例累计）：按本用例的增量断言
+    const deletedBefore = vi.mocked(deleteChatThread).mock.calls.length;
+    await streamAndPersist(deps, 12, 1, new AbortController());
+    expect(deps.onStreamEnd).toHaveBeenCalledWith(12);
+    expect(deps.voidApprovals).toHaveBeenCalledWith(12);
+    expect(transcript.turnStart).toHaveBeenCalledTimes(1);
+    expect(transcript.turnEnd).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(deleteChatThread).mock.calls.length - deletedBefore).toBe(
+      1,
+    );
   });
 });

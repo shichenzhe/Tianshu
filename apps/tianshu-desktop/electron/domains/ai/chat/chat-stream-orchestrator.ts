@@ -11,6 +11,7 @@ import type { WebContents } from "electron";
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import {
   DEFAULT_MAX_STEPS,
+  isFirstStepOverflow,
   modelFamilyKey,
   recordUsageSample,
   requestBaselineTokens,
@@ -131,6 +132,10 @@ export interface StreamDeps {
    *  压缩轮）不调；生产里非压缩轮一律注入，零 hook 配置时由门面短路。
    *  钩子自兜不抛，编排器再兜一层 */
   evaluateStop?: () => Promise<void>;
+  /** 首步溢出暂挂（CH15）：真 = 首步溢出（未中止 + 错误码 CONTEXT_OVERFLOW + 零
+   *  可见块）的回合不落行、不推终态，两个收尾出口经 TurnResult.overflowHeld 交回
+   *  调用方（压缩成功就重跑本回合，失败照普通错误轮收尾）；缺席 = 普通错误轮 */
+  overflowHold?: boolean;
 }
 
 /** 回合结局（CH2）：编排器交还调用方的本轮结果——摘要轮据此验收；编排器自身抛错时没有返回值 */
@@ -144,6 +149,40 @@ export interface TurnResult {
   errorMessage?: string;
   /** 终态落定时中止信号已触发（用户中止不是错误：引擎不记错误码） */
   aborted: boolean;
+  /** 首步溢出暂挂（CH15）：结局交回服务层——压缩成功就重跑本回合，否则按下面两个之一收尾 */
+  overflowHeld?: {
+    /** 照普通错误轮收尾：落 assistant 错误行、推终态 error（不 quiet） */
+    fail: () => Promise<void>;
+    /** 用户在恢复途中按了停止：不落行，推终态 finish */
+    stop: () => void;
+  };
+}
+
+/**
+ * 首步溢出暂挂轮的两个收尾出口（CH15）：fail 照普通错误轮收尾——落 assistant
+ * 错误行（与普通错误轮同一段落库逻辑）并推已算定的终态 error；stop 不落行、
+ * 只推 finish（用户在恢复途中按了停止）。共用「已收尾」标志：至多生效一次，
+ * 先调的生效、后调的是 no-op
+ */
+function overflowHeldOf(
+  emit: (chunk: ChatStreamChunk) => void,
+  persist: () => Promise<unknown>,
+  terminal: ChatStreamChunk,
+): NonNullable<TurnResult["overflowHeld"]> {
+  let settled = false;
+  return {
+    async fail() {
+      if (settled) return;
+      settled = true;
+      await persist();
+      emit(terminal);
+    },
+    stop() {
+      if (settled) return;
+      settled = true;
+      emit({ type: "finish" });
+    },
+  };
 }
 
 /**
@@ -199,6 +238,9 @@ export async function streamAndPersist(
   let terminalChunk: ChatStreamChunk | null = null;
   /** 非错误轮的 AI 起标题上下文（finally 推完终态后触发，spec §6） */
   let titleCtx: SessionModelCtx | null = null;
+  /** 首步溢出暂挂（CH15）：try 内按回合结局判定；为真时 finally 不推终态 chunk
+   *  （结局经 overflowHeld 交回调用方收尾），其余收尾照错误轮 */
+  let overflowHeld = false;
   const ctx = await deps.assembleContext(sessionId, userId, overrides);
   // B4 批 Task 2 接线前挂：system/tools/窗口三件与 run options 同值
   // （effectiveSystem/toolDefs/contextWindow 同时喂 requestBaselineTokens
@@ -377,6 +419,13 @@ export async function streamAndPersist(
     }
     const result = await run.result;
 
+    // 首步溢出暂挂（CH15）：调用方声明接手，且未中止 + 错误码 CONTEXT_OVERFLOW +
+    // 零可见块——模型在第一步就被拒，一个字没出、也没调过工具，重跑没有重复
+    // 动作的风险；已产出内容 / 已中止的回合照普通错误轮
+    overflowHeld =
+      deps.overflowHold === true &&
+      isFirstStepOverflow(result, abort.signal.aborted);
+
     // fallback 全灭标注（批5）：message 是上游原文（本就不经 i18n），
     // 尾缀 ASCII 稳定标记供人识别与移动端透传（toast 详情行）；
     // 落库 error 与 UI error chunk 同带此尾缀（2026-11-05 终审统一：
@@ -393,10 +442,10 @@ export async function streamAndPersist(
       ctx.team?.members ?? [],
     );
 
-    // 持久化 assistant 消息（中断也保留已生成部分）
-    let savedMessageId: number | undefined;
-    if (finalBlocks.length > 0 || result.errorCode) {
-      savedMessageId = messageIdOf(
+    /** 落 assistant 行（中断也保留已生成部分）：普通轮在本轮 try 内落；首步溢出
+     *  暂挂轮不在这里落——结局交回调用方，压缩失败后由 fail() 走同一段 */
+    const persistAssistant = async (): Promise<number | undefined> =>
+      messageIdOf(
         await deps.appendMessage({
           sessionId,
           role: "assistant",
@@ -407,6 +456,9 @@ export async function streamAndPersist(
           durationMs: Date.now() - startedAt,
         } satisfies AppendMessageParams),
       );
+    let savedMessageId: number | undefined;
+    if (!overflowHeld && (finalBlocks.length > 0 || result.errorCode)) {
+      savedMessageId = await persistAssistant();
     }
     // 监控埋点（spec §4.1 #1）：落库时提取 usage（H7a 同款「落库时提取」；
     // 错误轮次/中止无 usage 块不写）；成员补全另有 meta 行（onMemberCall）
@@ -483,6 +535,15 @@ export async function streamAndPersist(
       errorMessage: errorMessage || undefined,
       aborted: abort.signal.aborted,
     };
+    // 首步溢出暂挂（CH15）：终态 chunk 已按错误轮算定（转录据此记 error），但
+    // finally 不推——结局交回调用方，两个收尾出口见 overflowHeldOf
+    if (overflowHeld) {
+      turnResult.overflowHeld = overflowHeldOf(
+        (chunk) => deps.emit(sessionId, chunk),
+        persistAssistant,
+        terminalChunk,
+      );
+    }
     // 终态落定（A2 批 Task 3 裁定 3）：流收尾 + 落库 + 埋点 + 终态 chunk
     // 算定全部走完——finally 据此清本轮 thread 后推终态（异常路径保持
     // false 保留 thread，无终态 chunk）
@@ -520,7 +581,8 @@ export async function streamAndPersist(
           Log.warn(`chat Stop 评估失败 (session ${sessionId})`, error);
         });
       }
-      if (terminalChunk) {
+      // 首步溢出暂挂轮不在此推：终态由调用方经 overflowHeld 收尾（CH15）
+      if (terminalChunk && !overflowHeld) {
         deps.emit(sessionId, terminalChunk);
       }
       if (titleCtx) {

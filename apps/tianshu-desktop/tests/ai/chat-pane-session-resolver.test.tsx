@@ -75,6 +75,7 @@ import ChatPane, {
 } from "../../src-react/domains/ai/chat/components/ChatPane";
 import type { SessionRecord } from "../../src-react/domains/ai/api/session.api";
 import { useChatStore } from "../../src-react/domains/ai/chat/store/chat.store";
+import { hasPendingOptimistic } from "../../src-react/domains/ai/chat/lib/optimistic-user-message";
 
 const PLACEHOLDER = {
   id: -1,
@@ -220,6 +221,9 @@ describe("ChatPane 占位会话直发（T26 sessionResolver）", () => {
     });
     expect(toastMock.error).toHaveBeenCalledWith("chat:errors.NO_MODEL");
     expect(onSessionResolved).not.toHaveBeenCalled();
+    // ST7（清欠批 4）：这次发送不会有终态 chunk 来清——失败分支自己清掉
+    // 在途乐观用户消息的登记（直发的真会话 id）
+    expect(hasPendingOptimistic(99)).toBe(false);
   });
 
   it("缺省不传 resolver：哨兵发送走原路径 + 哨兵挂载期 getPermission 跳过", async () => {

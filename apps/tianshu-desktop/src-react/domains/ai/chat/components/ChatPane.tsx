@@ -44,6 +44,7 @@ import { parseBlocks } from "../model/blocks";
 import {
   appendOptimisticMessage,
   buildOptimisticUserMessage,
+  clearPendingOptimistic,
 } from "../lib/optimistic-user-message";
 import { type PendingFile, splitImageFiles } from "../lib/pending-file";
 import { buildInjectedContent } from "../lib/build-injected-content";
@@ -229,6 +230,9 @@ export default function ChatPane({
             ...(systemContext ? { systemContext } : {}),
           });
         } catch (e) {
+          // ST7（清欠批 4）：先清在途乐观消息的登记——这次发送不会有终态 chunk
+          // 来清（同 useChatSend.send 的失败分支）
+          clearPendingOptimistic(resolvedId);
           useChatStore.getState().finishStream(resolvedId);
           void queryClient.invalidateQueries({
             queryKey: ["messages", resolvedId],

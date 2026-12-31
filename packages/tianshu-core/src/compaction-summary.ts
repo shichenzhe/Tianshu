@@ -17,15 +17,11 @@
 import type { MessageBlock, ToolCallBlock } from "@tianshu/protocol";
 import {
   DEFAULT_RESERVE_OUTPUT_TOKENS,
+  calibrationOf,
   estimateMessageTokens,
 } from "./history-truncate";
 import { timeContextLine } from "./time-context";
-import {
-  calibrationRatio,
-  countTextTokens,
-  modelFamilyKey,
-  type TokenModelRef,
-} from "./token-count";
+import { countTextTokens, type TokenModelRef } from "./token-count";
 
 /** 参与压缩计划的一行原始历史（id 升序；调用方已剔除系统行、带 error 的行与压缩指令行） */
 export interface CompactionRow {
@@ -183,16 +179,6 @@ function rowsAfter(
   point: number | null,
 ): readonly CompactionRow[] {
   return point === null ? rows : rows.filter((row) => row.id > point);
-}
-
-/** 校准比率：calibration 在座取该族 EMA 比率（3 样本前恒 1），缺席恒 1 = 基线口径——
- *  与 history-truncate 发送路径的截断判定同一算法 */
-function ratioOf(calibration: TokenModelRef | undefined): number {
-  return calibration
-    ? calibrationRatio(
-        modelFamilyKey(calibration.providerType, calibration.modelName),
-      )
-    : 1;
 }
 
 /** 一批行的 token 成本：逐行 estimateMessageTokens 累加（与硬截断同一个估算器、同一份校准） */
@@ -638,7 +624,7 @@ export function fitConversation(
   budgetTokens: number,
   calibration?: TokenModelRef,
 ): FittedConversation {
-  const ratio = ratioOf(calibration);
+  const ratio = calibrationOf(calibration);
   for (const limit of NUMERIC_LIMITS) {
     const segments = conversationSegments(rows, limit);
     if (joinedTokens(segments, ratio) <= budgetTokens) {
@@ -724,7 +710,7 @@ function fitForSummary(
   },
   fixedText: string,
 ): FittedConversation {
-  const ratio = ratioOf(input.calibration);
+  const ratio = calibrationOf(input.calibration);
   const budget = summaryBudgetTokens(
     input.contextWindow,
     input.maxTokens,
@@ -877,7 +863,7 @@ function keptBudgetOf(input: PrepareCompactionInput, ratio: number): number {
 export function prepareCompaction(
   input: PrepareCompactionInput,
 ): CompactionPreparation {
-  const ratio = ratioOf(input.calibration);
+  const ratio = calibrationOf(input.calibration);
   const plan = planCompaction(
     input.rows,
     input.state,

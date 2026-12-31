@@ -26,9 +26,11 @@ export const IMAGE_TOKEN_ESTIMATE = 1000;
  * 校准比率解析（B4 批 Task 5，I-2 路由消费面）：calibration 在座时取
  * 该族 EMA 比率（calibrationRatio；3 样本前恒 1），缺席恒 1 = 现状。
  * 比率只在响应后经 recordUsageSample 更新——请求前同参调用恒同值，
- * 同输入同截断不变量不被破坏
+ * 同输入同截断不变量不被破坏。导出面是校准比率解析的单份：本模块的
+ * estimateMessageTokens / estimateReserveTokens 与 compaction-summary 的
+ * 压缩预算都调它，别处再写一份就是重复
  */
-function calibrationOf(calibration?: TokenModelRef): number {
+export function calibrationOf(calibration?: TokenModelRef): number {
   if (!calibration) {
     return 1;
   }

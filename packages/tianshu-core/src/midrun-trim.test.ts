@@ -5,12 +5,17 @@
  * 最早的整轮起丢弃（至少留最后一轮、裁到预算的 80%）；计数口径与
  * estimateMessageTokens 对齐；任何异常回落为原样返回。消息用 LangChain 真消息
  * 类构造——引擎里喂给模型的就是这些形状。
+ * 裁剪真改动列表之后，喂给模型的副本剥掉 AIMessage 的思考块（本次尝试内粘性）：
+ * 现役 Claude 模型缺省自适应思考，思考块的签名绑定它之前的整段前缀，回合内
+ * 改写更早的消息会使其后的思考块失效（厂商按 400 拒）；图状态不动。
  */
 import {
   AIMessage,
   HumanMessage,
   ToolMessage,
   type BaseMessage,
+  type MessageContentComplex,
+  type ToolCall,
 } from "@langchain/core/messages";
 import type { MessageBlock } from "@tianshu/protocol";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -101,6 +106,54 @@ const humanWithContent = (value: unknown): HumanMessage => {
   Object.defineProperty(message, "content", { value });
   return message;
 };
+
+/** anthropic 的思考块（签名绑定它之前的整段前缀）与不可读的加密思考块 */
+const thinkingBlock = {
+  type: "thinking",
+  thinking: "让我想一想",
+  signature: "sig-1==",
+};
+const redactedBlock = { type: "redacted_thinking", data: "abc==" };
+const textBlock = { type: "text", text: "我先查一下" };
+
+/** 带思考块的 AIMessage（工具调用 a1 / a2），id / additional_kwargs / response_metadata / usage_metadata 齐全 */
+const thinkingToolCallAi = (...blocks: object[]): AIMessage =>
+  new AIMessage({
+    id: "ai-thinking-1",
+    content: blocks as MessageContentComplex[],
+    tool_calls: ["a1", "a2"].map((id) => ({
+      id,
+      name: "read",
+      args: { path: "src/a.ts" },
+      type: "tool_call",
+    })),
+    additional_kwargs: { model: "claude-x" },
+    response_metadata: { finish_reason: "tool_calls" },
+    usage_metadata: { input_tokens: 10, output_tokens: 5, total_tokens: 15 },
+  });
+
+/** 三个工具轮、第 1 轮由带思考块的 AIMessage 发起：第 1 轮的大结果（messages[2]）在第一步被截 */
+const threeRoundsWithThinking = (ai: AIMessage): BaseMessage[] => [
+  new HumanMessage("开始"),
+  ai,
+  toolResult("a1", big),
+  toolResult("a2", "小结果"),
+  toolCallAi("b"),
+  toolResult("b", big),
+  toolCallAi("c"),
+  toolResult("c", big),
+];
+
+/** AIMessage.content 里的思考块（thinking / redacted_thinking）类型序列；其余消息 / 字符串内容为空 */
+const thinkingTypesOf = (message: BaseMessage): unknown[] =>
+  message instanceof AIMessage && Array.isArray(message.content)
+    ? message.content
+        .filter(
+          (block) =>
+            block.type === "thinking" || block.type === "redacted_thinking",
+        )
+        .map((block) => block.type)
+    : [];
 
 beforeAll(async () => {
   resetTokenCountingForTests();
@@ -209,6 +262,79 @@ describe("createMidrunTrimmer 回合中途的确定性裁剪", () => {
     expect(kept[0]).toBe(single[0]);
   });
 
+  it("第二步带历史工具轮：丢轮后的后缀以 HumanMessage 开头，不劈开 AIMessage(tool_calls) 与它的 ToolMessage（没有 tool_call_id 悬空的 ToolMessage）", () => {
+    const toolCall = (id: string): ToolCall => ({
+      id,
+      name: "read",
+      args: { path: id },
+      type: "tool_call",
+    });
+    const ask = (text: string, ...ids: string[]): AIMessage =>
+      new AIMessage({ content: text, tool_calls: ids.map(toolCall) });
+    const output = (id: string, size: number): ToolMessage =>
+      new ToolMessage({
+        tool_call_id: id,
+        name: "read",
+        content: "x".repeat(size),
+      });
+    const list: BaseMessage[] = [
+      new HumanMessage("第一轮的问题"),
+      ask("先看看", "a1", "a2"),
+      output("a1", 9000),
+      output("a2", 400),
+      ask("再看一个", "a3"),
+      output("a3", 7000),
+      new AIMessage("第一轮的回答内容"),
+      new HumanMessage("第二轮的问题"),
+      new AIMessage("第二轮回答"),
+      new HumanMessage("第三轮的问题"),
+      ask("调工具", "b1"),
+      output("b1", 8000),
+      new AIMessage("第三轮回答"),
+      new HumanMessage("当前消息"),
+    ];
+    const total = tokensOf(list);
+    let dropped = 0;
+    let droppedKeepingToolRound = 0;
+    for (let budget = 1; budget <= total; budget += 137) {
+      const out = trimmerOf(budget)(list);
+      // 原样，或以 HumanMessage 开头
+      expect(out === list || out[0] instanceof HumanMessage).toBe(true);
+      // 恒为后缀：逐项同引用（工具结果可以换成瘦身副本）
+      const start = list.length - out.length;
+      out.forEach((m, i) => {
+        const original = list[start + i];
+        const trimmedCopy =
+          m instanceof ToolMessage &&
+          original instanceof ToolMessage &&
+          m.tool_call_id === original.tool_call_id;
+        expect(m === original || trimmedCopy).toBe(true);
+      });
+      // 没有悬空的 ToolMessage：tool_call_id 都来自保留列表里的 AIMessage
+      const callIds = new Set<string>();
+      for (const m of out) {
+        if (m instanceof AIMessage) {
+          for (const call of m.tool_calls ?? []) {
+            callIds.add(call.id);
+          }
+        }
+      }
+      const toolMessages = out.filter((m) => m instanceof ToolMessage);
+      for (const tool of toolMessages) {
+        expect(callIds.has(tool.tool_call_id)).toBe(true);
+      }
+      if (out.length < list.length) {
+        dropped += 1;
+        if (toolMessages.length > 0) {
+          droppedKeepingToolRound += 1;
+        }
+      }
+    }
+    // 场景前提：确实有丢轮的预算点，且其中一些丢了轮之后还留着完整的工具轮
+    expect(dropped).toBeGreaterThan(0);
+    expect(droppedKeepingToolRound).toBeGreaterThan(0);
+  });
+
   it("计数口径与 estimateMessageTokens 对齐", async () => {
     const blocks: MessageBlock[] = [
       { type: "text", text: "先看一下这个文件的内容再回答" },
@@ -281,5 +407,143 @@ describe("createMidrunTrimmer 回合中途的确定性裁剪", () => {
     expect(countMessageTokens(humanWithContent(42))).toBe(
       Math.round(countTextTokens("42")),
     );
+  });
+
+  it("thinking 块按文本计数（一万字的 thinking 块不再是 1）；redacted_thinking 是加密数据，不计", () => {
+    const long = "思考".repeat(5000);
+    const ai = new AIMessage({
+      content: [
+        { type: "thinking", thinking: long },
+        { type: "text", text: "你好" },
+      ],
+    });
+    expect(countMessageTokens(ai)).toBe(
+      Math.round(countTextTokens(long) + countTextTokens("你好")),
+    );
+    const redacted = new AIMessage({
+      content: [{ type: "redacted_thinking", data: "abc==" }, textBlock],
+    });
+    expect(countMessageTokens(redacted)).toBe(
+      Math.round(countTextTokens(textBlock.text)),
+    );
+  });
+
+  it("裁剪生效：喂给模型的 AIMessage 副本剥掉 thinking 块，text 块与 tool_calls / id 等字段还在；入参那条仍含思考块；不含思考块的消息同引用", () => {
+    const ai = thinkingToolCallAi(thinkingBlock, textBlock);
+    const messages = threeRoundsWithThinking(ai);
+    const result = trimmerOf(firstStepBudget(messages))(messages);
+    expect(result).not.toBe(messages);
+    const stripped = result[1] as AIMessage;
+    expect(stripped).toBeInstanceOf(AIMessage);
+    expect(stripped).not.toBe(ai);
+    expect(stripped.content).toEqual([textBlock]);
+    // 其余块保持顺序与引用
+    expect((stripped.content as MessageContentComplex[])[0]).toBe(
+      (ai.content as MessageContentComplex[])[1],
+    );
+    expect(stripped.tool_calls).toBe(ai.tool_calls);
+    expect(stripped.id).toBe("ai-thinking-1");
+    expect(stripped.additional_kwargs).toEqual({ model: "claude-x" });
+    expect(stripped.response_metadata).toEqual({ finish_reason: "tool_calls" });
+    expect(stripped.usage_metadata).toEqual({
+      input_tokens: 10,
+      output_tokens: 5,
+      total_tokens: 15,
+    });
+    // 入参不动：图状态仍含思考块
+    expect(ai.content).toEqual([thinkingBlock, textBlock]);
+    // 不含思考块的消息同引用；第 1 轮的大结果被截（新对象）
+    for (const i of [0, 3, 4, 5, 6, 7]) {
+      expect(result[i]).toBe(messages[i]);
+    }
+    expect(result[2]).not.toBe(messages[2]);
+  });
+
+  it("redacted_thinking 块同样被摘掉", () => {
+    const ai = thinkingToolCallAi(thinkingBlock, redactedBlock, textBlock);
+    const messages = threeRoundsWithThinking(ai);
+    const result = trimmerOf(firstStepBudget(messages))(messages);
+    expect((result[1] as AIMessage).content).toEqual([textBlock]);
+    expect(thinkingTypesOf(ai)).toEqual(["thinking", "redacted_thinking"]);
+  });
+
+  it("不带工具调用、带思考块的 AIMessage（第一步对它判过「原样」）同样换成剥过的副本；不带的同引用", () => {
+    const thinkingTextAi = new AIMessage({
+      id: "ai-thinking-text",
+      content: [thinkingBlock, textBlock],
+    });
+    const plainTextAi = new AIMessage("没有思考块的一条回答");
+    const messages: BaseMessage[] = [
+      new HumanMessage("开始"),
+      thinkingTextAi,
+      plainTextAi,
+      ...threeToolRounds(toolResult("a1", big)),
+    ];
+    // 预算：messages[5] 的大结果瘦身后恰放得下——第一步生效
+    const budget =
+      tokensOf(messages) -
+      countMessageTokens(messages[5]) +
+      countMessageTokens(toolResult("a1", trimToolOutputText(big)));
+    const result = trimmerOf(budget)(messages);
+    expect(result).toHaveLength(messages.length);
+    expect(result[5]).not.toBe(messages[5]);
+    const stripped = result[1] as AIMessage;
+    expect(stripped).not.toBe(thinkingTextAi);
+    expect(stripped.content).toEqual([textBlock]);
+    expect(stripped.id).toBe("ai-thinking-text");
+    expect(stripped.tool_calls ?? []).toEqual([]);
+    expect(thinkingTypesOf(thinkingTextAi)).toEqual(["thinking"]);
+    expect(result[2]).toBe(messages[2]);
+  });
+
+  it("粘性：第一次真改动列表之后，之后每次调用都剥——哪怕这次不超预算；不带思考块的消息同引用", () => {
+    const ai = thinkingToolCallAi(thinkingBlock, textBlock);
+    const over = threeRoundsWithThinking(ai);
+    // 预算：第一步之后放得下、还留有余量——第一次调用超预算触发裁剪，第三次超预算但第一步就够
+    const trim = trimmerOf(firstStepBudget(over) + 100);
+    const first = trim(over);
+    expect(first).not.toBe(over);
+    expect(thinkingTypesOf(first[1] as AIMessage)).toEqual([]);
+    // 第二次：不超预算（列表很短）——其余消息同引用，带思考块的那条换成副本（与第一次同一个副本）
+    const small: BaseMessage[] = [new HumanMessage("再来"), ai];
+    const second = trim(small);
+    expect(second).not.toBe(small);
+    expect(second).toHaveLength(2);
+    expect(second[0]).toBe(small[0]);
+    expect(second[1]).toBe(first[1]);
+    expect(second[1].content).toEqual([textBlock]);
+    expect(second[1].tool_calls).toBe(ai.tool_calls);
+    // 第三次：同前缀 + 追加两条，仍超预算、第一步再走一遍——照样剥
+    const appended: BaseMessage[] = [
+      new HumanMessage("再来"),
+      new AIMessage("好的"),
+    ];
+    const thirdInput = [...over, ...appended];
+    const third = trim(thirdInput);
+    expect(third).toHaveLength(thirdInput.length);
+    expect(third[2]).toBe(first[2]);
+    expect(third[9]).toBe(appended[1]);
+    expect(
+      third.some(
+        (m) => m instanceof AIMessage && thinkingTypesOf(m).length > 0,
+      ),
+    ).toBe(false);
+    expect(third[1]).toBe(first[1]);
+  });
+
+  it("裁剪从未生效的裁剪器：带思考块的 AIMessage 原引用返回；超预算但列表实际没变（只有一轮、工具结果都低于阈值）不算生效", () => {
+    const ai = thinkingToolCallAi(thinkingBlock, textBlock);
+    const untouched: BaseMessage[] = [ai];
+    expect(trimmerOf(1_000_000)(untouched)).toBe(untouched);
+    const singleRound: BaseMessage[] = [
+      ai,
+      toolResult("a1", "小结果"),
+      toolResult("a2", "小结果"),
+    ];
+    expect(tokensOf(singleRound)).toBeGreaterThan(10);
+    const over = trimmerOf(10)(singleRound);
+    expect(over).toBe(singleRound);
+    expect(over[0]).toBe(ai);
+    expect(thinkingTypesOf(ai)).toEqual(["thinking"]);
   });
 });

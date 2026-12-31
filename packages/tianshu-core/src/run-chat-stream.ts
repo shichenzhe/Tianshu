@@ -320,7 +320,10 @@ type MidrunBudget = Omit<MidrunTrimmerOptions, "contextWindow"> & {
  * - 函数形不自动前置 system，所以这里自己拼：字符串 → SystemMessage（空串
  *   也前置内容为空的 SystemMessage，与字符串形态逐字节一致）、anthropic 族
  *   断点的 SystemMessage 原样前置、缺席不前置；不超预算时返回的列表与
- *   字符串 / SystemMessage 形态逐字节相同。
+ *   字符串 / SystemMessage 形态逐字节相同；
+ * - 裁剪真改动列表时，喂给模型的副本另把 AIMessage 的思考块摘掉（裁剪器内
+ *   做、本次尝试内粘性；现役 Claude 模型的思考块签名绑定前缀，改写更早的
+ *   消息后原样回喂会被拒）——图状态 / checkpoint / 事件流与落库块都不动。
  */
 function midrunPrompt(
   budget: MidrunBudget,

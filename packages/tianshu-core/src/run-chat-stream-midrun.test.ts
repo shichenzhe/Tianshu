@@ -5,6 +5,9 @@
  * 列表」。夹具同 run-chat-stream-first-run.test.ts（脚本化 BaseChatModel 子类
  * port 注入 + DynamicTool），窗口与阈值都按运行时的 token 计数现算，不依赖
  * 分词器状态。
+ * 裁剪真改动列表时喂给模型的副本剥掉思考块（图状态不动）：首次响应带 thinking
+ * 内容块（anthropic 流式聚合后的形态）、窗口设小触发裁剪，断言第 2 次调用收到
+ * 的 AIMessage 没有思考块；备选尝试按备选自己的窗口裁剪（主模型恒 401）。
  */
 import { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import {
@@ -17,6 +20,8 @@ import {
 } from "@langchain/core/messages";
 import { ChatGenerationChunk } from "@langchain/core/outputs";
 import { DynamicTool } from "@langchain/core/tools";
+import { MemorySaver } from "@langchain/langgraph";
+import type { ChatStreamChunk } from "@tianshu/protocol";
 import { beforeAll, describe, expect, it } from "vitest";
 import { estimateReserveTokens } from "./history-truncate";
 import { countMessageTokens } from "./midrun-trim";
@@ -30,6 +35,10 @@ import { ensureTokenCounting, resetTokenCountingForTests } from "./token-count";
 interface Round {
   text?: string;
   tool?: { id: string; name: string; input: unknown };
+  /** anthropic extended thinking 块的聚合文本（签名由夹具给固定值） */
+  thinking?: string;
+  /** 这一轮模型抛错（status 透传给 classifyError） */
+  error?: { message: string; status?: number };
 }
 
 interface ChunkFields {
@@ -54,8 +63,28 @@ interface NewTokenRunManager {
   ) => Promise<unknown>;
 }
 
+/** 这一轮的内容：thinking 轮给 anthropic 流式聚合后的 thinking 内容块（签名固定），其余给文本 */
+const contentOf = (round: Round): unknown =>
+  round.thinking === undefined
+    ? (round.text ?? "")
+    : [
+        {
+          index: 0,
+          type: "thinking",
+          thinking: round.thinking,
+          signature: "sig-1",
+        },
+      ];
+
+/** 这一轮要抛的错误（status 透传给 classifyError） */
+const errorOf = (error: NonNullable<Round["error"]>): Error =>
+  Object.assign(
+    new Error(error.message),
+    error.status !== undefined ? { status: error.status } : {},
+  );
+
 function toGeneration(round: Round): ChatGenerationChunk {
-  const fields: ChunkFields = { content: round.text ?? "" };
+  const fields: ChunkFields = { content: contentOf(round) };
   if (round.tool) {
     fields.tool_calls = [
       {
@@ -71,7 +100,7 @@ function toGeneration(round: Round): ChatGenerationChunk {
   });
 }
 
-/** 脚本化假模型：按调用次序返回 tool_call / 文本，记下每次收到的消息列表 */
+/** 脚本化假模型：按调用次序返回 tool_call / 文本 / 抛错，记下每次收到的消息列表 */
 class MidrunScriptModel extends BaseChatModel {
   readonly seenInputs: BaseMessage[][] = [];
   private calls = 0;
@@ -86,13 +115,21 @@ class MidrunScriptModel extends BaseChatModel {
   bindTools(): MidrunScriptModel {
     return this;
   }
+  /** 取下一轮脚本（越界给空文本）；脚本要求抛错的轮在这里抛 */
+  private nextRound(): Round {
+    const round = this.rounds[this.calls++] ?? { text: "" };
+    if (round.error) {
+      throw errorOf(round.error);
+    }
+    return round;
+  }
   async *_streamResponseChunks(
     messages: BaseMessage[],
     _options: never,
     runManager: NewTokenRunManager | undefined,
   ): AsyncGenerator<ChatGenerationChunk> {
     this.seenInputs.push(messages);
-    const round = this.rounds[this.calls++] ?? { text: "" };
+    const round = this.nextRound();
     const generation = toGeneration(round);
     yield generation;
     await runManager?.handleLLMNewToken(
@@ -247,6 +284,39 @@ function runWith(
 const usersOf = (rounds: Qa[]): string[] => [
   ...rounds.map((r) => r.q),
   CURRENT,
+];
+
+/** AIMessage.content 里思考块（thinking / redacted_thinking）的类型序列 */
+const thinkingTypesOf = (message: BaseMessage): unknown[] =>
+  message instanceof AIMessage && Array.isArray(message.content)
+    ? message.content
+        .filter(
+          (block) =>
+            block.type === "thinking" || block.type === "redacted_thinking",
+        )
+        .map((block) => block.type)
+    : [];
+
+const aiMessagesOf = (messages: readonly BaseMessage[]): AIMessage[] =>
+  messages.filter((m): m is AIMessage => m instanceof AIMessage);
+
+/** 列表里最后一条 AIMessage（当前回合模型刚产出的那条；历史里的在前） */
+const lastAiOf = (messages: readonly BaseMessage[]): AIMessage => {
+  const ai = aiMessagesOf(messages);
+  return ai[ai.length - 1];
+};
+
+/** n 条长用户消息 + 当前消息（备选窗口按备选自己算的夹具：历史远超备选预算） */
+const longHistoryOf = (turns: number, repeat: number): HistoryEntry[] => [
+  ...Array.from({ length: turns }, (_, i) => ({
+    role: "user" as const,
+    blocks: text(
+      `第 ${i + 1} 问：这是一段比较长的历史提问内容，用来占预算。`.repeat(
+        repeat,
+      ),
+    ),
+  })),
+  { role: "user" as const, blocks: text(CURRENT) },
 ];
 
 beforeAll(async () => {
@@ -434,5 +504,115 @@ describe("runChatStream 回合中途的确定性裁剪（CH16）", () => {
     });
     // 非目标消息不带标记：历史里的 user 消息仍是字符串 content
     expect(model.seenInputs[0][1].content).toBe("第 1 问");
+  });
+
+  it("首次响应带思考块（anthropic 流式形态）+ 窗口设小：第 2 次调用喂给模型的 AIMessage 没有思考块、tool_calls 还在；结果与事件里的思考块照常产出，图状态仍含思考块", async () => {
+    const rounds = qaRounds(6);
+    // 预算：起跑历史恰放得下；第 2 次调用（追加 AI + Tool）超出 → 丢最旧轮 → 列表被改动
+    const budget = historyTokens(rounds) + aiCallTokens();
+    const thinking = "让我想一想";
+    const model = new MidrunScriptModel([
+      { tool: { id: "call-1", name: "lookup", input: { q: 1 } }, thinking },
+      { text: "答" },
+    ]);
+    const checkpointer = new MemorySaver();
+    const threadId = "thinking-strip";
+    const chunks: ChatStreamChunk[] = [];
+    const result = await runChatStream({
+      model,
+      system,
+      history: historyOf(rounds),
+      params: {},
+      ...toolBinding,
+      contextWindow: budget + reserve(),
+      checkpointer,
+      threadId,
+      onChunk: (chunk) => chunks.push(chunk),
+    });
+    expect(result.errorCode).toBeUndefined();
+    expect(model.seenInputs).toHaveLength(2);
+    // 触发条件成立：第 2 次调用丢了最旧的历史轮
+    const second = model.seenInputs[1];
+    expect(userTexts(second).length).toBeLessThan(usersOf(rounds).length);
+    const fed = lastAiOf(second);
+    expect(fed.content).toEqual([]);
+    expect(thinkingTypesOf(fed)).toEqual([]);
+    expect(fed.tool_calls?.map((call) => call.id)).toEqual(["call-1"]);
+    // 结果与事件里的思考块照常产出（落库块不受影响）
+    expect(result.blocks[0]).toEqual({ type: "thinking", text: thinking });
+    expect(
+      chunks
+        .filter((chunk) => chunk.type === "reasoning-delta")
+        .map((chunk) => chunk.text)
+        .join(""),
+    ).toBe(thinking);
+    // 图状态不动：checkpoint 里的那条 AIMessage 仍含思考块，历史也一条没丢
+    const checkpoint = (await checkpointer.get({
+      configurable: { thread_id: threadId },
+    })) as { channel_values?: { messages?: BaseMessage[] } } | undefined;
+    const stateMessages = checkpoint?.channel_values?.messages ?? [];
+    expect(userTexts(stateMessages)).toEqual(usersOf(rounds));
+    const stateAi = aiMessagesOf(stateMessages).find((m) =>
+      (m.tool_calls ?? []).some((call) => call.id === "call-1"),
+    );
+    expect(stateAi).toBeDefined();
+    expect(thinkingTypesOf(stateAi)).toEqual(["thinking"]);
+  });
+
+  it("对照组：窗口够大不触发裁剪，第 2 次调用收到的 AIMessage 思考块还在", async () => {
+    const thinking = "让我想一想";
+    const model = new MidrunScriptModel([
+      { tool: { id: "call-1", name: "lookup", input: { q: 1 } }, thinking },
+      { text: "答" },
+    ]);
+    const result = await runChatStream({
+      model,
+      system,
+      history: historyOf(qaRounds(2)),
+      params: {},
+      ...toolBinding,
+      contextWindow: 10_000_000,
+    });
+    expect(result.errorCode).toBeUndefined();
+    const fed = lastAiOf(model.seenInputs[1]);
+    expect(thinkingTypesOf(fed)).toEqual(["thinking"]);
+    expect(fed.content).toEqual([
+      { index: 0, type: "thinking", thinking, signature: "sig-1" },
+    ]);
+    expect(result.blocks[0]).toEqual({ type: "thinking", text: thinking });
+  });
+
+  it("备选尝试按备选自己的窗口裁剪：主模型恒 401、备选窗口远小于主窗口 → 备选各次调用收到的消息估算都不超备选预算", async () => {
+    const main = new MidrunScriptModel([
+      { error: { message: "401 Unauthorized", status: 401 } },
+    ]);
+    const fallback = new MidrunScriptModel(toolRounds(2));
+    const history = longHistoryOf(40, 60);
+    // 备选预算：起跑截断只留得下一部分历史；每推进一个工具轮就超预算——循环中继续丢最旧轮
+    const fallbackWindow =
+      reserve() + 3 * (toolResultTokens() + aiCallTokens()) + 150;
+    const result = await runChatStream({
+      model: main,
+      system,
+      history,
+      params: {},
+      ...toolBinding,
+      contextWindow: 4_000_000,
+      fallbackModel: { chatModel: fallback, contextWindow: fallbackWindow },
+    });
+    expect(result.fallbackUsed).toBe(true);
+    expect(result.errorCode).toBeUndefined();
+    expect(main.seenInputs).toHaveLength(1);
+    expect(fallback.seenInputs).toHaveLength(3);
+    const budget = fallbackWindow - reserve();
+    // 场景前提：主窗口下起跑历史全量在；备选起跑已被截断、循环中又继续丢轮
+    expect(userTexts(main.seenInputs[0])).toHaveLength(history.length);
+    const kept = fallback.seenInputs.map((seen) => userTexts(seen).length);
+    expect(kept[0]).toBeLessThan(history.length);
+    expect(kept[kept.length - 1]).toBeLessThan(kept[0]);
+    fallback.seenInputs.forEach((seen) => {
+      expect(tokensOf(seen.slice(1))).toBeLessThanOrEqual(budget);
+      expect(userTexts(seen)[userTexts(seen).length - 1]).toBe(CURRENT);
+    });
   });
 });

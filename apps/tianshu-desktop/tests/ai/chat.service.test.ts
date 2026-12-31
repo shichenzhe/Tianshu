@@ -51,7 +51,9 @@ type MessageFindManyArgs = {
   /** prisma 语义：orderBy 为顶层字段（兼容旧形态 where.orderBy） */
   orderBy?: { id?: "asc" | "desc"; createdAt?: "asc" | "desc" };
   take?: number;
-  select?: { blocks?: boolean };
+  /** 投影键：起标题探测只取 blocks；上下文装配取 id 在内的五列（select 带 id
+   *  即装配的历史读——区分两种读） */
+  select?: { blocks?: boolean; id?: boolean };
 };
 
 /** 行是否落在 id 区间内（gt / lte 任一缺席即不限）：顶层 id 与 OR 各分支共用 */
@@ -318,10 +320,12 @@ vi.mock(
 );
 
 import ChatService, {
-  AUTO_COMPACT_DIRECTIVE,
-  COMPACT_DIRECTIVE,
   runChatStream,
 } from "../../electron/domains/ai/chat/chat.service";
+import {
+  AUTO_COMPACT_DIRECTIVE,
+  COMPACT_DIRECTIVE,
+} from "../../electron/domains/ai/chat/compaction-directive";
 import { createChatModel } from "../../electron/domains/ai/orchestration/langchain-model-factory";
 import { ToolMessage } from "@langchain/core/messages";
 import { fileURLToPath } from "node:url";
@@ -361,6 +365,9 @@ import nodePath from "node:path";
 import { appDataHome } from "../../electron/commons/paths";
 import type { ChatModelParams } from "../../electron/domains/ai/chat/param-merge";
 import type { ChatStreamChunk } from "../../src-react/domains/ai/api/chat.api";
+// 摘要请求的固定系统提示词（断言模型实收的 system；子路径 import——主入口整包进
+// 每个测试文件约 1.4 秒，见 tests/setup.ts 头注释）
+import { SUMMARY_SYSTEM_PROMPT } from "@tianshu/core/compaction-summary";
 
 /** 工厂替身返回面（createChatModel mock 产物形状） */
 type BaseChatModelLike = { invoke: ReturnType<typeof vi.fn> };
@@ -3213,6 +3220,31 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
   /** 会话已是压缩态（静态替身行：压缩点 2 + 旧摘要）——摘要视图 / 原子化的夹具 */
   const COMPACTED_SESSION_STATE = { compactedUpToId: 2, summary: "旧摘要" };
 
+  /** seedHistory 夹具（窗口 10000）下的保留窗口（CH11）：首轮（1、2，各 2 万 CJK
+   *  字符）超出预算——待摘要；末轮（3、900）进窗口。回填断言按此补第四参 */
+  const KEPT_LAST_TURN = { fromId: 2, toId: 900 };
+
+  /** 压缩点（2）之后再追加一轮短问答（id 901 / 902）：已压缩会话的夹具要有
+   *  待摘要的行才会真的压缩——点之后只有一轮时全部进得了保留窗口，前置段跳过 */
+  const appendTurnAfterPoint = () => {
+    prismaStub.messages.push(
+      {
+        id: 901,
+        sessionId: 1,
+        role: "user",
+        blocks: JSON.stringify([{ type: "text", text: "追问" }]),
+        error: null,
+      },
+      {
+        id: 902,
+        sessionId: 1,
+        role: "assistant",
+        blocks: JSON.stringify([{ type: "text", text: "回答" }]),
+        error: null,
+      },
+    );
+  };
+
   /** 冷却带外的历史涨幅：追加一条 2 万 CJK 字符的消息（校准基线 2 万 token /
    *  回退 1 万）——压缩后成本再涨 ≥ 20% */
   const growHistory = () => {
@@ -3246,8 +3278,11 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
     useScriptedModel("摘要内容", "回答");
     await service.send({ sessionId: 1, content: "用户问题" }, 1);
     // 只回填一次：摘要 = 本轮 assistant 正文、压缩点 = 本轮 assistant 行 id
-    // （第 2 次 appendMessage，指令行是第 1 次）；不再有成对的清态
-    expect(sessions.updateSummary.mock.calls).toEqual([[1, "摘要内容", 101]]);
+    // （第 2 次 appendMessage，指令行是第 1 次）、保留窗口 = 末轮（CH11）；
+    // 不再有成对的清态
+    expect(sessions.updateSummary.mock.calls).toEqual([
+      [1, "摘要内容", 101, KEPT_LAST_TURN],
+    ]);
     // 落库顺序：[自动压缩]指令 user → 摘要 assistant → 原用户消息 → 回答
     expect(persistedTextsOf(sessions, "user")).toEqual([
       AUTO_COMPACT_DIRECTIVE,
@@ -3269,6 +3304,8 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
     setModelRow(10000);
     useScriptedModel("摘要内容", "回答");
     await useSessionState(sessions, COMPACTED_SESSION_STATE);
+    // 点之后的两轮：上一轮（3、900）超出预算——待摘要；末轮进保留窗口
+    appendTurnAfterPoint();
     // 每次落库时点的回填次数快照：摘要 assistant 行落库时还没回填（旧摘要
     // 原样在库），原用户消息落库时已回填恰好一次
     const summaryCallsOnAppend: number[] = [];
@@ -3279,7 +3316,9 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
     });
     await service.send({ sessionId: 1, content: "用户问题" }, 1);
     expect(summaryCallsOnAppend).toEqual([0, 0, 1, 1]);
-    expect(sessions.updateSummary.mock.calls).toEqual([[1, "摘要内容", 101]]);
+    expect(sessions.updateSummary.mock.calls).toEqual([
+      [1, "摘要内容", 101, { fromId: 900, toId: 902 }],
+    ]);
     expect(prismaStub.messageDeleteMany).not.toHaveBeenCalled();
   });
 
@@ -3407,7 +3446,9 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
       // 手动压缩成功：暂停解除并写冷却基线（行 id：100 指令 / 101 残文 / 102
       // 用户问题 / 103 问题2 / 104 答 / 105 指令 / 106 摘要）
       await service.compact(1, 1);
-      expect(sessions.updateSummary.mock.calls).toEqual([[1, "摘要内容", 106]]);
+      expect(sessions.updateSummary.mock.calls).toEqual([
+        [1, "摘要内容", 106, KEPT_LAST_TURN],
+      ]);
       // 历史涨出冷却带 → 自动压缩恢复
       growHistory();
       await service.send({ sessionId: 1, content: "问题3" }, 1);
@@ -3871,7 +3912,9 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
     setModelRow(10000);
     useScriptedModel("摘要内容", "回答");
     await service.compact(1, 1);
-    expect(sessions.updateSummary.mock.calls).toEqual([[1, "摘要内容", 101]]);
+    expect(sessions.updateSummary.mock.calls).toEqual([
+      [1, "摘要内容", 101, KEPT_LAST_TURN],
+    ]);
     expect(persistedTextsOf(sessions, "user")).toEqual([COMPACT_DIRECTIVE]);
     expect(persistedTextsOf(sessions, "assistant")).toEqual(["摘要内容"]);
     // 冷却基线已写：静态种子下成本没涨出冷却带 → 超限发送不再立刻自动压
@@ -3919,39 +3962,52 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
       AUTO_COMPACT_DIRECTIVE,
       "用户问题",
     ]);
-    expect(sessions.updateSummary.mock.calls).toEqual([[1, "摘要内容", 103]]);
+    expect(sessions.updateSummary.mock.calls).toEqual([
+      [1, "摘要内容", 103, KEPT_LAST_TURN],
+    ]);
   });
 
-  it("摘要视图：已压缩会话的压缩轮读全量历史（CH1）", async () => {
+  it("摘要视图：已压缩会话的前置段读全量历史——不按压缩点过滤（CH1 / CH10）", async () => {
     const { sessions, service, setModelRow } = makeAutoService();
     setModelRow(10000);
     useScriptedModel("摘要内容");
     await useSessionState(sessions, COMPACTED_SESSION_STATE);
+    appendTurnAfterPoint();
+    const readsBefore = prismaStub.messageFindMany.mock.calls.length;
     await service.compact(1, 1);
-    // 摘要轮的历史读不带压缩点过滤（model 视图为 { sessionId, id: { gt } }）
-    const wheres = prismaStub.messageFindMany.mock.calls.map(
-      (call) => call[0]?.where,
-    );
-    expect(wheres).toContainEqual({ sessionId: 1 });
+    expect(sessions.updateSummary).toHaveBeenCalledTimes(1);
+    // 装配的历史读（select 带 id）只有两次：前置段一次，不带压缩点过滤（model
+    // 视图为 { sessionId, id: { gt } }）——迭代式压缩的计划输入是会话的全部
+    // 原始行；结算的探测一次（model 视图）。摘要请求轮不读历史
+    const assemblyWheres = prismaStub.messageFindMany.mock.calls
+      .slice(readsBefore)
+      .filter((call) => call[0]?.select?.id)
+      .map((call) => call[0]?.where);
+    expect(assemblyWheres).toEqual([
+      { sessionId: 1 },
+      { sessionId: 1, id: { gt: 2 } },
+    ]);
   });
 
-  it("摘要视图：压缩轮的 system 不带旧摘要；普通发送轮照旧（model 视图不变）", async () => {
+  it("摘要视图：压缩轮的 system 不带旧摘要（旧摘要经 <previous-summary> 给出）；普通发送轮照旧（model 视图不变）", async () => {
     const { sessions, service, setModelRow } = makeAutoService();
-    // 大窗：普通发送不触发自动压缩（只留手动压缩轮 + 发送轮两次模型调用）
-    setModelRow(1000000);
+    setModelRow(10000);
     const model = useScriptedModel("摘要内容", "回答");
     await useSessionState(sessions, COMPACTED_SESSION_STATE);
+    appendTurnAfterPoint();
     await service.compact(1, 1);
     await service.send({ sessionId: 1, content: "用户问题" }, 1);
     const systemOf = (call: number) =>
       String(model.callsLog[call].messages[0].content);
-    // 摘要轮 = 原始全量历史，不是「旧摘要 + 压缩点之后」
-    expect(systemOf(0)).not.toContain("旧摘要");
+    // 摘要轮 = 专用请求：system 是固定的摘要提示词，不是「旧摘要 + 压缩点
+    // 之后」；旧摘要以 <previous-summary> 进 user 消息（迭代式）
+    expect(systemOf(0)).toBe(SUMMARY_SYSTEM_PROMPT);
+    expect(String(model.callsLog[0].messages[1].content)).toContain(
+      "<previous-summary>\n旧摘要\n</previous-summary>",
+    );
     // 发送轮（model 视图）：压缩点之前的行不回喂、旧摘要经 system 注入
     expect(systemOf(1)).toContain("【此前对话摘要】\n旧摘要");
-    const wheres = prismaStub.messageFindMany.mock.calls.map(
-      (call) => call[0]?.where,
-    );
+    const wheres = historyWheres();
     expect(wheres).toContainEqual({ sessionId: 1 });
     expect(wheres).toContainEqual({ sessionId: 1, id: { gt: 2 } });
   });
@@ -3969,16 +4025,29 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
   /** 压缩态会话替身的覆盖值（压缩点 6 + 摘要）；保留窗口两列由用例给定、在其后展开 */
   const WINDOWED_SESSION_STATE = { compactedUpToId: 6, summary: "摘要" };
 
-  /** 首次模型调用收到的对话消息（system 除外）里出现的「行N」标记，按出现序
-   *  ——回喂历史的 id 面（时间行只加在 user 行头部，不影响标记） */
-  const fedRows = (model: ReturnType<typeof useScriptedModel>): string[] =>
-    model.callsLog[0]!.messages.filter((m) => m.type !== "system")
+  /** 第 call 次模型调用（缺省首次）收到的对话消息（system 除外）文本，按出现序
+   *  （字符串 content 原样、多块 content JSON 化） */
+  const fedTexts = (
+    model: ReturnType<typeof useScriptedModel>,
+    call = 0,
+  ): string[] => {
+    const messages = model.callsLog[call]!.messages;
+    return messages
+      .filter((m) => m.type !== "system")
       .map((m) =>
         typeof m.content === "string" ? m.content : JSON.stringify(m.content),
-      )
-      .flatMap((text) =>
-        [...text.matchAll(/行(\d+)/g)].map((m) => `行${m[1]}`),
       );
+  };
+
+  /** 回喂历史里的「行N」标记，按出现序——回喂历史的 id 面（时间行只加在 user 行
+   *  头部，不影响标记） */
+  const fedRows = (
+    model: ReturnType<typeof useScriptedModel>,
+    call = 0,
+  ): string[] =>
+    fedTexts(model, call).flatMap((text) =>
+      [...text.matchAll(/行(\d+)/g)].map((m) => `行${m[1]}`),
+    );
 
   /** 模型视图历史查询推到 SQL 的 where（按调用序） */
   const historyWheres = () =>
@@ -4064,6 +4133,502 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
       expect(fedRows(model)).toEqual(["行7", "行8"]);
       expect(historyWheres()).toContainEqual({ sessionId: 1, id: { gt: 6 } });
     });
+
+    it("保留窗口里的旧压缩指令行不回喂（读取侧兜底）：紧贴窗口下界的（跨骑）与夹在两个保留组之间的都不出现，窗口内其余行照常、压缩点之后的行照旧、where 形状不变", async () => {
+      /** 问答行（奇数 user / 偶数 assistant），正文「行N」 */
+      const chatRow = (id: number) => ({
+        id,
+        sessionId: 1,
+        role: id % 2 === 1 ? "user" : "assistant",
+        blocks: JSON.stringify([{ type: "text", text: `行${id}` }]),
+        error: null,
+      });
+      /** 批 1 之前失败的压缩留下的：指令行 + 带 error 的半截摘要 */
+      const leftover = (id: number, directive: string) => [
+        {
+          id,
+          sessionId: 1,
+          role: "user",
+          blocks: JSON.stringify([{ type: "text", text: directive }]),
+          error: null,
+        },
+        {
+          id: id + 1,
+          sessionId: 1,
+          role: "assistant",
+          blocks: JSON.stringify([{ type: "text", text: "半截摘要" }]),
+          error: "boom",
+        },
+      ];
+      // 窗口 (2, 10]、压缩点 12。前置段算计划时把指令行剔出了候选，下界落在 2：
+      // 指令行 3 紧贴窗口下界之内（跨骑），指令行 7 夹在两个都被保留的组之间——
+      // 窗口是 id 区间，两行都在范围里。11 / 12 是上一轮的指令与摘要（压缩点
+      // 之前，本就不读）；15 在压缩点之后（与改动前一致：照旧回喂）
+      prismaStub.messages = [
+        chatRow(1),
+        chatRow(2),
+        ...leftover(3, AUTO_COMPACT_DIRECTIVE),
+        chatRow(5),
+        chatRow(6),
+        ...leftover(7, COMPACT_DIRECTIVE),
+        chatRow(9),
+        chatRow(10),
+        {
+          id: 11,
+          sessionId: 1,
+          role: "user",
+          blocks: JSON.stringify([{ type: "text", text: COMPACT_DIRECTIVE }]),
+          error: null,
+        },
+        chatRow(12),
+        chatRow(13),
+        chatRow(14),
+        ...leftover(15, COMPACT_DIRECTIVE),
+        chatRow(17),
+        chatRow(18),
+      ];
+      const { sessions, service, setModelRow } = makeAutoService();
+      setModelRow(1000000);
+      const model = useScriptedModel("回答");
+      await useSessionState(sessions, {
+        compactedUpToId: 12,
+        summary: "摘要",
+        compactedKeptFromId: 2,
+        compactedKeptToId: 10,
+      });
+      await service.send({ sessionId: 1, content: "用户问题" }, 1);
+      const fed = fedTexts(model);
+      // 窗口内的两条旧指令行都不出现（soft：两条各自判红，不因第一条失败而漏判另一条）
+      expect
+        .soft(fed.filter((text) => text.includes("[自动压缩]")))
+        .toEqual([]);
+      expect
+        .soft(fed.filter((text) => text === COMPACT_DIRECTIVE))
+        .toHaveLength(1);
+      // 窗口内其余行照常回喂（半截摘要带 error 本就不回喂）；压缩点之后的行照旧
+      expect(fedRows(model)).toEqual([
+        "行5",
+        "行6",
+        "行9",
+        "行10",
+        "行13",
+        "行14",
+        "行17",
+        "行18",
+      ]);
+      // 窗口本身不变：读取范围照旧是 压缩点之后 ∪ 保留窗口
+      expect(historyWheres()).toContainEqual({
+        sessionId: 1,
+        OR: [{ id: { gt: 12 } }, { id: { gt: 2, lte: 10 } }],
+      });
+    });
+  });
+
+  describe("压缩轮接线：前置段、摘要请求与保留窗口（CH9–CH13）", () => {
+    /** 对话行：text 为正文；extra 追加在正文之后（工具调用块等） */
+    const row = (
+      id: number,
+      role: "user" | "assistant",
+      text: string,
+      extra: Array<Record<string, unknown>> = [],
+    ) => ({
+      id,
+      sessionId: 1,
+      role,
+      blocks: JSON.stringify([{ type: "text", text }, ...extra]),
+      error: null,
+    });
+
+    /** 四轮短对话（id 1..8）：全部进得了大窗口的保留窗口预算 */
+    const fourTurns = () =>
+      Array.from({ length: 4 }, (_, i) => [
+        row(i * 2 + 1, "user", `问${i + 1}`),
+        row(i * 2 + 2, "assistant", `答${i + 1}`),
+      ]).flat();
+
+    /** 首次模型调用收到的摘要请求：system、对话消息条数（system 除外）、
+     *  user 消息文本与注入的工具名 */
+    const summaryRequestOf = (model: ReturnType<typeof useScriptedModel>) => {
+      const [call] = model.callsLog;
+      const conversation = call.messages.filter((m) => m.type !== "system");
+      return {
+        system: String(call.messages[0].content),
+        historyLength: conversation.length,
+        userTexts: conversation.map((m) =>
+          typeof m.content === "string" ? m.content : JSON.stringify(m.content),
+        ),
+        toolNames: call.toolNames,
+      };
+    };
+
+    /** 中止槽位是否仍注册着会话 1 */
+    const slotHeld = (service: ChatService) =>
+      (service as unknown as { aborts: Map<number, unknown> }).aborts.has(1);
+
+    /** 探测旁路：给超限探测让策略判定压缩（绕开真实的预算探测——用例要钉的
+     *  是压缩轮里的事，不是探测） */
+    const bypassProbe = (service: ChatService) =>
+      vi
+        .spyOn(
+          service as unknown as {
+            probeSendCost(
+              params: { sessionId: number; content: string },
+              userId: number,
+            ): Promise<CompactionProbe | null>;
+          },
+          "probeSendCost",
+        )
+        .mockResolvedValue({
+          cost: 9000,
+          contextWindow: 10000,
+          historyTokens: 5000,
+          modelKey: "openai-compatible:m:10000",
+        });
+
+    /** 自动压缩策略的结算面（真实对象，供透传 spy） */
+    const policyOf = (service: ChatService) =>
+      (
+        service as unknown as {
+          compactionPolicy: {
+            recordFailure(): void;
+            recordAborted(): void;
+            recordSuccess(): void;
+          };
+        }
+      ).compactionPolicy;
+
+    it("手动压缩·没有可摘要的内容：不落指令行、不跑摘要轮、发 COMPACT_NOT_NEEDED、压缩态不动、不触发 PreCompact", async () => {
+      // 大窗：四轮短对话全部进得了保留窗口（至少保留最后一轮）——没有可摘要的行
+      const { sessions, service, setModelRow } = makeAutoService();
+      setModelRow(200000);
+      prismaStub.messages = fourTurns();
+      const model = useScriptedModel("摘要内容");
+      const preCompact = vi.spyOn(hooks(), "preCompact");
+      const emitted = emittedNotices();
+      try {
+        await expect(service.compact(1, 1)).resolves.toBeUndefined();
+        expect(preCompact).not.toHaveBeenCalled();
+        expect(emitted.notices).toEqual([
+          { type: "notice", code: "COMPACT_NOT_NEEDED", level: "info" },
+        ]);
+      } finally {
+        emitted.off();
+        preCompact.mockRestore();
+      }
+      expect(persistedTextsOf(sessions, "user")).toEqual([]);
+      expect(model.calls).toBe(0);
+      expect(sessions.updateSummary).not.toHaveBeenCalled();
+      expect(prismaStub.messageDeleteMany).not.toHaveBeenCalled();
+      expect(slotHeld(service)).toBe(false);
+    });
+
+    it("归档会话的 /compact 不触发 PreCompact：会话校验先于一切，被拒的请求零副作用", async () => {
+      const { sessions, service, setModelRow } = makeAutoService();
+      setModelRow(10000);
+      await useSessionState(sessions, { archivedAt: new Date() });
+      const model = useScriptedModel("摘要内容");
+      const preCompact = vi.spyOn(hooks(), "preCompact");
+      const emitted = emittedNotices();
+      try {
+        await expect(service.compact(1, 1)).rejects.toThrow("ARCHIVED_SESSION");
+        // 次序对齐前 PreCompact 先于会话校验：归档会话的 /compact 会触发 hook
+        expect(preCompact).not.toHaveBeenCalled();
+        expect(emitted.notices).toEqual([]);
+      } finally {
+        emitted.off();
+        preCompact.mockRestore();
+      }
+      expect(persistedTextsOf(sessions, "user")).toEqual([]);
+      expect(model.calls).toBe(0);
+      expect(slotHeld(service)).toBe(false);
+    });
+
+    it("未配模型的会话 /compact：reject NO_MODEL、不落指令行、不触发 PreCompact、不发失败提示（预检业务码回到前置段）", async () => {
+      const { sessions, service, setModelRow } = makeAutoService();
+      setModelRow(10000);
+      sessions.getEffectiveModelId.mockResolvedValue(null);
+      const model = useScriptedModel("摘要内容");
+      const preCompact = vi.spyOn(hooks(), "preCompact");
+      const emitted = emittedNotices();
+      try {
+        // 业务码由前置段的装配报出（不是摘要轮编排器抛错的 exception 判定）
+        await expect(service.compact(1, 1)).rejects.toThrow("NO_MODEL");
+        expect(preCompact).not.toHaveBeenCalled();
+        expect(emitted.notices).toEqual([]);
+      } finally {
+        emitted.off();
+        preCompact.mockRestore();
+      }
+      expect(persistedTextsOf(sessions, "user")).toEqual([]);
+      expect(model.calls).toBe(0);
+      expect(slotHeld(service)).toBe(false);
+    });
+
+    it("未配模型的会话自动压缩：前置段抛错折成 AUTO_COMPACT_FAILED(exception) 并退避，原发送照常", async () => {
+      const { sessions, service, setModelRow } = makeAutoService();
+      setModelRow(10000);
+      sessions.getEffectiveModelId.mockResolvedValue(null);
+      useScriptedModel("回答");
+      // 探测对装配抛错返回 null（不检测不压缩）——旁路探测，钉前置段自己的
+      // 抛错路径；两次发送都给同一个超限探测
+      const probe = bypassProbe(service);
+      const emitted = emittedNotices();
+      try {
+        // 原发送照常放行：它自己也因未配模型以同一业务码失败（用户消息已落库）
+        await expect(
+          service.send({ sessionId: 1, content: "用户问题" }, 1),
+        ).rejects.toThrow("NO_MODEL");
+        await expect(
+          service.send({ sessionId: 1, content: "问题2" }, 1),
+        ).rejects.toThrow("NO_MODEL");
+      } finally {
+        emitted.off();
+        probe.mockRestore();
+      }
+      expect(persistedTextsOf(sessions, "user")).toEqual(["用户问题", "问题2"]);
+      // 第一次发送提示一次；第二次被退避跳过（没有第二条提示）
+      expect(emitted.notices).toEqual([
+        {
+          type: "notice",
+          code: "AUTO_COMPACT_FAILED",
+          level: "error",
+          reason: "exception",
+          detail: "NO_MODEL",
+        },
+      ]);
+    });
+
+    it("手动压缩·成功：模型收到的是摘要请求——系统提示词固定、一条 user 消息、不带工具；落库的指令行文案不变", async () => {
+      const { sessions, service, setModelRow } = makeAutoService();
+      setModelRow(10000);
+      const model = useScriptedModel("摘要内容");
+      await service.compact(1, 1);
+      const request = summaryRequestOf(model);
+      expect(request.system).toBe(SUMMARY_SYSTEM_PROMPT);
+      expect(request.historyLength).toBe(1);
+      expect(request.userTexts[0]).toContain("<conversation>");
+      expect(request.userTexts[0]).toContain("整理成一份上下文摘要");
+      // 发给模型的指令是另一套（只在摘要请求里）；落库的指令 user 行文案不变
+      expect(request.userTexts[0]).not.toContain(COMPACT_DIRECTIVE);
+      expect(request.toolNames).toEqual([]);
+      expect(persistedTextsOf(sessions, "user")).toEqual([COMPACT_DIRECTIVE]);
+    });
+
+    it("成功：压缩态一次写入，带保留窗口；摘要正文尾部带文件清单", async () => {
+      const { sessions, service, setModelRow } = makeAutoService();
+      setModelRow(10000);
+      // 首轮带 read / write 工具调用（工具结果超窗）——待摘要；末轮短——进保留窗口
+      prismaStub.messages = [
+        row(1, "user", "帮我改 b.ts"),
+        row(2, "assistant", "先读", [
+          {
+            type: "tool_call",
+            toolCallId: "t1",
+            toolName: "read",
+            args: { path: "src/a.ts" },
+            state: "done",
+            output: "源码".repeat(10000),
+          },
+          {
+            type: "tool_call",
+            toolCallId: "t2",
+            toolName: "write",
+            args: { path: "src/b.ts" },
+            state: "done",
+          },
+        ]),
+        row(3, "user", "继续"),
+        row(4, "assistant", "改好了"),
+      ];
+      useScriptedModel("摘要内容");
+      await service.compact(1, 1);
+      // 第四参 = 保留窗口 (2, 4]；文件清单取自全部工具调用块，追加在正文之后
+      expect(sessions.updateSummary.mock.calls).toEqual([
+        [
+          1,
+          "摘要内容\n\n<read-files>\nsrc/a.ts\n</read-files>\n\n<modified-files>\nsrc/b.ts\n</modified-files>",
+          101,
+          { fromId: 2, toId: 4 },
+        ],
+      ]);
+    });
+
+    it("再压缩（迭代式）：请求以 <previous-summary> 开头；待摘要不含上一次压缩点之前的原始历史", async () => {
+      prismaStub.messages = seedRows(8);
+      const { sessions, service, setModelRow } = makeAutoService();
+      setModelRow(1000000);
+      // 上一次压缩点 6、保留窗口 (4, 5]；点之后只有一轮（7、8）且进得了新窗口——
+      // 待摘要 = 上一次的保留窗口（行 5）
+      await useSessionState(sessions, {
+        compactedUpToId: 6,
+        summary: "旧摘要",
+        compactedKeptFromId: 4,
+        compactedKeptToId: 5,
+      });
+      const model = useScriptedModel("新摘要");
+      await service.compact(1, 1);
+      const [text] = summaryRequestOf(model).userTexts;
+      expect(
+        text.startsWith("<previous-summary>\n旧摘要\n</previous-summary>"),
+      ).toBe(true);
+      expect(text).toContain("<conversation>");
+      expect(text).toContain("行5");
+      // 压缩点之前的原始历史（1–4）与点之后的保留窗口（6–8）都不进摘要
+      for (const n of [1, 2, 3, 4, 6, 7, 8]) {
+        expect(text).not.toContain(`行${n}`);
+      }
+      // 新窗口的下界落在上一次压缩点上：旧的指令行与摘要行不回到模型历史
+      expect(sessions.updateSummary.mock.calls).toEqual([
+        [1, "新摘要", 101, { fromId: 6, toId: 8 }],
+      ]);
+    });
+
+    it("历史里的旧压缩指令行（批 1 之前失败留下的）：不进摘要请求、不落在保留窗口里", async () => {
+      const { sessions, service, setModelRow } = makeAutoService();
+      setModelRow(100000);
+      // 中间一轮超大（超出保留窗口预算）：它之前的行待摘要，末轮进窗口
+      prismaStub.messages = [
+        row(1, "user", "问1"),
+        row(2, "assistant", "答1"),
+        row(3, "user", COMPACT_DIRECTIVE),
+        { ...row(4, "assistant", "半截摘要"), error: "boom" },
+        row(5, "user", "巨".repeat(50000)),
+        row(6, "assistant", "答2"),
+        row(7, "user", "问3"),
+        row(8, "assistant", "答3"),
+      ];
+      const model = useScriptedModel("摘要内容");
+      await service.compact(1, 1);
+      const [text] = summaryRequestOf(model).userTexts;
+      expect(text).toContain("问1");
+      expect(text).not.toContain(COMPACT_DIRECTIVE);
+      expect(text).not.toContain("半截摘要");
+      // 保留窗口 (6, 8]：指令行 3 在窗口之外
+      expect(sessions.updateSummary.mock.calls[0][3]).toEqual({
+        fromId: 6,
+        toId: 8,
+      });
+    });
+
+    it("保留窗口里的消息回到下一次发送的模型历史，窗口之前的不在", async () => {
+      const { sessions, service, setModelRow } = makeAutoService();
+      setModelRow(50000);
+      prismaStub.messages = [
+        row(1, "user", "巨".repeat(30000)),
+        row(2, "assistant", "巭".repeat(30000)),
+        row(3, "user", "行3"),
+        row(4, "assistant", "行4"),
+        row(5, "user", "行5"),
+        row(6, "assistant", "行6"),
+      ];
+      // 回填写进会话态（生产由 updateSummary 落库）：之后的发送按新压缩态读历史
+      sessions.updateSummary.mockImplementation(
+        async (_id: number, summary: string, upToId: number, kept) => {
+          await useSessionState(sessions, {
+            summary,
+            compactedUpToId: upToId,
+            compactedKeptFromId: kept?.fromId,
+            compactedKeptToId: kept?.toId,
+          });
+        },
+      );
+      const model = useScriptedModel("摘要内容", "回答");
+      await service.compact(1, 1);
+      expect(sessions.updateSummary.mock.calls[0][3]).toEqual({
+        fromId: 2,
+        toId: 6,
+      });
+      await service.send({ sessionId: 1, content: "用户问题" }, 1);
+      // 范围 (2, 6] ∪ (压缩点 101, ∞)：3–6 回到历史，1–2 只剩摘要
+      expect(fedRows(model, 1)).toEqual(["行3", "行4", "行5", "行6"]);
+      expect(historyWheres()).toContainEqual({
+        sessionId: 1,
+        OR: [{ id: { gt: 101 } }, { id: { gt: 2, lte: 6 } }],
+      });
+    });
+
+    it("自动压缩·没有可摘要的内容：不落指令行、不计失败；压完仍超限时提示一次压缩无效", async () => {
+      const { sessions, service, setModelRow } = makeAutoService();
+      setModelRow(10000);
+      prismaStub.messages = fourTurns();
+      useScriptedModel("答1", "答2");
+      // 探测旁路：历史短小但要走压缩（四轮都进得了保留窗口——前置段跳过）
+      const probe = bypassProbe(service);
+      // 策略结算面（透传 spy）：跳过不计失败、不暂停，按成功结算一次
+      const policy = policyOf(service);
+      const recordFailure = vi.spyOn(policy, "recordFailure");
+      const recordAborted = vi.spyOn(policy, "recordAborted");
+      const recordSuccess = vi.spyOn(policy, "recordSuccess");
+      const emitted = emittedNotices();
+      try {
+        await service.send({ sessionId: 1, content: "问题1" }, 1);
+        await service.send({ sessionId: 1, content: "问题2" }, 1);
+        expect(recordFailure).not.toHaveBeenCalled();
+        expect(recordAborted).not.toHaveBeenCalled();
+        // 按成功结算一次（写冷却基线——第二次发送在冷却带内不再进压缩轮）
+        expect(recordSuccess).toHaveBeenCalledTimes(1);
+        // 压完仍 ≥ 80% 窗口：「压缩无效」提示一次，没有失败提示
+        expect(emitted.notices).toEqual([
+          {
+            type: "notice",
+            code: "AUTO_COMPACT_INEFFECTIVE",
+            level: "warning",
+          },
+        ]);
+      } finally {
+        emitted.off();
+        probe.mockRestore();
+        recordFailure.mockRestore();
+        recordAborted.mockRestore();
+        recordSuccess.mockRestore();
+      }
+      expect(persistedTextsOf(sessions, "user")).toEqual(["问题1", "问题2"]);
+      expect(sessions.updateSummary).not.toHaveBeenCalled();
+      expect(prismaStub.messageDeleteMany).not.toHaveBeenCalled();
+    });
+
+    it("前置段期间被停止：不落指令行、不触发 PreCompact、不跑摘要轮；自动路径按被停止结算（recordAborted + AUTO_COMPACT_STOPPED）", async () => {
+      const { sessions, service, setModelRow } = makeAutoService();
+      setModelRow(10000);
+      prismaStub.messages = seedHistory();
+      const model = useScriptedModel("摘要内容", "回答");
+      const preCompact = vi.spyOn(hooks(), "preCompact");
+      const recordAborted = vi.spyOn(policyOf(service), "recordAborted");
+      // 每次历史读返回之前先按「停止」：手动压缩的第一次读、自动路径的第一次读
+      // （探测已旁路）都是前置段的装配读——模拟装配期间被停止；原发送的空轮
+      // 若再读，重复 abort 同一个控制器是空操作
+      const probe = bypassProbe(service);
+      const read = prismaStub.messageFindMany.getMockImplementation()!;
+      prismaStub.messageFindMany.mockImplementation(async (args) => {
+        service.stop(1);
+        return read(args);
+      });
+      const emitted = emittedNotices();
+      try {
+        // 手动：被停止不提示，compact() 正常收尾
+        await expect(service.compact(1, 1)).resolves.toBeUndefined();
+        expect(emitted.notices).toEqual([]);
+        // 自动：按被停止结算（暂停 + 提示）；原发送带着已中止的信号跑空轮
+        await service.send({ sessionId: 1, content: "用户问题" }, 1);
+        expect(recordAborted).toHaveBeenCalledTimes(1);
+        expect(emitted.notices).toEqual([
+          { type: "notice", code: "AUTO_COMPACT_STOPPED", level: "warning" },
+        ]);
+        // 两条路径都没为一次不会发生的压缩发信号（spy 断言须在还原之前）
+        expect(preCompact).not.toHaveBeenCalled();
+      } finally {
+        emitted.off();
+        preCompact.mockRestore();
+        recordAborted.mockRestore();
+        probe.mockRestore();
+        prismaStub.messageFindMany.mockImplementation(read);
+      }
+      expect(model.calls).toBe(0);
+      expect(persistedTextsOf(sessions, "user")).toEqual(["用户问题"]);
+      expect(sessions.updateSummary).not.toHaveBeenCalled();
+      expect(prismaStub.messageDeleteMany).not.toHaveBeenCalled();
+      expect(slotHeld(service)).toBe(false);
+    });
   });
 
   it("chat:compact handler 接线不变：IPC 直达手动压缩且指令无前缀", async () => {
@@ -4079,8 +4644,10 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
       token: string,
     ) => Promise<void>;
     await handler({ sender: undefined }, 1, TOKEN);
-    // 一次回填：摘要 = 本轮正文、压缩点 = 本轮 assistant 行 id（101）
-    expect(sessions.updateSummary.mock.calls).toEqual([[1, "摘要内容", 101]]);
+    // 一次回填：摘要 = 本轮正文、压缩点 = 本轮 assistant 行 id（101）、保留窗口 = 末轮
+    expect(sessions.updateSummary.mock.calls).toEqual([
+      [1, "摘要内容", 101, KEPT_LAST_TURN],
+    ]);
     expect(persistedTextsOf(sessions, "user")).toEqual([COMPACT_DIRECTIVE]);
   });
 });

@@ -145,7 +145,11 @@ import {
   ScriptedChatModel,
   scriptedChatModel,
 } from "./helpers/scripted-chat-model";
-import { ensureTokenCounting, resetTokenCountingForTests } from "@tianshu/core";
+import {
+  ensureTokenCounting,
+  resetTokenCountingForTests,
+  SUMMARY_SYSTEM_PROMPT,
+} from "@tianshu/core";
 
 // ---------- checkpoints.db 直连清场（第二连接用毕即关——Windows 句柄） ----------
 
@@ -438,6 +442,80 @@ describe("ChatService cacheControl 装配（provider.type 门控）", () => {
     expect(anthropicView!.messages).toBeGreaterThan(
       openaiView!.messages + 3000,
     );
+  });
+});
+
+// ===========================================================================
+// A'. 摘要请求（CH9）：一次性请求——不挂工具、不标缓存断点
+// ===========================================================================
+
+describe("ChatService 摘要请求（CH9）：Anthropic 族不标缓存断点、不挂工具", () => {
+  it("摘要请求不带 cacheControl、toolDefinitions 为空、system 固定；普通回合照旧带", async () => {
+    seedAssembleRows("anthropic");
+    const sessionId = 223;
+    // 首轮超大（进摘要）、末轮短（进保留窗口）：压缩有可摘要的内容
+    prismaStub.messages.push(
+      {
+        id: 1,
+        sessionId,
+        role: "user",
+        blocks: JSON.stringify([{ type: "text", text: "旧".repeat(50000) }]),
+        error: null,
+      },
+      {
+        id: 2,
+        sessionId,
+        role: "assistant",
+        blocks: JSON.stringify([{ type: "text", text: "旧答" }]),
+        error: null,
+      },
+      {
+        id: 3,
+        sessionId,
+        role: "user",
+        blocks: JSON.stringify([{ type: "text", text: "新问" }]),
+        error: null,
+      },
+      {
+        id: 4,
+        sessionId,
+        role: "assistant",
+        blocks: JSON.stringify([{ type: "text", text: "新答" }]),
+        error: null,
+      },
+    );
+    const model = scriptedAs("anthropic", [
+      { steps: [{ kind: "text", delta: "摘要" }] },
+      { steps: [{ kind: "text", delta: "答" }] },
+    ]);
+    mockFactory.current = () => model;
+    // 压缩轮要拿落库行 id（指令行 = 回滚范围、摘要行 = 压缩点）与回填口
+    let nextId = 100;
+    const sessions = sessionsStub(sessionId) as unknown as Record<
+      string,
+      unknown
+    >;
+    sessions.appendMessage = vi.fn(async () => ({ id: nextId++ }));
+    sessions.updateSummary = vi.fn(async () => undefined);
+    const service = new ChatService(sessions as unknown as SessionRepository);
+
+    await service.compact(sessionId, 1);
+    await service.send({ sessionId, content: "再问" }, 1);
+
+    expect(coreCalls.options).toHaveLength(2);
+    const [summary, plain] = coreCalls.options as Array<
+      Record<string, unknown>
+    >;
+    // 摘要请求：一次性请求，缓存写了也用不上；工具对摘要无意义
+    expect(summary.cacheControl).toBeUndefined();
+    expect(summary.toolDefinitions).toEqual([]);
+    expect(summary.system).toBe(SUMMARY_SYSTEM_PROMPT);
+    // 引擎实收：system 为纯字符串（没有 cache_control 块）
+    const summaryMessages = model.seenInputs[0];
+    expect(summaryMessages[0].content).toBe(SUMMARY_SYSTEM_PROMPT);
+    expect(JSON.stringify(summaryMessages)).not.toContain("cache_control");
+    // 普通回合照旧
+    expect(plain.cacheControl).toEqual({ kind: "anthropic" });
   });
 });
 

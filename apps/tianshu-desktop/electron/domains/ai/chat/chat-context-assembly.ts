@@ -7,7 +7,14 @@
 // 构造注入先例）；模块级 prisma/纯函数依赖保持原位直引。行为与迁出前
 // 逐行等价（this.X → deps.X，无逻辑改动）。
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
-import { countTextTokens, trimPersonalizationForBudget } from "@tianshu/core";
+import {
+  countTextTokens,
+  parseBlocks,
+  serializeBlocks,
+  trimPersonalizationForBudget,
+  type CompactionRow,
+  type SummaryRequestInput,
+} from "@tianshu/core";
 import prisma from "../../../commons/prisma-client";
 import type { Prisma } from "../../../generated/prisma/client";
 import { buildPersonalizedSystem } from "../personalization/personalization.prompt";
@@ -40,6 +47,7 @@ import { buildTeamLeadSystem, parseTeamMembers } from "./expert-team";
 import { openProviderSecrets } from "../provider/provider-runtime";
 import { sessionTranscripts } from "./session-transcript";
 import { hooks } from "../hooks/hook-service";
+import { isCompactDirectiveRow } from "./compaction-directive";
 
 /** 助手行类型（原 chat.service 模块级定义随迁） */
 type AssistantRow = NonNullable<
@@ -167,33 +175,119 @@ export interface ChatAssemblyDeps {
   respondApproval(toolCallId: string, approved: boolean): boolean;
 }
 
-/** 上下文视图（CH1）：model = 模型回喂（压缩点之后 + system 带摘要）；summary = 摘要轮专用（全量历史、system 不带摘要） */
+/**
+ * 上下文视图（CH1 / CH9）：model = 模型回喂（压缩点之后 + 保留窗口 + system 带
+ * 摘要）；summary = 压缩专用——不带 summaryInput 时供前置段算压缩计划（全量
+ * 原始行、不按压缩点过滤），带 summaryInput 时是摘要请求轮的快路径（不读历史）
+ */
 export type ChatContextView = "model" | "summary";
 
 /**
+ * summary 视图给前置段的原始行（带 id——保留窗口按 id 切范围）：blocks 解析成
+ * 块数组（纯逻辑按块类型读工具调用与文本）
+ */
+function toCompactionRows(
+  rows: ReadonlyArray<{ id: number; role: string; blocks: string }>,
+): CompactionRow[] {
+  return rows.map((row) => ({
+    id: row.id,
+    role: row.role as "user" | "assistant",
+    blocks: parseBlocks(row.blocks),
+  }));
+}
+
+/** 摘要请求回喂的唯一一条消息（不落库）：文本化的对话 + 指令，由共享包装好 */
+function summaryRequestHistory(input: SummaryRequestInput) {
+  return [
+    {
+      role: "user" as const,
+      blocks: serializeBlocks([
+        { type: "text" as const, text: input.userText },
+      ]),
+    },
+  ];
+}
+
+/** 保留窗口的 id 范围 (fromId, toId] */
+interface KeptWindow {
+  fromId: number;
+  toId: number;
+}
+
+/**
+ * 保留窗口（CH11）：会话行上的 (compactedKeptFromId, compactedKeptToId]。两列
+ * 齐全且 from < to < 压缩点才算有窗口——两列为空是存量会话（改动前没有窗口）；
+ * 次序不成立说明数据被手改坏。模型视图的读取范围与窗口内旧指令行的剔除都从
+ * 这一处取，不各算一遍
+ */
+function keptWindowOf(session: SessionRow): KeptWindow | null {
+  const { compactedKeptFromId: fromId, compactedKeptToId: toId } = session;
+  if (
+    fromId == null ||
+    toId == null ||
+    fromId >= toId ||
+    toId >= (session.compactedUpToId ?? 0)
+  ) {
+    return null;
+  }
+  return { fromId, toId };
+}
+
+/** 压缩点之后的范围（没有窗口时就是全部读取范围） */
+const afterCompactionPoint = (
+  session: SessionRow,
+): Prisma.messageWhereInput => ({
+  id: { gt: session.compactedUpToId ?? 0 },
+});
+
+/** 保留窗口的读取范围 (fromId, toId] */
+const keptWindowRange = (kept: KeptWindow): Prisma.messageWhereInput => ({
+  id: { gt: kept.fromId, lte: kept.toId },
+});
+
+/**
  * 模型视图的历史读取范围（CH11 保留窗口）：未压缩 = 会话全量；压缩态 = 压缩点之后
- * ∪ 保留窗口 (compactedKeptFromId, compactedKeptToId]。窗口只在两列齐全且
- * from < to < 压缩点时生效——两列为空是存量会话（改动前没有窗口）；次序不成立
- * 说明数据被手改坏，按旧行为读：宁可不带窗口，也不把旧的指令行与摘要行带回
- * 模型历史
+ * ∪ 保留窗口。没有窗口时按旧行为只读压缩点之后：宁可不带窗口，也不把旧的
+ * 指令行与摘要行带回模型历史
  */
 function modelHistoryWhere(
   session: SessionRow,
   sessionId: number,
   compacted: boolean,
+  keptWindow: KeptWindow | null,
 ): Prisma.messageWhereInput {
   if (!compacted) {
     return { sessionId };
   }
-  const upToId = session.compactedUpToId ?? 0;
-  const { compactedKeptFromId: fromId, compactedKeptToId: toId } = session;
-  if (fromId == null || toId == null || fromId >= toId || toId >= upToId) {
-    return { sessionId, id: { gt: upToId } };
+  if (!keptWindow) {
+    return { sessionId, ...afterCompactionPoint(session) };
   }
   return {
     sessionId,
-    OR: [{ id: { gt: upToId } }, { id: { gt: fromId, lte: toId } }],
+    OR: [afterCompactionPoint(session), keptWindowRange(keptWindow)],
   };
+}
+
+/**
+ * 保留窗口里的压缩指令行不回喂（会话压缩加固批 2 的读取侧兜底）：批 1 之前
+ * 失败的压缩会把指令行留在历史里；前置段算计划时把指令行剔出了候选，窗口
+ * 按 id 切，指令行仍可能落在窗口内（紧贴下界，或夹在两个保留组之间）。只动
+ * 窗口内的行（id ≤ 窗口上界）——压缩点之后的行与改动前一致
+ */
+function withoutWindowDirectives<
+  T extends { id: number; role: string; blocks: string },
+>(rows: T[], keptWindow: KeptWindow | null): T[] {
+  if (!keptWindow) {
+    return rows;
+  }
+  return rows.filter(
+    (row) =>
+      row.id > keptWindow.toId ||
+      !isCompactDirectiveRow({
+        role: row.role,
+        blocks: parseBlocks(row.blocks),
+      }),
+  );
 }
 
 /**
@@ -201,7 +295,8 @@ function modelHistoryWhere(
  * 会话/模型/助手解析 → 参数合并 → 历史截断点下推读取 + 时间行注入 →
  * 模式/工具门控/技能/项目隔离/专家团/个性化/场景/工作流挂载说明全链组装。
  * view（会话压缩加固批 1，CH1）：summary 视图忽略压缩点过滤、system 不拼
- * 旧摘要——摘要轮读到全量原始历史；model 视图为现状
+ * 旧摘要；model 视图为现状。summary 视图带 summaryInput 即摘要请求轮（CH9）：
+ * history 恒为一条 user 消息、system 固定为摘要提示词，不读历史内容（快路径）
  */
 export async function assembleChatContext(
   deps: ChatAssemblyDeps,
@@ -209,6 +304,7 @@ export async function assembleChatContext(
   userId: number,
   overrides?: ChatModelParams,
   view: ChatContextView = "model",
+  summaryInput?: SummaryRequestInput,
 ) {
   const session = await deps.getSession(sessionId);
   if (!session || session.userId !== userId) {
@@ -261,31 +357,59 @@ export async function assembleChatContext(
     view === "model" &&
     session.compactedUpToId != null &&
     session.summary != null;
+  // 保留窗口（CH11）：读取范围与窗口内旧指令行的剔除共用这一处判定
+  const keptWindow = compacted ? keptWindowOf(session) : null;
+  // 摘要请求轮（CH9）：summary 视图带了 summaryInput——history 是装配好的一条
+  // user 消息，不读历史内容
+  const summaryRequestInput = view === "summary" ? summaryInput : undefined;
+  const isSummaryRequest = summaryRequestInput !== undefined;
   // 压缩点下推到 SQL(id gt),已压缩的旧消息不再读回大 blocks 字段;保留窗口
   // (CH11)另起一个 OR 分支带回最近的原文——范围判定单份在 modelHistoryWhere
-  const history = (
-    await prisma.message.findMany({
-      where: modelHistoryWhere(session, sessionId, compacted),
-      orderBy: { id: "asc" },
-      select: { role: true, blocks: true, error: true, createdAt: true },
-    })
-  )
-    .filter((row) => row.role !== "system" && !row.error)
-    .map((row) => ({
-      role: row.role as "user" | "assistant",
-      blocks: row.blocks,
-    }));
+  const rows = isSummaryRequest
+    ? []
+    : await prisma.message.findMany({
+        where: modelHistoryWhere(session, sessionId, compacted, keptWindow),
+        orderBy: { id: "asc" },
+        select: {
+          id: true,
+          role: true,
+          blocks: true,
+          error: true,
+          createdAt: true,
+        },
+      });
+  const rawRows = rows.filter((row) => row.role !== "system" && !row.error);
+  // 模型视图：保留窗口里旧的压缩指令行不回喂（读取侧兜底，范围只到窗口上界）；
+  // summary 视图给前置段的 compactionRows 仍带全部原始行（前置段自己剔）
+  const modelRows =
+    view === "model" ? withoutWindowDirectives(rawRows, keptWindow) : rawRows;
+  const history = isSummaryRequest
+    ? summaryRequestHistory(summaryRequestInput)
+    : modelRows.map((row) => ({
+        role: row.role as "user" | "assistant",
+        blocks: row.blocks,
+      }));
+  // summary 视图不带 summaryInput = 前置段的装配：带出带 id 的原始行供算压缩
+  // 计划（过滤规则同 history——系统行与带 error 的行已剔除；压缩指令行由
+  // 前置段剔除；不经模型视图的窗口内指令行剔除）
+  const compactionRows =
+    view === "summary" && !isSummaryRequest
+      ? toCompactionRows(rawRows)
+      : undefined;
   // 时间行注入（time-context）：最后一条 user 消息 blocks 头部——每次
   // 请求重拼随请求刷新（计划工具 dueDate 的「今天」基准）；放这里而非
   // system 是为前缀缓存（见 time-context 头注释），system 与历史保持
-  // 逐字节稳定。倒序找（findLastIndex 为 ES2023，lib 只到 ES2022）
-  for (let i = history.length - 1; i >= 0; i--) {
-    if (history[i].role === "user") {
-      history[i] = {
-        ...history[i],
-        blocks: withTimeBlock(history[i].blocks, new Date()),
-      };
-      break;
+  // 逐字节稳定。只对模型视图（摘要请求不带时间行）。倒序找（findLastIndex
+  // 为 ES2023，lib 只到 ES2022）
+  if (view === "model") {
+    for (let i = history.length - 1; i >= 0; i--) {
+      if (history[i].role === "user") {
+        history[i] = {
+          ...history[i],
+          blocks: withTimeBlock(history[i].blocks, new Date()),
+        };
+        break;
+      }
     }
   }
 
@@ -416,8 +540,11 @@ export async function assembleChatContext(
   const systemWithRun = runContext
     ? [baseSystem, runContext].filter(Boolean).join("\n\n")
     : baseSystem;
-  const systemWithSummary =
-    compacted && session.summary
+  // 摘要请求轮：system 固定为摘要助手提示词（CH9）；压缩态摘要段（model 视图）
+  // 拼在模式 system 之后(无 base 时单独成段)
+  const systemWithSummary = isSummaryRequest
+    ? summaryRequestInput.system
+    : compacted && session.summary
       ? `${systemWithRun ? `${systemWithRun}\n\n` : ""}【此前对话摘要】\n${session.summary}`
       : systemWithRun;
   return {
@@ -429,6 +556,10 @@ export async function assembleChatContext(
     merged,
     compacted,
     history,
+    /** 摘要请求轮（CH9）：编排器据此不挂工具、不标缓存断点 */
+    summaryRequest: isSummaryRequest,
+    /** summary 视图不带 summaryInput 时在场：带 id 的原始行（供前置段算压缩计划） */
+    compactionRows,
     agent,
     mode,
     skills: sessionSkills,
@@ -491,3 +622,10 @@ export async function assembleChatContext(
 
 /** 组装结果类型（chat.service 四消费点共用形状） */
 export type ChatAssembly = Awaited<ReturnType<typeof assembleChatContext>>;
+
+/** summary 视图不带摘要请求的装配结果（压缩前置段算计划用）：给前置段的原始
+ *  行必在场——其它视图没有这个字段。服务层按调用形状把返回类型收窄到它
+ *  （assembleContext 的重载），前置段据此不设兜底 */
+export type ChatCompactionAssembly = ChatAssembly & {
+  compactionRows: CompactionRow[];
+};

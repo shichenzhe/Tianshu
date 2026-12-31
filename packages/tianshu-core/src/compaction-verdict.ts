@@ -128,8 +128,9 @@ function clipDetail(text: string): string {
 }
 
 /** 错误文本：Error 取 message；非 Error 但带字符串 message 的对象取之（provider
- *  错误的常见形状）；其余 String(error) */
-function errorTextOf(error: unknown): string {
+ *  错误的常见形状）；其余 String(error)。两端服务层的静默终态 error 与同一轮
+ *  notice 的详情共用——非 Error 对象不写成 [object Object] */
+export function errorTextOf(error: unknown): string {
   if (error instanceof Error) {
     return error.message;
   }

@@ -215,8 +215,11 @@ export async function streamAndPersist(
     ctx.modelRow,
     ctx.providerRow,
   );
+  // 摘要请求（CH9）：一次性请求——不挂工具（工具对摘要无意义）、不标缓存
+  // 断点（缓存写了也用不上）；ask 模式本就零工具
+  const bare = ctx.summaryRequest === true;
   const toolDefs =
-    ctx.mode === "ask"
+    bare || ctx.mode === "ask"
       ? []
       : deps.collectToolDefinitions(
           ctx.agent,
@@ -310,8 +313,9 @@ export async function streamAndPersist(
       // Anthropic 前缀缓存断点（B4 批 Task 4，严格 provider.type 门控）：
       // system 尾块覆盖 tools+system + conversation 最后 user turn 断点
       // + 旧轮工具输出瘦身豁免（core 侧 isAnthropicFamily 引擎二次门控）。
-      // 非 anthropic 族不传——cacheControl 缺席 = 现状逐字节等价
-      ...(ctx.providerRow.type === "anthropic"
+      // 非 anthropic 族不传——cacheControl 缺席 = 现状逐字节等价；摘要请求
+      // 同样不传（CH9：一次性请求不值得写缓存）
+      ...(ctx.providerRow.type === "anthropic" && !bare
         ? { cacheControl: { kind: "anthropic" } as const }
         : {}),
       abortSignal: abort.signal,

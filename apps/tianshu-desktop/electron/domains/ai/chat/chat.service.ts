@@ -26,6 +26,7 @@ import type { BaseChatModel } from "@langchain/core/language_models/chat_models"
 import {
   DEFAULT_MAX_STEPS,
   classifyError,
+  errorTextOf,
   exceptionVerdict,
   effectiveContextWindow as effectiveContextWindowOf,
   isRememberedPermission,
@@ -35,9 +36,15 @@ import {
   modelFamilyKey,
   calibrationRatio,
   countTextTokens,
+  prepareCompaction as prepareCompactionOf,
+  withFileLists,
   type ChatStreamOptions as ChatStreamOptionsCore,
   type ChatStreamResult,
+  type CompactionPreparation,
+  type CompactionRow,
+  type CompactionState,
   type CompactionVerdict,
+  type SummaryRequestInput,
   type SummaryRoundOutcome,
 } from "@tianshu/core";
 import prisma from "../../../commons/prisma-client";
@@ -66,6 +73,8 @@ import type { MessageBlock, SkillRefBlock } from "@tianshu/protocol";
 import { mergeParams, type ChatModelParams } from "./param-merge";
 import {
   assembleChatContext,
+  type ChatAssembly,
+  type ChatCompactionAssembly,
   type ChatContextView,
 } from "./chat-context-assembly";
 import { streamAndPersist, type TurnResult } from "./chat-stream-orchestrator";
@@ -77,6 +86,12 @@ import {
   type CompactionProbe,
   type NoticeChunk,
 } from "./compaction-policy";
+import {
+  AUTO_COMPACT_DIRECTIVE,
+  COMPACT_DIRECTIVE,
+  isCompactDirective,
+  isCompactDirectiveRow,
+} from "./compaction-directive";
 import {
   allowExpertRecommend as allowExpertRecommendOf,
   collectChatToolDefinitions,
@@ -275,20 +290,19 @@ registerTools([
   }),
 ]);
 
-/** /compact 摘要指令:让模型基于全量历史输出可独立携带的上下文摘要 */
-export const COMPACT_DIRECTIVE =
-  "请把以上对话压缩为一份简洁的上下文摘要,供后续对话直接引用:保留关键事实、已做的决定、未决事项、重要的文件路径/引用与代码要点,关键事项的发生日期与路径保留原样(供 search_history 检索回捞),舍弃寒暄与过程细节。直接输出摘要正文,不要任何前言。";
-
-/**
- * 自动压缩指令（spec §18 项 2）：COMPACT_DIRECTIVE 加「[自动压缩]」前缀
- * 落库——自动触发时用户并未输入指令，前缀标明该轮来源（主进程文案不
- * 适用 i18n，中文常量风格同 COMPACT_DIRECTIVE；模型可见前缀无害）
- */
-export const AUTO_COMPACT_DIRECTIVE = `[自动压缩] ${COMPACT_DIRECTIVE}`;
-
-/** 压缩指令轮豁免判定：指令原文 send 不再触发自动压缩（防递归/重复压缩） */
-const isCompactDirective = (content: string): boolean =>
-  content === COMPACT_DIRECTIVE || content === AUTO_COMPACT_DIRECTIVE;
+/** 回喂副本末尾追加合成 user 轮（Stop 续跑指令，不落库——裁定 R2）；没有续跑
+ *  指令原样返回同一份上下文 */
+function withTrailingUserTurn<T extends { history: ChatAssembly["history"] }>(
+  ctx: T,
+  trailingUserTurn?: string,
+): T {
+  return trailingUserTurn
+    ? {
+        ...ctx,
+        history: appendSyntheticUserTurn(ctx.history, trailingUserTurn),
+      }
+    : ctx;
+}
 
 /**
  * 数据安全装配（SP4）：ChatService 构造注入，闭包实时读安全中心配置
@@ -400,10 +414,44 @@ interface TurnRequest {
   requestSystem?: string;
   /** Stop 评估入参；undefined = 本轮不评估（压缩轮） */
   stop?: StopEvaluation;
+  /** 摘要请求（CH9；压缩摘要轮专用）：固定系统提示词 + 一条 user 消息，不带工具 */
+  summaryInput?: SummaryRequestInput;
 }
 
 /** 压缩触发来源：manual = /compact 指令 / IPC；auto = send 预算检测 */
 type CompactTrigger = "manual" | "auto";
+
+/** 可发送会话（会话可发送性首检的返回行）：send 的用户消息与压缩指令行落库
+ *  共用这一形状 */
+type SendableSession = Awaited<
+  ReturnType<ChatService["assertSessionSendable"]>
+>;
+
+/** 压缩轮结局：验收判定（CH2），或前置段判定没有可摘要的内容——skipped（不落
+ *  指令行、不跑摘要轮，两条路径各自结算） */
+type CompactionRoundOutcome = CompactionVerdict | { kind: "skipped" };
+
+/** 前置段产出的 request 分支：摘要请求、保留窗口与文件清单 */
+type CompactionRequest = Extract<CompactionPreparation, { kind: "request" }>;
+
+/** 压缩轮的调用语境（手动 / 自动两条路径给出的入参） */
+interface CompactionRun {
+  sessionId: number;
+  userId: number;
+  sender: WebContents | undefined;
+  abort: AbortController;
+  trigger: CompactTrigger;
+}
+
+/**
+ * 压缩段内部传递的对象：调用语境 + 前置段产物 + 指令行 id。前置段产物是摘要
+ * 请求、保留窗口与文件清单——摘要轮与成功提交各取所需；指令行 id 是失败回滚
+ * 的范围（替身库不带 id 时 undefined，回滚无从定位）
+ */
+interface CompactionAttempt extends CompactionRun {
+  preparation: CompactionRequest;
+  directiveId: number | undefined;
+}
 
 /** 压缩指令的发送参数：指令即一条不带请求级上下文的 ChatSendParams（落库
  *  为指令 user 行，行 id 供失败的摘要轮回滚定位范围）；自动触发时带
@@ -432,6 +480,14 @@ const AUTO_COMPACT_INEFFECTIVE_NOTICE: NoticeChunk = {
   type: "notice",
   code: "AUTO_COMPACT_INEFFECTIVE",
   level: "warning",
+};
+
+/** 无需压缩提示（CH10）：手动压缩没有可摘要的内容——全部进得了保留窗口，或
+ *  上一次压缩之后没有新行 */
+const COMPACT_NOT_NEEDED_NOTICE: NoticeChunk = {
+  type: "notice",
+  code: "COMPACT_NOT_NEEDED",
+  level: "info",
 };
 
 export default class ChatService {
@@ -828,13 +884,15 @@ export default class ChatService {
   }
 
   /**
-   * /compact 会话压缩(/compact 命令实现)：摘要指令走一次普通发送轮(流式可见，
-   * 读全量历史)→ 按回合结局验收(CH2)：成功才一次写入 summary/compactedUpToId
-   * (压缩点 = 摘要那条 assistant 消息的 id)；失败删掉本轮落的行并经 notice
-   * 提示原因(CH3 / CH6)。成功后写冷却基线——地板 ≥ 80% 的会话手动压完，下一
-   * 次发送不会再立刻自动压(CH4)。判定失败不是异常：compact() 正常 resolve
-   * (IPC 与被控面路由契约不变)；会话校验等前置失败照旧拒绝。自动压缩不经
-   * 这里（autoCompactIfBudgeted 直调 compactRound，结算另有一套）
+   * /compact 会话压缩(/compact 命令实现)：压缩轮（前置段算计划 → 摘要请求轮
+   * 流式可见 → 按回合结局验收 CH2）：成功才一次写入 summary / 压缩点 / 保留
+   * 窗口（压缩点 = 摘要那条 assistant 消息的 id）；失败删掉本轮落的行并经
+   * notice 提示原因(CH3 / CH6)；没有可摘要的内容不落指令行、提示
+   * COMPACT_NOT_NEEDED(CH10)。成功后写冷却基线——地板 ≥ 80% 的会话手动压完，
+   * 下一次发送不会再立刻自动压(CH4)。判定失败不是异常：compact() 正常
+   * resolve (IPC 与被控面路由契约不变)；会话校验 / 前置段装配等前置失败照旧
+   * 拒绝。自动压缩不经这里（autoCompactIfBudgeted 直调 compactRound，结算另有
+   * 一套）
    */
   async compact(
     sessionId: number,
@@ -860,36 +918,40 @@ export default class ChatService {
   }
 
   /** 手动压缩主体（compact() 已校验会话、注册中止槽位）：压缩轮 → 结算。
-   *  压缩轮前置段（会话校验 / 指令行落库）的抛错原样上抛——compact() 拒绝并
-   *  释放槽位 */
+   *  压缩轮前置段（会话校验 / 装配 / 指令行落库）的抛错原样上抛——compact()
+   *  拒绝并释放槽位 */
   private async compactAndSettle(
     sessionId: number,
     userId: number,
     sender: WebContents | undefined,
     abort: AbortController,
   ): Promise<void> {
-    const verdict = await this.compactRound(
+    const outcome = await this.compactRound(
       sessionId,
       userId,
       sender,
       abort,
       "manual",
     );
-    await this.settleManualCompaction(sessionId, userId, verdict);
+    await this.settleManualCompaction(sessionId, userId, outcome);
   }
 
   /**
    * 压缩执行体（手动 /compact 与 send 自动压缩共用；调用方已注册 abort）：
-   * PreCompact（HK，压缩摘要轮之前；仅记录，门面自吞错，随「停止」收割）→
-   * 会话校验 → 指令行落库（取行 id 供回滚）→ 摘要轮 → 验收 → 成功回填 /
-   * 非成功回滚。库里的压缩态在成功之前不动（CH1 原子化——摘要轮经 summary
-   * 视图读全量历史）。压缩轮期间中止槽位由本流持有：编排器的 onStreamEnd 与
-   * 回合包装对压缩轮都不释放（见 runTurn），回填与回滚的真实 I/O 期间并发
-   * 流进不来；摘要轮返回之后、结算之前的重注册只是防御（槽位不该空着；已被
-   * 并发流接管时不覆盖），最终清理归调用方。只有前置段（PreCompact / 会话
-   * 校验 / 指令行落库——此时没有可回滚的行）会抛错。PreCompact 先于会话
-   * 校验是既定次序（沿袭改动前的行为，不是遗漏）：归档会话的 /compact 会在
-   * compact() 拒绝之前触发 hook；send() 刻意相反（可发送性先于 UserPromptSubmit）
+   * 会话校验 → 前置段（CH10 / CH11：summary 视图读原始行、算压缩计划）→
+   * PreCompact（HK，摘要轮之前；仅记录，门面自吞错，随「停止」收割）→ 指令行
+   * 落库（取行 id 供回滚）→ 摘要轮（CH9 专用请求）→ 验收 → 成功回填 / 非成功
+   * 回滚。库里的压缩态在成功之前不动（CH1 原子化）。没有可摘要的内容（全部进
+   * 得了保留窗口，或上一次压缩之后没有新行）在前置段就收场：返回 skipped——
+   * 不触发 PreCompact、不落指令行、不跑摘要轮，结局由两条路径各自结算；前置段
+   * 装配期间被「停止」同样在发信号之前收场（返回 aborted：手动不提示，自动按
+   * 被停止结算——不为一次不会发生的压缩触发 hook、落指令行再回滚）。压缩轮
+   * 期间中止槽位由本流持有：编排器的 onStreamEnd 对压缩轮不释放（见 runTurn），
+   * 回填与回滚的真实 I/O 期间并发流进不来；摘要轮返回之后、结算之前的重注册
+   * 只是防御（槽位不该空着；已被并发流接管时不覆盖），最终清理归调用方。只有
+   * 前置段（会话校验 / 装配 / PreCompact / 指令行落库——此时没有可回滚的行）
+   * 会抛错。会话校验先于 PreCompact（与无头端对齐）：被拒的请求（归档 / 不属
+   * 本人）与被跳过的压缩都不触发 hook；send() 同样先校验可发送性再评估 hook
    */
   private async compactRound(
     sessionId: number,
@@ -897,43 +959,126 @@ export default class ChatService {
     sender: WebContents | undefined,
     abort: AbortController,
     trigger: CompactTrigger,
-  ): Promise<CompactionVerdict> {
-    await hooks().preCompact({ sessionId, trigger, signal: abort.signal });
+  ): Promise<CompactionRoundOutcome> {
     const session = await this.assertSessionSendable(sessionId, userId);
-    const directive = compactionDirective(sessionId, trigger);
-    const directiveId = await this.persistUserTurn(directive, session, userId);
-    const round = await this.runSummaryRound(directive, userId, sender, abort);
-    if (!this.aborts.has(sessionId)) {
-      this.aborts.set(sessionId, abort);
-    }
-    return this.settleSummaryRound(sessionId, trigger, directiveId, round);
+    const preparation = await this.prepareCompaction(sessionId, userId);
+    if (preparation.kind === "nothing") return { kind: "skipped" };
+    // 前置段装配是一个 await 窗口：期间按了「停止」就不为一次不会发生的压缩
+    // 发信号，直接按被停止交结算
+    if (abort.signal.aborted) return { kind: "aborted" };
+    const run: CompactionRun = { sessionId, userId, sender, abort, trigger };
+    const attempt = await this.openCompaction(session, run, preparation);
+    const round = await this.runSummaryRound(attempt);
+    this.holdAbortSlot(sessionId, abort);
+    return this.settleSummaryRound(attempt, round);
   }
 
   /**
-   * 摘要轮（流式可见的普通 agent 轮，经 runTurn 的 summary 视图读全量历史）：
-   * 编排包装的固定参数调用点，吞编排器异常进 error——回滚范围取「id ≥ 指令
-   * 行」，不依赖 assistant 行 id（编排器抛错时拿不到）；终态 chunk 由结算处在
+   * 前置段（CH10 / CH11）：summary 视图装配读原始行——不按压缩点过滤，迭代式
+   * 压缩的计划输入是会话的全部原始行（含上一次保留窗口里的行）；压缩指令行在
+   * 这里剔除：不进摘要来源，也不进保留窗口候选。预算按生效窗口、输出上限与
+   * 普通回合的系统提示词算（装配期拿不到工具集，不计工具定义的开销）。装配
+   * 抛错（NO_MODEL 等）原样上抛
+   */
+  private async prepareCompaction(
+    sessionId: number,
+    userId: number,
+  ): Promise<CompactionPreparation> {
+    const ctx = await this.assembleContext(
+      sessionId,
+      userId,
+      undefined,
+      "summary",
+    );
+    return prepareCompactionOf({
+      rows: this.compactionRowsOf(ctx),
+      state: this.compactionStateOf(ctx.session),
+      contextWindow: this.effectiveContextWindow(ctx.modelRow, ctx.providerRow),
+      maxTokens: ctx.merged.maxTokens,
+      system: ctx.baseSystem,
+    });
+  }
+
+  /** 前置段的原始行：summary 视图（不带摘要请求）的装配必带——类型上就带着
+   *  （assembleContext 对这一调用形状的返回类型收窄为 ChatCompactionAssembly），
+   *  不设兜底：视图传错在编译期就报，不会静默当成没有可压缩的内容。装配已
+   *  剔除系统行与带 error 的行（半截摘要），这里再剔除压缩指令行（批 1 之前
+   *  失败的压缩会在历史里留下） */
+  private compactionRowsOf(ctx: ChatCompactionAssembly): CompactionRow[] {
+    return ctx.compactionRows.filter((row) => !isCompactDirectiveRow(row));
+  }
+
+  /** 会话行的压缩态（摘要 + 压缩点 + 保留窗口两列） */
+  private compactionStateOf(session: ChatAssembly["session"]): CompactionState {
+    return {
+      summary: session.summary,
+      compactedUpToId: session.compactedUpToId,
+      keptFromId: session.compactedKeptFromId,
+      keptToId: session.compactedKeptToId,
+    };
+  }
+
+  /**
+   * 有计划才走到这里：PreCompact → 指令行落库（文案是落库的那套——界面稳定，
+   * 也保住「压缩指令轮豁免」；发给模型的指令是另一套，只在摘要请求里）。压缩
+   * 段内部传递的对象在此成形
+   */
+  private async openCompaction(
+    session: SendableSession,
+    run: CompactionRun,
+    preparation: CompactionRequest,
+  ): Promise<CompactionAttempt> {
+    const { sessionId, trigger, abort } = run;
+    await hooks().preCompact({ sessionId, trigger, signal: abort.signal });
+    const directive = compactionDirective(sessionId, trigger);
+    const directiveId = await this.persistUserTurn(
+      directive,
+      session,
+      run.userId,
+    );
+    return { ...run, preparation, directiveId };
+  }
+
+  /** 摘要轮返回之后、结算之前的重注册（防御）：槽位不该空着；已被并发流接管
+   *  （里面是别的流的控制器）时不覆盖 */
+  private holdAbortSlot(sessionId: number, abort: AbortController): void {
+    if (!this.aborts.has(sessionId)) {
+      this.aborts.set(sessionId, abort);
+    }
+  }
+
+  /**
+   * 摘要轮（CH9 专用请求：不带工具、系统提示词固定、一条 user 消息——经 runTurn
+   * 的 summary 视图快路径装配；流式可见、落 assistant 行、usage 埋点、转录留痕
+   * 全部复用）。直接走单轮编排而不经回合包装：包装对压缩轮只是转一手（不评估
+   * Stop、不续跑），中止槽位在压缩轮里全程由本流持有。吞编排器异常进 error——
+   * 回滚范围取「id ≥ 指令行」，不依赖 assistant 行 id；终态 chunk 由结算处在
    * 回滚之后补发（见 emitSummaryRoundCrash）
    */
   private async runSummaryRound(
-    params: ChatSendParams,
-    userId: number,
-    sender: WebContents | undefined,
-    abort: AbortController,
+    attempt: CompactionAttempt,
   ): Promise<SummaryRoundOutcome> {
     try {
-      return {
-        result: await this.streamRound(
-          params,
-          userId,
-          abort,
-          sender,
-          "compact",
-        ),
-      };
+      return { result: await this.summaryTurn(attempt) };
     } catch (error) {
-      return this.noteSummaryRoundCrash(params.sessionId, error);
+      return this.noteSummaryRoundCrash(attempt.sessionId, error);
     }
+  }
+
+  /** 摘要请求的单轮编排调用（不经回合包装）：交回回合结局供验收 */
+  private async summaryTurn(
+    attempt: CompactionAttempt,
+  ): Promise<TurnResult | undefined> {
+    const turn = await this.runTurn(
+      attempt.sessionId,
+      attempt.userId,
+      attempt.abort,
+      attempt.sender,
+      undefined,
+      DEFAULT_MAX_STEPS,
+      { kind: "compact", summaryInput: attempt.preparation.input },
+    );
+    return turn.result;
   }
 
   /**
@@ -963,7 +1108,9 @@ export default class ChatService {
     this.emit(sessionId, {
       type: "error",
       errorCode: classifyError(error),
-      message: error instanceof Error ? error.message : String(error),
+      // 与同一轮 notice 的详情共用一处取文本（非 Error 但带字符串 message 的
+      // 对象不写成 [object Object]）
+      message: errorTextOf(error),
       quiet: true,
     });
   }
@@ -971,65 +1118,71 @@ export default class ChatService {
   /**
    * 摘要轮结算（CH2 验收 / CH3 回滚）：编排器抛错判 exception，否则按回合
    * 结局判定；成功回填（抛错改判 exception）；非成功删掉本轮落的行，之后才给
-   * 以编排器抛错收场的摘要轮补发终态 chunk（次序原因见 emitSummaryRoundCrash）。
-   * 判成功却拿不到摘要行 id（judgeSummaryTurn 的成功前提是有 assistant 行，
-   * 目前不可达）同样判 exception 走回滚——不让指令行静默留在历史里
+   * 以编排器抛错收场的摘要轮补发终态 chunk（次序原因见 emitSummaryRoundCrash）
    */
   private async settleSummaryRound(
-    sessionId: number,
-    trigger: CompactTrigger,
-    directiveId: number | undefined,
+    attempt: CompactionAttempt,
     round: SummaryRoundOutcome,
   ): Promise<CompactionVerdict> {
     let verdict = judgeSummaryRound(round);
-    const rowId = round.result?.savedMessageId;
     if (verdict.kind === "success") {
-      verdict =
-        rowId === undefined
-          ? exceptionVerdict(new Error("摘要 assistant 行 id 缺席"))
-          : await this.commitOrRejudge(sessionId, trigger, verdict, rowId);
+      verdict = await this.commitOrRejudge(
+        attempt,
+        verdict,
+        round.result?.savedMessageId,
+      );
     }
     if (verdict.kind !== "success") {
-      await this.rollbackCompaction(sessionId, directiveId);
-      this.emitSummaryRoundCrash(sessionId, round.error);
+      await this.rollbackCompaction(attempt.sessionId, attempt.directiveId);
+      this.emitSummaryRoundCrash(attempt.sessionId, round.error);
     }
     return verdict;
   }
 
   /**
-   * 成功判定的回填。改判（回滚）范围只有「写 summary / 压缩点」这一步：
-   * 抛错判 exception 交调用方回滚；写入成功之后的留痕与通知在改判范围之外
-   * （见 commitCompaction），即便抛出也不会触发回滚
+   * 成功判定的提交。改判（回滚）范围只有「写 summary / 压缩点 / 保留窗口」这一
+   * 步：抛错判 exception 交调用方回滚；写入成功之后的留痕与通知在改判范围之外
+   * （见 commitCompaction），即便抛出也不会触发回滚。判成功却拿不到摘要行 id
+   * （judgeSummaryTurn 的成功前提是有 assistant 行，目前不可达）同样判 exception
+   * 走回滚——不让指令行静默留在历史里
    */
   private async commitOrRejudge(
-    sessionId: number,
-    trigger: CompactTrigger,
+    attempt: CompactionAttempt,
     verdict: Extract<CompactionVerdict, { kind: "success" }>,
-    rowId: number,
+    rowId: number | undefined,
   ): Promise<CompactionVerdict> {
-    const { summaryText } = verdict;
+    if (rowId === undefined) {
+      return exceptionVerdict(new Error("摘要 assistant 行 id 缺席"));
+    }
     try {
-      await this.commitCompaction(sessionId, trigger, summaryText, rowId);
+      await this.commitCompaction(attempt, verdict.summaryText, rowId);
     } catch (error) {
+      // 详情截到 500 字符之后，原始错误的全文只在这条日志里留
+      Log.warn(`压缩态写入失败 (session ${attempt.sessionId})`, error);
       return exceptionVerdict(error);
     }
     return verdict;
   }
 
   /**
-   * 成功回填（CH1 原子化：库里的摘要到这里才一次写入）：summary / 压缩点 →
-   * 转录 compact_boundary（CH8：一次成功压缩只有一条，trigger 为 manual /
-   * auto）→ HK noteCompact。只有第一步会抛错（交调用方改判 exception 并回滚）；
-   * 后两步是留痕与通知，noteCompactionCommitted 各自兜错——压缩态已写入，
-   * 不因它们抛错而回滚
+   * 成功回填（CH1 原子化：库里的摘要到这里才一次写入四列——摘要正文尾部带
+   * 文件清单 CH12、压缩点、保留窗口两列 CH11）→ 转录 compact_boundary（CH8：一次
+   * 成功压缩只有一条，trigger 为 manual / auto）→ HK noteCompact。只有第一步会
+   * 抛错（交调用方改判 exception 并回滚）；后两步是留痕与通知，各自兜错——
+   * 压缩态已写入，不因它们抛错而回滚
    */
   private async commitCompaction(
-    sessionId: number,
-    trigger: CompactTrigger,
+    attempt: CompactionAttempt,
     summaryText: string,
     summaryMessageId: number,
   ): Promise<void> {
-    await this.sessions.updateSummary(sessionId, summaryText, summaryMessageId);
+    const { sessionId, trigger, preparation } = attempt;
+    await this.sessions.updateSummary(
+      sessionId,
+      withFileLists(summaryText, preparation.fileLists),
+      summaryMessageId,
+      preparation.kept,
+    );
     this.noteCompactionCommitted(sessionId, trigger);
   }
 
@@ -1267,7 +1420,7 @@ export default class ChatService {
    */
   private async persistUserTurn(
     params: ChatSendParams,
-    session: Awaited<ReturnType<ChatService["assertSessionSendable"]>>,
+    session: SendableSession,
     userId: number,
   ): Promise<number | undefined> {
     const saved = await this.sessions.appendMessage({
@@ -1304,9 +1457,9 @@ export default class ChatService {
     return serializeBlocks(userTurnBlocks(params, imageBlocks));
   }
 
-  /** 编排包装的固定参数调用点（sendRound 与压缩摘要轮共用：maxSteps / resume
-   *  缺省）：会话、请求级参数与请求级上下文（systemContext 已拼好）都取自
-   *  params；回传首轮的回合结局（摘要轮据此验收） */
+  /** 编排包装的固定参数调用点（sendRound 用；压缩摘要轮不经这里——见
+   *  runSummaryRound。maxSteps / resume 缺省）：会话、请求级参数与请求级上下文
+   *  （systemContext 已拼好）都取自 params；回传回合结局 */
   private async streamRound(
     params: ChatSendParams,
     userId: number,
@@ -1382,29 +1535,27 @@ export default class ChatService {
     if (this.compactionPolicy.decide(sessionId, probe).action !== "compact") {
       return;
     }
-    const verdict = await this.autoCompactRound(params, userId, sender, abort);
-    await this.settleAutoCompaction(params, userId, verdict);
+    const outcome = await this.autoCompactRound(params, userId, sender, abort);
+    await this.settleAutoCompaction(params, userId, outcome);
   }
 
   /**
-   * 自动压缩轮：压缩轮之外抛错（PreCompact / 会话校验 / 指令行落库——此时
-   * 没有可回滚的行）折成 exception 判定交结算。压缩轮期间槽位由本流持有
-   * （编排器收尾对压缩轮不释放），这里「不在则重注册」只是防御：send 原消息
-   * 轮继续用同一个控制器，注册缺位则原发送期间 stop / 并发守卫失效
+   * 自动压缩轮：压缩轮之外抛错（会话校验 / 前置段装配 / PreCompact / 指令行
+   * 落库——此时没有可回滚的行）折成 exception 判定交结算。压缩轮期间槽位由本流
+   * 持有（编排器收尾对压缩轮不释放），这里「不在则重注册」只是防御：send 原
+   * 消息轮继续用同一个控制器，注册缺位则原发送期间 stop / 并发守卫失效
    */
   private async autoCompactRound(
     params: ChatSendParams,
     userId: number,
     sender: WebContents | undefined,
     abort: AbortController,
-  ): Promise<CompactionVerdict> {
+  ): Promise<CompactionRoundOutcome> {
     const { sessionId } = params;
     try {
       return await this.compactRound(sessionId, userId, sender, abort, "auto");
     } catch (e) {
-      if (!this.aborts.has(sessionId)) {
-        this.aborts.set(sessionId, abort);
-      }
+      this.holdAbortSlot(sessionId, abort);
       // 异常折成失败判定：结算处会记一条摘要日志并发失败提示，原发送继续
       Log.warn("自动压缩轮异常,已折成失败判定并提示,原发送继续", e);
       return exceptionVerdict(e);
@@ -1414,22 +1565,24 @@ export default class ChatService {
   /**
    * 自动压缩结算（CH4 / CH5）：被停止 → 暂停本会话的自动压缩并提示（用户按
    * 「停止」就是不想压，不暂停就是每次发送重来一遍）；失败 → 计退避并提示
-   * 原因（不动旧基线）；成功 → 写冷却基线、压完仍超限时提示
+   * 原因（不动旧基线）；成功 → 写冷却基线、压完仍超限时提示。没有可摘要的
+   * 内容（skipped）按成功结算（CH10）：全部进得了保留窗口时再压也没用，不计
+   * 失败；压完仍 ≥ 80% 同样提示「压缩无效」一次
    */
   private async settleAutoCompaction(
     params: ChatSendParams,
     userId: number,
-    verdict: CompactionVerdict,
+    outcome: CompactionRoundOutcome,
   ): Promise<void> {
     const { sessionId } = params;
-    if (verdict.kind === "aborted") {
+    if (outcome.kind === "aborted") {
       this.compactionPolicy.recordAborted(sessionId);
       this.emit(sessionId, AUTO_COMPACT_STOPPED_NOTICE);
       return;
     }
-    if (verdict.kind === "failure") {
-      this.compactionPolicy.recordFailure(sessionId, verdict.reason);
-      this.emitCompactionFailure(sessionId, "AUTO_COMPACT_FAILED", verdict);
+    if (outcome.kind === "failure") {
+      this.compactionPolicy.recordFailure(sessionId, outcome.reason);
+      this.emitCompactionFailure(sessionId, "AUTO_COMPACT_FAILED", outcome);
       return;
     }
     await this.settleAutoCompactionSuccess(params, userId);
@@ -1473,22 +1626,25 @@ export default class ChatService {
 
   /**
    * 手动压缩结算（CH6）：成功 → 清退避 / 暂停并写冷却基线（压缩后即时成本；
-   * 不提示压缩无效）；失败 → 经 notice 说明原因；被停止不提示（用户自己的
-   * 动作）。失败与被停止不进策略——退避与暂停只对自动路径计数
+   * 不提示压缩无效）；没有可摘要的内容 → 提示 COMPACT_NOT_NEEDED，不进策略
+   * （CH10）；失败 → 经 notice 说明原因；被停止不提示（用户自己的动作）。失败
+   * 与被停止不进策略——退避与暂停只对自动路径计数
    */
   private async settleManualCompaction(
     sessionId: number,
     userId: number,
-    verdict: CompactionVerdict,
+    outcome: CompactionRoundOutcome,
   ): Promise<void> {
-    if (verdict.kind === "success") {
+    if (outcome.kind === "skipped") {
+      this.emit(sessionId, COMPACT_NOT_NEEDED_NOTICE);
+    } else if (outcome.kind === "success") {
       const after = await this.probeSendCost(
         { sessionId, content: "" },
         userId,
       );
       this.compactionPolicy.recordManualSuccess(sessionId, after ?? undefined);
-    } else if (verdict.kind === "failure") {
-      this.emitCompactionFailure(sessionId, "COMPACT_FAILED", verdict);
+    } else if (outcome.kind === "failure") {
+      this.emitCompactionFailure(sessionId, "COMPACT_FAILED", outcome);
     }
   }
 
@@ -2296,22 +2452,26 @@ export default class ChatService {
     }
   }
 
-  /** 回喂副本末尾追加合成 user 轮（Stop 续跑指令，不落库——裁定 R2）；
-   *  view 透传上下文组装（CH1：压缩轮用 summary 视图） */
+  /** 回喂副本末尾追加合成 user 轮（Stop 续跑指令，不落库——裁定 R2）；没有续跑
+   *  指令原样返回同一份上下文。view / summaryInput 透传上下文组装（压缩摘要轮
+   *  用 summary 视图 + 摘要请求，CH1 / CH9；续跑轮不会是压缩轮，合成 user 轮
+   *  不与摘要请求叠加） */
   private async assembleTurnContext(
     sessionId: number,
     userId: number,
     overrides: ChatModelParams | undefined,
     trailingUserTurn?: string,
     view: ChatContextView = "model",
+    summaryInput?: SummaryRequestInput,
   ) {
-    const ctx = await this.assembleContext(sessionId, userId, overrides, view);
-    return trailingUserTurn
-      ? {
-          ...ctx,
-          history: appendSyntheticUserTurn(ctx.history, trailingUserTurn),
-        }
-      : ctx;
+    const ctx = await this.assembleContext(
+      sessionId,
+      userId,
+      overrides,
+      view,
+      summaryInput,
+    );
+    return withTrailingUserTurn(ctx, trailingUserTurn);
   }
 
   /**
@@ -2353,7 +2513,8 @@ export default class ChatService {
               signal: abort.signal,
             });
     const effectiveSystem = joinContextParts(request.requestSystem, resident);
-    // CH1：压缩摘要轮读全量历史、system 不带旧摘要
+    // 压缩摘要轮：summary 视图带摘要请求（CH9）——history 是一条 user 消息、
+    // system 固定为摘要提示词
     const view: ChatContextView =
       request.kind === "compact" ? "summary" : "model";
     let continuation: string | undefined;
@@ -2361,7 +2522,14 @@ export default class ChatService {
     return streamAndPersist(
       {
         assembleContext: (id, uid, ov) =>
-          this.assembleTurnContext(id, uid, ov, request.trailingUserTurn, view),
+          this.assembleTurnContext(
+            id,
+            uid,
+            ov,
+            request.trailingUserTurn,
+            view,
+            request.summaryInput,
+          ),
         effectiveContextWindow: (modelRow, providerRow) =>
           this.effectiveContextWindow(modelRow, providerRow),
         collectToolDefinitions: (...args) =>
@@ -2429,14 +2597,37 @@ export default class ChatService {
   /**
    * 上下文组装（send 与用量拆解共用）：会话/模型/助手 → 参数合并 →
    * 压缩态过滤历史 → agent/模式/技能 → system（含压缩摘要）。view 缺省
-   * model；压缩摘要轮由 runTurn 闭包带入 summary（CH1）
+   * model；压缩摘要轮由 runTurn 闭包带入 summary + 摘要请求（CH1 / CH9），
+   * 压缩前置段带 summary 不带请求（读原始行算计划）——只有这一种调用形状的
+   * 返回类型收窄为 ChatCompactionAssembly（原始行必在场），前置段据此不设兜底
    */
+  private assembleContext(
+    sessionId: number,
+    userId: number,
+    overrides?: ChatModelParams,
+  ): Promise<ChatAssembly>;
+  /** summary 视图不带摘要请求（压缩前置段）：原始行必在场 */
+  private assembleContext(
+    sessionId: number,
+    userId: number,
+    overrides: ChatModelParams | undefined,
+    view: "summary",
+  ): Promise<ChatCompactionAssembly>;
+  /** 其它形状（视图与摘要请求随变量透传）：原始行不在场 */
+  private assembleContext(
+    sessionId: number,
+    userId: number,
+    overrides?: ChatModelParams,
+    view?: ChatContextView,
+    summaryInput?: SummaryRequestInput,
+  ): Promise<ChatAssembly>;
   private async assembleContext(
     sessionId: number,
     userId: number,
     overrides?: ChatModelParams,
     view: ChatContextView = "model",
-  ) {
+    summaryInput?: SummaryRequestInput,
+  ): Promise<ChatAssembly> {
     // AR-T5 首刀：实现整体迁 chat-context-assembly.ts（行为逐行等价，
     // this 依赖经 ChatAssemblyDeps 显式注入面注入）；本薄委托保留四
     // 调用点（sendRound/streamAndPersist/probeSendCost/getUsageBreakdown）
@@ -2470,6 +2661,7 @@ export default class ChatService {
       userId,
       overrides,
       view,
+      summaryInput,
     );
   }
 

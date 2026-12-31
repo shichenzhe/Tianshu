@@ -8,7 +8,7 @@
  * 编排器与门面以模块桩替身——这里只验接缝，hook 语义在
  * tests/ai/hooks/hook-service.test.ts，编排器真身在 chat-stream-transcript。
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("electron", () => ({
   ipcMain: { handle: vi.fn(), on: vi.fn() },
@@ -36,8 +36,9 @@ const prismaStub = vi.hoisted(() => ({
   },
   workspace: { findFirst: vi.fn(), findUnique: vi.fn() },
   assistant: { findFirst: vi.fn() },
-  provider: { findFirst: vi.fn() },
-  model: { findFirst: vi.fn() },
+  // 压缩轮前置段经 summary 视图装配读模型 / 服务商行（findUnique）
+  provider: { findFirst: vi.fn(), findUnique: vi.fn() },
+  model: { findFirst: vi.fn(), findUnique: vi.fn() },
   skill: { findMany: vi.fn(async () => []) },
 }));
 vi.mock("../../electron/commons/prisma-client", () => ({
@@ -204,6 +205,9 @@ beforeEach(() => {
   fakeHooks.residentContext.mockReturnValue(undefined);
 });
 
+/** 压缩轮结局：验收判定，或前置段判定没有可摘要的内容（skipped） */
+type RoundOutcome = CompactionVerdict | { kind: "skipped" };
+
 type Internals = {
   aborts: Map<number, AbortController>;
   assembleContext: () => Promise<{ history: unknown[] }>;
@@ -214,7 +218,7 @@ type Internals = {
     sender: undefined,
     abort: AbortController,
     trigger: "manual" | "auto",
-  ): Promise<CompactionVerdict>;
+  ): Promise<RoundOutcome>;
   streamAndPersist(
     sessionId: number,
     userId: number,
@@ -381,11 +385,109 @@ describe("SessionStart 与常驻上下文", () => {
   });
 });
 
+/**
+ * 压缩轮夹具：前置段经 summary 视图装配读原始行——模型 / 服务商行与原始行就位
+ * （两轮问答：首轮 2 万 CJK 字符超出保留窗口预算——待摘要；末轮短——进窗口，
+ * 保留窗口 (2, 4]）
+ */
+const COMPACTION_ROWS = [
+  {
+    id: 1,
+    role: "user",
+    blocks: JSON.stringify([{ type: "text", text: "问".repeat(20000) }]),
+    error: null,
+  },
+  {
+    id: 2,
+    role: "assistant",
+    blocks: JSON.stringify([{ type: "text", text: "答1" }]),
+    error: null,
+  },
+  {
+    id: 3,
+    role: "user",
+    blocks: JSON.stringify([{ type: "text", text: "再问" }]),
+    error: null,
+  },
+  {
+    id: 4,
+    role: "assistant",
+    blocks: JSON.stringify([{ type: "text", text: "答2" }]),
+    error: null,
+  },
+];
+
+/** 压缩轮用例的服务：会话配了模型（前置段装配读得到模型行） */
+function makeCompactionService() {
+  const made = makeService();
+  made.sessions.getEffectiveModelId.mockResolvedValue(5);
+  return made;
+}
+
+/** 前置段装配读到的模型行（窗口 10000） */
+const COMPACTION_MODEL_ROW = {
+  id: 5,
+  providerId: 1,
+  modelId: "m",
+  temperature: null,
+  topP: null,
+  maxTokens: null,
+  contextWindow: 10000,
+  fallbackModelId: null,
+};
+
+/** 前置段装配读到的服务商行（openai-compatible；窗口取模型行的那份） */
+const COMPACTION_PROVIDER_ROW = {
+  id: 1,
+  type: "openai-compatible",
+  baseUrl: "http://x",
+  apiKey: null,
+  extraHeaders: null,
+  contextWindow: null,
+};
+
+/** 前置段装配读通道就位：模型 / 服务商行 + 原始行（COMPACTION_ROWS） */
+const seedCompactionAssembly = () => {
+  prismaStub.model.findUnique.mockResolvedValue(COMPACTION_MODEL_ROW);
+  prismaStub.provider.findUnique.mockResolvedValue(COMPACTION_PROVIDER_ROW);
+  prismaStub.message.findMany.mockResolvedValue(COMPACTION_ROWS);
+};
+
+/** 读通道复位（module 级替身不随 clearAllMocks 复位实现） */
+const resetCompactionAssembly = () => {
+  prismaStub.model.findUnique.mockReset();
+  prismaStub.provider.findUnique.mockReset();
+  prismaStub.message.findMany.mockReset();
+  prismaStub.message.findMany.mockImplementation(async () => []);
+};
+
 describe("压缩轮", () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    seedCompactionAssembly();
+  });
+
+  afterEach(resetCompactionAssembly);
+
+  it("没有可摘要的内容：返回 skipped——不触发 PreCompact、不落指令行、不跑摘要轮", async () => {
+    // 只剩末轮（全部进得了保留窗口）：不压
+    prismaStub.message.findMany.mockResolvedValue(COMPACTION_ROWS.slice(2));
+    const { internals, sessions } = makeCompactionService();
+    const abort = new AbortController();
+    internals.aborts.set(1, abort);
+    await expect(
+      internals.compactRound(1, 1, undefined, abort, "manual"),
+    ).resolves.toEqual({ kind: "skipped" });
+    expect(fakeHooks.preCompact).not.toHaveBeenCalled();
+    expect(sessions.appendMessage).not.toHaveBeenCalled();
+    expect(sessions.updateSummary).not.toHaveBeenCalled();
+    expect(calls()).toHaveLength(0);
+    expect(prismaStub.message.deleteMany).not.toHaveBeenCalled();
+    expect(internals.aborts.get(1)).toBe(abort);
+  });
 
   it("PreCompact 先于摘要轮；成功才回填与 noteCompact；不再清态", async () => {
-    const { internals, sessions } = makeService();
+    const { internals, sessions } = makeCompactionService();
     const abort = new AbortController();
     internals.aborts.set(1, abort);
     // R4：摘要轮返回之后、结算之前重注册中止槽位——回填的 I/O 期间注册在场
@@ -400,8 +502,11 @@ describe("压缩轮", () => {
       expect.objectContaining({ sessionId: 1, trigger: "manual" }),
     );
     expect(fakeHooks.preCompact.mock.calls[0][0].signal).toBe(abort.signal);
-    // 一次回填（摘要 = 本轮正文、压缩点 = 本轮 assistant 行 id），从不清态
-    expect(sessions.updateSummary.mock.calls).toEqual([[1, "摘要", 5]]);
+    // 一次回填（摘要 = 本轮正文、压缩点 = 本轮 assistant 行 id、保留窗口
+    // (2, 4] = 末轮），从不清态
+    expect(sessions.updateSummary.mock.calls).toEqual([
+      [1, "摘要", 5, { fromId: 2, toId: 4 }],
+    ]);
     expect(registeredOnCommit).toEqual([abort]);
     // CH8：一次成功压缩只有一条 compact_boundary（trigger manual）、不再有 clear；
     // noteCompact 只在成功回填之后
@@ -420,7 +525,7 @@ describe("压缩轮", () => {
   });
 
   it("摘要轮失败：不回填、不 noteCompact、删掉指令行", async () => {
-    const { internals, sessions } = makeService();
+    const { internals, sessions } = makeCompactionService();
     orchestrator.compactOutcome = {
       blocks: [],
       errorCode: "UPSTREAM_ERROR",
@@ -450,7 +555,7 @@ describe("压缩轮", () => {
   });
 
   it("摘要轮被停止：重注册后回滚、不回填；槽位仍归调用方清理", async () => {
-    const { internals, sessions } = makeService();
+    const { internals, sessions } = makeCompactionService();
     orchestrator.compactOutcome = {
       blocks: [{ type: "text", text: "半截" }],
       savedMessageId: 5,
@@ -470,7 +575,7 @@ describe("压缩轮", () => {
   });
 
   it("摘要轮被截断：判 truncated、提示原因、本轮落的行回滚、不回填", async () => {
-    const { internals, service, sessions } = makeService();
+    const { internals, service, sessions } = makeCompactionService();
     orchestrator.compactOutcome = {
       blocks: [{ type: "text", text: "半截", truncated: true }],
       savedMessageId: 5,
@@ -493,7 +598,7 @@ describe("压缩轮", () => {
   });
 
   it("压缩态写入后的留痕与通知抛错：不回滚、仍判成功（改判范围只有写 summary 这一步）", async () => {
-    const { internals, sessions } = makeService();
+    const { internals, sessions } = makeCompactionService();
     fakeTranscripts.recordCompact.mockImplementationOnce(() => {
       throw new Error("转录留痕炸");
     });
@@ -505,13 +610,15 @@ describe("压缩轮", () => {
     await expect(
       internals.compactRound(1, 1, undefined, abort, "manual"),
     ).resolves.toEqual({ kind: "success", summaryText: "摘要" });
-    expect(sessions.updateSummary.mock.calls).toEqual([[1, "摘要", 5]]);
+    expect(sessions.updateSummary.mock.calls).toEqual([
+      [1, "摘要", 5, { fromId: 2, toId: 4 }],
+    ]);
     expect(fakeHooks.noteCompact).toHaveBeenCalledWith(1);
     expect(prismaStub.message.deleteMany).not.toHaveBeenCalled();
   });
 
   it("槽位被并发流接管：摘要轮返回后不覆盖，调用方收尾只释放本流注册", async () => {
-    const { internals, sessions } = makeService();
+    const { internals, sessions } = makeCompactionService();
     const foreign = new AbortController();
     // 摘要轮期间（编排器收尾之前）并发流接管槽位
     orchestrator.script.push(() => {
@@ -522,7 +629,9 @@ describe("压缩轮", () => {
     await internals.compactRound(1, 1, undefined, abort, "manual");
     // 编排器收尾的释放与本流的重注册都不动别人的注册；结算照常
     expect(internals.aborts.get(1)).toBe(foreign);
-    expect(sessions.updateSummary.mock.calls).toEqual([[1, "摘要", 5]]);
+    expect(sessions.updateSummary.mock.calls).toEqual([
+      [1, "摘要", 5, { fromId: 2, toId: 4 }],
+    ]);
     // 调用方收尾（compact() 的 finally）只释放本流注册
     internals.releaseAbort(1, abort);
     expect(internals.aborts.get(1)).toBe(foreign);
@@ -687,11 +796,13 @@ describe("Stop（评估由编排器在 finish 之前回调——R59）", () => {
     fakeHooks.stop.mockReset();
     fakeHooks.stop.mockResolvedValue(null);
 
-    /** 跑一段流，取 onStreamEnd 之后立刻的中止槽位（未取样 = 钩子没被调到） */
+    /** 跑一段流，取 onStreamEnd 之后立刻的中止槽位（未取样 = 钩子没被调到）；
+     *  make 缺省普通服务，压缩轮那段换配了模型的（前置段要装配） */
     const slotAfterStreamEnd = async (
       run: (service: ChatService, internals: Internals) => Promise<void>,
+      make: () => { service: ChatService; internals: Internals } = makeService,
     ): Promise<unknown> => {
-      const { service, internals } = makeService();
+      const { service, internals } = make();
       let seen: unknown = "未取样";
       orchestrator.afterStreamEnd = () => {
         seen = internals.aborts.get(1);
@@ -713,12 +824,17 @@ describe("Stop（评估由编排器在 finish 之前回调——R59）", () => {
     // 进不来（修复前压缩轮在 onStreamEnd 释放，此刻是 undefined）
     orchestrator.calls.length = 0;
     const compactAbort = new AbortController();
-    expect(
-      await slotAfterStreamEnd(async (_service, internals) => {
-        internals.aborts.set(1, compactAbort);
-        await internals.compactRound(1, 1, undefined, compactAbort, "manual");
-      }),
-    ).toBe(compactAbort);
+    seedCompactionAssembly();
+    try {
+      expect(
+        await slotAfterStreamEnd(async (_service, internals) => {
+          internals.aborts.set(1, compactAbort);
+          await internals.compactRound(1, 1, undefined, compactAbort, "manual");
+        }, makeCompactionService),
+      ).toBe(compactAbort);
+    } finally {
+      resetCompactionAssembly();
+    }
     expect(calls()[0].turnKind).toBe("compact");
 
     // 信号已中止的轮次不评估（编排器不再回调）：注册照常在 onStreamEnd 释放

@@ -319,6 +319,27 @@ vi.mock(
   }),
 );
 
+// 共享包 prepareCompaction 的透传包装（importOriginal 保其余导出）：只记调用
+// 入参、不改行为——钉压缩前置段传给共享包的模型引用与当前时间（CH9 / CH12）
+const prepareCompactionCalls = vi.hoisted(() => ({
+  inputs: [] as Array<
+    import("@tianshu/core/compaction-summary").PrepareCompactionInput
+  >,
+}));
+vi.mock("@tianshu/core/compaction-summary", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@tianshu/core/compaction-summary")>();
+  return {
+    ...actual,
+    prepareCompaction: (
+      input: Parameters<typeof actual.prepareCompaction>[0],
+    ) => {
+      prepareCompactionCalls.inputs.push(input);
+      return actual.prepareCompaction(input);
+    },
+  };
+});
+
 import ChatService, {
   runChatStream,
 } from "../../electron/domains/ai/chat/chat.service";
@@ -3260,6 +3281,10 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
   beforeEach(() => {
     prismaStub.messages = seedHistory();
     prismaStub.messageDeleteMany.mockClear();
+    // messageFindMany 是模块级替身，调用记录跨用例累计：historyWheres() 之类读
+    // 调用记录的断言只对本用例的读有效（不清则前面用例推过的 where 会让
+    // toContainEqual 恒真）
+    prismaStub.messageFindMany.mockClear();
     assembleReads.provider.findUnique.mockResolvedValue(providerRow);
     assembleReads.assistant.findUnique.mockResolvedValue(null);
     skillScanStub.skills = [];
@@ -4628,6 +4653,137 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
       expect(sessions.updateSummary).not.toHaveBeenCalled();
       expect(prismaStub.messageDeleteMany).not.toHaveBeenCalled();
       expect(slotHeld(service)).toBe(false);
+    });
+
+    it("手动压缩·已压缩会话、压缩点之后没有新行：跳过——COMPACT_NOT_NEEDED、不落指令行、不跑摘要轮、不触发 PreCompact", async () => {
+      // 压缩点 2 之后就一轮（3、900），全部进得了保留窗口——连续压缩的第二次
+      const { sessions, service, setModelRow } = makeAutoService();
+      setModelRow(10000);
+      await useSessionState(sessions, COMPACTED_SESSION_STATE);
+      const model = useScriptedModel("摘要内容");
+      const preCompact = vi.spyOn(hooks(), "preCompact");
+      const emitted = emittedNotices();
+      try {
+        await expect(service.compact(1, 1)).resolves.toBeUndefined();
+        expect(preCompact).not.toHaveBeenCalled();
+        expect(emitted.notices).toEqual([
+          { type: "notice", code: "COMPACT_NOT_NEEDED", level: "info" },
+        ]);
+      } finally {
+        emitted.off();
+        preCompact.mockRestore();
+      }
+      expect(persistedTextsOf(sessions, "user")).toEqual([]);
+      expect(model.calls).toBe(0);
+      expect(sessions.updateSummary).not.toHaveBeenCalled();
+      expect(prismaStub.messageDeleteMany).not.toHaveBeenCalled();
+      expect(slotHeld(service)).toBe(false);
+    });
+
+    it("前置段期间被停止、计划恰是没有可摘要的内容：中止优先于跳过——自动路径按被停止结算（recordAborted + AUTO_COMPACT_STOPPED），不按成功结算、不弹「压缩无效」", async () => {
+      // 大窗 + 四轮短对话：计划是 nothing（同「自动压缩·没有可摘要的内容」）
+      const { sessions, service, setModelRow } = makeAutoService();
+      setModelRow(200000);
+      prismaStub.messages = fourTurns();
+      useScriptedModel("答1");
+      const policy = policyOf(service);
+      const recordAborted = vi.spyOn(policy, "recordAborted");
+      const recordSuccess = vi.spyOn(policy, "recordSuccess");
+      const probe = bypassProbe(service);
+      // 前置段装配读返回之前先按「停止」（停法同上一条）
+      const read = prismaStub.messageFindMany.getMockImplementation()!;
+      prismaStub.messageFindMany.mockImplementation(async (args) => {
+        service.stop(1);
+        return read(args);
+      });
+      const emitted = emittedNotices();
+      try {
+        await service.send({ sessionId: 1, content: "问题1" }, 1);
+        expect(recordAborted).toHaveBeenCalledTimes(1);
+        expect(recordSuccess).not.toHaveBeenCalled();
+        // 只有被停止提示：没有「压缩无效」（按成功结算 skipped 才会弹）
+        expect(emitted.notices).toEqual([
+          { type: "notice", code: "AUTO_COMPACT_STOPPED", level: "warning" },
+        ]);
+        // 手动：被停止不提示——不是「不需要压缩」
+        await expect(service.compact(1, 1)).resolves.toBeUndefined();
+        expect(emitted.notices).toEqual([
+          { type: "notice", code: "AUTO_COMPACT_STOPPED", level: "warning" },
+        ]);
+        expect(recordAborted).toHaveBeenCalledTimes(1);
+      } finally {
+        emitted.off();
+        recordAborted.mockRestore();
+        recordSuccess.mockRestore();
+        probe.mockRestore();
+        prismaStub.messageFindMany.mockImplementation(read);
+      }
+      expect(persistedTextsOf(sessions, "user")).toEqual(["问题1"]);
+      expect(sessions.updateSummary).not.toHaveBeenCalled();
+      expect(slotHeld(service)).toBe(false);
+    });
+
+    it("PreCompact 评估期间被停止：不落指令行、不跑摘要轮、不回滚；自动路径按被停止结算（recordAborted + AUTO_COMPACT_STOPPED）", async () => {
+      const { sessions, service, setModelRow } = makeAutoService();
+      setModelRow(10000);
+      prismaStub.messages = seedHistory();
+      const model = useScriptedModel("摘要内容", "回答");
+      const probe = bypassProbe(service);
+      const recordAborted = vi.spyOn(policyOf(service), "recordAborted");
+      // PreCompact 评估期间按「停止」：手动压缩与自动路径各停掉自己的注册控制器
+      const preCompact = vi
+        .spyOn(hooks(), "preCompact")
+        .mockImplementation(async () => {
+          service.stop(1);
+        });
+      const emitted = emittedNotices();
+      try {
+        // 自动：按被停止结算（暂停 + 提示）；原发送带着已中止的信号跑空轮
+        await service.send({ sessionId: 1, content: "用户问题" }, 1);
+        // 手动：被停止不提示，compact() 正常收尾
+        await expect(service.compact(1, 1)).resolves.toBeUndefined();
+        expect(recordAborted).toHaveBeenCalledTimes(1);
+        expect(emitted.notices).toEqual([
+          { type: "notice", code: "AUTO_COMPACT_STOPPED", level: "warning" },
+        ]);
+        expect(preCompact).toHaveBeenCalledTimes(2);
+      } finally {
+        emitted.off();
+        preCompact.mockRestore();
+        recordAborted.mockRestore();
+        probe.mockRestore();
+      }
+      expect(model.calls).toBe(0);
+      // 没有指令行（只有原发送的用户消息）、没有回滚删行、压缩态不动
+      expect(persistedTextsOf(sessions, "user")).toEqual(["用户问题"]);
+      expect(prismaStub.messageDeleteMany).not.toHaveBeenCalled();
+      expect(sessions.updateSummary).not.toHaveBeenCalled();
+      expect(slotHeld(service)).toBe(false);
+    });
+
+    it("前置段把生效模型的引用与当前时间传给共享包：摘要预算按该族校准计、摘要请求带当前时间行", async () => {
+      const { sessions, service, setModelRow } = makeAutoService();
+      setModelRow(10000);
+      const model = useScriptedModel("摘要内容");
+      prepareCompactionCalls.inputs.length = 0;
+      const before = Date.now();
+      await service.compact(1, 1);
+      const after = Date.now();
+      expect(sessions.updateSummary).toHaveBeenCalledTimes(1);
+      // 共享包的压缩计划恰算一次：模型引用 = 生效模型（服务商类型 + 模型 id），
+      // now = 前置段那一刻的当前时间
+      expect(prepareCompactionCalls.inputs).toHaveLength(1);
+      const [input] = prepareCompactionCalls.inputs;
+      expect(input?.calibration).toEqual({
+        providerType: providerRow.type,
+        modelName: "m",
+      });
+      expect(input?.now).toBeInstanceOf(Date);
+      const now = (input?.now as Date).getTime();
+      expect(now).toBeGreaterThanOrEqual(before);
+      expect(now).toBeLessThanOrEqual(after);
+      // 模型实收的摘要请求带着时间行（CH12：日期原样保留的基准）
+      expect(summaryRequestOf(model).userTexts[0]).toContain("当前时间：");
     });
   });
 

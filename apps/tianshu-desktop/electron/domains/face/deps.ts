@@ -185,9 +185,12 @@ export interface ServerFaceChat {
     content: string,
     sender?: undefined,
   ): Promise<void>;
-  /** 会话压缩（A9 批：/compact 无头版——清旧压缩态 → 摘要指令走普通轮 →
-   *  末条 assistant 文本回填 summary/compactedUpToId；中止不回填；异步
-   *  语义由路由层 setImmediate 保证，与 send 桥同构） */
+  /** 会话压缩（/compact 无头版）：会话校验 → 前置段算压缩计划（没有可摘要的
+   *  内容就跳过，不落指令行、不跑摘要轮）→ PreCompact → 落指令行 → 专用摘要
+   *  请求轮 → 按回合结局验收；成功才一次写入 summary / 压缩点 / 保留窗口，
+   *  失败与被停止回滚本轮落的行。判定失败与跳过都正常 resolve（reject 的只有
+   *  并发守卫与会话校验 / 前置段装配的抛错）；异步语义由路由层 setImmediate
+   *  保证，与 send 桥同构 */
   compact(sessionId: number, userId: number, sender?: undefined): Promise<void>;
   /** 落地页润色（A9 批：一次性非流式补全，30s 超时语义在 service 内
    *  AbortSignal.timeout(30_000)；不落库不建会话） */

@@ -637,7 +637,7 @@ describe("压缩轮", () => {
     expect(internals.aborts.get(1)).toBe(foreign);
   });
 
-  it("压缩轮：编排包装收尾不释放中止槽位——摘要轮跑完槽位仍由本流持有，留给结算与调用方", async () => {
+  it("回合包装以 compact 轮调用时收尾不释放中止槽位（摘要轮现已直接走单轮编排、不经包装——这个分支没有生产调用方，暂留）：包装返回时槽位仍归调用方", async () => {
     const { internals } = makeService();
     const abort = new AbortController();
     internals.aborts.set(1, abort);

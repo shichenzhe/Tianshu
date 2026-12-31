@@ -326,7 +326,7 @@
     "hints": {
       "resume": "Run /compact once successfully to resume; switching the model or context window also resets it",
       "ineffective": "Tool definitions, the system prompt and the output limit take up most of the window: trim tools or the system prompt, or use a model with a larger context window",
-      "notNeeded": "The conversation is short enough that the recent messages are left verbatim for the model"
+      "notNeeded": "Nothing to summarize: the latest turn is always kept verbatim — the conversation is short, or nothing is new since the last compaction"
     }
   },
   "settings": {

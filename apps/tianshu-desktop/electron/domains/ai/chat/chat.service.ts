@@ -44,6 +44,7 @@ import {
   type CompactionRow,
   type CompactionState,
   type CompactionVerdict,
+  type PrepareCompactionInput,
   type SummaryRequestInput,
   type SummaryRoundOutcome,
 } from "@tianshu/core";
@@ -434,6 +435,15 @@ type CompactionRoundOutcome = CompactionVerdict | { kind: "skipped" };
 /** 前置段产出的 request 分支：摘要请求、保留窗口与文件清单 */
 type CompactionRequest = Extract<CompactionPreparation, { kind: "request" }>;
 
+/** 压缩轮开场之前的提前收场结局：被停止，或没有可摘要的内容 */
+type CompactionEarlyExit = { kind: "aborted" } | { kind: "skipped" };
+
+/** 压缩轮的开场输入：可发送会话 + 有计划的前置段产物 */
+interface CompactionOpening {
+  session: SendableSession;
+  preparation: CompactionRequest;
+}
+
 /** 压缩轮的调用语境（手动 / 自动两条路径给出的入参） */
 interface CompactionRun {
   sessionId: number;
@@ -456,8 +466,9 @@ interface CompactionAttempt extends CompactionRun {
 /** 压缩指令的发送参数：指令即一条不带请求级上下文的 ChatSendParams（落库
  *  为指令 user 行，行 id 供失败的摘要轮回滚定位范围）；自动触发时带
  *  「[自动压缩]」前缀落库——自动触发时用户并未输入指令，前缀标明该轮来源
- *  （主进程文案不适用 i18n，中文常量风格同 COMPACT_DIRECTIVE；模型可见前缀
- *  无害） */
+ *  （主进程文案不适用 i18n，中文常量风格同 COMPACT_DIRECTIVE）。指令原文只
+ *  落库、不进模型历史：摘要请求里的指令是另一套（CH9），成功时指令行在压缩
+ *  点之下、失败时随本轮落的行一起回滚 */
 function compactionDirective(
   sessionId: number,
   trigger: CompactTrigger,
@@ -944,14 +955,15 @@ export default class ChatService {
    * 回滚。库里的压缩态在成功之前不动（CH1 原子化）。没有可摘要的内容（全部进
    * 得了保留窗口，或上一次压缩之后没有新行）在前置段就收场：返回 skipped——
    * 不触发 PreCompact、不落指令行、不跑摘要轮，结局由两条路径各自结算；前置段
-   * 装配期间被「停止」同样在发信号之前收场（返回 aborted：手动不提示，自动按
-   * 被停止结算——不为一次不会发生的压缩触发 hook、落指令行再回滚）。压缩轮
-   * 期间中止槽位由本流持有：编排器的 onStreamEnd 对压缩轮不释放（见 runTurn），
-   * 回填与回滚的真实 I/O 期间并发流进不来；摘要轮返回之后、结算之前的重注册
-   * 只是防御（槽位不该空着；已被并发流接管时不覆盖），最终清理归调用方。只有
-   * 前置段（会话校验 / 装配 / PreCompact / 指令行落库——此时没有可回滚的行）
-   * 会抛错。会话校验先于 PreCompact（与无头端对齐）：被拒的请求（归档 / 不属
-   * 本人）与被跳过的压缩都不触发 hook；send() 同样先校验可发送性再评估 hook
+   * 装配期间与 PreCompact 评估期间被「停止」同样在落指令行之前收场（返回
+   * aborted：手动不提示，自动按被停止结算——不为一次不会发生的压缩触发 hook、
+   * 落指令行再回滚），且中止复核先于 skipped 的判定。压缩轮期间中止槽位由本流
+   * 持有：编排器的 onStreamEnd 对压缩轮不释放（见 runTurn），回填与回滚的真实
+   * I/O 期间并发流进不来；摘要轮返回之后、结算之前的重注册只是防御（槽位不该
+   * 空着；已被并发流接管时不覆盖），最终清理归调用方。只有前置段（会话校验 /
+   * 装配 / PreCompact / 指令行落库——此时没有可回滚的行）会抛错。会话校验先于
+   * PreCompact（与无头端对齐）：被拒的请求（归档 / 不属本人）与被跳过的压缩都
+   * 不触发 hook；send() 同样先校验可发送性再评估 hook
    */
   private async compactRound(
     sessionId: number,
@@ -960,25 +972,39 @@ export default class ChatService {
     abort: AbortController,
     trigger: CompactTrigger,
   ): Promise<CompactionRoundOutcome> {
-    const session = await this.assertSessionSendable(sessionId, userId);
-    const preparation = await this.prepareCompaction(sessionId, userId);
-    if (preparation.kind === "nothing") return { kind: "skipped" };
-    // 前置段装配是一个 await 窗口：期间按了「停止」就不为一次不会发生的压缩
-    // 发信号，直接按被停止交结算
-    if (abort.signal.aborted) return { kind: "aborted" };
+    const opening = await this.planCompactionRound(sessionId, userId, abort);
+    if ("kind" in opening) return opening;
     const run: CompactionRun = { sessionId, userId, sender, abort, trigger };
-    const attempt = await this.openCompaction(session, run, preparation);
+    const attempt = await this.openCompaction(run, opening);
+    if ("kind" in attempt) return attempt;
     const round = await this.runSummaryRound(attempt);
     this.holdAbortSlot(sessionId, abort);
     return this.settleSummaryRound(attempt, round);
   }
 
   /**
+   * 压缩轮的前半段：会话校验 → 前置段 → 收场判定。中止复核先于「没有可摘要
+   * 的内容」：前置段装配是一个 await 窗口，期间按了「停止」就按被停止交结算
+   * ——计划恰是 nothing 时也一样（否则自动路径会为一次没发生的压缩按成功结算：
+   * 写冷却基线、弹「压缩无效」，也不因被停止而暂停）。有计划交回开场输入
+   */
+  private async planCompactionRound(
+    sessionId: number,
+    userId: number,
+    abort: AbortController,
+  ): Promise<CompactionEarlyExit | CompactionOpening> {
+    const session = await this.assertSessionSendable(sessionId, userId);
+    const preparation = await this.prepareCompaction(sessionId, userId);
+    if (abort.signal.aborted) return { kind: "aborted" };
+    if (preparation.kind === "nothing") return { kind: "skipped" };
+    return { session, preparation };
+  }
+
+  /**
    * 前置段（CH10 / CH11）：summary 视图装配读原始行——不按压缩点过滤，迭代式
    * 压缩的计划输入是会话的全部原始行（含上一次保留窗口里的行）；压缩指令行在
-   * 这里剔除：不进摘要来源，也不进保留窗口候选。预算按生效窗口、输出上限与
-   * 普通回合的系统提示词算（装配期拿不到工具集，不计工具定义的开销）。装配
-   * 抛错（NO_MODEL 等）原样上抛
+   * 这里剔除：不进摘要来源，也不进保留窗口候选。装配抛错（NO_MODEL 等）原样
+   * 上抛
    */
   private async prepareCompaction(
     sessionId: number,
@@ -990,13 +1016,31 @@ export default class ChatService {
       undefined,
       "summary",
     );
-    return prepareCompactionOf({
+    return prepareCompactionOf(this.compactionPlanInputOf(ctx));
+  }
+
+  /**
+   * 共享包压缩计划的入参（前置段装配的产物）。预算按生效窗口、输出上限与普通
+   * 回合的系统提示词算（装配期拿不到工具集，不计工具定义的开销）；计数按生效
+   * 模型族的校准比率（与发送路径的截断与探测同口径——模型引用字段照
+   * chat-stream-orchestrator 的 modelFamilyKey 入参）；now 给摘要请求一行当前
+   * 时间（模型没有时钟，CH12 要求关键事项的发生日期原样保留）
+   */
+  private compactionPlanInputOf(
+    ctx: ChatCompactionAssembly,
+  ): PrepareCompactionInput {
+    return {
       rows: this.compactionRowsOf(ctx),
       state: this.compactionStateOf(ctx.session),
       contextWindow: this.effectiveContextWindow(ctx.modelRow, ctx.providerRow),
       maxTokens: ctx.merged.maxTokens,
       system: ctx.baseSystem,
-    });
+      calibration: {
+        providerType: ctx.providerRow.type,
+        modelName: ctx.modelRow.modelId,
+      },
+      now: new Date(),
+    };
   }
 
   /** 前置段的原始行：summary 视图（不带摘要请求）的装配必带——类型上就带着
@@ -1020,23 +1064,25 @@ export default class ChatService {
 
   /**
    * 有计划才走到这里：PreCompact → 指令行落库（文案是落库的那套——界面稳定，
-   * 也保住「压缩指令轮豁免」；发给模型的指令是另一套，只在摘要请求里）。压缩
-   * 段内部传递的对象在此成形
+   * 也保住「压缩指令轮豁免」；发给模型的指令是另一套，只在摘要请求里）。
+   * PreCompact 之后复核一次中止信号：配了 hook 时它最长 60 秒，期间按了「停止」
+   * 就不为一次不会发生的压缩落指令行（否则摘要轮带着已中止的信号空跑，再回滚
+   * 这一轮、多留一轮空的回合留痕）。压缩段内部传递的对象在此成形
    */
   private async openCompaction(
-    session: SendableSession,
     run: CompactionRun,
-    preparation: CompactionRequest,
-  ): Promise<CompactionAttempt> {
+    opening: CompactionOpening,
+  ): Promise<{ kind: "aborted" } | CompactionAttempt> {
     const { sessionId, trigger, abort } = run;
     await hooks().preCompact({ sessionId, trigger, signal: abort.signal });
+    if (abort.signal.aborted) return { kind: "aborted" };
     const directive = compactionDirective(sessionId, trigger);
     const directiveId = await this.persistUserTurn(
       directive,
-      session,
+      opening.session,
       run.userId,
     );
-    return { ...run, preparation, directiveId };
+    return { ...run, preparation: opening.preparation, directiveId };
   }
 
   /** 摘要轮返回之后、结算之前的重注册（防御）：槽位不该空着；已被并发流接管
@@ -2333,9 +2379,12 @@ export default class ChatService {
    * 编排器在推 finish 之前回调（runTurn 注入 evaluateStop 依赖）——评估期间
    * 界面仍是流式态、「停止」可中断评估、finish 一到会话即可发送。续跑 = 全新
    * 一轮（turnKind=stopHook），指令以合成 user 轮交付；恢复参数不沿用（R2）、
-   * 请求级上下文沿用（R57）。压缩轮 / 中止轮 / 错误终态轮不评估。返回首轮
-   * 的回合结局（CH2；续跑轮不覆盖——摘要轮只跑一轮）；返回 undefined 只在
-   * 编排器替身不交回结局的测试里（生产里编排器要么交回结局、要么抛错）
+   * 请求级上下文沿用（R57）。压缩摘要轮不经这个包装（直接走 runTurn，见
+   * summaryTurn）——包装里针对 compact 轮的分支（不取 lastAssistantId、不评估
+   * Stop、收尾不释放槽位）现在没有生产调用方，留到包装下次改动时一并清理；
+   * 中止轮 / 错误终态轮不评估。返回首轮的回合结局（续跑轮不覆盖）；返回
+   * undefined 只在编排器替身不交回结局的测试里（生产里编排器要么交回结局、
+   * 要么抛错）
    */
   private async streamAndPersist(
     sessionId: number,
@@ -2351,7 +2400,7 @@ export default class ChatService {
     let kind = turnKind;
     let resumeArg = resume;
     let trailing: string | undefined;
-    /** 首轮的回合结局（CH2）：摘要轮据此验收 */
+    /** 首轮的回合结局：交回调用方（续跑轮不覆盖） */
     let first: TurnResult | undefined;
     for (let continuations = 0; ; continuations += 1) {
       const before =
@@ -2387,8 +2436,8 @@ export default class ChatService {
       first ??= turn.result;
       if (turn.continuation === undefined || abort.signal.aborted) {
         // 续跑意图已登记（注册留给续跑轮）而评估后的收尾窗口内被「停止」：
-        // 释放本流注册（身份守卫，不动并发流）——R59′。压缩轮不释放：槽位
-        // 留给结算与调用方（压缩轮不续跑，kind 恒为初值 compact）
+        // 释放本流注册（身份守卫，不动并发流）——R59′。compact 分支不释放
+        //（摘要轮不经包装，见头注释）
         if (kind !== "compact") {
           this.releaseAbort(sessionId, abort);
         }

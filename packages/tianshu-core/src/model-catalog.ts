@@ -590,12 +590,15 @@ export function clearCatalogOverlay(): void {
   overlayEntries = null;
 }
 
-/** /models 行窗口提示字段（各家 OpenAI 兼容实现的非标透出，收录时点） */
+/** /models 行窗口提示字段（各家 OpenAI 兼容实现的非标透出，收录时点；
+ * Anthropic 官方 API 的原生字段名也在列——新字段只追加在表末尾，既有
+ * 字段的取值次序不变） */
 const WINDOW_HINT_FIELDS = [
   "context_length", // OpenRouter / one-api 系
   "max_model_len", // vLLM
   "max_context_length", // LM Studio
   "inputTokenLimit", // Gemini v1beta（驼峰原生字段名）
+  "max_input_tokens", // Anthropic Models API 的 /v1/models 行原生字段名
 ] as const;
 
 /** 十进制纯数字串（trim 后校验；Gemini int64 REST 形态是字符串） */

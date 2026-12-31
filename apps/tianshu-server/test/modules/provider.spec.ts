@@ -729,6 +729,34 @@ describe('ProviderController (e2e)', () => {
       expect(lookupModelCatalog('pre-registered')?.contextWindow).toBe(1);
     });
 
+    it('anthropic 型服务商拉取同样注册窗口提示（CW6：max_input_tokens 入 overlay）', async () => {
+      const seeded = await save({
+        providers: [
+          {
+            name: 'anthropic',
+            type: 'anthropic',
+            baseUrl: 'http://up.test/v1',
+            apiKey: 'sk-1',
+          },
+        ],
+      });
+      const providerId = seeded.data.providers[0].id;
+
+      (global as { fetch: unknown }).fetch = jest.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: () =>
+          Promise.resolve({
+            data: [{ id: 'server-claude-x', max_input_tokens: 1_000_000 }],
+          }),
+      });
+      await post('/provider/fetchModels', { providerId }).expect(200);
+      // 拉取成功 → 目录覆盖层可见（未收录 id 经 max_input_tokens 得真实窗口）
+      expect(lookupModelCatalog('server-claude-x')?.contextWindow).toBe(
+        1_000_000,
+      );
+    });
+
     it('test：上游可达即 ok=true；HTTP 非 2xx 即 ok=false', async () => {
       const seeded = await save({
         providers: [

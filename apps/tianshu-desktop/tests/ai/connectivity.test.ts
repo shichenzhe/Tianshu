@@ -742,6 +742,33 @@ describe("listRemoteModels 目录覆盖层注册（C4：拉取成功入 overlay�
     }
   });
 
+  it("anthropic max_input_tokens 同样入 overlay（v1/models 行形态）", async () => {
+    const stub = stubFetch([
+      {
+        match: (u) => u.includes("/v1/models"),
+        status: 200,
+        body: {
+          data: [{ id: "claude-opus-5-5", max_input_tokens: 1_000_000 }],
+        },
+      },
+    ]);
+    try {
+      const models = await listRemoteModels({
+        type: "anthropic",
+        baseUrl: "https://x.com",
+        apiKey: "K",
+      });
+      expect(models).toEqual([
+        { modelId: "claude-opus-5-5", contextWindow: 1_000_000 },
+      ]);
+      expect(lookupModelCatalog("claude-opus-5-5")?.contextWindow).toBe(
+        1_000_000,
+      );
+    } finally {
+      stub.restore();
+    }
+  });
+
   it("失败静默回退：网络失败抛错且不污染目录（离线行为与现状一致）", async () => {
     registerCatalogOverlay({ "pre-registered": { contextWindow: 1 } });
     const original = globalThis.fetch;

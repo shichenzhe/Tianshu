@@ -227,6 +227,58 @@ describe("contextWindowHintOf：/models 行窗口提示字段提取", () => {
   });
 });
 
+describe("Anthropic Models API 的窗口字段（CW6）", () => {
+  afterEach(() => {
+    clearCatalogOverlay();
+  });
+
+  it("max_input_tokens 提取：number 与十进制串；0/负数/非数字串/缺字段 undefined", () => {
+    expect(
+      contextWindowHintOf({
+        id: "claude-opus-5-5",
+        max_input_tokens: 1_000_000,
+      }),
+    ).toBe(1_000_000);
+    expect(contextWindowHintOf({ id: "m", max_input_tokens: "1000000" })).toBe(
+      1_000_000,
+    );
+    expect(
+      contextWindowHintOf({ id: "m", max_input_tokens: 0 }),
+    ).toBeUndefined();
+    expect(
+      contextWindowHintOf({ id: "m", max_input_tokens: -1 }),
+    ).toBeUndefined();
+    expect(
+      contextWindowHintOf({ id: "m", max_input_tokens: "abc" }),
+    ).toBeUndefined();
+    expect(contextWindowHintOf({ id: "m" })).toBeUndefined();
+  });
+
+  it("既有字段在前：context_length 优先于 max_input_tokens（新字段加在表末尾，既有取值不变）", () => {
+    expect(
+      contextWindowHintOf({
+        context_length: 8_192,
+        max_input_tokens: 1_000_000,
+      }),
+    ).toBe(8_192);
+  });
+
+  it("覆盖层字段赢过静态表：overlay 2_000_000 覆盖静态 1_000_000，清空后还原", () => {
+    registerCatalogOverlay(
+      catalogOverlayFromRemoteModels([
+        { modelId: "claude-opus-5-5", contextWindow: 2_000_000 },
+      ]),
+    );
+    expect(lookupModelCatalog("claude-opus-5-5")?.contextWindow).toBe(
+      2_000_000,
+    );
+    clearCatalogOverlay();
+    expect(lookupModelCatalog("claude-opus-5-5")?.contextWindow).toBe(
+      1_000_000,
+    );
+  });
+});
+
 describe("catalogOverlayFromRemoteModels：远端清单 → 覆盖层条目", () => {
   it("键归一小写、空 id 跳过、窗口条目与存在性条目并存", () => {
     const overlay = catalogOverlayFromRemoteModels([

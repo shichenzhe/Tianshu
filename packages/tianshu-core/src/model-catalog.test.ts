@@ -401,6 +401,20 @@ describe("现役 Claude 目录（CW1）", () => {
     );
   });
 
+  it("快照归一是泛化的：存量快照 id（4.5 系）剥紧凑日期命中基座窗口", () => {
+    // claude-sonnet-4-5 在目录里是 200_000——钉住 DATE_SUFFIX_COMPACT
+    // 不是只服务本批 15 个 id 的一次性别名，而是对快照日期形普遍生效
+    expect(
+      lookupModelCatalog("claude-sonnet-4-5-20250929")?.contextWindow,
+    ).toBe(200_000);
+  });
+
+  it("快照归一边界：7 / 9 位数字尾巴不剥（整串不在目录 → undefined）", () => {
+    // 紧凑日期形严格 8 位：少一位 / 多一位都不当日期剥，整串也不在目录
+    expect(lookupModelCatalog("claude-opus-5-5-2026110")).toBeUndefined();
+    expect(lookupModelCatalog("claude-opus-5-5-202611011")).toBeUndefined();
+  });
+
   it("既有条目不变：claude-haiku-4-5 仍是 200K", () => {
     expect(lookupModelCatalog("claude-haiku-4-5")?.contextWindow).toBe(200_000);
   });

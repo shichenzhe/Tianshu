@@ -261,6 +261,15 @@ describe('server resume-first（审批消费批 Task 3）', () => {
         // 会话 currentModelId 悬挂 → assembleContext MODEL_OR_PROVIDER_MISSING
         expect(errorChunk.message).toBe('MODEL_OR_PROVIDER_MISSING');
       });
+      // 一次发送一次终态（终审修复波 B1）：没过界的失败包装层不补推——
+      // 调用方的 APPROVAL_RESUME_FAILED 是这条流唯一的终态（error chunk 恰
+      // 一个、没有 finish；过界之后的那条见 chat-hooks.spec）
+      expect(
+        continuationChunks.filter((chunk) => chunk.type === 'error'),
+      ).toHaveLength(1);
+      expect(
+        continuationChunks.filter((chunk) => chunk.type === 'finish'),
+      ).toHaveLength(0);
       // 行已随 settle 消亡，无残留
       expect(await db.prisma.approvalPending.count()).toBe(0);
     } finally {

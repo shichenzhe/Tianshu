@@ -56,6 +56,7 @@ import {
   type TestDirs,
 } from '../support/chat-fixture';
 import { createTestDb, type TestDb } from '../support/test-db';
+import { waitFor } from '../support/wait-for';
 
 type HookScript = Partial<
   Record<
@@ -201,6 +202,9 @@ describe('聊天链路 × 生命周期 hook（无头端）', () => {
     scripts: StepScript[],
     hooks?: HookService,
     transcripts?: SessionTranscriptService,
+    /** 恢复审批决议续跑的 chunk 出口（A1 批 Task 5；生产装配是 EventBus
+     *  message.chunk 发布）——审批恢复续跑的用例靠它捕获续跑新流的 chunk */
+    onContinuationChunk?: (sessionId: number, chunk: ChatStreamChunk) => void,
   ) {
     const model = new ScriptedChatModel(scripts);
     const runner = new ChatRunnerService(
@@ -213,11 +217,33 @@ describe('聊天链路 × 生命周期 hook（无头端）', () => {
           deleteProtection: true,
           accessMode: 'default',
         }),
+        ...(onContinuationChunk ? { onContinuationChunk } : {}),
       },
       transcripts,
       hooks,
     );
     return { runner, model };
+  }
+
+  /** 恢复行造数（重启前落库形态；chat-approval-resume.spec 同款）：决议后经
+   *  onRestoredDecision 续跑新流——审批恢复入口的用例靠它进那条入口 */
+  async function seedPendingRow(meta: {
+    toolCallId: string;
+    sessionId: number;
+    toolName: string;
+    argSummary: string;
+  }): Promise<void> {
+    await db.prisma.approvalPending.create({
+      data: {
+        toolCallId: meta.toolCallId,
+        sessionId: meta.sessionId,
+        userId: 1,
+        toolName: meta.toolName,
+        argSummary: meta.argSummary,
+        messageId: null,
+        argsDigest: null,
+      },
+    });
   }
 
   const systemOf = (messages: unknown[]): string =>
@@ -572,6 +598,163 @@ describe('聊天链路 × 生命周期 hook（无头端）', () => {
       { type: 'round-end', reason: 'continuation' },
       { type: 'error', errorCode: 'UNKNOWN', message: 'NO_MODEL', quiet: true },
     ]);
+    expect(runner.stop(sessionId)).toBe(false);
+  });
+
+  it('续跑轮进行中被停止：续跑轮以 finish 收场——过界一次、终态恰一个（过界后控制端全程处于发送态，停止键在续跑轮里才对用户可达）', async () => {
+    const { sessionId, workspaceId } = await seedHookSession(db, dirs);
+    writeHookConfig(['Stop']);
+    let stopCalls = 0;
+    const { hooks, runs } = makeHooks({
+      Stop: () => {
+        stopCalls += 1;
+        return stopCalls === 1
+          ? says({ decision: 'block', reason: '补一段总结' })
+          : OK;
+      },
+    });
+    await approveAll(hooks, workspaceId);
+    const { runner, model } = makeRunner(
+      [say('初稿'), say('续跑轮的输出')],
+      hooks,
+    );
+    // 「停止」落在续跑轮的模型调用起跑时（这一轮在飞只能从模型侧定时——
+    // chat-runner.spec「压缩被停止」用例同款）：过界已到控制端、续跑轮已起跑
+    let stopResult: boolean | undefined;
+    model.onCall = (index) => {
+      if (index === 1 && stopResult === undefined) {
+        stopResult = runner.stop(sessionId);
+      }
+    };
+    const chunks: ChatStreamChunk[] = [];
+    await runner.run({
+      sessionId,
+      content: '写文章',
+      onChunk: (chunk) => chunks.push(chunk),
+    });
+
+    expect(stopResult).toBe(true);
+    expect(model.calls).toBe(2); // 续跑轮确实起跑了
+    // 中止轮不评估 Stop（Stop 恰评估一次——首轮）；续跑轮的 finish 照发
+    // （发射口扣留的前提是发射时未中止）：整条流过界一次、终态恰一个
+    expect(runs.filter((run) => run.event === 'Stop')).toHaveLength(1);
+    expect(marksOf(chunks)).toEqual(['round-end:continuation', 'finish']);
+    expect(chunks.filter((chunk) => chunk.type === 'finish')).toHaveLength(1);
+    expect(runner.stop(sessionId)).toBe(false);
+  });
+
+  it('审批恢复续跑 + Stop 续跑过界 + 续跑轮预检抛错：只发调用方的 APPROVAL_RESUME_FAILED——终态恰一个（裁定 P-8）', async () => {
+    const { sessionId, workspaceId } = await seedHookSession(db, dirs);
+    await seedPendingRow({
+      toolCallId: 'hook-ar-1',
+      sessionId,
+      toolName: 'write',
+      argSummary: 'write → a.txt',
+    });
+    writeHookConfig(['Stop']);
+    let stopCalls = 0;
+    const { hooks } = makeHooks({
+      Stop: () => {
+        stopCalls += 1;
+        return stopCalls === 1
+          ? says({ decision: 'block', reason: '补一段总结' })
+          : OK;
+      },
+    });
+    await approveAll(hooks, workspaceId);
+    // 续跑新流的 chunk 出口（生产装配是 EventBus message.chunk）
+    const continuation: ChatStreamChunk[] = [];
+    const { runner, model } = makeRunner(
+      [say('初稿'), say('不该被调用')],
+      hooks,
+      undefined,
+      (_sessionId, chunk) => continuation.push(chunk),
+    );
+    // 续跑轮的预检段抛错（同「过界之后续跑轮预检抛错」用例的替身）
+    const assemble = jest.spyOn(
+      runner as unknown as { assembleContext: () => Promise<unknown> },
+      'assembleContext',
+    );
+    jest.spyOn(hooks, 'residentContext').mockImplementation(() => {
+      assemble.mockRejectedValue(new Error('NO_MODEL'));
+      return undefined;
+    });
+    await runner.restorePendingApprovals();
+    expect(runner.approve('hook-ar-1', true)).toBe(true);
+    // 恢复行决议续跑是 fire-and-forget：等到调用方的失败终态到达
+    await waitFor(() =>
+      expect(
+        continuation.some(
+          (chunk) =>
+            chunk.type === 'error' &&
+            chunk.errorCode === 'APPROVAL_RESUME_FAILED',
+        ),
+      ).toBe(true),
+    );
+
+    expect(model.calls).toBe(1);
+    // 这条入口的失败终态只有调用方的那一个（APPROVAL_RESUME_FAILED 是它唯一
+    // 的失败提示——不经 SessionService、没有 session.error）；包装层在过界
+    // 之后不再补推 quiet error（修复前是 round-end → error(quiet) → error）
+    expect(marksOf(continuation)).toEqual([
+      'round-end:continuation',
+      'error:APPROVAL_RESUME_FAILED',
+    ]);
+    expect(continuation.filter((chunk) => chunk.type === 'error')).toHaveLength(
+      1,
+    );
+    expect(
+      continuation.find((chunk) => chunk.type === 'error'),
+    ).not.toHaveProperty('quiet');
+    expect(runner.stop(sessionId)).toBe(false);
+  });
+
+  it('审批恢复续跑 + 过界后被停止：补推 finish 收场——过界一次、终态恰一个、没有 APPROVAL_RESUME_FAILED', async () => {
+    const { sessionId, workspaceId } = await seedHookSession(db, dirs);
+    await seedPendingRow({
+      toolCallId: 'hook-ar-2',
+      sessionId,
+      toolName: 'write',
+      argSummary: 'write → a.txt',
+    });
+    writeHookConfig(['Stop']);
+    const { hooks } = makeHooks({
+      Stop: () => says({ decision: 'block', reason: '补一段总结' }),
+    });
+    await approveAll(hooks, workspaceId);
+    // 声明与赋值分离（出口回调须前向引用 runner，而 runner 构造又依赖回调
+    // ——构造序所迫，prefer-const 不适用）
+    // eslint-disable-next-line prefer-const
+    let hooked: ChatRunnerService | undefined;
+    let stopResult: boolean | undefined;
+    const continuation: ChatStreamChunk[] = [];
+    const { runner, model } = makeRunner(
+      [say('初稿'), say('不该被调用')],
+      hooks,
+      undefined,
+      (id, chunk) => {
+        continuation.push(chunk);
+        // 「停止」落在过界之后（round-end 已到控制端、续跑轮尚未起跑）
+        if (chunk.type === 'round-end' && stopResult === undefined) {
+          stopResult = hooked?.stop(id);
+        }
+      },
+    );
+    hooked = runner;
+    await runner.restorePendingApprovals();
+    expect(runner.approve('hook-ar-2', true)).toBe(true);
+    await waitFor(() =>
+      expect(continuation.some((chunk) => chunk.type === 'finish')).toBe(true),
+    );
+
+    expect(stopResult).toBe(true);
+    expect(model.calls).toBe(1);
+    // 被停止由包装层补推 finish 收场（不看入口标记——ST4 a）、run 正常
+    // resolve：调用方的 catch 不发 APPROVAL_RESUME_FAILED；整条流终态恰一个
+    expect(marksOf(continuation)).toEqual(['round-end:continuation', 'finish']);
+    expect(continuation.filter((chunk) => chunk.type === 'error')).toHaveLength(
+      0,
+    );
     expect(runner.stop(sessionId)).toBe(false);
   });
 

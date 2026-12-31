@@ -97,7 +97,14 @@ export async function lastUserMessageId(
  * （批准时如仍需该操作由模型重新发起——预注入后同签名重触发直通，语义
  * 即决议本意）。会话已删/归档：行已在决议时删除，静默放弃续跑；chunk
  * 经 onContinuationChunk 发布（在线控制端可见续跑新流）；run 失败（并发
- * 流等）APPROVAL_RESUME_FAILED error chunk 回传
+ * 流等）APPROVAL_RESUME_FAILED error chunk 回传。
+ * 一次发送一次终态（终审修复波 B1，裁定 P-8）：这条入口经 deps.run 带
+ * 「调用方自己必发终态」标记进 run——续跑流在过界（Stop 续跑的
+ * round-end）之后抛错逃逸时，包装层不补推 quiet error，下面的 catch 发的
+ * APPROVAL_RESUME_FAILED 就是这次发送唯一的终态（它是这条入口唯一的失败
+ * 提示：不经 SessionService、没有 session.error，压掉它等于失败静默）；
+ * 过界之后被「停止」由包装层补推 finish 收场、run 正常 resolve，这里不发。
+ * 所以 run 一旦拒绝，这个 catch 必须发终态 chunk，不得静默
  */
 export async function resumeRestoredApproval(
   meta: {

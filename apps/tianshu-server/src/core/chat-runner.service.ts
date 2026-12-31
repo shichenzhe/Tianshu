@@ -427,15 +427,22 @@ export class ChatRunnerService implements OnModuleInit {
   /**
    * 发送一轮消息（T7 send 端点入口）：用户消息落库 → 流式执行 →
    * assistant 消息落库。并发守卫与 mirror send 同款（TOCTOU 消除：
-   * AbortController 在首个 await 前注册）
+   * AbortController 在首个 await 前注册）。第二参 entry 是入口标记
+   * （failureTerminal: "caller"——调用方承诺在本流拒绝时自己发终态 chunk，
+   * 见 callerTerminals）：审批恢复续跑经 approvalDeps 的 run 回调带入，
+   * send 端点不带
    */
-  async run(options: ChatRunnerRunOptions): Promise<void> {
+  async run(
+    options: ChatRunnerRunOptions,
+    entry?: { failureTerminal?: 'caller' },
+  ): Promise<void> {
     const userId = options.userId ?? COMPANION_USER_ID;
     if (this.aborts.has(options.sessionId)) {
       throw new Error('CONCURRENT_REQUEST');
     }
     const abort = new AbortController();
     this.aborts.set(options.sessionId, abort);
+    this.noteCallerTerminal(abort, entry);
     try {
       this.ensureDataRoot();
       const session = await this.prisma.sessionRecord.findFirst({
@@ -1493,14 +1500,17 @@ export class ChatRunnerService implements OnModuleInit {
     );
   }
 
-  /** 三刀（OM-S4d）依赖面：运行态窄面 + this.run 续跑回调 */
+  /** 三刀（OM-S4d）依赖面：运行态窄面 + this.run 续跑回调（入口标记
+   *  failureTerminal: "caller"——审批恢复续跑的流拒绝时调用方必发
+   *  APPROVAL_RESUME_FAILED，过界之后包装层不再补推 quiet error，见
+   *  callerTerminals） */
   private approvalDeps(): ChatApprovalResumeDeps {
     return {
       prisma: this.prisma,
       logger: this.logger,
       permissions: this.permissions,
       approvals: this.approvals,
-      run: (params) => this.run(params),
+      run: (params) => this.run(params, { failureTerminal: 'caller' }),
       onContinuationChunk: (sessionId, chunk) =>
         this.deps.onContinuationChunk?.(sessionId, chunk),
     };
@@ -1575,6 +1585,29 @@ export class ChatRunnerService implements OnModuleInit {
     { crossed: boolean }
   >();
 
+  /**
+   * 调用方自己必发终态的入口登记（终审修复波 B1，裁定 P-8；与 crossings 同键
+   * ——不并进 crossings 的值对象：emitRoundEnd 会整值覆盖）：审批恢复续跑
+   * 经 deps.run 进 run，流拒绝时调用方（resumeRestoredApproval）必发
+   * APPROVAL_RESUME_FAILED——它是这条入口唯一的失败提示（不经
+   * SessionService、没有 session.error；压掉它等于失败静默）。登记过的流在
+   * 过界之后抛错逃逸，包装层不补推 quiet error（closeCrossedSend），否则
+   * 控制端收到两个终态（ST1）。标记只在「已过界」时有区别：没过界的失败
+   * 形态不变（包装层本来就不补推）；被「停止」的 finish 补推（emitHeldFinish）
+   * 不看标记——那条终态调用方不发
+   */
+  private readonly callerTerminals = new WeakSet<AbortController>();
+
+  /** 入口登记（run 创建中止控制器之后调用）：只有带标记的入口登记 */
+  private noteCallerTerminal(
+    abort: AbortController,
+    entry: { failureTerminal?: 'caller' } | undefined,
+  ): void {
+    if (entry?.failureTerminal === 'caller') {
+      this.callerTerminals.add(abort);
+    }
+  }
+
   /** 过界（ST3）：登记本流已过界并推 round-end——一次发送里的一轮到头了、
    *  后面还有轮次；同一流再次过界只是刷新登记 */
   private emitRoundEnd(
@@ -1591,7 +1624,11 @@ export class ChatRunnerService implements OnModuleInit {
    * 登记过界就什么都不发（首轮就抛错的形态不变——发起端由 session.error 收
    * 尾）；登记过则清登记并补推一条带 quiet 的终态 error，再由调用方上抛——
    * 没发起这次发送的控制端（其它在线控制端）也能收尾；发起端同时收到 chunk
-   * 与 session.error，quiet 让它只弹一次（ST-R4）
+   * 与 session.error，quiet 让它只弹一次（ST-R4）。例外（终审修复波 B1，
+   * 裁定 P-8）：带「调用方自己必发终态」标记的入口（审批恢复续跑，见
+   * callerTerminals）只清登记、不补推——调用方在流拒绝时必发
+   * APPROVAL_RESUME_FAILED，补推就是两个终态；登记照清，所以同一次发送
+   * 里也不会再有第二个补推的终态。标记只在「已过界」时有区别
    */
   private closeCrossedSend(
     abort: AbortController,
@@ -1599,6 +1636,7 @@ export class ChatRunnerService implements OnModuleInit {
     error: unknown,
   ): void {
     if (!this.crossings.delete(abort)) return;
+    if (this.callerTerminals.has(abort)) return;
     onChunk?.(quietErrorChunk(error));
   }
 

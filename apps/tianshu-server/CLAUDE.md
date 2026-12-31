@@ -102,6 +102,20 @@ Fastify → JwtAuthGuard/RolesGuard → 拦截器前置（RequestLogger 等）�
   触发；没有自动压缩策略，`PreCompact` 在显式 `session/compact`（`trigger`
   为 `manual`）与首步溢出恢复用的压缩轮（`trigger` 为 `auto`，2026-12-31
   会话压缩加固批 3）触发
+- **Stop 续跑的流式形态**（2026-12-31 会话压缩战线清欠批 4，设计
+  `docs/superpowers/specs/2026-12-31-chat-single-terminal-design.md`
+  §5 ST9，与桌面 `chat.service.ts` 同形 twin）：Stop 评估要求续跑的非末轮
+  不下发自己的 `finish`，回合包装层在下一轮起跑前推非终态 chunk
+  `{ type: "round-end"; reason: "continuation" }`；一次发送恰好一个终态
+  （`finish` / `error`）、总在所有 `round-end` 之后——过界后被停止补推
+  `finish`，过界后抛错逃逸由 `closeCrossedSend` 补推带 `quiet` 的终态
+  `error` 再上抛（调用方自己必发终态的入口不补推：`run` 的第二参
+  `{ failureTerminal: "caller" }`，按 `AbortController` 登记在
+  `callerTerminals`——审批恢复入口 `resumeRestoredApproval` 失败时自己发
+  `APPROVAL_RESUME_FAILED`）；`chat-runner.service.ts` 的 `turnEmitter` /
+  `finishHeld` / `emitHeldFinish` / `crossings` / `emitRoundEnd` /
+  `closeCrossedSend` 与桌面同名同义、经 `options.onChunk` 发。SSE 与 relay
+  原样透传，自研客户端对认不出的 chunk 类型应忽略
 - 多成员部署须知：批准引用工作空间内文件的命令 = 信任该工作空间全部写者
   （成员经会话 `write` 工具对工作空间内路径免审）——建议只批准引用工作
   空间外的命令（spec §5.11，裁定 R118）

@@ -45,6 +45,7 @@
 | RM | 会话记录保留期 + 个人记忆本地文件（RM-T1..T7：core 归一与按龄清扫 / 桌面门面与设置 / 无头端配置 / 记忆文件真源迁移 / 界面）；裁定编号 RM1–RM38（字母前缀，不与任何 R 号撞号；RM22–RM27 为执行期续编，RM28–RM33 为清偿批，其中 RM33 为清偿批终审修复波续编；RM34–RM38 为清偿批 2，spec §14） | 12-22-transcript-retention-memory-file(-design)；计划 ../plans/12-22-transcript-retention-memory-file、清偿批 ../plans/12-22-transcript-retention-memory-file-parkings 与清偿批 2 ../plans/12-22-transcript-retention-memory-file-parkings-2 |
 | CH | 会话压缩加固战线（CH1–CH17；批 1 防坏 / 批 2 质量 / 批 3 溢出恢复）。`CH\d+` 是这份 spec 自己的条款号（如 CH4），不是 R 编号；设计期裁定 `D-1`…`D-10` 在 spec §11；计划级的裁定代号是另一套：批 1 `C1-n`、批 2 `C2-n`、批 3 `C3-n`，各自只在那份计划里连续，正文见各计划文件头与末尾的「执行期勘误」 | 12-30-session-compaction-hardening(-design)；批 1 计划 ../plans/12-30-session-compaction-hardening-batch1；批 2 计划 ../plans/12-30-session-compaction-hardening-batch2；批 3 计划 ../plans/12-30-session-compaction-hardening-batch3 |
 | A2/A4/A5/A7/A9/A10 | mobile-desktop-gap 批任务（A2 另见 unify-langchain，二义） | 10-25-mobile-desktop-gap |
+| ST / CW / PB | 会话压缩战线清欠批 4（2026-12-31）：一次发送一次终态（ST1–ST11：协议非终态 chunk `round-end`、桌面主进程与渲染层、无头端 twin、移动端）/ 内置模型目录补现役 Claude 窗口（CW1–CW6：15 个条目、覆盖层认 `max_input_tokens`）/ 中途裁剪的真模型探针（PB1–PB5）。`ST\d+`、`CW\d+`、`PB\d+` 是这份 spec 自己的条款号，不是 R 编号；设计期裁定 `ST-R1`…`ST-R5`、`CW-R1`…`CW-R3`、`PB-R1` 在 spec §10；计划级的裁定代号是另一套 `P-n`（`P-1`…`P-9`，只在那份计划里连续），正文见计划文件末尾的「执行期勘误」 | 12-31-chat-single-terminal(-design)；计划 ../plans/12-31-chat-single-terminal |
 
 ## R 编号分段索引
 

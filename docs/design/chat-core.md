@@ -199,12 +199,13 @@ union（对齐 Vercel AI SDK UIMessage 形态的设计取向）：
 
 ### 3.3 流式传输与中断
 
-- **chunk 协议**：`ChatStreamChunk` 七型（chat-contract.ts）：`text-delta`/
-  `reasoning-delta`/`finish`/`error{errorCode,message}`/`title-updated`/
+- **chunk 协议**：`ChatStreamChunk`（chat-contract.ts）：`text-delta`/
+  `reasoning-delta`/`finish`/`error{errorCode,message,quiet?}`/`title-updated`/
   `tool-update{toolCallId,toolName,args?,state,output?}`/
-  `approval-request{toolCallId,toolName,argSummary}`。三承载同构：IPC
+  `approval-request{toolCallId,toolName,argSummary}`/`notice{…}`/
+  `round-end{reason}`（非终态，见下文「一次发送一次终态」）。三承载同构：IPC
   `chat:stream:{sessionId}`、SSE `message.chunk`、relay event 帧——全部 chunk 类型
-  不过滤原样透传。
+  不过滤原样透传；消费端对认不出的类型静默忽略（同 `notice`）。
 - **中断语义**：`chat:stop` → `ChatService.stop()` 一行 `this.aborts.get(sessionId)?
   ?.abort()`。信号贯穿三层：`streamEvents({ signal })` 停模型流；`toLangChainTools`
   透传给工具执行的 fetch/进程；`consumeAgentStream` 的 `isAborted()` 判定——
@@ -305,6 +306,42 @@ union（对齐 Vercel AI SDK UIMessage 形态的设计取向）：
   模型的思考块签名绑定它之前的整段前缀，回合内改写更早的消息会让其后的思考块
   失效——厂商给的免 beta 修法就是摘掉这些块；跨轮次回喂本来就不带思考块）。无头端
   `chat-runner` 的首步溢出恢复是同形 twin（压缩轮带 trigger：`manual` / `auto`）。
+- **一次发送一次终态**（2026-12-31 会话压缩战线清欠批 4，设计条款 ST1–ST11，
+  `docs/superpowers/specs/2026-12-31-chat-single-terminal-design.md` §5）：终态 chunk
+  （`finish` / `error`）的含义收紧为「这次发送结束了」——一次用户发送（连同它的发送前
+  自动压缩轮与 Stop 续跑轮）对控制端恰好一个，且总在所有 `round-end` 之后。中途各轮
+  到头时改发**非终态** chunk `{ type: "round-end"; reason: "compaction" | "continuation" }`
+  （压缩过界 / 续跑过界），形状与 `quiet` 一样是纯增量、不需要三端同批升级。
+  **主进程**：交给编排器的发射口是回合发射器 `turnEmitter`（五步判定：静默轮不发 →
+  该轮要求扣留终态的不发 → `finish` 且未中止且 Stop 评估要求续跑的不发并登记「已扣下」
+  → 终态将发出时清掉本流的过界登记 → 发）；`runTurn` 把「本轮 finish 确被扣下」作为
+  事实交回（编排器在那之后异常逃逸由 `closeHeldTurn` 兜底补推静默终态——生产不可达），
+  回合包装层只按这个事实补推（不依赖微任务调度）：续跑 → 先推 `round-end(continuation)`
+  再起下一轮；过界之后、下一轮起跑之前被「停止」→ 补推 `finish`；过界之后本流抛错逃逸
+  → `closeCrossedSend` 补推带 `quiet` 的终态 `error` 再上抛（让没发起这次发送的控制端
+  也能收尾；发起端照旧由 IPC 拒绝收尾）；终态一经下发，过界登记作废。**调用方自己必发
+  终态的入口不补推**（`EntryOptions { failureTerminal: "caller" }`，按 `AbortController`
+  登记在 `callerTerminals`——审批恢复入口 `resumeRestoredApproval` 失败时自己发
+  `APPROVAL_RESUME_FAILED`，压掉它会让失败静默）。发送前自动压缩的摘要轮不外发自己的
+  终态（成功 / 失败 / 被停止 / 编排器抛错补发四路），结算之后发 `round-end(compaction)`
+  （计划阶段提前收场也发）、先于同轮任何 `notice`；静默的首步溢出恢复轮与手动 `/compact`
+  照旧。快照每轮结束时清（编排器 `finally` 的 `onStreamEnd`），过界后、下一轮首个增量
+  之前 `chat:status` 回「流式中 + 空快照」，`round-end` 不进快照。**渲染层**
+  （`use-chat-send.ts`）对 `round-end`：重建三组缓冲（文本 / 思考 / 成员——`StreamBuffer`
+  没有计时器，旧缓冲的残留只会在下一次 push 时吐出），`finishStream` 定稿当前气泡、随即
+  `startStream` 开一个新空气泡——发送态保持（停止键在、发送不可用），不置 `ended`、不重拉
+  可恢复轮标记；`continuation` 重取消息，`compaction` 在本端有在途乐观用户消息时只标脏
+  不重取（用户消息在发送前自动压缩之后才落库，中途重取会抹掉它），发送进行中的 `notice`
+  同款。在途乐观消息的登记收在插入助手 `appendOptimisticMessage` 里、只在实际插入时登记
+  （两个插入点自动登记），收尾与发送失败时清除；`ProjectChatBar` 的一次性监听只认真终态。
+  无头端 `chat-runner` 的 Stop 续跑是同形 twin（没有发送前自动压缩；`turnEmitter` /
+  `finishHeld` / `emitHeldFinish` / `crossings` / `emitRoundEnd` / `closeCrossedSend` /
+  `callerTerminals` 同名同义，经 `options.onChunk` 发）。移动端对 `round-end`：`sending`
+  为真时换气泡、`sending` 不动，`continuation` 或没有在途乐观消息时重拉 history；换气泡
+  是懒的（`roundEndPending`——首轮的 `live` 保留到重拉返回、随 `history` 原子替换，下一轮
+  首个 chunk 先到就先换）；`sending` 为假时忽略。真模型验证上一批「剥思考块」修法的探针：
+  `npm run probe:midrun-trim --prefix packages/tianshu-core`（`packages/tianshu-core/scripts/`，
+  `--self-test` 是带 Anthropic SSE 桩的离线场景集；不进测试套件）。
 
 ### 3.4 历史截断与上下文组装
 

@@ -335,3 +335,73 @@ describe("modelSupportsTools 工具能力谓词（B2 批 Task 3：C4 tools 路�
     expect(modelSupportsTools("   ")).toBe(true);
   });
 });
+
+describe("现役 Claude 目录（CW1）", () => {
+  it.each([
+    "claude-opus-5-5",
+    "claude-opus-5",
+    "claude-opus-4-8",
+    "claude-opus-4-7",
+    "claude-opus-4-6",
+    "claude-sonnet-5-5",
+    "claude-sonnet-5",
+    "claude-sonnet-4-6",
+    "claude-haiku-5-5",
+    "claude-fable-5-2",
+    "claude-mythos-5-2",
+    "claude-fable-5-1",
+    "claude-mythos-5-1",
+    "claude-fable-5",
+    "claude-mythos-5",
+  ])("%s：100 万窗口 + 视觉 + 工具", (id) => {
+    expect(lookupModelCatalog(id)).toMatchObject({
+      contextWindow: 1_000_000,
+      vision: true,
+      tools: true,
+    });
+  });
+
+  it("价格四例（spec §6 表照录）", () => {
+    expect(lookupModelCatalog("claude-opus-5-5")).toMatchObject({
+      priceInPerMTokens: 4,
+      priceOutPerMTokens: 20,
+    });
+    expect(lookupModelCatalog("claude-sonnet-5-5")).toMatchObject({
+      priceInPerMTokens: 2,
+      priceOutPerMTokens: 10,
+    });
+    expect(lookupModelCatalog("claude-fable-5-2")).toMatchObject({
+      priceInPerMTokens: 8,
+      priceOutPerMTokens: 40,
+    });
+    expect(lookupModelCatalog("claude-haiku-5-5")).toMatchObject({
+      priceInPerMTokens: 0.1,
+      priceOutPerMTokens: 0.5,
+    });
+  });
+
+  it("别名容错：大小写 / provider 路径前缀 / Anthropic 快照日期后缀", () => {
+    expect(lookupModelCatalog("Claude-Opus-5-5")?.contextWindow).toBe(
+      1_000_000,
+    );
+    expect(
+      lookupModelCatalog("anthropic/claude-sonnet-5-5")?.contextWindow,
+    ).toBe(1_000_000);
+    expect(lookupModelCatalog("claude-opus-5-5-20261101")?.contextWindow).toBe(
+      1_000_000,
+    );
+  });
+
+  it("生效窗口：目录层命中与模型显式值优先（CW4）", () => {
+    expect(effectiveContextWindow("claude-opus-5-5", null, null)).toBe(
+      1_000_000,
+    );
+    expect(effectiveContextWindow("claude-opus-5-5", 200_000, null)).toBe(
+      200_000,
+    );
+  });
+
+  it("既有条目不变：claude-haiku-4-5 仍是 200K", () => {
+    expect(lookupModelCatalog("claude-haiku-4-5")?.contextWindow).toBe(200_000);
+  });
+});

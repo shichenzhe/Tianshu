@@ -16,7 +16,8 @@
  *
  * 别名容错（lookupModelCatalog 归一序）：小写/去空白 → ollama 冒号 tag
  * （qwen3:8b → qwen3，含 :latest）→ provider 路径前缀（openai/gpt-4o →
- * gpt-4o）→ OpenAI 日期后缀（gpt-4o-2024-07-18 → gpt-4o）→ 显式别名表
+ * gpt-4o）→ 日期后缀（OpenAI gpt-4o-2024-07-18 → gpt-4o；Anthropic 快照
+ * 紧凑形 claude-opus-5-5-20261101 → claude-opus-5-5）→ 显式别名表
  * （claude-3-5-sonnet → claude-3-5-sonnet-latest 等市场惯用短名）。
  */
 import { DEFAULT_CONTEXT_WINDOW } from "./param-merge";
@@ -296,6 +297,116 @@ const CATALOG: Record<string, ModelCatalogEntry> = {
     priceOutPerMTokens: 4,
     tools: true,
   },
+  // —— Anthropic 现役模型（CW 批，2026-12-31 收录）：窗口/能力取自厂商
+  // Models Overview 的 Current Models 表（均为 100 万窗口、vision/tools
+  // 全开）。价格同处写明的照录；Opus 4.6 / 4.7、Sonnet 4.6 三条的参考
+  // 没写价格，取公开发布价。Haiku 5.5 超过 10 万 token 的部分单价是
+  // 5 倍，目录只有一档，录 10 万以内那档。按新到旧排列。
+  "claude-opus-5-5": {
+    contextWindow: 1_000_000,
+    priceInPerMTokens: 4,
+    priceOutPerMTokens: 20,
+    vision: true,
+    tools: true,
+  },
+  "claude-opus-5": {
+    contextWindow: 1_000_000,
+    priceInPerMTokens: 5,
+    priceOutPerMTokens: 25,
+    vision: true,
+    tools: true,
+  },
+  "claude-opus-4-8": {
+    contextWindow: 1_000_000,
+    priceInPerMTokens: 5,
+    priceOutPerMTokens: 25,
+    vision: true,
+    tools: true,
+  },
+  "claude-opus-4-7": {
+    contextWindow: 1_000_000,
+    priceInPerMTokens: 5,
+    priceOutPerMTokens: 25,
+    vision: true,
+    tools: true,
+  },
+  "claude-opus-4-6": {
+    contextWindow: 1_000_000,
+    priceInPerMTokens: 5,
+    priceOutPerMTokens: 25,
+    vision: true,
+    tools: true,
+  },
+  "claude-sonnet-5-5": {
+    contextWindow: 1_000_000,
+    priceInPerMTokens: 2,
+    priceOutPerMTokens: 10,
+    vision: true,
+    tools: true,
+  },
+  "claude-sonnet-5": {
+    contextWindow: 1_000_000,
+    priceInPerMTokens: 2,
+    priceOutPerMTokens: 10,
+    vision: true,
+    tools: true,
+  },
+  "claude-sonnet-4-6": {
+    contextWindow: 1_000_000,
+    priceInPerMTokens: 3,
+    priceOutPerMTokens: 15,
+    vision: true,
+    tools: true,
+  },
+  "claude-haiku-5-5": {
+    contextWindow: 1_000_000,
+    priceInPerMTokens: 0.1,
+    priceOutPerMTokens: 0.5,
+    vision: true,
+    tools: true,
+  },
+  "claude-fable-5-2": {
+    contextWindow: 1_000_000,
+    priceInPerMTokens: 8,
+    priceOutPerMTokens: 40,
+    vision: true,
+    tools: true,
+  },
+  "claude-mythos-5-2": {
+    contextWindow: 1_000_000,
+    priceInPerMTokens: 8,
+    priceOutPerMTokens: 40,
+    vision: true,
+    tools: true,
+  },
+  "claude-fable-5-1": {
+    contextWindow: 1_000_000,
+    priceInPerMTokens: 10,
+    priceOutPerMTokens: 50,
+    vision: true,
+    tools: true,
+  },
+  "claude-mythos-5-1": {
+    contextWindow: 1_000_000,
+    priceInPerMTokens: 10,
+    priceOutPerMTokens: 50,
+    vision: true,
+    tools: true,
+  },
+  "claude-fable-5": {
+    contextWindow: 1_000_000,
+    priceInPerMTokens: 10,
+    priceOutPerMTokens: 50,
+    vision: true,
+    tools: true,
+  },
+  "claude-mythos-5": {
+    contextWindow: 1_000_000,
+    priceInPerMTokens: 10,
+    priceOutPerMTokens: 50,
+    vision: true,
+    tools: true,
+  },
   // —— Google Gemini ——
   "gemini-3-pro-preview": {
     contextWindow: 1_048_576,
@@ -381,6 +492,13 @@ const ALIASES: Record<string, string> = {
 /** OpenAI 日期后缀（gpt-4o-2024-07-18 → gpt-4o） */
 const DATE_SUFFIX = /-(20\d{2})-(\d{2})-(\d{2})$/;
 
+/**
+ * Anthropic 快照紧凑日期后缀（claude-opus-5-5-20261101 → claude-opus-5-5）：
+ * Anthropic 快照 id 的日期无连字符，与 OpenAI 形不同（CW 批收录现役
+ * Claude 时补）；与 OpenAI 形互斥（年后的字符是「-」还是数字）。
+ */
+const DATE_SUFFIX_COMPACT = /-(20\d{2})(\d{2})(\d{2})$/;
+
 /** 归一候选序：原值 → 剥冒号 tag → 剥路径前缀 → 剥日期后缀（逐级再试） */
 function candidatesOf(rawModelId: string): string[] {
   const id = rawModelId.trim().toLowerCase();
@@ -402,10 +520,13 @@ function candidatesOf(rawModelId: string): string[] {
       out.push(slashColon);
     }
   }
-  // OpenAI 日期后缀
+  // 日期后缀：OpenAI 形 + Anthropic 快照紧凑形（各试一次，互斥）
   for (const base of [...out]) {
     if (DATE_SUFFIX.test(base)) {
       out.push(base.replace(DATE_SUFFIX, ""));
+    }
+    if (DATE_SUFFIX_COMPACT.test(base)) {
+      out.push(base.replace(DATE_SUFFIX_COMPACT, ""));
     }
   }
   // 别名表逐候选展开（claude-3-5-sonnet → …-latest）

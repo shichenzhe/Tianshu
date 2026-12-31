@@ -240,6 +240,10 @@ export default function ChatPane({
           toast.error(mapIpcError(e));
           throw e;
         }
+        // ST7（清欠批 4，任务评审修复）：chat:send 等整条流结束才 resolve，期间本
+        // pane 的 useChatSend 仍绑在哨兵 id 上、收不到真 id 的终态 chunk（endStream
+        // 清不到）——成功出口自己清掉在途乐观消息的登记；失败出口在 catch 里清
+        clearPendingOptimistic(resolvedId);
         onSessionResolved?.(resolved.session);
         return;
       }

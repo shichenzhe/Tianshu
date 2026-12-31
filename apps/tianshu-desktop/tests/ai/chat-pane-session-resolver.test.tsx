@@ -191,6 +191,9 @@ describe("ChatPane 占位会话直发（T26 sessionResolver）", () => {
     // 直发语义照抄 useChatSend.send：流式状态先行（成功路径由流事件收尾）
     expect(useChatStore.getState().isStreaming[99]).toBe(true);
     expect(onSessionResolved).toHaveBeenCalledWith(REAL_SESSION);
+    // ST7（清欠批 4，任务评审修复）：直发等整条流结束才 resolve，期间本 pane 的
+    // useChatSend 仍绑在哨兵 id 上、收不到真 id 的终态 chunk——登记由成功出口自己清
+    expect(hasPendingOptimistic(99)).toBe(false);
   });
 
   it("resolver 无前缀/无附件：content 原样、空 images 归一（不带 images 键）", async () => {

@@ -64,4 +64,51 @@ describe("错误分类", () => {
     expect(classifyError(new Error("whatever"))).toBe("UNKNOWN");
     expect(classifyError("str")).toBe("UNKNOWN");
   });
+
+  it("溢出文案 → CONTEXT_OVERFLOW", () => {
+    expect(
+      classifyError(
+        Object.assign(
+          new Error("prompt is too long: 215001 tokens > 200000 maximum"),
+          { status: 400 },
+        ),
+      ),
+    ).toBe("CONTEXT_OVERFLOW");
+    expect(
+      classifyError({
+        statusCode: 400,
+        message:
+          "requested 130000 tokens, exceeds the model's maximum context length of 128000 tokens",
+      }),
+    ).toBe("CONTEXT_OVERFLOW");
+    expect(classifyError(new Error("exceeds the context window"))).toBe(
+      "CONTEXT_OVERFLOW",
+    );
+  });
+
+  it("HTTP 413 → CONTEXT_OVERFLOW（不看文案）", () => {
+    expect(classifyError({ status: 413 })).toBe("CONTEXT_OVERFLOW");
+    expect(
+      classifyError({ statusCode: 413, message: "Payload Too Large" }),
+    ).toBe("CONTEXT_OVERFLOW");
+  });
+
+  it("限流类不算溢出：429 仍是 RATE_LIMITED；无状态码的限流文案是 UNKNOWN", () => {
+    expect(classifyError({ status: 429, message: "too many tokens" })).toBe(
+      "RATE_LIMITED",
+    );
+    expect(
+      classifyError(
+        Object.assign(
+          new Error(
+            "Throttling error: Too many tokens. Try again with a smaller prompt.",
+          ),
+          { status: 400 },
+        ),
+      ),
+    ).toBe("UNKNOWN");
+    expect(classifyError(new Error("Rate limit reached for requests"))).toBe(
+      "UNKNOWN",
+    );
+  });
 });

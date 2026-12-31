@@ -2,8 +2,8 @@
  * 自动化重试纯函数（批3A，spec docs/design/automation-scheduled-tasks.md
  * §6-4）：60s 固定冷却 → 指数退避（60/180/540s），并按 classifyError
  * （./error-classify.ts）错误分类区分可重试面——网络/限流/超时/未知等
- * 瞬时态重试；AUTH_FAILED/MODEL_NOT_FOUND/IMAGE_UNSUPPORTED 配置类
- * 不重试（重试无益：本机三元组 workspace/model/graph_missing 走
+ * 瞬时态重试；AUTH_FAILED/MODEL_NOT_FOUND/IMAGE_UNSUPPORTED/CONTEXT_OVERFLOW
+ * 配置类不重试（重试无益：本机三元组 workspace/model/graph_missing 走
  * failRun 停调度先例，不在此面）。双端调度器（桌面/server）同构消费。
  */
 
@@ -24,6 +24,8 @@ const CONFIG_ERROR_CODES = new Set([
   "AUTH_FAILED",
   "MODEL_NOT_FOUND",
   "IMAGE_UNSUPPORTED",
+  // 请求超出模型上下文窗口（CH14）：窗口不会自己变大，重试无益
+  "CONTEXT_OVERFLOW",
 ]);
 
 /** 错误码可重试判定：配置类 false；网络/限流/超时/UNKNOWN 及未收录码

@@ -40,6 +40,13 @@ describe("isRetryableErrorCode 可重试面（classifyError 分类）", () => {
     expect(isRetryableErrorCode("MODEL_NOT_FOUND")).toBe(false);
     expect(isRetryableErrorCode("IMAGE_UNSUPPORTED")).toBe(false);
   });
+  it("上下文溢出（CONTEXT_OVERFLOW）→ 不重试：窗口不会自己变大，重试无益", () => {
+    expect(isRetryableErrorCode("CONTEXT_OVERFLOW")).toBe(false);
+    expect(isRetryableErrorCode("context_overflow")).toBe(false);
+    expect(isRetryableRunError("CONTEXT_OVERFLOW: prompt is too long")).toBe(
+      false,
+    );
+  });
   it("大小写不敏感；未收录码（interrupted/graph_disabled/附件解析等遗留码）默认可重试——保留既有重试行为", () => {
     expect(isRetryableErrorCode("auth_failed")).toBe(false);
     expect(isRetryableErrorCode("network")).toBe(true);

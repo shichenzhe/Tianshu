@@ -38,6 +38,11 @@ export * from "./history-truncate";
 export * from "./tool-output-trim";
 export * from "./param-merge";
 export * from "./error-classify";
+// 会话压缩加固批 3（2026-12-31，CH14 / CH15）：上下文溢出识别（各家上游溢出
+// 文案的模式表，逐条取自 pi；先排除限流类）与首步溢出判据（未中止 + 溢出
+// 码 + 零可见块）——classifyError 与两端回合编排器同源消费；零运行时依赖
+// （只引协议包类型）
+export * from "./context-overflow";
 export * from "./time-context";
 // B4 批 Task 3（前缀稳定改造）：requestContext 后移装配（appendRequestContext，
 // 接替已删除的 mergeRequestSystem——图编排快照注最后一条 user 消息尾部文本块）

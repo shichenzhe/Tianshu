@@ -290,7 +290,7 @@
     "MERMAID_PNG_CANVAS_UNAVAILABLE": "当前环境不支持画布导出",
     "APPROVAL_RESUME_FAILED": "审批决议续跑失败，请稍后重试或直接发送新消息",
     "UNKNOWN": "未知错误",
-    "CONTEXT_OVERFLOW": "上下文超出模型的窗口，本次请求没有完成。可以 /compact 压缩会话、缩短这条消息或附带的文件，或换用上下文窗口更大的模型",
+    "CONTEXT_OVERFLOW": "上下文超出模型的窗口，本次请求没有完成。可以 /compact 压缩会话、缩短这条消息或附带的文件，换用上下文窗口更大的模型，或检查该模型的上下文窗口设置是否小于实际值",
     "RUN_DECISION_REQUIRED": "挂起的运行须先做出审批决议（通过/拒绝）才能恢复",
     "RUN_NOT_INTERRUPTED": "仅挂起（等待审批）的运行可携带审批决议",
     "RUN_DECISION_INVALID": "审批决议格式无效（须为通过/拒绝布尔值）",
@@ -331,7 +331,7 @@
       "ineffective": "工具定义、系统提示词与输出上限占了大半窗口：可精简工具组与系统提示词，或换用上下文窗口更大的模型",
       "notNeeded": "没有可压缩的内容：最后一轮总是按原文保留——对话不长，或上次压缩之后还没有新的对话",
       "overflowRecovered": "更早的对话已被摘要替代，最近的对话按原文保留",
-      "overflowStopped": "可以 /compact 压缩会话后重新发送，或缩短这条消息"
+      "overflowStopped": "自动压缩已暂停：手动 /compact 压缩成功后恢复。也可以缩短这条消息后重新发送"
     }
   },
   "settings": {

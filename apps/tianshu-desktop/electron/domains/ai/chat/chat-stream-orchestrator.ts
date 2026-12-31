@@ -113,6 +113,8 @@ export interface StreamDeps {
    *  压缩轮留到结算结束（槽位由本流持有，清理归调用方）、其余轮次在此释放 */
   onStreamEnd(sessionId: number): void;
   accumulateSnapshot(sessionId: number, chunk: ChatStreamChunk): void;
+  /** chunk 发射口（主进程 → 界面 / 被控面订阅方）。静默的压缩轮（CH15 首步溢出
+   *  恢复用）由服务层换成不发的发射口——编排器不区分，落库 / 转录钩子照旧 */
   emit(sessionId: number, chunk: ChatStreamChunk): void;
   appendMessage(params: AppendMessageParams): Promise<unknown>;
   /** 作废本会话未决审批 + 确认卡（终态清理面） */
@@ -151,7 +153,10 @@ export interface TurnResult {
   aborted: boolean;
   /** 首步溢出暂挂（CH15）：结局交回服务层——压缩成功就重跑本回合，否则按下面两个之一收尾 */
   overflowHeld?: {
-    /** 照普通错误轮收尾：落 assistant 错误行、推终态 error（不 quiet） */
+    /** 照普通错误轮收尾：落 assistant 错误行、推终态 error（不 quiet）。暂挂轮的
+     *  turn_end 在编排器收尾时就落了（先于其后的 compact_boundary——行序要求），
+     *  其后的 fail() 才落错误行，所以这条 turn_end 不带 assistantMessageId
+     *  （留痕不会回补；assistantMessageId 目前没有消费方，接受现状） */
     fail: () => Promise<void>;
     /** 用户在恢复途中按了停止：不落行，推终态 finish */
     stop: () => void;

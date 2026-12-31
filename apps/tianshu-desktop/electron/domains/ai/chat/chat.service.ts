@@ -1581,21 +1581,24 @@ export default class ChatService {
    * 首步溢出恢复（CH15）：暂挂的回合先走一次压缩轮，再按结局结算——成功 → 发
    * 提示并重跑本回合；被停止 → 暂挂轮以 finish 收尾并提示（不重跑）；失败 /
    * 没有可摘要的内容（skipped：用户这条消息本身就超窗时保留窗口至少保留最后
-   * 一轮，没有可摘要的行）→ 照常报 CONTEXT_OVERFLOW。恢复段全程持有中止槽位
-   * ——首段结束时回合包装已释放，本函数头一句同步重注册（从释放到重新持有之间
-   * 不插任何 await；槽位已被并发流接管时不覆盖）；重跑成功后槽位由回合包装的
-   * 常规路径释放，这里的 finally 幂等。压缩轮走 trigger auto 但不经自动压缩
-   * 结算（不记退避 / 暂停 / 冷却、不发失败提示）——它是这一条消息的恢复动作，
-   * 不是预算探测触发的自动压缩
+   * 一轮，没有可摘要的行）→ 照常报 CONTEXT_OVERFLOW。「停止」落在摘要完成之后、
+   * 提交压缩态的窗口里时压缩已经成功（压缩态保留、不回滚），但用户不要回答
+   * ——同样按被停止收尾，不发恢复提示、不重跑。恢复段全程持有中止槽位——首段
+   * 结束时回合包装已释放，本函数头一句同步重注册（从释放到重新持有之间不插
+   * 任何 await；槽位已被并发流接管时不覆盖）；重跑成功后槽位由回合包装的常规
+   * 路径释放，这里的 finally 幂等。压缩轮走 trigger auto 但不经自动压缩结算
+   * （不记退避 / 暂停 / 冷却、不发失败提示）——它是这一条消息的恢复动作，不是
+   * 预算探测触发的自动压缩
    */
   private async recoverOverflow(run: OverflowRecovery): Promise<void> {
     const { turn, userId, sender, abort, held } = run;
     this.holdAbortSlot(turn.sessionId, abort);
     try {
       const outcome = await this.autoCompactRound(turn, userId, sender, abort);
-      if (outcome.kind === "success") {
+      if (outcome.kind === "success" && !abort.signal.aborted) {
         await this.rerunAfterOverflow(run);
-      } else if (outcome.kind === "aborted") {
+      } else if (outcome.kind === "aborted" || outcome.kind === "success") {
+        // 压缩轮被停止，或压缩成功但提交窗口里被停止：finish + 被停止提示
         held.stop();
         this.emit(turn.sessionId, OVERFLOW_RECOVER_STOPPED_NOTICE);
       } else {
@@ -1703,8 +1706,9 @@ export default class ChatService {
       return await this.compactRound(sessionId, userId, sender, abort, "auto");
     } catch (e) {
       this.holdAbortSlot(sessionId, abort);
-      // 异常折成失败判定：结算处会记一条摘要日志并发失败提示，原发送继续
-      Log.warn("自动压缩轮异常,已折成失败判定并提示,原发送继续", e);
+      // 异常折成失败判定交调用方结算（自动压缩路径发失败提示、首步溢出的恢复
+      // 路径照常报溢出错误），原流程继续
+      Log.warn("自动压缩轮异常,已折成失败判定交调用方结算,原流程继续", e);
       return exceptionVerdict(e);
     }
   }

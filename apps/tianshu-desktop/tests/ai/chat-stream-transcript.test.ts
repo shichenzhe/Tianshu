@@ -623,6 +623,23 @@ describe("streamAndPersist 首步溢出暂挂（CH15）", () => {
     expect(emittedChunks(deps)).toStrictEqual([[12, overflowTerminal]]);
   });
 
+  it("暂挂轮 fail() 落行的 durationMs 是模型调用本身的耗时——不含其后的压缩耗时", async () => {
+    // 只假造 Date（定时器照旧）：耗时在结果到手时记定，压缩轮之后再 fail() 也不变
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(100_000);
+      const deps = hold(overflowResult);
+      const result = await streamAndPersist(deps, 12, 1, new AbortController());
+      vi.setSystemTime(160_000);
+      await result.overflowHeld!.fail();
+      expect(deps.appendMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ durationMs: 0 }),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("stop()：不落行、推 finish；之后的 fail() 是 no-op", async () => {
     const deps = hold(overflowResult);
     const result = await streamAndPersist(deps, 12, 1, new AbortController());

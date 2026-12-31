@@ -419,6 +419,10 @@ export async function streamAndPersist(
     }
     const result = await run.result;
 
+    // 本轮模型调用的耗时（落 assistant 行用）：结果到手时记定——首步溢出暂挂轮
+    // 的 fail() 要到压缩轮之后才落行，按调用时算会把整段压缩耗时记进去
+    const turnDurationMs = Date.now() - startedAt;
+
     // 首步溢出暂挂（CH15）：调用方声明接手，且未中止 + 错误码 CONTEXT_OVERFLOW +
     // 零可见块——模型在第一步就被拒，一个字没出、也没调过工具，重跑没有重复
     // 动作的风险；已产出内容 / 已中止的回合照普通错误轮
@@ -453,7 +457,7 @@ export async function streamAndPersist(
           modelId: ctx.modelId,
           assistantId: ctx.session.assistantId ?? undefined,
           error: errorMessage,
-          durationMs: Date.now() - startedAt,
+          durationMs: turnDurationMs,
         } satisfies AppendMessageParams),
       );
     let savedMessageId: number | undefined;

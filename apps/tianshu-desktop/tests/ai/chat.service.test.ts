@@ -5208,6 +5208,48 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
       }
     });
 
+    it("压缩成功后、提交压缩态的窗口里才落下的停止：不发恢复提示、不重跑——与被停止同一个结局，压缩态保留", async () => {
+      const made = makeAutoService();
+      made.setModelRow(200000);
+      prismaStub.messages = longTurn();
+      useHistoryDb(made);
+      commitIntoSession(made.sessions);
+      // 摘要轮已正常收尾（结局判成功），「停止」落在提交压缩态的 I/O 窗口里
+      const commit = made.sessions.updateSummary.getMockImplementation()!;
+      made.sessions.updateSummary.mockImplementation(async (...args) => {
+        await commit(...args);
+        await made.service.stop(1);
+      });
+      const model = useScriptedTurns(overflowTurn(), "摘要正文");
+      // 每个回合起流都构造一次模型：重跑没发生 = 构造次数 = 暂挂轮 + 摘要轮
+      const factory = createChatModel as unknown as Mock;
+      factory.mockClear();
+      const tap = streamTap();
+      try {
+        await sendTooLong(made.service);
+        expect(model.calls).toBe(2);
+        expect(factory).toHaveBeenCalledTimes(2);
+        // 终态序列 = 摘要轮自己的 finish → 暂挂轮的 finish → 被停止提示；没有
+        // 恢复提示、没有 error
+        expect(tap.terminals()).toEqual([
+          "finish",
+          "finish",
+          "notice:CONTEXT_OVERFLOW_RECOVER_STOPPED",
+        ]);
+        expect(tap.errorChunks()).toEqual([]);
+        // 压缩态已提交就保留（它本来就是成功的）：不回滚
+        expect(made.sessions.updateSummary).toHaveBeenCalledTimes(1);
+        expect((await made.sessions.getSession()).summary).toContain(
+          "摘要正文",
+        );
+        expect(directiveRows()).toEqual([AUTO_COMPACT_DIRECTIVE]);
+        expect(prismaStub.messageDeleteMany).not.toHaveBeenCalled();
+        expect(abortSlotHeld(made.service)).toBe(false);
+      } finally {
+        tap.off();
+      }
+    });
+
     it("重跑仍溢出 → 普通错误轮，不再恢复（每次用户发送至多恢复一次）", async () => {
       const made = makeAutoService();
       made.setModelRow(200000);

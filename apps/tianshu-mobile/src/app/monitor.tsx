@@ -20,12 +20,21 @@ import {
 } from "@/store/monitor.store";
 import { useThemeColors } from "@/store/theme";
 
-const SCENES: MonitorSceneFilter[] = ["all", "chat", "graph", "automation"];
+// uitest（AI 判定批 1）：与 @tianshu/protocol MonitorScene 读侧联合同步——
+// CI 每次 push/PR 链式重建 protocol dist，穷举 Record 缺键即编译红（TS2741）
+const SCENES: MonitorSceneFilter[] = [
+  "all",
+  "chat",
+  "graph",
+  "automation",
+  "uitest",
+];
 const SCENE_LABELS: Record<MonitorSceneFilter, string> = {
   all: "sceneAll",
   chat: "sceneChat",
   graph: "sceneGraph",
   automation: "sceneAutomation",
+  uitest: "sceneUitest",
 };
 const TREND_HEIGHT = 72;
 

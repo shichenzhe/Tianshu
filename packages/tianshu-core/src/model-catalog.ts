@@ -499,7 +499,7 @@ const DATE_SUFFIX = /-(20\d{2})-(\d{2})-(\d{2})$/;
  */
 const DATE_SUFFIX_COMPACT = /-(20\d{2})(\d{2})(\d{2})$/;
 
-/** 归一候选序：原值 → 剥冒号 tag → 剥路径前缀 → 剥日期后缀（逐级再试） */
+/** 归一候选序：原值 → 剥冒号 tag → 剥路径前缀 → 剥日期后缀（逐级再试）→ 别名表展开 */
 function candidatesOf(rawModelId: string): string[] {
   const id = rawModelId.trim().toLowerCase();
   if (!id) {
@@ -511,17 +511,24 @@ function candidatesOf(rawModelId: string): string[] {
   if (colon && colon !== id) {
     out.push(colon);
   }
-  // provider 路径前缀：openai/gpt-4o → gpt-4o（vLLM/LiteLLM 风格）
-  const slash = id.includes("/") ? id.slice(id.lastIndexOf("/") + 1) : "";
-  if (slash) {
-    out.push(slash);
-    const slashColon = slash.split(":")[0];
-    if (slashColon && slashColon !== slash) {
-      out.push(slashColon);
-    }
+  out.push(...pathPrefixOf(id));
+  return expandAliases(stripDateSuffixes(out));
+}
+
+/** provider 路径前缀：openai/gpt-4o → gpt-4o（vLLM/LiteLLM 风格），剥完再试一次冒号 tag */
+function pathPrefixOf(id: string): string[] {
+  if (!id.includes("/")) {
+    return [];
   }
-  // 日期后缀：OpenAI 形 + Anthropic 快照紧凑形（各试一次，互斥）
-  for (const base of [...out]) {
+  const slash = id.slice(id.lastIndexOf("/") + 1);
+  const slashColon = slash.split(":")[0];
+  return slashColon && slashColon !== slash ? [slash, slashColon] : [slash];
+}
+
+/** 日期后缀：对已有候选各试一次 OpenAI 形与 Anthropic 快照紧凑形（互斥），剥出的基座 id 追加在后 */
+function stripDateSuffixes(candidates: string[]): string[] {
+  const out = [...candidates];
+  for (const base of candidates) {
     if (DATE_SUFFIX.test(base)) {
       out.push(base.replace(DATE_SUFFIX, ""));
     }
@@ -529,8 +536,13 @@ function candidatesOf(rawModelId: string): string[] {
       out.push(base.replace(DATE_SUFFIX_COMPACT, ""));
     }
   }
-  // 别名表逐候选展开（claude-3-5-sonnet → …-latest）
-  for (const base of [...out]) {
+  return out;
+}
+
+/** 别名表逐候选展开（claude-3-5-sonnet → …-latest），同一别名只加一次 */
+function expandAliases(candidates: string[]): string[] {
+  const out = [...candidates];
+  for (const base of candidates) {
     const aliased = ALIASES[base];
     if (aliased && !out.includes(aliased)) {
       out.push(aliased);
@@ -635,8 +647,9 @@ export function contextWindowHintOf(
  * 远端模型清单 → 覆盖层条目（C4 host 侧拉取后注册的纯映射，桌面/server
  * 单份共用）：每个 id 落存在性条目（{} —— /v1/models 不回价格/能力，仅
  * 标记「该 id 在此 provider 有效」），上游透出窗口提示字段时携带
- * contextWindow（vLLM/LM Studio/Gemini 系有值——lookup 时字段级叠加静态
- * 表，未知 id 即得真实窗口而非 DEFAULT 兜底）。
+ * contextWindow（vLLM/LM Studio/Gemini 系有值，Anthropic Models API 的
+ * `max_input_tokens` 也在列——CW6；lookup 时字段级叠加静态表，未知 id 即得
+ * 真实窗口而非 DEFAULT 兜底）。
  */
 export function catalogOverlayFromRemoteModels(
   models: ReadonlyArray<{ modelId: string; contextWindow?: number }>,

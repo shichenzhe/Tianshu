@@ -277,6 +277,38 @@ describe("Anthropic Models API 的窗口字段（CW6）", () => {
       1_000_000,
     );
   });
+
+  it("字段 → 覆盖层注册 → 查找的串联：/v1/models 行的 max_input_tokens 经 catalogOverlayFromRemoteModels 注册后，未收录 id 得真实窗口", () => {
+    // 与桌面 connectivity.listRemoteModels / server fetchUpstreamModels 同一条
+    // 映射：contextWindowHintOf 从行里提字段，catalogOverlayFromRemoteModels
+    // 落成覆盖层条目，registerCatalogOverlay 注册，lookupModelCatalog 命中
+    const rows = [
+      { id: "claude-unlisted-9", max_input_tokens: 1_000_000 },
+      { id: "claude-unlisted-9-mini" },
+    ];
+    const overlay = catalogOverlayFromRemoteModels(
+      rows.map((row) => ({
+        modelId: row.id,
+        contextWindow: contextWindowHintOf(row),
+      })),
+    );
+    expect(overlay).toEqual({
+      "claude-unlisted-9": { contextWindow: 1_000_000 },
+      "claude-unlisted-9-mini": {},
+    });
+    registerCatalogOverlay(overlay);
+    // 未收录 id：只有覆盖层能给窗口——静态表没有它，这里不可能是静态命中
+    expect(lookupModelCatalog("claude-unlisted-9")).toEqual({
+      contextWindow: 1_000_000,
+    });
+    expect(effectiveContextWindow("claude-unlisted-9", null, null)).toBe(
+      1_000_000,
+    );
+    // 没有窗口字段的行只落存在性条目：窗口照旧回落 provider 级默认
+    expect(effectiveContextWindow("claude-unlisted-9-mini", null, 8_192)).toBe(
+      8_192,
+    );
+  });
 });
 
 describe("catalogOverlayFromRemoteModels：远端清单 → 覆盖层条目", () => {
@@ -413,23 +445,36 @@ describe("现役 Claude 目录（CW1）", () => {
     });
   });
 
-  it("价格四例（spec §6 表照录）", () => {
-    expect(lookupModelCatalog("claude-opus-5-5")).toMatchObject({
-      priceInPerMTokens: 4,
-      priceOutPerMTokens: 20,
-    });
-    expect(lookupModelCatalog("claude-sonnet-5-5")).toMatchObject({
-      priceInPerMTokens: 2,
-      priceOutPerMTokens: 10,
-    });
-    expect(lookupModelCatalog("claude-fable-5-2")).toMatchObject({
-      priceInPerMTokens: 8,
-      priceOutPerMTokens: 40,
-    });
-    expect(lookupModelCatalog("claude-haiku-5-5")).toMatchObject({
-      priceInPerMTokens: 0.1,
-      priceOutPerMTokens: 0.5,
-    });
+  it("价格 / 窗口 / 能力逐条：spec §6 表驱动的 15 行全量（录错任何一条都红）", () => {
+    // [id, 输入单价, 输出单价]（USD / 1M token）——顺序与 spec §6 的表一致
+    const rows: Array<[string, number, number]> = [
+      ["claude-opus-5-5", 4, 20],
+      ["claude-opus-5", 5, 25],
+      ["claude-opus-4-8", 5, 25],
+      ["claude-opus-4-7", 5, 25],
+      ["claude-opus-4-6", 5, 25],
+      ["claude-sonnet-5-5", 2, 10],
+      ["claude-sonnet-5", 2, 10],
+      ["claude-sonnet-4-6", 3, 15],
+      ["claude-haiku-5-5", 0.1, 0.5],
+      ["claude-fable-5-2", 8, 40],
+      ["claude-mythos-5-2", 8, 40],
+      ["claude-fable-5-1", 10, 50],
+      ["claude-mythos-5-1", 10, 50],
+      ["claude-fable-5", 10, 50],
+      ["claude-mythos-5", 10, 50],
+    ];
+    expect(rows).toHaveLength(15);
+    for (const [id, priceIn, priceOut] of rows) {
+      // toEqual 钉整条：窗口 / 视觉 / 工具 / 两个价格，多出字段也红
+      expect(lookupModelCatalog(id), id).toEqual({
+        contextWindow: 1_000_000,
+        priceInPerMTokens: priceIn,
+        priceOutPerMTokens: priceOut,
+        vision: true,
+        tools: true,
+      });
+    }
   });
 
   it("别名容错：大小写 / provider 路径前缀 / Anthropic 快照日期后缀", () => {

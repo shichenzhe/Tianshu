@@ -751,10 +751,11 @@ describe('ProviderController (e2e)', () => {
           }),
       });
       await post('/provider/fetchModels', { providerId }).expect(200);
-      // 拉取成功 → 目录覆盖层可见（未收录 id 经 max_input_tokens 得真实窗口）
-      expect(lookupModelCatalog('server-claude-x')?.contextWindow).toBe(
-        1_000_000,
-      );
+      // 拉取成功 → 目录覆盖层可见（未收录 id 经 max_input_tokens 得真实窗口；
+      // server-claude-x 不在静态表里，toEqual 钉整条——只有覆盖层能给这个窗口）
+      expect(lookupModelCatalog('server-claude-x')).toEqual({
+        contextWindow: 1_000_000,
+      });
     });
 
     it('test：上游可达即 ok=true；HTTP 非 2xx 即 ok=false', async () => {

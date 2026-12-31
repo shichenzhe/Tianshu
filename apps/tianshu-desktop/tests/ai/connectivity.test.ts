@@ -743,12 +743,15 @@ describe("listRemoteModels 目录覆盖层注册（C4：拉取成功入 overlay�
   });
 
   it("anthropic max_input_tokens 同样入 overlay（v1/models 行形态）", async () => {
+    // 模型 id 用静态表没有的（claude-future-9）：原先用 claude-opus-5-5，它
+    // 在静态表里本来就是 100 万，第二条断言分不清「覆盖层给的」还是「静态表
+    // 给的」；未收录 id 只有覆盖层能给窗口，断言才有区分度
     const stub = stubFetch([
       {
         match: (u) => u.includes("/v1/models"),
         status: 200,
         body: {
-          data: [{ id: "claude-opus-5-5", max_input_tokens: 1_000_000 }],
+          data: [{ id: "claude-future-9", max_input_tokens: 1_000_000 }],
         },
       },
     ]);
@@ -759,11 +762,11 @@ describe("listRemoteModels 目录覆盖层注册（C4：拉取成功入 overlay�
         apiKey: "K",
       });
       expect(models).toEqual([
-        { modelId: "claude-opus-5-5", contextWindow: 1_000_000 },
+        { modelId: "claude-future-9", contextWindow: 1_000_000 },
       ]);
-      expect(lookupModelCatalog("claude-opus-5-5")?.contextWindow).toBe(
-        1_000_000,
-      );
+      expect(lookupModelCatalog("claude-future-9")).toEqual({
+        contextWindow: 1_000_000,
+      });
     } finally {
       stub.restore();
     }

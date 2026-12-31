@@ -89,6 +89,7 @@ vi.mock("@/domains/app-settings/api/settings.api", () => ({
     setRunRetention: vi.fn(async () => undefined),
     getTranscriptRetention: vi.fn(async () => ({ enabled: true, days: 30 })),
     setTranscriptRetention: vi.fn(async () => undefined),
+    getUitestAiJudgment: vi.fn(async () => ({ enabled: false })),
     getAutoLaunch: vi.fn(async () => false),
     getKeepAwake: vi.fn(async () => false),
     storageInfo: vi.fn(async () => ({

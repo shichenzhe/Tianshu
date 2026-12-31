@@ -16,7 +16,8 @@
     "storage": "存储",
     "notification": "通知",
     "webhook": "Webhook 入站",
-    "localFace": "本机被控面"
+    "localFace": "本机被控面",
+    "uitest": "UI 测试"
   },
   "general": {
     "language": "界面语言",
@@ -491,5 +492,10 @@
       "readFailed": "读取文件失败：{{detail}}",
       "matcherIgnored": "该事件不支持 matcher，已忽略"
     }
+  },
+  "uitestAi": {
+    "title": "AI 判定辅助",
+    "desc": "开启后，用例运行产生的页面截图会发送给所选模型服务商，用于视觉复核与 AI 断言判定（AI 断言须开启本开关）。运行结果页的「AI 解释」按钮不受此开关限制。",
+    "saved": "已保存"
   }
 }

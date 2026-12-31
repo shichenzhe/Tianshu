@@ -1223,6 +1223,26 @@ describe("记录文件保留期：getTranscriptRetention / setTranscriptRetentio
   });
 });
 
+// AJ 批 1（T4 挂账顺带闭环）：uitest AI 判定总闸在方法面的直接用例——
+// 坏 patch 经 setUitestAiJudgment 拒绝且不落库（值面纯函数语义由
+// tests/app-settings/uitest-ai-judgment-settings.test.ts 钉），拒绝后
+// get 仍回缺省关
+describe("uitest AI 判定总闸：getUitestAiJudgment / setUitestAiJudgment", () => {
+  it("set：坏 patch 经方法拒绝（UITEST_AI_JUDGMENT_INVALID）且不落库；get 回缺省关", async () => {
+    const service = new SettingsService();
+    await expect(service.setUitestAiJudgment("on")).rejects.toThrow(
+      "UITEST_AI_JUDGMENT_INVALID",
+    );
+    await expect(
+      service.setUitestAiJudgment({ enabled: "yes" }),
+    ).rejects.toThrow("UITEST_AI_JUDGMENT_INVALID");
+    expect(optionRows.has(OPTION_NAMES.uitestAiJudgment)).toBe(false);
+    await expect(service.getUitestAiJudgment()).resolves.toEqual({
+      enabled: false,
+    });
+  });
+});
+
 // RM 批（MF）：画像以记忆文件为真源——settings:getAll 叠加文件值、settings:set 把画像键
 // 分流到记忆文件（spec 2026-12-22 §5.4 / §5.5）
 describe("记忆文件：settings:getAll 叠加 / settings:set 分流", () => {

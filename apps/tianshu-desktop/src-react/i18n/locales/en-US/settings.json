@@ -16,7 +16,8 @@
     "storage": "Storage",
     "notification": "Notifications",
     "webhook": "Webhook Inbound",
-    "localFace": "Local Control Face"
+    "localFace": "Local Control Face",
+    "uitest": "UI Testing"
   },
   "general": {
     "language": "Language",
@@ -491,5 +492,10 @@
       "readFailed": "Failed to read the file: {{detail}}",
       "matcherIgnored": "This event does not support matcher; ignored"
     }
+  },
+  "uitestAi": {
+    "title": "AI judgment assist",
+    "desc": "When enabled, page screenshots captured during test runs are sent to the selected model provider for visual review and AI assertion judgment (AI assertions require this switch). The \"AI explain\" button on run result pages is not restricted by this switch.",
+    "saved": "Saved"
   }
 }

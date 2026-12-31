@@ -34,6 +34,7 @@ import PermissionsGroup from "./PermissionsGroup";
 import StorageGroup from "./StorageGroup";
 import BackupGroup from "./BackupGroup";
 import NotificationsGroup from "./NotificationsGroup";
+import UiTestAiGroup from "./UiTestAiGroup";
 import ShortcutsGroup from "./ShortcutsGroup";
 import ProfileGroup from "./ProfileGroup";
 import MemoryGroup from "./MemoryGroup";
@@ -154,6 +155,9 @@ export default function SettingsDialog({
               </SettingsGroup>
               <SettingsGroup title={t("settings:groups.notification")}>
                 <NotificationsGroup />
+              </SettingsGroup>
+              <SettingsGroup title={t("settings:groups.uitest")}>
+                <UiTestAiGroup />
               </SettingsGroup>
             </div>
           )}

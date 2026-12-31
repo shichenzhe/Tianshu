@@ -51,6 +51,10 @@ export interface TranscriptRetentionSetting {
   days: number;
 }
 
+export interface UitestAiJudgmentSetting {
+  enabled: boolean;
+}
+
 export class SettingsApi {
   /** 全量应用设置键值（option 表 type="app"） */
   static async getAll(): Promise<SettingItem[]> {
@@ -91,6 +95,16 @@ export class SettingsApi {
     patch: Partial<TranscriptRetentionSetting>,
   ): Promise<void> {
     return invoke<void>("settings:setTranscriptRetention", patch);
+  }
+
+  /** uitest AI 判定总闸（缺席 = 缺省关；坏值后端归一关） */
+  static async getUitestAiJudgment(): Promise<UitestAiJudgmentSetting> {
+    return invoke<UitestAiJudgmentSetting>("settings:getUitestAiJudgment");
+  }
+
+  /** 改总闸（enabled 非布尔后端拒绝 UITEST_AI_JUDGMENT_INVALID） */
+  static async setUitestAiJudgment(enabled: boolean): Promise<void> {
+    return invoke<void>("settings:setUitestAiJudgment", { enabled });
   }
 
   /** upsert 单条应用设置 */

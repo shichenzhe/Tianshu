@@ -66,6 +66,23 @@ describe("applyRemoteChunk 纯归并", () => {
     expect(idleRemoteStream().active).toBe(false);
   });
 
+  it("round-end 归并后状态不变", () => {
+    // 过界（会话压缩战线清欠批 4，ST8）是非终态：换气泡与重拉都在 store 层，
+    // 归并函数不动流态——两种 reason 都回同一引用
+    let state = startRemoteStream();
+    state = applyRemoteChunk(state, { type: "text-delta", text: "答" });
+    const before = state;
+    for (const reason of ["compaction", "continuation"] as const) {
+      state = applyRemoteChunk(state, { type: "round-end", reason });
+      expect(state).toBe(before);
+    }
+    // 已收尾的流同径（不复活 active）
+    const idle = idleRemoteStream();
+    expect(
+      applyRemoteChunk(idle, { type: "round-end", reason: "compaction" }),
+    ).toBe(idle);
+  });
+
   it("approval-request 登记 awaiting-approval 条目；后续 tool-update 复用不丢 argSummary", () => {
     let state = startRemoteStream();
     state = applyRemoteChunk(state, {
@@ -229,7 +246,9 @@ describe("mergeRestoredApprovals status 补队合流（审批消费批 Task 4）
     expect(state.approvals).toEqual([]);
     state = mergeRestoredApprovals(state, [restored("r1", "s")]);
     state = mergeRestoredApprovals(state, [restored("r1", "s")]);
-    expect(state.approvals).toEqual([{ toolCallId: "r1", toolName: "write", argSummary: "s" }]);
+    expect(state.approvals).toEqual([
+      { toolCallId: "r1", toolName: "write", argSummary: "s" },
+    ]);
   });
 
   it("合流后活流 chunk 同 id 到达：enqueueApproval 去重不双计（反向竞态面）", () => {

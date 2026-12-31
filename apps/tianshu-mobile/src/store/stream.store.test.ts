@@ -40,6 +40,7 @@ vi.mock("./notify.store", () => ({
 vi.mock("../i18n", () => ({ default: { t: (key: string) => key } }));
 
 import { useStreamStore } from "./stream.store";
+import { startRemoteStream } from "../logic/remote-stream";
 
 /** 伪 transport：只需 request */
 function makeTransport() {
@@ -409,15 +410,11 @@ describe("stream store", () => {
     await useStreamStore.getState().loadHistory(7);
     transport.request.mockClear();
 
-    const accepted = await useStreamStore.getState().startSend(
-      7,
-      "看这个文件",
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      [{ path: "docs/需求.md", content: "# 需求\n\n正文" }],
-    );
+    const accepted = await useStreamStore
+      .getState()
+      .startSend(7, "看这个文件", undefined, undefined, undefined, undefined, [
+        { path: "docs/需求.md", content: "# 需求\n\n正文" },
+      ]);
     expect(accepted).toBe(true);
     expect(transport.request).toHaveBeenCalledWith(
       "POST",
@@ -725,6 +722,204 @@ describe("stream store", () => {
     expect(useStreamStore.getState().bySession[7]?.error).toBe("上游超时详情");
   });
 
+  // —— 过界 chunk（会话压缩战线清欠批 4，ST8）：一次发送对控制端恰是「一段连续
+  //    的发送态 + 一个终态」；round-end 是非终态——只换气泡、不解锁发送 ——
+
+  it("round-end(continuation) 且 sending：live 换成新的一份、sending 不动、重拉 history", async () => {
+    transport.request.mockImplementation(async (_m: string, path: string) =>
+      path === ENDPOINTS.session.getById
+        ? ok(detail(historyMsgs))
+        : ok({ accepted: true }, 202),
+    );
+    await useStreamStore.getState().loadHistory(7);
+    await useStreamStore.getState().startSend(7, "hi");
+    // 首轮回答：思考 / 工具 / 文本都有残留
+    useStreamStore
+      .getState()
+      .applyChunk(7, { type: "reasoning-delta", text: "想" });
+    useStreamStore.getState().applyChunk(7, {
+      type: "tool-update",
+      toolCallId: "t1",
+      toolName: "bash",
+      state: "done",
+    });
+    useStreamStore
+      .getState()
+      .applyChunk(7, { type: "text-delta", text: "首轮回答" });
+    transport.request.mockClear();
+
+    useStreamStore
+      .getState()
+      .applyChunk(7, { type: "round-end", reason: "continuation" });
+
+    // 这一轮的 assistant 行已落库：重拉一次（数实际调用）
+    expect(
+      transport.request.mock.calls.filter(
+        (c) => c[1] === ENDPOINTS.session.getById,
+      ),
+    ).toHaveLength(1);
+    await flush();
+    const e = useStreamStore.getState().bySession[7];
+    expect(e?.sending).toBe(true); // 发送态保持：不解锁
+    expect(e?.live).toEqual(startRemoteStream()); // 换新：上一轮的尾部不残留
+    // 下一轮的增量从空开始（下一个气泡），不与首轮并成一段
+    useStreamStore
+      .getState()
+      .applyChunk(7, { type: "text-delta", text: "续跑" });
+    expect(useStreamStore.getState().bySession[7]?.live.text).toBe("续跑");
+  });
+
+  it("round-end(compaction) 且有在途乐观消息：不重拉 history，乐观消息仍在，live 换新", async () => {
+    transport.request.mockResolvedValue(ok({ accepted: true }, 202));
+    await useStreamStore.getState().startSend(7, "hi");
+    const optimisticId = useStreamStore.getState().bySession[7]?.optimisticId;
+    expect(optimisticId).toBeLessThan(0);
+    useStreamStore
+      .getState()
+      .applyChunk(7, { type: "text-delta", text: "摘要轮的尾部" });
+    transport.request.mockClear();
+
+    useStreamStore
+      .getState()
+      .applyChunk(7, { type: "round-end", reason: "compaction" });
+    await flush();
+
+    expect(transport.request).not.toHaveBeenCalled(); // 不重拉：用户消息尚未落库
+    let e = useStreamStore.getState().bySession[7];
+    expect(e?.sending).toBe(true);
+    expect(e?.history.at(-1)?.id).toBe(optimisticId); // 乐观消息仍在
+    expect(e?.live).toEqual(startRemoteStream()); // 摘要尾部不残留进下一个气泡
+    expect(e?.optimisticId).toBe(optimisticId); // 登记随发送在途
+
+    // 真终态才定稿重拉：乐观消息换成真行、登记清空
+    const persisted = [
+      ...historyMsgs,
+      { id: 4, role: "user", blocks: [{ type: "text", text: "hi" }] },
+      { id: 5, role: "assistant", blocks: [{ type: "text", text: "回答" }] },
+    ];
+    transport.request.mockResolvedValue(ok(detail(persisted)));
+    useStreamStore.getState().applyChunk(7, { type: "finish" });
+    await flush();
+    e = useStreamStore.getState().bySession[7];
+    expect(e?.history).toHaveLength(4);
+    expect(e?.history.every((m) => m.id > 0)).toBe(true);
+    expect(e?.sending).toBe(false);
+    expect(e?.optimisticId).toBeNull();
+  });
+
+  it("round-end(compaction) 且没有在途乐观消息（重新生成发起）：重拉 history", async () => {
+    transport.request.mockImplementation(async (_m: string, path: string) =>
+      path === ENDPOINTS.session.getById
+        ? ok(detail(historyMsgs))
+        : ok({ accepted: true }, 202),
+    );
+    await useStreamStore.getState().loadHistory(7);
+    expect(await useStreamStore.getState().regenerate(7)).toBe(true);
+    expect(useStreamStore.getState().bySession[7]?.optimisticId).toBeNull();
+    useStreamStore
+      .getState()
+      .applyChunk(7, { type: "text-delta", text: "摘要" });
+    transport.request.mockClear();
+
+    useStreamStore
+      .getState()
+      .applyChunk(7, { type: "round-end", reason: "compaction" });
+
+    expect(
+      transport.request.mock.calls.filter(
+        (c) => c[1] === ENDPOINTS.session.getById,
+      ),
+    ).toHaveLength(1);
+    await flush();
+    const e = useStreamStore.getState().bySession[7];
+    expect(e?.sending).toBe(true);
+    expect(e?.live).toEqual(startRemoteStream());
+    expect(e?.history).toHaveLength(2);
+  });
+
+  it("sending 为假：忽略 round-end，live 不动", async () => {
+    transport.request.mockResolvedValue(ok(detail(historyMsgs)));
+    await useStreamStore.getState().loadHistory(7);
+    const before = useStreamStore.getState().bySession[7];
+    transport.request.mockClear();
+
+    // 外部流 / 收尾后迟到的过界：两种 reason 都不误置流态、不重拉
+    useStreamStore
+      .getState()
+      .applyChunk(7, { type: "round-end", reason: "continuation" });
+    useStreamStore
+      .getState()
+      .applyChunk(7, { type: "round-end", reason: "compaction" });
+
+    expect(useStreamStore.getState().bySession[7]).toBe(before); // 零写入
+    expect(transport.request).not.toHaveBeenCalled();
+  });
+
+  // —— 乐观消息登记（ST8 决策依据）：受理前置位，sending 变假的每条路径清空 ——
+
+  it("optimisticId：startSend 受理前置位（请求发出时已登记）；受理失败回滚清空", async () => {
+    let atRequest: number | null | undefined;
+    transport.request.mockImplementation(async (_m: string, path: string) => {
+      if (path === ENDPOINTS.session.send) {
+        atRequest = useStreamStore.getState().bySession[7]?.optimisticId;
+      }
+      return biz("会话已归档");
+    });
+
+    expect(await useStreamStore.getState().startSend(7, "hi")).toBe(false);
+    expect(atRequest).toBeLessThan(0); // 发请求时登记已在
+    const e = useStreamStore.getState().bySession[7];
+    expect(e?.optimisticId).toBeNull();
+    expect(e?.sending).toBe(false);
+  });
+
+  it("optimisticId：sending 变假的每条路径清空——终态 chunk（finish / error）、applySessionError、handleTransportDown", async () => {
+    for (const terminal of [
+      { type: "finish" },
+      { type: "error", errorCode: "PROVIDER_ERROR", message: "x" },
+    ] as const) {
+      transport.request.mockResolvedValue(ok({ accepted: true }, 202));
+      expect(await useStreamStore.getState().startSend(7, "hi")).toBe(true);
+      expect(useStreamStore.getState().bySession[7]?.optimisticId).toBeLessThan(
+        0,
+      );
+      transport.request.mockResolvedValue(ok(detail(historyMsgs)));
+      useStreamStore.getState().applyChunk(7, terminal);
+      expect(useStreamStore.getState().bySession[7]?.optimisticId).toBeNull();
+      await flush(); // 定稿重拉落地，下一段从非发送态起
+    }
+
+    transport.request.mockResolvedValue(ok({ accepted: true }, 202));
+    expect(await useStreamStore.getState().startSend(7, "hi")).toBe(true);
+    useStreamStore.getState().applySessionError(7, "会话已有进行中的请求");
+    expect(useStreamStore.getState().bySession[7]?.optimisticId).toBeNull();
+
+    transport.request.mockResolvedValue(ok({ accepted: true }, 202));
+    expect(await useStreamStore.getState().startSend(7, "hi")).toBe(true);
+    useStreamStore.getState().handleTransportDown(7, "连接中断");
+    const e = useStreamStore.getState().bySession[7];
+    expect(e?.optimisticId).toBeNull();
+    expect(e?.sending).toBe(false);
+  });
+
+  it("optimisticId：editAndResend 受理失败回滚（sending 真 → 假）同样清空", async () => {
+    // 页面在 sending 中不放行编辑重发；store 面不设门，不变量（sending 假 ⇒
+    // 无登记）不依赖页面把守
+    transport.request.mockResolvedValue(ok({ accepted: true }, 202));
+    await useStreamStore.getState().startSend(7, "hi");
+    expect(useStreamStore.getState().bySession[7]?.optimisticId).toBeLessThan(
+      0,
+    );
+
+    transport.request.mockResolvedValue(biz("消息不存在"));
+    expect(await useStreamStore.getState().editAndResend(7, 101, "改写")).toBe(
+      false,
+    );
+    const e = useStreamStore.getState().bySession[7];
+    expect(e?.sending).toBe(false);
+    expect(e?.optimisticId).toBeNull();
+  });
+
   it("applySessionError：置错收尾不重拉（被拒轮次服务端不落库）；乐观消息滤除（fix1）", async () => {
     transport.request.mockResolvedValue(ok({ accepted: true }, 202));
     await useStreamStore.getState().startSend(7, "hi");
@@ -972,9 +1167,7 @@ describe("stream store", () => {
       useStreamStore.getState().bySession[7]?.live.approvals ?? [];
     expect(approvals.map((a) => a.toolCallId)).toEqual(["w1", "r9"]);
     // w1 仅一份（chunk 源为准，不双计）
-    expect(
-      approvals.filter((a) => a.toolCallId === "w1"),
-    ).toHaveLength(1);
+    expect(approvals.filter((a) => a.toolCallId === "w1")).toHaveLength(1);
   });
 
   it("status 业务错/网络失败：静默降级空清单，history 照常成功", async () => {

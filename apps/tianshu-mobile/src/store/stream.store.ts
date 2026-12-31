@@ -46,11 +46,19 @@ export interface ChatMessage {
   durationMs?: number;
 }
 
+/** 过界 chunk 的 reason（协议单源：ChatStreamChunk 的 round-end 一型） */
+type RoundEndReason = Extract<ChatStreamChunk, { type: "round-end" }>["reason"];
+
 export interface SessionStreamState {
   history: ChatMessage[];
   live: RemoteStreamState;
   /** send 202 受理后 true；finish/error chunk、session.error、受理失败 false */
   sending: boolean;
+  /** 在途乐观用户消息的负 id（会话压缩战线清欠批 4，ST8）：startSend 受理前
+   *  置位，sending 变假的每条路径清空。压缩过界（round-end compaction——用户
+   *  消息尚未落库，重拉会把它抹掉）据此决定不重拉；只是「本端这次发送的在途
+   *  乐观消息」的记号，不做内容比对 */
+  optimisticId: number | null;
   /** loadHistory 请求进行中（首屏 loading 态） */
   loading: boolean;
   /** 拉取失败（仅在尚无可渲染历史时展示） */
@@ -102,7 +110,8 @@ interface StreamState {
     messageId: number,
     content: string,
   ): Promise<boolean>;
-  /** message.chunk 事件分发（finish/error 收尾并触发定稿重拉） */
+  /** message.chunk 事件分发（finish/error 收尾并触发定稿重拉；round-end
+   *  过界只换气泡、不解锁发送——ST8） */
   applyChunk(sessionId: number, chunk: ChatStreamChunk): void;
   /** session.error 事件：置错收尾（不重拉——被拒轮次服务端不落库） */
   applySessionError(sessionId: number, message: string): void;
@@ -188,6 +197,7 @@ function blankSession(): SessionStreamState {
     history: [],
     live: idleRemoteStream(),
     sending: false,
+    optimisticId: null,
     loading: false,
     loadError: false,
     error: null,
@@ -300,6 +310,26 @@ export const useStreamStore = create<StreamState>((set, get) => {
     }));
   }
 
+  /**
+   * 过界（会话压缩战线清欠批 4，ST8）：一次发送里的一轮到头了、后面还有轮次
+   * ——非终态。live 换成新的一份（下一个气泡：上一轮的尾部不残留）、sending
+   * 不动（停止键在、发送不可用）。continuation（这一轮的 assistant 行已落库）
+   * 或本会话没有在途乐观消息时重拉 history；压缩过界且乐观消息在途时不重拉
+   * ——用户消息尚未落库，重拉会把它抹掉（压缩指令行 / 摘要行留到终态后的
+   * 定稿重拉）。sending 为假（外部流 / 收尾后迟到）忽略。
+   */
+  function crossRoundEnd(
+    sessionId: number,
+    entry: SessionStreamState,
+    reason: RoundEndReason,
+  ): void {
+    if (!entry.sending) return;
+    patch(sessionId, { live: startRemoteStream() });
+    if (reason === "continuation" || entry.optimisticId == null) {
+      void get().loadHistory(sessionId);
+    }
+  }
+
   return {
     bySession: {},
 
@@ -350,7 +380,9 @@ export const useStreamStore = create<StreamState>((set, get) => {
             : null,
         // sending 中不重置流态（挂载期竞态：send 先于首拉返回，乐观消息/
         // chunk 流以本地为准）；定稿重拉（sending 已 false）自然收口 live
-        ...(prev.sending ? {} : { live: idleRemoteStream(), sending: false }),
+        ...(prev.sending
+          ? {}
+          : { live: idleRemoteStream(), sending: false, optimisticId: null }),
       });
       // P1 未读角标批：成功拉取后以真实消息 max(id) 上报已读（乐观负 id
       //  不参与；空历史无真实 id 不报）——停留期间 finish 定稿重拉覆盖新
@@ -434,6 +466,7 @@ export const useStreamStore = create<StreamState>((set, get) => {
             ],
             live: startRemoteStream(),
             sending: true,
+            optimisticId: optimistic.id,
             error: null,
           },
         },
@@ -444,9 +477,7 @@ export const useStreamStore = create<StreamState>((set, get) => {
         ...(modelId != null ? { modelId } : {}),
         ...(assistantId != null ? { assistantId } : {}),
         ...(imagePaths.length > 0 ? { images: imagePaths } : {}),
-        ...(skillRefs != null && skillRefs.length > 0
-          ? { skillRefs }
-          : {}),
+        ...(skillRefs != null && skillRefs.length > 0 ? { skillRefs } : {}),
         ...(contentRefs != null && contentRefs.length > 0
           ? { contentRefs }
           : {}),
@@ -463,6 +494,7 @@ export const useStreamStore = create<StreamState>((set, get) => {
               history: after.history.filter((m) => m.id !== optimistic.id),
               live: failRemoteStream(after.live, r.message),
               sending: false,
+              optimisticId: null,
               error: r.message,
             },
           },
@@ -474,6 +506,11 @@ export const useStreamStore = create<StreamState>((set, get) => {
     applyChunk: (sessionId, chunk) => {
       const entry = get().bySession[sessionId];
       if (!entry) return; // 未打开会话（含已 clear）：迟到 chunk 丢弃
+      // 过界（ST8）：非终态——只换气泡、不解锁发送；sending 为假忽略
+      if (chunk.type === "round-end") {
+        crossRoundEnd(sessionId, entry, chunk.reason);
+        return;
+      }
       // 新审批（队列中尚无同 toolCallId）→ 后台本地通知（M3）；同 id 重发
       // 仅刷新摘要（enqueueApproval 语义），不重复打扰。live.active 门
       // （M4）：idle 条目（未发送/流已收尾）上的迟到审批 chunk 不通知
@@ -499,6 +536,7 @@ export const useStreamStore = create<StreamState>((set, get) => {
             ...entry,
             live: applyRemoteChunk(entry.live, chunk),
             sending: terminal ? false : entry.sending,
+            optimisticId: terminal ? null : entry.optimisticId,
             // error 收尾：error chunk 置文案（白名单错码映射 i18n——
             // describeChunkError，desktop mapIpcError 同族；未知码原文透传）、
             // finish 清残留（前轮失败不再悬挂）
@@ -530,6 +568,7 @@ export const useStreamStore = create<StreamState>((set, get) => {
             history: entry.history.filter((m) => m.id >= 0),
             live: failRemoteStream(entry.live, message),
             sending: false,
+            optimisticId: null,
             error: message,
           },
         },
@@ -549,6 +588,7 @@ export const useStreamStore = create<StreamState>((set, get) => {
             // 重连（server.connected → loadHistory）重拉对齐真值
             live: failRemoteStream(entry.live, message),
             sending: false,
+            optimisticId: null,
             error: message,
           },
         },
@@ -613,6 +653,7 @@ export const useStreamStore = create<StreamState>((set, get) => {
               history: snapshot ?? cur.history,
               live: idleRemoteStream(),
               sending: false,
+              optimisticId: null,
               error: r.message !== "" ? r.message : null,
             },
           },
@@ -654,6 +695,7 @@ export const useStreamStore = create<StreamState>((set, get) => {
               ...cur,
               live: idleRemoteStream(),
               sending: false,
+              optimisticId: null,
               error: r.message !== "" ? r.message : null,
             },
           },

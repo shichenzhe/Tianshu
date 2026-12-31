@@ -30,6 +30,7 @@ import {
   CHAT_RUNNER_DEPS,
   ChatRunnerService,
 } from 'src/core/chat-runner.service';
+import { AUTO_COMPACT_DIRECTIVE } from 'src/core/chat/compaction-directive';
 import type { AssembledContext } from 'src/core/chat/chat-context-assembly';
 import { HookAuditRecorder } from 'src/core/hooks/hook-audit.recorder';
 import { HOOKS_DEPS, HookService } from 'src/core/hooks/hook.service';
@@ -82,6 +83,15 @@ const specific = (
 
 const say = (delta: string): StepScript => ({
   steps: [{ kind: 'text', delta }],
+});
+
+/** 首步即溢出的脚本步（CH15）：零可见块后上游抛溢出错误（Anthropic 形态） */
+const overflowTurn = (): StepScript => ({
+  steps: [],
+  error: Object.assign(
+    new Error('prompt is too long: 215001 tokens > 200000 maximum'),
+    { status: 400 },
+  ),
 });
 
 /** 造会话并取其工作空间 id（审阅须经会话工作空间口径——指纹含 cwd） */
@@ -432,6 +442,49 @@ describe('聊天链路 × 生命周期 hook（无头端）', () => {
         .filter((run) => run.event === 'SessionStart')
         .map((run) => run.payload.source),
     ).toEqual(['compact']);
+  });
+
+  it('恢复用的压缩轮：PreCompact 的 trigger 是 auto、指令行是自动压缩指令', async () => {
+    const { sessionId, workspaceId } = await seedHookSession(db, dirs);
+    await appendCompactableHistory(db, sessionId);
+    writeHookConfig(['PreCompact', 'UserPromptSubmit', 'SessionStart', 'Stop']);
+    const { hooks, runs } = makeHooks({});
+    await approveAll(hooks, workspaceId);
+    const { runner, model } = makeRunner(
+      [overflowTurn(), say('这是摘要'), say('重跑后的回答')],
+      hooks,
+    );
+    await runner.run({ sessionId, content: '继续' });
+
+    expect(model.calls).toBe(3);
+    // 恢复用的压缩轮：恰评估一次 PreCompact，trigger 是 auto（手动压缩是 manual）
+    const preCompacts = runs.filter((run) => run.event === 'PreCompact');
+    expect(preCompacts).toHaveLength(1);
+    expect(preCompacts[0].payload).toMatchObject({ trigger: 'auto' });
+    // 落库的指令行是自动压缩指令（带 [自动压缩] 前缀），紧跟用户这条消息
+    const userRows = await db.prisma.messageRecord.findMany({
+      where: { sessionId, role: 'user' },
+      orderBy: { id: 'asc' },
+      select: { blocks: true },
+    });
+    const lastUserTexts = userRows
+      .slice(-2)
+      .map(
+        (row) => (JSON.parse(row.blocks) as Array<{ text: string }>)[0].text,
+      );
+    expect(lastUserTexts).toEqual(['继续', AUTO_COMPACT_DIRECTIVE]);
+    // UserPromptSubmit 只在 send() 入口评估一次（重跑不重评）；压缩成功后的
+    // 重跑轮补发 SessionStart(source=compact)
+    expect(runs.filter((run) => run.event === 'UserPromptSubmit')).toHaveLength(
+      1,
+    );
+    expect(
+      runs
+        .filter((run) => run.event === 'SessionStart')
+        .map((run) => run.payload.source),
+    ).toEqual(['resume', 'compact']);
+    // 压缩轮不评估 Stop；重跑轮正常完成照常评估
+    expect(runs.filter((run) => run.event === 'Stop')).toHaveLength(1);
   });
 
   it('没有可摘要的内容的 compact 不触发 PreCompact：前置段跳过（不落指令行、不跑摘要轮）', async () => {

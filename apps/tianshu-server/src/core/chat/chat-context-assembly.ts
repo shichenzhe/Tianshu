@@ -261,25 +261,26 @@ function keptWindowOf(session: SessionRecord): KeptWindow | null {
 
 /**
  * 模型视图的历史读取范围（CH11 保留窗口）：未压缩 = 会话全量；压缩态 = 压缩点
- * 之后 ∪ 保留窗口 (compactedKeptFromId, compactedKeptToId]。窗口的生效判定
- * 单份在 keptWindowOf
+ * 之后 ∪ 保留窗口 (compactedKeptFromId, compactedKeptToId]。窗口由调用方算好
+ * 传入（生效判定单份在 keptWindowOf，与窗口内旧指令行的剔除共用一次求值）
  */
 function modelHistoryWhere(
   session: SessionRecord,
   sessionId: number,
   compacted: boolean,
+  keptWindow: KeptWindow | null,
 ): Prisma.MessageRecordWhereInput {
   if (!compacted) {
     return { sessionId };
   }
   const upToId = session.compactedUpToId ?? 0;
-  const kept = keptWindowOf(session);
-  if (!kept) {
+  if (!keptWindow) {
     return { sessionId, id: { gt: upToId } };
   }
+  const { fromId, toId } = keptWindow;
   return {
     sessionId,
-    OR: [{ id: { gt: upToId } }, { id: { gt: kept.fromId, lte: kept.toId } }],
+    OR: [{ id: { gt: upToId } }, { id: { gt: fromId, lte: toId } }],
   };
 }
 
@@ -392,7 +393,7 @@ export async function assembleChatContext(
   const rows = isSummaryRequest
     ? []
     : await deps.prisma.messageRecord.findMany({
-        where: modelHistoryWhere(session, sessionId, compacted),
+        where: modelHistoryWhere(session, sessionId, compacted, keptWindow),
         orderBy: { id: 'asc' },
         select: { id: true, role: true, blocks: true, error: true },
       });

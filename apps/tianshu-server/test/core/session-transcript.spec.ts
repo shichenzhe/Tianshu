@@ -23,6 +23,7 @@ import {
   parseTranscriptText,
   TRANSCRIPT_MESSAGE_SELECT,
   type CompactBoundaryRecord,
+  type TurnEndRecord,
 } from '@tianshu/core/dist/session-transcript';
 import { ChatRunnerService, runChatStream } from 'src/core/chat-runner.service';
 import { SessionTranscriptService } from 'src/core/session-transcript.service';
@@ -53,6 +54,15 @@ import {
 
 const say = (delta: string): StepScript => ({
   steps: [{ kind: 'text', delta }],
+});
+
+/** 首步即溢出的脚本步（CH15）：零可见块后上游抛溢出错误（Anthropic 形态） */
+const overflowTurn = (): StepScript => ({
+  steps: [],
+  error: Object.assign(
+    new Error('prompt is too long: 215001 tokens > 200000 maximum'),
+    { status: 400 },
+  ),
 });
 
 describe('会话记录无头端接线', () => {
@@ -290,6 +300,74 @@ describe('会话记录无头端接线', () => {
     ]);
     expect(typesOf(session.id).at(-1)).toBe('compact_boundary');
     expect(kindsOf(session.id)).toEqual(['compact', 'compact']);
+  }, 15000);
+
+  it('首步溢出恢复的回合留痕：send(error, CONTEXT_OVERFLOW) → compact → compact_boundary(auto) → regenerate', async () => {
+    const { session } = await seedSession(db, dirs);
+    const seeded = await appendCompactableHistory(db, session.id);
+    const { runner, transcripts } = makeTranscriptRunner([
+      overflowTurn(),
+      say('摘要正文'),
+      say('重跑后的回答'),
+    ]);
+    await runner.run({ sessionId: session.id, content: '这条消息放不下' });
+    // touch 为同会话尾链冲刷屏障（recordCompact 与末次 appendMessage 的 touch
+    // 都是 fire-and-forget，读文件前须等其落盘）
+    await transcripts.touch(session.id);
+    // 行序：文件建立时全量重录既有五行（两轮历史 + 用户这条消息）→ 暂挂轮
+    // （turn_start → turn_end(error)，没有 assistant 行）→ 指令行 → 摘要轮 →
+    // compact_boundary → 重跑轮
+    expect(typesOf(session.id)).toEqual([
+      'session_meta',
+      'user',
+      'assistant',
+      'user',
+      'assistant',
+      'user',
+      'turn_start',
+      'turn_end',
+      'user',
+      'turn_start',
+      'assistant',
+      'turn_end',
+      'compact_boundary',
+      'turn_start',
+      'assistant',
+      'turn_end',
+    ]);
+    expect(kindsOf(session.id)).toEqual(['send', 'compact', 'regenerate']);
+    // 暂挂轮照错误轮留痕：状态 error、带错误码与文案、没有 assistant 行 id；
+    // 其余两轮正常完成
+    const ends = recordsOf(session.id).filter(
+      (record): record is TurnEndRecord => record.type === 'turn_end',
+    );
+    expect(ends.map((end) => end.status)).toEqual([
+      'error',
+      'completed',
+      'completed',
+    ]);
+    expect(ends[0]).toMatchObject({
+      status: 'error',
+      errorCode: 'CONTEXT_OVERFLOW',
+    });
+    expect(ends[0].errorMessage).toContain('prompt is too long');
+    expect(ends[0].assistantMessageId).toBeUndefined();
+    // 边界记 auto（手动压缩是 manual）；保留窗口含用户这条消息（窗口上界）——
+    // 用户行按落序：早期的问题 / 近期的问题 / 这条消息 / 自动压缩指令
+    const rows = await db.prisma.messageRecord.findMany({
+      where: { sessionId: session.id, role: 'user' },
+      orderBy: { id: 'asc' },
+      select: { id: true },
+    });
+    const boundary = recordsOf(session.id).find(
+      (record): record is CompactBoundaryRecord =>
+        record.type === 'compact_boundary',
+    );
+    expect(boundary).toMatchObject({
+      trigger: 'auto',
+      keptFromId: seeded[1].id,
+      keptToId: rows.at(-2)?.id,
+    });
   }, 15000);
 
   it('resumeTurn：turn_start.kind=resume（thread 复用探测轮）', async () => {

@@ -17,7 +17,14 @@ import type { ToolRequestPayload } from '@tianshu/protocol';
 import type { ChatStreamChunk } from '@tianshu/protocol';
 import { ChatRunnerService } from 'src/core/chat-runner.service';
 import { SessionRepository } from 'src/modules/session/session.repository';
-import { ScriptedChatModel } from '../helpers/scripted-chat-model';
+import {
+  ScriptedChatModel,
+  type StepScript,
+} from '../helpers/scripted-chat-model';
+import {
+  AUTO_COMPACT_DIRECTIVE,
+  isCompactDirective,
+} from 'src/core/chat/compaction-directive';
 import { createTestDb, type TestDb } from '../support/test-db';
 import { waitFor } from '../support/wait-for';
 import {
@@ -975,6 +982,461 @@ describe('ChatRunnerService run', () => {
         ).loadFallbackModel(mainRow, 1, []),
       ).resolves.toBeUndefined();
     }, 10000);
+  });
+
+  // ---------- 首步溢出恢复（CH15）：桌面 tests/ai/chat.service.test.ts 同名组的 twin ----------
+
+  /**
+   * 首步溢出恢复（CH15）：用户发送的回合首步即溢出（零可见块 + 错误码
+   * CONTEXT_OVERFLOW）→ 编排器暂挂（不落行、不推终态）→ 服务层走一次压缩轮
+   * （trigger auto、不经手动压缩的结算）→ 成功后发提示、不落新输入重跑本回合
+   * （regenerate、不再暂挂）；失败 / 没有可摘要的内容照常报溢出错误；被停止推
+   * finish + warning 提示。真临时库：落库回写、回滚删行、压缩态写回会话
+   */
+  describe('首步溢出恢复（CH15）', () => {
+    /** 首步溢出的上游报错（Anthropic 形态：HTTP 400 + prompt is too long） */
+    const overflowError = () =>
+      Object.assign(
+        new Error('prompt is too long: 215001 tokens > 200000 maximum'),
+        { status: 400 },
+      );
+    /** 首步即溢出的脚本步：零可见块后上游抛错 */
+    const overflowTurn = (): StepScript => ({
+      steps: [],
+      error: overflowError(),
+    });
+    const say = (delta: string): StepScript => ({
+      steps: [{ kind: 'text', delta }],
+    });
+    /** 终态 chunk 的标签（非终态不出现）：finish / error(quiet):码 / notice:码 */
+    const terminalLabel = (chunk: ChatStreamChunk): string[] =>
+      chunk.type === 'finish'
+        ? ['finish']
+        : chunk.type === 'error'
+          ? [`error${chunk.quiet ? '(quiet)' : ''}:${chunk.errorCode}`]
+          : chunk.type === 'notice'
+            ? [`notice:${chunk.code}`]
+            : [];
+    /** chunk 流的读法：终态序列、用户可见的终态 error（摘要轮自己的 quiet
+     *  error 是压缩轮的收尾，不算在用户回合的账上）、提示、首个命中下标 */
+    const tapOf = (chunks: ChatStreamChunk[]) => ({
+      terminals: () => chunks.flatMap(terminalLabel),
+      errorChunks: () =>
+        chunks.filter((chunk) => chunk.type === 'error' && !chunk.quiet),
+      notices: () => chunks.filter((chunk) => chunk.type === 'notice'),
+      index: (needle: string) =>
+        chunks.findIndex((chunk) => JSON.stringify(chunk).includes(needle)),
+    });
+    /** 待摘要的长历史：一轮超长问答（两条 2 万 CJK 字符——两种计数口径下都超出
+     *  保留窗口预算：seedSession 模型窗口 8192 → 约 2000 token）；用户这条消息
+     *  其后就是末轮，进保留窗口。返回落库行（按落序） */
+    const seedLongTurn = async (
+      sessionId: number,
+    ): Promise<Array<{ id: number }>> => {
+      const script: Array<[string, string]> = [
+        ['user', '巨'.repeat(20000)],
+        ['assistant', '巭'.repeat(20000)],
+      ];
+      const rows: Array<{ id: number }> = [];
+      for (const [role, text] of script) {
+        const blocks = JSON.stringify([{ type: 'text', text }]);
+        rows.push(
+          await db.prisma.messageRecord.create({
+            data: { sessionId, role, blocks },
+            select: { id: true },
+          }),
+        );
+      }
+      return rows;
+    };
+    /** 会话的消息行（按 id 升序） */
+    const rowsOf = (sessionId: number) =>
+      db.prisma.messageRecord.findMany({
+        where: { sessionId },
+        orderBy: { id: 'asc' },
+      });
+    /** 行的首个文本块 */
+    const textOf = (row: { blocks: string }): string =>
+      (JSON.parse(row.blocks) as Array<{ text: string }>)[0].text;
+    /** 本次落的用户行（id 在既有历史之后；压缩指令行除外）的文本 */
+    const userTexts = async (
+      sessionId: number,
+      sinceId: number,
+    ): Promise<string[]> =>
+      (await rowsOf(sessionId))
+        .filter(
+          (row) =>
+            row.id > sinceId &&
+            row.role === 'user' &&
+            !isCompactDirective(textOf(row)),
+        )
+        .map(textOf);
+    /** 落库的压缩指令行的文本 */
+    const directiveTexts = async (sessionId: number): Promise<string[]> =>
+      (await rowsOf(sessionId))
+        .filter((row) => row.role === 'user' && isCompactDirective(textOf(row)))
+        .map(textOf);
+    /** 带错误的 assistant 行 */
+    const errorRows = async (sessionId: number) =>
+      (await rowsOf(sessionId)).filter(
+        (row) => row.role === 'assistant' && !!row.error,
+      );
+    /** 会话行的压缩态四列 */
+    const stateOf = async (sessionId: number) => {
+      const row = await db.prisma.sessionRecord.findUniqueOrThrow({
+        where: { id: sessionId },
+      });
+      return {
+        summary: row.summary,
+        compactedUpToId: row.compactedUpToId,
+        compactedKeptFromId: row.compactedKeptFromId,
+        compactedKeptToId: row.compactedKeptToId,
+      };
+    };
+    /** LangChain MessageContent → 纯文本（字符串原样；文本块数组按块拼接） */
+    const fedText = (message: BaseMessage): string =>
+      typeof message.content === 'string'
+        ? message.content
+        : message.content
+            // eslint-disable-next-line @typescript-eslint/no-base-to-string -- 断言取 LangChain MessageContent 的字符串形态（桌面 vitest 无此规则）
+            .map((part) => String((part as { text?: unknown }).text ?? ''))
+            .join('\n');
+    /** 发送一条「放不下」的消息，收回全部 chunk（每个 chunk 另经 side 回调） */
+    const sendTooLong = async (
+      runner: ChatRunnerService,
+      sessionId: number,
+      side?: (chunk: ChatStreamChunk) => void,
+    ): Promise<ChatStreamChunk[]> => {
+      const chunks: ChatStreamChunk[] = [];
+      await runner.run({
+        sessionId,
+        content: '这条消息放不下',
+        onChunk: (chunk) => {
+          chunks.push(chunk);
+          side?.(chunk);
+        },
+      });
+      return chunks;
+    };
+
+    it('首步溢出：不落错误行、没有 error 终态；压缩成功后重跑成功', async () => {
+      const { session } = await seedSession(db, dirs);
+      const seeded = await seedLongTurn(session.id);
+      const { runner, model } = makeRunner(db, dirs, [
+        overflowTurn(),
+        say('摘要正文'),
+        say('重跑后的回答'),
+      ]);
+      const chunks = await sendTooLong(runner, session.id);
+      const tap = tapOf(chunks);
+      expect(model.calls).toBe(3);
+      // 没有 error 终态；终态序列 = 压缩摘要轮自己的 finish → 恢复提示 →
+      // 重跑轮的 finish（用户回合以一次 finish 收尾）
+      expect(tap.errorChunks()).toEqual([]);
+      expect(tap.terminals()).toEqual([
+        'finish',
+        'notice:CONTEXT_OVERFLOW_RECOVERED',
+        'finish',
+      ]);
+      expect(tap.notices()).toEqual([
+        { type: 'notice', code: 'CONTEXT_OVERFLOW_RECOVERED', level: 'info' },
+      ]);
+      // 提示在重跑之前：重跑的回答出现在提示之后
+      expect(tap.index('CONTEXT_OVERFLOW_RECOVERED')).toBeLessThan(
+        tap.index('重跑后的回答'),
+      );
+      // 第 3 次调用 = 新摘要 + 用户这条消息（旧的原始历史不在）
+      const rerun = model.callsLog[2].messages;
+      expect(rerun[0].getType()).toBe('system');
+      expect(fedText(rerun[0])).toContain('摘要正文');
+      const fed = rerun.filter((message) => message.getType() !== 'system');
+      expect(fed.map((message) => message.getType())).toEqual(['human']);
+      expect(fedText(fed[0])).toContain('这条消息放不下');
+      expect(fedText(fed[0])).not.toContain('巨');
+      // 用户行只落一次；指令行是自动压缩指令；压缩态一次写入、窗口含用户
+      // 这条消息（窗口 = (长答, 用户这条消息]）
+      expect(await userTexts(session.id, seeded[1].id)).toEqual([
+        '这条消息放不下',
+      ]);
+      expect(await directiveTexts(session.id)).toEqual([
+        AUTO_COMPACT_DIRECTIVE,
+      ]);
+      const userRow = (await rowsOf(session.id))[2];
+      // 压缩点 = 摘要行（本轮落的第三行：用户行、指令行之后）
+      const state = await stateOf(session.id);
+      expect(state.summary).toContain('摘要正文');
+      expect(state.compactedUpToId).toBe((await rowsOf(session.id))[4].id);
+      expect(state.compactedKeptFromId).toBe(seeded[1].id);
+      expect(state.compactedKeptToId).toBe(userRow.id);
+      expect(await errorRows(session.id)).toEqual([]);
+      // 恢复段结束槽位已释放
+      expect(runner.stop(session.id)).toBe(false);
+    }, 20000);
+
+    it('压缩失败 → error 终态一次（CONTEXT_OVERFLOW）、错误行落库、没有 COMPACT_FAILED', async () => {
+      const { session } = await seedSession(db, dirs);
+      const seeded = await seedLongTurn(session.id);
+      const { runner, model } = makeRunner(db, dirs, [
+        overflowTurn(),
+        { steps: [], error: new Error('SUMMARY_BROKEN') },
+      ]);
+      const chunks = await sendTooLong(runner, session.id);
+      const tap = tapOf(chunks);
+      expect(model.calls).toBe(2);
+      // 终态序列 = 摘要轮自己的静默 error → 暂挂轮照普通错误轮推的终态 error
+      expect(tap.terminals()).toEqual([
+        'error(quiet):UNKNOWN',
+        'error:CONTEXT_OVERFLOW',
+      ]);
+      expect(tap.errorChunks()).toHaveLength(1);
+      // 终态 error 不带 quiet、文案是上游原文（与落库行同源）
+      expect(tap.errorChunks()[0]).toEqual({
+        type: 'error',
+        errorCode: 'CONTEXT_OVERFLOW',
+        message: 'prompt is too long: 215001 tokens > 200000 maximum',
+      });
+      // 不发失败提示、不发「不需要压缩」
+      expect(tap.notices()).toEqual([]);
+      // 带错误的 assistant 行恰一条（摘要轮的残文行已随指令行回滚）
+      const errors = await errorRows(session.id);
+      expect(errors).toHaveLength(1);
+      expect(errors[0].blocks).toBe('[]');
+      expect(errors[0].error).toContain('prompt is too long');
+      // 回滚：最终行里没有指令行；用户行照旧；压缩态没写
+      expect(await directiveTexts(session.id)).toEqual([]);
+      expect(await userTexts(session.id, seeded[1].id)).toEqual([
+        '这条消息放不下',
+      ]);
+      expect((await stateOf(session.id)).summary).toBeNull();
+      expect(runner.stop(session.id)).toBe(false);
+    }, 20000);
+
+    it('压缩被停止 → finish + warning 提示，不重跑', async () => {
+      const { session } = await seedSession(db, dirs);
+      const seeded = await seedLongTurn(session.id);
+      const { runner, model } = makeRunner(db, dirs, [
+        overflowTurn(),
+        say('摘要正文'),
+        say('不该重跑'),
+      ]);
+      // 摘要轮的首段文本到达时按「停止」：此刻压缩轮在飞——槽位里就是本流
+      // 重注册的控制器，stop 落得到（槽位空着的话 stop 返回 false、压缩会成功
+      // 并重跑，下面的断言即红）
+      let stopResult: boolean | undefined;
+      const chunks = await sendTooLong(runner, session.id, (chunk) => {
+        if (chunk.type === 'text-delta' && stopResult === undefined) {
+          stopResult = runner.stop(session.id);
+        }
+      });
+      const tap = tapOf(chunks);
+      expect(stopResult).toBe(true);
+      expect(model.calls).toBe(2);
+      // 终态序列 = 摘要轮自己的 finish → 暂挂轮的 finish → 被停止提示；没有 error
+      expect(tap.terminals()).toEqual([
+        'finish',
+        'finish',
+        'notice:CONTEXT_OVERFLOW_RECOVER_STOPPED',
+      ]);
+      expect(tap.notices()).toEqual([
+        {
+          type: 'notice',
+          code: 'CONTEXT_OVERFLOW_RECOVER_STOPPED',
+          level: 'warning',
+        },
+      ]);
+      expect(tap.errorChunks()).toEqual([]);
+      // 没有重跑：库里只有用户行（指令行与摘要行已回滚）、压缩态没写
+      expect(await userTexts(session.id, seeded[1].id)).toEqual([
+        '这条消息放不下',
+      ]);
+      expect(await directiveTexts(session.id)).toEqual([]);
+      expect(await errorRows(session.id)).toEqual([]);
+      expect((await stateOf(session.id)).summary).toBeNull();
+      expect(runner.stop(session.id)).toBe(false);
+    }, 20000);
+
+    it('摘要轮正常收尾后、提交压缩态的窗口里落下的停止：不发恢复提示、不重跑——与被停止同一个结局，压缩态保留', async () => {
+      const { session } = await seedSession(db, dirs);
+      const seeded = await seedLongTurn(session.id);
+      const { runner, model } = makeRunner(db, dirs, [
+        overflowTurn(),
+        say('摘要正文'),
+        say('不该重跑'),
+      ]);
+      // 摘要轮自己的 finish 到达（结局已判成功、压缩态尚未提交）时按「停止」
+      const chunks = await sendTooLong(runner, session.id, (chunk) => {
+        if (chunk.type === 'finish') runner.stop(session.id);
+      });
+      const tap = tapOf(chunks);
+      expect(model.calls).toBe(2);
+      expect(tap.terminals()).toEqual([
+        'finish',
+        'finish',
+        'notice:CONTEXT_OVERFLOW_RECOVER_STOPPED',
+      ]);
+      expect(tap.notices()).toEqual([
+        {
+          type: 'notice',
+          code: 'CONTEXT_OVERFLOW_RECOVER_STOPPED',
+          level: 'warning',
+        },
+      ]);
+      expect(tap.errorChunks()).toEqual([]);
+      // 压缩态已提交就保留（它本来就是成功的）：不回滚
+      const state = await stateOf(session.id);
+      expect(state.summary).toContain('摘要正文');
+      expect(state.compactedKeptFromId).toBe(seeded[1].id);
+      expect(await directiveTexts(session.id)).toEqual([
+        AUTO_COMPACT_DIRECTIVE,
+      ]);
+      expect(await errorRows(session.id)).toEqual([]);
+      expect(runner.stop(session.id)).toBe(false);
+    }, 20000);
+
+    it('重跑仍溢出 → 普通错误轮，不再恢复', async () => {
+      const { session } = await seedSession(db, dirs);
+      await seedLongTurn(session.id);
+      const { runner, model } = makeRunner(db, dirs, [
+        overflowTurn(),
+        say('摘要正文'),
+        overflowTurn(),
+      ]);
+      const chunks = await sendTooLong(runner, session.id);
+      const tap = tapOf(chunks);
+      expect(model.calls).toBe(3);
+      expect(tap.terminals()).toEqual([
+        'finish',
+        'notice:CONTEXT_OVERFLOW_RECOVERED',
+        'error:CONTEXT_OVERFLOW',
+      ]);
+      expect(tap.errorChunks()).toHaveLength(1);
+      expect(tap.notices()).toEqual([
+        { type: 'notice', code: 'CONTEXT_OVERFLOW_RECOVERED', level: 'info' },
+      ]);
+      expect(await errorRows(session.id)).toHaveLength(1);
+      // 成功的压缩不回滚：指令行与摘要行留在库里
+      expect(await directiveTexts(session.id)).toEqual([
+        AUTO_COMPACT_DIRECTIVE,
+      ]);
+      expect((await stateOf(session.id)).summary).toContain('摘要正文');
+      expect(runner.stop(session.id)).toBe(false);
+    }, 20000);
+
+    it('暂挂轮 fail() 落行的 durationMs 只含模型调用耗时——不含其后的压缩耗时', async () => {
+      const { session } = await seedSession(db, dirs);
+      await seedLongTurn(session.id);
+      // 只拨 Date.now（定时器照旧）：摘要轮的文本增量到达时把时钟拨快一分钟——
+      // 耗时在结果到手时记定，压缩轮之后再 fail() 也不变
+      // Date.now 是不依赖 this 的静态方法：先存原函数再 spy，spy 后经它取真实时钟
+      const realNow: () => number = Date.now;
+      let offset = 0;
+      const now: jest.Spied<typeof Date.now> = jest.spyOn(Date, 'now');
+      now.mockImplementation(() => realNow() + offset);
+      const { runner, model } = makeRunner(db, dirs, [
+        overflowTurn(),
+        {
+          steps: [{ kind: 'text', delta: '半截' }],
+          error: new Error('SUMMARY_BROKEN'),
+        },
+      ]);
+      try {
+        await sendTooLong(runner, session.id, (chunk) => {
+          if (chunk.type === 'text-delta') offset += 60_000;
+        });
+        expect(model.calls).toBe(2);
+        const [row] = await errorRows(session.id);
+        expect(row.durationMs).toBeGreaterThanOrEqual(0);
+        expect(row.durationMs).toBeLessThan(60_000);
+      } finally {
+        now.mockRestore();
+      }
+    }, 20000);
+
+    it('单轮会话（没有可摘要的内容）→ 不重跑、不落指令行、照常报错', async () => {
+      const { session } = await seedSession(db, dirs);
+      const { runner, model } = makeRunner(db, dirs, [overflowTurn()]);
+      const chunks = await sendTooLong(runner, session.id);
+      const tap = tapOf(chunks);
+      expect(model.calls).toBe(1);
+      expect(tap.terminals()).toEqual(['error:CONTEXT_OVERFLOW']);
+      expect(tap.errorChunks()).toHaveLength(1);
+      expect(tap.notices()).toEqual([]);
+      expect(await directiveTexts(session.id)).toEqual([]);
+      expect(await errorRows(session.id)).toHaveLength(1);
+      expect(await userTexts(session.id, 0)).toEqual(['这条消息放不下']);
+      expect(runner.stop(session.id)).toBe(false);
+    }, 20000);
+
+    it('已产出内容后溢出不进恢复', async () => {
+      const { session } = await seedSession(db, dirs);
+      await seedLongTurn(session.id);
+      const { runner, model } = makeRunner(db, dirs, [
+        {
+          steps: [{ kind: 'text', delta: '半截回答' }],
+          error: overflowError(),
+        },
+      ]);
+      const chunks = await sendTooLong(runner, session.id);
+      const tap = tapOf(chunks);
+      expect(model.calls).toBe(1);
+      expect(tap.terminals()).toEqual(['error:CONTEXT_OVERFLOW']);
+      expect(tap.notices()).toEqual([]);
+      const errors = await errorRows(session.id);
+      expect(errors).toHaveLength(1);
+      expect(textOf(errors[0])).toBe('半截回答');
+      expect(errors[0].error).toContain('prompt is too long');
+      expect(await directiveTexts(session.id)).toEqual([]);
+    }, 20000);
+
+    it('非 send 轮不进恢复', async () => {
+      // 重新生成的回合首步溢出是普通错误轮（regenerate 路径）
+      const { session } = await seedSession(db, dirs);
+      await seedLongTurn(session.id);
+      const { runner, model } = makeRunner(db, dirs, [
+        say('第一版'),
+        overflowTurn(),
+      ]);
+      await runner.run({ sessionId: session.id, content: '问题' });
+      const chunks: ChatStreamChunk[] = [];
+      await runner.regenerate({
+        sessionId: session.id,
+        onChunk: (chunk) => chunks.push(chunk),
+      });
+      expect(model.calls).toBe(2);
+      expect(tapOf(chunks).terminals()).toEqual(['error:CONTEXT_OVERFLOW']);
+      expect(tapOf(chunks).notices()).toEqual([]);
+      expect(await directiveTexts(session.id)).toEqual([]);
+      expect(await errorRows(session.id)).toHaveLength(1);
+      expect(runner.stop(session.id)).toBe(false);
+    }, 20000);
+
+    it('恢复用的压缩轮前置段抛错 → 折成失败判定：照常报溢出错误、不外抛、槽位已释放', async () => {
+      const { session } = await seedSession(db, dirs);
+      const seeded = await seedLongTurn(session.id);
+      const { runner, model } = makeRunner(db, dirs, [
+        overflowTurn(),
+        say('不该被调用'),
+      ]);
+      // 前置段装配抛错（如 NO_MODEL）：只有恢复用的压缩轮经前置段——首段不经
+      jest
+        .spyOn(
+          runner as unknown as { prepareCompaction: () => Promise<unknown> },
+          'prepareCompaction',
+        )
+        .mockRejectedValue(new Error('NO_MODEL'));
+      const chunks = await sendTooLong(runner, session.id);
+      const tap = tapOf(chunks);
+      expect(model.calls).toBe(1);
+      expect(tap.terminals()).toEqual(['error:CONTEXT_OVERFLOW']);
+      expect(tap.errorChunks()).toHaveLength(1);
+      expect(tap.notices()).toEqual([]);
+      expect(await directiveTexts(session.id)).toEqual([]);
+      expect(await errorRows(session.id)).toHaveLength(1);
+      expect(await userTexts(session.id, seeded[1].id)).toEqual([
+        '这条消息放不下',
+      ]);
+      expect(runner.stop(session.id)).toBe(false);
+    }, 20000);
   });
 });
 

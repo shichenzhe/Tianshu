@@ -16,7 +16,10 @@ import {
   CHAT_RUNNER_DEPS,
   ChatRunnerService,
 } from 'src/core/chat-runner.service';
-import { COMPACT_DIRECTIVE } from 'src/core/chat/compaction-directive';
+import {
+  AUTO_COMPACT_DIRECTIVE,
+  COMPACT_DIRECTIVE,
+} from 'src/core/chat/compaction-directive';
 import { HookService } from 'src/core/hooks/hook.service';
 import type { ProviderRuntimeInfo } from 'src/core/provider/model-factory';
 import { EventModule } from 'src/modules/event/event.module';
@@ -1238,6 +1241,91 @@ describe('session/compact + session/polish (A9 会话内工具批)', () => {
         'type',
       ]);
     }, 15000);
+
+    /** 终态 chunk 的标签（非终态为空串）：finish / error(quiet):码 / notice:码 */
+    const terminalLabel = (chunk: ChatStreamChunk): string =>
+      chunk.type === 'finish'
+        ? 'finish'
+        : chunk.type === 'error'
+          ? `error${chunk.quiet ? '(quiet)' : ''}:${chunk.errorCode}`
+          : chunk.type === 'notice'
+            ? `notice:${chunk.code}`
+            : '';
+    /** 首步溢出的上游报错（Anthropic 形态：HTTP 400 + prompt is too long） */
+    const overflowError = () =>
+      Object.assign(
+        new Error('prompt is too long: 215001 tokens > 200000 maximum'),
+        { status: 400 },
+      );
+
+    it('POST /session/send 首步溢出后自动恢复：message.chunk 流里 notice 在重跑文本之前、终态序列 = finish → notice → finish、没有 error；会话行的保留窗口含用户这条消息', async () => {
+      const { session, model } = await seedSession(db, makeDirs());
+      // 待摘要的长历史（大窗口下）：一轮超大问答——早期轮待摘要；用户这条
+      // 消息其后就是末轮，进保留窗口
+      await seedWithWideWindow(session.id, model.id, [
+        ['user', `早期的大问题 ${HUGE}`],
+        ['assistant', '早期的大回答'],
+      ]);
+      activeModel = new ScriptedChatModel([
+        { steps: [], error: overflowError() },
+        { steps: [{ kind: 'text', delta: '新摘要内容' }] },
+        { steps: [{ kind: 'text', delta: '答' }] },
+      ]);
+
+      await post('/session/send', {
+        sessionId: session.id,
+        content: '问题二',
+      }).expect(202);
+      await waitSessionUpdated(session.id);
+
+      // 三次模型调用：溢出、摘要轮、重跑轮
+      expect(activeModel.calls).toBe(3);
+      const chunks = chunksOf(session.id);
+      // 终态序列 = 压缩摘要轮自己的 finish → 恢复提示 → 重跑轮的 finish；
+      // 没有 error（摘要轮成功，没有静默 error）、没有 session.error
+      expect(chunks.map(terminalLabel).filter((label) => label !== '')).toEqual(
+        ['finish', 'notice:CONTEXT_OVERFLOW_RECOVERED', 'finish'],
+      );
+      expect(chunks.filter((chunk) => chunk.type === 'error')).toEqual([]);
+      expect(events.some((e) => e.type === 'session.error')).toBe(false);
+      // 提示在重跑文本之前
+      const chunkIndex = (needle: string) =>
+        chunks.findIndex((chunk) => JSON.stringify(chunk).includes(needle));
+      expect(chunkIndex('CONTEXT_OVERFLOW_RECOVERED')).toBeLessThan(
+        chunkIndex('"答"'),
+      );
+      // 重跑轮按新摘要读历史：system 带新摘要，模型历史 = 保留窗口（只有
+      // 用户这条消息）
+      const rerun = activeModel.callsLog[2].messages;
+      expect(textOf(rerun[0].content)).toContain(
+        '【此前对话摘要】\n新摘要内容',
+      );
+      expect(rerun.slice(1).map((message) => message.getType())).toEqual([
+        'human',
+      ]);
+      expect(textOf(rerun[1].content)).toContain('问题二');
+      // 压缩态：窗口 = (长答, 用户这条消息]、压缩点 = 摘要行；落库的指令行是
+      // 自动压缩指令（恰一条）
+      const rows = await db.prisma.messageRecord.findMany({
+        where: { sessionId: session.id },
+        orderBy: { id: 'asc' },
+        select: { id: true, role: true, blocks: true },
+      });
+      const state = await compactionStateOf(session.id);
+      expect(state.summary).toContain('新摘要内容');
+      expect(state.compactedUpToId).toBe(rows[4].id);
+      expect(state.compactedKeptFromId).toBe(rows[1].id);
+      expect(state.compactedKeptToId).toBe(rows[2].id);
+      expect(rows[2].role).toBe('user');
+      expect(textsOf(rows[2].blocks)).toEqual(['问题二']);
+      expect(
+        rows.filter(
+          (row) =>
+            row.role === 'user' &&
+            textsOf(row.blocks)[0] === AUTO_COMPACT_DIRECTIVE,
+        ),
+      ).toHaveLength(1);
+    }, 20000);
 
     it('中止：不回填、旧压缩态保留、本轮落的行回滚', async () => {
       const { session, model } = await seedSession(db, makeDirs());

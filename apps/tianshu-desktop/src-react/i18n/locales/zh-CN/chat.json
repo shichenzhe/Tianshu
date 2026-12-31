@@ -53,6 +53,7 @@
     "sceneChat": "对话",
     "sceneGraph": "工作流",
     "sceneAutomation": "自动化",
+    "sceneUitest": "UI 测试",
     "todayInputTokens": "今日输入 Token",
     "todayOutputTokens": "今日输出 Token",
     "todayLlmCalls": "今日 LLM 轮次",

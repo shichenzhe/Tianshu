@@ -162,7 +162,7 @@ const versionRowCount = (): number =>
 describe.skipIf(!Database)(
   "v24 迁移（uitest AI 判定：复核结论两列 + 诊断一列，真库重放）",
   () => {
-    it("v23 存量库升级恰一步（v24）：三列落库、注册表 id 钉死", async () => {
+    it("v23 存量库升级恰一步（v24）：三列落库、存量行不回填、注册表 id 钉死", async () => {
       expect(MIGRATIONS.find((m) => m.version === TARGET)?.id).toBe(
         "uitest-ai-judgment",
       );
@@ -175,11 +175,26 @@ describe.skipIf(!Database)(
       }
       expect(columnNames("testRun")).not.toContain(DIAGNOSIS_COLUMN);
 
+      // 升级路径的存量数据：在 v24 步骤执行**前**种一行 testRun（NOT NULL
+      // 必需列同第二个用例的 INSERT 形态）——升级后断言它的 diagnosisText
+      // 保持 NULL。「只加列不回填」由此真实验证：第二个用例的种子行是达
+      // v24 之后才插入的，v24 步骤不会再跑它、NULL 断言平凡成立；这里把
+      // 种子挪到升级前，将来有人给 ensureUitestAiJudgment 加回填
+      // UPDATE 时本断言会红
+      realDb.current.exec(
+        "INSERT INTO testRun (id, caseId, triggerType, status, stepsSnapshotJson) VALUES (1, 1, 'replay', 'failed', '[]')",
+      );
+
       await runMigrations(TARGET, RUNNABLE);
       for (const name of REVIEW_COLUMNS) {
         expect(columnNames("testStepResult")).toContain(name);
       }
       expect(columnNames("testRun")).toContain(DIAGNOSIS_COLUMN);
+      // 升级前就在的存量行：diagnosisText 不被回填（NULL = 无诊断）
+      const legacy = realDb.current
+        .prepare("SELECT diagnosisText FROM testRun WHERE id = 1")
+        .get() as { diagnosisText: string | null };
+      expect(legacy.diagnosisText).toBeNull();
       expect(currentVersion()).toBe(TARGET);
     });
 

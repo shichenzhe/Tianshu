@@ -194,6 +194,10 @@
 - LangChain 多模态消息的具体 content 形态按 `blocks-to-messages.ts` 实测为准（data URL vs provider 特定形态）。
 - E2E 假模型的注入路径（通道层注入 vs 环境变量开关）按桌面 uitest E2E 脚本既有结构择近。
 
-## 11. 执行期补充
+## 11. 执行期补充（批 1，2026-12-31 落地）
 
-（落地后在此逐条记录与设计的出入，含勘误。当前为空。）
+与本设计的出入（实现以本小节为准；裁定全文见计划 `docs/superpowers/plans/2026-12-31-uitest-llm-judgment-batch1.md` 的「与设计的出入」）：
+
+1. **AJ1 `modelId` 是 model 表行 id（正整数），非字符串**（§5.1 AJ1 原文 `modelId?: string` 勘误）：实现为 `UitestAiJudgmentConfig` 的 `review.modelId?: number` / `assertModelId?: number`（zod `z.number().int().min(1).optional()`）——与 `workspace.defaultModelId` / `resolveHandoverModel` 候选链同口径（行 id），字符串模型名形态不可用。
+2. **AJ5 落位为设置弹窗通用页的「UI 测试」组**（§5.1 AJ5 原文「设置页新增『UI 测试』分组」）：实际入口是 `SettingsDialog.tsx` 通用分支下的新组 `UiTestAiGroup.tsx`（照 `transcriptsRetention` 先例的分组形态），非独立 nav 页；开关文案明示「开启后，用例运行产生的截图将发送给所选模型服务商」。
+3. **读侧 `MonitorScene` 联合扩展并入批 1**（裁定 3「协议本期不动」的边界处理——按「不动协议端点 / capability 面」理解，纯类型联合对齐算批 1 范围；T2 收尾裁定）：core 写侧（AJ6）之外，读侧同名联合 `@tianshu/protocol` `monitor-contract.ts` 的 `MonitorScene` 同步扩 `"uitest"`。本批只改协议**源码**、不重建 protocol dist（server/mobile 经 dist 消费旧联合；桌面先行不部署，dist 重建留到合并主树随 post-merge 流程）。监控页 `scene` 消费为**枚举映射形态**（chip 列表 + 文案表），同步补 `"uitest"`：`MonitorView.tsx` 的 `SCENE_FILTERS` / `labelKey`、主进程 IPC 白名单 `monitor.repo.ts` 的 `SCENES`、被控面 `misc.ts` 的 `SCENE_LIST`（对齐桌面 IPC 口径），i18n 双语键 `chat:monitor.sceneUitest`（「UI 测试」/"UI Testing"）。**合并主树重建 dist 时的连带面**（归 post-merge 流程）：server `monitor.service.ts` 的 `SCENES` / `isMonitorScene` 白名单、mobile `monitor.tsx` 的 `SCENES` / `SCENE_LABELS`（`Record<MonitorSceneFilter, string>` 缺键会编译红）需同步补 `uitest`——旧 dist 联合下 server / mobile 消费面不受本批影响（纯类型扩展，增量兼容）。

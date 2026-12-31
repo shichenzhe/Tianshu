@@ -99,8 +99,9 @@ Fastify → JwtAuthGuard/RolesGuard → 拦截器前置（RequestLogger 等）�
   （`app.close()` 之前，见 `main.ts`）；`app.close()` 带 3 秒兜底时限——有
   SSE 客户端在线时到时强收连接再退（裁定 R115）
 - 事件集 10/12：无头端没有成员派发，`SubagentStart` / `SubagentStop` 不
-  触发；没有自动压缩，`PreCompact` 只在显式 `session/compact` 触发
-  （`trigger` 恒为 `manual`）
+  触发；没有自动压缩策略，`PreCompact` 在显式 `session/compact`（`trigger`
+  为 `manual`）与首步溢出恢复用的压缩轮（`trigger` 为 `auto`，2026-12-31
+  会话压缩加固批 3）触发
 - 多成员部署须知：批准引用工作空间内文件的命令 = 信任该工作空间全部写者
   （成员经会话 `write` 工具对工作空间内路径免审）——建议只批准引用工作
   空间外的命令（spec §5.11，裁定 R118）

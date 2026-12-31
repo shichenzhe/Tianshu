@@ -187,11 +187,15 @@ union（对齐 Vercel AI SDK UIMessage 形态的设计取向）：
   error/done；`finalizeInterruptedToolBlocks` 把中断时未达终态的块统一记
   `error("已中断")`；usage 有值则追加 `usage` 块。
 - **错误分类**：`classifyError()`（`packages/tianshu-core/src/error-classify.ts`）输出
-  七值错误码 `AUTH_FAILED/RATE_LIMITED/MODEL_NOT_FOUND/IMAGE_UNSUPPORTED/TIMEOUT/
-  NETWORK/UNKNOWN`——HTTP 状态码优先（statusCode/status 双形状兼容 openai/anthropic/
-  google SDK），400 + image/vision 关键词判 IMAGE_UNSUPPORTED，其余按 message 关键字
-  兜底。渲染层按 `chat:errors.<code>` 映射 i18n 文案。**无自动重试**——错误码直达
-  用户，重试是显式动作（regenerate 或重发）。
+  八值错误码 `AUTH_FAILED/RATE_LIMITED/MODEL_NOT_FOUND/IMAGE_UNSUPPORTED/TIMEOUT/
+  NETWORK/CONTEXT_OVERFLOW/UNKNOWN`——HTTP 状态码优先（statusCode/status 双形状兼容
+  openai/anthropic/google SDK；429 之后的 413 直接判 `CONTEXT_OVERFLOW`），400 +
+  image/vision 关键词判 IMAGE_UNSUPPORTED，timeout / network 文案之后按溢出文案判
+  `CONTEXT_OVERFLOW`（模式表 `context-overflow.ts` 逐条取自 pi、另加一条本仓自有的
+  `exceed context limit`，先排除限流类；2026-12-31 会话压缩加固批 3）。渲染层按
+  `chat:errors.<code>` 映射 i18n 文案。**无自动重试**——错误码直达用户，重试是显式
+  动作（regenerate 或重发）；用户发送的回合**首步**溢出另有一次自动恢复（见 3.3
+  「溢出恢复与中途裁剪」）。
 
 ### 3.3 流式传输与中断
 
@@ -237,8 +241,14 @@ union（对齐 Vercel AI SDK UIMessage 形态的设计取向）：
   压缩轮进行中点「停止」即暂停本会话的自动压缩，手动压缩成功或换模型后恢复；压完
   仍接近上限只提示一次）；失败不再静默——提示一次，原发送照常进行（硬截兜底仍在
   truncateHistory）。server 端 chat-runner 是同形 twin（手动压缩同语义；**不移植自动
-  压缩**，超窗兜底完全依赖 `truncateHistory` 硬截）。
+  压缩策略**，超窗兜底是 `truncateHistory` 硬截加引擎中途裁剪，首步溢出恢复是同形
+  twin）。
 - **辅助补全族**（同一 createChatModel 工厂的短路径）：AI 起标题
+  `titleModelText()`（SystemMessage「不超过 12 字中文标题」+ 双轮文本截 200 字，
+  30s 超时，失败静默降级）；专家团成员单轮 `memberModelText()`（120s 熔断 + 会话
+  中止信号 `AbortSignal.any` 组合）；交接摘要 `runHandoverSummary()`；落地页润色
+  `polishText()`（三风格指令常量 `STYLE_PROMPTS`）。共同点：非流式 invoke、必须带
+  超时（M7 判词：半开连接不得永久挂起）、失败不阻断主链路。
 - **压缩摘要的生成**（2026-12-31 会话压缩加固批 2）：纯逻辑单份在 `@tianshu/core` 的
   `compaction-summary.ts`，两端压缩段只调前置段 `prepareCompaction` 与 `withFileLists`。
   次序：会话校验 → **前置段**（输入会话**全部原始行**——由调用方剔除压缩指令行；窗口
@@ -264,11 +274,37 @@ union（对齐 Vercel AI SDK UIMessage 形态的设计取向）：
   SQLite 库由启动幂等补列 `ensureCompactionKeptWindowColumns` 补上）；转录
   `compact_boundary` 带两个可选字段，旧记录文件照常可读。无头端 `chat-runner.service.ts`
   是同形 twin。
-  `titleModelText()`（SystemMessage「不超过 12 字中文标题」+ 双轮文本截 200 字，
-  30s 超时，失败静默降级）；专家团成员单轮 `memberModelText()`（120s 熔断 + 会话
-  中止信号 `AbortSignal.any` 组合）；交接摘要 `runHandoverSummary()`；落地页润色
-  `polishText()`（三风格指令常量 `STYLE_PROMPTS`）。共同点：非流式 invoke、必须带
-  超时（M7 判词：半开连接不得永久挂起）、失败不阻断主链路。
+- **溢出恢复与中途裁剪**（2026-12-31 会话压缩加固批 3，设计条款 CH14–CH16）：三件——
+  **识别**：`classifyError` 把「请求超出模型上下文窗口」判成 `CONTEXT_OVERFLOW`
+  （HTTP 413 或溢出文案；模式表 `packages/tianshu-core/src/context-overflow.ts` 逐条
+  取自 pi、另加一条本仓自有的 `exceed context limit`，先排除限流类），渲染层
+  `chat:errors.CONTEXT_OVERFLOW` 带处置建议；自动化把它列为不可重试。**首步溢出
+  恢复**：用户发送的回合里模型第一步就溢出（未中止 + `CONTEXT_OVERFLOW` + 零可见块
+  ——text / thinking / tool_call 都没有，usage 块不算）时，编排器把这一轮暂挂
+  （`StreamDeps.overflowHold` → `TurnResult.overflowHeld { fail, stop }`：不落错误行、
+  不推终态，转录照记 error），服务层走一次压缩轮（trigger `auto`，**不进自动压缩
+  策略的账**，不发压缩失败 / 不需要压缩的提示；**这一轮对控制端静默**——摘要轮的
+  增量与它自己的终态都不外发，恢复不再在一次发送的中途追加终态）：成功 → 发 info 提示
+  `CONTEXT_OVERFLOW_RECOVERED` 后不落新输入、以 `"regenerate"` 重跑本回合（控制端
+  看到：提示 → 重跑增量 → `finish`）；被用户停止（含摘要完成后、提交窗口里被停止）
+  → `finish` + warning 提示 `CONTEXT_OVERFLOW_RECOVER_STOPPED`，不重跑；失败或没有
+  可摘要的内容（用户这条消息本身就超窗——保留窗口至少保留最后一轮）→ 照常落错误
+  行、推 `CONTEXT_OVERFLOW` 终态。桌面另受自动压缩策略约束：自动压缩处于暂停的
+  会话不走恢复（照常报错），恢复被停止同样置暂停。重跑轮不带暂挂标记：每次用户
+  发送至多恢复一次；首步之后才溢出（已产出内容或调过工具）不自动重试——可能有
+  已执行的工具副作用。**中途裁剪**：`runChatStream` 在 `contextWindow` 在场时把
+  `createReactAgent` 的 `prompt` 换成函数形（`midrun-trim.ts` 的
+  `createMidrunTrimmer`），每次模型调用前按「窗口 − 输出上限 − system − 工具定义」
+  的预算检查将要发送的消息（两端都传生效窗口——模型显式 > 内置目录 > 服务商默认 >
+  131072；计数按消息对象记忆）：不超预算时逐字节同改动前；超出时先截「最近 2 个
+  工具轮」之外的大工具结果（与旧轮工具输出瘦身同一套比例与阈值），仍超则从最早的
+  整轮起丢弃（按 user 消息分组、至少留最后一轮、一次裁到预算的 80%）。只影响发给
+  模型的副本——图状态、checkpoint、事件流不变；裁剪自兜不抛；Anthropic 族 system
+  与最后 user turn 的断点标记照旧作用在裁剪后的列表上；裁剪生效过的那次尝试里，
+  副本上 `AIMessage` 的 `thinking` / `redacted_thinking` 块一并剥掉（现役 Claude
+  模型的思考块签名绑定它之前的整段前缀，回合内改写更早的消息会让其后的思考块
+  失效——厂商给的免 beta 修法就是摘掉这些块；跨轮次回喂本来就不带思考块）。无头端
+  `chat-runner` 的首步溢出恢复是同形 twin（压缩轮带 trigger：`manual` / `auto`）。
 
 ### 3.4 历史截断与上下文组装
 

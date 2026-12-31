@@ -541,3 +541,15 @@
 3. 文档：`docs/design/chat-core.md`（「七值错误码」→ 八值、溢出恢复一节、中途裁剪一节）、根 `CLAUDE.md` 的 ai 条目补一句、`docs/update-log.md` 的 `## Unreleased`、设计 spec §13.3 记 C3-1…C3-n。
 4. 台账：`docs/architecture/complexity-budget.md` P3 表追加——CH17（回合中途的 LLM 摘要压缩不做）、移动端溢出文案、批 3 的延后项。
 5. 人眼清单与归档 `Temp/tianshu-compaction/batch3-*`。
+
+## 执行期勘误（2026-12-31，收尾时记）
+
+执行方式：子代理驱动开发（每任务一个实现者 + 一个任务评审），五个任务全部通过评审，整批终审按领域拆三份并行、一次修复波分三路并行。计划级裁定代号 `C3-n`（C3-1 至 C3-26），全文在收尾时归档的 SDD 台账里；行为面的落实记在设计 spec 的 §13.3。
+
+- **行号锚点整体过期**：计划写的是批 2 终审修复之前的行号，批 2 的六个修复提交之后两端服务层与编排器后移约 50 行；实现者以现查为准。
+- **任务 2 的 Files 漏列 `apps/tianshu-desktop/tests/ai/uitest/e2e-uitest-smoke.ts`**：`error-classify.ts` 是真浏览器 E2E 冒烟的 core 拷贝件，它新增的相对值导入 `./context-overflow` 需要同目录有拷贝件（`copyCoreFile("context-overflow.ts", [])`）——不登记则冒烟在链接期整片失败，而模块图守卫抓不到。
+- **任务 2 的 Step 3 把 `statusCode === 413` 与溢出文案写在同一个 `if` 里放在 network 之后**：改为 413 并入状态码组（紧随 429），文案判定位置不变（spec §13.3）。
+- **任务 3 的 Files 漏列 `packages/tianshu-core/src/history-truncate.ts`**（`DEFAULT_HEADROOM_RATIO` 要导出）；Step 3 的代码片段在 `attemptOnce` 里引用了拿不到的 `calibration`，备选尝试也有自己的窗口——`attemptOnce` 增加显式的 `contextWindow` 与 `calibration` 参数；Step 1 的「逐字节同改动前」用例要先剥掉图 reducer 给消息分配的随机 `id` 再比；回归清单里的 `packages/tianshu-core/src/tool-output-trim.test.ts` 不存在（该套件在桌面 `tests/ai/`）；回归门另加两端服务级测试。
+- **任务 3 没覆盖到的两件事（整批终审指出，修复波补）**：① 现役 Claude 模型缺省自适应思考，回合内改写更早的消息会让其后的思考块签名失效——裁剪生效时副本上剥掉 `thinking` / `redacted_thinking` 块（spec §13.3）；② 每次模型调用前的全量重计数在长会话上 0.1–0.8 秒一趟——裁剪器闭包里按消息对象记忆计数。另外「没配窗口不启用」在生产路径上到不了（两端恒传生效窗口），预算取生效窗口。
+- **任务 4 的断言 `finishCount() === 1` 不成立**——改钉精确的终态序列；`errorChunks()` 只数不带 `quiet` 的 error；计划点名的测试辅助函数（`noticeCodes` / `chunkIndex` / `fedTexts` / `keptOfUpdate` 等）现树里没有，实现者照文件风格另起；`sendRound` 之外另拆 `persistSendTurn`，恢复段的方法名是 `recoverOverflow` / `rerunAfterOverflow`（守 20 行）；Files 漏列 `tests/ai/chat-hooks.test.ts`（随回合包装的死分支删一条用例）。任务评审另指出两处行为面的小项并在主提交之后另起提交收掉：暂挂轮 `fail()` 落行的 `durationMs` 含压缩耗时、压缩成功后被停止仍发恢复提示。整批终审后修复波再改两处行为：恢复用的压缩轮对控制端静默（恢复不再在一次发送的中途追加终态）、自动压缩的暂停约束恢复。
+- **任务 5 的 Files 漏列 `apps/tianshu-server/src/core/chat/chat-context-assembly.ts`**（`keptWindowOf` 改传参）；无头端的 `run()` 是 113 行的存量超限函数，只加调用点、不拆。

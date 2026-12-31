@@ -3382,10 +3382,9 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
         detail: expect.stringContaining("boom"),
       },
     ]);
-    // 摘要轮自己的终态 error 带 quiet：渲染层不弹通用 toast，由 notice 说明
-    expect(emitted.errors).toEqual([
-      expect.objectContaining({ type: "error", quiet: true }),
-    ]);
+    // 摘要轮自己的终态 error 不出主进程（ST2：这次发送的终态是原回答轮的
+    // finish）——原因只由 notice 说明
+    expect(emitted.errors).toEqual([]);
     // 回滚只删库、不改 appendMessage 的调用记录
     expect(persistedTextsOf(sessions, "user")).toEqual([
       AUTO_COMPACT_DIRECTIVE,
@@ -3413,7 +3412,7 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
         reason: "empty",
       }),
     ]);
-    // 摘要轮正常收尾（finish 已推）：不补发终态 error
+    // 摘要轮正常收尾：不补发终态 error（它自己的 finish 也不出主进程——ST2）
     expect(emitted.errors).toEqual([]);
     expect(prismaStub.messageDeleteMany).toHaveBeenCalledTimes(1);
     expect(persistedTextsOf(sessions, "user")).toEqual([
@@ -3457,7 +3456,8 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
       expect(emitted.notices).toEqual([
         { type: "notice", code: "AUTO_COMPACT_STOPPED", level: "warning" },
       ]);
-      // 被停止的摘要轮正常收尾（finish 已推）：不补发终态 error
+      // 被停止的摘要轮正常收尾：不补发终态 error（它自己的 finish 也不出主
+      // 进程——ST2）
       expect(emitted.errors).toEqual([]);
       // 被停止的原发送带着已中止的信号跑空轮：不调模型（既有行为，脚本不消费）
       expect(model.calls).toBe(1);
@@ -3812,14 +3812,12 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
       return { count: 0 };
     });
     const emitted = emittedNotices();
-    const onQuietError = stateOnQuietError();
     try {
       await expect(
         service.send({ sessionId: 1, content: "用户问题" }, 1),
       ).resolves.toBeUndefined();
     } finally {
       emitted.off();
-      onQuietError.off();
     }
     expect(registeredOnAppend).toEqual([true, true, true, true]);
     expect(registeredOnRollback).toEqual([true]);
@@ -3836,26 +3834,11 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
         detail: "DB 写失败",
       },
     ]);
-    // 异常逃逸路径编排器不推终态 chunk：服务层补发一条静默 error 收尾流态
-    // （quiet——不弹通用 toast），且先于说明原因的 notice
-    expect(emitted.terminals).toEqual([
-      {
-        type: "error",
-        errorCode: "UNKNOWN",
-        message: "DB 写失败",
-        quiet: true,
-      },
-      {
-        type: "notice",
-        code: "AUTO_COMPACT_FAILED",
-        level: "error",
-        reason: "exception",
-        detail: "DB 写失败",
-      },
-    ]);
-    // 时点：静默 error 推出的那一刻回滚已经做完——行已删、残留 thread 已清
-    // （渲染层收到终态 error 即重拉会话状态，读到的恒是回滚后的状态）
-    expect(onQuietError.seen).toEqual([{ deletes: 1, pending: null }]);
+    // 异常逃逸路径编排器不推终态 chunk；发送前自动压缩的摘要轮也不补发静默
+    // error（ST2）——这一轮以 round-end(compaction) 过界收口、终态是原回答轮的
+    // finish（过界在回滚之后的时点断言见「一次发送一次终态（ST）」）
+    expect(emitted.errors).toEqual([]);
+    expect(emitted.terminals.map((chunk) => chunk.type)).toEqual(["notice"]);
     expect(persistedTextsOf(sessions, "user")).toEqual([
       AUTO_COMPACT_DIRECTIVE,
       "用户问题",
@@ -4987,7 +4970,9 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
       );
     };
 
-    /** 终态 chunk 的标签（非终态不出现）：finish / error(quiet):码 / notice:码 */
+    /** 终态 chunk 的标签（非终态不出现）：finish / error(quiet):码 / notice:码 /
+     *  round-end:原因（过界——恢复用的压缩轮静默，一次发送的流里既没有第二个
+     *  终态、也不该有过界） */
     const terminalLabel = (chunk: ChatStreamChunk): string[] =>
       chunk.type === "finish"
         ? ["finish"]
@@ -4995,7 +4980,9 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
           ? [`error${chunk.quiet ? "(quiet)" : ""}:${chunk.errorCode}`]
           : chunk.type === "notice"
             ? [`notice:${chunk.code}`]
-            : [];
+            : chunk.type === "round-end"
+              ? [`round-end:${chunk.reason}`]
+              : [];
 
     /** 流里指定类型的 chunk（类型谓词收窄——notice.code / text-delta.text 可直接读） */
     const chunksOfType = <T extends ChatStreamChunk["type"]>(
@@ -5778,10 +5765,11 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
       try {
         await sendTooLong(made.service);
         expect(model.calls).toBe(4);
-        // 恢复提示 → 重跑轮 finish → 续跑轮 finish（摘要轮的增量与收尾静默）
+        // 恢复提示 → 重跑轮过界（它的 finish 按续跑扣下，ST3）→ 续跑轮的
+        // finish（摘要轮的增量与收尾静默：无终态、也不过界）
         expect(tap.terminals()).toEqual([
           "notice:CONTEXT_OVERFLOW_RECOVERED",
-          "finish",
+          "round-end:continuation",
           "finish",
         ]);
         expect(tap.text()).toBe("重跑后的回答续跑后的回答");
@@ -5834,6 +5822,251 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
           (spy) => spy.mockRestore(),
         );
       }
+    });
+  });
+
+  describe("一次发送一次终态（ST）", () => {
+    /** 流里「终态与过界」的标签（按发生序，增量与其它类型不出现）：
+     *  round-end:原因 / finish / error[(quiet)]:码 / notice:码 */
+    const marksOf = (chunks: ChatStreamChunk[]): string[] =>
+      chunks.flatMap((chunk) => {
+        if (chunk.type === "round-end") {
+          return [`round-end:${chunk.reason}`];
+        }
+        if (chunk.type === "finish") return ["finish"];
+        if (chunk.type === "error") {
+          return [`error${chunk.quiet ? "(quiet)" : ""}:${chunk.errorCode}`];
+        }
+        return chunk.type === "notice" ? [`notice:${chunk.code}`] : [];
+      });
+
+    /** 订阅 chat 流收全部 chunk：终态与过界的序列、增量与过界那一刻的状态
+     *  快照（onCrossing 在每个 round-end 推出时读）都从这里读；用例末 off() 退订 */
+    const streamMarks = (onCrossing?: () => Record<string, unknown>) => {
+      const chunks: ChatStreamChunk[] = [];
+      const seen: Record<string, unknown>[] = [];
+      const off = onChatChunk((_sessionId, chunk) => {
+        chunks.push(chunk);
+        if (chunk.type === "round-end") seen.push(onCrossing?.() ?? {});
+      });
+      return {
+        chunks,
+        seen,
+        off,
+        marks: () => marksOf(chunks),
+        /** 首个含给定片段的 text-delta 下标（-1 = 没出现） */
+        textIndex: (needle: string) =>
+          chunks.findIndex(
+            (chunk) =>
+              chunk.type === "text-delta" && chunk.text.includes(needle),
+          ),
+      };
+    };
+
+    /** 过界那一刻库里的状态：回滚删行是否已发生、本会话是否还有可恢复的
+     *  thread（渲染层收到终态 / 过界后的重取读到的必须是结算后的状态） */
+    const settledState = () => ({
+      deletes: prismaStub.messageDeleteMany.mock.calls.length,
+      pending: latestPendingChatTurn(1),
+    });
+
+    /** 中止槽位里的本流控制器（「停止」镜像到脚本挂起信号上用） */
+    const abortOf = (service: ChatService) =>
+      (
+        service as unknown as { aborts: Map<number, AbortController> }
+      ).aborts.get(1)!;
+
+    /** 让自动压缩「有效」的夹具（成功路径的序列里只有过界与终态）：待摘要的
+     *  两轮超长（id 1 / 2）+ 末轮短（保留窗口只留它），且压缩态写回会话替身
+     *  ——压缩后的即时成本降到窗口之下，结算不弹「压缩无效」（缺省种子是静态
+     *  的，压完探测仍 ≥ 80% 窗口，每次成功都会多一条 AUTO_COMPACT_INEFFECTIVE） */
+    const useEffectiveCompaction = (
+      sessions: ReturnType<typeof makeAutoService>["sessions"],
+    ) => {
+      const text = (id: number, role: "user" | "assistant", body: string) => ({
+        id,
+        sessionId: 1,
+        role,
+        blocks: JSON.stringify([{ type: "text", text: body }]),
+        error: null,
+      });
+      prismaStub.messages = [
+        text(1, "user", "问".repeat(20000)),
+        text(2, "assistant", "答".repeat(20000)),
+        text(3, "user", "追问"),
+        text(900, "assistant", "回答"),
+      ];
+      sessions.updateSummary.mockImplementation(
+        async (
+          _id: number,
+          summary: string,
+          upToId: number,
+          kept?: { fromId: number; toId: number },
+        ) => {
+          await useSessionState(sessions, {
+            summary,
+            compactedUpToId: upToId,
+            compactedKeptFromId: kept?.fromId,
+            compactedKeptToId: kept?.toId,
+          });
+        },
+      );
+    };
+
+    it("发送前自动压缩成功：摘要轮不发终态，提交之后发 round-end(compaction)，其后是回答轮的增量与唯一的 finish", async () => {
+      const { sessions, service, setModelRow } = makeAutoService();
+      setModelRow(10000);
+      useEffectiveCompaction(sessions);
+      useScriptedModel("摘要内容", "回答");
+      const stream = streamMarks(() => ({
+        committed: sessions.updateSummary.mock.calls.length,
+      }));
+      try {
+        await service.send({ sessionId: 1, content: "用户问题" }, 1);
+      } finally {
+        stream.off();
+      }
+      // 序列恰为：过界 → 唯一的终态（摘要轮自己的 finish 不出主进程）
+      expect(stream.marks()).toEqual(["round-end:compaction", "finish"]);
+      // 过界发出时会话的摘要已提交
+      expect(stream.seen).toEqual([{ committed: 1 }]);
+      // 摘要轮的增量照发（不是静默），过界夹在摘要增量与回答增量之间
+      const crossingAt = stream.chunks.findIndex(
+        (chunk) => chunk.type === "round-end",
+      );
+      expect(stream.textIndex("摘要内容")).toBeLessThan(crossingAt);
+      expect(crossingAt).toBeLessThan(stream.textIndex("回答"));
+    });
+
+    it("自动压缩失败回滚：没有 quiet error；round-end(compaction) 在回滚之后、AUTO_COMPACT_FAILED 提示之前；原发送照常，末尾一个 finish", async () => {
+      const { service, setModelRow } = makeAutoService();
+      setModelRow(10000);
+      useScriptedTurns(failingSummary(), "回答");
+      const stream = streamMarks(settledState);
+      try {
+        await service.send({ sessionId: 1, content: "用户问题" }, 1);
+      } finally {
+        stream.off();
+      }
+      // 此前摘要轮的终态是带 quiet 的 error（渲染层据此收尾）——现在没有
+      expect(stream.marks()).toEqual([
+        "round-end:compaction",
+        "notice:AUTO_COMPACT_FAILED",
+        "finish",
+      ]);
+      // 过界发出时回滚已经做完：残文行已删、残留 thread 已清
+      expect(stream.seen).toEqual([{ deletes: 1, pending: null }]);
+      expect(stream.textIndex("回答")).toBeGreaterThan(
+        stream.textIndex("半截"),
+      );
+    });
+
+    it("自动压缩被停止：没有摘要轮的 finish；round-end(compaction) 之后是 AUTO_COMPACT_STOPPED 提示与原发送的 finish", async () => {
+      const { service, setModelRow } = makeAutoService();
+      setModelRow(10000);
+      const hold = new AbortController();
+      useScriptedTurns(
+        {
+          steps: [
+            { kind: "text", delta: "半" },
+            { kind: "text", delta: "截" },
+          ],
+          holdForAbort: hold.signal,
+        },
+        "回答",
+      );
+      const stream = streamMarks(settledState);
+      try {
+        const sending = service.send({ sessionId: 1, content: "用户问题" }, 1);
+        abortOf(service).signal.addEventListener("abort", () => hold.abort());
+        // 摘要轮起流后按「停止」；被停止的原发送带着已中止的信号跑空轮
+        await firstChunkOf("text-delta");
+        await service.stop(1);
+        await sending;
+      } finally {
+        stream.off();
+      }
+      expect(stream.marks()).toEqual([
+        "round-end:compaction",
+        "notice:AUTO_COMPACT_STOPPED",
+        "finish",
+      ]);
+      expect(stream.seen).toEqual([{ deletes: 1, pending: null }]);
+    });
+
+    it("摘要轮编排器抛错：补发的静默 error 不外发；回滚之后才有 round-end(compaction)，其后是提示与原发送的 finish", async () => {
+      const { sessions, service, setModelRow, takeId } = makeAutoService();
+      setModelRow(10000);
+      useScriptedModel("摘要内容", "回答");
+      // 摘要 assistant 行落库抛错 → 编排器异常逃逸（此前服务层在回滚后补发
+      // 一条静默 error 收尾流态）
+      let appends = 0;
+      sessions.appendMessage.mockImplementation(async () => {
+        appends += 1;
+        if (appends === 2) throw new Error("DB 写失败");
+        return { id: takeId() };
+      });
+      const stream = streamMarks(settledState);
+      try {
+        await expect(
+          service.send({ sessionId: 1, content: "用户问题" }, 1),
+        ).resolves.toBeUndefined();
+      } finally {
+        stream.off();
+      }
+      expect(stream.marks()).toEqual([
+        "round-end:compaction",
+        "notice:AUTO_COMPACT_FAILED",
+        "finish",
+      ]);
+      expect(stream.seen).toEqual([{ deletes: 1, pending: null }]);
+    });
+
+    it("发送前自动压缩之后用户消息落库抛错：补推 quiet 的 error 终态后上抛——终态恰一个", async () => {
+      const { sessions, service, setModelRow, takeId } = makeAutoService();
+      setModelRow(10000);
+      useEffectiveCompaction(sessions);
+      useScriptedModel("摘要内容");
+      let appends = 0;
+      sessions.appendMessage.mockImplementation(async () => {
+        appends += 1;
+        // 第 3 次落库 = 原发送的用户消息（前两次：指令行、摘要 assistant 行）
+        if (appends === 3) throw new Error("DB 写失败");
+        return { id: takeId() };
+      });
+      const stream = streamMarks();
+      try {
+        await expect(
+          service.send({ sessionId: 1, content: "用户问题" }, 1),
+        ).rejects.toThrow("DB 写失败");
+      } finally {
+        stream.off();
+      }
+      // 过界之后本流抛错逃逸：补推一条带 quiet 的终态 error 让没发起这次
+      // 发送的控制端也能收尾（发起端由 IPC 拒绝收尾，quiet 让它不弹第二次）
+      expect(stream.marks()).toEqual([
+        "round-end:compaction",
+        "error(quiet):UNKNOWN",
+      ]);
+      const last = stream.chunks.at(-1);
+      expect(last).toMatchObject({
+        type: "error",
+        message: "DB 写失败",
+        quiet: true,
+      });
+    });
+
+    it("手动 /compact 不变：摘要轮自己的 finish 照发、没有 round-end（它的终态就是这次操作的终态）", async () => {
+      const { service, setModelRow } = makeAutoService();
+      setModelRow(10000);
+      useScriptedModel("摘要内容");
+      const stream = streamMarks();
+      try {
+        await expect(service.compact(1, 1)).resolves.toBeUndefined();
+      } finally {
+        stream.off();
+      }
+      expect(stream.marks()).toEqual(["finish"]);
     });
   });
 

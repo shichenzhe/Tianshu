@@ -88,6 +88,8 @@ vi.mock("../../electron/domains/ai/chat/session-transcript", () => ({
     }),
     turnInterrupted: async () => undefined,
     recordCompact: async () => undefined,
+    // 重新生成入口：删尾留痕（regenerate / editAndResend 走 truncateAfterAndStream）
+    recordTruncate: async () => undefined,
     touch: async () => undefined,
     remove: async () => undefined,
   }),
@@ -136,6 +138,7 @@ vi.mock(
 
 import ChatService from "../../electron/domains/ai/chat/chat.service";
 import type { SessionRepository } from "../../electron/domains/ai/chat/session.repo";
+import type { ChatStreamChunk } from "../../src-react/domains/ai/api/chat.api";
 
 const ctx = {
   systemWithSummary: "sys",
@@ -204,6 +207,21 @@ function makeService(): { service: ChatService; internals: Internals } {
 const send = (service: ChatService) =>
   service.send({ sessionId: 1, content: "hi" } as never, 1);
 
+/** 主进程发往控制端的「终态与过界」序列（按发生序；被控面 tap 捕获）：
+ *  round-end:原因 / finish / error[(quiet)]:码——增量与其它类型不出现 */
+const marks = (): string[] =>
+  chatTap.emitChatChunk.mock.calls
+    .map(([, chunk]) => chunk as ChatStreamChunk)
+    .flatMap((chunk) => {
+      if (chunk.type === "round-end") {
+        return [`round-end:${chunk.reason}`];
+      }
+      if (chunk.type === "finish") return ["finish"];
+      return chunk.type === "error"
+        ? [`error${chunk.quiet ? "(quiet)" : ""}:${chunk.errorCode}`]
+        : [];
+    });
+
 beforeEach(() => {
   vi.clearAllMocks();
   // 用例里改写过的替身显复位（clearAllMocks 不还原实现——mockResolvedValue 的
@@ -236,6 +254,9 @@ describe("Stop 评估后收尾窗口（R59′：ChatService × 编排器真身�
     expect(tr.turnStarts).toBe(1);
     expect(internals.aborts.has(1)).toBe(false);
     expect((await service.status(1)).streaming).toBe(false);
+    // ST3：评估后的收尾窗口里被「停止」的那一轮 finish 照发、没有 round-end
+    // （编排器按续跑扣下的 finish 由回合包装层补推）——终态恰一个
+    expect(marks()).toEqual(["finish"]);
     // 泄漏的后果是再次 send 永远 CONCURRENT_REQUEST——修复后必须可再发送
     fakeHooks.stop.mockResolvedValue(null);
     await expect(send(service)).resolves.toBeUndefined();
@@ -287,6 +308,80 @@ describe("Stop 评估后收尾窗口（R59′：ChatService × 编排器真身�
     expect((await service.status(1)).streaming).toBe(false);
     // 注册已释放——后续发送不被 CONCURRENT_REQUEST 挡住
     await expect(send(service)).resolves.toBeUndefined();
+  });
+});
+
+describe("一次发送一次终态（ST）：Stop 续跑与过界兜底（ChatService × 编排器真身）", () => {
+  it("Stop 续跑：首轮不发 finish、发 round-end(continuation)；续跑轮末尾恰一个 finish", async () => {
+    const { service } = makeService();
+    fakeHooks.stop
+      .mockResolvedValueOnce({ continuation: "继续" })
+      .mockResolvedValueOnce(null);
+    await send(service);
+    expect(tr.turnEnds).toBe(2);
+    expect(marks()).toEqual(["round-end:continuation", "finish"]);
+  });
+
+  it("regenerate 走到 Stop 续跑时同样——首轮无 finish、有 round-end(continuation)、末轮一个 finish", async () => {
+    const { service } = makeService();
+    fakeHooks.stop
+      .mockResolvedValueOnce({ continuation: "继续" })
+      .mockResolvedValueOnce(null);
+    // 库里一轮问答：重新生成最后一条 assistant 行（删尾后重跑）
+    prismaStub.message.findMany.mockResolvedValueOnce([
+      { id: 1, sessionId: 1, role: "user", blocks: "[]", error: null },
+      { id: 2, sessionId: 1, role: "assistant", blocks: "[]", error: null },
+    ]);
+    await expect(service.regenerate(1, 1)).resolves.toBeUndefined();
+    expect(tr.turnEnds).toBe(2);
+    expect(marks()).toEqual(["round-end:continuation", "finish"]);
+  });
+
+  it("评估不续跑：finish 照发，没有 round-end", async () => {
+    const { service } = makeService();
+    fakeHooks.stop.mockResolvedValue(null);
+    await send(service);
+    expect(marks()).toEqual(["finish"]);
+  });
+
+  it("过界之后、续跑轮起跑前被停止：补推 finish——控制端收到的终态恰一个", async () => {
+    const { service, internals } = makeService();
+    fakeHooks.stop.mockResolvedValueOnce({ continuation: "继续" });
+    const promise = send(service);
+    const controller = internals.aborts.get(1);
+    // 第二次 lastAssistantId = 续跑轮起跑前的等待期：此刻按「停止」
+    fakeHooks.lastAssistantId
+      .mockResolvedValueOnce(null)
+      .mockImplementationOnce(async () => {
+        controller?.abort();
+        return null;
+      });
+    await promise;
+    // 首轮的 finish 已按续跑扣下、过界已发：包装层不空跑续跑轮，补推 finish 收场
+    expect(marks()).toEqual(["round-end:continuation", "finish"]);
+    expect(tr.turnEnds).toBe(1);
+    expect(internals.aborts.has(1)).toBe(false);
+  });
+
+  it("过界之后续跑轮预检抛错：补推 quiet 的 error 终态后上抛——终态恰一个", async () => {
+    const { service, internals } = makeService();
+    fakeHooks.stop.mockImplementationOnce(async () => {
+      // 续跑已定：续跑轮的起点才读常驻上下文（send 轮的探测早已读过）——
+      // 那一刻让装配抛错 = 续跑轮的预检段逃逸
+      fakeHooks.residentContext.mockImplementation(() => {
+        internals.assembleContext.mockRejectedValue(new Error("NO_MODEL"));
+        return undefined;
+      });
+      return { continuation: "继续" };
+    });
+    await expect(send(service)).rejects.toThrow("NO_MODEL");
+    expect(marks()).toEqual(["round-end:continuation", "error(quiet):UNKNOWN"]);
+    const last = chatTap.emitChatChunk.mock.calls.at(
+      -1,
+    )?.[1] as ChatStreamChunk;
+    expect(last).toMatchObject({ message: "NO_MODEL", quiet: true });
+    expect(tr.turnEnds).toBe(1);
+    expect(internals.aborts.has(1)).toBe(false);
   });
 });
 

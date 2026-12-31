@@ -186,6 +186,7 @@ import ChatService from "../../electron/domains/ai/chat/chat.service";
 import type { CompactionVerdict } from "@tianshu/core";
 import type { TurnResult } from "../../electron/domains/ai/chat/chat-stream-orchestrator";
 import type { SessionRepository } from "../../electron/domains/ai/chat/session.repo";
+import type { ChatStreamChunk } from "../../src-react/domains/ai/api/chat.api";
 
 // 编排器替身是模块级单例：记录、脚本与形态开关逐测试清空（vi.clearAllMocks
 // 不覆盖普通对象——不清会让后续用例读到先前回合的陈旧记录）；residentContext
@@ -272,6 +273,19 @@ function makeService(): {
 const send = (service: ChatService, params: Record<string, unknown> = {}) =>
   service.send({ sessionId: 1, content: "hi", ...params } as never, 1);
 const calls = () => orchestrator.calls as TurnCall[];
+
+/** 主进程发往控制端的「终态与过界」序列（编排器替身不推终态 chunk——这里
+ *  只有回合包装层自己发的过界与补推的 finish）：round-end:原因 / finish */
+const marks = (): string[] =>
+  chatTap.emitChatChunk.mock.calls
+    .map(([, chunk]) => chunk as ChatStreamChunk)
+    .flatMap((chunk) =>
+      chunk.type === "round-end"
+        ? [`round-end:${chunk.reason}`]
+        : chunk.type === "finish"
+          ? ["finish"]
+          : [],
+    );
 
 describe("UserPromptSubmit", () => {
   let made: ReturnType<typeof makeService>;
@@ -674,6 +688,8 @@ describe("Stop（评估由编排器在 finish 之前回调——R59）", () => {
     });
     expect(turns[1].requestSystem).toBe("常驻");
     expect(internals.aborts.has(1)).toBe(false);
+    // ST3：两轮之间发一次过界（编排器替身不推终态 chunk——这里只有包装层发的）
+    expect(marks()).toEqual(["round-end:continuation"]);
   });
 
   it("上限：每回合最多续跑 8 次，第 9 次评估照跑但以 systemMessage 告知、注册表干净", async () => {
@@ -838,6 +854,9 @@ describe("Stop（评估由编排器在 finish 之前回调——R59）", () => {
     await promise;
     expect(calls()).toHaveLength(1);
     expect(internals.aborts.has(1)).toBe(false);
+    // ST3：收尾窗口里被停止的那一轮 finish 照发（编排器按续跑扣下的由包装层
+    // 补推）、没有过界——终态恰一个
+    expect(marks()).toEqual(["finish"]);
   });
 
   it("续跑轮起跑前（lastAssistantId 等待期）被停止（R59′）：不起第二轮、注册释放", async () => {
@@ -854,6 +873,8 @@ describe("Stop（评估由编排器在 finish 之前回调——R59）", () => {
     await promise;
     expect(calls()).toHaveLength(1);
     expect(internals.aborts.has(1)).toBe(false);
+    // ST4 (a)：过界之后、续跑轮起跑前被停止——补推一个 finish 收场
+    expect(marks()).toEqual(["round-end:continuation", "finish"]);
   });
 
   it("注入的 abortTurn 闭包先中止后通知（H.2）：continue:false 的中止不被观测面吞掉", async () => {

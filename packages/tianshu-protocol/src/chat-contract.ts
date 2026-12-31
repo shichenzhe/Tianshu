@@ -59,8 +59,10 @@ export type ChatStreamChunk =
       /**
        * 压缩摘要轮自己的终态错误带 true（会话压缩加固批 1，CH5）：渲染层
        * 照常收尾流状态，但通用错误 toast 不弹——由紧随其后的 notice 说明
-       * 原因；其它回合不带，行为不变。可选字段：旧渲染层不认时照旧弹
-       * 通用 toast（协议向后兼容）
+       * 原因；其它回合不带，行为不变。过界之后本流抛错逃逸时补推的终态
+       * error 同样带 true（清欠批 4，ST4 (b)：发起端同时收到 chunk 与 IPC
+       * 拒绝，只弹一次）。可选字段：旧渲染层不认时照旧弹通用 toast
+       * （协议向后兼容）
        */
       quiet?: boolean;
     }
@@ -80,6 +82,22 @@ export type ChatStreamChunk =
       reason?: CompactionFailureReason;
       /** 原始错误文本——仅失败类提示携带，作详情行 */
       detail?: string;
+    }
+  | {
+      /**
+       * 过界（会话压缩战线清欠批 4，ST1）：一次发送里的一轮到头了、后面还有
+       * 轮次——**非终态**，不改变流状态：发送态保持（停止键在、发送不可用）。
+       * 自此终态 chunk（finish / error）的含义收紧为「这次发送结束了」：一次
+       * 发送恰好一个，且总在所有 round-end 之后；过界之后必有终态（ST4）。
+       * 消费端对未知 chunk 类型静默忽略（同 notice——旧控制端连新主进程只是
+       * 把前后两轮并进同一个气泡，不会提前解锁）
+       */
+      type: "round-end";
+      /** compaction = 发送前自动压缩的摘要轮结算完（提交或回滚之后、同一轮的
+       *  notice 之前；用户消息尚未落库——重取会抹掉在途的乐观消息）；
+       *  continuation = Stop 续跑的非末轮返回之后、下一轮起跑之前（这一轮的
+       *  assistant 行已落库） */
+      reason: "compaction" | "continuation";
     }
   | { type: "title-updated"; title: string }
   | {

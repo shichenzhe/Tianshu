@@ -69,5 +69,7 @@ export class Constants {
   // graphDefinition 的 centralId / centralVersion / lastSyncedLocalVersion 三个镜像列 +
   // 唯一索引 (userId, centralId) 防并发双拉；只加列与索引、不回填——存量图三列为
   // NULL 即纯本地；代码步骤 steps.ensureGraphTeamLibrary 幂等补列/建索引）
-  static readonly DATABASE_VERSION: number = 23;
+  // v24 = uitest AI 判定批（2026-12-31，设计 2026-12-31-uitest-llm-judgment AJ7：
+  // testStepResult 复核结论两列 + testRun 诊断文本一列，只加列不回填）
+  static readonly DATABASE_VERSION: number = 24;
 }

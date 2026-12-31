@@ -4229,6 +4229,7 @@ export const TestRunScalarFieldEnum = {
   startedAt: 'startedAt',
   finishedAt: 'finishedAt',
   failureCategory: 'failureCategory',
+  diagnosisText: 'diagnosisText',
   datasetIndex: 'datasetIndex',
   attempt: 'attempt'
 } as const
@@ -4247,6 +4248,8 @@ export const TestStepResultScalarFieldEnum = {
   durationMs: 'durationMs',
   screenshotPath: 'screenshotPath',
   diffImageRelPath: 'diffImageRelPath',
+  reviewStatus: 'reviewStatus',
+  reviewText: 'reviewText',
   startedAt: 'startedAt'
 } as const
 

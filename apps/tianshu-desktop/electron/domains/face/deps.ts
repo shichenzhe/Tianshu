@@ -1,7 +1,8 @@
 // 被控面依赖装配点（server-face spec §6.2）：routes.handleRoute 消费的
 // service 桥。Application 构造期注入既有单例（SessionRepository /
-// ChatService——send 签名零改动，被控面经 chat.send(params, userId,
-// undefined) 无头调用）；测试注入内存替身。userId 取 user 表首个（被控面
+// ChatService——send 的调用形态不变，被控面经 chat.send(params, userId,
+// undefined) 无头调用、不传入口选项——清欠批 4 给 send 加的可选第四参，
+// 被控面不传）；测试注入内存替身。userId 取 user 表首个（被控面
 // 单用户语义，webhook-server 的 workspace 取法同款先例——handleUser 的
 // token 解析在无渲染层请求的 HTTP/WS 面不可用）。
 import type {

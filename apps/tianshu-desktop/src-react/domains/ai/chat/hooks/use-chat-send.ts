@@ -90,8 +90,8 @@ export function useChatSend(sessionId: number) {
     };
     // 过界（清欠批 4，ST6）：一次发送里的一轮到头、后面还有轮次（发送前自动
     // 压缩的摘要轮结算完 / Stop 续跑的非末轮返回）——非终态，只定稿当前气泡：
-    // 冲掉还没吐出的文本 / 思考 / 成员缓冲并丢弃结果（StreamBuffer 没有计时
-    // 器，残留只会在下一次 push 时吐出；落库行里是完整内容），旧气泡定稿、
+    // 重建三组缓冲（文本 / 思考 / 成员；StreamBuffer 没有计时器，旧缓冲的
+    // 残留只会在下一次 push 时吐出；落库行里是完整内容），旧气泡定稿、
     // 随即开一个新空气泡——发送态保持（停止键在、发送不可用）；不置 ended、
     // 不重拉可恢复轮标记（那是收尾动作）
     const crossRoundEnd = (reason: "compaction" | "continuation") => {
@@ -149,8 +149,9 @@ export function useChatSend(sessionId: number) {
         // 内插），此处不重复；远程主机 send 202 即受理、不因拦截拒绝——拦截
         // 只经这条 error chunk 到达，弹与本地 reject 链同款文案（裁定 R80）。
         // quiet（CH5 / ST4 b）：带 quiet 的终态错误——手动 /compact 摘要轮自己
-        // 的、过界之后本流抛错时补推的——照常收尾流状态，但通用 toast 不弹：
-        // 前者由紧随其后的 notice 说明原因，后者发起端另有 IPC 拒绝（只弹一次）
+        // 的、过界之后本流抛错时补推的、扣下 finish 后编排器异常逃逸的兜底
+        // （生产不可达）——照常收尾流状态，但通用 toast 不弹：第一类由紧随
+        // 其后的 notice 说明原因，第二类发起端另有 IPC 拒绝（只弹一次）
         if (
           chunk.errorCode === "HOOK_PROMPT_BLOCKED" &&
           activeHost().kind === "remote"

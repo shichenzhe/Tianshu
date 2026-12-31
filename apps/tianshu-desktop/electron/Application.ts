@@ -649,10 +649,11 @@ export default class Application {
       windows: () => BrowserWindow.getAllWindows(),
     };
     // 被控面（server-face spec §6）：注入既有单例（sessionRepo/chatService
-    // ——send 签名零改动，被控面经 chat.send(params, userId, undefined) 无头
-    // 调用；approve/provider/image 三端点复用 providerRepo/modelRepo 与
-    // readImageWithinRoot 数据根读取），登记 serverFace:status/setEnabled IPC
-    // 并按 option 恢复服务面与 relay 客户端（默认关，零开销）
+    // ——send 的调用形态不变，被控面经 chat.send(params, userId, undefined)
+    // 无头调用、不传入入口选项——清欠批 4 加的可选第四参；approve/provider/
+    // image 三端点复用 providerRepo/modelRepo 与 readImageWithinRoot 数据根
+    // 读取），登记 serverFace:status/setEnabled IPC 并按 option 恢复服务面
+    // 与 relay 客户端（默认关，零开销）
     attachServerFace({
       sessions: sessionRepo,
       chatService,

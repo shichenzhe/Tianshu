@@ -567,15 +567,17 @@ const OVERFLOW_RECOVER_STOPPED_NOTICE: NoticeChunk = {
  *  chunk 与快照预览：落库 / 转录 / 钩子 / 中止槽位不经过它们，照旧 */
 const ignoreChunk = (): void => {};
 
-/** 过界 chunk 的原因（ST1）：compaction = 发送前自动压缩的摘要轮结算完；
- *  continuation = Stop 续跑的非末轮返回之后 */
+/** 过界 chunk 的原因（ST1）：compaction = 发送前自动压缩的摘要轮结算完（预算
+ *  计划阶段判定不压缩、提前收场时也发——同一个登记点）；continuation = Stop
+ *  续跑的非末轮返回之后 */
 type RoundEndReason = Extract<ChatStreamChunk, { type: "round-end" }>["reason"];
 
 /**
  * 静默终态 error（quiet：渲染层照常收尾流态、不弹通用 toast——原因由随后的
- * notice 说明，或发起端另有 IPC 拒绝）：摘要轮编排器抛错后的补发（CH1）与
- * 过界之后本流抛错逃逸的补推（ST4 b）共用；与同一轮 notice 的详情共用一处取
- * 文本（非 Error 但带字符串 message 的对象不写成 [object Object]）
+ * notice 说明，或发起端另有 IPC 拒绝）：摘要轮编排器抛错后的补发（CH1）、
+ * 过界之后本流抛错逃逸的补推（ST4 b）与扣下 finish 后编排器异常逃逸的兜底
+ * （closeHeldTurn，生产不可达）共用；与同一轮 notice 的详情共用一处取文本
+ * （非 Error 但带字符串 message 的对象不写成 [object Object]）
  */
 function quietErrorChunk(error: unknown): ChatStreamChunk {
   return {

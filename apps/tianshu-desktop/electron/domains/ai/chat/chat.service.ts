@@ -441,6 +441,23 @@ interface TurnEmitter {
   held: { finish: boolean };
 }
 
+/**
+ * 发送入口选项（终审修复波 A，Ruling P-8）：failureTerminal 为 "caller" 的入口
+ * **在流失败时自己发终态**（审批恢复入口的 APPROVAL_RESUME_FAILED 是它唯一的
+ * 失败提示，不能反过来压掉它）。契约：带标记的入口在流拒绝时必须自己发终态
+ * ——现在成立：resumeTurn 的非 RESUME_THREAD_LOST 错误上抛进调用方 catch，
+ * RESUME_THREAD_LOST 只在过界前抛出并降级到 send，send 的任何拒绝同样进外层
+ * catch。回合包装层与 send() 的 catch 在过界之后抛错逃逸时不替它补推静默的
+ * 终态 error（ST4 b 的例外，见 closeCrossedSend）；过界之后被「停止」的补推
+ * finish 不受影响（ST4 a）。IPC 入口与被控面入口不传
+ */
+interface EntryOptions {
+  failureTerminal?: "caller";
+}
+
+/** 「失败终态由调用方发」的入口标记（见 EntryOptions） */
+const CALLER_TERMINAL: EntryOptions = { failureTerminal: "caller" };
+
 /** 压缩触发来源：manual = /compact 指令 / IPC；auto = send 预算检测 */
 type CompactTrigger = "manual" | "auto";
 
@@ -961,6 +978,24 @@ export default class ChatService {
     { crossed: boolean }
   >();
 
+  /**
+   * 失败终态由调用方发的入口登记（Ruling P-8，按中止控制器——按流隔离：
+   * resumeRestoredApproval 是 fire-and-forget，会与别的会话的普通发送在时间上
+   * 重叠，不能是实例级布尔）：在册 = 这条流的失败终态归调用方，回合包装层与
+   * send() 的 catch 过界之后不替它补推静默的终态 error（见 closeCrossedSend）；
+   * 只影响过界之后抛错逃逸这一处，补推 finish 不看它
+   */
+  private readonly callerTerminals = new WeakSet<AbortController>();
+
+  /** 带「失败终态由调用方发」标记的入口（见 EntryOptions）：流注册之后登记本流的
+   *  控制器 */
+  private markCallerTerminal(
+    abort: AbortController,
+    entry?: EntryOptions,
+  ): void {
+    if (entry?.failureTerminal === "caller") this.callerTerminals.add(abort);
+  }
+
   /** 过界（ST2 / ST3）：登记本流已过界并推 round-end——一次发送里的一轮到头
    *  了、后面还有轮次；同一流再次过界只是刷新登记 */
   private emitRoundEnd(
@@ -975,7 +1010,10 @@ export default class ChatService {
   /**
    * 过界之后本流抛错逃逸（ST4 b：发送前自动压缩之后的落库段、续跑轮的预检
    * 段）：没登记过界就什么都不发（首轮就抛错的形态不变——发起端由 IPC 拒绝
-   * 收尾）；登记过则清登记并补推一条带 quiet 的终态 error，再由调用方上抛
+   * 收尾）；登记过则先清登记（终态一经下发，过界标记作废——无论终态由谁发），
+   * 本流的失败终态归调用方（callerTerminals 在册，见 EntryOptions）也不发
+   * ——调用方必发自己的那条（审批恢复入口的 APPROVAL_RESUME_FAILED），这里再
+   * 补推就是第二个终态；否则补推一条带 quiet 的终态 error，再由调用方上抛
    * ——没发起这次发送的控制端（被控面订阅方 / 其它窗口）也能收尾；发起端
    * 同时收到 chunk 与 IPC 拒绝，quiet 让它只弹一次（ST-R4）
    */
@@ -985,6 +1023,7 @@ export default class ChatService {
     error: unknown,
   ): void {
     if (!this.crossings.delete(abort)) return;
+    if (this.callerTerminals.has(abort)) return;
     this.emit(sessionId, quietErrorChunk(error));
   }
 
@@ -1473,19 +1512,23 @@ export default class ChatService {
    * 已生成内容不重喂），续跑产出照常流式推送 + 落单条 assistant 消息行
    * （M-3：resume 段落单行，内容连续性来自 checkpoint）。守卫：并发流/
    * 会话归属/归档；checkpoint 缺失或幽灵（I-2：thread 早于会话行）抛
-   * RESUME_THREAD_LOST（审批决议路径据此降级续新流，手动按钮路径 toast）
+   * RESUME_THREAD_LOST（审批决议路径据此降级续新流，手动按钮路径 toast）。
+   * entry（EntryOptions）：失败终态由调用方发的入口标记——审批恢复入口传
+   * { failureTerminal: "caller" }，IPC 入口不传
    */
   async resumeTurn(
     sessionId: number,
     turnKey: string,
     userId: number,
     sender?: WebContents,
+    entry?: EntryOptions,
   ): Promise<void> {
     if (this.aborts.has(sessionId)) {
       throw new Error("CONCURRENT_REQUEST");
     }
     const abort = new AbortController();
     this.aborts.set(sessionId, abort);
+    this.markCallerTerminal(abort, entry);
     try {
       const session = await this.sessions.getSession(sessionId);
       if (!session || session.userId !== userId) {
@@ -1541,10 +1584,13 @@ export default class ChatService {
     }
   }
 
+  /** 发送入口（entry 见 EntryOptions：失败终态由调用方发的入口标记——审批恢复
+   *  入口传 { failureTerminal: "caller" }，IPC 与被控面入口不传） */
   async send(
     params: ChatSendParams,
     userId: number,
     sender?: WebContents,
+    entry?: EntryOptions,
   ): Promise<void> {
     // 并发检查必须是首条语句；AbortController 在首个 await 前注册，消除 TOCTOU 窗口
     // 业务错误 message 只传错误码（Electron invoke 拒绝时仅保留 message），渲染端映射 i18n
@@ -1553,6 +1599,7 @@ export default class ChatService {
     }
     const abort = new AbortController();
     this.aborts.set(params.sessionId, abort);
+    this.markCallerTerminal(abort, entry);
     try {
       // 会话可发送性先于 hook 评估：不属本人 / 已归档的会话不评估 UserPromptSubmit
       await this.assertSessionSendable(params.sessionId, userId);
@@ -1572,7 +1619,8 @@ export default class ChatService {
     } catch (error) {
       // 发送前自动压缩已过界（round-end 已发）而本流在这里抛错逃逸（落库段 /
       // 回合包装的兜底）：补推一条带 quiet 的终态 error 再上抛（ST4 b）——没
-      // 过界则什么都不发
+      // 过界则什么都不发；失败终态归调用方的入口（EntryOptions）也不发，由
+      // 调用方自己发（审批恢复入口的 APPROVAL_RESUME_FAILED）
       this.closeCrossedSend(params.sessionId, abort, error);
       // 早期失败（会话不存在/未选模型等）也要清理注册，避免映射表泄漏；
       // streamAndPersist 的 finally 已清理时此处为幂等空操作；只释放本流
@@ -2712,7 +2760,8 @@ export default class ChatService {
    * 返回之后、下一轮起跑之前发 round-end(continuation) 过界——控制端在整段
    * 发送里保持发送态，终态只在最后一轮；续跑意图登记后收尾窗口里 / 下一轮
    * 起跑前被「停止」的那一轮由这里补推 finish 收场，过界之后本流抛错逃逸则
-   * 补推带 quiet 的终态 error 再上抛。补推按 runTurn 交回的事实（finishHeld：
+   * 补推带 quiet 的终态 error 再上抛（失败终态归调用方的入口除外，见
+   * EntryOptions）。补推按 runTurn 交回的事实（finishHeld：
    * 这一轮的 finish 确实被扣下）判断，不从「评估要求续跑」推断——信号在评估
    * 之后、发射之前就已置位的轮次 finish 已照发，不补推。续跑 = 全新一轮
    * （turnKind=stopHook），指令以合成 user 轮交付；恢复参数不沿用（R2）、
@@ -2742,13 +2791,17 @@ export default class ChatService {
     /** 上一轮的 finish 确被扣下（runTurn 交回的事实）：续跑没有发生时据此补推 */
     let heldFinish = false;
     // ST4 (b)：过界之后本流抛错逃逸（续跑轮的起点钩子 / 预检段）——补推一条
-    // 带 quiet 的终态 error 再原样上抛；没过界（首轮就抛错）则什么都不发
+    // 带 quiet 的终态 error 再原样上抛；没过界（首轮就抛错）则什么都不发；
+    // 失败终态归调用方的入口（EntryOptions）也不发，由调用方自己发
     try {
       for (let continuations = 0; ; continuations += 1) {
         const before = await hooks().lastAssistantId(sessionId);
         // 续跑轮起跑前已被「停止」：不空跑一轮（R59′——首轮不适用：首轮之前
-        // 没有任何终态 chunk 可收场，必须照常进 runTurn）；上一轮的 finish 确
-        // 被扣下时补推 finish 收场（ST4 a；finish 已照发的轮次没有可补的）
+        // 没有任何终态 chunk 可收场，必须照常进 runTurn）。能走到这里的上一轮
+        // 必是「评估要求续跑、且发射时未中止」——那一轮的 finish 必已被扣下
+        // （未扣下的轮次信号已中止，上面那支已返回），到达循环顶部时 heldFinish
+        // 恒真，补推 finish 收场（ST4 a）；守卫只是对编排器替身的防御（生产
+        // 不可达），finish 已照发的轮次没有可补的
         if (continuations > 0 && abort.signal.aborted) {
           if (heldFinish) this.emitHeldFinish(sessionId, abort);
           this.releaseAbort(sessionId, abort);
@@ -2885,7 +2938,8 @@ export default class ChatService {
    * 包装层按「没有结局」透传，R7）与本轮 finish 确被扣下的事实（finishHeld）。
    * 编排器的发射口经 turnEmitter（ST 五步判定）：静默轮 / 发送前自动压缩的
    * 摘要轮不发自己的终态，将续跑的轮次不发 finish——终态由回合包装层按事实
-   * 收口（过界 + 按 finishHeld 补推）
+   * 收口（过界 + 按 finishHeld 补推）；编排器在 finish 被扣下之后异常逃逸
+   * （生产不可达）由 catch 兜底补推带 quiet 的终态 error（见 closeHeldTurn）
    */
   private async runTurn(
     sessionId: number,
@@ -3013,8 +3067,30 @@ export default class ChatService {
           sessionId,
           error instanceof Error ? error.message : String(error),
         );
+        this.closeHeldTurn(sessionId, abort, emitter.held, error);
         throw error;
       });
+  }
+
+  /**
+   * 扣下 finish 之后编排器异常逃逸的兜底（ST4）：被扣的 finish 已不会有人补
+   * ——回合包装层的 catch 只对已登记的过界动手，此时还没发 round-end（首轮）
+   * ——不补就是零终态。生产不可达（编排器发射之后只剩 void generateTitle 与
+   * 自吞错的 turnEnd），但「过界之后一定有终态」的不变量不依赖这一点：扣留
+   * 在册就补推一条带 quiet 的终态 error 并复位扣留登记；终态一经下发，本流的
+   * 过界登记作废（上一轮已过界的续跑轮走到这里时，包装层的 catch 不再补推
+   * 第二个）。没扣下则什么都不发——形态不变
+   */
+  private closeHeldTurn(
+    sessionId: number,
+    abort: AbortController,
+    held: { finish: boolean },
+    error: unknown,
+  ): void {
+    if (!held.finish) return;
+    held.finish = false;
+    this.crossings.delete(abort);
+    this.emit(sessionId, quietErrorChunk(error));
   }
 
   /**
@@ -3376,7 +3452,11 @@ export default class ChatService {
    * 恢复行决议续跑（A2 批 Task 4 切换：决议即 resume 原流；先试 resume、
    * RESUME_THREAD_LOST 降级续新流——语义详见实现侧注释）。AR-T5 第三刀：
    * 实现迁 chat-approval-resume.resumeRestoredApproval——回调倒置面，
-   * send/resumeTurn/findResumableTurn/emit 经 deps 注入下行
+   * send/resumeTurn/findResumableTurn/emit 经 deps 注入下行。两个流入口都带
+   * { failureTerminal: "caller" }（Ruling P-8）：这条入口在流失败时必发自己的
+   * 终态 error（APPROVAL_RESUME_FAILED，是它唯一的失败提示），回合包装层与
+   * send() 的 catch 过界之后不再替它补推静默的终态——此前过界后抛错会连发
+   * 两个终态，违反 ST1「一次发送恰好一个终态」
    */
   private async resumeRestoredApproval(
     meta: ApprovalPendingMeta,
@@ -3394,8 +3474,15 @@ export default class ChatService {
             secondary,
           ),
         resumeTurn: (sessionId, turnKey, userId) =>
-          this.resumeTurn(sessionId, turnKey, userId),
-        send: (params, userId) => this.send(params, userId),
+          this.resumeTurn(
+            sessionId,
+            turnKey,
+            userId,
+            undefined,
+            CALLER_TERMINAL,
+          ),
+        send: (params, userId) =>
+          this.send(params, userId, undefined, CALLER_TERMINAL),
         emit: (sessionId, chunk) => this.emit(sessionId, chunk),
       },
       meta,

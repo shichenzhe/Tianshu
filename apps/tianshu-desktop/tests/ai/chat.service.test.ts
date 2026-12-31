@@ -395,7 +395,10 @@ import { tmpdir } from "node:os";
 import nodePath from "node:path";
 import { appDataHome } from "../../electron/commons/paths";
 import type { ChatModelParams } from "../../electron/domains/ai/chat/param-merge";
-import type { ChatStreamChunk } from "../../src-react/domains/ai/api/chat.api";
+import type {
+  ChatStatusResult,
+  ChatStreamChunk,
+} from "../../src-react/domains/ai/api/chat.api";
 // 摘要请求的固定系统提示词（断言模型实收的 system；子路径 import——主入口整包进
 // 每个测试文件约 1.4 秒，见 tests/setup.ts 头注释）
 import { SUMMARY_SYSTEM_PROMPT } from "@tianshu/core/compaction-summary";
@@ -450,6 +453,21 @@ interface StreamModelOptions {
   /** 首个 delta 推送后挂起，直至该信号中止（模拟用户中途停止） */
   holdForAbort?: AbortSignal;
 }
+
+/** 流里「终态与过界」的标签（按发生序，增量与其它类型不出现）：
+ *  round-end:原因 / finish / error[(quiet)]:码 / notice:码——自动压缩组与
+ *  「一次发送一次终态」组共用 */
+const marksOf = (chunks: ChatStreamChunk[]): string[] =>
+  chunks.flatMap((chunk) => {
+    if (chunk.type === "round-end") {
+      return [`round-end:${chunk.reason}`];
+    }
+    if (chunk.type === "finish") return ["finish"];
+    if (chunk.type === "error") {
+      return [`error${chunk.quiet ? "(quiet)" : ""}:${chunk.errorCode}`];
+    }
+    return chunk.type === "notice" ? [`notice:${chunk.code}`] : [];
+  });
 
 /**
  * 构造 mock 模型（T3-3 换 LangChain 替身，脚本语义不变）：
@@ -3891,7 +3909,7 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
     ]);
   });
 
-  it("回填抛错改判 exception：回滚、提示原因 exception；编排器已推过 finish，不补发第二条终态 error", async () => {
+  it("回填抛错改判 exception：回滚、提示原因 exception；摘要轮已正常收尾（finish 按 ST2 不下发），不补发第二条终态 error", async () => {
     const { sessions, service, setModelRow } = makeAutoService();
     setModelRow(10000);
     useScriptedTurns("摘要内容", "回答");
@@ -3908,7 +3926,8 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
       where: { sessionId: 1, id: { gte: 100 } },
     });
     // 补发终态 error 的判据是「回执带 error」而不是「判定是 exception」：这
-    // 条路径的摘要轮正常收尾（finish 已推），只有 notice
+    // 条路径的摘要轮正常收尾——自动路径下它的 finish 按 ST2 不下发，回滚之后
+    // 只发 round-end(compaction)——没有补发的终态 error，只有 notice
     expect(emitted.errors).toEqual([]);
     expect(emitted.terminals).toEqual([
       {
@@ -4391,18 +4410,31 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
       // 抛错路径；两次发送都给同一个超限探测
       const probe = bypassProbe(service);
       const emitted = emittedNotices();
+      // 全部 chunk（终审修复波 A：这条路径过界之后原发送在模型解析处抛错，
+      // 经 ST4 (b) 补推一个静默 error 终态——序列要有断言）
+      const chunks: ChatStreamChunk[] = [];
+      const offChunks = onChatChunk((_sessionId, chunk) => chunks.push(chunk));
       try {
         // 原发送照常放行：它自己也因未配模型以同一业务码失败（用户消息已落库）
         await expect(
           service.send({ sessionId: 1, content: "用户问题" }, 1),
         ).rejects.toThrow("NO_MODEL");
+        expect(marksOf(chunks)).toEqual([
+          "round-end:compaction",
+          "notice:AUTO_COMPACT_FAILED",
+          "error(quiet):UNKNOWN",
+        ]);
         await expect(
           service.send({ sessionId: 1, content: "问题2" }, 1),
         ).rejects.toThrow("NO_MODEL");
       } finally {
         emitted.off();
+        offChunks();
         probe.mockRestore();
       }
+      // 第二次发送被退避跳过（没有过界）、在模型解析处首轮就抛错：不补推——
+      // 序列不再增长
+      expect(marksOf(chunks)).toHaveLength(3);
       expect(persistedTextsOf(sessions, "user")).toEqual(["用户问题", "问题2"]);
       // 第一次发送提示一次；第二次被退避跳过（没有第二条提示）
       expect(emitted.notices).toEqual([
@@ -5826,20 +5858,6 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
   });
 
   describe("一次发送一次终态（ST）", () => {
-    /** 流里「终态与过界」的标签（按发生序，增量与其它类型不出现）：
-     *  round-end:原因 / finish / error[(quiet)]:码 / notice:码 */
-    const marksOf = (chunks: ChatStreamChunk[]): string[] =>
-      chunks.flatMap((chunk) => {
-        if (chunk.type === "round-end") {
-          return [`round-end:${chunk.reason}`];
-        }
-        if (chunk.type === "finish") return ["finish"];
-        if (chunk.type === "error") {
-          return [`error${chunk.quiet ? "(quiet)" : ""}:${chunk.errorCode}`];
-        }
-        return chunk.type === "notice" ? [`notice:${chunk.code}`] : [];
-      });
-
     /** 订阅 chat 流收全部 chunk：终态与过界的序列、增量与过界那一刻的状态
      *  快照（onCrossing 在每个 round-end 推出时读）都从这里读；用例末 off() 退订 */
     const streamMarks = (onCrossing?: () => Record<string, unknown>) => {
@@ -6091,6 +6109,53 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
         stop.mockRestore();
       }
       expect(stream.marks()).toEqual(["finish"]);
+    });
+
+    it("ST10 快照：过界那一刻（下一轮首个增量之前）chat:status 回「流式中 + 空快照」——摘要轮的增量不在里面", async () => {
+      const { sessions, service, setModelRow } = makeAutoService();
+      setModelRow(10000);
+      useEffectiveCompaction(sessions);
+      useScriptedModel("摘要内容", "回答");
+      /** 过界回调里同步读到的事实：槽位在册（流式中）与 status() 的快照字段
+       *  （status 在调用那一刻同步取快照，resumableTurn 的探测之后才 await） */
+      const crossing: Array<{
+        slot: boolean;
+        status: Promise<ChatStatusResult>;
+      }> = [];
+      /** 摘要轮首个增量到达时的快照（证明快照确实累积过内容） */
+      let midRound: Promise<ChatStatusResult> | undefined;
+      const stream = streamMarks(() => {
+        crossing.push({
+          slot: abortOf(service) !== undefined,
+          status: service.status(1),
+        });
+        return {};
+      });
+      const offDelta = onChatChunk((_sessionId, chunk) => {
+        if (chunk.type === "text-delta" && chunk.text === "摘要内容") {
+          midRound ??= service.status(1);
+        }
+      });
+      try {
+        await service.send({ sessionId: 1, content: "用户问题" }, 1);
+      } finally {
+        stream.off();
+        offDelta();
+      }
+      expect(stream.marks()).toEqual(["round-end:compaction", "finish"]);
+      expect(crossing).toHaveLength(1);
+      expect(crossing[0].slot).toBe(true);
+      await expect(midRound).resolves.toMatchObject({
+        streaming: true,
+        text: "摘要内容",
+      });
+      // 过界之后、下一轮首个增量之前：流式中，快照是空的（每轮 onStreamEnd 清）
+      await expect(crossing[0].status).resolves.toMatchObject({
+        streaming: true,
+        text: "",
+        thinking: "",
+        tools: { order: [] },
+      });
     });
   });
 

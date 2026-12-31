@@ -38,9 +38,37 @@ const prismaStub = vi.hoisted(() => ({
   provider: { findFirst: vi.fn() },
   model: { findFirst: vi.fn() },
   skill: { findMany: vi.fn(async () => []) },
+  /** A1 批 Task 5：审批挂起行内存表（ApprovalCoordinator 的 prisma 适配消费）
+   *  ——审批恢复入口的用例经真协调器走到 resumeRestoredApproval */
+  approvalPendingRows: [] as Array<{
+    toolCallId: string;
+    sessionId: number;
+    userId: number | null;
+    toolName: string;
+    argSummary: string;
+    messageId: number | null;
+  }>,
+  approvalPendingDeleteMany: vi.fn(
+    async (args?: { where?: { toolCallId?: string } }) => {
+      const id = args?.where?.toolCallId;
+      prismaStub.approvalPendingRows = prismaStub.approvalPendingRows.filter(
+        (row) => row.toolCallId !== id,
+      );
+      return { count: 1 };
+    },
+  ),
+  approvalPendingFindMany: vi.fn(async () => prismaStub.approvalPendingRows),
 }));
 vi.mock("../../electron/commons/prisma-client", () => ({
-  default: prismaStub,
+  default: {
+    ...prismaStub,
+    approvalPending: {
+      create: async () => undefined,
+      deleteMany: (args?: { where?: { toolCallId?: string } }) =>
+        prismaStub.approvalPendingDeleteMany(args),
+      findMany: () => prismaStub.approvalPendingFindMany(),
+    },
+  },
 }));
 vi.mock(
   "../../electron/domains/ai/orchestration/langchain-model-factory",
@@ -116,6 +144,9 @@ vi.mock("../../electron/domains/ai/chat/agent-runner", () => ({
  *  evaluateStop 之间的真实 I/O——「停止」落在其中是否可达 */
 const turnEndIo = vi.hoisted(() => ({
   onDeleteThread: null as null | (() => void),
+  /** chatThreadLastCheckpointAt 的覆写（null = 走真身）：审批恢复经 resumeTurn
+   *  续跑要求目标 thread 有在场 checkpoint，用例不必真写 checkpoints.db */
+  lastCheckpointAt: null as null | (() => string | null),
 }));
 vi.mock(
   "../../electron/domains/ai/orchestration/checkpoint-store",
@@ -132,6 +163,10 @@ vi.mock(
         await new Promise((resolve) => setImmediate(resolve));
         turnEndIo.onDeleteThread?.();
       },
+      chatThreadLastCheckpointAt: async (threadId: string) =>
+        turnEndIo.lastCheckpointAt
+          ? turnEndIo.lastCheckpointAt()
+          : actual.chatThreadLastCheckpointAt(threadId),
     };
   },
 );
@@ -160,18 +195,35 @@ const ctx = {
   assistantRow: null,
   session: { id: 1, assistantId: null },
   merged: { temperature: 0.2, topP: 1, maxTokens: 1024 },
+  // 发送前自动压缩的前置段（summary 视图装配）读这两项：没有可摘要的行 →
+  // 计划为 nothing → 压缩轮提前收场（skipped），过界照发
+  compactionRows: [],
+  baseSystem: "sys",
 };
 
 type Internals = {
   aborts: Map<number, AbortController>;
   assembleContext: () => Promise<unknown>;
   collectToolDefinitions: (...args: unknown[]) => unknown[];
+  findResumableTurn: (session: { id: number }) => Promise<{
+    turnKey: string;
+    interruptedAt: string | null;
+  } | null>;
+  resumeRestoredApproval: (
+    meta: { sessionId: number },
+    approved: boolean,
+  ) => Promise<void>;
+  compactionPolicy: {
+    decide(sessionId: number, probe: unknown): { action: string };
+  };
 };
 
-/** 会话仓储替身（显式成员清单）——本文件流真正用到的成员；未知成员即抛错：
- *  不再以 Proxy 兜底任意成员（一律返回 null 的静默替身会掩盖接线断点） */
-function makeSessionRepo(): SessionRepository {
-  const sessions: Record<string, ReturnType<typeof vi.fn>> = {
+type SessionMembers = Record<string, ReturnType<typeof vi.fn>>;
+
+/** 会话仓储替身的成员清单（每个 service 一份独立 mock）——本文件流真正用到的
+ *  成员；未知成员即抛错见 makeSessionRepo */
+function sessionMembers(): SessionMembers {
+  return {
     getSession: vi.fn(async () => ({
       id: 1,
       assistantId: null,
@@ -186,6 +238,13 @@ function makeSessionRepo(): SessionRepository {
     setSessionModel: vi.fn(async () => undefined),
     updateSummary: vi.fn(async () => undefined),
   };
+}
+
+/** 会话仓储替身（显式成员清单）——本文件流真正用到的成员；未知成员即抛错：
+ *  不再以 Proxy 兜底任意成员（一律返回 null 的静默替身会掩盖接线断点） */
+function makeSessionRepo(
+  sessions: SessionMembers = sessionMembers(),
+): SessionRepository {
   return new Proxy(sessions, {
     get: (target, key) => {
       if (typeof key === "string" && !(key in target)) {
@@ -196,21 +255,28 @@ function makeSessionRepo(): SessionRepository {
   }) as unknown as SessionRepository;
 }
 
-function makeService(): { service: ChatService; internals: Internals } {
-  const service = new ChatService(makeSessionRepo());
+function makeService(): {
+  service: ChatService;
+  internals: Internals;
+  sessions: SessionMembers;
+} {
+  const sessions = sessionMembers();
+  const service = new ChatService(makeSessionRepo(sessions));
   const internals = service as unknown as Internals;
   vi.spyOn(internals, "assembleContext").mockResolvedValue(ctx);
   vi.spyOn(internals, "collectToolDefinitions").mockReturnValue([]);
-  return { service, internals };
+  return { service, internals, sessions };
 }
 
 const send = (service: ChatService) =>
   service.send({ sessionId: 1, content: "hi" } as never, 1);
 
 /** 主进程发往控制端的「终态与过界」序列（按发生序；被控面 tap 捕获）：
- *  round-end:原因 / finish / error[(quiet)]:码——增量与其它类型不出现 */
-const marks = (): string[] =>
+ *  round-end:原因 / finish / error[(quiet)]:码——增量与其它类型不出现。
+ *  给 sessionId 时只看那个会话（多会话并发用例） */
+const marks = (sessionId?: number): string[] =>
   chatTap.emitChatChunk.mock.calls
+    .filter(([id]) => sessionId === undefined || id === sessionId)
     .map(([, chunk]) => chunk as ChatStreamChunk)
     .flatMap((chunk) => {
       if (chunk.type === "round-end") {
@@ -233,6 +299,8 @@ beforeEach(() => {
   tr.turnStarts = 0;
   tr.turnEnds = 0;
   turnEndIo.onDeleteThread = null;
+  turnEndIo.lastCheckpointAt = null;
+  prismaStub.approvalPendingRows = [];
 });
 
 describe("Stop 评估后收尾窗口（R59′：ChatService × 编排器真身）", () => {
@@ -401,6 +469,219 @@ describe("一次发送一次终态（ST）：Stop 续跑与过界兜底（ChatSe
     expect(last).toMatchObject({ message: "NO_MODEL", quiet: true });
     expect(tr.turnEnds).toBe(1);
     expect(internals.aborts.has(1)).toBe(false);
+  });
+});
+
+/**
+ * 审批恢复入口过界后抛错（终审修复波 A，Ruling P-8）：这条入口在流失败时必发
+ * 自己的终态 error（APPROVAL_RESUME_FAILED——它唯一的失败提示），所以带
+ * { failureTerminal: "caller" } 的流过界之后抛错，回合包装层 / send() 的 catch
+ * 不再替它补推静默的终态——此前过界后抛错会连发两个终态（quiet 的 error +
+ * APPROVAL_RESUME_FAILED），违反 ST1。过界之后被停止的补推 finish 不受影响
+ * （ST4 a），不带标记的入口不变（ST4 b），标记按流隔离（WeakSet 按控制器）。
+ * 装配走生产路径：真协调器扫行恢复 → respondApproval → onRestoredDecision →
+ * 服务的私有 resumeRestoredApproval（fire-and-forget，用透传 spy 拿到那条 promise）
+ */
+describe("审批恢复入口过界后抛错：失败终态归调用方，包装层不补推（Ruling P-8）", () => {
+  /** 恢复行（会话维度由 sessionId 给） */
+  const restoredRow = (sessionId: number) => ({
+    toolCallId: `r-${sessionId}`,
+    sessionId,
+    userId: null,
+    toolName: "bash",
+    argSummary: "bash → git push",
+    messageId: null,
+  });
+
+  /** 经真协调器走到 resumeRestoredApproval：扫行恢复 → 决议 → onRestoredDecision
+   *  （决议同步触发：respondApproval 返回时透传 spy 已被调用，取它交回的
+   *  promise）。afterDecide 在决议之后、任何微任务之前同步执行（续跑流起跑前
+   *  要摆好的替身放这里） */
+  const decideRestored = async (
+    service: ChatService,
+    internals: Internals,
+    afterDecide?: () => void | Promise<void>,
+    sessionId = 1,
+  ) => {
+    prismaStub.approvalPendingRows = [restoredRow(sessionId)];
+    await service.restorePendingApprovals();
+    const resumed = vi.spyOn(internals, "resumeRestoredApproval");
+    expect(service.respondApproval(`r-${sessionId}`, true)).toBe(true);
+    expect(resumed).toHaveBeenCalledTimes(1);
+    // 同步调用（微任务之前替身已摆好），再等它（异步形态里可以有断言与放行）
+    const after = afterDecide?.();
+    await after;
+    await resumed.mock.results[0].value;
+  };
+
+  /** 会话有可恢复轮：审批恢复先试 resumeTurn（thread 有在场 checkpoint） */
+  const useResumableTurn = (internals: Internals) => {
+    vi.spyOn(internals, "findResumableTurn").mockResolvedValue({
+      turnKey: "turn-1",
+      interruptedAt: null,
+    });
+    turnEndIo.lastCheckpointAt = () => "2026-12-31T00:00:00.000Z";
+  };
+
+  /** 会话没有可恢复轮：审批恢复降级续新流（走 send） */
+  const useNoResumableTurn = (internals: Internals) => {
+    vi.spyOn(internals, "findResumableTurn").mockResolvedValue(null);
+  };
+
+  /** 发送前自动压缩过界：策略判定「压缩」，压缩轮在前置段提前收场（没有可摘要
+   *  的行 → skipped，不跑摘要轮），过界照发——与真摘要轮结算完同一个登记 */
+  const useCompactionCrossing = (internals: Internals) => {
+    vi.spyOn(internals.compactionPolicy, "decide").mockReturnValue({
+      action: "compact",
+    });
+  };
+
+  /** 续跑轮的预检段抛错（同「过界之后续跑轮预检抛错」用例的装配） */
+  const armContinuationCrash = (internals: Internals) => {
+    fakeHooks.residentContext.mockImplementation(() => {
+      internals.assembleContext.mockRejectedValue(new Error("NO_MODEL"));
+      return undefined;
+    });
+  };
+
+  /** 主进程发出的最后一条 chunk */
+  const lastChunk = () =>
+    chatTap.emitChatChunk.mock.calls.at(-1)?.[1] as ChatStreamChunk;
+
+  it("经 resumeTurn 续跑，Stop 续跑过界后续跑轮预检抛错：只有调用方的 APPROVAL_RESUME_FAILED，没有补推的 quiet error", async () => {
+    const { service, internals } = makeService();
+    useResumableTurn(internals);
+    fakeHooks.stop.mockImplementationOnce(async () => {
+      armContinuationCrash(internals);
+      return { continuation: "继续" };
+    });
+    await decideRestored(service, internals);
+    // 此前是 [round-end, error(quiet), error:APPROVAL_RESUME_FAILED]——两个终态
+    expect(marks()).toEqual([
+      "round-end:continuation",
+      "error:APPROVAL_RESUME_FAILED",
+    ]);
+    expect(lastChunk()).toMatchObject({
+      type: "error",
+      errorCode: "APPROVAL_RESUME_FAILED",
+      message: "NO_MODEL",
+    });
+    expect(internals.aborts.has(1)).toBe(false);
+  });
+
+  it("降级续新流经 send，压缩过界后落库段抛错：只有调用方的 APPROVAL_RESUME_FAILED——终态恰一个", async () => {
+    const { service, internals, sessions } = makeService();
+    useNoResumableTurn(internals);
+    useCompactionCrossing(internals);
+    sessions.appendMessage.mockImplementation(async () => {
+      throw new Error("DB 写失败");
+    });
+    await decideRestored(service, internals);
+    // 此前是 [round-end, error(quiet), error:APPROVAL_RESUME_FAILED]
+    expect(marks()).toEqual([
+      "round-end:compaction",
+      "error:APPROVAL_RESUME_FAILED",
+    ]);
+    expect(lastChunk()).toMatchObject({
+      type: "error",
+      errorCode: "APPROVAL_RESUME_FAILED",
+      message: "DB 写失败",
+    });
+    expect(internals.aborts.has(1)).toBe(false);
+  });
+
+  it("对照：带标记的入口过界之后被停止，仍补推 finish 收场——[round-end, finish]", async () => {
+    const { service, internals } = makeService();
+    useResumableTurn(internals);
+    fakeHooks.stop.mockResolvedValueOnce({ continuation: "继续" });
+    await decideRestored(service, internals, () => {
+      // 第二次 lastAssistantId = 续跑轮起跑前的等待期：此刻按「停止」
+      fakeHooks.lastAssistantId
+        .mockResolvedValueOnce(null)
+        .mockImplementationOnce(async () => {
+          internals.aborts.get(1)?.abort();
+          return null;
+        });
+    });
+    expect(marks()).toEqual(["round-end:continuation", "finish"]);
+    expect(tr.turnEnds).toBe(1);
+    expect(internals.aborts.has(1)).toBe(false);
+  });
+
+  it("对照：带标记的入口在过界前失败（RESUME_THREAD_LOST → 降级 send → CONCURRENT_REQUEST）：只有调用方的终态", async () => {
+    const { service, internals } = makeService();
+    vi.spyOn(internals, "findResumableTurn").mockResolvedValue({
+      turnKey: "turn-1",
+      interruptedAt: null,
+    });
+    // 降级到 send 的窄竞态：resume 释放槽位之后、send 首句之前，并发流接管了槽位
+    // ——在 resumeTurn 持槽期间改写注册 = 接管（身份守卫让 resumeTurn 的释放
+    // 不动它），thread 的 checkpoint 同时已不在 → RESUME_THREAD_LOST
+    const other = new AbortController();
+    turnEndIo.lastCheckpointAt = () => {
+      internals.aborts.set(1, other);
+      return null;
+    };
+    await decideRestored(service, internals);
+    expect(marks()).toEqual(["error:APPROVAL_RESUME_FAILED"]);
+    expect(lastChunk()).toMatchObject({ message: "CONCURRENT_REQUEST" });
+    // 接管者的注册不被本流误删（send 首句即拒，没有自己的注册可清）
+    expect(internals.aborts.get(1)).toBe(other);
+  });
+
+  it("两会话并发：带标记的流与普通 send 同时在飞，普通 send 过界抛错仍补推 quiet 终态（标记按流隔离）", async () => {
+    const { service, internals, sessions } = makeService();
+    useNoResumableTurn(internals);
+    useCompactionCrossing(internals);
+    // 两条流的用户消息落库都抛错：过界之后本流抛错逃逸
+    sessions.appendMessage.mockImplementation(async () => {
+      throw new Error("DB 写失败");
+    });
+    // 带标记的流（会话 1）注册之后挂住：getSession(1) 的第 2 次调用 = send 的
+    // 会话校验（第 1 次是 resumeRestoredApprovalImpl 读会话行），此刻中止槽位
+    // 已由本流注册
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let parked: () => void = () => {};
+    const parkedP = new Promise<void>((resolve) => {
+      parked = resolve;
+    });
+    let sessionReads = 0;
+    sessions.getSession.mockImplementation(async (id: number) => {
+      if (id === 1 && (sessionReads += 1) === 2) {
+        parked();
+        await gate;
+      }
+      return {
+        id,
+        assistantId: null,
+        compactedUpToId: null,
+        userId: 1,
+        workspaceId: null,
+      };
+    });
+    await decideRestored(service, internals, async () => {
+      await parkedP;
+      expect(internals.aborts.get(1)).toBeInstanceOf(AbortController);
+      // 普通 send（会话 2，不带标记）在带标记的流挂着期间过界并抛错：照旧补推
+      await expect(
+        service.send({ sessionId: 2, content: "hi" } as never, 1),
+      ).rejects.toThrow("DB 写失败");
+      expect(marks(2)).toEqual([
+        "round-end:compaction",
+        "error(quiet):UNKNOWN",
+      ]);
+      // 放行带标记的流：同样过界、抛错，但不补推——只有调用方的终态
+      release();
+    });
+    expect(marks(1)).toEqual([
+      "round-end:compaction",
+      "error:APPROVAL_RESUME_FAILED",
+    ]);
+    expect(internals.aborts.has(1)).toBe(false);
+    expect(internals.aborts.has(2)).toBe(false);
   });
 });
 

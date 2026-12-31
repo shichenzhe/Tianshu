@@ -126,6 +126,10 @@ const orchestrator = vi.hoisted(() => ({
   /** evaluateStop 之后、编排器返回之前的钩子（真身此窗口 = emit(finish) →
    *  await transcript.turnEnd 的 I/O 让出点——R59′ 评估后窗口） */
   afterEvaluate: null as null | (() => void),
+  /** 推完终态之后编排器异常逃逸（真身不可达：发射之后只剩 void generateTitle
+   *  与自吞错的 turnEnd）——服务层 runTurn 的 catch 兜底用；非空即在该回合
+   *  emit(finish) 之后抛出 */
+  rejectAfterEmit: null as null | Error,
   /** 压缩轮交回的回合结局（真身恒交回；测试可覆写成失败轮） */
   compactOutcome: {
     blocks: [{ type: "text", text: "摘要" }],
@@ -184,6 +188,7 @@ vi.mock("../../electron/domains/ai/chat/chat-stream-orchestrator", () => ({
         await deps.evaluateStop();
       }
       deps.emit(sessionId, { type: "finish" });
+      if (orchestrator.rejectAfterEmit) throw orchestrator.rejectAfterEmit;
       if (deps.evaluateStop && !abort.signal.aborted) {
         // R59′ 真身形态：推完 finish、编排器返回之前还有 turnEnd 的 I/O 让出点
         await new Promise((resolve) => setImmediate(resolve));
@@ -210,6 +215,7 @@ beforeEach(() => {
   orchestrator.beforeEvaluate = null;
   orchestrator.afterStreamEnd = null;
   orchestrator.afterEvaluate = null;
+  orchestrator.rejectAfterEmit = null;
   orchestrator.compactOutcome = {
     blocks: [{ type: "text", text: "摘要" }],
     savedMessageId: 5,
@@ -888,6 +894,43 @@ describe("Stop（评估由编排器在 finish 之前回调——R59）", () => {
     expect(internals.aborts.has(1)).toBe(false);
     // ST4 (a)：过界之后、续跑轮起跑前被停止——补推一个 finish 收场
     expect(marks()).toEqual(["round-end:continuation", "finish"]);
+  });
+
+  /** 主进程发出的终态与过界 chunk 原样（按发生序；终审修复波 A 的兜底用例看
+   *  error 的 quiet 标记，marks() 只列 round-end / finish） */
+  const terminalsOf = () =>
+    chatTap.emitChatChunk.mock.calls
+      .map(([, chunk]) => chunk as ChatStreamChunk)
+      .filter((chunk) => ["finish", "error", "round-end"].includes(chunk.type));
+
+  it("扣下 finish 之后编排器异常逃逸（生产不可达）：兜底补推带 quiet 的终态 error——不兜底就是零终态", async () => {
+    const { service, internals } = makeService();
+    fakeHooks.stop.mockResolvedValueOnce({ continuation: "继续" });
+    orchestrator.rejectAfterEmit = new Error("boom");
+    await expect(send(service)).rejects.toThrow("boom");
+    // 这一轮的 finish 已按续跑扣下、还没过界（包装层的补推只对已过界的流动手）
+    // ——被扣的终态由 runTurn 的 catch 兜底，控制端收到的终态恰一个
+    expect(terminalsOf()).toEqual([
+      { type: "error", errorCode: "UNKNOWN", message: "boom", quiet: true },
+    ]);
+    expect(internals.aborts.has(1)).toBe(false);
+  });
+
+  it("对照：已过界的续跑轮扣下 finish 之后编排器异常逃逸——兜底终态与过界补推不重叠，仍恰一个", async () => {
+    const { service, internals } = makeService();
+    fakeHooks.stop
+      .mockResolvedValueOnce({ continuation: "继续" })
+      .mockResolvedValueOnce({ continuation: "再继续" });
+    // 首轮正常收尾（finish 扣下、过界）；续跑轮推完 finish 之后异常逃逸
+    orchestrator.afterEvaluate = () => {
+      orchestrator.rejectAfterEmit = new Error("boom");
+    };
+    await expect(send(service)).rejects.toThrow("boom");
+    expect(terminalsOf()).toEqual([
+      { type: "round-end", reason: "continuation" },
+      { type: "error", errorCode: "UNKNOWN", message: "boom", quiet: true },
+    ]);
+    expect(internals.aborts.has(1)).toBe(false);
   });
 
   it("注入的 abortTurn 闭包先中止后通知（H.2）：continue:false 的中止不被观测面吞掉", async () => {

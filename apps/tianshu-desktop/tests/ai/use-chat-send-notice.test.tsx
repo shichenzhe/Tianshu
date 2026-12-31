@@ -240,6 +240,38 @@ describe("notice 详情行规则（CH5）", () => {
     expect(descriptionText(options)).toBe("chat:notices.hints.notNeeded");
   });
 
+  it("CONTEXT_OVERFLOW_RECOVERED：info 级 toast，详情是出路提示", () => {
+    const { emit } = mount();
+
+    emit({
+      type: "notice",
+      code: "CONTEXT_OVERFLOW_RECOVERED",
+      level: "info",
+    });
+
+    expect(toastMock.info).toHaveBeenCalledTimes(1);
+    const [title, options] = toastMock.info.mock.calls[0];
+    expect(title).toBe("chat:notices.CONTEXT_OVERFLOW_RECOVERED");
+    expect(descriptionText(options)).toBe(
+      "chat:notices.hints.overflowRecovered",
+    );
+  });
+
+  it("CONTEXT_OVERFLOW_RECOVER_STOPPED：warning 级 toast，详情是出路提示", () => {
+    const { emit } = mount();
+
+    emit({
+      type: "notice",
+      code: "CONTEXT_OVERFLOW_RECOVER_STOPPED",
+      level: "warning",
+    });
+
+    expect(toastMock.warning).toHaveBeenCalledTimes(1);
+    const [title, options] = toastMock.warning.mock.calls[0];
+    expect(title).toBe("chat:notices.CONTEXT_OVERFLOW_RECOVER_STOPPED");
+    expect(descriptionText(options)).toBe("chat:notices.hints.overflowStopped");
+  });
+
   it("失败：只有原因、没有 detail 时详情只有原因一行", () => {
     const { emit } = mount();
 

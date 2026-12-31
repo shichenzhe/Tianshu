@@ -54,8 +54,8 @@ const failureLines: DetailLines = (chunk, t) => [
 ];
 
 /** 各提示码的详情行来源：失败类 = 原因 + 原始错误；被停止 / 压缩无效 /
- *  不需要压缩 = 出路提示（Record 按 ChatNoticeCode 取全——新增提示码不给
- *  出路即编译期报错） */
+ *  不需要压缩 / 溢出恢复的两条结局提示 = 出路提示（Record 按
+ *  ChatNoticeCode 取全——新增提示码不给出路即编译期报错） */
 const DETAIL_LINES: Record<ChatNoticeCode, DetailLines> = {
   AUTO_COMPACT_FAILED: failureLines,
   COMPACT_FAILED: failureLines,
@@ -64,6 +64,12 @@ const DETAIL_LINES: Record<ChatNoticeCode, DetailLines> = {
     t("chat:notices.hints.ineffective"),
   ],
   COMPACT_NOT_NEEDED: (_chunk, t) => [t("chat:notices.hints.notNeeded")],
+  CONTEXT_OVERFLOW_RECOVERED: (_chunk, t) => [
+    t("chat:notices.hints.overflowRecovered"),
+  ],
+  CONTEXT_OVERFLOW_RECOVER_STOPPED: (_chunk, t) => [
+    t("chat:notices.hints.overflowStopped"),
+  ],
 };
 
 /** 详情 = 详情行的非空白项依次换行；一行都没有返回 undefined（toast 不带详情） */

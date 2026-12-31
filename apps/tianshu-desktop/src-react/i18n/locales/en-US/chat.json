@@ -290,6 +290,7 @@
     "MERMAID_PNG_CANVAS_UNAVAILABLE": "Canvas export is unavailable in this environment",
     "APPROVAL_RESUME_FAILED": "Failed to resume after the approval decision. Try again later or send a new message",
     "UNKNOWN": "Unknown error",
+    "CONTEXT_OVERFLOW": "The request exceeded the model's context window and was not completed. Run /compact to compress the conversation, shorten this message or its attachments, or switch to a model with a larger context window",
     "RUN_DECISION_REQUIRED": "An interrupted run needs an approval decision (approve/reject) before resuming",
     "RUN_NOT_INTERRUPTED": "Only interrupted (awaiting-approval) runs accept an approval decision",
     "RUN_DECISION_INVALID": "Invalid approval decision (must be an approve/reject boolean)",
@@ -317,6 +318,8 @@
     "AUTO_COMPACT_INEFFECTIVE": "Context is still near the limit after compaction",
     "COMPACT_FAILED": "Compaction failed; the context was left unchanged",
     "COMPACT_NOT_NEEDED": "No compaction needed",
+    "CONTEXT_OVERFLOW_RECOVERED": "Context window exceeded — the conversation was compressed automatically and the message was resent",
+    "CONTEXT_OVERFLOW_RECOVER_STOPPED": "Stopped: the context window was exceeded and this turn was not answered",
     "reasons": {
       "modelError": "The model call failed",
       "truncated": "The summary hit the output length limit — raise the output limit and try again",
@@ -326,7 +329,9 @@
     "hints": {
       "resume": "Run /compact once successfully to resume; switching the model or context window also resets it",
       "ineffective": "Tool definitions, the system prompt and the output limit take up most of the window: trim tools or the system prompt, or use a model with a larger context window",
-      "notNeeded": "Nothing to summarize: the latest turn is always kept verbatim — the conversation is short, or nothing is new since the last compaction"
+      "notNeeded": "Nothing to summarize: the latest turn is always kept verbatim — the conversation is short, or nothing is new since the last compaction",
+      "overflowRecovered": "Earlier messages were replaced by a summary; the most recent ones are kept as written",
+      "overflowStopped": "Run /compact and send again, or shorten this message"
     }
   },
   "settings": {

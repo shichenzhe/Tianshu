@@ -338,6 +338,14 @@ describe("ipc-channels 记录保留期通道（RM 批）", () => {
   });
 });
 
+describe("ipc-channels uitest AI 判定总闸通道（uitest-llm-judgment 批 1，AJ4）", () => {
+  it("invoke 放行 settings:getUitestAiJudgment / setUitestAiJudgment；拼写变体拒绝", () => {
+    expect(isInvokeAllowed("settings:getUitestAiJudgment")).toBe(true);
+    expect(isInvokeAllowed("settings:setUitestAiJudgment")).toBe(true);
+    expect(isInvokeAllowed("settings:getUitestAiJudgments")).toBe(false);
+  });
+});
+
 describe("ipc-channels 记忆文件通道（MF，RM 批）", () => {
   it("invoke 放行 personalization:memoryFile* 三通道；拼写变体拒绝", () => {
     for (const channel of [

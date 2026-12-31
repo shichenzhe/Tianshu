@@ -415,6 +415,10 @@ export const IPC_INVOKE_ALLOWLIST = [
   "settings:setRunRetention",
   "settings:getTranscriptRetention",
   "settings:setTranscriptRetention",
+  // uitest AI 判定总闸（uitest-llm-judgment 批 1 AJ4，2026-12-31）：读回
+  // { enabled }（缺席 = 缺省关）；写经主进程严格校验（坏值拒绝）整行 upsert
+  "settings:getUitestAiJudgment",
+  "settings:setUitestAiJudgment",
   "settings:getAutoLaunch",
   "settings:setAutoLaunch",
   "settings:getKeepAwake",

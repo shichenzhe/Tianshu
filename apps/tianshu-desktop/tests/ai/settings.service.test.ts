@@ -923,6 +923,8 @@ describe("IPC 通道注册与 getAll/set", () => {
         "settings:setRunRetention",
         "settings:getTranscriptRetention",
         "settings:setTranscriptRetention",
+        "settings:getUitestAiJudgment",
+        "settings:setUitestAiJudgment",
         "settings:getAutoLaunch",
         "settings:setAutoLaunch",
         "settings:getKeepAwake",

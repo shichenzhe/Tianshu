@@ -43,7 +43,12 @@ import {
   ScriptedChatModel,
   type StepScript,
 } from '../helpers/scripted-chat-model';
-import { makeDirs, seedSession, type TestDirs } from '../support/chat-fixture';
+import {
+  appendCompactableHistory,
+  makeDirs,
+  seedSession,
+  type TestDirs,
+} from '../support/chat-fixture';
 import { createTestDb, type TestDb } from '../support/test-db';
 
 type HookScript = Partial<
@@ -409,6 +414,7 @@ describe('聊天链路 × 生命周期 hook（无头端）', () => {
 
   it('compact：摘要轮之前评估 PreCompact；回填后下一回合补发 SessionStart(source=compact)', async () => {
     const { sessionId, workspaceId } = await seedHookSession(db, dirs);
+    await appendCompactableHistory(db, sessionId);
     writeHookConfig(['PreCompact', 'SessionStart']);
     const { hooks, runs } = makeHooks({
       SessionStart: () => ({ ...OK, stdout: '压缩后常驻' }),
@@ -428,8 +434,22 @@ describe('聊天链路 × 生命周期 hook（无头端）', () => {
     ).toEqual(['compact']);
   });
 
+  it('没有可摘要的内容的 compact 不触发 PreCompact：前置段跳过（不落指令行、不跑摘要轮）', async () => {
+    const { sessionId, workspaceId } = await seedHookSession(db, dirs);
+    // 空会话：没有可摘要的行
+    writeHookConfig(['PreCompact']);
+    const { hooks, runs } = makeHooks({});
+    await approveAll(hooks, workspaceId);
+    const { runner, model } = makeRunner([say('这是摘要')], hooks);
+    await runner.compact({ sessionId });
+
+    expect(runs.map((run) => run.event)).not.toContain('PreCompact');
+    expect(model.calls).toBe(0);
+  });
+
   it('摘要轮失败：不 noteCompact——随后的回合 SessionStart 不按 compact 补发', async () => {
     const { sessionId, workspaceId } = await seedHookSession(db, dirs);
+    await appendCompactableHistory(db, sessionId);
     writeHookConfig(['PreCompact', 'SessionStart']);
     const { hooks, runs } = makeHooks({});
     await approveAll(hooks, workspaceId);
@@ -680,6 +700,7 @@ describe('聊天链路 × 生命周期 hook（无头端）', () => {
 
   it('压缩轮不评估 Stop：compact 走完只评估 PreCompact（trigger: manual）、事件序列里没有 Stop；同一配置下随后的普通回合评估 Stop', async () => {
     const { sessionId, workspaceId } = await seedHookSession(db, dirs);
+    await appendCompactableHistory(db, sessionId);
     writeHookConfig(['PreCompact', 'Stop', 'SessionStart']);
     const { hooks, runs } = makeHooks({});
     await approveAll(hooks, workspaceId);

@@ -24,10 +24,15 @@ import {
   makeDirs,
   makeRunner,
   seedSession,
+  appendCompactableHistory,
   type TestDirs,
 } from '../support/chat-fixture';
 import { HangingChatModel } from '../helpers/scripted-chat-model';
-import { clearCatalogOverlay, registerCatalogOverlay } from '@tianshu/core';
+import {
+  clearCatalogOverlay,
+  registerCatalogOverlay,
+  SUMMARY_SYSTEM_PROMPT,
+} from '@tianshu/core';
 
 /** 私有成员经类型收窄取用面（assembleContext 产出的 agent 参数对象断言用） */
 type RunnerInternals = {
@@ -1082,6 +1087,37 @@ describe('ChatRunnerService anthropic 缓存断点（B4 T4 mirror 补装，B2 T6
     expect(lastPart.text).toContain('打个招呼');
     // 恰两处断点（system + conversation 末 turn），无第三处污染
     expect(JSON.stringify(first).split('cache_control').length - 1).toBe(2);
+  }, 15000);
+
+  it('anthropic 族：摘要请求不带缓存断点（一次性请求不值得写缓存）；普通回合照旧带', async () => {
+    const { sessionId } = await seedAnthropicSession();
+    // 有可摘要的内容才会跑摘要轮（前置段对空会话直接跳过）
+    await appendCompactableHistory(db, sessionId);
+    // 两次调用：先普通回合、后压缩摘要轮——同一个 anthropic 族假模型
+    const scripted = new ScriptedChatModel([
+      {
+        steps: [{ kind: 'text', delta: '答' }],
+        usage: { input: 40, output: 4 },
+      },
+      { steps: [{ kind: 'text', delta: '摘要' }] },
+    ]);
+    (scripted as unknown as { _llmType: () => string })._llmType = () =>
+      'anthropic';
+    const { runner, model } = makeRunner(db, dirs, scripted);
+
+    await runner.run({ sessionId, content: '打个招呼' });
+    await runner.compact({ sessionId });
+
+    expect(model.callsLog).toHaveLength(2);
+    // 普通回合照旧：恰两处断点
+    expect(
+      JSON.stringify(model.callsLog[0].messages).split('cache_control').length -
+        1,
+    ).toBe(2);
+    // 摘要请求轮：system 是固定的摘要提示词、请求面零 cache_control
+    const summaryCall = model.callsLog[1];
+    expect(summaryCall.messages[0].content).toBe(SUMMARY_SYSTEM_PROMPT);
+    expect(JSON.stringify(summaryCall.messages)).not.toContain('cache_control');
   }, 15000);
 
   it('openai-compatible 族：cacheControl 不传——请求面零 cache_control（Review Focus 4）', async () => {

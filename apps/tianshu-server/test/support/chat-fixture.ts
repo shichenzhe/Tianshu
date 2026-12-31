@@ -3,6 +3,7 @@
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { MessageRecord } from '@prisma/client';
 import {
   ChatRunnerService,
   type ChatRunnerConfig,
@@ -12,6 +13,10 @@ import {
   ScriptedChatModel,
   type StepScript,
 } from '../helpers/scripted-chat-model';
+
+/** 超出保留窗口预算的正文：seedSession 模型窗口 8192 → 保留窗口预算约 2000
+ *  token，2 万 CJK 字符在两种计数口径下都稳超——带着它的轮次待摘要 */
+const OVER_BUDGET_TEXT = '巨'.repeat(20000);
 
 /** 临时数据根/工作空间夹具 */
 export interface TestDirs {
@@ -111,4 +116,37 @@ export function makeRunner(
     }),
   });
   return { runner, model };
+}
+
+/** 可压缩历史脚本（两轮）：首轮带超出保留窗口预算的正文——待摘要；末轮短——
+ *  进保留窗口 */
+const COMPACTABLE_SCRIPT: Array<[string, string]> = [
+  ['user', `早期的问题 ${OVER_BUDGET_TEXT}`],
+  ['assistant', '早期的回答'],
+  ['user', '近期的问题'],
+  ['assistant', '近期的回答'],
+];
+
+/**
+ * 给会话落「可压缩」的两轮历史（会话压缩加固批 2 起压缩前置段没有可摘要的
+ * 内容就跳过、不跑摘要轮——空会话 / 单轮会话的 compact 不再触发模型）。返回
+ * 落库行（按落序）
+ */
+export async function appendCompactableHistory(
+  db: TestDb,
+  sessionId: number,
+): Promise<MessageRecord[]> {
+  const rows: MessageRecord[] = [];
+  for (const [role, text] of COMPACTABLE_SCRIPT) {
+    rows.push(
+      await db.prisma.messageRecord.create({
+        data: {
+          sessionId,
+          role,
+          blocks: JSON.stringify([{ type: 'text', text }]),
+        },
+      }),
+    );
+  }
+  return rows;
 }

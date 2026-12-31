@@ -15,8 +15,12 @@ import {
   effectiveContextWindow as effectiveContextWindowOf,
   isRememberedPermission,
   mergeParams,
+  parseBlocks,
   recordToolCall,
+  serializeBlocks,
   withTimeBlock,
+  type CompactionRow,
+  type SummaryRequestInput,
 } from '@tianshu/core';
 import { buildSystemPrompt, type SkillSummary } from '../skill-prompt';
 import { loadSkills, type SkillInfo } from '../tools/skill-loader';
@@ -27,6 +31,7 @@ import { loadPersonalization } from '../personalization';
 import type { PermissionStore } from '../tools/permission-mode';
 import type { ApprovalCoordinator } from '../tools/approval';
 import type { HookPermissionMode } from '@tianshu/core/dist/hooks';
+import { isCompactDirectiveRow } from './compaction-directive';
 
 /** hook 载荷的权限档位：会话 full 授权为 full，其余 default（门面各触发点同款） */
 export function hookPermissionModeOf(
@@ -94,6 +99,8 @@ function buildModeSystem(
 
 /** 上下文组装结果（assembleContext 产物，streamAndPersist 消费） */
 export interface AssembledContext {
+  /** 会话行（压缩前置段取压缩态四列） */
+  session: SessionRecord;
   /** 模型行（modelId 字符串 = 供 SDK 的模型标识；id = 落库列；
    *  fallbackModelId = 备用模型行引用，批5 fallback 消费） */
   modelRow: { id: number; modelId: string; fallbackModelId: number | null };
@@ -115,6 +122,13 @@ export interface AssembledContext {
   contextWindow: number | undefined;
   history: Array<{ role: 'user' | 'assistant'; blocks: string }>;
   systemWithSummary: string | undefined;
+  /** 普通回合的系统提示词（个性化 / 场景段之后、运行上下文与旧摘要之前——
+   *  压缩前置段算保留窗口预算时的预留之一） */
+  baseSystem: string | undefined;
+  /** 摘要请求轮（CH9）：编排器据此不挂工具、不标缓存断点 */
+  summaryRequest: boolean;
+  /** summary 视图不带 summaryInput 时在场：带 id 的原始行（供前置段算压缩计划） */
+  compactionRows?: CompactionRow[];
   agent: AgentStreamOptions;
   mode: 'agent' | 'ask' | 'plan';
   skills: SkillInfo[];
@@ -186,15 +200,69 @@ async function collectChatSkills(
   );
 }
 
-/** 上下文视图：model = 模型回喂（压缩点之后 + system 带摘要）；summary = 摘要轮专用（全量历史、system 不带摘要） */
+/**
+ * 上下文视图（CH1 / CH9）：model = 模型回喂（压缩点之后 + 保留窗口 + system 带
+ * 摘要）；summary = 压缩专用——不带 summaryInput 时供前置段算压缩计划（全量
+ * 原始行、不按压缩点过滤），带 summaryInput 时是摘要请求轮的快路径（不读历史）
+ */
 export type ChatContextView = 'model' | 'summary';
 
 /**
+ * summary 视图给前置段的原始行（带 id——保留窗口按 id 切范围）：blocks 解析成
+ * 块数组（纯逻辑按块类型读工具调用与文本）
+ */
+function toCompactionRows(
+  rows: ReadonlyArray<{ id: number; role: string; blocks: string }>,
+): CompactionRow[] {
+  return rows.map((row) => ({
+    id: row.id,
+    role: row.role as 'user' | 'assistant',
+    blocks: parseBlocks(row.blocks),
+  }));
+}
+
+/** 摘要请求回喂的唯一一条消息（不落库）：文本化的对话 + 指令，由共享包装好 */
+function summaryRequestHistory(input: SummaryRequestInput) {
+  return [
+    {
+      role: 'user' as const,
+      blocks: serializeBlocks([
+        { type: 'text' as const, text: input.userText },
+      ]),
+    },
+  ];
+}
+
+/** 保留窗口的 id 范围 (fromId, toId] */
+interface KeptWindow {
+  fromId: number;
+  toId: number;
+}
+
+/**
+ * 保留窗口（CH11）：会话行上的 (compactedKeptFromId, compactedKeptToId]。两列
+ * 齐全且 from < to < 压缩点才算有窗口——两列为空是存量会话（改动前没有窗口）；
+ * 次序不成立说明数据被手改坏，按旧行为读：宁可不带窗口，也不把旧的指令行与
+ * 摘要行带回模型历史。模型视图的读取范围与窗口内旧指令行的剔除都从这一处取，
+ * 不各算一遍
+ */
+function keptWindowOf(session: SessionRecord): KeptWindow | null {
+  const { compactedKeptFromId: fromId, compactedKeptToId: toId } = session;
+  if (
+    fromId == null ||
+    toId == null ||
+    fromId >= toId ||
+    toId >= (session.compactedUpToId ?? 0)
+  ) {
+    return null;
+  }
+  return { fromId, toId };
+}
+
+/**
  * 模型视图的历史读取范围（CH11 保留窗口）：未压缩 = 会话全量；压缩态 = 压缩点
- * 之后 ∪ 保留窗口 (compactedKeptFromId, compactedKeptToId]。窗口只在两列齐全且
- * from < to < 压缩点时生效——两列为空是存量会话（改动前没有窗口）；次序不成立
- * 说明数据被手改坏，按旧行为读：宁可不带窗口，也不把旧的指令行与摘要行带回
- * 模型历史
+ * 之后 ∪ 保留窗口 (compactedKeptFromId, compactedKeptToId]。窗口的生效判定
+ * 单份在 keptWindowOf
  */
 function modelHistoryWhere(
   session: SessionRecord,
@@ -205,27 +273,59 @@ function modelHistoryWhere(
     return { sessionId };
   }
   const upToId = session.compactedUpToId ?? 0;
-  const { compactedKeptFromId: fromId, compactedKeptToId: toId } = session;
-  if (fromId == null || toId == null || fromId >= toId || toId >= upToId) {
+  const kept = keptWindowOf(session);
+  if (!kept) {
     return { sessionId, id: { gt: upToId } };
   }
   return {
     sessionId,
-    OR: [{ id: { gt: upToId } }, { id: { gt: fromId, lte: toId } }],
+    OR: [{ id: { gt: upToId } }, { id: { gt: kept.fromId, lte: kept.toId } }],
   };
 }
 
 /**
+ * 保留窗口里的压缩指令行不回喂（会话压缩加固批 2 的读取侧兜底）：批 1 之前
+ * 失败的压缩会把指令行留在历史里；前置段算计划时把指令行剔出了候选，窗口
+ * 按 id 切，指令行仍可能落在窗口内（紧贴下界，或夹在两个保留组之间）。只动
+ * 窗口内的行（id ≤ 窗口上界）——压缩点之后的行与改动前一致
+ */
+function withoutWindowDirectives<
+  T extends { id: number; role: string; blocks: string },
+>(rows: T[], kept: KeptWindow | null): T[] {
+  if (!kept) {
+    return rows;
+  }
+  return rows.filter(
+    (row) =>
+      row.id > kept.toId ||
+      !isCompactDirectiveRow({
+        role: row.role,
+        blocks: parseBlocks(row.blocks),
+      }),
+  );
+}
+
+/** summary 视图不带摘要请求的装配结果（压缩前置段算计划用）：给前置段的原始
+ *  行必在场——其它视图没有这个字段。服务层按调用形状把返回类型收窄到它
+ *  （assembleContext 的重载），前置段据此不设兜底 */
+export type ChatCompactionAssembly = AssembledContext & {
+  compactionRows: CompactionRow[];
+};
+
+/**
  * 聊天上下文组装（mirror desktop assembleChatContext 同构）：会话/模型/助手
  * 解析 → 参数合并 → 压缩态过滤历史（+时间行注入）→ agent/模式/技能 → system。
- * view：summary 视图忽略压缩点过滤、system 不拼旧摘要——摘要轮读到全量原始
- * 历史（库里的压缩态在摘要轮期间不动）；model 视图为现状
+ * view：summary 视图忽略压缩点过滤、system 不拼旧摘要——前置段读到全量原始
+ * 历史（库里的压缩态在压缩期间不动）；model 视图为现状。summary 视图带
+ * summaryInput 即摘要请求轮（CH9）：history 恒为一条 user 消息、system 固定为
+ * 摘要提示词，不读历史内容（快路径）
  */
 export async function assembleChatContext(
   sessionId: number,
   userId: number,
   deps: ChatContextAssemblyDeps,
   view: ChatContextView = 'model',
+  summaryInput?: SummaryRequestInput,
 ): Promise<AssembledContext> {
   const session = await deps.prisma.sessionRecord.findFirst({
     where: { id: sessionId, userId },
@@ -276,34 +376,56 @@ export async function assembleChatContext(
 
   // /compact 压缩态：历史只取压缩点之后（摘要经 system 注入替代旧消息）；
   // 宽松判空与 mirror 同口径。summary 视图恒按未压缩：既有的 where 下推与
-  // systemWithSummary 拼接都挂在 compacted 上，为假时自然不生效。
-  // 压缩点下推到 SQL（id gt），已压缩的旧消息不再读回大 blocks 字段；保留窗口
-  // （CH11）另起一个 OR 分支带回最近的原文——范围判定单份在 modelHistoryWhere
+  // systemWithSummary 拼接都挂在 compacted 上，为假时自然不生效
   const compacted =
     view === 'model' &&
     session.compactedUpToId != null &&
     session.summary != null;
-  const history = (
-    await deps.prisma.messageRecord.findMany({
-      where: modelHistoryWhere(session, sessionId, compacted),
-      orderBy: { id: 'asc' },
-      select: { role: true, blocks: true, error: true },
-    })
-  )
-    .filter((row) => row.role !== 'system' && !row.error)
-    .map((row) => ({
-      role: row.role as 'user' | 'assistant',
-      blocks: row.blocks,
-    }));
+  // 保留窗口（CH11）：读取范围与窗口内旧指令行的剔除共用这一处判定
+  const keptWindow = compacted ? keptWindowOf(session) : null;
+  // 摘要请求轮（CH9）：summary 视图带了 summaryInput——history 是装配好的一条
+  // user 消息，不读历史内容
+  const summaryRequestInput = view === 'summary' ? summaryInput : undefined;
+  const isSummaryRequest = summaryRequestInput !== undefined;
+  // 压缩点下推到 SQL（id gt），已压缩的旧消息不再读回大 blocks 字段；保留窗口
+  // （CH11）另起一个 OR 分支带回最近的原文——范围判定单份在 modelHistoryWhere
+  const rows = isSummaryRequest
+    ? []
+    : await deps.prisma.messageRecord.findMany({
+        where: modelHistoryWhere(session, sessionId, compacted),
+        orderBy: { id: 'asc' },
+        select: { id: true, role: true, blocks: true, error: true },
+      });
+  const rawRows = rows.filter((row) => row.role !== 'system' && !row.error);
+  // 模型视图：保留窗口里旧的压缩指令行不回喂（读取侧兜底，范围只到窗口上界）；
+  // summary 视图给前置段的 compactionRows 仍带全部原始行（前置段自己剔）
+  const modelRows =
+    view === 'model' ? withoutWindowDirectives(rawRows, keptWindow) : rawRows;
+  const history = isSummaryRequest
+    ? summaryRequestHistory(summaryRequestInput)
+    : modelRows.map((row) => ({
+        role: row.role as 'user' | 'assistant',
+        blocks: row.blocks,
+      }));
+  // summary 视图不带 summaryInput = 前置段的装配：带出带 id 的原始行供算压缩
+  // 计划（过滤规则同 history——系统行与带 error 的行已剔除；压缩指令行由
+  // 前置段剔除；不经模型视图的窗口内指令行剔除）
+  const compactionRows =
+    view === 'summary' && !isSummaryRequest
+      ? toCompactionRows(rawRows)
+      : undefined;
   // 时间行注入（time-context）：最后一条 user 消息 blocks 头部——每次请求
-  // 重拼随请求刷新；放这里而非 system 是为前缀缓存
-  for (let i = history.length - 1; i >= 0; i--) {
-    if (history[i].role === 'user') {
-      history[i] = {
-        ...history[i],
-        blocks: withTimeBlock(history[i].blocks, new Date()),
-      };
-      break;
+  // 重拼随请求刷新；放这里而非 system 是为前缀缓存。只对模型视图（摘要请求
+  // 不带时间行）
+  if (view === 'model') {
+    for (let i = history.length - 1; i >= 0; i--) {
+      if (history[i].role === 'user') {
+        history[i] = {
+          ...history[i],
+          blocks: withTimeBlock(history[i].blocks, new Date()),
+        };
+        break;
+      }
     }
   }
 
@@ -333,13 +455,17 @@ export async function assembleChatContext(
   const systemWithRun = runContext
     ? [baseSystem, runContext].filter(Boolean).join('\n\n')
     : baseSystem;
-  const systemWithSummary =
-    compacted && session.summary
+  // 摘要请求轮：system 固定为摘要助手提示词（CH9）；压缩态摘要段（model 视图）
+  // 拼在模式 system 之后（无 base 时单独成段）
+  const systemWithSummary = isSummaryRequest
+    ? summaryRequestInput.system
+    : compacted && session.summary
       ? `${systemWithRun ? `${systemWithRun}\n\n` : ''}【此前对话摘要】\n${session.summary}`
       : systemWithRun;
 
   const config = deps.config();
   return {
+    session,
     modelRow,
     assistantId: session.assistantId,
     assistantRow,
@@ -363,6 +489,11 @@ export async function assembleChatContext(
     ),
     history,
     systemWithSummary,
+    baseSystem,
+    /** 摘要请求轮（CH9）：编排器据此不挂工具、不标缓存断点 */
+    summaryRequest: isSummaryRequest,
+    /** summary 视图不带 summaryInput 时在场：带 id 的原始行（供前置段算压缩计划） */
+    compactionRows,
     agent: {
       sessionId,
       userId: session.userId ?? undefined,

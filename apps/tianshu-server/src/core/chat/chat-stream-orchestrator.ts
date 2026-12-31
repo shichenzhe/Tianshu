@@ -26,6 +26,7 @@ import {
   usageFromBlocks,
   type ChatStreamOptions as ChatStreamOptionsCore,
   type ChatStreamResult,
+  type SummaryRequestInput,
   mergeParams,
 } from '@tianshu/core';
 import type { ChatStreamChunk, MessageBlock } from '@tianshu/protocol';
@@ -80,11 +81,13 @@ export interface ChatStreamDeps {
   logger: Pick<Console, 'warn'>;
   modelFactory: typeof createChatModel;
   config(): { dataRoot: string };
-  /** 上下文组装（view 由编排器按回合入参透传：压缩摘要轮用 summary 视图） */
+  /** 上下文组装（view 与摘要请求由编排器按回合入参透传：压缩前置段用 summary
+   *  视图读原始行，摘要请求轮带 summaryInput 走快路径） */
   assembleContext(
     sessionId: number,
     userId: number,
     view: ChatContextView,
+    summaryInput?: SummaryRequestInput,
   ): Promise<AssembledContext>;
   collectToolDefinitions(ctx: AssembledContext): ToolDefinition[];
   appendMessage(params: {
@@ -120,6 +123,8 @@ export interface TurnInput {
   /** 上下文视图：压缩摘要轮传 summary（全量历史、system 不带旧摘要）；
    *  缺席 = model（现状） */
   view?: ChatContextView;
+  /** 摘要请求（CH9；压缩摘要轮专用）：固定系统提示词 + 一条 user 消息，不带工具 */
+  summaryInput?: SummaryRequestInput;
 }
 
 /** 回合结局：编排器交还调用方的本轮结果——摘要轮据此验收；编排器自身抛错时
@@ -346,6 +351,7 @@ export async function streamAndPersist(
     sessionId,
     userId,
     turn.view ?? 'model',
+    turn.summaryInput,
   );
   // HK 批 3（裁定 R103）：system 恒为 systemWithSummary（B4 批 Task 3 前缀稳定
   // 改造——连续轮次 system 字节一致是 Anthropic 前缀缓存生效前提）。hook 上下文
@@ -362,8 +368,11 @@ export async function streamAndPersist(
   );
   // 工具定义单次装配双消费（B4 T5：基线计数与 runChatStream 同集同值
   // ——desktop 同款装配形态；ask 模式空集）
+  // 摘要请求（CH9）：一次性请求——不挂工具（工具对摘要无意义）、不标缓存
+  // 断点（缓存写了也用不上）；ask 模式本就零工具
+  const bare = ctx.summaryRequest === true;
   const toolDefinitions =
-    ctx.mode === 'ask' ? [] : deps.collectToolDefinitions(ctx);
+    bare || ctx.mode === 'ask' ? [] : deps.collectToolDefinitions(ctx);
   // B4 批 Task 5（T2 ⚠️ 路由补全）：发送前原始基线计数（EMA baseline
   // 侧；求和恒原始口径——回灌已校准数自指收敛，recordUsageSample 契约）
   // + calibration 只影响截断选择（与 runChatStream calibrationModel 同值，
@@ -445,8 +454,9 @@ export async function streamAndPersist(
       // 批间发现修复，严格 provider.type 门控）：system 尾块覆盖
       // tools+system + conversation 最后 user turn 断点 + 旧轮工具输出
       // 瘦身豁免（core 侧 isAnthropicFamily 引擎二次门控）。
-      // 非 anthropic 族不传——cacheControl 缺席 = 现状逐字节等价
-      ...(ctx.providerRow.type === 'anthropic'
+      // 非 anthropic 族不传——cacheControl 缺席 = 现状逐字节等价；摘要请求
+      // 同样不传（CH9：一次性请求不值得写缓存）
+      ...(ctx.providerRow.type === 'anthropic' && !bare
         ? { cacheControl: { kind: 'anthropic' } as const }
         : {}),
       abortSignal: abort.signal,

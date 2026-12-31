@@ -43,7 +43,12 @@ import {
 } from '../helpers/scripted-chat-model';
 import { createTestDb, type TestDb } from '../support/test-db';
 import { waitFor } from '../support/wait-for';
-import { makeDirs, seedSession, type TestDirs } from '../support/chat-fixture';
+import {
+  appendCompactableHistory,
+  makeDirs,
+  seedSession,
+  type TestDirs,
+} from '../support/chat-fixture';
 
 const say = (delta: string): StepScript => ({
   steps: [{ kind: 'text', delta }],
@@ -249,10 +254,13 @@ describe('会话记录无头端接线', () => {
       say('摘要正文二'),
     ]);
     // 压缩不再先清态（库里的压缩态成功前不动）——每轮成功压缩恰落一条
-    // manual，两轮两条。touch 为同会话尾链冲刷屏障（recordCompact 是
-    // fire-and-forget，读文件前须等其落盘）
+    // manual，两轮两条。前置段没有可摘要的内容就跳过（不落边界）：每轮压缩前
+    // 各落「早期一轮超大 + 末轮短」两轮——早期轮待摘要。touch 为同会话尾链
+    // 冲刷屏障（recordCompact 是 fire-and-forget，读文件前须等其落盘）
+    await appendCompactableHistory(db, session.id);
     await runner.compact({ sessionId: session.id });
     await transcripts.touch(session.id);
+    await appendCompactableHistory(db, session.id);
     await runner.compact({ sessionId: session.id });
     await transcripts.touch(session.id);
     const boundaries = recordsOf(session.id)

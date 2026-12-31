@@ -53,6 +53,7 @@ import {
 } from 'src/core/graph/checkpoint-store';
 import { createTestDb, type TestDb } from '../support/test-db';
 import {
+  appendCompactableHistory,
   makeDirs,
   makeRunner,
   seedSession,
@@ -366,6 +367,8 @@ describe('B. chat-runner 装配注入（resumeTurn 远程化批 Task 1）', () =
 
   it('压缩回滚后本会话不再有可恢复的 thread：摘要轮 assistant 落库失败逃逸（编排器保留 thread）→ 回滚删行并清掉', async () => {
     const { session } = await seedSession(db, dirs);
+    // 有可摘要的内容才会跑摘要轮（前置段对空会话直接跳过）
+    await appendCompactableHistory(db, session.id);
     const { runner } = makeRunner(db, dirs, [
       { steps: [{ kind: 'text', delta: '摘要' }] },
     ]);
@@ -427,12 +430,15 @@ describe('B. chat-runner 装配注入（resumeTurn 远程化批 Task 1）', () =
     }
     // 摘要轮的 thread 随回滚清掉——控制端不再出「从中断处继续」
     expect(latestPendingChatTurn(session.id)).toBeNull();
-    // 指令行已回滚（本会话一行不剩）、失败经 notice 说明原因
-    expect(
-      await db.prisma.messageRecord.count({
-        where: { sessionId: session.id },
-      }),
-    ).toBe(0);
+    // 指令行已回滚（只剩基线四行、没有指令行）、失败经 notice 说明原因
+    const remaining = await db.prisma.messageRecord.findMany({
+      where: { sessionId: session.id },
+      select: { blocks: true },
+    });
+    expect(remaining).toHaveLength(4);
+    expect(remaining.some((m) => m.blocks.includes('压缩为一份简洁'))).toBe(
+      false,
+    );
     expect(chunks.filter((chunk) => chunk.type === 'notice')).toHaveLength(1);
     // 时点：静默 error 推出的那一刻回滚已经做完——行已删、thread 已清（控制端
     // 收到终态 error 即重拉会话状态，读到的恒是回滚后的状态）；且先于 notice

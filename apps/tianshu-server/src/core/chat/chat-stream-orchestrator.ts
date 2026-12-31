@@ -101,9 +101,11 @@ export interface ChatStreamDeps {
     durationMs?: number;
   }): Promise<unknown>;
   resolveChatCheckpointer(): SqliteSaver | undefined;
-  /** 轮收尾状态清理（aborts 表）：评估 Stop 的轮次留到评估之后释放、压缩轮
-   *  留到结算结束（槽位由本流持有，清理归调用方）、其余轮次（含首步溢出
-   *  暂挂轮——恢复段由调用方重新持有）在此释放 */
+  /** 轮收尾状态清理（aborts 表）：评估 Stop 的轮次留到评估之后释放、压缩轮留到
+   *  结算结束（槽位由本流持有，清理归调用方）、其余轮次在此释放。首步溢出的
+   *  暂挂轮按 Stop 评估在场与否分流：在场且未中止（生产装配）时同样不在此释放
+   *  ——真正释放点是回合包装末尾，恢复段头一句重新持有；在此早释放的只有「Stop
+   *  评估缺席的直构」与「已中止」两种 */
   onStreamEnd(sessionId: number): void;
   /** 作废本会话未决审批（voidAll）——finally 收尾 */
   voidApprovals(sessionId: number): void;
@@ -143,7 +145,8 @@ export interface TurnResult {
   /** 本轮最终块 */
   blocks: MessageBlock[];
   errorCode?: string;
-  /** 含 fallback 全灭尾缀（与落库 error / 终态 error chunk 同源） */
+  /** 错误文案，备选全灭时带 [fallback retried] 尾缀——与终态 error chunk、转录
+   *  turn_end 的文案同源；落库的 error 行另取不带尾缀的上游原文（存量分叉） */
   errorMessage?: string;
   /** 终态落定时中止信号已触发（用户中止不是错误：引擎不记错误码） */
   aborted: boolean;
@@ -574,6 +577,12 @@ export async function streamAndPersist(
     if (!overflowHeld && (result.blocks.length > 0 || result.errorCode)) {
       saved = await persistAssistant();
     }
+    /** 回合的错误文案——fallback 全灭标注（批5，mirror 同款）：上游原文尾缀
+     *  ASCII 稳定标记（relay/SSE 透传零改动）。终态 error chunk、转录 turn_end
+     *  与回合结局三处同源；落库的 error 行另取不带尾缀的原文（persistAssistant） */
+    const errorMessage = result.fallbackUsed
+      ? `${result.errorMessage ?? ''} [fallback retried]`
+      : result.errorMessage;
     // 监控埋点（MO 批；mirror chat.service 同位）：落库时提取 usage
     // （错误轮次/中止无 usage 块不写）；recordLlmCall 自吞错。
     // B4 批 Task 5：usage 回读校准样本——uncached 总和口径（input +
@@ -584,12 +593,10 @@ export async function streamAndPersist(
     // 回合累计会把比率抬高 N 倍，usage 块 firstRun*Tokens 字段在场取
     // 首步三值、缺席回退总量三值——单轮语义等价零变化）
     const usage = usageFromBlocks(result.blocks);
-    // TR：回合收尾留痕素材（错误文案与落库 / 终态 chunk 同源，含 fallback 尾缀）
+    // TR：回合收尾留痕素材（错误文案与终态 chunk 同源，含 fallback 尾缀）
     turnOutcome = {
       errorCode: result.errorCode,
-      errorMessage: result.fallbackUsed
-        ? `${result.errorMessage ?? ''} [fallback retried]`
-        : (result.errorMessage ?? undefined),
+      errorMessage,
       usage: usage ?? undefined,
       assistantMessageId: messageIdOf(saved),
     };
@@ -628,11 +635,7 @@ export async function streamAndPersist(
       terminalChunk = {
         type: 'error',
         errorCode: result.errorCode,
-        // fallback 全灭标注（批5，mirror 同款）：上游原文尾缀 ASCII 稳定
-        // 标记（relay/SSE 透传零改动）
-        message: result.fallbackUsed
-          ? `${result.errorMessage ?? ''} [fallback retried]`
-          : (result.errorMessage ?? ''),
+        message: errorMessage ?? '',
         // 压缩摘要轮自己的终态错误带 quiet——控制端照常收尾流状态、不弹
         // 通用错误 toast（由紧随其后的 notice 说明原因）；其它回合不带
         ...(turnKind === 'compact' ? { quiet: true } : {}),
@@ -646,9 +649,7 @@ export async function streamAndPersist(
       savedMessageId: messageIdOf(saved),
       blocks: result.blocks,
       errorCode: result.errorCode,
-      errorMessage: result.fallbackUsed
-        ? `${result.errorMessage ?? ''} [fallback retried]`
-        : (result.errorMessage ?? undefined),
+      errorMessage,
       aborted: abort.signal.aborted,
     };
     // 首步溢出暂挂（CH15）：终态 chunk 已按错误轮算定（转录据此记 error），但

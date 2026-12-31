@@ -11,7 +11,7 @@
  * tokens, please wait before trying again.」，不先排除就会把限流当成溢出、
  * 触发一次注定无效的压缩重跑。pi 按 provider 门控的 Cerebras「无 body」
  * 模式不取（这里没有 provider 上下文可门控；HTTP 413 由 classifyError 按
- * 状态码直接判）。
+ * 状态码直接判）。pi 表之后另有一条本仓追加的模式（见 REPO_OVERFLOW_PATTERNS）。
  */
 import type { MessageBlock } from "@tianshu/protocol";
 
@@ -55,6 +55,15 @@ const NON_OVERFLOW_PATTERNS = [
 ];
 
 /**
+ * 本仓追加的溢出模式（pi 两张表之后、不是 pi 的）：Anthropic 与 DashScope /
+ * 通义在「输入 + max_tokens 合计超过窗口」时报「input length and `max_tokens`
+ * exceed context limit: …」，pi 的 28 条没收录、原先落 UNKNOWN。只认这一句——
+ * 输出上限自身的报错（max_tokens: N > M, which is the maximum allowed number of
+ * output tokens）不含它，仍不算溢出
+ */
+const REPO_OVERFLOW_PATTERNS = [/exceed context limit/i];
+
+/**
  * 文案是否表示上下文溢出：先查非溢出表（任一命中即 false——限流类不算
  * 溢出），再查溢出表（任一命中即 true）。每条模式自带 i 标志，调用方传
  * 原样或小写化的文案结果相同
@@ -63,7 +72,10 @@ export function isContextOverflowMessage(message: string): boolean {
   if (NON_OVERFLOW_PATTERNS.some((pattern) => pattern.test(message))) {
     return false;
   }
-  return OVERFLOW_PATTERNS.some((pattern) => pattern.test(message));
+  return (
+    OVERFLOW_PATTERNS.some((pattern) => pattern.test(message)) ||
+    REPO_OVERFLOW_PATTERNS.some((pattern) => pattern.test(message))
+  );
 }
 
 /** 算「可见产出」的块：正文 / 思考 / 工具调用（usage 只是计量，其余块型

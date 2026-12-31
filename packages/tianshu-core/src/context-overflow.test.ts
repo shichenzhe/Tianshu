@@ -2,8 +2,10 @@
 // ① 上游溢出文案 → true（覆盖 pi 模式表各厂商样例；其余各条另有一张表
 //    逐条钉住，防誊写时漏条）② 限流类与非溢出文案 → false（先排除限流类）
 // ③ 可见块判定：text / thinking / tool_call 算，usage 不算 ④ 首步溢出
-//    判据：未中止 + 溢出码 + 零可见块
+//    判据：未中止 + 溢出码 + 零可见块 ⑤ pi 表之后本仓追加的溢出模式（input
+//    length and max_tokens exceed context limit）的正反样例
 import { describe, expect, it } from "vitest";
+import { classifyError } from "./error-classify";
 import {
   hasVisibleBlocks,
   isContextOverflowMessage,
@@ -101,6 +103,14 @@ describe("isContextOverflowMessage 溢出文案识别（模式表取自 pi）", 
     // tokens）：钉住「先排除限流类」的次序——去掉排除表就被溢出表误吃成 true
     "Rate limit reached: too many tokens",
     "Too Many Requests: too many tokens",
+    // 输出上限类（max_tokens 相关）：是参数错、不是输入溢出，不被任何溢出模式误吃
+    '400 {"type":"error","error":{"type":"invalid_request_error","message":"max_tokens: 200000 > 64000, which is the maximum allowed number of output tokens for claude-sonnet-4-5"}}',
+    "400 Invalid 'max_tokens': integer must be less than or equal to 16384.",
+    "Invalid `max_tokens`: 129024 + 129024 > 131072, max output tokens supported is 131072",
+    // 其余限流类：带 token 字样但不是溢出
+    "429 Rate limit reached for gpt-4o in organization org-x on requests per min (RPM): Limit 3, Used 3, Requested 1. Please try again in 20s.",
+    "Requests to the ChatCompletions_Create Operation under Azure OpenAI API version 2024-02-01 have exceeded token rate limit of your current OpenAI S0 pricing tier. Please retry after 86400 seconds.",
+    "429: Your request could not be completed because you've exceeded your token rate limit. Please try again later.",
     "Request timed out",
     "whatever",
   ])("非溢出文案 → false：%s", (message) => {
@@ -109,6 +119,52 @@ describe("isContextOverflowMessage 溢出文案识别（模式表取自 pi）", 
 
   it("request_too_large 只认独立标识符（更长标识符的一部分不算）", () => {
     expect(isContextOverflowMessage("my_request_too_large_flag")).toBe(false);
+  });
+});
+
+describe("本仓追加的溢出模式（pi 两张表之后）：input length and max_tokens exceed context limit", () => {
+  // pi 的表没有收录这一形态：Anthropic 与 DashScope / 通义在「输入 + max_tokens
+  // 超过窗口」时都这样报，原先落 UNKNOWN
+  it.each([
+    [
+      "Anthropic",
+      '400 {"type":"error","error":{"type":"invalid_request_error","message":"input length and `max_tokens` exceed context limit: 215001 + 8192 > 200000"}}',
+    ],
+    [
+      "DashScope / 通义",
+      '{"error":{"message":"input length and `max_tokens` exceed context limit: 129008 + 1024 > 131072, decrease `max_tokens` to reach a solution","type":"invalid_request_error","code":"invalid_parameter_error"}}',
+    ],
+  ])(
+    "%s 的报文 → 溢出（classifyError 落 CONTEXT_OVERFLOW，有无状态码都一样）",
+    (_name, message) => {
+      expect(isContextOverflowMessage(message)).toBe(true);
+      expect(
+        classifyError(Object.assign(new Error(message), { status: 400 })),
+      ).toBe("CONTEXT_OVERFLOW");
+      expect(classifyError(new Error(message))).toBe("CONTEXT_OVERFLOW");
+    },
+  );
+
+  it("输出上限类报错（max_tokens 相关）与限流类不被它吃掉", () => {
+    const outputLimits = [
+      '400 {"type":"error","error":{"type":"invalid_request_error","message":"max_tokens: 200000 > 64000, which is the maximum allowed number of output tokens for claude-sonnet-4-5"}}',
+      "400 Invalid 'max_tokens': integer must be less than or equal to 16384.",
+      "Invalid `max_tokens`: 129024 + 129024 > 131072, max output tokens supported is 131072",
+    ];
+    for (const message of outputLimits) {
+      expect(isContextOverflowMessage(message)).toBe(false);
+      expect(
+        classifyError(Object.assign(new Error(message), { status: 400 })),
+      ).toBe("UNKNOWN");
+    }
+    const rateLimits = [
+      "429 Rate limit reached for gpt-4o in organization org-x on requests per min (RPM): Limit 3, Used 3, Requested 1. Please try again in 20s.",
+      "Throttling error: Too many tokens. Try again with a smaller prompt.",
+    ];
+    for (const message of rateLimits) {
+      expect(isContextOverflowMessage(message)).toBe(false);
+      expect(classifyError(new Error(message))).not.toBe("CONTEXT_OVERFLOW");
+    }
   });
 });
 

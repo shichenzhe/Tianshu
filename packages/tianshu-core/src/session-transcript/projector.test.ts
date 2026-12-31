@@ -28,6 +28,7 @@ import {
 import {
   SessionTranscriptProjector,
   TRANSCRIPT_MESSAGE_SELECT,
+  TRANSCRIPT_SESSION_SELECT,
   type TranscriptDb,
 } from "./projector";
 
@@ -830,6 +831,37 @@ describe("SessionTranscriptProjector", () => {
         .filter((key) => key !== "sessionId")
         .sort(),
     );
+  });
+
+  // 内存库不按 select 裁列：这里不钉键集的话，删掉保留窗口两列测试仍绿——
+  // 而宿主（两端 Prisma）是按它钉列取会话行的
+  it("TRANSCRIPT_SESSION_SELECT：恰为投影面所需会话列（含保留窗口两列）；投影器取会话行经它钉列", async () => {
+    const { state, db } = makeDb();
+    state.sessions.push(sessionRow());
+    const projector = makeProjector(db);
+    await projector.sync(12);
+    expect(db.session.findUnique).toHaveBeenCalledWith({
+      where: { id: 12 },
+      select: TRANSCRIPT_SESSION_SELECT,
+    });
+    expect(Object.keys(TRANSCRIPT_SESSION_SELECT).sort()).toEqual([
+      "archivedAt",
+      "assistantId",
+      "compactedKeptFromId",
+      "compactedKeptToId",
+      "compactedUpToId",
+      "createdAt",
+      "id",
+      "mode",
+      "pinnedAt",
+      "projectId",
+      "summary",
+      "title",
+      "workspaceId",
+    ]);
+    expect(
+      Object.values(TRANSCRIPT_SESSION_SELECT).every((on) => on === true),
+    ).toBe(true);
   });
 
   // 行查询分块（挂账清偿批 2，P3-170 (1)）：单条 `id IN (…)` 受 SQLite

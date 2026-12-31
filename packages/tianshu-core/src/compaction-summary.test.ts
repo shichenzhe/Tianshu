@@ -17,17 +17,27 @@ import {
   keptWindowBudget,
   planCompaction,
   prepareCompaction,
+  segmentTokens,
   serializeConversation,
   withFileLists,
+  withoutFileLists,
   type CompactionRow,
   type CompactionState,
   type SummaryRequestInput,
 } from "./compaction-summary";
 import {
+  formatTimeContext,
+  timeContextLine,
+  withTimeBlock,
+} from "./time-context";
+import {
   countTextTokens,
   ensureTokenCounting,
+  loadCalibrationState,
+  modelFamilyKey,
   resetTokenCountingForTests,
   type TokenCountingLoader,
+  type TokenModelRef,
 } from "./token-count";
 
 // ---------------------------------------------------------------------------
@@ -167,6 +177,20 @@ function outline(plan: Plan) {
 /** needle 在 haystack 里出现的次数 */
 const occurrences = (haystack: string, needle: string): number =>
   haystack.split(needle).length - 1;
+
+/** 一轮带大工具结果的对话：2000 档约 1030 token、400 档约 230、omit 档约 25 */
+const toolHeavy = (): CompactionRow[] => [
+  row(1, "user", [text("hi")]),
+  row(2, "assistant", [toolCall("read", { path: "a.txt" }, "z".repeat(6000))]),
+];
+
+/** 六轮大段正文（各 2000 token） */
+const sixTurns = (): CompactionRow[] =>
+  [1, 2, 3, 4, 5, 6].map((id) => row(id, "user", [bulk(2000)]));
+
+/** user 文本里的丢轮数（没有标注行即 0） */
+const omittedTurnsIn = (userText: string): number =>
+  Number(/\[更早的 (\d+) 轮对话/.exec(userText)?.[1] ?? 0);
 
 describe("keptWindowBudget（保留窗口预算）", () => {
   it("max(0, min(20000, floor((窗口 − 输出上限（缺省 4096）− 系统提示词) / 2)))", () => {
@@ -316,6 +340,58 @@ describe("planCompaction（保留窗口切点与待摘要范围）", () => {
       kind: "nothing",
     });
   });
+
+  it("有旧摘要但压缩点为空：全部行都当新行切窗口（同首次压缩）、请求按迭代式出（旧摘要进请求）", () => {
+    const state: CompactionState = {
+      summary: "旧摘要",
+      compactedUpToId: null,
+      keptFromId: null,
+      keptToId: null,
+    };
+    // 分轮 [1,2,3] 300 / [4,5,7] 300 / [8,9] 300 / [10,11] 450 / [12,13,14] 350
+    expect(outline(planCompaction(rowsOf(ITERATIVE), state, 1000))).toEqual({
+      kind: "request",
+      keptFromId: 9,
+      keptToId: 14,
+      toSummarize: [1, 2, 3, 4, 5, 7, 8, 9],
+      iterative: true,
+    });
+  });
+
+  it("迭代式下压缩点之后的开头是孤儿 assistant 行：自成一轮、与后面的 user 轮分开算", () => {
+    // 行 8 原是 user，改成 assistant → 压缩点 7 之后的分轮 [8,9] 300 / [10,11] 450 / [12,13,14] 350；
+    // 预算 800 恰容得下后两轮——若孤儿行被并进 [10, 11]（750），就只容得下最后一轮（keptFromId 11）
+    const rows = rowsOf(ITERATIVE).map((r) =>
+      r.id === 8 ? { ...r, role: "assistant" as const } : r,
+    );
+    expect(outline(planCompaction(rows, iterativeState(), 800))).toEqual({
+      kind: "request",
+      keptFromId: 9,
+      keptToId: 14,
+      toSummarize: [4, 5, 8, 9],
+      iterative: true,
+    });
+  });
+
+  it.each([
+    ["keptToId 等于压缩点", { keptToId: 7 }],
+    ["keptToId 大于压缩点", { keptToId: 9 }],
+    ["keptFromId 等于 keptToId", { keptFromId: 5, keptToId: 5 }],
+    ["keptFromId 大于 keptToId", { keptFromId: 6, keptToId: 5 }],
+  ])(
+    "旧窗口次序不成立（%s）→ 按没有旧窗口处理：待摘要只有 (压缩点, 新窗口下界]",
+    (_name, bad) => {
+      // 压缩点 7 是摘要行：旧窗口 (3, 7] 会把它文本化进 <conversation>、(3, 9] 与新范围重复
+      const state = { ...iterativeState(), ...bad };
+      expect(outline(planCompaction(rowsOf(ITERATIVE), state, 700))).toEqual({
+        kind: "request",
+        keptFromId: 11,
+        keptToId: 14,
+        toSummarize: [8, 9, 10, 11],
+        iterative: true,
+      });
+    },
+  );
 });
 
 describe("serializeConversation（对话文本化）", () => {
@@ -380,11 +456,12 @@ describe("serializeConversation（对话文本化）", () => {
     );
   });
 
-  it("工具调用参数值的 JSON 串超过 limit 截到 limit 个字符、带省略标记（三档同形）：write 的长 content 以「……（已省略 N 字符）」结尾且 N = 原长 − limit", () => {
+  it("工具调用参数值的 JSON 串超过 limit 截到 limit 个字符、带省略标记（三档同形）：write 的长 content 以「……（已省略 N 字符）」收尾、N = 原长 − limit，省略标记之后补回字符串的闭合引号", () => {
     const out = serializeConversation(ROWS, 1000);
-    // LONG_CONTENT 是 5000 个 y，JSON 串 5002 字符 → N = 4002；前 1000 字符 = 引号 + 999 个 y
+    // LONG_CONTENT 是 5000 个 y，JSON 串 5002 字符 → N = 4002；前 1000 字符 = 引号 + 999 个 y，
+    // 省略标记之后补回字符串的闭合引号
     expect(out).toContain(
-      `[助手工具调用]: write(path="b.txt", content="${"y".repeat(999)}……（已省略 4002 字符）)`,
+      `[助手工具调用]: write(path="b.txt", content="${"y".repeat(999)}……（已省略 4002 字符）")`,
     );
     expect(out).not.toContain("y".repeat(1000));
     // 恰好 limit 个字符不截
@@ -404,11 +481,11 @@ describe("serializeConversation（对话文本化）", () => {
     expect(out).not.toContain("秘密思考");
   });
 
-  it("omit 档的参数值按中间档上限 400 截：write 的长 content 保留 JSON 串前 400 字符、以「……（已省略 N 字符）」结尾且 N = 原长 − 400", () => {
+  it("omit 档的参数值按中间档上限 400 截：write 的长 content 保留 JSON 串前 400 字符、以「……（已省略 N 字符）」收尾且 N = 原长 − 400，省略标记之后补回闭合引号", () => {
     const out = serializeConversation(ROWS, "omit");
     // LONG_CONTENT 是 5000 个 y，JSON 串 5002 字符（两头引号）→ N = 4602；前 400 字符 = 引号 + 399 个 y
     expect(out).toContain(
-      `[助手工具调用]: write(path="b.txt", content="${"y".repeat(399)}……（已省略 4602 字符）)`,
+      `[助手工具调用]: write(path="b.txt", content="${"y".repeat(399)}……（已省略 4602 字符）")`,
     );
     expect(out).not.toContain("y".repeat(400));
   });
@@ -423,7 +500,41 @@ describe("serializeConversation（对话文本化）", () => {
       `content=${JSON.stringify("y".repeat(398))})`,
     );
     expect(calls("y".repeat(399))).toContain(
-      `content="${"y".repeat(399)}……（已省略 1 字符）)`,
+      `content="${"y".repeat(399)}……（已省略 1 字符）")`,
+    );
+  });
+
+  it("字符串参数值被截断时补回闭合引号（省略标记留在引号里）；非字符串值的 JSON 串截断后不补", () => {
+    const calls = (value: unknown) =>
+      serializeConversation(
+        [row(1, "assistant", [toolCall("write", { content: value })])],
+        10,
+      );
+    expect(calls("y".repeat(11))).toBe(
+      '[助手工具调用]: write(content="yyyyyyyyy……（已省略 3 字符）")',
+    );
+    const json = JSON.stringify({ a: "y".repeat(20) });
+    expect(calls({ a: "y".repeat(20) })).toBe(
+      `[助手工具调用]: write(content=${json.slice(0, 10)}……（已省略 ${json.length - 10} 字符）)`,
+    );
+  });
+
+  it("参数值是 undefined → 记作 undefined（JSON.stringify 给不出串时退回 String）", () => {
+    expect(
+      serializeConversation(
+        [row(1, "assistant", [toolCall("read", { path: undefined })])],
+        10,
+      ),
+    ).toBe("[助手工具调用]: read(path=undefined)");
+  });
+
+  it("工具块 output 为 null → 录「[工具结果]: null」（只有 undefined 才不出结果段）", () => {
+    const call: ToolCallBlock = {
+      ...toolCall("read", { path: "a.txt" }),
+      output: null,
+    };
+    expect(serializeConversation([row(1, "assistant", [call])], 100)).toBe(
+      '[助手工具调用]: read(path="a.txt")\n\n[工具结果]: null',
     );
   });
 
@@ -467,13 +578,6 @@ describe("serializeConversation（对话文本化）", () => {
 });
 
 describe("fitConversation（摘要输入的预算适配）", () => {
-  /** 一轮带大工具结果的对话：2000 档约 1032 token、400 档约 232、omit 档约 25 */
-  const toolHeavy = (): CompactionRow[] => [
-    row(1, "user", [text("hi")]),
-    row(2, "assistant", [
-      toolCall("read", { path: "a.txt" }, "z".repeat(6000)),
-    ]),
-  ];
   /** 四轮大段正文（各 2000 token；没有工具结果，三档同文），填充字符区分轮次 */
   const fourBigTurns = (): CompactionRow[] =>
     ["a", "b", "c", "d"].map((filler, i) =>
@@ -534,9 +638,6 @@ describe("fitConversation（摘要输入的预算适配）", () => {
 });
 
 describe("buildSummaryRequest（摘要请求）", () => {
-  /** 六轮大段正文（各 2000 token） */
-  const sixTurns = (): CompactionRow[] =>
-    [1, 2, 3, 4, 5, 6].map((id) => row(id, "user", [bulk(2000)]));
   const build = (
     previousSummary: string | null,
     contextWindow: number,
@@ -547,8 +648,6 @@ describe("buildSummaryRequest（摘要请求）", () => {
       contextWindow,
       maxTokens: 4000,
     });
-  const omittedTurnsIn = (userText: string): number =>
-    Number(/\[更早的 (\d+) 轮对话/.exec(userText)?.[1] ?? 0);
 
   it("system 恒为 SUMMARY_SYSTEM_PROMPT", () => {
     expect(build(null, 200000).system).toBe(SUMMARY_SYSTEM_PROMPT);
@@ -615,6 +714,99 @@ describe("buildSummaryRequest（摘要请求）", () => {
     expect(omittedTurnsIn(userText)).toBe(5);
     expect(occurrences(userText, "[用户]:")).toBe(1);
   });
+
+  // 输出上限未配时按 4096 兜底：窗口 16744 下预算 = floor((16744 − 输出上限 − 202) × 0.8)
+  // ——上限 4096 → 6756 留 4 轮（丢 2）；上限 4000 → 10033 恰留 5 轮（丢 1）；
+  // 若未配被当成 0 → 13233 六轮全进（丢 0）
+  it("maxTokens 未配 → 输出预留按 4096 兜底（与显式 4096 同结果，区别于 4000）", () => {
+    const omittedWith = (maxTokens: number | undefined): number =>
+      omittedTurnsIn(
+        buildSummaryRequest({
+          rows: sixTurns(),
+          previousSummary: null,
+          contextWindow: 16744,
+          maxTokens,
+        }).userText,
+      );
+    expect(omittedWith(undefined)).toBe(2);
+    expect(omittedWith(4096)).toBe(2);
+    expect(omittedWith(4000)).toBe(1);
+  });
+});
+
+describe("摘要请求带当前时间（CH12：模型没有时钟，关键事项的发生日期要原样保留）", () => {
+  const NOW = new Date(2026, 11, 31, 9, 30);
+  const TIME_LINE = `当前时间：${formatTimeContext(NOW)}`;
+  const buildWith = (previousSummary: string | null, now?: Date) =>
+    buildSummaryRequest({
+      rows: sixTurns(),
+      previousSummary,
+      contextWindow: 200000,
+      maxTokens: 4000,
+      ...(now === undefined ? {} : { now }),
+    });
+
+  it("文案单源：摘要请求的时间行与普通回合 withTimeBlock 注入的时间 block 是同一文本", () => {
+    const [block] = JSON.parse(withTimeBlock("[]", NOW)) as Array<{
+      text: string;
+    }>;
+    expect(block.text).toBe(timeContextLine(NOW));
+    expect(block.text).toBe(TIME_LINE);
+    expect(buildWith(null, NOW).userText).toContain(
+      `${timeContextLine(NOW)}\n\n`,
+    );
+  });
+
+  it("给了 now → user 文本在 </conversation> 之后、指令之前有「当前时间：」一行，文案与普通回合的时间行同源", () => {
+    const { userText } = buildWith(null, NOW);
+    expect(
+      userText.endsWith(
+        `</conversation>\n\n${TIME_LINE}\n\n${FIRST_SUMMARY_DIRECTIVE}`,
+      ),
+    ).toBe(true);
+    expect(occurrences(userText, "当前时间：")).toBe(1);
+  });
+
+  it("有旧摘要时的版式：<previous-summary>、<conversation>、时间行、指令，各段之间空一行", () => {
+    const { userText } = buildWith("旧摘要", NOW);
+    expect(
+      userText.startsWith(
+        "<previous-summary>\n旧摘要\n</previous-summary>\n\n<conversation>\n",
+      ),
+    ).toBe(true);
+    expect(
+      userText.endsWith(
+        `</conversation>\n\n${TIME_LINE}\n\n${UPDATE_SUMMARY_DIRECTIVE}`,
+      ),
+    ).toBe(true);
+  });
+
+  it("不给 now → 与改动前逐字相同（没有时间行）", () => {
+    const without = buildWith(null).userText;
+    const iterative = buildWith("旧摘要").userText;
+    expect(without).not.toContain("当前时间：");
+    expect(iterative).not.toContain("当前时间：");
+    expect(without).toBe(
+      buildWith(null, NOW).userText.replace(`${TIME_LINE}\n\n`, ""),
+    );
+  });
+
+  // 时间行计入固定文本的预算（固定开销多 17 + 1 = 18 token）：窗口 16744、输出上限 4000 下
+  // 不带时间行预算 10033 恰留 5 轮（丢 1）；带时间行预算 10019 留 4 轮（丢 2）
+  it("时间行计入固定文本的预算：同窗口下带时间行丢得更多", () => {
+    const omittedWith = (now?: Date): number =>
+      omittedTurnsIn(
+        buildSummaryRequest({
+          rows: sixTurns(),
+          previousSummary: null,
+          contextWindow: 16744,
+          maxTokens: 4000,
+          ...(now === undefined ? {} : { now }),
+        }).userText,
+      );
+    expect(omittedWith()).toBe(1);
+    expect(omittedWith(NOW)).toBe(2);
+  });
 });
 
 describe("extractFileLists / withFileLists（文件清单）", () => {
@@ -656,6 +848,89 @@ describe("extractFileLists / withFileLists（文件清单）", () => {
     expect(
       withFileLists("摘要", { readFiles: [], modifiedFiles: ["b.txt"] }),
     ).toBe("摘要\n\n<modified-files>\nb.txt\n</modified-files>");
+  });
+
+  /** 指定 state 的调用（夹具 toolCall 恒为 done） */
+  const callIn = (
+    state: ToolCallBlock["state"],
+    toolName: string,
+    path: string,
+  ): ToolCallBlock => ({ ...toolCall(toolName, { path }), state });
+
+  it("只有成功完成（state === done）的调用进清单：被拒绝 / 出错 / 未完成的 read、write 都不算", () => {
+    const pending = (
+      ["ready", "awaiting-approval", "running", "denied", "error"] as const
+    ).map((state) => callIn(state, "read", `${state}.txt`));
+    const lists = extractFileLists([
+      row(1, "assistant", [
+        ...pending,
+        callIn("denied", "write", "denied.txt"),
+        callIn("error", "write", "error.txt"),
+        callIn("done", "read", "ok.txt"),
+        callIn("done", "write", "done.txt"),
+      ]),
+    ]);
+    expect(lists).toEqual({
+      readFiles: ["ok.txt"],
+      modifiedFiles: ["done.txt"],
+    });
+  });
+
+  it("路径归一：反斜杠转正斜杠、去掉开头的 ./；归一后再去重，「读过又改过」按归一后的路径判", () => {
+    const lists = extractFileLists([
+      callRow(
+        ["read", "./src\\a.ts"],
+        ["read", "src/a.ts"],
+        ["read", ".\\src\\a.ts"],
+      ),
+      callRow(["write", ".\\src\\b.ts"], ["read", "./src/b.ts"]),
+      callRow(["read", "./d.txt"], ["read", "d.txt"]),
+    ]);
+    expect(lists).toEqual({
+      readFiles: ["d.txt", "src/a.ts"],
+      modifiedFiles: ["src/b.ts"],
+    });
+  });
+
+  it("迭代式：落库的旧摘要尾部带着上一轮追加的清单段，<previous-summary> 里先剥掉、正文保留", () => {
+    const stored = withFileLists("旧摘要正文", {
+      readFiles: ["a.txt"],
+      modifiedFiles: ["b.ts"],
+    });
+    const { userText } = buildSummaryRequest({
+      rows: sixTurns(),
+      previousSummary: stored,
+      contextWindow: 200000,
+      maxTokens: 4000,
+    });
+    expect(
+      userText.startsWith(
+        "<previous-summary>\n旧摘要正文\n</previous-summary>",
+      ),
+    ).toBe(true);
+    expect(userText).not.toContain("<read-files>");
+    expect(userText).not.toContain("<modified-files>");
+  });
+
+  it("withoutFileLists：剥掉尾部 withFileLists 追加的清单段；没有清单的文本原样返回", () => {
+    expect(
+      withoutFileLists(
+        withFileLists("正文", {
+          readFiles: ["a.txt"],
+          modifiedFiles: ["b.ts"],
+        }),
+      ),
+    ).toBe("正文");
+    expect(
+      withoutFileLists(
+        withFileLists("正文", { readFiles: [], modifiedFiles: ["b.ts"] }),
+      ),
+    ).toBe("正文");
+    expect(withoutFileLists("正文")).toBe("正文");
+    // 标签字样出现但没有完整的清单段：不动
+    expect(withoutFileLists("见 <read-files> 标签")).toBe(
+      "见 <read-files> 标签",
+    );
   });
 });
 
@@ -756,6 +1031,101 @@ describe("prepareCompaction（两端压缩段的前置段）", () => {
   });
 });
 
+describe("校准比率参与预算（CH10 / CH13：与发送路径同口径——该族 EMA 比率，3 样本前恒 1）", () => {
+  /** 已回灌校准态的模型族（samples 5、比率 1.5）；gpt-4o 族没有校准态 → 比率 1 */
+  const CALIBRATED: TokenModelRef = {
+    providerType: "openai-compatible",
+    modelName: "gpt-4",
+  };
+  const UNCALIBRATED: TokenModelRef = {
+    providerType: "openai-compatible",
+    modelName: "gpt-4o",
+  };
+  /** 六轮正文、输出上限 4000、不带旧摘要时的丢轮数 */
+  const omittedAt = (
+    contextWindow: number,
+    calibration?: TokenModelRef,
+  ): number =>
+    omittedTurnsIn(
+      buildSummaryRequest({
+        rows: sixTurns(),
+        previousSummary: null,
+        contextWindow,
+        maxTokens: 4000,
+        ...(calibration === undefined ? {} : { calibration }),
+      }).userText,
+    );
+  /** 四轮对话、窗口 3000、输出上限 1000、带 800 token 系统提示词时的保留窗口 */
+  const keptAt = (calibration?: TokenModelRef) => {
+    const preparation = prepareCompaction({
+      rows: rowsOf(FOUR_TURNS),
+      state: freshState(),
+      contextWindow: 3000,
+      maxTokens: 1000,
+      system: "s".repeat(1600),
+      ...(calibration === undefined ? {} : { calibration }),
+    });
+    return preparation.kind === "request" ? preparation.kept : preparation;
+  };
+
+  beforeEach(() => {
+    resetTokenCountingForTests();
+    loadCalibrationState([
+      {
+        familyKey: modelFamilyKey(
+          CALIBRATED.providerType,
+          CALIBRATED.modelName,
+        ),
+        samples: 5,
+        ratio: 1.5,
+      },
+    ]);
+  });
+  afterEach(resetTokenCountingForTests);
+
+  // 窗口 19000：基线预算 floor((19000 − 4000 − 202) × 0.8) = 11838，留 5 轮要 10033 → 丢 1；
+  // 比率 1.5：固定开销 303、每轮 1.5 倍——留 4 轮要 12044 > 预算 11757、留 3 轮 9038 → 丢 3
+  it("摘要预算：同样的输入，带 calibration 比不带多丢轮；没给 calibration（或该族不足 3 样本）不受已回灌的校准态影响", () => {
+    expect(omittedAt(19000)).toBe(1);
+    expect(omittedAt(19000, CALIBRATED)).toBe(3);
+    expect(omittedAt(19000, UNCALIBRATED)).toBe(1);
+  });
+
+  it("对话正文：带 calibration 更早降档——比率 1.5 时预算 1100 放不下 2000 档、落 400 档", () => {
+    expect(fitConversation(toolHeavy(), 1100).text).toContain("z".repeat(2000));
+    const fitted = fitConversation(toolHeavy(), 1100, CALIBRATED);
+    expect(fitted.omittedTurns).toBe(0);
+    expect(fitted.text).toContain(
+      `[工具结果]: ${"z".repeat(400)}……（已省略 5600 字符）`,
+    );
+  });
+
+  // 四轮各 200 token、预算 500：基线留最近两轮；比率 1.5 每轮 300 → 只留最后一轮
+  it("保留窗口的行成本带校准：比率 > 1 时纳入的组数不多于不带校准", () => {
+    expect(
+      outline(planCompaction(rowsOf(FOUR_TURNS), freshState(), 500)),
+    ).toMatchObject({ kind: "request", keptFromId: 4 });
+    expect(
+      outline(
+        planCompaction(rowsOf(FOUR_TURNS), freshState(), 500, CALIBRATED),
+      ),
+    ).toEqual({
+      kind: "request",
+      keptFromId: 6,
+      keptToId: 8,
+      toSummarize: [1, 2, 3, 4, 5, 6],
+      iterative: false,
+    });
+  });
+
+  // 系统提示词 800 token：基线预算 floor((3000 − 1000 − 800) / 2) = 600 留三轮；
+  // 比率 1.5 → 预算 400、每行 150 → 只留最后一轮
+  it("保留窗口预算里的系统提示词同样乘比率", () => {
+    expect(keptAt()).toEqual({ fromId: 2, toId: 8 });
+    expect(keptAt(CALIBRATED)).toEqual({ fromId: 6, toId: 8 });
+  });
+});
+
 describe("摘要提示词（常量原文照抄）", () => {
   const FORMAT_RULES = [
     "严格按下面的小节输出，小节标题原样照写，没有内容的小节写「（无）」；各小节正文跟随对话使用的主要语言，保持简洁：",
@@ -831,6 +1201,35 @@ describe("fitConversation 的计数粒度（伪编码器：CJK / 全角标点 / 
       return "[probe]";
     },
   });
+  /** 英文正文（伪编码器下每 4 字符 1 token，中文每字 1 token） */
+  const ENGLISH_PROSE = "the quick brown fox jumps over the lazy dog. ";
+  const englishOf = (chars: number): string =>
+    ENGLISH_PROSE.repeat(Math.ceil(chars / ENGLISH_PROSE.length)).slice(
+      0,
+      chars,
+    );
+  const cjkOf = (chars: number): string =>
+    CJK_PROSE.repeat(Math.ceil(chars / CJK_PROSE.length)).slice(0, chars);
+  /** 段内精数的期望值算法 ①：按 1024 字符分块、逐块 countTextTokens 求和 */
+  const chunkedOf = (text: string): number =>
+    Array.from(
+      { length: Math.ceil(text.length / 1024) },
+      (_, i) => i * 1024,
+    ).reduce(
+      (sum, start) => sum + countTextTokens(text.slice(start, start + 1024)),
+      0,
+    );
+  /** 段内精数的期望值算法 ②：8 个均匀分布、覆盖首尾的 1024 字符窗口精数，按平均密度外推 */
+  const sampledOf = (text: string): number => {
+    const starts = Array.from({ length: 8 }, (_, i) =>
+      Math.round(((text.length - 1024) * i) / 7),
+    );
+    const sampled = starts.reduce(
+      (sum, start) => sum + countTextTokens(text.slice(start, start + 1024)),
+      0,
+    );
+    return Math.round((sampled * text.length) / (8 * 1024));
+  };
 
   beforeEach(resetTokenCountingForTests);
   afterEach(resetTokenCountingForTests);
@@ -884,5 +1283,40 @@ describe("fitConversation 的计数粒度（伪编码器：CJK / 全角标点 / 
     const fitted = fitConversation(rows, 8500);
     expect(fitted.omittedTurns).toBe(32);
     expect(probe.calls).toBe(3 * 40);
+  });
+
+  it("长段精数：开头英文、正文中文的 2000 字符段按 1024 字符分块求和，不再按开头 512 字符的密度外推（外推值不到一半）", async () => {
+    await ensureTokenCounting(fakeEncoder({ encodeCalls: 0 }));
+    const segment = `${englishOf(500)}${cjkOf(1500)}`;
+    expect(segment.length).toBe(2000);
+    expect(segmentTokens(segment)).toBe(chunkedOf(segment));
+    expect(segmentTokens(segment)).toBeGreaterThan(
+      countTextTokens(segment) * 2,
+    );
+  });
+
+  it("超过 4096 字符的段：8 个均匀分布、覆盖首尾的 1024 字符窗口精数，按平均密度外推——贴着分块精数、远大于按开头外推", async () => {
+    await ensureTokenCounting(fakeEncoder({ encodeCalls: 0 }));
+    const segment = `${englishOf(1000)}${cjkOf(5000)}`;
+    expect(segmentTokens(segment)).toBe(sampledOf(segment));
+    expect(segmentTokens(segment)).toBeGreaterThan(
+      countTextTokens(segment) * 2,
+    );
+    expect(Math.abs(segmentTokens(segment) - chunkedOf(segment))).toBeLessThan(
+      chunkedOf(segment) / 20,
+    );
+  });
+
+  it("分档边界：1024 字符直接计数；1025 起分块精数；4096 及以内分块、4097 起采样", async () => {
+    await ensureTokenCounting(fakeEncoder({ encodeCalls: 0 }));
+    expect(segmentTokens(englishOf(1024))).toBe(256);
+    // 1025 = 1024 英文 + 1 中文：分块 256 + 1；按开头 512 字符外推是 round(128 × 1025 / 512) = 256
+    expect(segmentTokens(`${englishOf(1024)}文`)).toBe(257);
+    const mixed = `${englishOf(3000)}${cjkOf(1096)}`;
+    expect(mixed.length).toBe(4096);
+    // 这段文本上两种算法结果不同（分块 2542、采样约 1609），边界落在哪一档可辨
+    expect(sampledOf(mixed)).not.toBe(chunkedOf(mixed));
+    expect(segmentTokens(mixed)).toBe(chunkedOf(mixed));
+    expect(segmentTokens(`${mixed}文`)).toBe(sampledOf(`${mixed}文`));
   });
 });

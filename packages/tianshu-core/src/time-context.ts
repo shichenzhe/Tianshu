@@ -32,6 +32,15 @@ export function formatTimeContext(now: Date): string {
 }
 
 /**
+ * 「当前时间：…」整行文本：普通回合 withTimeBlock 注入的时间 block 与摘要请求的
+ * 时间行共用这一份文案（摘要请求不带工具、不是普通回合，但同样要给模型「今天」
+ * 的基准——CH12 要求关键事项的发生日期原样保留）
+ */
+export function timeContextLine(now: Date): string {
+  return `当前时间：${formatTimeContext(now)}`;
+}
+
+/**
  * 时间行作为独立 text block 插到 blocks 头部（user 消息原文不动）；
  * 所有模式一致注入——时间属环境上下文，非工具/技能能力声明，不破坏
  * ask 模式的工具隔离语义。畸形/空 blocks 经 parseBlocks 归一为空数组
@@ -39,7 +48,7 @@ export function formatTimeContext(now: Date): string {
  */
 export function withTimeBlock(blocks: string, now: Date): string {
   return serializeBlocks([
-    { type: "text", text: `当前时间：${formatTimeContext(now)}` },
+    { type: "text", text: timeContextLine(now) },
     ...parseBlocks(blocks),
   ]);
 }

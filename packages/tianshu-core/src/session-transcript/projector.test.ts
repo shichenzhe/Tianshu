@@ -112,6 +112,23 @@ const messageRow = (
   createdAt: CREATED_AT,
 });
 
+/** 投影面所需的会话列（键集按字母序）：与库会话行同键，另加保留窗口两列 */
+const SESSION_SELECT_KEYS = [
+  "archivedAt",
+  "assistantId",
+  "compactedKeptFromId",
+  "compactedKeptToId",
+  "compactedUpToId",
+  "createdAt",
+  "id",
+  "mode",
+  "pinnedAt",
+  "projectId",
+  "summary",
+  "title",
+  "workspaceId",
+];
+
 let dir: string;
 let warn: Mock;
 
@@ -844,21 +861,9 @@ describe("SessionTranscriptProjector", () => {
       where: { id: 12 },
       select: TRANSCRIPT_SESSION_SELECT,
     });
-    expect(Object.keys(TRANSCRIPT_SESSION_SELECT).sort()).toEqual([
-      "archivedAt",
-      "assistantId",
-      "compactedKeptFromId",
-      "compactedKeptToId",
-      "compactedUpToId",
-      "createdAt",
-      "id",
-      "mode",
-      "pinnedAt",
-      "projectId",
-      "summary",
-      "title",
-      "workspaceId",
-    ]);
+    expect(Object.keys(TRANSCRIPT_SESSION_SELECT).sort()).toEqual(
+      SESSION_SELECT_KEYS,
+    );
     expect(
       Object.values(TRANSCRIPT_SESSION_SELECT).every((on) => on === true),
     ).toBe(true);

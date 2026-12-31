@@ -348,7 +348,9 @@ describe("planCompaction（保留窗口切点与待摘要范围）", () => {
       keptFromId: null,
       keptToId: null,
     };
-    // 分轮 [1,2,3] 300 / [4,5,7] 300 / [8,9] 300 / [10,11] 450 / [12,13,14] 350
+    // 压缩点为空 → 全部行参与分轮；assistant 行并入前一个 user 轮（行 3、行 7 是
+    // 摘要行，分别并进 [1,2,3] 与 [4,5,7]，不自成一轮）：
+    // [1,2,3] 300 / [4,5,7] 300 / [8,9] 300 / [10,11] 450 / [12,13,14] 350
     expect(outline(planCompaction(rowsOf(ITERATIVE), state, 1000))).toEqual({
       kind: "request",
       keptFromId: 9,
@@ -930,6 +932,18 @@ describe("extractFileLists / withFileLists（文件清单）", () => {
     // 标签字样出现但没有完整的清单段：不动
     expect(withoutFileLists("见 <read-files> 标签")).toBe(
       "见 <read-files> 标签",
+    );
+  });
+
+  it("正文中间照抄的清单段不动：它后面还有正文、末尾追加的又是同标签段时，只剥末尾那一段（正文B 保留）", () => {
+    const stored = withFileLists(
+      "正文A\n\n<read-files>\nmid.txt\n</read-files>\n正文B",
+      { readFiles: ["tail.txt"], modifiedFiles: [] },
+    );
+    // 段体若能一路吃到末尾（贪婪如此，惰性也如此——末尾锚定让同一起点的匹配照样
+    // 拉到最后一个 </read-files>），正文B 会被一并剥掉
+    expect(withoutFileLists(stored)).toBe(
+      "正文A\n\n<read-files>\nmid.txt\n</read-files>\n正文B",
     );
   });
 });

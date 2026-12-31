@@ -816,9 +816,12 @@ export function withFileLists(
 }
 
 /** 摘要正文之后、withFileLists 追加的清单段：一段或连续几段，每段形如
- *  "\n\n<tag>\n…\n</tag>"（tag 是 read-files / modified-files），到文本末尾为止 */
+ *  "\n\n<tag>\n…\n</tag>"（tag 是 read-files / modified-files），到文本末尾为止。
+ *  段体不许再出现清单标签（清单内容是逐行路径、无嵌套标签）：正文中间照抄的一段
+ *  与末尾追加的同标签段之间隔着正文时，匹配不能从前者起跨过正文吃到末尾——
+ *  段体放开写（贪婪或惰性都一样）就会把中间那段之后的正文一并剥掉 */
 const TRAILING_FILE_LISTS_RE =
-  /(?:\n\n<(read-files|modified-files)>\n[\s\S]*\n<\/\1>)+$/;
+  /(?:\n\n<(read-files|modified-files)>\n(?:(?!<(?:read-files|modified-files)>)[\s\S])*\n<\/\1>)+$/;
 
 /**
  * 剥掉 withFileLists 追加在摘要正文之后的文件清单段（正文里别处的不动）：迭代式

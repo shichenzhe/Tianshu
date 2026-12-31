@@ -38,9 +38,30 @@ export function buildOptimisticUserMessage(
 }
 
 /**
- * 追加乐观消息到 ["messages", sessionId] 无限查询缓存末页尾部。
- * 无缓存（会话页未挂载/未加载）时跳过：观察者不存在则乐观不可见，
- * 流结束 invalidate 拿回全量真值，行为回退为发送前现状。
+ * 在途乐观用户消息登记（会话压缩战线清欠批 4，ST7）：模块级、按会话的记号
+ * ——本端这次发送的乐观消息已插入、真终态还没到。发送进行中的消息失效
+ * （压缩过界 / notice）据此只标脏不重取：用户消息要等发送前自动压缩之后才
+ * 落库，重取会把它抹掉。登记收在插入助手里（两个插入点——会话页 send()、
+ * 新任务页哨兵直发——自动登记），endStream 与发送失败时清除；只是记号，
+ * 不做内容比对
+ */
+const pendingOptimisticSessions = new Set<number>();
+
+/** 本会话是否有在途的乐观用户消息 */
+export function hasPendingOptimistic(sessionId: number): boolean {
+  return pendingOptimisticSessions.has(sessionId);
+}
+
+/** 清除登记（真终态收尾 / 发送失败） */
+export function clearPendingOptimistic(sessionId: number): void {
+  pendingOptimisticSessions.delete(sessionId);
+}
+
+/**
+ * 追加乐观消息到 ["messages", sessionId] 无限查询缓存末页尾部，并登记在途
+ * （ST7）。无缓存（会话页未挂载/未加载）时跳过插入：观察者不存在则乐观
+ * 不可见，流结束 invalidate 拿回全量真值，行为回退为发送前现状；登记照做
+ * ——此时没有可抹的乐观行，标脏与重取对可见面无差
  */
 export function appendOptimisticMessage(
   queryClient: QueryClient,
@@ -61,4 +82,5 @@ export function appendOptimisticMessage(
       return { ...existing, pages };
     },
   );
+  pendingOptimisticSessions.add(sessionId);
 }

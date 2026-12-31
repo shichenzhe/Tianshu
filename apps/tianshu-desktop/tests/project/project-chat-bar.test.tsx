@@ -359,6 +359,60 @@ describe("ProjectChatBar 快速发起条", () => {
     });
   });
 
+  it("过界 chunk（round-end）不触发计划缓存失效；真终态才失效并自解绑（清欠批 4，ST6）", async () => {
+    useUserStore.setState({
+      user: { ...useUserStore.getState().user, id: 1 },
+    });
+    renderBar();
+    await screen.findByTestId("chat-input-stub");
+    const invalidateSpy = vi.spyOn(QueryClient.prototype, "invalidateQueries");
+
+    fireEvent.click(screen.getByTestId("stub-send"));
+    await waitFor(() => expect(chatApiMock.send).toHaveBeenCalled());
+    invalidateSpy.mockClear();
+
+    // 两种过界（发送前自动压缩的摘要轮结算完 / Stop 续跑的非末轮返回）：
+    // 一次发送还没结束，计划缓存不失效
+    act(() => {
+      streamMock.emit(SESSION_ID, { type: "round-end", reason: "compaction" });
+    });
+    act(() => {
+      streamMock.emit(SESSION_ID, {
+        type: "round-end",
+        reason: "continuation",
+      });
+    });
+    await act(async () => {});
+    expect(invalidateSpy).not.toHaveBeenCalledWith({
+      queryKey: PLAN_ITEMS_KEY(DETAIL.project.id),
+    });
+    expect(invalidateSpy).not.toHaveBeenCalledWith({
+      queryKey: PLAN_ITEMS_MINE_KEY(1),
+    });
+
+    // 真终态：双失效
+    act(() => {
+      streamMock.emit(SESSION_ID, { type: "finish" });
+    });
+    await waitFor(() => {
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: PLAN_ITEMS_KEY(DETAIL.project.id),
+      });
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: PLAN_ITEMS_MINE_KEY(1),
+      });
+    });
+    // 自解绑：再来的 chunk 不重复失效
+    invalidateSpy.mockClear();
+    act(() => {
+      streamMock.emit(SESSION_ID, { type: "finish" });
+    });
+    await act(async () => {});
+    expect(invalidateSpy).not.toHaveBeenCalledWith({
+      queryKey: PLAN_ITEMS_KEY(DETAIL.project.id),
+    });
+  });
+
   it("发送失败 → toast 兜底恰一次且 rethrow（ChatInput catch 链，批 6 后无版本断言）", async () => {
     renderBar();
     await screen.findByTestId("chat-input-stub");

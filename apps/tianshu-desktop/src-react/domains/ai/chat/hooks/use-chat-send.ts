@@ -2,7 +2,8 @@
  * 发送链路：invoke chat:send → 订阅 chat:stream → StreamBuffer 节流写 store
  * → finish/error 后 invalidate messages 并清空缓冲；error 附错误码映射的 i18n 提示
  * （带 quiet 的摘要轮终态错误不弹——由紧随其后的 notice 说明原因）；
- * notice（会话压缩加固批 1，CH5）按 code 出 toast 并失效 messages，不改流状态
+ * notice（会话压缩加固批 1，CH5）按 code 出 toast 并失效 messages，不改流状态；
+ * round-end（清欠批 4，ST6）只定稿当前气泡、不结束发送态——真终态才收尾
  */
 import { useCallback, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
@@ -24,6 +25,8 @@ import { StreamBuffer } from "../store/stream-buffer";
 import {
   appendOptimisticMessage,
   buildOptimisticUserMessage,
+  clearPendingOptimistic,
+  hasPendingOptimistic,
 } from "../lib/optimistic-user-message";
 import { showStreamNotice } from "../lib/stream-notice";
 
@@ -66,14 +69,41 @@ export function useChatSend(sessionId: number) {
           /* 会话已删等：无恢复标记 */
         });
     };
+    // 消息失效（清欠批 4，ST6）：refetch 为真即重取（既有行为）；为假只标脏
+    // ——本端有在途乐观用户消息（ST7）时，发送进行中的重取会把它抹掉（用户
+    // 消息要等发送前自动压缩之后才落库），真终态收尾时再重取
+    const invalidateMessages = (refetch: boolean) => {
+      void queryClient.invalidateQueries({
+        queryKey: ["messages", sessionId],
+        ...(refetch ? {} : { refetchType: "none" as const }),
+      });
+    };
     // finish/error 公共收尾：尾部不足 30ms 的缓冲不补吐，invalidate 重取已含完整持久化内容
     const endStream = () => {
       ended = true;
+      // ST7：先清在途乐观消息的登记再重取
+      clearPendingOptimistic(sessionId);
       finishStream(sessionId);
-      void queryClient.invalidateQueries({
-        queryKey: ["messages", sessionId],
-      });
+      invalidateMessages(true);
       refreshResumableTurn();
+    };
+    // 过界（清欠批 4，ST6）：一次发送里的一轮到头、后面还有轮次（发送前自动
+    // 压缩的摘要轮结算完 / Stop 续跑的非末轮返回）——非终态，只定稿当前气泡：
+    // 冲掉还没吐出的文本 / 思考 / 成员缓冲并丢弃结果（StreamBuffer 没有计时
+    // 器，残留只会在下一次 push 时吐出；落库行里是完整内容，做法同切回会话
+    // 恢复快照），旧气泡定稿、随即开一个新空气泡——发送态保持（停止键在、
+    // 发送不可用）；不置 ended、不重拉可恢复轮标记（那是收尾动作）
+    const crossRoundEnd = (reason: "compaction" | "continuation") => {
+      buffers.current.text.flush();
+      buffers.current.thinking.flush();
+      buffers.current.members.clear();
+      finishStream(sessionId);
+      startStream(sessionId);
+      // 续跑过界时用户消息与这一轮的 assistant 行已落库，重取；压缩过界时
+      // 用户消息尚未落库——本端有在途乐观用户消息就只标脏，否则（外部流）照旧重取
+      invalidateMessages(
+        reason === "continuation" || !hasPendingOptimistic(sessionId),
+      );
     };
 
     const off = onChatStream(sessionId, (chunk) => {
@@ -128,11 +158,13 @@ export function useChatSend(sessionId: number) {
         }
       } else if (chunk.type === "finish") {
         endStream();
+      } else if (chunk.type === "round-end") {
+        crossRoundEnd(chunk.reason);
       } else if (chunk.type === "notice") {
-        // CH5：主进程提示——不改流状态；失败回滚后重取消息（那一轮的指令与残文行已删）
-        void queryClient.invalidateQueries({
-          queryKey: ["messages", sessionId],
-        });
+        // CH5：主进程提示——不改流状态；失败回滚后重取消息（那一轮的指令与
+        // 残文行已删）。ST6：本端有在途乐观用户消息时只标脏——过界处没重取过，
+        // 缓存里没有那些行
+        invalidateMessages(!hasPendingOptimistic(sessionId));
         showStreamNotice(chunk, t);
       } else if (chunk.type === "title-updated") {
         // AI 起名完成 → 刷新侧边栏会话列表（spec §6）
@@ -266,6 +298,8 @@ export function useChatSend(sessionId: number) {
         });
       } catch (e) {
         // 早期失败（会话不存在/并发请求/未选模型）时用户消息可能已落库，失效重取
+        // （ST7：先清在途乐观消息的登记——这次发送不会有终态 chunk 来清）
+        clearPendingOptimistic(sessionId);
         finishStream(sessionId);
         void queryClient.invalidateQueries({
           queryKey: ["messages", sessionId],

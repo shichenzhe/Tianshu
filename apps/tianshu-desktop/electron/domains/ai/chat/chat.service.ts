@@ -431,6 +431,16 @@ interface TurnRequest {
   suppressTerminal?: boolean;
 }
 
+/**
+ * 回合发射口（ChatService.turnEmitter 的产物）：交给编排器的 emit 与扣留登记。
+ * held.finish = 本轮的 finish 按 ST3 扣下了、确实没有发出去——回合包装层据此
+ * 决定续跑没有发生时要不要补推（按事实判断，不从「评估要求续跑」推断）
+ */
+interface TurnEmitter {
+  emit(sessionId: number, chunk: ChatStreamChunk): void;
+  held: { finish: boolean };
+}
+
 /** 压缩触发来源：manual = /compact 指令 / IPC；auto = send 预算检测 */
 type CompactTrigger = "manual" | "auto";
 
@@ -943,7 +953,7 @@ export default class ChatService {
   /**
    * 本流的过界登记（ST4，按中止控制器——一次发送从头到尾同一个）：登记过 =
    * 已向控制端发过 round-end、此后还没有终态下发。终态一经下发即清登记（见
-   * emitTurnChunk），所以同一次发送里不会出现第二个补推的终态；本流在过界
+   * turnEmitter），所以同一次发送里不会出现第二个补推的终态；本流在过界
    * 之后抛错逃逸或被「停止」时据此补推终态（closeCrossedSend / emitHeldFinish）
    */
   private readonly crossings = new WeakMap<
@@ -981,7 +991,10 @@ export default class ChatService {
   /**
    * 续跑意图已登记而续跑没有发生（评估后的收尾窗口里、或下一轮起跑前被
    * 「停止」——R59′ 不空跑下一轮）：编排器按 ST3 扣下的那一轮 finish 由这里
-   * 补推收场，控制端收到的终态仍恰一个；终态一经下发，本流的过界登记作废
+   * 补推收场，控制端收到的终态仍恰一个；终态一经下发，本流的过界登记作废。
+   * 调用方只在 runTurn 交回的 finishHeld 为真时调——「这一轮的 finish 确实没
+   * 有发出去」是事实判断：信号在评估之后、发射之前就已置位的轮次 finish 已
+   * 照发，再补推就是第二个终态
    */
   private emitHeldFinish(sessionId: number, abort: AbortController): void {
     this.crossings.delete(abort);
@@ -991,26 +1004,32 @@ export default class ChatService {
   /**
    * 回合发射口（ST，按序判定）：① 静默轮（CH15 恢复用）什么都不发；② 发送前
    * 自动压缩的摘要轮（suppressTerminal）不发自己的终态（ST2——这次发送的终态
-   * 是原回答轮的）；③ Stop 评估要求续跑、且终态落定时未被「停止」的那一轮不发
+   * 是原回答轮的）；③ Stop 评估要求续跑、且发射时未被「停止」的那一轮不发
    * finish（ST3——回合包装层在该轮返回之后发 round-end(continuation)，续跑轮
    * 末尾才是这次发送的终态）；④ 将要发出的终态先清掉本流的过界登记（ST4——
    * 终态一经下发，过界标记作废）；⑤ 其余照发。首步溢出暂挂轮的 stop() /
-   * fail()、手动 /compact 与被拦截的发送都不带上述标记，发射方式不变（ST5）
+   * fail()、手动 /compact 与被拦截的发送都不带上述标记，发射方式不变（ST5）。
+   * 第 ③ 步扣下 finish 时在 held 里登记——回合包装层据此（而不是从「评估要求
+   * 续跑」推断）决定续跑没有发生时要不要补推 finish
    */
-  private emitTurnChunk(
-    sessionId: number,
+  private turnEmitter(
     abort: AbortController,
     request: TurnRequest,
-    chunk: ChatStreamChunk,
     continuing: () => boolean,
-  ): void {
-    if (request.muted) return;
-    const terminal = chunk.type === "finish" || chunk.type === "error";
-    if (terminal && request.suppressTerminal) return;
-    if (chunk.type === "finish" && !abort.signal.aborted && continuing())
-      return;
-    if (terminal) this.crossings.delete(abort);
-    this.emit(sessionId, chunk);
+  ): TurnEmitter {
+    const held = { finish: false };
+    const emit = (sessionId: number, chunk: ChatStreamChunk): void => {
+      if (request.muted) return;
+      const terminal = chunk.type === "finish" || chunk.type === "error";
+      if (terminal && request.suppressTerminal) return;
+      if (chunk.type === "finish" && !abort.signal.aborted && continuing()) {
+        held.finish = true;
+        return;
+      }
+      if (terminal) this.crossings.delete(abort);
+      this.emit(sessionId, chunk);
+    };
+    return { emit, held };
   }
 
   /**
@@ -2689,18 +2708,20 @@ export default class ChatService {
    * 回合编排包装（HK 批，裁定 R11 / R12 / R59）：每轮交 runTurn；Stop 评估由
    * 编排器在推 finish 之前回调（runTurn 注入 evaluateStop 依赖）——评估期间
    * 界面仍是流式态、「停止」可中断评估。一次发送一次终态（ST3 / ST4）：评估
-   * 要求续跑的那一轮不推自己的 finish（发射口扣下，见 emitTurnChunk），该轮
+   * 要求续跑的那一轮不推自己的 finish（发射口扣下，见 turnEmitter），该轮
    * 返回之后、下一轮起跑之前发 round-end(continuation) 过界——控制端在整段
    * 发送里保持发送态，终态只在最后一轮；续跑意图登记后收尾窗口里 / 下一轮
    * 起跑前被「停止」的那一轮由这里补推 finish 收场，过界之后本流抛错逃逸则
-   * 补推带 quiet 的终态 error 再上抛。续跑 = 全新一轮（turnKind=stopHook），
-   * 指令以合成 user 轮交付；恢复参数不沿用（R2）、请求级上下文沿用（R57）。
-   * 压缩摘要轮不经这个包装（直接走 runTurn，见 summaryTurn）。首步溢出的
-   * 暂挂只对用户发送回合的首轮置真（CH15）：续跑轮与其余种类（重新生成 /
-   * 中断恢复）不暂挂，重跑一轮也按重新生成走——每次用户发送至多恢复一次。
-   * 中止轮 / 错误终态轮不评估。返回首轮的回合结局（续跑轮不覆盖）；返回
-   * undefined 只在编排器替身不交回结局的测试里（生产里编排器要么交回结局、
-   * 要么抛错）
+   * 补推带 quiet 的终态 error 再上抛。补推按 runTurn 交回的事实（finishHeld：
+   * 这一轮的 finish 确实被扣下）判断，不从「评估要求续跑」推断——信号在评估
+   * 之后、发射之前就已置位的轮次 finish 已照发，不补推。续跑 = 全新一轮
+   * （turnKind=stopHook），指令以合成 user 轮交付；恢复参数不沿用（R2）、
+   * 请求级上下文沿用（R57）。压缩摘要轮不经这个包装（直接走 runTurn，见
+   * summaryTurn）。首步溢出的暂挂只对用户发送回合的首轮置真（CH15）：续跑轮
+   * 与其余种类（重新生成 / 中断恢复）不暂挂，重跑一轮也按重新生成走——每次用户
+   * 发送至多恢复一次。中止轮 / 错误终态轮不评估。返回首轮的回合结局（续跑轮
+   * 不覆盖）；返回 undefined 只在编排器替身不交回结局的测试里（生产里编排器
+   * 要么交回结局、要么抛错）
    */
   private async streamAndPersist(
     sessionId: number,
@@ -2718,16 +2739,18 @@ export default class ChatService {
     let trailing: string | undefined;
     /** 首轮的回合结局：交回调用方（续跑轮不覆盖） */
     let first: TurnResult | undefined;
+    /** 上一轮的 finish 确被扣下（runTurn 交回的事实）：续跑没有发生时据此补推 */
+    let heldFinish = false;
     // ST4 (b)：过界之后本流抛错逃逸（续跑轮的起点钩子 / 预检段）——补推一条
     // 带 quiet 的终态 error 再原样上抛；没过界（首轮就抛错）则什么都不发
     try {
       for (let continuations = 0; ; continuations += 1) {
         const before = await hooks().lastAssistantId(sessionId);
         // 续跑轮起跑前已被「停止」：不空跑一轮（R59′——首轮不适用：首轮之前
-        // 没有任何终态 chunk 可收场，必须照常进 runTurn）；上一轮的 finish 已
-        // 按续跑扣下、过界已发——补推 finish 收场（ST4 a）
+        // 没有任何终态 chunk 可收场，必须照常进 runTurn）；上一轮的 finish 确
+        // 被扣下时补推 finish 收场（ST4 a；finish 已照发的轮次没有可补的）
         if (continuations > 0 && abort.signal.aborted) {
-          this.emitHeldFinish(sessionId, abort);
+          if (heldFinish) this.emitHeldFinish(sessionId, abort);
           this.releaseAbort(sessionId, abort);
           return first;
         }
@@ -2755,18 +2778,17 @@ export default class ChatService {
         first ??= turn.result;
         if (turn.continuation === undefined || abort.signal.aborted) {
           // 续跑意图已登记（注册留给续跑轮）而评估后的收尾窗口内被「停止」：
-          // 不续跑——编排器按续跑扣下的 finish 在这里补推（ST3：这一轮的
-          // finish 照发、没有过界）；释放本流注册（身份守卫，不动并发流）
-          // ——R59′
-          if (turn.continuation !== undefined) {
-            this.emitHeldFinish(sessionId, abort);
-          }
+          // 不续跑——这一轮的 finish 确被扣下才补推（ST3：照发一次、没有过界；
+          // 信号在发射之前就已置位的轮次 finish 已照发，不补推）；释放本流注册
+          // （身份守卫，不动并发流）——R59′
+          if (turn.finishHeld) this.emitHeldFinish(sessionId, abort);
           this.releaseAbort(sessionId, abort);
           return first;
         }
         // 续跑 = 全新一轮（R2）：恢复参数不沿用；请求级上下文沿用（R57）；
-        // 过界在下一轮起跑之前（ST3）
+        // 过界在下一轮起跑之前（ST3）；这一轮扣下的 finish 记给下一轮的顶部
         this.emitRoundEnd(sessionId, abort, "continuation");
+        heldFinish = turn.finishHeld;
         kind = "stopHook";
         resumeArg = undefined;
         trailing = turn.continuation;
@@ -2860,9 +2882,10 @@ export default class ChatService {
    * 事件面/记录钩子等）。返回 Stop 续跑指令（评估由编排器在 finish 之前
    * 回调——R59；不评估 / 不续跑为 undefined）、本轮结局（CH2，编排器的
    * 返回值——result 为 undefined 只出现在编排器替身不交回结局的测试里，
-   * 包装层按「没有结局」透传，R7）。编排器的发射口经 emitTurnChunk（ST 五步
-   * 判定）：静默轮 / 发送前自动压缩的摘要轮不发自己的终态，将续跑的轮次不发
-   * finish——终态由回合包装层按结局收口（过界 + 补推）
+   * 包装层按「没有结局」透传，R7）与本轮 finish 确被扣下的事实（finishHeld）。
+   * 编排器的发射口经 turnEmitter（ST 五步判定）：静默轮 / 发送前自动压缩的
+   * 摘要轮不发自己的终态，将续跑的轮次不发 finish——终态由回合包装层按事实
+   * 收口（过界 + 按 finishHeld 补推）
    */
   private async runTurn(
     sessionId: number,
@@ -2875,6 +2898,8 @@ export default class ChatService {
   ): Promise<{
     continuation: string | undefined;
     result: TurnResult | undefined;
+    /** 本轮的 finish 按 ST3 扣下了、确实没有发出去——回合包装层据此补推 */
+    finishHeld: boolean;
   }> {
     // HK：会话常驻上下文（SessionStart 的 additionalContext）并入请求级上下文；
     // 压缩轮不带；Stop 续跑轮沿用既有常驻（不再触发 SessionStart）；信号已
@@ -2897,6 +2922,15 @@ export default class ChatService {
       request.kind === "compact" ? "summary" : "model";
     let continuation: string | undefined;
     const stop = request.stop;
+    // 发射口（ST 五步判定，见 turnEmitter）：静默轮与发送前自动压缩的摘要轮
+    // 不发自己的终态；Stop 评估要求续跑（continuation 有值）且发射时未被
+    // 「停止」的轮次不发 finish——扣下的事实经 held 交回给回合包装层；首步
+    // 溢出暂挂轮的 stop() / fail() 也经这里
+    const emitter = this.turnEmitter(
+      abort,
+      request,
+      () => continuation !== undefined,
+    );
     return streamAndPersist(
       {
         assembleContext: (id, uid, ov) =>
@@ -2939,17 +2973,8 @@ export default class ChatService {
         accumulateSnapshot: request.muted
           ? ignoreChunk
           : (id, chunk) => this.accumulateSnapshot(id, chunk),
-        // 发射口（ST 五步判定，见 emitTurnChunk）：静默轮与发送前自动压缩的
-        // 摘要轮不发自己的终态；Stop 评估要求续跑（continuation 有值）且未被
-        // 「停止」的轮次不发 finish；首步溢出暂挂轮的 stop() / fail() 也经这里
-        emit: (id, chunk) =>
-          this.emitTurnChunk(
-            id,
-            abort,
-            request,
-            chunk,
-            () => continuation !== undefined,
-          ),
+        // 发射口：上方造好的回合发射口（ST 五步判定）
+        emit: emitter.emit,
         appendMessage: (p) => this.sessions.appendMessage(p),
         voidApprovals: (id) => this.approvals.voidAll(id),
         generateTitle: (id, uid, snd, titleCtx) =>
@@ -2976,7 +3001,11 @@ export default class ChatService {
       request.resume,
       request.kind,
     )
-      .then((result) => ({ continuation, result }))
+      .then((result) => ({
+        continuation,
+        result,
+        finishHeld: emitter.held.finish,
+      }))
       .catch(async (error: unknown) => {
         // TR：编排器收尾面之外的异常逃逸（预检段抛错）——未收尾回合补记
         // interrupted 后原样上抛（门面自吞错，不改既有错误传播）

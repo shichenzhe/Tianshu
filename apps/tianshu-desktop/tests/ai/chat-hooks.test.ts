@@ -135,13 +135,16 @@ const orchestrator = vi.hoisted(() => ({
 }));
 vi.mock("../../electron/domains/ai/chat/chat-stream-orchestrator", () => ({
   // R59 形态替身：收尾序列 = 脚本步 → onStreamEnd →（未中止且非错误轮）
-  // evaluateStop（在 finish 之前）→ 让出一拍（真身的 turnEnd I/O 窗口）→
-  // afterEvaluate 钩子 → 返回（压缩轮交回回合结局，CH2）
+  // evaluateStop（在 finish 之前）→ 推终态 finish（经服务层的发射口——将续跑
+  // 的轮次在那里按 ST3 扣下，扣下与否由 runTurn 交回 finishHeld）→ 让出一拍
+  // （真身的 turnEnd I/O 窗口）→ afterEvaluate 钩子 → 返回（压缩轮交回回合
+  // 结局，CH2）。错误轮推终态 error、不评估；中止轮推终态 finish、不评估
   streamAndPersist: async (
     deps: {
       onStreamEnd: (id: number) => void;
       assembleContext: TurnCall["assembleContext"];
       evaluateStop?: () => Promise<void>;
+      emit: (id: number, chunk: ChatStreamChunk) => void;
     },
     sessionId: number,
     _userId: number,
@@ -170,13 +173,22 @@ vi.mock("../../electron/domains/ai/chat/chat-stream-orchestrator", () => ({
     const errorTurn = orchestrator.errorTurns > 0;
     if (errorTurn) {
       orchestrator.errorTurns -= 1;
-    }
-    if (deps.evaluateStop && !errorTurn && !abort.signal.aborted) {
-      orchestrator.beforeEvaluate?.();
-      await deps.evaluateStop();
-      // R59′ 真身形态：评估后、编排器返回之前还有 turnEnd 的 I/O 让出点
-      await new Promise((resolve) => setImmediate(resolve));
-      orchestrator.afterEvaluate?.();
+      deps.emit(sessionId, {
+        type: "error",
+        errorCode: "UNKNOWN",
+        message: "boom",
+      });
+    } else {
+      if (deps.evaluateStop && !abort.signal.aborted) {
+        orchestrator.beforeEvaluate?.();
+        await deps.evaluateStop();
+      }
+      deps.emit(sessionId, { type: "finish" });
+      if (deps.evaluateStop && !abort.signal.aborted) {
+        // R59′ 真身形态：推完 finish、编排器返回之前还有 turnEnd 的 I/O 让出点
+        await new Promise((resolve) => setImmediate(resolve));
+        orchestrator.afterEvaluate?.();
+      }
     }
     return turnKind === "compact" ? orchestrator.compactOutcome : undefined;
   },
@@ -274,8 +286,9 @@ const send = (service: ChatService, params: Record<string, unknown> = {}) =>
   service.send({ sessionId: 1, content: "hi", ...params } as never, 1);
 const calls = () => orchestrator.calls as TurnCall[];
 
-/** 主进程发往控制端的「终态与过界」序列（编排器替身不推终态 chunk——这里
- *  只有回合包装层自己发的过界与补推的 finish）：round-end:原因 / finish */
+/** 主进程发往控制端的「终态与过界」序列：round-end:原因 / finish（编排器替身
+ *  推的 finish 经服务层发射口——将续跑的轮次在那里扣下——过界与补推的 finish
+ *  由回合包装层发） */
 const marks = (): string[] =>
   chatTap.emitChatChunk.mock.calls
     .map(([, chunk]) => chunk as ChatStreamChunk)
@@ -688,8 +701,8 @@ describe("Stop（评估由编排器在 finish 之前回调——R59）", () => {
     });
     expect(turns[1].requestSystem).toBe("常驻");
     expect(internals.aborts.has(1)).toBe(false);
-    // ST3：两轮之间发一次过界（编排器替身不推终态 chunk——这里只有包装层发的）
-    expect(marks()).toEqual(["round-end:continuation"]);
+    // ST3：两轮之间发一次过界；首轮的 finish 由发射口扣下，续跑轮末尾恰一个 finish
+    expect(marks()).toEqual(["round-end:continuation", "finish"]);
   });
 
   it("上限：每回合最多续跑 8 次，第 9 次评估照跑但以 systemMessage 告知、注册表干净", async () => {

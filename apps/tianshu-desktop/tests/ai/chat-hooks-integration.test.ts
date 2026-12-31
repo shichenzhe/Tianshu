@@ -262,6 +262,25 @@ describe("Stop 评估后收尾窗口（R59′：ChatService × 编排器真身�
     await expect(send(service)).resolves.toBeUndefined();
   });
 
+  it("评估要求续跑、而终态发射时信号已中止：这一轮的 finish 照发一次，不补推、不发 round-end——终态恰一个", async () => {
+    const { service, internals } = makeService();
+    const promise = send(service);
+    const controller = internals.aborts.get(1);
+    // 续跑指令到 onContinue 的入参处才被读出来：读取那一刻置位中止信号——
+    // 评估已登记续跑意图（continuation 有值），而编排器推终态时信号已中止：
+    // 发射口不扣这条 finish（照发），回合包装层按 finishHeld 为假不补推
+    fakeHooks.stop.mockImplementationOnce(async () => ({
+      get continuation() {
+        controller?.abort();
+        return "继续";
+      },
+    }));
+    await promise;
+    expect(marks()).toEqual(["finish"]);
+    expect(tr.turnEnds).toBe(1);
+    expect(internals.aborts.has(1)).toBe(false);
+  });
+
   it("对照：续跑一轮后收敛 → 注册表空", async () => {
     const { service, internals } = makeService();
     fakeHooks.stop

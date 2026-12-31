@@ -6068,6 +6068,30 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
       }
       expect(stream.marks()).toEqual(["finish"]);
     });
+
+    it("评估要求续跑、而终态发射时信号已中止：这一轮的 finish 照发一次，不补推、不发 round-end——终态恰一个", async () => {
+      const { service, setModelRow } = makeAutoService();
+      // 大窗：不触发发送前自动压缩，只看 Stop 续跑这一段
+      setModelRow(200000);
+      useScriptedModel("回答");
+      // 续跑指令到 onContinue 的入参处才被读出来：读取那一刻置位中止信号——
+      // 评估已登记续跑意图，而编排器推终态时信号已中止：发射口不扣这条
+      // finish（照发），回合包装层按 finishHeld 为假不补推
+      const stop = vi.spyOn(hooks(), "stop").mockResolvedValueOnce({
+        get continuation() {
+          abortOf(service).abort();
+          return "继续";
+        },
+      });
+      const stream = streamMarks();
+      try {
+        await service.send({ sessionId: 1, content: "用户问题" }, 1);
+      } finally {
+        stream.off();
+        stop.mockRestore();
+      }
+      expect(stream.marks()).toEqual(["finish"]);
+    });
   });
 
   it("chat:compact handler 接线不变：IPC 直达手动压缩且指令无前缀", async () => {

@@ -5,7 +5,9 @@
 // SessionStart(compact)、工具 hook（PreToolUse deny）与留痕、Stop 评估窗口的
 // 中止注册（R69 / R85）、Nest 装配图（ChatCoreModule → HookService）、发送面
 // 错误码映射；终审修复波钉住三条核心不变量（R79 经真实派发路径 / 无人值守
-// 装配零介入 / 压缩轮不评估 Stop）。
+// 装配零介入 / 压缩轮不评估 Stop）；首步溢出恢复（CH15）在 hook 门面在场的
+// 生产形态下钉三条——恢复用压缩轮的 PreCompact trigger、重跑轮的 Stop 续跑、
+// 恢复入口先看中止信号。
 // eslint 并检适配（tool-gate-hooks.spec.ts 备案先例同款）：桌面 vitest 无这些
 // 类型感知规则——仅对仍报的行加行级 disable（见各处行内说明）
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -19,7 +21,10 @@ import {
   type HookExecResult,
   type HookExecutionInput,
 } from '@tianshu/core/dist/hooks';
-import { parseTranscriptText } from '@tianshu/core/dist/session-transcript';
+import {
+  parseTranscriptText,
+  type TranscriptTurnHooks,
+} from '@tianshu/core/dist/session-transcript';
 import type { ChatStreamChunk, ServerEvent } from '@tianshu/protocol';
 import { PrismaService } from 'src/commons/database/prisma.service';
 import { EventBusModule } from 'src/commons/event-bus/event-bus.module';
@@ -485,6 +490,150 @@ describe('聊天链路 × 生命周期 hook（无头端）', () => {
     ).toEqual(['resume', 'compact']);
     // 压缩轮不评估 Stop；重跑轮正常完成照常评估
     expect(runs.filter((run) => run.event === 'Stop')).toHaveLength(1);
+  });
+
+  it('重跑轮的 Stop 钩子续跑：重跑轮正常完成后评估 Stop，拦截即以 stopHook 续跑一轮、再评估放行', async () => {
+    const { sessionId, workspaceId } = await seedHookSession(db, dirs);
+    await appendCompactableHistory(db, sessionId);
+    writeHookConfig(['Stop']);
+    let stopCalls = 0;
+    const transcripts = new SessionTranscriptService(db.prisma, {
+      dataRoot: db.dataRoot,
+      appVersion: 'test',
+    });
+    const { hooks, runs } = makeHooks(
+      {
+        Stop: () => {
+          stopCalls += 1;
+          return stopCalls === 1
+            ? says({ decision: 'block', reason: '补一段总结' })
+            : OK;
+        },
+      },
+      { transcripts },
+    );
+    await approveAll(hooks, workspaceId);
+    const { runner, model } = makeRunner(
+      [overflowTurn(), say('这是摘要'), say('重跑后的回答'), say('总结如下')],
+      hooks,
+      transcripts,
+    );
+    const chunks: ChatStreamChunk[] = [];
+    await runner.run({
+      sessionId,
+      content: '继续',
+      onChunk: (chunk) => chunks.push(chunk),
+    });
+
+    // 四次模型调用：溢出、摘要轮、重跑轮、Stop 续跑轮
+    expect(model.calls).toBe(4);
+    // Stop 只评估给正常完成的轮次：暂挂的错误轮与压缩轮不评估；重跑轮被拦截
+    // 后续跑一轮（stop_hook_active 随之为 true）、续跑轮放行
+    expect(
+      runs
+        .filter((run) => run.event === 'Stop')
+        .map((run) => run.payload.stop_hook_active),
+    ).toEqual([false, true]);
+    // 控制端看到的整条 chunk 流：恢复提示 → 重跑增量 → finish → 续跑轮增量 →
+    // finish（续跑轮自己的 finish 是 Stop 续跑的既有形态；摘要轮静默）
+    expect(chunks).toEqual([
+      { type: 'notice', code: 'CONTEXT_OVERFLOW_RECOVERED', level: 'info' },
+      { type: 'text-delta', text: '重跑后的回答' },
+      { type: 'finish' },
+      { type: 'text-delta', text: '总结如下' },
+      { type: 'finish' },
+    ]);
+    // 续跑指令以合成 user 轮交付，不落库：user 行 = 历史两问 + 用户这一条 +
+    // 自动压缩指令行
+    expect(
+      await db.prisma.messageRecord.count({
+        where: { sessionId, role: 'user' },
+      }),
+    ).toBe(4);
+    const kinds = parseTranscriptText(
+      readFileSync(
+        join(db.dataRoot, 'transcripts', `${sessionId}.jsonl`),
+        'utf8',
+      ),
+    )
+      .records.filter((record) => record.type === 'turn_start')
+      .map((record) => (record as { kind: string }).kind);
+    expect(kinds).toEqual(['send', 'compact', 'regenerate', 'stopHook']);
+    expect(runner.stop(sessionId)).toBe(false);
+  });
+
+  it('恢复入口先看中止信号：暂挂轮收尾窗口里落下的停止 → 不跑压缩前置段（prepareCompaction 零调用）、按被停止收尾', async () => {
+    const { sessionId, workspaceId } = await seedHookSession(db, dirs);
+    await appendCompactableHistory(db, sessionId);
+    // hook 门面在场 = 生产装配：暂挂轮的 Stop 评估在场，编排器收尾期间槽位仍由
+    // 本流持有（门面缺席的直构在收尾时就释放，「停止」落不到本流）
+    writeHookConfig([]);
+    const transcripts = new SessionTranscriptService(db.prisma, {
+      dataRoot: db.dataRoot,
+      appVersion: 'test',
+    });
+    const { hooks } = makeHooks({}, { transcripts });
+    await approveAll(hooks, workspaceId);
+    const { runner, model } = makeRunner(
+      [overflowTurn(), say('不该被调用')],
+      hooks,
+      transcripts,
+    );
+    const internals = runner as unknown as {
+      prepareCompaction: () => Promise<unknown>;
+    };
+    const prepare = jest.spyOn(internals, 'prepareCompaction');
+    // 暂挂轮的回合留痕落定之际（编排器 finally：首步溢出已交回、终态未推）按
+    // 「停止」——恢复入口拿到的中止信号已经为真
+    const projector = transcripts.turnHooks();
+    // tsconfig 关闭 strictBindCallApply——bind 的结果显式标注类型（否则 any）
+    const turnEnd = projector.turnEnd.bind(
+      projector,
+    ) as TranscriptTurnHooks['turnEnd'];
+    let stopResult: boolean | undefined;
+    jest.spyOn(projector, 'turnEnd').mockImplementation(async (id, input) => {
+      if (stopResult === undefined) stopResult = runner.stop(id);
+      await turnEnd(id, input);
+    });
+    const chunks: ChatStreamChunk[] = [];
+    await runner.run({
+      sessionId,
+      content: '继续',
+      onChunk: (chunk) => chunks.push(chunk),
+    });
+
+    expect(stopResult).toBe(true);
+    // 压缩轮没有起跑：模型只被调用一次（溢出那次），前置段也没跑
+    expect(model.calls).toBe(1);
+    expect(prepare).not.toHaveBeenCalled();
+    // 被停止结局：finish → 被停止提示；没有 error、没有指令行（user 行 = 历史两问
+    // + 用户这一条）、没有错误行、压缩态没写
+    expect(chunks).toEqual([
+      { type: 'finish' },
+      {
+        type: 'notice',
+        code: 'CONTEXT_OVERFLOW_RECOVER_STOPPED',
+        level: 'warning',
+      },
+    ]);
+    expect(
+      await db.prisma.messageRecord.count({
+        where: { sessionId, role: 'user' },
+      }),
+    ).toBe(3);
+    expect(
+      await db.prisma.messageRecord.count({
+        where: { sessionId, role: 'assistant', error: { not: null } },
+      }),
+    ).toBe(0);
+    expect(
+      (
+        await db.prisma.sessionRecord.findUniqueOrThrow({
+          where: { id: sessionId },
+        })
+      ).summary,
+    ).toBeNull();
+    expect(runner.stop(sessionId)).toBe(false);
   });
 
   it('没有可摘要的内容的 compact 不触发 PreCompact：前置段跳过（不落指令行、不跑摘要轮）', async () => {

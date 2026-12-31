@@ -523,7 +523,8 @@ export class ChatRunnerService implements OnModuleInit {
    * 结束时回合包装已释放，本函数头一句同步重注册（从释放到重新持有之间不插
    * 任何 await；槽位已被并发流接管时不覆盖）；重跑成功后槽位由回合包装的常规
    * 路径释放，这里的 finally 幂等。压缩轮走 trigger auto 但不经手动压缩的结算
-   * （不发 COMPACT_FAILED / COMPACT_NOT_NEEDED）——它是这一条消息的恢复动作
+   * （不发 COMPACT_FAILED / COMPACT_NOT_NEEDED）——它是这一条消息的恢复动作，
+   * 对控制端静默（见 overflowRecoveryRound）：一次发送的 chunk 流里只有一个终态
    */
   private async recoverFromFirstStepOverflow(
     run: OverflowRecovery,
@@ -541,7 +542,11 @@ export class ChatRunnerService implements OnModuleInit {
    *  失败 / 没有可摘要的内容 → 照普通错误轮收尾 */
   private async settleOverflowRecovery(run: OverflowRecovery): Promise<void> {
     const { abort, held, options } = run;
-    const outcome = await this.overflowRecoveryRound(run);
+    // 恢复入口先看中止信号：暂挂轮收尾的窗口里已经落下的「停止」不再白跑一遍
+    // 压缩前置段（读全量行 + 文本化 + 分词），直接按被停止结局走
+    const outcome: CompactionRoundOutcome = abort.signal.aborted
+      ? { kind: 'aborted' }
+      : await this.overflowRecoveryRound(run);
     if (outcome.kind === 'success' && !abort.signal.aborted) {
       await this.rerunAfterOverflow(run);
     } else if (outcome.kind === 'aborted' || outcome.kind === 'success') {
@@ -557,7 +562,10 @@ export class ChatRunnerService implements OnModuleInit {
    * 恢复用的压缩轮（CH15）：trigger auto、不经手动压缩的结算；压缩轮之外抛错
    * （前置段装配 / PreCompact / 指令行落库——此时没有可回滚的行）折成 exception
    * 判定交结算（照常报溢出错误），不外抛。压缩轮期间槽位由本流持有（恢复段
-   * 进来时已重注册），catch 里的重注册只是防御
+   * 进来时已重注册），catch 里的重注册只是防御。对控制端静默——不交 chunk 出口：
+   * 摘要轮的增量、它自己的终态（finish / 静默 error）与编排器抛错后结算处补发
+   * 的静默 error 都不外发，控制端不会把一次发送中途的 finish 当作发送结束；
+   * 指令行、摘要行、压缩态、转录、钩子与手动压缩同形
    */
   private async overflowRecoveryRound(
     run: OverflowRecovery,
@@ -567,7 +575,7 @@ export class ChatRunnerService implements OnModuleInit {
         run.sessionId,
         run.userId,
         run.abort,
-        run.options.onChunk,
+        undefined, // chunk 出口有意缺席：静默
         'auto',
       );
     } catch (e) {
@@ -582,7 +590,8 @@ export class ChatRunnerService implements OnModuleInit {
 
   /** 恢复成功后的重跑：与重新生成同款——不落新输入、回合种类 regenerate、不带
    *  暂挂标记（每次用户发送至多恢复一次：重跑仍溢出就是普通错误轮）、不重评
-   *  UserPromptSubmit；请求级参数与上下文沿用暂挂那一轮；先发恢复提示再起流 */
+   *  UserPromptSubmit；请求级参数与上下文沿用暂挂那一轮；先发恢复提示再起流
+   *  （压缩轮静默，这条提示是控制端在一次发送里看到的第一个 chunk） */
   private async rerunAfterOverflow(run: OverflowRecovery): Promise<void> {
     run.options.onChunk?.(OVERFLOW_RECOVERED_NOTICE);
     await this.streamAndPersist(
@@ -1715,8 +1724,10 @@ export class ChatRunnerService implements OnModuleInit {
           // 压缩轮同样不在此释放：编排器收尾之后还有回合留痕 turnEnd / 删 thread /
           // 推终态 chunk 等真实 I/O，摘要轮返回后才是结算（失败回滚删行）——槽位
           // 从注册到结算结束由本流持有，窗口里并发流进不来（结算期的释放归调用方
-          // compact() 的 finally）。不评估 Stop 的非压缩轮与信号已中止的非压缩轮
-          // 照常在此释放
+          // 的 finally：手动压缩是 compact()，首步溢出的恢复是恢复段的 finally）。
+          // 首步溢出的暂挂轮在生产装配下同样带 Stop 评估、未中止，不在此释放——
+          // 真正释放点是回合包装末尾，恢复段头一句重新持有。不评估 Stop 的非压缩轮
+          // 与信号已中止的非压缩轮照常在此释放
           if (request.kind !== 'compact' && (!stop || abort.signal.aborted)) {
             this.releaseAbort(id, abort);
           }

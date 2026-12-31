@@ -105,6 +105,10 @@ export class ScriptedChatModel extends BaseChatModel {
   seenInputs: BaseMessage[][] = [];
   /** 调用日志（消息 + 工具名快照） */
   callsLog: CapturedCall[] = [];
+  /** 每次调用起跑时的回调（入参 = 本次调用的下标，与 calls 同口径）：测试定
+   *  计时点用——对控制端静默的轮次（如首步溢出恢复用的压缩轮）不再外发
+   *  chunk，「这一轮在飞」只能从模型侧观察 */
+  onCall?: (index: number) => void;
   protected boundToolNames: string[] = [];
 
   constructor(scripts: StepScript[]) {
@@ -129,6 +133,7 @@ export class ScriptedChatModel extends BaseChatModel {
   ): AsyncGenerator<ChatGenerationChunk> {
     const index = this.calls;
     this.calls += 1;
+    this.onCall?.(index);
     this.seenInputs.push(messages);
     this.callsLog.push({
       messages,
@@ -202,6 +207,7 @@ export class ScriptedChatModel extends BaseChatModel {
   _generate(messages: BaseMessage[]): Promise<ChatResult> {
     const index = this.calls;
     this.calls += 1;
+    this.onCall?.(index);
     this.seenInputs.push(messages);
     const script = this.scripts[index] ?? { steps: [] as ScriptStep[] };
     let aggregate = new AIMessageChunk('');

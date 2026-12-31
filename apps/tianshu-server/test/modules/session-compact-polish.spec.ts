@@ -1258,7 +1258,7 @@ describe('session/compact + session/polish (A9 会话内工具批)', () => {
         { status: 400 },
       );
 
-    it('POST /session/send 首步溢出后自动恢复：message.chunk 流里 notice 在重跑文本之前、终态序列 = finish → notice → finish、没有 error；会话行的保留窗口含用户这条消息', async () => {
+    it('POST /session/send 首步溢出后自动恢复：message.chunk 流 = notice → 重跑文本 → finish（摘要轮静默，没有 error、没有 session.error）；会话行的保留窗口含用户这条消息', async () => {
       const { session, model } = await seedSession(db, makeDirs());
       // 待摘要的长历史（大窗口下）：一轮超大问答——早期轮待摘要；用户这条
       // 消息其后就是末轮，进保留窗口
@@ -1281,16 +1281,19 @@ describe('session/compact + session/polish (A9 会话内工具批)', () => {
       // 三次模型调用：溢出、摘要轮、重跑轮
       expect(activeModel.calls).toBe(3);
       const chunks = chunksOf(session.id);
-      // 终态序列 = 压缩摘要轮自己的 finish → 恢复提示 → 重跑轮的 finish；
-      // 没有 error（摘要轮成功，没有静默 error）、没有 session.error
+      // 终态序列 = 恢复提示 → 重跑轮的 finish：恢复用的压缩轮对控制端静默，
+      // 摘要轮的增量与它自己的 finish 都不出现在 message.chunk 流里（一次发送
+      // 只有一个终态）；没有 error（摘要轮成功，没有静默 error）、没有 session.error
       expect(chunks.map(terminalLabel).filter((label) => label !== '')).toEqual(
-        ['finish', 'notice:CONTEXT_OVERFLOW_RECOVERED', 'finish'],
+        ['notice:CONTEXT_OVERFLOW_RECOVERED', 'finish'],
       );
+      expect(JSON.stringify(chunks)).not.toContain('新摘要内容');
       expect(chunks.filter((chunk) => chunk.type === 'error')).toEqual([]);
       expect(events.some((e) => e.type === 'session.error')).toBe(false);
-      // 提示在重跑文本之前
+      // 提示在重跑文本之前，且是流里的第一个 chunk
       const chunkIndex = (needle: string) =>
         chunks.findIndex((chunk) => JSON.stringify(chunk).includes(needle));
+      expect(chunkIndex('CONTEXT_OVERFLOW_RECOVERED')).toBe(0);
       expect(chunkIndex('CONTEXT_OVERFLOW_RECOVERED')).toBeLessThan(
         chunkIndex('"答"'),
       );

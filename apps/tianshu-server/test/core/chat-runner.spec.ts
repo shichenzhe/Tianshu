@@ -3,7 +3,7 @@
 // 工作空间）→ 工具集装配 → runChatStream → assistant 落库 → finish chunk。
 // DB 夹具走 test/support/test-db（prisma db push 建临时库），目录/造数/runner
 // 构造走 test/support/chat-fixture（session-send.spec M2/M3 用例共用）。
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { BaseMessage } from '@langchain/core/messages';
 import type { AgentStreamOptions } from 'src/core/tools/tool-gate';
@@ -15,7 +15,12 @@ import {
 } from 'src/core/tools/bridge/bridge-registry';
 import type { ToolRequestPayload } from '@tianshu/protocol';
 import type { ChatStreamChunk } from '@tianshu/protocol';
+import {
+  parseTranscriptText,
+  type TurnEndRecord,
+} from '@tianshu/core/dist/session-transcript';
 import { ChatRunnerService } from 'src/core/chat-runner.service';
+import { SessionTranscriptService } from 'src/core/session-transcript.service';
 import { SessionRepository } from 'src/modules/session/session.repository';
 import {
   ScriptedChatModel,
@@ -991,7 +996,9 @@ describe('ChatRunnerService run', () => {
    * CONTEXT_OVERFLOW）→ 编排器暂挂（不落行、不推终态）→ 服务层走一次压缩轮
    * （trigger auto、不经手动压缩的结算）→ 成功后发提示、不落新输入重跑本回合
    * （regenerate、不再暂挂）；失败 / 没有可摘要的内容照常报溢出错误；被停止推
-   * finish + warning 提示。真临时库：落库回写、回滚删行、压缩态写回会话
+   * finish + warning 提示。恢复用的压缩轮对控制端静默——摘要轮的增量、它自己
+   * 的终态与失败 / 抛错后补发的静默 error 都不外发，一次发送只有一个终态。
+   * 真临时库：落库回写、回滚删行、压缩态写回会话
    */
   describe('首步溢出恢复（CH15）', () => {
     /** 首步溢出的上游报错（Anthropic 形态：HTTP 400 + prompt is too long） */
@@ -1000,7 +1007,7 @@ describe('ChatRunnerService run', () => {
         new Error('prompt is too long: 215001 tokens > 200000 maximum'),
         { status: 400 },
       );
-    /** 首步即溢出的脚本步：零可见块后上游抛错 */
+    /** 首步溢出的脚本步：零可见块后上游抛错 */
     const overflowTurn = (): StepScript => ({
       steps: [],
       error: overflowError(),
@@ -1017,15 +1024,12 @@ describe('ChatRunnerService run', () => {
           : chunk.type === 'notice'
             ? [`notice:${chunk.code}`]
             : [];
-    /** chunk 流的读法：终态序列、用户可见的终态 error（摘要轮自己的 quiet
-     *  error 是压缩轮的收尾，不算在用户回合的账上）、提示、首个命中下标 */
+    /** chunk 流的读法：终态序列、全部 error chunk（静默后一次发送至多一个
+     *  error 终态——摘要轮自己的 quiet error 不再外发，出现即是回归）、提示 */
     const tapOf = (chunks: ChatStreamChunk[]) => ({
       terminals: () => chunks.flatMap(terminalLabel),
-      errorChunks: () =>
-        chunks.filter((chunk) => chunk.type === 'error' && !chunk.quiet),
+      errorChunks: () => chunks.filter((chunk) => chunk.type === 'error'),
       notices: () => chunks.filter((chunk) => chunk.type === 'notice'),
-      index: (needle: string) =>
-        chunks.findIndex((chunk) => JSON.stringify(chunk).includes(needle)),
     });
     /** 待摘要的长历史：一轮超长问答（两条 2 万 CJK 字符——两种计数口径下都超出
      *  保留窗口预算：seedSession 模型窗口 8192 → 约 2000 token）；用户这条消息
@@ -1101,22 +1105,55 @@ describe('ChatRunnerService run', () => {
             // eslint-disable-next-line @typescript-eslint/no-base-to-string -- 断言取 LangChain MessageContent 的字符串形态（桌面 vitest 无此规则）
             .map((part) => String((part as { text?: unknown }).text ?? ''))
             .join('\n');
-    /** 发送一条「放不下」的消息，收回全部 chunk（每个 chunk 另经 side 回调） */
+    /** 发送一条「放不下」的消息，收回全部 chunk */
     const sendTooLong = async (
       runner: ChatRunnerService,
       sessionId: number,
-      side?: (chunk: ChatStreamChunk) => void,
     ): Promise<ChatStreamChunk[]> => {
       const chunks: ChatStreamChunk[] = [];
       await runner.run({
         sessionId,
         content: '这条消息放不下',
-        onChunk: (chunk) => {
-          chunks.push(chunk);
-          side?.(chunk);
-        },
+        onChunk: (chunk) => chunks.push(chunk),
       });
       return chunks;
+    };
+    /** 直构 runner 的配置（夹具 makeRunner 同款） */
+    const runnerConfig = () => ({
+      dataRoot: dirs.dataRoot,
+      allowDangerousTools: false,
+      deleteProtection: true,
+      accessMode: 'default' as const,
+    });
+    /** 带会话记录门面的 runner（转录断言用——夹具 makeRunner 不带记录面） */
+    const makeTranscriptRunner = (scripts: StepScript[]) => {
+      const transcripts = new SessionTranscriptService(db.prisma, {
+        dataRoot: dirs.dataRoot,
+        appVersion: 'test',
+      });
+      const model = new ScriptedChatModel(scripts);
+      const runner = new ChatRunnerService(
+        db.prisma,
+        { modelFactory: () => model, config: runnerConfig },
+        transcripts,
+      );
+      return { runner, model, transcripts };
+    };
+    /** 会话记录文件里的 turn_end 记录（读前先经 touch 冲刷同会话尾链） */
+    const turnEndsOf = async (
+      transcripts: SessionTranscriptService,
+      sessionId: number,
+    ): Promise<TurnEndRecord[]> => {
+      await transcripts.touch(sessionId);
+      const records = parseTranscriptText(
+        readFileSync(
+          join(dirs.dataRoot, 'transcripts', `${sessionId}.jsonl`),
+          'utf8',
+        ),
+      ).records;
+      return records.filter(
+        (record): record is TurnEndRecord => record.type === 'turn_end',
+      );
     };
 
     it('首步溢出：不落错误行、没有 error 终态；压缩成功后重跑成功', async () => {
@@ -1130,21 +1167,23 @@ describe('ChatRunnerService run', () => {
       const chunks = await sendTooLong(runner, session.id);
       const tap = tapOf(chunks);
       expect(model.calls).toBe(3);
-      // 没有 error 终态；终态序列 = 压缩摘要轮自己的 finish → 恢复提示 →
-      // 重跑轮的 finish（用户回合以一次 finish 收尾）
+      // 没有 error 终态；终态序列 = 恢复提示 → 重跑轮的 finish（用户回合以一次
+      // finish 收尾）
       expect(tap.errorChunks()).toEqual([]);
       expect(tap.terminals()).toEqual([
-        'finish',
         'notice:CONTEXT_OVERFLOW_RECOVERED',
         'finish',
       ]);
       expect(tap.notices()).toEqual([
         { type: 'notice', code: 'CONTEXT_OVERFLOW_RECOVERED', level: 'info' },
       ]);
-      // 提示在重跑之前：重跑的回答出现在提示之后
-      expect(tap.index('CONTEXT_OVERFLOW_RECOVERED')).toBeLessThan(
-        tap.index('重跑后的回答'),
-      );
+      // 整条 chunk 流就这三条：恢复用的压缩轮对控制端静默——摘要轮的增量与
+      // 它自己的 finish 都不外发（一次发送只有一个终态）；提示在重跑之前
+      expect(chunks).toEqual([
+        { type: 'notice', code: 'CONTEXT_OVERFLOW_RECOVERED', level: 'info' },
+        { type: 'text-delta', text: '重跑后的回答' },
+        { type: 'finish' },
+      ]);
       // 第 3 次调用 = 新摘要 + 用户这条消息（旧的原始历史不在）
       const rerun = model.callsLog[2].messages;
       expect(rerun[0].getType()).toBe('system');
@@ -1183,18 +1222,19 @@ describe('ChatRunnerService run', () => {
       const chunks = await sendTooLong(runner, session.id);
       const tap = tapOf(chunks);
       expect(model.calls).toBe(2);
-      // 终态序列 = 摘要轮自己的静默 error → 暂挂轮照普通错误轮推的终态 error
-      expect(tap.terminals()).toEqual([
-        'error(quiet):UNKNOWN',
-        'error:CONTEXT_OVERFLOW',
-      ]);
+      // 终态序列 = 暂挂轮照普通错误轮推的终态 error 一次——摘要轮自己的静默
+      // error 不再外发
+      expect(tap.terminals()).toEqual(['error:CONTEXT_OVERFLOW']);
       expect(tap.errorChunks()).toHaveLength(1);
-      // 终态 error 不带 quiet、文案是上游原文（与落库行同源）
-      expect(tap.errorChunks()[0]).toEqual({
-        type: 'error',
-        errorCode: 'CONTEXT_OVERFLOW',
-        message: 'prompt is too long: 215001 tokens > 200000 maximum',
-      });
+      // 整条 chunk 流就这一条：终态 error 不带 quiet、文案是上游原文（与落库行
+      // 同源）；没有摘要轮的半截增量
+      expect(chunks).toEqual([
+        {
+          type: 'error',
+          errorCode: 'CONTEXT_OVERFLOW',
+          message: 'prompt is too long: 215001 tokens > 200000 maximum',
+        },
+      ]);
       // 不发失败提示、不发「不需要压缩」
       expect(tap.notices()).toEqual([]);
       // 带错误的 assistant 行恰一条（摘要轮的残文行已随指令行回滚）
@@ -1219,23 +1259,32 @@ describe('ChatRunnerService run', () => {
         say('摘要正文'),
         say('不该重跑'),
       ]);
-      // 摘要轮的首段文本到达时按「停止」：此刻压缩轮在飞——槽位里就是本流
-      // 重注册的控制器，stop 落得到（槽位空着的话 stop 返回 false、压缩会成功
-      // 并重跑，下面的断言即红）
+      // 摘要轮的模型调用起跑时按「停止」（摘要轮对控制端静默，计时点只能从
+      // 模型侧定）：此刻压缩轮在飞——槽位里就是本流重注册的控制器，stop 落得到
+      // （槽位空着的话 stop 返回 false、压缩会成功并重跑，下面的断言即红）
       let stopResult: boolean | undefined;
-      const chunks = await sendTooLong(runner, session.id, (chunk) => {
-        if (chunk.type === 'text-delta' && stopResult === undefined) {
+      model.onCall = (index) => {
+        if (index === 1 && stopResult === undefined) {
           stopResult = runner.stop(session.id);
         }
-      });
+      };
+      const chunks = await sendTooLong(runner, session.id);
       const tap = tapOf(chunks);
       expect(stopResult).toBe(true);
       expect(model.calls).toBe(2);
-      // 终态序列 = 摘要轮自己的 finish → 暂挂轮的 finish → 被停止提示；没有 error
+      // 终态序列 = 暂挂轮的 finish → 被停止提示；没有 error；整条 chunk 流就这
+      // 两条（摘要轮的增量与它自己的 finish 不外发）
       expect(tap.terminals()).toEqual([
         'finish',
-        'finish',
         'notice:CONTEXT_OVERFLOW_RECOVER_STOPPED',
+      ]);
+      expect(chunks).toEqual([
+        { type: 'finish' },
+        {
+          type: 'notice',
+          code: 'CONTEXT_OVERFLOW_RECOVER_STOPPED',
+          level: 'warning',
+        },
       ]);
       expect(tap.notices()).toEqual([
         {
@@ -1263,16 +1312,36 @@ describe('ChatRunnerService run', () => {
         say('摘要正文'),
         say('不该重跑'),
       ]);
-      // 摘要轮自己的 finish 到达（结局已判成功、压缩态尚未提交）时按「停止」
-      const chunks = await sendTooLong(runner, session.id, (chunk) => {
-        if (chunk.type === 'finish') runner.stop(session.id);
-      });
+      // 摘要轮已交回（结局已判成功）、压缩态提交的那一步起跑时按「停止」
+      const internals = runner as unknown as {
+        commitCompaction: (...args: unknown[]) => Promise<void>;
+      };
+      // tsconfig 关闭 strictBindCallApply——bind 的结果显式标注类型（否则 any）
+      const commit = internals.commitCompaction.bind(runner) as (
+        ...args: unknown[]
+      ) => Promise<void>;
+      let stopResult: boolean | undefined;
+      jest
+        .spyOn(internals, 'commitCompaction')
+        .mockImplementation(async (...args) => {
+          stopResult = runner.stop(session.id);
+          await commit(...args);
+        });
+      const chunks = await sendTooLong(runner, session.id);
       const tap = tapOf(chunks);
+      expect(stopResult).toBe(true);
       expect(model.calls).toBe(2);
       expect(tap.terminals()).toEqual([
         'finish',
-        'finish',
         'notice:CONTEXT_OVERFLOW_RECOVER_STOPPED',
+      ]);
+      expect(chunks).toEqual([
+        { type: 'finish' },
+        {
+          type: 'notice',
+          code: 'CONTEXT_OVERFLOW_RECOVER_STOPPED',
+          level: 'warning',
+        },
       ]);
       expect(tap.notices()).toEqual([
         {
@@ -1305,11 +1374,19 @@ describe('ChatRunnerService run', () => {
       const tap = tapOf(chunks);
       expect(model.calls).toBe(3);
       expect(tap.terminals()).toEqual([
-        'finish',
         'notice:CONTEXT_OVERFLOW_RECOVERED',
         'error:CONTEXT_OVERFLOW',
       ]);
       expect(tap.errorChunks()).toHaveLength(1);
+      // 整条 chunk 流：恢复提示 → 重跑轮的终态 error（摘要轮静默）
+      expect(chunks).toEqual([
+        { type: 'notice', code: 'CONTEXT_OVERFLOW_RECOVERED', level: 'info' },
+        {
+          type: 'error',
+          errorCode: 'CONTEXT_OVERFLOW',
+          message: 'prompt is too long: 215001 tokens > 200000 maximum',
+        },
+      ]);
       expect(tap.notices()).toEqual([
         { type: 'notice', code: 'CONTEXT_OVERFLOW_RECOVERED', level: 'info' },
       ]);
@@ -1325,7 +1402,7 @@ describe('ChatRunnerService run', () => {
     it('暂挂轮 fail() 落行的 durationMs 只含模型调用耗时——不含其后的压缩耗时', async () => {
       const { session } = await seedSession(db, dirs);
       await seedLongTurn(session.id);
-      // 只拨 Date.now（定时器照旧）：摘要轮的文本增量到达时把时钟拨快一分钟——
+      // 只拨 Date.now（定时器照旧）：摘要轮的模型调用起跑时把时钟拨快一分钟——
       // 耗时在结果到手时记定，压缩轮之后再 fail() 也不变
       // Date.now 是不依赖 this 的静态方法：先存原函数再 spy，spy 后经它取真实时钟
       const realNow: () => number = Date.now;
@@ -1339,11 +1416,13 @@ describe('ChatRunnerService run', () => {
           error: new Error('SUMMARY_BROKEN'),
         },
       ]);
+      model.onCall = (index) => {
+        if (index === 1) offset += 60_000;
+      };
       try {
-        await sendTooLong(runner, session.id, (chunk) => {
-          if (chunk.type === 'text-delta') offset += 60_000;
-        });
+        await sendTooLong(runner, session.id);
         expect(model.calls).toBe(2);
+        expect(offset).toBe(60_000);
         const [row] = await errorRows(session.id);
         expect(row.durationMs).toBeGreaterThanOrEqual(0);
         expect(row.durationMs).toBeLessThan(60_000);
@@ -1435,6 +1514,119 @@ describe('ChatRunnerService run', () => {
       expect(await userTexts(session.id, seeded[1].id)).toEqual([
         '这条消息放不下',
       ]);
+      expect(runner.stop(session.id)).toBe(false);
+    }, 20000);
+
+    it('摘要轮编排器抛错 → 回滚后补发的静默 error 同样不外发：终态只有 error CONTEXT_OVERFLOW 一次', async () => {
+      const { session } = await seedSession(db, dirs);
+      await seedLongTurn(session.id);
+      const { runner, model } = makeRunner(db, dirs, [
+        overflowTurn(),
+        say('半截摘要'),
+        say('不该重跑'),
+      ]);
+      // 摘要轮落 assistant 行时编排器抛错（try 体内逃逸——没有终态 chunk；结算处
+      // 在回滚之后补发静默 error）：只拦第一条 assistant 行，暂挂轮 fail() 落的
+      // 错误行照常写
+      const internals = runner as unknown as {
+        appendMessage: (message: {
+          role: 'user' | 'assistant';
+        }) => Promise<number | undefined>;
+      };
+      // tsconfig 关闭 strictBindCallApply——bind 的结果显式标注类型（否则 any）
+      const append = internals.appendMessage.bind(runner) as (message: {
+        role: 'user' | 'assistant';
+      }) => Promise<number | undefined>;
+      let assistantRows = 0;
+      jest.spyOn(internals, 'appendMessage').mockImplementation((message) => {
+        if (message.role === 'assistant' && assistantRows++ === 0) {
+          return Promise.reject(new Error('ROW_WRITE_FAILED'));
+        }
+        return append(message);
+      });
+      const chunks = await sendTooLong(runner, session.id);
+      const tap = tapOf(chunks);
+      expect(model.calls).toBe(2);
+      expect(assistantRows).toBe(2);
+      // 整条 chunk 流只有暂挂轮的终态 error：补发的静默 error 不外发
+      expect(tap.terminals()).toEqual(['error:CONTEXT_OVERFLOW']);
+      expect(chunks).toEqual([
+        {
+          type: 'error',
+          errorCode: 'CONTEXT_OVERFLOW',
+          message: 'prompt is too long: 215001 tokens > 200000 maximum',
+        },
+      ]);
+      expect(tap.notices()).toEqual([]);
+      // 回滚：指令行不在库里、压缩态没写；错误行照常落
+      expect(await directiveTexts(session.id)).toEqual([]);
+      expect((await stateOf(session.id)).summary).toBeNull();
+      const errors = await errorRows(session.id);
+      expect(errors).toHaveLength(1);
+      expect(errors[0].error).toContain('prompt is too long');
+      expect(runner.stop(session.id)).toBe(false);
+    }, 20000);
+
+    it('配了备选模型且两边都溢出 → 同样进恢复；重跑仍两边都溢出 → 普通错误轮，终态 error 与转录带 [fallback retried] 尾缀', async () => {
+      const { session, model } = await seedSession(db, dirs);
+      await seedLongTurn(session.id);
+      // 另建备选模型行、把会话模型的 fallbackModelId 指过去（引擎已试过备选的
+      // 那一次——首步溢出的判据只看错误码与可见块，照样暂挂）
+      const mainRow = await db.prisma.model.findUniqueOrThrow({
+        where: { id: model.id },
+      });
+      const fbModel = await db.prisma.model.create({
+        data: {
+          providerId: mainRow.providerId,
+          modelId: 'fb-llm',
+          type: 'llm',
+        },
+      });
+      await db.prisma.model.update({
+        where: { id: model.id },
+        data: { fallbackModelId: fbModel.id },
+      });
+      // 模型工厂同一 scripted 实例：主 / 备各消费脚本一步
+      const {
+        runner,
+        model: scripted,
+        transcripts,
+      } = makeTranscriptRunner([
+        overflowTurn(),
+        overflowTurn(),
+        say('摘要正文'),
+        overflowTurn(),
+        overflowTurn(),
+      ]);
+      const chunks = await sendTooLong(runner, session.id);
+      const tap = tapOf(chunks);
+      // 五次模型调用：主 / 备各溢出一次 → 摘要轮 → 重跑的主 / 备各溢出一次
+      expect(scripted.calls).toBe(5);
+      expect(tap.terminals()).toEqual([
+        'notice:CONTEXT_OVERFLOW_RECOVERED',
+        'error:CONTEXT_OVERFLOW',
+      ]);
+      // 整条 chunk 流：恢复提示 → 重跑轮的终态 error（备选全灭带尾缀）
+      expect(chunks).toEqual([
+        { type: 'notice', code: 'CONTEXT_OVERFLOW_RECOVERED', level: 'info' },
+        {
+          type: 'error',
+          errorCode: 'CONTEXT_OVERFLOW',
+          message:
+            'prompt is too long: 215001 tokens > 200000 maximum [fallback retried]',
+        },
+      ]);
+      // 转录：暂挂轮与重跑轮的 turn_end 都记 error + CONTEXT_OVERFLOW，文案带尾缀
+      // （落库的 error 行不带尾缀是存量分叉，不在这里断言）；中间是摘要轮
+      const ends = await turnEndsOf(transcripts, session.id);
+      expect(ends.map((end) => [end.status, end.errorCode])).toEqual([
+        ['error', 'CONTEXT_OVERFLOW'],
+        ['completed', undefined],
+        ['error', 'CONTEXT_OVERFLOW'],
+      ]);
+      expect(ends[0].errorMessage).toMatch(/\[fallback retried\]$/);
+      expect(ends[2].errorMessage).toMatch(/\[fallback retried\]$/);
+      expect(await errorRows(session.id)).toHaveLength(1);
       expect(runner.stop(session.id)).toBe(false);
     }, 20000);
   });

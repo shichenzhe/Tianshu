@@ -370,6 +370,77 @@ describe('会话记录无头端接线', () => {
     });
   }, 15000);
 
+  it('首步溢出恢复失败的回合留痕：暂挂轮 turn_end(error) 在前，跑了摘要轮的记录与回滚墓碑居中，错误行以独立 assistant 记录落在 turn_end 之后', async () => {
+    const { session } = await seedSession(db, dirs);
+    await appendCompactableHistory(db, session.id);
+    const { runner, transcripts } = makeTranscriptRunner([
+      overflowTurn(),
+      {
+        steps: [{ kind: 'text', delta: '半截' }],
+        error: new Error('SUMMARY_BROKEN'),
+      },
+    ]);
+    await runner.run({ sessionId: session.id, content: '这条消息放不下' });
+    // touch 为同会话尾链冲刷屏障（回滚对账、末次 appendMessage 的 touch 都是
+    // fire-and-forget，读文件前须等其落盘）
+    await transcripts.touch(session.id);
+    // 行序：文件建立时全量重录既有五行 → 暂挂轮（turn_start → turn_end(error)，
+    // 没有 assistant 行）→ 指令行 → 摘要轮（半截摘要行在回合内）→ 回滚删行的
+    // 对账墓碑 → 暂挂轮 fail() 落的错误行。与普通错误轮「行在回合内」的形状
+    // 不同：错误行是 turn_end 之后的独立 assistant 记录——不是投影器漏了回合
+    const records = recordsOf(session.id);
+    expect(typesOf(session.id)).toEqual([
+      'session_meta',
+      'user',
+      'assistant',
+      'user',
+      'assistant',
+      'user',
+      'turn_start',
+      'turn_end',
+      'user',
+      'turn_start',
+      'assistant',
+      'turn_end',
+      'truncate',
+      'assistant',
+    ]);
+    expect(kindsOf(session.id)).toEqual(['send', 'compact']);
+    const ends = records.filter(
+      (record): record is TurnEndRecord => record.type === 'turn_end',
+    );
+    // 暂挂轮照错误轮留痕（CONTEXT_OVERFLOW、没有 assistant 行 id）；摘要轮是
+    // 模型出错的错误轮（错误码是上游错误的分类）
+    expect(ends.map((end) => [end.status, end.errorCode])).toEqual([
+      ['error', 'CONTEXT_OVERFLOW'],
+      ['error', 'UNKNOWN'],
+    ]);
+    expect(ends[0].errorMessage).toContain('prompt is too long');
+    expect(ends[0].assistantMessageId).toBeUndefined();
+    // 回滚对账的墓碑：指令行与半截摘要行（两行的 messageId 取自它们各自的记录）
+    const directive = records[8] as { messageId: number };
+    const summary = records[10] as { messageId: number };
+    expect(records[12]).toMatchObject({
+      type: 'truncate',
+      reason: 'reconcile',
+      keepUpToMessageId: null,
+      deletedMessageIds: [directive.messageId, summary.messageId],
+    });
+    // 错误行：独立 assistant 记录、带溢出文案、其后没有 turn_end
+    const errorRow = records[13] as {
+      type: string;
+      error?: string;
+      messageId: number;
+    };
+    expect(errorRow.type).toBe('assistant');
+    expect(errorRow.error).toContain('prompt is too long');
+    const errors = await db.prisma.messageRecord.findMany({
+      where: { sessionId: session.id, role: 'assistant', error: { not: null } },
+      select: { id: true },
+    });
+    expect(errors.map((row) => row.id)).toEqual([errorRow.messageId]);
+  }, 15000);
+
   it('resumeTurn：turn_start.kind=resume（thread 复用探测轮）', async () => {
     const { session } = await seedSession(db, dirs);
     const checkpointsDir = mkdtempSync(

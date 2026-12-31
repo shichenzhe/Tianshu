@@ -31,7 +31,9 @@
    （`getEffectiveModelId` 三级链：`session.currentModelId` > `workspace.defaultModelId`
    > `firstEnabledLlmModelId` 兜底）、合并采样参数（`mergeParams` 三级覆盖：
    model 默认 < assistant < 单次 overrides）、按压缩态过滤历史
-   （`id > compactedUpToId`）、最后一条 user 消息注入时间行（`withTimeBlock`）、
+   （压缩点之后的行 `id > compactedUpToId`，并上保留窗口里的近期原文
+   `(compactedKeptFromId, compactedKeptToId]`——窗口任一端为空就是旧行为；窗口内的旧
+   压缩指令行不回喂）、最后一条 user 消息注入时间行（`withTimeBlock`）、
    组装 system（个性化 `buildPersonalizedSystem` + 模式 `buildModeSystem`（ask/plan/agent）
    + 项目上下文 `buildProjectSystemBase` + 专家团 `buildTeamLeadSystem` + 场景段
    `buildScenarioSystem` + 压缩摘要段 + 工作流挂载元说明）。
@@ -87,7 +89,9 @@ Schema 定义在 `apps/tianshu-desktop/prisma/schema.prisma`（server 仓为同�
 - **session**（L115）：`workspaceId`、`assistantId?`、`currentModelId?`（会话记住上次
   选模）、`title`（默认「新会话」）、`mode`（agent/ask/plan）、`scenario`
   （daily/coding/design）、`pinnedAt?`/`archivedAt?`、`projectId?`、`summary?` +
-  `compactedUpToId?`（/compact 压缩态二元组：摘要文本 + 压缩点消息 id）、
+  `compactedUpToId?`（/compact 压缩态：摘要文本 + 压缩点消息 id；2026-12-31 批 2 起
+  另有保留窗口两列 `compactedKeptFromId?` / `compactedKeptToId?`——压缩后保留近期原文
+  的范围，任一为空 = 旧行为）、
   `lastMessageAt`、`userId`、`planItemId?`、`lastReadMessageId?`（未读角标游标）、
   `appId?`（应用绑定，工作流工具面收窄）。
 - **message**（L144）：`sessionId`、`role`（user/assistant/system）、`blocks`
@@ -217,8 +221,8 @@ union（对齐 Vercel AI SDK UIMessage 形态的设计取向）：
   `summary/compactedUpToId`（否则历史过滤会得到空上下文）。均为**破坏性覆盖**，
   无分叉树（§5 对比）。
 - **续跑/压缩**（2026-12-31 会话压缩加固批 1）：`/compact` 指令 `COMPACT_DIRECTIVE` 走一次
-  **摘要视图**的流式轮（`assembleChatContext(…, view = "summary")`：不注入旧摘要、不带
-  压缩点之前的历史），回合结束后按**结局**验收（`@tianshu/core` 的 `judgeSummaryTurn`：
+  摘要轮（批 1 是**摘要视图**——`assembleChatContext(…, view = "summary")`，不注入旧
+  摘要、不带压缩点之前的历史；批 2 起是**专用摘要请求**，见下一项），回合结束后按**结局**验收（`@tianshu/core` 的 `judgeSummaryTurn`：
   正常完成且摘要正文非空才算成功；被停止、出错、被截断、正文为空都判失败）——成功才
   一次写入 `session.summary` + `compactedUpToId`（成功前库里不动，没有崩溃窗口）；失败
   把本轮落的行（`id ≥` 指令行）回滚、清本会话残留的 checkpoint thread、转录对账留
@@ -235,6 +239,31 @@ union（对齐 Vercel AI SDK UIMessage 形态的设计取向）：
   truncateHistory）。server 端 chat-runner 是同形 twin（手动压缩同语义；**不移植自动
   压缩**，超窗兜底完全依赖 `truncateHistory` 硬截）。
 - **辅助补全族**（同一 createChatModel 工厂的短路径）：AI 起标题
+- **压缩摘要的生成**（2026-12-31 会话压缩加固批 2）：纯逻辑单份在 `@tianshu/core` 的
+  `compaction-summary.ts`，两端压缩段只调前置段 `prepareCompaction` 与 `withFileLists`。
+  次序：会话校验 → **前置段**（输入会话**全部原始行**——由调用方剔除压缩指令行；窗口
+  候选只取上次压缩点之后的行）→ 复核中止信号 → 没有可摘要的内容（全部进得了保留窗口，
+  或上次压缩之后没有新行）就跳过：不落指令行、不跑摘要轮、不触发 PreCompact，手动
+  `/compact` 回 `COMPACT_NOT_NEEDED` → PreCompact → 再复核一次中止信号 → 落指令行 →
+  摘要轮 → 结算。**保留近期原文**（CH11）：从最新往回按整轮累积到预算
+  `min(20000, (窗口 − 输出上限 − 系统提示词) / 2)` 内，至少保留最后一轮（单轮会话因此
+  永远没有可摘要的内容）；窗口 `(compactedKeptFromId, compactedKeptToId]` 与压缩点之后
+  的行一起回到模型历史，读取侧另剔除**窗口内**的旧压缩指令行。**摘要轮是专用请求**
+  （CH9 / CH10 / CH12 / CH13）：固定的摘要助手系统提示词、不带工具、不设缓存断点；
+  请求体是一条 user 消息——`<previous-summary>`（有旧摘要时；先剥掉旧摘要里已有的文件
+  清单段）+ `<conversation>`（文本化的对话：`[用户]:` / `[助手]:` / `[助手工具调用]:` /
+  `[工具结果]:`，思考块不录、图片记 `[图片]`、工具结果按 2000 / 400 / 省略三档截断并标注
+  省略量）+ 当前时间行 + 首次 / 更新两套指令（固定六小节：目标与约束 / 已完成 / 进行中
+  与未决 / 关键决定 / 下一步 / 关键引用）；超出预算时先降级工具结果、再从最早处丢轮并
+  标注。预算计数与发送路径同口径：**逐段计数求和**、乘模型族的 EMA 校准比率，超过
+  1024 字符的段按窗口精数（`countTextTokens` 对长文本只精数开头再外推，整篇计数在「开头
+  英文、正文中文」的对话上只有 0.31 倍）。成功才写入 `summary`（正文后追加读过的 / 改过
+  的文件清单——从会话全部 `state` 为 `done` 的 `read` / `write` 调用提取、路径归一、不经
+  模型）+ `compactedUpToId` + 两个保留窗口列；失败 / 被停止 / 被截断照批 1 回滚。未配
+  模型在前置段 reject `NO_MODEL`；桌面迁移 v24 与无头端迁移 21 只加列不回填（无头端存量
+  SQLite 库由启动幂等补列 `ensureCompactionKeptWindowColumns` 补上）；转录
+  `compact_boundary` 带两个可选字段，旧记录文件照常可读。无头端 `chat-runner.service.ts`
+  是同形 twin。
   `titleModelText()`（SystemMessage「不超过 12 字中文标题」+ 双轮文本截 200 字，
   30s 超时，失败静默降级）；专家团成员单轮 `memberModelText()`（120s 熔断 + 会话
   中止信号 `AbortSignal.any` 组合）；交接摘要 `runHandoverSummary()`；落地页润色

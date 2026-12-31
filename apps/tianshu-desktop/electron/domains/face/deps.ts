@@ -189,7 +189,7 @@ export interface ServerFaceChat {
    *  内容就跳过，不落指令行、不跑摘要轮）→ PreCompact → 落指令行 → 专用摘要
    *  请求轮 → 按回合结局验收；成功才一次写入 summary / 压缩点 / 保留窗口，
    *  失败与被停止回滚本轮落的行。判定失败与跳过都正常 resolve（reject 的只有
-   *  并发守卫与会话校验 / 前置段装配的抛错）；异步语义由路由层 setImmediate
+   *  并发守卫与会话校验 / 前置段装配 / 指令行落库的抛错）；异步语义由路由层 setImmediate
    *  保证，与 send 桥同构 */
   compact(sessionId: number, userId: number, sender?: undefined): Promise<void>;
   /** 落地页润色（A9 批：一次性非流式补全，30s 超时语义在 service 内

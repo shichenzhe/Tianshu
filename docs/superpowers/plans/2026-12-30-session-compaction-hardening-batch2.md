@@ -471,6 +471,20 @@ UPDATE_SUMMARY_DIRECTIVE =
 
 ---
 
+## 执行期勘误（执行与评审以本节为准，原文保留作记录）
+
+- **任务次序（C2-3）**：任务 5（共享包转录）改在任务 3 / 4（两端数据面）之后做——共享包的 `TRANSCRIPT_SESSION_SELECT` 直接传给两端的 Prisma 查询，先给它加列会让两端类型检查在两个任务之间是红的。
+- **压缩计划在服务层算（C2-4）**：装配的 summary 视图只带出带 id 的原始行（`compactionRows`）与快路径请求，不在 `assembleChatContext` 里加压缩计划的分支。
+- **计数口径**：`fitConversation` 按逐段计数求和、丢轮数用每轮 token 的后缀和一次算出；三档参数截断都带省略标记，省略档也把工具调用的参数值截到 400 字符（原文没有规定计数口径与省略档的参数截断）。
+- **指令小模块**：`COMPACT_DIRECTIVE` / `AUTO_COMPACT_DIRECTIVE` 与 `isCompactDirective` / `isCompactDirectiveRow` 各收进两端 chat 目录的 `compaction-directive.ts`（文案逐字节不变），不留在服务类里。
+- **读取侧兜底**：模型历史另剔除保留窗口**范围内**的旧压缩指令行（原文只在前置段剔除候选——「剔出候选」不等于「不在窗口里」：窗口按 id 区间取，旧指令行可能跨骑下界或夹在两个都被保留的组之间）。
+- **前置段之后复核中止信号**：已中止返回 `aborted`，不触发 PreCompact、不落指令行。
+- **未配模型**：手动压缩在前置段的装配上 reject `NO_MODEL`，不再以 `exception` 详情出现（前置段先于摘要轮解析生效模型）。
+- **任务 7 的摘要轮**：与桌面逐项同形——直接 `runTurn(…, { kind: "compact", summaryInput })`，不经回合包装；原文「回合包装的第八个参数 `{ summaryInput }`」作废（回合包装的参数面回到改动前）。
+- **收尾清单第 3 条**：无头端 `CLAUDE.md` 没有迁移清单可改；升级说明落在 `docs/user-manual.md`。
+
+---
+
 ## 收尾（控制器，不派单）
 
 1. 合流门：仓库根 `npm run typecheck`、`npm run lint`、`npm run check:drift`；无头端 `npx tsc --noEmit -p apps/tianshu-server/tsconfig.json`。

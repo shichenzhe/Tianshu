@@ -99,6 +99,22 @@ const overflowTurn = (): StepScript => ({
   ),
 });
 
+/** 一次发送收到的「终态与过界」序列（按发生序；桌面 chat-hooks-integration 的
+ *  marks 同款）：round-end:原因 / finish / error[(quiet)]:码——增量与其它类型
+ *  不出现。一次发送一次终态（ST）：终态恰一个，且总在所有 round-end 之后 */
+const marksOf = (chunks: ChatStreamChunk[]): string[] =>
+  chunks.flatMap((chunk) => {
+    if (chunk.type === 'round-end') {
+      return [`round-end:${chunk.reason}`];
+    }
+    if (chunk.type === 'finish') {
+      return ['finish'];
+    }
+    return chunk.type === 'error'
+      ? [`error${chunk.quiet ? '(quiet)' : ''}:${chunk.errorCode}`]
+      : [];
+  });
+
 /** 造会话并取其工作空间 id（审阅须经会话工作空间口径——指纹含 cwd） */
 async function seedHookSession(
   db: TestDb,
@@ -347,9 +363,15 @@ describe('聊天链路 × 生命周期 hook（无头端）', () => {
     });
 
     expect(model.calls).toBe(2);
-    // 每轮各推一次 finish——首轮的 finish 先于续跑轮（评估在 finish 之前回调，
-    // finish 一到控制端即可发送；与桌面同语义）
-    expect(chunks.filter((chunk) => chunk.type === 'finish')).toHaveLength(2);
+    // 一次发送一次终态（ST3）：首轮的 finish 不下发（发射口扣下）、两轮之间过界
+    // 一次；终态只在续跑轮末尾——控制端在整段发送里保持发送态，finish 恰一个
+    // 且在 round-end 之后
+    expect(chunks).toEqual([
+      { type: 'text-delta', text: '初稿' },
+      { type: 'round-end', reason: 'continuation' },
+      { type: 'text-delta', text: '总结如下' },
+      { type: 'finish' },
+    ]);
     // 合成 user 轮位于刚落库的 assistant 回复之后；库内只有一条 user 行
     const second = model.callsLog[1].messages;
     const last = second[second.length - 1];
@@ -419,11 +441,165 @@ describe('聊天链路 × 生命周期 hook（无头端）', () => {
       ),
       hooks,
     );
-    await runner.run({ sessionId, content: '开始' });
+    const chunks: ChatStreamChunk[] = [];
+    await runner.run({
+      sessionId,
+      content: '开始',
+      onChunk: (chunk) => chunks.push(chunk),
+    });
     expect(model.calls).toBe(STOP_HOOK_MAX_CONTINUATIONS + 1);
     expect(notices).toEqual([
       { kind: 'systemMessage', message: STOP_HOOK_LIMIT_MESSAGE, sessionId },
     ]);
+    // 到限前的每一轮都以过界收口、到限那一轮才推 finish（ST3）：整条流 8 个
+    // round-end 在前、终态恰一个
+    expect(marksOf(chunks)).toEqual([
+      ...Array.from({ length: STOP_HOOK_MAX_CONTINUATIONS }, () => {
+        return 'round-end:continuation';
+      }),
+      'finish',
+    ]);
+    expect(runner.stop(sessionId)).toBe(false);
+  });
+
+  it('Stop 续跑：首轮不发 finish、发 round-end(continuation)；续跑轮末尾恰一个 finish', async () => {
+    const { sessionId, workspaceId } = await seedHookSession(db, dirs);
+    writeHookConfig(['Stop']);
+    let stopCalls = 0;
+    const { hooks } = makeHooks({
+      Stop: () => {
+        stopCalls += 1;
+        return stopCalls === 1
+          ? says({ decision: 'block', reason: '补一段总结' })
+          : OK;
+      },
+    });
+    await approveAll(hooks, workspaceId);
+    const { runner, model } = makeRunner([say('初稿'), say('总结如下')], hooks);
+    const chunks: ChatStreamChunk[] = [];
+    await runner.run({
+      sessionId,
+      content: '写文章',
+      onChunk: (chunk) => chunks.push(chunk),
+    });
+
+    expect(model.calls).toBe(2);
+    // 首轮的 finish 被发射口扣下（ST3）：控制端看到的是首轮增量 → 过界 →
+    // 续跑轮增量 → 唯一的 finish；首尾之间发送态不中断
+    expect(marksOf(chunks)).toEqual(['round-end:continuation', 'finish']);
+    expect(chunks).toEqual([
+      { type: 'text-delta', text: '初稿' },
+      { type: 'round-end', reason: 'continuation' },
+      { type: 'text-delta', text: '总结如下' },
+      { type: 'finish' },
+    ]);
+    expect(runner.stop(sessionId)).toBe(false);
+  });
+
+  it('过界之后、续跑轮起跑前被停止：补推 finish——终态恰一个', async () => {
+    const { sessionId, workspaceId } = await seedHookSession(db, dirs);
+    writeHookConfig(['Stop']);
+    const { hooks } = makeHooks({
+      Stop: () => says({ decision: 'block', reason: '补一段总结' }),
+    });
+    await approveAll(hooks, workspaceId);
+    const { runner, model } = makeRunner(
+      [say('初稿'), say('不该被调用')],
+      hooks,
+    );
+    const chunks: ChatStreamChunk[] = [];
+    // 「停止」落在过界之后（round-end 已到控制端、续跑轮尚未起跑）：此刻发送
+    // 态仍在，「停止」必须可达——不空跑续跑轮，扣下的 finish 由回合包装层补推
+    // 收场（ST4 a）
+    let stopResult: boolean | undefined;
+    await runner.run({
+      sessionId,
+      content: '写文章',
+      onChunk: (chunk) => {
+        chunks.push(chunk);
+        if (chunk.type === 'round-end' && stopResult === undefined) {
+          stopResult = runner.stop(sessionId);
+        }
+      },
+    });
+
+    expect(stopResult).toBe(true);
+    expect(model.calls).toBe(1);
+    expect(chunks).toEqual([
+      { type: 'text-delta', text: '初稿' },
+      { type: 'round-end', reason: 'continuation' },
+      { type: 'finish' },
+    ]);
+    expect(runner.stop(sessionId)).toBe(false);
+  });
+
+  it('过界之后续跑轮预检抛错：补推 quiet 的 error 终态后上抛——终态恰一个', async () => {
+    const { sessionId, workspaceId } = await seedHookSession(db, dirs);
+    writeHookConfig(['Stop']);
+    const { hooks } = makeHooks({
+      Stop: () => says({ decision: 'block', reason: '补一段总结' }),
+    });
+    await approveAll(hooks, workspaceId);
+    const { runner, model } = makeRunner(
+      [say('初稿'), say('不该被调用')],
+      hooks,
+    );
+    // 续跑轮的起点才读常驻上下文（send 轮的起点早由 onTurnStart 读过）——那一刻
+    // 让装配抛错 = 续跑轮的预检段逃逸（如两轮之间模型被删）
+    const assemble = jest.spyOn(
+      runner as unknown as { assembleContext: () => Promise<unknown> },
+      'assembleContext',
+    );
+    jest.spyOn(hooks, 'residentContext').mockImplementation(() => {
+      assemble.mockRejectedValue(new Error('NO_MODEL'));
+      return undefined;
+    });
+    const chunks: ChatStreamChunk[] = [];
+    await expect(
+      runner.run({
+        sessionId,
+        content: '写文章',
+        onChunk: (chunk) => chunks.push(chunk),
+      }),
+    ).rejects.toThrow('NO_MODEL');
+
+    expect(model.calls).toBe(1);
+    // 过界之后本流抛错逃逸（ST4 b）：没发起这次发送的控制端也要能收尾——补推
+    // 一条带 quiet 的终态 error 再上抛（发起端另由 session.error 收尾，quiet 让
+    // 它不弹第二次）；没有第二个 finish
+    expect(chunks).toEqual([
+      { type: 'text-delta', text: '初稿' },
+      { type: 'round-end', reason: 'continuation' },
+      { type: 'error', errorCode: 'UNKNOWN', message: 'NO_MODEL', quiet: true },
+    ]);
+    expect(runner.stop(sessionId)).toBe(false);
+  });
+
+  it('regenerate 走到 Stop 续跑时同样——首轮无 finish、有 round-end(continuation)、末轮一个 finish', async () => {
+    const { sessionId, workspaceId } = await seedHookSession(db, dirs);
+    // 库里已有一轮问答：重新生成最后一条 assistant 行（删尾后重跑）
+    await appendCompactableHistory(db, sessionId);
+    writeHookConfig(['Stop']);
+    let stopCalls = 0;
+    const { hooks } = makeHooks({
+      Stop: () => {
+        stopCalls += 1;
+        return stopCalls === 1
+          ? says({ decision: 'block', reason: '补一段总结' })
+          : OK;
+      },
+    });
+    await approveAll(hooks, workspaceId);
+    const { runner, model } = makeRunner([say('重写'), say('总结如下')], hooks);
+    const chunks: ChatStreamChunk[] = [];
+    await runner.regenerate({
+      sessionId,
+      onChunk: (chunk) => chunks.push(chunk),
+    });
+
+    // 入口无关（ST3）：回合包装层的每个入口都过同一套判定——重新生成也不例外
+    expect(model.calls).toBe(2);
+    expect(marksOf(chunks)).toEqual(['round-end:continuation', 'finish']);
     expect(runner.stop(sessionId)).toBe(false);
   });
 
@@ -534,12 +710,13 @@ describe('聊天链路 × 生命周期 hook（无头端）', () => {
         .filter((run) => run.event === 'Stop')
         .map((run) => run.payload.stop_hook_active),
     ).toEqual([false, true]);
-    // 控制端看到的整条 chunk 流：恢复提示 → 重跑增量 → finish → 续跑轮增量 →
-    // finish（续跑轮自己的 finish 是 Stop 续跑的既有形态；摘要轮静默）
+    // 控制端看到的整条 chunk 流：恢复提示 → 重跑增量 → 过界 → 续跑轮增量 →
+    // finish（ST3：重跑轮的 finish 由发射口扣下、续跑轮末尾才是这次发送的终态；
+    // 摘要轮静默）——入口无关：首步溢出的重跑轮走到 Stop 续跑同样过界
     expect(chunks).toEqual([
       { type: 'notice', code: 'CONTEXT_OVERFLOW_RECOVERED', level: 'info' },
       { type: 'text-delta', text: '重跑后的回答' },
-      { type: 'finish' },
+      { type: 'round-end', reason: 'continuation' },
       { type: 'text-delta', text: '总结如下' },
       { type: 'finish' },
     ]);
@@ -854,6 +1031,8 @@ describe('聊天链路 × 生命周期 hook（无头端）', () => {
     });
     expect(model.calls).toBe(1);
     expect(chunks.filter((chunk) => chunk.type === 'finish')).toHaveLength(1);
+    // ST3：评估期间被「停止」= 没有登记续跑意图——finish 照发，没有过界
+    expect(marksOf(chunks)).toEqual(['finish']);
     expect(runner.stop(sessionId)).toBe(false);
     await transcripts.touch(sessionId);
     const records = parseTranscriptText(
@@ -898,21 +1077,31 @@ describe('聊天链路 × 生命周期 hook（无头端）', () => {
       hooks,
       transcripts,
     );
-    let finishes = 0;
+    // 「停止」落在 Stop 评估之后的收尾窗口里（评估已登记续跑意图、注册留给
+    // 续跑轮；回合留痕 turnEnd 排在编排器推终态之前）——编排器推终态时信号
+    // 已中止：这一轮的 finish 照发、不扣留（发射口扣留的前提是发射时未中止）
+    let stopResult: boolean | undefined;
+    const projector = transcripts.turnHooks();
+    // tsconfig 关闭 strictBindCallApply——bind 的结果显式标注类型（否则 any）
+    const turnEnd = projector.turnEnd.bind(
+      projector,
+    ) as TranscriptTurnHooks['turnEnd'];
+    jest.spyOn(projector, 'turnEnd').mockImplementation(async (id, input) => {
+      if (stopResult === undefined) stopResult = runner.stop(id);
+      await turnEnd(id, input);
+    });
+    const chunks: ChatStreamChunk[] = [];
     await runner.run({
       sessionId,
       content: '写文章',
-      // 「停止」落在首个 finish 推出之后（Stop 评估已登记续跑意图、注册留给
-      // 续跑轮）——续跑轮起跑前的窗口
-      onChunk: (chunk) => {
-        if (chunk.type === 'finish' && finishes === 0) {
-          finishes += 1;
-          runner.stop(sessionId);
-        }
-      },
+      onChunk: (chunk) => chunks.push(chunk),
     });
+
+    expect(stopResult).toBe(true);
     expect(model.calls).toBe(1);
-    expect(finishes).toBe(1);
+    // ST3：评估后的收尾窗口里被「停止」的那一轮 finish 照发一次、没有过界
+    // ——终态恰一个（发射口没扣下它，回合包装层也就不补推）
+    expect(marksOf(chunks)).toEqual(['finish']);
     await transcripts.touch(sessionId);
     const records = parseTranscriptText(
       readFileSync(

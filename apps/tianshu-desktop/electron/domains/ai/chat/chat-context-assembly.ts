@@ -399,8 +399,8 @@ export async function assembleChatContext(
   // 时间行注入（time-context）：最后一条 user 消息 blocks 头部——每次
   // 请求重拼随请求刷新（计划工具 dueDate 的「今天」基准）；放这里而非
   // system 是为前缀缓存（见 time-context 头注释），system 与历史保持
-  // 逐字节稳定。只对模型视图（摘要请求不带时间行）。倒序找（findLastIndex
-  // 为 ES2023，lib 只到 ES2022）
+  // 逐字节稳定。只对模型视图（摘要请求的时间行由共享包拼在指令之前）。倒序找
+  // （findLastIndex 为 ES2023，lib 只到 ES2022）
   if (view === "model") {
     for (let i = history.length - 1; i >= 0; i--) {
       if (history[i].role === "user") {

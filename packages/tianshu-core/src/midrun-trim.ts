@@ -76,14 +76,19 @@ function blockTokens(block: ContentBlockLike, ratio: number): number {
     : 0;
 }
 
-/** 消息内容的 token：字符串按文本；ToolMessage 的块数组内容 JSON 化后计；其余消息逐块计 */
+/** 消息内容的 token：字符串按文本；ToolMessage 的块数组内容 JSON 化后计；其余消息逐块计。
+ *  内容缺席（null / undefined）计 0、非字符串非数组的内容按 JSON 文本计——畸形
+ *  消息只算错自己这一条，不让整回合的裁剪回落为不裁（trimToBudget 的兜底是整表原样返回） */
 function contentTokens(message: BaseMessage, ratio: number): number {
   const content = message.content;
   if (typeof content === "string") {
     return countTextTokens(content) * ratio;
   }
-  if (message instanceof ToolMessage) {
-    return countTextTokens(JSON.stringify(content)) * ratio;
+  if (content === null || content === undefined) {
+    return 0;
+  }
+  if (message instanceof ToolMessage || !Array.isArray(content)) {
+    return countTextTokens(JSON.stringify(content) ?? "") * ratio;
   }
   const blocks = content as readonly ContentBlockLike[];
   return blocks.reduce((sum, block) => sum + blockTokens(block, ratio), 0);

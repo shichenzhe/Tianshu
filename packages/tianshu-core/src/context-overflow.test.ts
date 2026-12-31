@@ -97,6 +97,10 @@ describe("isContextOverflowMessage 溢出文案识别（模式表取自 pi）", 
     "Service unavailable: please retry",
     "Rate limit reached for requests",
     "Too Many Requests",
+    // 下面两条同时命中两张表（限流类文案里带溢出表的泛化兜底 too many
+    // tokens）：钉住「先排除限流类」的次序——去掉排除表就被溢出表误吃成 true
+    "Rate limit reached: too many tokens",
+    "Too Many Requests: too many tokens",
     "Request timed out",
     "whatever",
   ])("非溢出文案 → false：%s", (message) => {

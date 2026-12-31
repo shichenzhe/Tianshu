@@ -77,6 +77,31 @@ const trimmerOf = (budget: number, calibration?: TokenModelRef) =>
     calibration,
   });
 
+/** 三个工具轮的夹具（第一步的用例共用）：第 1 轮两个结果（first 大结果 + 小结果），第 2 / 3 轮各一个大结果——最近两轮不动 */
+const threeToolRounds = (first: ToolMessage): BaseMessage[] => [
+  new HumanMessage("开始"),
+  toolCallAi("a1", "a2"),
+  first,
+  toolResult("a2", "小结果"),
+  toolCallAi("b"),
+  toolResult("b", big),
+  toolCallAi("c"),
+  toolResult("c", big),
+];
+
+/** 第一步用例的预算：第 1 轮的大结果（messages[2]）瘦身后恰放得下——不再触发第二步 */
+const firstStepBudget = (messages: readonly BaseMessage[]): number =>
+  tokensOf(messages) -
+  countMessageTokens(messages[2]) +
+  countMessageTokens(toolResult("a1", trimToolOutputText(big)));
+
+/** 构造后把 content 换成任意值的 HumanMessage——构造函数会把 undefined / null 内容归成 []，畸形 content 只能这样造 */
+const humanWithContent = (value: unknown): HumanMessage => {
+  const message = new HumanMessage("占位");
+  Object.defineProperty(message, "content", { value });
+  return message;
+};
+
 beforeAll(async () => {
   resetTokenCountingForTests();
   await ensureTokenCounting();
@@ -121,22 +146,9 @@ describe("createMidrunTrimmer 回合中途的确定性裁剪", () => {
     expect(countTextTokens(big)).toBeGreaterThan(
       TOOL_OUTPUT_TRIM_THRESHOLD_TOKENS,
     );
-    const messages: BaseMessage[] = [
-      new HumanMessage("开始"),
-      toolCallAi("a1", "a2"),
-      toolResult("a1", big),
-      toolResult("a2", "小结果"),
-      toolCallAi("b"),
-      toolResult("b", big),
-      toolCallAi("c"),
-      toolResult("c", big),
-    ];
-    const total = tokensOf(messages);
-    const afterTrim =
-      total -
-      countMessageTokens(messages[2]) +
-      countMessageTokens(toolResult("a1", trimToolOutputText(big)));
+    const messages = threeToolRounds(toolResult("a1", big));
     // 窗口取「第一步之后恰放得下」的值：不再触发第二步
+    const afterTrim = firstStepBudget(messages);
     const result = trimmerOf(afterTrim)(messages);
     expect(result).toHaveLength(messages.length);
     // 第 1 轮的大结果被截（新对象、tool_call_id / name 不变、头尾都在）
@@ -154,6 +166,23 @@ describe("createMidrunTrimmer 回合中途的确定性裁剪", () => {
     expect((result[5] as ToolMessage).content).toBe(big);
     expect((result[7] as ToolMessage).content).toBe(big);
     expect(tokensOf(result)).toBe(afterTrim);
+  });
+
+  it("第一步：ToolMessage 带 status 时瘦身后 status 照带（error 不会瘦成缺省的成功态）", () => {
+    const failed = new ToolMessage({
+      tool_call_id: "a1",
+      name: "read",
+      content: big,
+      status: "error",
+    });
+    const messages = threeToolRounds(failed);
+    const result = trimmerOf(firstStepBudget(messages))(messages);
+    const trimmed = result[2] as ToolMessage;
+    expect(trimmed).not.toBe(messages[2]);
+    expect(trimmed.content).toBe(trimToolOutputText(big));
+    expect(trimmed.tool_call_id).toBe("a1");
+    expect(trimmed.name).toBe("read");
+    expect(trimmed.status).toBe("error");
   });
 
   it("第二步：仍超则从最早的整轮起丢弃，至少保留最后一轮，裁到预算的 80%", () => {
@@ -228,5 +257,29 @@ describe("createMidrunTrimmer 回合中途的确定性裁剪", () => {
     const trim = trimmerOf(10);
     expect(() => trim(messages)).not.toThrow();
     expect(trim(messages)).toBe(messages);
+  });
+
+  it("内容为 undefined 的畸形消息计 0：不抛，其余消息照常被裁（一条畸形消息不让整回合的裁剪静默失效）", () => {
+    const malformed = humanWithContent(undefined);
+    expect(malformed.content).toBeUndefined();
+    expect(countMessageTokens(malformed)).toBe(0);
+    const messages = [malformed, ...textRounds(4)];
+    // 窗口取「丢一轮后 ≤ 80% 预算」的值：畸形消息与第 1 轮一起被丢，首项是第 2 轮的 HumanMessage
+    const budget = Math.ceil(3.85 * tokensOf(textRounds(1)));
+    const result = trimmerOf(budget)(messages);
+    expect(result).not.toBe(messages);
+    expect(result).toHaveLength(6);
+    expect(result[0]).toBe(messages[3]);
+    expect(tokensOf(result)).toBeLessThanOrEqual(
+      Math.floor(budget * (1 - DEFAULT_HEADROOM_RATIO)),
+    );
+  });
+
+  it("计数兜底：内容 null / undefined 计 0；非字符串非数组的内容按 JSON 文本计", () => {
+    expect(countMessageTokens(humanWithContent(undefined))).toBe(0);
+    expect(countMessageTokens(humanWithContent(null))).toBe(0);
+    expect(countMessageTokens(humanWithContent(42))).toBe(
+      Math.round(countTextTokens("42")),
+    );
   });
 });

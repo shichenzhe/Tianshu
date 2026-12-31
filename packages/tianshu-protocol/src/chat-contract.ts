@@ -341,7 +341,7 @@ export const REDACTED_SECRET = "__REDACTED__";
 
 /* ── chat 域错误码词表（2026-12-02 单源化）──────────────────────────
  * 此前三套词表各自手抄、无同步机制（渲染层 mapIpcError 白名单两组 +
- * core classifyError 上游 7 码 + 流式 chunk 专属码），全部落到 i18n
+ * core classifyError 上游码 + 流式 chunk 专属码），全部落到 i18n
  * chat:errors.* 命名空间——新增错误码须人肉改三处。现收敛三组常量，
  * 消费方一律派生；守护测试双向断言 i18n 资源覆盖（desktop
  * tests/ai/chat-error-codes.test.ts）。
@@ -351,11 +351,12 @@ export const REDACTED_SECRET = "__REDACTED__";
  * 流式 notice chunk 的提示码（会话压缩加固批 1，CH5；裁定 R6：词表放
  * 协议包单处声明）——主进程在自动压缩失败 / 被停止 / 压缩无效 / 手动
  * 压缩失败时经 `{ type: "notice" }` chunk 下发；手动压缩没有可摘要的内容
- * 时下发 COMPACT_NOT_NEEDED（info）。CONTEXT_OVERFLOW_RECOVERED 与
- * CONTEXT_OVERFLOW_RECOVER_STOPPED 是首步上下文溢出（请求超出模型的
- * 上下文窗口）自动恢复的结局提示（CH15）：已压缩并重新发送 / 恢复被
- * 用户停止。桌面渲染层按
- * chat:notices.<code> 出 toast，不在本表的码（对端版本更新）静默忽略
+ * 时下发 COMPACT_NOT_NEEDED（info）。首步上下文溢出（请求超出模型的
+ * 上下文窗口）自动恢复的结局提示（CH15）：
+ * CONTEXT_OVERFLOW_RECOVERED（info，已压缩并重新发送）/
+ * CONTEXT_OVERFLOW_RECOVER_STOPPED（warning，恢复被用户停止）。桌面
+ * 渲染层按 chat:notices.<code> 出 toast，不在本表的码（对端版本更新）
+ * 静默忽略
  */
 export const CHAT_NOTICE_CODES = [
   "AUTO_COMPACT_FAILED",

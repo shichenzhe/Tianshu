@@ -670,7 +670,10 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
   copyCoreFile("error-classify.ts", []);
   // 会话压缩加固批 3（CH14）：error-classify 拷贝件值导入 ./context-overflow
   // （溢出文案模式表，零依赖）——缺拷贝件时 core shim 链接期即
-  // ERR_MODULE_NOT_FOUND，一条场景都跑不到
+  // ERR_MODULE_NOT_FOUND，一条场景都跑不到。拷贝件对协议包的导入是
+  // type-only（strip 擦除），所以零 rewrites；哪天改成值导入，要像下方
+  // e2e-crypto.ts 那条一样加 protocolUrl 改写（先例写法见上方
+  // blocks-to-messages.ts 那条的注释）
   copyCoreFile("context-overflow.ts", []);
   // EN15/EN16 批 6 纯函数（flake 聚合 + 失败分类词表）：uitest.repo 的
   // FLAKE_WINDOW 与 flakeSummaryOf（caseRunStats 的窗口大小与 flaky 判定）

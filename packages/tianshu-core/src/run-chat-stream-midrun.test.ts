@@ -109,6 +109,13 @@ class MidrunScriptModel extends BaseChatModel {
   }
 }
 
+/** anthropic 族的脚本模型：缓存断点按模型的 _llmType 门控（cache-breakpoint.isAnthropicFamily） */
+class AnthropicScriptModel extends MidrunScriptModel {
+  override _llmType(): string {
+    return "anthropic";
+  }
+}
+
 const system = "你是测试助手";
 /** 超过瘦身阈值的自然语言工具结果 */
 const toolOutput = "结果条目 ".repeat(2000);
@@ -185,6 +192,15 @@ const userTexts = (messages: readonly BaseMessage[]): string[] =>
   messages
     .filter((m): m is HumanMessage => m instanceof HumanMessage)
     .map((m) => String(m.content));
+/** 最后一条 user 消息——annotateLastUserTurn 的标注目标 */
+const lastUserOf = (
+  messages: readonly BaseMessage[],
+): HumanMessage | undefined => {
+  const users = messages.filter(
+    (m): m is HumanMessage => m instanceof HumanMessage,
+  );
+  return users[users.length - 1];
+};
 const toolMessages = (
   messages: readonly BaseMessage[],
 ): Map<string, ToolMessage> => {
@@ -296,8 +312,14 @@ describe("runChatStream 回合中途的确定性裁剪（CH16）", () => {
       expect(users).toEqual(allUsers.slice(allUsers.length - users.length));
       expect(users[users.length - 1]).toBe(CURRENT);
     });
-    // 落库块不受影响：四个工具调用都完整记录
-    expect(result.blocks.filter((b) => b.type === "tool_call")).toHaveLength(4);
+    // 落库块不受影响：四个工具调用都完整记录，output 仍是未截断的原文
+    // （瘦身只发生在喂给模型的那一份副本上）
+    const calls = result.blocks.filter((b) => b.type === "tool_call");
+    expect(calls).toHaveLength(4);
+    for (const call of calls) {
+      expect(call.output).toBe(toolOutput);
+      expect(call.output).not.toContain("[已截断");
+    }
   });
 
   it("起跑没超预算时逐字节同改动前", async () => {
@@ -381,5 +403,36 @@ describe("runChatStream 回合中途的确定性裁剪（CH16）", () => {
     for (let i = 2; i < model.seenInputs.length; i++) {
       expect(toolMessages(model.seenInputs[i]).get("call-1")).toBe(first);
     }
+  });
+
+  it("anthropic 族 + cacheControl + 窗口在场：每次模型调用的首条是带断点的 SystemMessage，最后一条 user 消息带断点", async () => {
+    const rounds = qaRounds(2);
+    const model = new AnthropicScriptModel(toolRounds(3));
+    const result = await runChatStream({
+      model,
+      system,
+      history: historyOf(rounds),
+      params: {},
+      ...toolBinding,
+      // 窗口远大于全部消息：不触发裁剪，只看函数形 prompt 拼出的列表
+      contextWindow: 10_000_000,
+      cacheControl: { kind: "anthropic" },
+    });
+    expect(result.errorCode).toBeUndefined();
+    expect(model.seenInputs).toHaveLength(4);
+    const breakpoint = { cache_control: { type: "ephemeral" } };
+    model.seenInputs.forEach((seen) => {
+      // 首条：anthropicSystemBreakpoint 的产物——单文本块标 ephemeral，文本逐字节保真
+      expect(seen[0]).toBeInstanceOf(SystemMessage);
+      expect(seen[0].content).toEqual([
+        { type: "text", text: system, ...breakpoint },
+      ]);
+      // 最后一条 user 消息：annotateLastUserTurn 的产物（字符串 content 转单文本块并标记）
+      expect(lastUserOf(seen)?.content).toEqual([
+        { type: "text", text: CURRENT, ...breakpoint },
+      ]);
+    });
+    // 非目标消息不带标记：历史里的 user 消息仍是字符串 content
+    expect(model.seenInputs[0][1].content).toBe("第 1 问");
   });
 });

@@ -41,7 +41,7 @@ import {
 } from "./blocks-to-messages";
 import { estimateReserveTokens, truncateHistory } from "./history-truncate";
 import type { TokenModelRef } from "./token-count";
-import { createMidrunTrimmer } from "./midrun-trim";
+import { createMidrunTrimmer, type MidrunTrimmerOptions } from "./midrun-trim";
 import { trimHistoryToolOutputs } from "./tool-output-trim";
 import {
   anthropicSystemBreakpoint,
@@ -303,12 +303,11 @@ type PromptFunction = Extract<
 >;
 type PromptState = Parameters<PromptFunction>[0];
 
-/** 函数形 prompt 的预算输入：与本次 attempt 的起跑截断同一份窗口 / 预留 / 校准 */
-interface MidrunBudget {
+/** 函数形 prompt 的预算输入：裁剪器的入参（MidrunTrimmerOptions）同形、窗口在
+ *  这条路径上必填——与本次 attempt 的起跑截断同一份窗口 / 预留 / 校准 */
+type MidrunBudget = Omit<MidrunTrimmerOptions, "contextWindow"> & {
   contextWindow: number;
-  reserveTokens: number;
-  calibration?: TokenModelRef;
-}
+};
 
 /**
  * 函数形 prompt（会话压缩加固批 3，设计 §7 CH16 回合中途的确定性裁剪）：
@@ -505,6 +504,18 @@ export async function runChatStream<
   // 豁免按 attempt 模型族门控（skipForCache，B4 批 Task 4）；
   // blocksToModelMessages 读图转 image_url content block 为 async，逐消息
   // 并行后拍平
+  /** 预留（输出上限 + system + 工具定义）：起跑截断与函数形 prompt 的裁剪器
+   *  同一公式——两处都从这里取，不分叉 */
+  const reserveOf = (
+    maxTokens: number | undefined,
+    calibration?: TokenModelRef,
+  ): number =>
+    estimateReserveTokens(
+      maxTokens,
+      options.system,
+      options.toolDefinitions ?? [],
+      calibration,
+    );
   const buildAttemptMessages = async (
     contextWindow: number | undefined,
     params: ChatModelParams,
@@ -517,12 +528,7 @@ export async function runChatStream<
           trimHistoryToolOutputs(options.history, { skipForCache }),
           contextWindow,
           {
-            reserveTokens: estimateReserveTokens(
-              params.maxTokens,
-              options.system,
-              options.toolDefinitions ?? [],
-              calibration,
-            ),
+            reserveTokens: reserveOf(params.maxTokens, calibration),
             calibration,
           },
         ).map((m) =>
@@ -594,20 +600,15 @@ export async function runChatStream<
         ? anthropicSystemBreakpoint(options.system)
         : options.system;
     // 回合中途裁剪（CH16）：窗口在场用函数形（midrunPrompt 头注释），预算
-    // 与本次 attempt 的起跑截断同一公式（窗口 − 输出上限/system/工具定义
-    // 的预留，同一份校准）；窗口缺席保持字符串 / SystemMessage 形态不动
+    // 与本次 attempt 的起跑截断同一公式（窗口 − reserveOf 的预留，同一份
+    // 校准）；窗口缺席保持字符串 / SystemMessage 形态不动
     const prompt =
       contextWindow === undefined
         ? systemPrompt
         : midrunPrompt(
             {
               contextWindow,
-              reserveTokens: estimateReserveTokens(
-                outputLimit,
-                options.system,
-                options.toolDefinitions ?? [],
-                calibration,
-              ),
+              reserveTokens: reserveOf(outputLimit, calibration),
               calibration,
             },
             systemPrompt,

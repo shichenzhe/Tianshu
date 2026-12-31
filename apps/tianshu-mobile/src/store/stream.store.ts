@@ -59,6 +59,15 @@ export interface SessionStreamState {
    *  消息尚未落库，重拉会把它抹掉）据此决定不重拉；只是「本端这次发送的在途
    *  乐观消息」的记号，不做内容比对 */
   optimisticId: number | null;
+  /** 懒换气泡的标记（终审修复波 B2，ST8 的移动端补全）：过界要重拉时 live
+   *  不立即清空——首轮的 assistant 行要等重拉回来才进 history，立即清空会让
+   *  首轮回答在屏幕上消失一个网络往返（重拉失败则要到终态后才回来）。
+   *  true = 「live 里是已经落库的上一轮，等重拉回来再换」。两条收口：重拉
+   *  成功随 history 一起原子地换（loadHistory）；下一轮的首个非终态 chunk
+   *  先到就先换（swapStaleBubble）——迟到的重拉回来时标记已清、不再动 live。
+   *  不变量：!sending ⇒ roundEndPending === false（终态 chunk、session.error、
+   *  断线、受理失败回滚、重拉失败各收尾路径一律复位） */
+  roundEndPending: boolean;
   /** loadHistory 请求进行中（首屏 loading 态） */
   loading: boolean;
   /** 拉取失败（仅在尚无可渲染历史时展示） */
@@ -198,6 +207,7 @@ function blankSession(): SessionStreamState {
     live: idleRemoteStream(),
     sending: false,
     optimisticId: null,
+    roundEndPending: false,
     loading: false,
     loadError: false,
     error: null,
@@ -207,6 +217,77 @@ function blankSession(): SessionStreamState {
     sessionModelId: null,
     sessionSummary: null,
   };
+}
+
+/**
+ * 懒换气泡（终审修复波 B2）：过界要重拉时 live 不立即清空，挂
+ * roundEndPending 等重拉回来再换（语义见 SessionStreamState.roundEndPending）。
+ * 三个小函数各管一条收口路径，调用方只取一份局部覆写。
+ */
+
+/** 重拉成功时对 live 的处置（loadHistory 成功路径）：sending 中不重置流态
+ *  （挂载期竞态：send 先于首拉返回，乐观消息 / chunk 流以本地为准）——只有
+ *  懒换气泡挂着的那一拉把 live 换成新的一份；非发送态照旧收口（定稿重拉） */
+function liveAfterReload(
+  entry: SessionStreamState,
+): Partial<SessionStreamState> {
+  if (!entry.sending) {
+    return {
+      live: idleRemoteStream(),
+      sending: false,
+      optimisticId: null,
+      roundEndPending: false,
+    };
+  }
+  return entry.roundEndPending
+    ? { live: startRemoteStream(), roundEndPending: false }
+    : {};
+}
+
+/** 重拉失败时放弃懒换（loadHistory 失败路径）：标记在就立即换成新的一份
+ *  （回到改动前的形态——首轮内容到终态后的定稿重拉才回来；下一轮的 chunk
+ *  不会与它并成一段），标记复位；没挂标记的失败不碰流态 */
+function giveUpLazySwap(
+  entry: SessionStreamState | undefined,
+): Partial<SessionStreamState> {
+  return entry?.roundEndPending
+    ? { live: startRemoteStream(), roundEndPending: false }
+    : {};
+}
+
+/** 下一轮的非终态 chunk 先于重拉到达（applyChunk）：标记挂着就先把 live 换
+ *  成新的一份再归并这个 chunk——上一轮的尾部不残留、不与下一轮并成一段；
+ *  标记一并清掉，迟到的重拉回来时不再动 live。没挂标记原样返回 */
+function swapStaleBubble(entry: SessionStreamState): SessionStreamState {
+  if (!entry.roundEndPending) return entry;
+  return { ...entry, live: startRemoteStream(), roundEndPending: false };
+}
+
+/**
+ * 已读上报去重（终审修复波 B5，裁定 P-10）：每会话上次上报的最大真实消息
+ *  id。服务端 markSessionRead 无条件广播 session.updated、会话页收到即重拉、
+ *  重拉成功即上报——会话页打开期间因此是一个持续的请求循环（只按读码确认）。
+ *  服务端游标单调：同一个 id 重报在服务端是空操作、只多出一个事件，所以
+ *  maxRealId 没有超过上次上报的 id 就不报。上报请求发出即记（在途窗口里同
+ *  id 的重拉也不重复报）；请求失败回退——服务端游标没推进，下次重拉照报
+ *  （既有「read 失败下次重报」口径不变）；条目被 clear 时一并清掉，重进会话
+ *  按真值重新上报
+ */
+const reportedRead = new Map<number, number>();
+
+/** 这次拉取要不要上报已读：没超过上次上报的 id 不报；报则登记 */
+function claimSessionRead(sessionId: number, maxRealId: number): boolean {
+  if (maxRealId <= (reportedRead.get(sessionId) ?? 0)) return false;
+  reportedRead.set(sessionId, maxRealId);
+  return true;
+}
+
+/** 上报失败回退登记：仍是这次上报的 id 才回退（在途期间已被更大的 id
+ *  覆盖则不动） */
+function releaseSessionRead(sessionId: number, messageId: number): void {
+  if (reportedRead.get(sessionId) === messageId) {
+    reportedRead.delete(sessionId);
+  }
 }
 
 /** loadHistory 时序令牌：迟到的旧响应/清理后响应不得覆写（按会话隔离） */
@@ -225,7 +306,11 @@ async function reportSessionRead(
   messageId: number,
 ): Promise<void> {
   const r = await request(ENDPOINTS.session.read, { sessionId, messageId });
-  if (!r.ok) return;
+  if (!r.ok) {
+    // 上报没到服务端：回退登记，下次 loadHistory 重报（B5）
+    releaseSessionRead(sessionId, messageId);
+    return;
+  }
   const d = (r.data ?? {}) as Partial<SessionReadResult> | null;
   if (
     typeof d?.sessionId !== "number" ||
@@ -317,6 +402,9 @@ export const useStreamStore = create<StreamState>((set, get) => {
    * 或本会话没有在途乐观消息时重拉 history；压缩过界且乐观消息在途时不重拉
    * ——用户消息尚未落库，重拉会把它抹掉（压缩指令行 / 摘要行留到终态后的
    * 定稿重拉）。sending 为假（外部流 / 收尾后迟到）忽略。
+   * 懒换气泡（终审修复波 B2）：要重拉的那一支不立即清 live——挂
+   * roundEndPending 等重拉回来随 history 一起换，首轮回答不在屏幕上消失
+   * 一个网络往返；不重拉的那一支没有「等重拉」可言，照旧立即清
    */
   function crossRoundEnd(
     sessionId: number,
@@ -324,10 +412,12 @@ export const useStreamStore = create<StreamState>((set, get) => {
     reason: RoundEndReason,
   ): void {
     if (!entry.sending) return;
-    patch(sessionId, { live: startRemoteStream() });
-    if (reason === "continuation" || entry.optimisticId == null) {
-      void get().loadHistory(sessionId);
+    if (reason !== "continuation" && entry.optimisticId != null) {
+      patch(sessionId, { live: startRemoteStream() });
+      return;
     }
+    patch(sessionId, { roundEndPending: true });
+    void get().loadHistory(sessionId);
   }
 
   return {
@@ -339,9 +429,15 @@ export const useStreamStore = create<StreamState>((set, get) => {
       const r = await request(ENDPOINTS.session.getById, { id: sessionId });
       if ((historySeq.get(sessionId) ?? 0) !== token) return;
       if (!r.ok) {
-        // 已有可渲染历史不闪错（下拉/重进场景）；空表才标记失败供重试
-        const had = (get().bySession[sessionId]?.history.length ?? 0) > 0;
-        patch(sessionId, { loading: false, loadError: !had });
+        // 已有可渲染历史不闪错（下拉/重进场景）；空表才标记失败供重试；
+        // 懒换气泡挂着的那一拉失败即放弃懒换（B2）
+        const cur = get().bySession[sessionId];
+        const had = (cur?.history.length ?? 0) > 0;
+        patch(sessionId, {
+          loading: false,
+          loadError: !had,
+          ...giveUpLazySwap(cur),
+        });
         return;
       }
       const d = (r.data ?? {}) as { session?: unknown; messages?: unknown };
@@ -378,20 +474,20 @@ export const useStreamStore = create<StreamState>((set, get) => {
           typeof (sess as { summary?: unknown }).summary === "string"
             ? ((sess as { summary: string }).summary ?? null)
             : null,
-        // sending 中不重置流态（挂载期竞态：send 先于首拉返回，乐观消息/
-        // chunk 流以本地为准）；定稿重拉（sending 已 false）自然收口 live
-        ...(prev.sending
-          ? {}
-          : { live: idleRemoteStream(), sending: false, optimisticId: null }),
+        // sending 中不重置流态（挂载期竞态守卫）；懒换气泡挂着的那一拉在这里
+        // 随 history 一起原子地把 live 换成新的一份（B2）；定稿重拉（sending
+        // 已 false）自然收口 live——见 liveAfterReload
+        ...liveAfterReload(prev),
       });
       // P1 未读角标批：成功拉取后以真实消息 max(id) 上报已读（乐观负 id
       //  不参与；空历史无真实 id 不报）——停留期间 finish 定稿重拉覆盖新
-      //  消息即由此清角标
+      //  消息即由此清角标。同一 max 不重报（B5：服务端对每次上报都广播
+      //  session.updated、页面收到即重拉——不去重就是一个持续的请求循环）
       const maxRealId = messages.reduce(
         (m, x) => (x.id > 0 ? Math.max(m, x.id) : m),
         0,
       );
-      if (maxRealId > 0) {
+      if (maxRealId > 0 && claimSessionRead(sessionId, maxRealId)) {
         void reportSessionRead(sessionId, maxRealId);
       }
       // 审批消费批 Task 4：补拉重启恢复的挂起审批行（时序令牌校验后
@@ -467,6 +563,7 @@ export const useStreamStore = create<StreamState>((set, get) => {
             live: startRemoteStream(),
             sending: true,
             optimisticId: optimistic.id,
+            roundEndPending: false,
             error: null,
           },
         },
@@ -495,6 +592,7 @@ export const useStreamStore = create<StreamState>((set, get) => {
               live: failRemoteStream(after.live, r.message),
               sending: false,
               optimisticId: null,
+              roundEndPending: false,
               error: r.message,
             },
           },
@@ -506,19 +604,26 @@ export const useStreamStore = create<StreamState>((set, get) => {
     applyChunk: (sessionId, chunk) => {
       const entry = get().bySession[sessionId];
       if (!entry) return; // 未打开会话（含已 clear）：迟到 chunk 丢弃
-      // 过界（ST8）：非终态——只换气泡、不解锁发送；sending 为假忽略
+      // 过界（ST8）：非终态——只换气泡（或懒换）、不解锁发送；sending 为假忽略
       if (chunk.type === "round-end") {
         crossRoundEnd(sessionId, entry, chunk.reason);
         return;
       }
+      const terminal = chunk.type === "finish" || chunk.type === "error";
+      // 懒换气泡的后半段（B2）：非终态 chunk 到达时标记挂着就先把 live 换成
+      // 新的一份再归并（swapStaleBubble）；终态只复位标记、不动 live——首轮
+      // 内容留到终态后的定稿重拉收口（!sending ⇒ roundEndPending === false）
+      const base = terminal
+        ? { ...entry, roundEndPending: false }
+        : swapStaleBubble(entry);
       // 新审批（队列中尚无同 toolCallId）→ 后台本地通知（M3）；同 id 重发
       // 仅刷新摘要（enqueueApproval 语义），不重复打扰。live.active 门
       // （M4）：idle 条目（未发送/流已收尾）上的迟到审批 chunk 不通知
       // ——与 UI 展示对齐（applyRemoteChunk 对 inactive 流本就忽略）
       if (
         chunk.type === "approval-request" &&
-        entry.live.active &&
-        !entry.live.approvals.some((a) => a.toolCallId === chunk.toolCallId)
+        base.live.active &&
+        !base.live.approvals.some((a) => a.toolCallId === chunk.toolCallId)
       ) {
         const prefs = getNotifyPrefs();
         if (prefs.enabled && prefs.approvals) {
@@ -528,15 +633,14 @@ export const useStreamStore = create<StreamState>((set, get) => {
           });
         }
       }
-      const terminal = chunk.type === "finish" || chunk.type === "error";
       set((s) => ({
         bySession: {
           ...s.bySession,
           [sessionId]: {
-            ...entry,
-            live: applyRemoteChunk(entry.live, chunk),
-            sending: terminal ? false : entry.sending,
-            optimisticId: terminal ? null : entry.optimisticId,
+            ...base,
+            live: applyRemoteChunk(base.live, chunk),
+            sending: terminal ? false : base.sending,
+            optimisticId: terminal ? null : base.optimisticId,
             // error 收尾：error chunk 置文案（白名单错码映射 i18n——
             // describeChunkError，desktop mapIpcError 同族；未知码原文透传）、
             // finish 清残留（前轮失败不再悬挂）
@@ -569,6 +673,7 @@ export const useStreamStore = create<StreamState>((set, get) => {
             live: failRemoteStream(entry.live, message),
             sending: false,
             optimisticId: null,
+            roundEndPending: false,
             error: message,
           },
         },
@@ -589,6 +694,7 @@ export const useStreamStore = create<StreamState>((set, get) => {
             live: failRemoteStream(entry.live, message),
             sending: false,
             optimisticId: null,
+            roundEndPending: false,
             error: message,
           },
         },
@@ -631,6 +737,10 @@ export const useStreamStore = create<StreamState>((set, get) => {
               history: rewritten,
               live: startRemoteStream(),
               sending: true,
+              // 这条流不是 startSend 发起的：没有在途乐观消息（B4——上一条
+              // 发送若还挂着登记，sending 中发起编辑重发会把它带进新流）
+              optimisticId: null,
+              roundEndPending: false,
               error: null,
             },
           },
@@ -654,6 +764,7 @@ export const useStreamStore = create<StreamState>((set, get) => {
               live: idleRemoteStream(),
               sending: false,
               optimisticId: null,
+              roundEndPending: false,
               error: r.message !== "" ? r.message : null,
             },
           },
@@ -677,6 +788,10 @@ export const useStreamStore = create<StreamState>((set, get) => {
               ...cur,
               live: startRemoteStream(),
               sending: true,
+              // 这条流不是 startSend 发起的：没有在途乐观消息（B4——不悬挂
+              // 旧的登记，store 面「!sending ⇒ optimisticId === null」自洽）
+              optimisticId: null,
+              roundEndPending: false,
               error: null,
             },
           },
@@ -696,6 +811,7 @@ export const useStreamStore = create<StreamState>((set, get) => {
               live: idleRemoteStream(),
               sending: false,
               optimisticId: null,
+              roundEndPending: false,
               error: r.message !== "" ? r.message : null,
             },
           },
@@ -706,6 +822,7 @@ export const useStreamStore = create<StreamState>((set, get) => {
 
     clear: (sessionId) => {
       bumpSeq(sessionId); // 在途 loadHistory 迟到响应作废
+      reportedRead.delete(sessionId); // 重进会话按真值重新上报已读（B5）
       set((s) => {
         const bySession = { ...s.bySession };
         delete bySession[sessionId];

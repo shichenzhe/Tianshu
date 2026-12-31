@@ -4886,6 +4886,21 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
       prismaStub.messageDeleteMany.mockImplementation(deleteForReal);
     };
 
+    /** 摘要轮落第一条 assistant 行时抛错（编排器 try 体内逃逸——没有终态 chunk，
+     *  结算处在回滚之后补发静默 error）：只拦第一条 assistant 行，暂挂轮 fail()
+     *  落的错误行照常写；其余沿用 useHistoryDb 装的回写实现 */
+    const failFirstAssistantRow = (made: Made) => {
+      const appendMock = made.sessions.appendMessage as unknown as Appender;
+      const append = appendMock.getMockImplementation()!;
+      let assistantRows = 0;
+      appendMock.mockImplementation(async (p) => {
+        if (p.role === "assistant" && assistantRows++ === 0) {
+          throw new Error("ROW_WRITE_FAILED");
+        }
+        return append(p);
+      });
+    };
+
     /** 压缩态回填写进会话替身（生产里 updateSummary 落库）：重跑按新压缩态读历史 */
     const commitIntoSession = (sessions: Made["sessions"]) => {
       sessions.updateSummary.mockImplementation(
@@ -4982,36 +4997,45 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
             ? [`notice:${chunk.code}`]
             : [];
 
-    /** chat 流 chunk 的订阅与读法（本组用例共用）：按发生序收全部 chunk。
-     *  恢复用的压缩轮对控制端静默——摘要轮的增量与它自己的终态（含 quiet
-     *  error）不出主进程，一次发送的流里只有一个终态；errorChunks 只收不带
-     *  quiet 的 error、errors 收全部 error；用例末 off() 退订 */
-    const streamTap = () => {
-      const chunks: ChatStreamChunk[] = [];
-      const off = onChatChunk((_sessionId, chunk) => chunks.push(chunk));
-      const notices = () => chunks.filter((chunk) => chunk.type === "notice");
+    /** 流里指定类型的 chunk（类型谓词收窄——notice.code / text-delta.text 可直接读） */
+    const chunksOfType = <T extends ChatStreamChunk["type"]>(
+      chunks: ChatStreamChunk[],
+      type: T,
+    ): Extract<ChatStreamChunk, { type: T }>[] =>
+      chunks.filter(
+        (chunk): chunk is Extract<ChatStreamChunk, { type: T }> =>
+          chunk.type === type,
+      );
+
+    /** chunk 流的读法（纯函数，不含订阅）。恢复用的压缩轮对控制端静默——摘要轮
+     *  的增量与它自己的终态（含 quiet error）不出主进程，一次发送的流里只有一个
+     *  终态；errorChunks 只收不带 quiet 的 error、errors 收全部 error */
+    const streamReads = (chunks: ChatStreamChunk[]) => {
+      const of = <T extends ChatStreamChunk["type"]>(type: T) =>
+        chunksOfType(chunks, type);
+      const textOf = (chunk: { text: string }) => chunk.text;
       return {
-        off,
         chunks,
-        notices,
-        noticeCodes: () => notices().map((notice) => notice.code),
-        errors: () => chunks.filter((chunk) => chunk.type === "error"),
-        errorChunks: () =>
-          chunks.filter((chunk) => chunk.type === "error" && !chunk.quiet),
-        finishCount: () =>
-          chunks.filter((chunk) => chunk.type === "finish").length,
+        notices: () => of("notice"),
+        noticeCodes: () => of("notice").map((notice) => notice.code),
+        errors: () => of("error"),
+        errorChunks: () => of("error").filter((chunk) => !chunk.quiet),
+        finishCount: () => of("finish").length,
         terminals: () => chunks.flatMap(terminalLabel),
         /** 全部文本增量拼成的正文（摘要轮的增量不得出现在这里） */
-        text: () =>
-          chunks
-            .flatMap((chunk) =>
-              chunk.type === "text-delta" ? [chunk.text] : [],
-            )
-            .join(""),
+        text: () => of("text-delta").map(textOf).join(""),
         /** 第一个 JSON 文本含给定片段的 chunk 下标（-1 = 没出现） */
         chunkIndex: (needle: string) =>
           chunks.findIndex((chunk) => JSON.stringify(chunk).includes(needle)),
       };
+    };
+
+    /** chat 流 chunk 的订阅（本组用例共用）：按发生序收全部 chunk，读法见
+     *  streamReads；用例末 off() 退订 */
+    const streamTap = () => {
+      const chunks: ChatStreamChunk[] = [];
+      const off = onChatChunk((_sessionId, chunk) => chunks.push(chunk));
+      return { off, ...streamReads(chunks) };
     };
 
     const rowText = (row: { blocks: string }): string =>
@@ -5077,43 +5101,70 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
       prismaStub.messages.push(row("user", "巨"), row("assistant", "巭"));
     };
 
-    /** 转录门面的时序记录：turn_start 带回合种类、turn_end 带状态、
-     *  compact_boundary 带触发来源，按发生序；turn_end 落下之后可挂回调
-     *  （「停止」落在暂挂轮收尾窗口里的计时点）；restore 还原两个 spy */
-    const tapTranscript = (
+    /** 转录门面与其回合钩子的类型（记录替身的签名） */
+    type TranscriptFacade = ReturnType<typeof sessionTranscripts>;
+    type TurnHooks = ReturnType<TranscriptFacade["turnHooks"]>;
+    type TurnEndInput = TranscriptTurnEndInput & { turnKey: string };
+    /** 回合钩子的记录型包装：原钩子照调，按发生序记 turn_start(回合种类) /
+     *  turn_end(状态)；turn_end 落下之后可挂回调（「停止」落在暂挂轮收尾窗口里
+     *  的计时点） */
+    const recordingTurnHooks = (
+      hooks: TurnHooks,
+      events: string[],
+      onTurnEnd?: (input: TranscriptTurnEndInput) => Promise<void>,
+    ) => ({
+      turnStart: (id: number, input: TranscriptTurnStartInput) => {
+        events.push(`turn_start(${input.kind})`);
+        return hooks.turnStart(id, input);
+      },
+      turnEnd: async (id: number, input: TurnEndInput) => {
+        await hooks.turnEnd(id, input);
+        events.push(`turn_end(${input.status})`);
+        await onTurnEnd?.(input);
+      },
+    });
+
+    /** 门面的 turnHooks 换成返回记录型钩子的 spy（原方法先绑定，避免递归）；
+     *  交回 spy 供 restore */
+    const spyTurnHooks = (
+      facade: TranscriptFacade,
+      events: string[],
       onTurnEnd?: (input: TranscriptTurnEndInput) => Promise<void>,
     ) => {
-      const events: string[] = [];
-      const facade = sessionTranscripts();
       const turnHooks = facade.turnHooks.bind(facade);
+      return vi
+        .spyOn(facade, "turnHooks")
+        .mockImplementation(() =>
+          recordingTurnHooks(turnHooks(), events, onTurnEnd),
+        );
+    };
+
+    /** 门面的 recordCompact 换成记 compact_boundary(触发来源) 的 spy（原方法照
+     *  调）；交回 spy 供 restore */
+    const spyRecordCompact = (facade: TranscriptFacade, events: string[]) => {
       const recordCompact = facade.recordCompact.bind(facade);
-      const hooksSpy = vi.spyOn(facade, "turnHooks").mockImplementation(() => {
-        const hooks = turnHooks();
-        return {
-          turnStart: (id: number, input: TranscriptTurnStartInput) => {
-            events.push(`turn_start(${input.kind})`);
-            return hooks.turnStart(id, input);
-          },
-          turnEnd: async (
-            id: number,
-            input: TranscriptTurnEndInput & { turnKey: string },
-          ) => {
-            await hooks.turnEnd(id, input);
-            events.push(`turn_end(${input.status})`);
-            await onTurnEnd?.(input);
-          },
-        };
-      });
-      const compactSpy = vi
+      return vi
         .spyOn(facade, "recordCompact")
         .mockImplementation((id, trigger) => {
           events.push(`compact_boundary(${trigger})`);
           return recordCompact(id, trigger);
         });
+    };
+
+    /** 转录门面的时序记录（本组用例共用）：turn_start 带回合种类、turn_end 带
+     *  状态、compact_boundary 带触发来源，按发生序；turn_end 落下之后可挂回调；
+     *  restore 还原两个 spy */
+    const tapTranscript = (
+      onTurnEnd?: (input: TranscriptTurnEndInput) => Promise<void>,
+    ) => {
+      const events: string[] = [];
+      const facade = sessionTranscripts();
+      const turnHooksSpy = spyTurnHooks(facade, events, onTurnEnd);
+      const compactSpy = spyRecordCompact(facade, events);
       return {
         events,
         restore: () => {
-          hooksSpy.mockRestore();
+          turnHooksSpy.mockRestore();
           compactSpy.mockRestore();
         },
       };
@@ -5231,6 +5282,63 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
       } finally {
         tap.off();
         policy.restore();
+      }
+    });
+
+    it("摘要轮编排器抛错 → 回滚后补发的静默 error 同样不外发：整条流只有 error CONTEXT_OVERFLOW 一次，指令行已回滚", async () => {
+      const made = makeAutoService();
+      made.setModelRow(200000);
+      prismaStub.messages = longTurn();
+      useHistoryDb(made);
+      // 摘要轮落 assistant 行时编排器抛错（try 体内逃逸——没有终态 chunk；结算处
+      // 在回滚之后补发静默 error）：只拦第一条 assistant 行，暂挂轮 fail() 落的
+      // 错误行照常写
+      failFirstAssistantRow(made);
+      // 摘要轮的模型调用本身成功（残文「半截摘要」）——唯一的失败是落行
+      const model = useScriptedTurns(overflowTurn(), "半截摘要", "不该重跑");
+      const tap = streamTap();
+      const transcript = tapTranscript();
+      try {
+        await sendTooLong(made.service);
+        expect(model.calls).toBe(2);
+        // 整条 chunk 流只有暂挂轮的终态 error：摘要轮的残文、它自己的收尾与回滚
+        // 后补发的静默 error 都不出主进程
+        expect(tap.chunks).toEqual([
+          {
+            type: "error",
+            errorCode: "CONTEXT_OVERFLOW",
+            message: "prompt is too long: 215001 tokens > 200000 maximum",
+          },
+        ]);
+        expect(tap.terminals()).toEqual(["error:CONTEXT_OVERFLOW"]);
+        expect(tap.noticeCodes()).toEqual([]);
+        // 回滚：删本会话 id ≥ 指令行（101）的行——指令行与半截摘要行都不在库里；
+        // 压缩态没写；错误行照常落
+        expect(prismaStub.messageDeleteMany).toHaveBeenCalledWith({
+          where: { sessionId: 1, id: { gte: 101 } },
+        });
+        expect(directiveRows()).toEqual([]);
+        expect(appendedRows().map((row) => row.role)).toEqual([
+          "user",
+          "assistant",
+        ]);
+        expect(made.sessions.updateSummary).not.toHaveBeenCalled();
+        expect(errorRows()).toHaveLength(1);
+        expect(errorRows()[0]).toMatchObject({
+          blocks: "[]",
+          error: expect.stringContaining("prompt is too long"),
+        });
+        expect(abortSlotHeld(made.service)).toBe(false);
+        // 转录照旧留痕：摘要轮以 interrupted 收尾（静默只管 chunk）
+        expect(transcript.events).toEqual([
+          "turn_start(send)",
+          "turn_end(error)",
+          "turn_start(compact)",
+          "turn_end(interrupted)",
+        ]);
+      } finally {
+        transcript.restore();
+        tap.off();
       }
     });
 

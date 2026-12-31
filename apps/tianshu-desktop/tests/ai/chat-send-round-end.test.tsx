@@ -11,10 +11,12 @@
  * - compaction：本端有在途乐观用户消息时只标脏不重取（用户消息要等压缩之后
  *   才落库，重取会把它抹掉）；没有时照旧重取（外部流）
  * - 发送进行中的 notice 同款；收尾后的 notice 照旧重取
- * - 登记的清除：收尾（finish / error）与发送失败；插入助手自己登记
+ * - 登记的清除：收尾（finish / error）与发送失败；插入助手自己登记——且只
+ *   在实际插入时登记（发送那一刻没有消息缓存就没有乐观行可保护，不登记）
  * 装配同 tests/ai/chat-send-optimistic.test.tsx（IPC mock 捕获 chat:stream 监听、
- * 同款 useInfiniteQuery 观察者观察缓存）；缓冲窗口用假时钟推——只假 Date，
- * 计时器保持真实（waitFor 要用）
+ * 同款 useInfiniteQuery 观察者观察缓存）；时间用假时钟钉在同一毫秒——只假
+ * Date，计时器保持真实（waitFor 要用）：过界之后下一轮的首个增量必须立即吐，
+ * 不许靠推时间绕开 StreamBuffer 的 30ms 冲刷窗
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
@@ -115,9 +117,6 @@ const afterUserPersist = () => [
 /** 服务端已落库的行（随发送进程推进） */
 let persisted: MessageRecord[];
 
-/** 推过 StreamBuffer 的 30ms 冲刷窗（没有计时器——残留只在下一次 push 时吐出） */
-const passFlushWindow = () => vi.setSystemTime(Date.now() + 60);
-
 /** 同款消息查询的活跃观察者：乐观 setQueryData / invalidate 的可见性前提；
  *  查询走真实 SessionApi.listMessages——经 IPC mock 的 message:listBySession
  *  通道，才数得出重取次数 */
@@ -155,7 +154,12 @@ function SendHarness() {
 /** 缺省 chat:send 挂起：整次发送进行中（真实链路至流末才 resolve） */
 const sendInFlightForever = () => new Promise<void>(() => {});
 
-function setup(sendBehavior: () => Promise<void> = sendInFlightForever) {
+/** observe 为假：发送那一刻没有消息缓存（新任务页发完即跳转、哨兵宿主换绑
+ *  前后）——观察者由 mountObserverLater 稍后挂到同一个 client 上 */
+function setup(
+  sendBehavior: () => Promise<void> = sendInFlightForever,
+  options: { observe?: boolean } = {},
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -171,12 +175,20 @@ function setup(sendBehavior: () => Promise<void> = sendInFlightForever) {
   });
   render(
     <QueryClientProvider client={client}>
-      <MessagesObserver />
+      {options.observe === false ? null : <MessagesObserver />}
       <SendHarness />
     </QueryClientProvider>,
   );
   return client;
 }
+
+/** 消息观察者稍后挂载（同一 client）：会话页在发送之后才挂上 */
+const mountObserverLater = (client: QueryClient) =>
+  render(
+    <QueryClientProvider client={client}>
+      <MessagesObserver />
+    </QueryClientProvider>,
+  );
 
 /** 主进程推 chunk */
 const emit = (chunk: unknown) =>
@@ -228,6 +240,11 @@ beforeEach(() => {
   toastMock.error.mockClear();
   sendFn = null;
   persisted = beforeUserPersist();
+  // 模块级登记不随 cleanup 复位：发送没有收尾的用例（流一直挂起）会把本会话
+  // 的登记留给下一个用例——「没有在途乐观消息」的用例只在排第一时才过
+  // （终审实跑 --sequence.shuffle --sequence.seed=7 下 1 条失败）。每个用例从
+  // 无登记起步
+  clearPendingOptimistic(SESSION_ID);
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(BASE_TIME);
 });
@@ -280,7 +297,7 @@ describe("过界 chunk（round-end）只定稿气泡、不结束发送态（ST6�
     await waitFor(() => expect(cachedIds(client)).toEqual([11, 12, 13, 14]));
     expect(callsTo("chat:status")).toBe(1);
 
-    passFlushWindow();
+    // 下一轮首个增量与过界落在同一毫秒：立即吐（缓冲已重建，不落在 30ms 窗里）
     emit({ type: "text-delta", text: "答" });
     expect(live()).toEqual({
       text: "答",
@@ -288,6 +305,38 @@ describe("过界 chunk（round-end）只定稿气泡、不结束发送态（ST6�
       tools: { order: [], map: {} },
     });
     expect(streaming()).toBe(true);
+  });
+
+  it("过界重建缓冲：下一轮的首个文本 / 思考 / 成员增量立即吐，不等下一次 push", async () => {
+    const client = setup();
+    await waitFor(() => expect(cachedIds(client)).toEqual([11, 12]));
+    // 首轮：首推即吐把 lastFlush 打到当前时刻，之后的增量留在缓冲里
+    emit({ type: "text-delta", text: "首" });
+    emit({ type: "text-delta", text: "尾" });
+    emit({ type: "reasoning-delta", text: "思路首" });
+    emit({ type: "reasoning-delta", text: "思路尾" });
+    const memberText = (text: string) => ({
+      type: "member-update",
+      memberId: "m1",
+      memberName: "甲",
+      round: 1,
+      phase: "text",
+      text,
+    });
+    emit(memberText("成员首"));
+    emit(memberText("成员尾"));
+    expect(live()).toMatchObject({ text: "首", thinking: "思路首" });
+    expect(live()?.members?.map["m1#1"]?.content).toBe("成员首");
+
+    // 时间不动（同一毫秒）过界，紧接着就是下一轮的第一个增量
+    emit({ type: "round-end", reason: "continuation" });
+    emit({ type: "text-delta", text: "答" });
+    emit({ type: "reasoning-delta", text: "新思路" });
+    emit(memberText("成员新轮"));
+
+    // 三组缓冲都重建：首个增量各自立即吐，且没有上一轮的残留
+    expect(live()).toMatchObject({ text: "答", thinking: "新思路" });
+    expect(live()?.members?.map["m1#1"]?.content).toBe("成员新轮");
   });
 
   it("缓冲不串：上一轮尾部不足 30ms 的残留不进下一个气泡", async () => {
@@ -302,7 +351,7 @@ describe("过界 chunk（round-end）只定稿气泡、不结束发送态（ST6�
 
     emit({ type: "round-end", reason: "continuation" });
 
-    passFlushWindow();
+    // 同一毫秒：下一轮首个增量立即吐（不串上一轮的「旧」残留）
     emit({ type: "text-delta", text: "答" });
     emit({ type: "reasoning-delta", text: "新思路" });
     expect(live()).toMatchObject({ text: "答", thinking: "新思路" });
@@ -328,7 +377,6 @@ describe("过界 chunk（round-end）只定稿气泡、不结束发送态（ST6�
     emit({ type: "round-end", reason: "continuation" });
     expect(live()?.members).toBeUndefined();
 
-    passFlushWindow();
     emit(memberText("成员新轮"));
     expect(live()?.members?.map["m1#1"]?.content).toBe("成员新轮");
   });
@@ -431,5 +479,25 @@ describe("在途乐观用户消息登记（ST7）", () => {
     expect(hasPendingOptimistic(SESSION_ID)).toBe(true);
     clearPendingOptimistic(SESSION_ID);
     expect(hasPendingOptimistic(SESSION_ID)).toBe(false);
+  });
+
+  it("发送那一刻没有消息缓存（发完即跳转 / 哨兵宿主换绑前后）：没有乐观行可保护，不登记——压缩过界照旧重取", async () => {
+    const client = setup(sendInFlightForever, { observe: false });
+    act(() => {
+      void sendFn?.("第二问").catch(() => {});
+    });
+    expect(hasPendingOptimistic(SESSION_ID)).toBe(false);
+    expect(streaming()).toBe(true);
+
+    // 会话页随后才挂上：消息缓存到位（里面没有乐观行），发送仍在进行
+    mountObserverLater(client);
+    await waitFor(() => expect(cachedIds(client)).toEqual([11, 12]));
+    expect(hasPendingOptimistic(SESSION_ID)).toBe(false);
+
+    emit({ type: "round-end", reason: "compaction" });
+
+    // 没有登记：不是「只标脏」——重取（压缩指令行 / 摘要行及时出现）
+    await waitFor(() => expect(callsTo("message:listBySession")).toBe(2));
+    expect(streaming()).toBe(true);
   });
 });

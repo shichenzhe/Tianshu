@@ -57,11 +57,13 @@ export type ChatStreamChunk =
       errorCode: string;
       message: string;
       /**
-       * 压缩摘要轮自己的终态错误带 true（会话压缩加固批 1，CH5）：渲染层
-       * 照常收尾流状态，但通用错误 toast 不弹——由紧随其后的 notice 说明
-       * 原因；其它回合不带，行为不变。过界之后本流抛错逃逸时补推的终态
-       * error 同样带 true（清欠批 4，ST4 (b)：发起端同时收到 chunk 与 IPC
-       * 拒绝，只弹一次）。可选字段：旧渲染层不认时照旧弹通用 toast
+       * 静默终态错误（quiet: true）：渲染层照常收尾流状态，但通用错误 toast
+       * 不弹。带 true 的只有两处——① 手动 /compact 摘要轮自己的终态错误
+       * （会话压缩加固批 1，CH5：由紧随其后的 notice 说明原因；发送前自动
+       * 压缩的摘要轮按 ST2 不下发自己的终态，不在此列）；② 过界之后本流抛错
+       * 逃逸时补推的终态 error（清欠批 4，ST4 (b)：发起端同时收到 chunk 与
+       * IPC 拒绝，只弹一次；失败终态归调用方的入口——审批恢复——不补推）。
+       * 其它回合不带，行为不变。可选字段：旧渲染层不认时照旧弹通用 toast
        * （协议向后兼容）
        */
       quiet?: boolean;
@@ -93,8 +95,10 @@ export type ChatStreamChunk =
        * 把前后两轮并进同一个气泡，不会提前解锁）
        */
       type: "round-end";
-      /** compaction = 发送前自动压缩的摘要轮结算完（提交或回滚之后、同一轮的
-       *  notice 之前；用户消息尚未落库——重取会抹掉在途的乐观消息）；
+      /** compaction = 发送前自动压缩这一轮结算完（提交或回滚之后、同一轮的
+       *  notice 之前；没有摘要轮的提前收场——没有可摘要的内容 skipped / 落指令
+       * 行之前被停止 aborted / 压缩轮之外抛错——同样发它；用户消息尚未落库
+       * ——重取会抹掉在途的乐观消息）；
        *  continuation = Stop 续跑的非末轮返回之后、下一轮起跑之前（这一轮的
        *  assistant 行已落库） */
       reason: "compaction" | "continuation";

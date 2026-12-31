@@ -160,22 +160,50 @@ async function captureInput(
   };
 }
 
+/** 真会话的消息缓存先于直发到位：插入助手只在实际插入时登记（没有缓存
+ *  就没有乐观行可保护、不登记）——ST7「出口清登记」的断言要有东西可清 */
+const seedMessages = (client: QueryClient) =>
+  client.setQueryData(["messages", 99], {
+    pages: [{ items: [], hasMore: false, nextBeforeId: null }],
+    pageParams: [undefined],
+  });
+
+/** chat:send 挂起到放行：直发期间在途登记可观测（其余通道沿用 beforeEach 实现） */
+function holdChatSend(): () => void {
+  const base = invokeMock.getMockImplementation()!;
+  let release: () => void = () => {};
+  invokeMock.mockImplementation((channel: string, ...args: unknown[]) =>
+    channel === "chat:send"
+      ? new Promise<void>((resolve) => {
+          release = resolve;
+        })
+      : base(channel, ...args),
+  );
+  return () => release();
+}
+
 describe("ChatPane 占位会话直发（T26 sessionResolver）", () => {
   it("哨兵发送：resolver 先建 → 前缀拼接 → 直发真 id（startStream 先行）→ onSessionResolved 上抛", async () => {
     const order: string[] = [];
     const onSessionResolved = vi.fn();
-    const { onSend } = await captureInput({
+    const { onSend, queryClient } = await captureInput({
       sessionResolver: async () => {
         order.push("resolver");
         return resolverResult();
       },
       onSessionResolved,
     });
-    await onSend!(
+    seedMessages(queryClient);
+    const releaseSend = holdChatSend();
+    const sending = onSend!(
       "总结一下",
       [{ path: "/att/paste-1.png", content: "", image: true }],
       { temperature: 0.3 },
     );
+    // 直发期间登记在场（乐观行已插进真会话的消息缓存）——成功出口的清除要有东西可清
+    await vi.waitFor(() => expect(hasPendingOptimistic(99)).toBe(true));
+    releaseSend();
+    await sending;
     expect(order).toEqual(["resolver"]);
     const sendCall = invokeMock.mock.calls.find((c) => c[0] === "chat:send");
     expect(sendCall?.[1]).toMatchObject({
@@ -191,8 +219,9 @@ describe("ChatPane 占位会话直发（T26 sessionResolver）", () => {
     // 直发语义照抄 useChatSend.send：流式状态先行（成功路径由流事件收尾）
     expect(useChatStore.getState().isStreaming[99]).toBe(true);
     expect(onSessionResolved).toHaveBeenCalledWith(REAL_SESSION);
-    // ST7（清欠批 4，任务评审修复）：直发等整条流结束才 resolve，期间本 pane 的
-    // useChatSend 仍绑在哨兵 id 上、收不到真 id 的终态 chunk——登记由成功出口自己清
+    // ST7（清欠批 4，任务评审修复）：成功出口兜底清登记——本测试的 session 道具
+    // 是静态的（pane 仍绑哨兵 id，真 id 的终态 chunk 无人消费），生产里三个宿主
+    // 在 resolver 阶段就换绑真会话、由换绑后的 useChatSend 清
     expect(hasPendingOptimistic(99)).toBe(false);
   });
 
@@ -207,8 +236,14 @@ describe("ChatPane 占位会话直发（T26 sessionResolver）", () => {
   });
 
   it("失败：finishStream 清流 + invalidate 重取 + toast + rethrow", async () => {
+    // chat:send 挂起到放行、放行即拒绝：直发期间在途登记可观测
+    let rejectSend: (reason: Error) => void = () => {};
     invokeMock.mockImplementation((channel: string) => {
-      if (channel === "chat:send") return Promise.reject(new Error("NO_MODEL"));
+      if (channel === "chat:send") {
+        return new Promise<void>((_resolve, reject) => {
+          rejectSend = reject;
+        });
+      }
       return Promise.resolve(undefined);
     });
     const onSessionResolved = vi.fn();
@@ -216,8 +251,12 @@ describe("ChatPane 占位会话直发（T26 sessionResolver）", () => {
       sessionResolver: resolverResult,
       onSessionResolved,
     });
+    seedMessages(queryClient);
     const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
-    await expect(onSend!("总结", [])).rejects.toThrow("NO_MODEL");
+    const sending = onSend!("总结", []);
+    await vi.waitFor(() => expect(hasPendingOptimistic(99)).toBe(true));
+    rejectSend(new Error("NO_MODEL"));
+    await expect(sending).rejects.toThrow("NO_MODEL");
     expect(useChatStore.getState().isStreaming[99]).toBeUndefined();
     expect(invalidateSpy).toHaveBeenCalledWith({
       queryKey: ["messages", 99],

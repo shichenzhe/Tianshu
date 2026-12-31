@@ -1,7 +1,8 @@
 /**
  * 发送链路：invoke chat:send → 订阅 chat:stream → StreamBuffer 节流写 store
  * → finish/error 后 invalidate messages 并清空缓冲；error 附错误码映射的 i18n 提示
- * （带 quiet 的摘要轮终态错误不弹——由紧随其后的 notice 说明原因）；
+ * （带 quiet 的终态错误不弹——手动 /compact 摘要轮自己的那条由紧随其后的
+ * notice 说明原因，过界之后本流抛错时补推的那条发起端另有 IPC 拒绝）；
  * notice（会话压缩加固批 1，CH5）按 code 出 toast 并失效 messages，不改流状态；
  * round-end（清欠批 4，ST6）只定稿当前气泡、不结束发送态——真终态才收尾
  */
@@ -90,17 +91,23 @@ export function useChatSend(sessionId: number) {
     // 过界（清欠批 4，ST6）：一次发送里的一轮到头、后面还有轮次（发送前自动
     // 压缩的摘要轮结算完 / Stop 续跑的非末轮返回）——非终态，只定稿当前气泡：
     // 冲掉还没吐出的文本 / 思考 / 成员缓冲并丢弃结果（StreamBuffer 没有计时
-    // 器，残留只会在下一次 push 时吐出；落库行里是完整内容，做法同切回会话
-    // 恢复快照），旧气泡定稿、随即开一个新空气泡——发送态保持（停止键在、
-    // 发送不可用）；不置 ended、不重拉可恢复轮标记（那是收尾动作）
+    // 器，残留只会在下一次 push 时吐出；落库行里是完整内容），旧气泡定稿、
+    // 随即开一个新空气泡——发送态保持（停止键在、发送不可用）；不置 ended、
+    // 不重拉可恢复轮标记（那是收尾动作）
     const crossRoundEnd = (reason: "compaction" | "continuation") => {
-      buffers.current.text.flush();
-      buffers.current.thinking.flush();
-      buffers.current.members.clear();
+      // 重建三组缓冲而不是 flush() 后沿用：flush 会把 lastFlush 打成当前时刻，
+      // 下一轮首个增量若落在 30ms 内会被缓冲到下一次 push 才吐——新一轮的
+      // 第一次 push 要立即吐（新缓冲的 lastFlush 从 0 起）
+      buffers.current = {
+        text: new StreamBuffer(),
+        thinking: new StreamBuffer(),
+        members: new Map<string, StreamBuffer>(),
+      };
       finishStream(sessionId);
       startStream(sessionId);
       // 续跑过界时用户消息与这一轮的 assistant 行已落库，重取；压缩过界时
-      // 用户消息尚未落库——本端有在途乐观用户消息就只标脏，否则（外部流）照旧重取
+      // 用户消息尚未落库——本端有在途乐观用户消息就只标脏，否则（外部流 /
+      // 发送那一刻没有消息缓存、没有乐观行可保护）照旧重取
       invalidateMessages(
         reason === "continuation" || !hasPendingOptimistic(sessionId),
       );
@@ -141,8 +148,9 @@ export function useChatSend(sessionId: number) {
         // HK：本地主机的 Hook 拦截由 send() 的 reject 链弹（前缀码文案，理由
         // 内插），此处不重复；远程主机 send 202 即受理、不因拦截拒绝——拦截
         // 只经这条 error chunk 到达，弹与本地 reject 链同款文案（裁定 R80）。
-        // quiet（CH5）：压缩摘要轮自己的终态错误——照常收尾流状态，但通用
-        // toast 不弹，由紧随其后的 notice 说明原因
+        // quiet（CH5 / ST4 b）：带 quiet 的终态错误——手动 /compact 摘要轮自己
+        // 的、过界之后本流抛错时补推的——照常收尾流状态，但通用 toast 不弹：
+        // 前者由紧随其后的 notice 说明原因，后者发起端另有 IPC 拒绝（只弹一次）
         if (
           chunk.errorCode === "HOOK_PROMPT_BLOCKED" &&
           activeHost().kind === "remote"

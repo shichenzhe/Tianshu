@@ -42,8 +42,9 @@ export function buildOptimisticUserMessage(
  * ——本端这次发送的乐观消息已插入、真终态还没到。发送进行中的消息失效
  * （压缩过界 / notice）据此只标脏不重取：用户消息要等发送前自动压缩之后才
  * 落库，重取会把它抹掉。登记收在插入助手里（两个插入点——会话页 send()、
- * 新任务页哨兵直发——自动登记），endStream 与发送失败时清除；只是记号，
- * 不做内容比对
+ * 新任务页哨兵直发——自动登记；实际插入了乐观行才登记，见
+ * appendOptimisticMessage），endStream 与发送失败时清除；只是记号，不做
+ * 内容比对
  */
 const pendingOptimisticSessions = new Set<number>();
 
@@ -59,21 +60,23 @@ export function clearPendingOptimistic(sessionId: number): void {
 
 /**
  * 追加乐观消息到 ["messages", sessionId] 无限查询缓存末页尾部，并登记在途
- * （ST7）。无缓存（会话页未挂载/未加载）时跳过插入：观察者不存在则乐观
- * 不可见，流结束 invalidate 拿回全量真值，行为回退为发送前现状；登记照做
- * ——此时没有可抹的乐观行，标脏与重取对可见面无差
+ * （ST7）——**只在实际插入时登记**：无缓存（会话页未挂载/未加载、哨兵宿主
+ * 换绑前后——两个插入点在发送那一刻常常还没有消息缓存）时跳过插入，也就
+ * 不登记：此时没有乐观行可保护，登记反而让发送进行中的压缩过界 /
+ * notice 只标脏、不重取（压缩指令行 / 摘要行要到终态才出现）。无缓存时
+ * 观察者不存在则乐观不可见，流结束 invalidate 拿回全量真值，行为回退为发送
+ * 前现状。插入与否以 setQueryData 的返回值为准（更新函数返回 undefined =
+ * 没有写入）
  */
 export function appendOptimisticMessage(
   queryClient: QueryClient,
   sessionId: number,
   message: MessageRecord,
 ): void {
-  queryClient.setQueryData<InfiniteData<MessagePage>>(
+  const inserted = queryClient.setQueryData<InfiniteData<MessagePage>>(
     ["messages", sessionId],
     (existing) => {
-      if (!existing?.pages.length) {
-        return existing;
-      }
+      if (!existing?.pages.length) return undefined;
       const pages = existing.pages.map((page, index) =>
         index === existing.pages.length - 1
           ? { ...page, items: [...page.items, message] }
@@ -82,5 +85,5 @@ export function appendOptimisticMessage(
       return { ...existing, pages };
     },
   );
-  pendingOptimisticSessions.add(sessionId);
+  if (inserted) pendingOptimisticSessions.add(sessionId);
 }

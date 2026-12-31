@@ -240,9 +240,14 @@ export default function ChatPane({
           toast.error(mapIpcError(e));
           throw e;
         }
-        // ST7（清欠批 4，任务评审修复）：chat:send 等整条流结束才 resolve，期间本
-        // pane 的 useChatSend 仍绑在哨兵 id 上、收不到真 id 的终态 chunk（endStream
-        // 清不到）——成功出口自己清掉在途乐观消息的登记；失败出口在 catch 里清
+        // ST7（清欠批 4，任务评审修复）：兜底清掉在途乐观消息的登记——三个真实
+        // 宿主都在 resolver 阶段就把真会话换绑进来（RunSessionView /
+        // use-file-session / use-graph-ai-session），直发成功后 pane 的
+        // useChatSend 已绑在真 id 上、终态 chunk 由它自己的 endStream 清登记，这里
+        // 是空操作；宿主没换绑的形态（本 pane 仍绑哨兵 id）收不到真 id 的终态
+        // chunk，成功出口自己清。远程主机 chat:send 收到 202 即 resolve，清在流
+        // 起点（无头端没有发送前自动压缩，不存在用户消息未落库的窗口，无害）；
+        // 失败出口在 catch 里清
         clearPendingOptimistic(resolvedId);
         onSessionResolved?.(resolved.session);
         return;

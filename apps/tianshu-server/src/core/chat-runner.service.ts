@@ -58,6 +58,7 @@ import {
   type CompactionVerdict,
   type SummaryRequestInput,
   type SummaryRoundOutcome,
+  type TokenModelRef,
 } from '@tianshu/core';
 import {
   STOP_HOOK_LIMIT_MESSAGE,
@@ -251,6 +252,13 @@ interface TurnRequest {
 /** 压缩轮结局：验收判定（CH2），或前置段判定没有可摘要的内容——skipped（不落
  *  指令行、不跑摘要轮） */
 type CompactionRoundOutcome = CompactionVerdict | { kind: 'skipped' };
+
+/** 开场（PreCompact / 指令行落库）之前就收场的两种结局：被停止 / 没有可摘要的
+ *  内容 */
+type PreRoundSettlement = Extract<
+  CompactionRoundOutcome,
+  { kind: 'aborted' | 'skipped' }
+>;
 
 /** 前置段产出的 request 分支：摘要请求、保留窗口与文件清单 */
 type CompactionRequest = Extract<CompactionPreparation, { kind: 'request' }>;
@@ -690,9 +698,9 @@ export class ChatRunnerService implements OnModuleInit {
    * → 验收 → 成功回填 / 非成功回滚。库里的压缩态在成功之前不动（CH1 原子化）。
    * 没有可摘要的内容（全部进得了保留窗口，或上一次压缩之后没有新行）在前置段
    * 就收场：返回 skipped——不触发 PreCompact、不落指令行、不跑摘要轮；前置段
-   * 装配期间被「停止」同样在发信号之前收场（返回 aborted：不为一次不会发生的
-   * 压缩触发 hook、落指令行再回滚）。压缩轮期间中止槽位由本流持有：编排器的
-   * onStreamEnd 与回合包装对压缩轮都不释放（见 runTurn），回填与回滚的真实
+   * 装配期间与 PreCompact 评估期间被「停止」同样在落指令行之前收场（返回
+   * aborted：不为一次不会发生的压缩落指令行再回滚）。压缩轮期间中止槽位由本流
+   * 持有：编排器的 onStreamEnd 对压缩轮不释放（见 runTurn），回填与回滚的真实
    * I/O 期间并发流进不来；摘要轮返回之后、结算之前的重注册只是防御（槽位不该
    * 空着；已被并发流接管时不覆盖）。只有前置段（装配 / PreCompact / 指令行
    * 落库——此时没有可回滚的行）会抛错
@@ -703,27 +711,38 @@ export class ChatRunnerService implements OnModuleInit {
     abort: AbortController,
     onChunk: OnChunk | undefined,
   ): Promise<CompactionRoundOutcome> {
-    const preparation = await this.prepareCompaction(sessionId, userId);
-    if (preparation.kind === 'nothing') return { kind: 'skipped' };
-    // 装配的 await 窗口里被「停止」：不为不会发生的压缩发信号，按被停止交结算
-    if (abort.signal.aborted) return { kind: 'aborted' };
-    const attempt = await this.openCompaction(
-      sessionId,
-      userId,
-      abort,
-      preparation,
-    );
+    const plan = await this.prepareOrSettle(sessionId, userId, abort);
+    if (plan.kind !== 'request') return plan;
+    const attempt = await this.openCompaction(sessionId, userId, abort, plan);
+    if (attempt === null) return { kind: 'aborted' };
     const round = await this.runSummaryRound(attempt, onChunk);
     this.reclaimAbortSlot(sessionId, abort);
     return this.settleSummaryRound(attempt, round, onChunk);
   }
 
   /**
+   * 前置段 → 开场前的收场判定：中止复核在跳过判定之前——装配的 await 窗口里
+   * 被「停止」时，即便计划恰是 nothing 也按被停止交结算（跳过按成功结算并提示
+   * 「不需要压缩」，不该发生在被停止的流上）。有计划交回 request 分支供开场
+   */
+  private async prepareOrSettle(
+    sessionId: number,
+    userId: number,
+    abort: AbortController,
+  ): Promise<CompactionRequest | PreRoundSettlement> {
+    const preparation = await this.prepareCompaction(sessionId, userId);
+    if (abort.signal.aborted) return { kind: 'aborted' };
+    if (preparation.kind === 'nothing') return { kind: 'skipped' };
+    return preparation;
+  }
+
+  /**
    * 前置段（CH10 / CH11）：summary 视图装配读原始行——不按压缩点过滤，迭代式
    * 压缩的计划输入是会话的全部原始行（含上一次保留窗口里的行）；压缩指令行在
    * 这里剔除：不进摘要来源，也不进保留窗口候选。预算按生效窗口、输出上限与
-   * 普通回合的系统提示词算（装配期拿不到工具集，不计工具定义的开销）。装配
-   * 抛错（NO_MODEL 等）原样上抛
+   * 普通回合的系统提示词算（装配期拿不到工具集，不计工具定义的开销），计数
+   * 按生效模型族的校准比率（与发送路径同口径）；摘要请求带当前时间（模型没有
+   * 时钟，摘要要知道今天几号）。装配抛错（NO_MODEL 等）原样上抛
    */
   private async prepareCompaction(
     sessionId: number,
@@ -736,7 +755,18 @@ export class ChatRunnerService implements OnModuleInit {
       contextWindow: ctx.contextWindow ?? DEFAULT_CONTEXT_WINDOW,
       maxTokens: ctx.merged.maxTokens,
       system: ctx.baseSystem,
+      calibration: this.calibrationOf(ctx),
+      now: new Date(),
     });
+  }
+
+  /** 生效模型的校准引用（providerType / modelName——与发送路径的模型族键同
+   *  取法）：摘要预算与保留窗口的计数按该族 EMA 校准比率计 */
+  private calibrationOf(ctx: ChatCompactionAssembly): TokenModelRef {
+    return {
+      providerType: ctx.providerRow.type,
+      modelName: ctx.modelRow.modelId,
+    };
   }
 
   /** 前置段的原始行：summary 视图（不带摘要请求）的装配必带——类型上就带着
@@ -762,19 +792,25 @@ export class ChatRunnerService implements OnModuleInit {
 
   /**
    * 有计划才走到这里：PreCompact → 指令行落库（文案是落库的那套——界面稳定；
-   * 发给模型的指令是另一套，只在摘要请求里）。压缩段内部传递的对象在此成形
+   * 发给模型的指令是另一套，只在摘要请求里）。PreCompact 之后再复核一次中止
+   * 信号：评估期间（配了 hook 时这段 await 最长到事件超时）被「停止」就不落
+   * 指令行、交回 null——不白写白删一行指令行、不多一轮空的回合留痕。压缩段
+   * 内部传递的对象在此成形
    */
   private async openCompaction(
     sessionId: number,
     userId: number,
     abort: AbortController,
     preparation: CompactionRequest,
-  ): Promise<CompactionAttempt> {
+  ): Promise<CompactionAttempt | null> {
     await this.hooks?.preCompact({
       sessionId,
       trigger: 'manual',
       signal: abort.signal,
     });
+    if (abort.signal.aborted) {
+      return null;
+    }
     const directiveId = await this.persistCompactDirective(sessionId);
     return { sessionId, userId, abort, preparation, directiveId };
   }
@@ -995,9 +1031,9 @@ export class ChatRunnerService implements OnModuleInit {
 
   /**
    * 失败回滚：删掉本轮落的行（指令 user 行 + 摘要 assistant 行）——范围取
-   * 「本会话 id ≥ 指令行」：压缩期间中止槽位由本流持有（编排器收尾与回合包装
-   * 对压缩轮都不释放——见 runTurn），没有别的流往这个会话写行，编排器抛错拿
-   * 不到 assistant 行 id 时同样成立；删行成功后清本会话的残留 thread 与转录
+   * 「本会话 id ≥ 指令行」：压缩期间中止槽位由本流持有（编排器收尾对压缩轮
+   * 不释放——见 runTurn），没有别的流往这个会话写行，编排器抛错拿不到
+   * assistant 行 id 时同样成立；删行成功后清本会话的残留 thread 与转录
    * 对账一次（既有规则落墓碑；对账在删行的 try 之外——它自吞错，也不会被记成
    * 「删行失败」）。删行抛错只记日志——回滚失败不炸调用方
    */
@@ -1347,11 +1383,12 @@ export class ChatRunnerService implements OnModuleInit {
    * 回合编排包装（HK 批 3：桌面 chat.service 回合包装层的无头同构，裁定 R11 /
    * R12 / R59）：每轮交 runTurn；Stop 评估由编排器在推 finish 之前回调——评估
    * 期间「停止」可中断评估。续跑 = 全新一轮（turnKind=stopHook），指令以合成
-   * user 轮交付；恢复参数不沿用（R2）、请求级上下文沿用（R57）。压缩轮 / 中止轮 /
-   * 错误终态轮不评估。hook 门面未装配（测试直构）时等价于改动前的单轮委托。
-   * 返回首轮的回合结局（摘要轮据此验收；续跑轮不覆盖——摘要轮只跑一轮）；
-   * 返回 undefined 只在编排器替身不交回结局的测试里。压缩摘要轮不经这里——
-   * 直接走 runTurn（见 summaryTurn）
+   * user 轮交付；恢复参数不沿用（R2）、请求级上下文沿用（R57）。中止轮 / 错误
+   * 终态轮不评估。hook 门面未装配（测试直构）时等价于改动前的单轮委托。返回
+   * 首轮的回合结局（续跑轮不覆盖）；返回 undefined 只在编排器替身不交回结局
+   * 的测试里。压缩摘要轮不经这里的回合包装（CH9 起直接走 runTurn，见
+   * summaryTurn——不评估 Stop、不续跑，中止槽位由压缩轮自己持有）：函数体里
+   * 针对 compact 的分支是批 2 之前留下的、现下不可达
    */
   private async streamAndPersist(
     sessionId: number,

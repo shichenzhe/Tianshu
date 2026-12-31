@@ -564,11 +564,14 @@ export class SessionService {
   }
 
   /**
-   * 会话压缩（202 受理即返回，dispatch 同构——runner 换 compact）：摘要轮读
-   * 全量历史，按回合结局验收——成功才回填 summary/compactedUpToId，中止 /
-   * 失败回滚本轮落的行、失败经 notice chunk 提示原因。正常收尾（含中止与
-   * 判定失败）发 enriched session.updated；只有前置段抛错（并发 / 会话不存在 /
-   * 归档）经 session.error 回传
+   * 会话压缩（202 受理即返回，dispatch 同构——runner 换 compact）：前置段先算
+   * 压缩计划——没有可摘要的内容（全部进得了保留窗口，或上一次压缩之后没有新
+   * 行）不落指令行、不跑摘要轮，经 notice chunk 提示 COMPACT_NOT_NEEDED；有
+   * 计划才跑摘要轮（读全部原始历史的专用请求，不带工具），按回合结局验收——
+   * 成功才一次写入 summary / compactedUpToId / 保留窗口两列，中止 / 失败回滚
+   * 本轮落的行、失败经 notice chunk 提示原因。正常收尾（含被停止、跳过与判定
+   * 失败）发 enriched session.updated；只有前置段抛错（并发 / 会话不存在 /
+   * 归档 / 未配模型）经 session.error 回传
    */
   async compact(dto: { sessionId: number }): Promise<{ accepted: true }> {
     const session = await this.sessionRepository.findById(

@@ -9,6 +9,7 @@ import {
 } from './db-url';
 import { ensureGraphRunNodeTable } from './ensure-graph-run-node-table';
 import { ensureApprovalPendingTable } from './ensure-approval-pending-table';
+import { ensureCompactionKeptWindowColumns } from './ensure-compaction-kept-window-columns';
 import { ensureLlmCalibrationTable } from './ensure-llm-calibration-table';
 import { ensureAutomationRunGraphSnapshotColumn } from './ensure-automation-run-snapshot';
 import { ensureAutomationTaskCatchUpLimitColumn } from './ensure-automation-task-catch-up-limit';
@@ -136,6 +137,10 @@ export class PrismaService extends PrismaClient implements OnModuleInit {
     // 存量升级库幂等补建——先于 ChatRunnerService onModuleInit 的校准回灌
     //（否则 findMany no such table；approvalPending 先例同款时序）
     await ensureLlmCalibrationTable(this, this.dbEngine);
+    // session 保留窗口两列同款存量路径（会话压缩加固批 2，migration 21）：
+    // 缺列时读会话行即失败——聊天主链整体不可用；探测补列（新库/PG 走 21
+    // 增量迁移）
+    await ensureCompactionKeptWindowColumns(this, this.dbEngine);
   }
 
   async onModuleDestroy() {

@@ -120,8 +120,10 @@ export interface TurnInput {
   requestSystem?: string;
   /** 回喂副本末尾追加的合成 user 轮（Stop 续跑指令，不落库——裁定 R2） */
   trailingUserTurn?: string;
-  /** 上下文视图：压缩摘要轮传 summary（全量历史、system 不带旧摘要）；
-   *  缺席 = model（现状） */
+  /** 上下文视图：压缩摘要轮传 summary + summaryInput（history 恒为一条 user
+   *  消息、system 固定为摘要提示词、不带工具——CH9）；缺席 = model（现状）。
+   *  summary 视图不带 summaryInput 的那一态（压缩前置段算计划的装配读）在服务
+   *  层直接装配，不经编排器 */
   view?: ChatContextView;
   /** 摘要请求（CH9；压缩摘要轮专用）：固定系统提示词 + 一条 user 消息，不带工具 */
   summaryInput?: SummaryRequestInput;

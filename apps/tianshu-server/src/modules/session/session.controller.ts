@@ -248,9 +248,11 @@ export class SessionController {
   }
 
   /**
-   * 会话压缩：202 受理即返回，后台执行摘要轮→成功回填 summary/compactedUpToId
-   * （中止 / 失败回滚本轮落的行，失败经 notice chunk 提示原因），完成后
-   * session.updated 事件刷新（控制端重拉 getById）
+   * 会话压缩：202 受理即返回，后台先算压缩计划——没有可摘要的内容直接经
+   * notice chunk 提示 COMPACT_NOT_NEEDED（不跑摘要轮）；有计划执行摘要轮→成功
+   * 回填 summary/compactedUpToId/保留窗口（中止 / 失败回滚本轮落的行，失败经
+   * notice chunk 提示原因），完成后 session.updated 事件刷新（控制端重拉
+   * getById）
    */
   @Post('compact')
   @HttpCode(HttpStatus.ACCEPTED)

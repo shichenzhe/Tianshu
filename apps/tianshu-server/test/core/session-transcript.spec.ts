@@ -22,6 +22,7 @@ import { Logger } from '@nestjs/common';
 import {
   parseTranscriptText,
   TRANSCRIPT_MESSAGE_SELECT,
+  type CompactBoundaryRecord,
 } from '@tianshu/core/dist/session-transcript';
 import { ChatRunnerService, runChatStream } from 'src/core/chat-runner.service';
 import { SessionTranscriptService } from 'src/core/session-transcript.service';
@@ -247,7 +248,7 @@ describe('会话记录无头端接线', () => {
     expect(kindsOf(session.id)).toEqual(['send', 'editResend']);
   }, 15000);
 
-  it('compact：每次成功压缩一条 compact_boundary（manual）', async () => {
+  it('compact：每次成功压缩一条 compact_boundary（manual，带保留窗口两端）', async () => {
     const { session } = await seedSession(db, dirs);
     const { runner, transcripts } = makeTranscriptRunner([
       say('摘要正文'),
@@ -257,19 +258,36 @@ describe('会话记录无头端接线', () => {
     // manual，两轮两条。前置段没有可摘要的内容就跳过（不落边界）：每轮压缩前
     // 各落「早期一轮超大 + 末轮短」两轮——早期轮待摘要。touch 为同会话尾链
     // 冲刷屏障（recordCompact 是 fire-and-forget，读文件前须等其落盘）
-    await appendCompactableHistory(db, session.id);
+    const firstBatch = await appendCompactableHistory(db, session.id);
     await runner.compact({ sessionId: session.id });
     await transcripts.touch(session.id);
-    await appendCompactableHistory(db, session.id);
+    const secondBatch = await appendCompactableHistory(db, session.id);
     await runner.compact({ sessionId: session.id });
     await transcripts.touch(session.id);
-    const boundaries = recordsOf(session.id)
-      .filter((record) => record.type === 'compact_boundary')
-      .map(
-        (record) =>
-          (record as { trigger: string; summary: string | null }).trigger,
-      );
-    expect(boundaries).toEqual(['manual', 'manual']);
+    const boundaries = recordsOf(session.id).filter(
+      (record): record is CompactBoundaryRecord =>
+        record.type === 'compact_boundary',
+    );
+    // 每条边界带那一轮保留窗口的两端：早期轮（首批 / 第二批的前两行）待摘要，
+    // 窗口 = (早期答, 末轮答]
+    expect(
+      boundaries.map((record) => ({
+        trigger: record.trigger,
+        keptFromId: record.keptFromId,
+        keptToId: record.keptToId,
+      })),
+    ).toEqual([
+      {
+        trigger: 'manual',
+        keptFromId: firstBatch[1].id,
+        keptToId: firstBatch[3].id,
+      },
+      {
+        trigger: 'manual',
+        keptFromId: secondBatch[1].id,
+        keptToId: secondBatch[3].id,
+      },
+    ]);
     expect(typesOf(session.id).at(-1)).toBe('compact_boundary');
     expect(kindsOf(session.id)).toEqual(['compact', 'compact']);
   }, 15000);

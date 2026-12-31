@@ -10,7 +10,7 @@ import request from 'supertest';
 import * as http from 'node:http';
 import { INestApplication } from '@nestjs/common';
 import type { Prisma, MessageRecord } from '@prisma/client';
-import { SUMMARY_SYSTEM_PROMPT } from '@tianshu/core';
+import { SUMMARY_SYSTEM_PROMPT, prepareCompaction } from '@tianshu/core';
 import { ChatCoreModule } from 'src/core/chat-core.module';
 import {
   CHAT_RUNNER_DEPS,
@@ -35,6 +35,15 @@ import {
   ScriptedChatModel,
   type StepScript,
 } from '../helpers/scripted-chat-model';
+
+// 前置段传给共享包 prepareCompaction 的入参观测：@tianshu/core dist 的导出是
+// non-configurable getter，jest.spyOn 改写报错——走工厂形态（chat-checkpoint.spec
+// 同款），其余导出原样透传
+jest.mock('@tianshu/core', () => {
+  const actual =
+    jest.requireActual<typeof import('@tianshu/core')>('@tianshu/core');
+  return { ...actual, prepareCompaction: jest.fn(actual.prepareCompaction) };
+});
 
 /** polish 超时用假模型：非流式 _generate 挂起至 signal 中止后 reject
  * （真实 provider 半开连接形态——AbortSignal.timeout 触发即抛） */
@@ -113,6 +122,7 @@ describe('session/compact + session/polish (A9 会话内工具批)', () => {
   beforeEach(() => {
     events.length = 0;
     factoryModelIds.length = 0;
+    jest.mocked(prepareCompaction).mockClear();
   });
 
   describe('POST /session/compact', () => {
@@ -218,6 +228,20 @@ describe('session/compact + session/polish (A9 会话内工具批)', () => {
       return appendScript(sessionId, script);
     };
 
+    /** 批 1 之前失败的压缩留下的两行（按落序）：指令 user 行 + 带 error 的
+     *  半截摘要 */
+    const leftOfFailedCompaction = async (
+      sessionId: number,
+    ): Promise<MessageRecord[]> => [
+      ...(await appendScript(sessionId, [['user', COMPACT_DIRECTIVE]])),
+      await appendRow(
+        sessionId,
+        'assistant',
+        [{ type: 'text', text: '半截摘要' }],
+        'boom',
+      ),
+    ];
+
     /** 某会话的消息行（按 id 升序；角色与 blocks） */
     const rowsOf = (sessionId: number) =>
       db.prisma.messageRecord.findMany({
@@ -290,6 +314,34 @@ describe('session/compact + session/polish (A9 会话内工具批)', () => {
           ),
         ).toBe(true),
       );
+
+    /** messageRecord.findMany 委托方法的类型（bind 结果的显式标注用） */
+    type FindMany = typeof db.prisma.messageRecord.findMany;
+
+    /** 历史查询（chat-context-assembly 那条）的 select 签名：恰为 id / role /
+     *  blocks / error 四列——同一轮里转录投影（八列或只取 id）与 hook 的
+     *  lastAssistantMessage（id / blocks）也查 message 表，按它认 */
+    const isHistoryQuery = (args: Prisma.MessageRecordFindManyArgs): boolean =>
+      Object.keys(args.select ?? {})
+        .sort()
+        .join() === 'blocks,error,id,role';
+
+    /** 「前置段期间被停止」的时点：前置段的装配读（历史查询）返回之前按
+     *  「停止」——jest.spyOn 原样透传，只多调一次 runner.stop；返回还原函数 */
+    const stopOnHistoryRead = (sessionId: number): (() => void) => {
+      const messages = db.prisma.messageRecord;
+      const original = messages.findMany.bind(messages) as FindMany;
+      const runner = app.get(ChatRunnerService);
+      const spy = jest
+        .spyOn(messages, 'findMany')
+        .mockImplementation((args: Prisma.MessageRecordFindManyArgs) => {
+          if (args && isHistoryQuery(args)) {
+            runner.stop(sessionId);
+          }
+          return original(args);
+        });
+      return () => spy.mockRestore();
+    };
 
     /** LangChain MessageContent → 纯文本（字符串原样；文本块数组按块拼接） */
     const textOf = (content: unknown): string =>
@@ -383,8 +435,117 @@ describe('session/compact + session/polish (A9 会话内工具批)', () => {
       });
     }, 15000);
 
-    it('未配模型的会话压缩：session.error 且码是 NO_MODEL，不落指令行、不触发 PreCompact、无失败提示', async () => {
+    it('前置段期间被停止：不落指令行、不触发 PreCompact、不跑摘要轮；不发任何 chunk、压缩态不变、槽位已释放', async () => {
+      const { session, model } = await seedSession(db, makeDirs());
+      const rows = await seedWithOldCompaction(session.id, model.id);
+      activeModel = new ScriptedChatModel([
+        { steps: [{ kind: 'text', delta: '摘要内容' }] },
+      ]);
+      const preCompact = jest.spyOn(app.get(HookService), 'preCompact');
+      const restore = stopOnHistoryRead(session.id);
+      try {
+        await post('/session/compact', { sessionId: session.id }).expect(202);
+        await waitSessionUpdated(session.id);
+        // 没为一次不会发生的压缩发信号（spy 断言须在还原之前）
+        expect(preCompact).not.toHaveBeenCalled();
+      } finally {
+        restore();
+        preCompact.mockRestore();
+      }
+      expect(activeModel.calls).toBe(0);
+      // 被停止不是失败也不是「不需要压缩」：一条 chunk 都不发
+      expect(chunksOf(session.id)).toEqual([]);
+      expect(events.some((e) => e.type === 'session.error')).toBe(false);
+      await expectOldState(session.id, rows);
+      await expectBaselineRows(session.id);
+      // compact() 正常收尾、槽位已释放（没有进行中的流）
+      expect(app.get(ChatRunnerService).stop(session.id)).toBe(false);
+    }, 15000);
+
+    it('前置段期间被停止且没有可摘要的内容：中止复核在跳过判定之前——不按跳过结算，不发 COMPACT_NOT_NEEDED', async () => {
       const { session } = await seedSession(db, makeDirs());
+      // 没压过的短会话（两轮短对话全进得了保留窗口）——计划是「没有可摘要的
+      // 内容」；「停止」落在前置段装配期间
+      await appendScript(session.id, [
+        ['user', '问1'],
+        ['assistant', '答1'],
+        ['user', '问2'],
+        ['assistant', '答2'],
+      ]);
+      activeModel = new ScriptedChatModel([
+        { steps: [{ kind: 'text', delta: '摘要内容' }] },
+      ]);
+      const restore = stopOnHistoryRead(session.id);
+      try {
+        await post('/session/compact', { sessionId: session.id }).expect(202);
+        await waitSessionUpdated(session.id);
+      } finally {
+        restore();
+      }
+      expect(activeModel.calls).toBe(0);
+      // 被停止的流不提示「不需要压缩」（跳过按成功结算——不该发生在被停止的
+      // 流上）
+      expect(chunksOf(session.id)).toEqual([]);
+      expect(events.some((e) => e.type === 'session.error')).toBe(false);
+      const remaining = await rowsOf(session.id);
+      expect(remaining.map((m) => m.role)).toEqual([
+        'user',
+        'assistant',
+        'user',
+        'assistant',
+      ]);
+      expect(await compactionStateOf(session.id)).toEqual({
+        summary: null,
+        compactedUpToId: null,
+        compactedKeptFromId: null,
+        compactedKeptToId: null,
+      });
+      expect(app.get(ChatRunnerService).stop(session.id)).toBe(false);
+    }, 15000);
+
+    it('没有可摘要的内容（没压过的短会话：全部进得了保留窗口）：同样跳过——恰一条 COMPACT_NOT_NEEDED、不落指令行、不触发 PreCompact', async () => {
+      const { session } = await seedSession(db, makeDirs());
+      // 没压过 + 两轮短对话：首次压缩的保留窗口起点是空（上一轮压缩点不存在）
+      // ——没有可摘要的行
+      await appendScript(session.id, [
+        ['user', '问1'],
+        ['assistant', '答1'],
+        ['user', '问2'],
+        ['assistant', '答2'],
+      ]);
+      activeModel = new ScriptedChatModel([
+        { steps: [{ kind: 'text', delta: '摘要内容' }] },
+      ]);
+      const preCompact = jest.spyOn(app.get(HookService), 'preCompact');
+      try {
+        await post('/session/compact', { sessionId: session.id }).expect(202);
+        await waitSessionUpdated(session.id);
+        expect(preCompact).not.toHaveBeenCalled();
+      } finally {
+        preCompact.mockRestore();
+      }
+      expect(activeModel.calls).toBe(0);
+      expect(chunksOf(session.id)).toEqual([
+        { type: 'notice', code: 'COMPACT_NOT_NEEDED', level: 'info' },
+      ]);
+      expect(events.some((e) => e.type === 'session.error')).toBe(false);
+      const remaining = await rowsOf(session.id);
+      expect(remaining.map((m) => m.role)).toEqual([
+        'user',
+        'assistant',
+        'user',
+        'assistant',
+      ]);
+      expect(await compactionStateOf(session.id)).toEqual({
+        summary: null,
+        compactedUpToId: null,
+        compactedKeptFromId: null,
+        compactedKeptToId: null,
+      });
+    }, 15000);
+
+    it('未配模型的会话压缩：session.error 且码是 NO_MODEL，不落指令行、不触发 PreCompact、无失败提示', async () => {
+      const { session, model } = await seedSession(db, makeDirs());
       await appendScript(session.id, [
         ['user', '问'],
         ['assistant', '答'],
@@ -393,14 +554,20 @@ describe('session/compact + session/polish (A9 会话内工具批)', () => {
         { steps: [{ kind: 'text', delta: '摘要内容' }] },
       ]);
       // 未配模型：会话与工作空间都没选模型，且没有启用的 provider（模型解析的
-      // 回退链也落空）；用例后恢复 provider，不影响后续用例的模型解析
+      // 回退链也落空）。工作空间默认模型按会话原选的模型清（seedSession 给的
+      // model——不拿游离的会话对象当筛选值）；各 provider 的启用态先存原值，
+      // 用例后逐条恢复（不把原本禁用的翻成启用），不影响后续用例的模型解析
       await db.prisma.sessionRecord.update({
         where: { id: session.id },
         data: { currentModelId: null },
       });
       await db.prisma.workspace.updateMany({
-        where: { defaultModelId: session.currentModelId },
+        where: { defaultModelId: model.id },
         data: { defaultModelId: null },
+      });
+      const providersBefore = await db.prisma.provider.findMany({
+        where: { userId: 1 },
+        select: { id: true, enabled: true },
       });
       await db.prisma.provider.updateMany({
         where: { userId: 1 },
@@ -418,12 +585,16 @@ describe('session/compact + session/polish (A9 会话内工具批)', () => {
             ),
           ).toBe(true),
         );
+        // 前置段装配就抛错：有计划才触发 PreCompact（spy 断言须在还原之前）
+        expect(preCompact).not.toHaveBeenCalled();
       } finally {
         preCompact.mockRestore();
-        await db.prisma.provider.updateMany({
-          where: { userId: 1 },
-          data: { enabled: true },
-        });
+        for (const provider of providersBefore) {
+          await db.prisma.provider.update({
+            where: { id: provider.id },
+            data: { enabled: provider.enabled },
+          });
+        }
       }
       // 业务码由前置段的装配报出（不是摘要轮编排器抛错的 exception 判定）
       const errorCodes = events.flatMap((e) =>
@@ -432,7 +603,6 @@ describe('session/compact + session/polish (A9 会话内工具批)', () => {
           : [],
       );
       expect(errorCodes).toEqual(['NO_MODEL']);
-      expect(preCompact).not.toHaveBeenCalled();
       expect(activeModel.calls).toBe(0);
       expect(chunksOf(session.id)).toEqual([]);
       // 不落指令行
@@ -482,6 +652,24 @@ describe('session/compact + session/polish (A9 会话内工具批)', () => {
         chunksOf(session.id).some((chunk) => chunk.type === 'notice'),
       ).toBe(false);
       expect(events.some((e) => e.type === 'session.error')).toBe(false);
+
+      // 压缩之后没有新消息再压一次：上一次压缩点之后没有可摘要的行——跳过，
+      // 恰一条 COMPACT_NOT_NEEDED、模型零调用、行数与压缩态不变
+      events.length = 0;
+      const stateAfterCompact = await compactionStateOf(session.id);
+      const rowsAfterCompact = await rowsOf(session.id);
+      activeModel = new ScriptedChatModel([
+        { steps: [{ kind: 'text', delta: '不该被调用' }] },
+      ]);
+      await post('/session/compact', { sessionId: session.id }).expect(202);
+      await waitSessionUpdated(session.id);
+      expect(activeModel.calls).toBe(0);
+      expect(chunksOf(session.id)).toEqual([
+        { type: 'notice', code: 'COMPACT_NOT_NEEDED', level: 'info' },
+      ]);
+      expect(events.some((e) => e.type === 'session.error')).toBe(false);
+      expect(await rowsOf(session.id)).toEqual(rowsAfterCompact);
+      expect(await compactionStateOf(session.id)).toEqual(stateAfterCompact);
     }, 20000);
 
     it('成功：模型收到的是摘要请求——系统提示词固定、一条 user 消息含 <conversation>、工具集为空；落库的指令行文案不变', async () => {
@@ -523,6 +711,73 @@ describe('session/compact + session/polish (A9 会话内工具批)', () => {
         ['近期的问'],
         [COMPACT_DIRECTIVE],
       ]);
+    }, 20000);
+
+    it('前置段把生效模型与当前时间传给共享包：摘要预算按该族校准、摘要请求带时间行（在指令之前）', async () => {
+      const { session, model } = await seedSession(db, makeDirs());
+      await seedWithOldCompaction(session.id, model.id);
+      activeModel = new ScriptedChatModel([
+        { steps: [{ kind: 'text', delta: '新摘要' }] },
+      ]);
+
+      await post('/session/compact', { sessionId: session.id }).expect(202);
+      await waitSessionUpdated(session.id);
+
+      // 校准引用 = 生效模型的 providerType / modelName（与发送路径的模型族键
+      // 同取法）；当前时间随请求现取
+      expect(jest.mocked(prepareCompaction)).toHaveBeenCalledWith(
+        expect.objectContaining({
+          calibration: {
+            providerType: 'openai-compatible',
+            modelName: 'test-model',
+          },
+          now: expect.any(Date) as Date,
+        }),
+      );
+      // 时间行确实进了摘要请求：版式是 <previous-summary>、<conversation>、
+      // 时间行、更新摘要的指令——时间行在指令之前（模型没有时钟，摘要要知道
+      // 今天几号）
+      const userText = textOf(activeModel.callsLog[0].messages[1].content);
+      const timeAt = userText.indexOf('当前时间：');
+      expect(timeAt).toBeGreaterThan(userText.indexOf('</conversation>'));
+      expect(timeAt).toBeLessThan(userText.indexOf('请把新信息并入'));
+    }, 20000);
+
+    it('历史里的旧压缩指令行（批 1 之前失败留下的）：不进摘要请求、不落在保留窗口里', async () => {
+      const { session, model } = await seedSession(db, makeDirs());
+      await widenModelWindow(model.id);
+      // 八行：问 / 答、指令行 + 带 error 的半截摘要、一轮超大（超出保留窗口
+      // 预算——它之前的行待摘要）、末轮短（进窗口）
+      const rows = [
+        ...(await appendScript(session.id, [
+          ['user', '问1'],
+          ['assistant', '答1'],
+        ])),
+        ...(await leftOfFailedCompaction(session.id)),
+        ...(await appendScript(session.id, [
+          ['user', `早期的大问题 ${HUGE}`],
+          ['assistant', '答2'],
+          ['user', '问3'],
+          ['assistant', '答3'],
+        ])),
+      ];
+      activeModel = new ScriptedChatModel([
+        { steps: [{ kind: 'text', delta: '摘要内容' }] },
+      ]);
+
+      await post('/session/compact', { sessionId: session.id }).expect(202);
+      await waitSessionUpdated(session.id);
+
+      const userText = textOf(activeModel.callsLog[0].messages[1].content);
+      expect(userText).toContain('问1');
+      expect(userText).not.toContain(COMPACT_DIRECTIVE);
+      expect(userText).not.toContain('半截摘要');
+      // 保留窗口 (答2, 答3]：指令行与半截摘要在窗口之外——窗口两端按剔除后
+      // 的行推算
+      expect(await compactionStateOf(session.id)).toMatchObject({
+        compactedKeptFromId: rows[5].id,
+        compactedKeptToId: rows[7].id,
+      });
     }, 20000);
 
     it('成功：压缩态带保留窗口（末轮原文 (大答, 末答] 留在模型历史）；摘要正文尾部带文件清单', async () => {
@@ -750,8 +1005,6 @@ describe('session/compact + session/polish (A9 会话内工具批)', () => {
         ['assistant', '行12 压缩点之后的答'],
       ];
       const NEW_MESSAGE = '行13 新问题';
-      /** messageRecord.findMany 委托方法的类型（bind 结果的显式标注用） */
-      type FindMany = typeof db.prisma.messageRecord.findMany;
       /** 保留窗口两列的行号（null = 不带该列） */
       type KeptWindow = { from: number | null; to: number | null };
       /** 夹具返回面：会话 id + 行号 → 落库 id 的映射 */
@@ -779,16 +1032,6 @@ describe('session/compact + session/polish (A9 会话内工具批)', () => {
         });
         return { sessionId: session.id, idAt };
       };
-
-      /** 历史查询（chat-context-assembly 那条）的 select 签名：恰为 id / role /
-       *  blocks / error 四列——同一轮里转录投影（八列或只取 id）与 hook 的
-       *  lastAssistantMessage（id / blocks）也查 message 表，按它认 */
-      const isHistoryQuery = (
-        args: Prisma.MessageRecordFindManyArgs,
-      ): boolean =>
-        Object.keys(args.select ?? {})
-          .sort()
-          .join() === 'blocks,error,id,role';
 
       /** 捕获历史查询推到 messageRecord.findMany 的 where：jest.spyOn 原样透传
        *  只记参数；restore 还原。bind 的结果显式标注类型——tsconfig 关闭
@@ -897,16 +1140,6 @@ describe('session/compact + session/polish (A9 会话内工具批)', () => {
           n % 2 === 1 ? 'user' : 'assistant',
           `行${n}`,
         ];
-        /** 批 1 之前失败的压缩留下的两行：指令 user 行 + 带 error 的半截摘要 */
-        const leftover = async (): Promise<MessageRecord[]> => [
-          ...(await appendScript(session.id, [['user', COMPACT_DIRECTIVE]])),
-          await appendRow(
-            session.id,
-            'assistant',
-            [{ type: 'text', text: '半截摘要' }],
-            'boom',
-          ),
-        ];
         // 窗口 (行2, 行10]、压缩点 = 行12。前置段算计划时把指令行剔出了候选，
         // 下界落在行2：指令行 3 紧贴窗口下界之内（跨骑），指令行 7 夹在两个都被
         // 保留的组之间——窗口是 id 区间，两行都在范围里。11 / 12 是上一轮的指令
@@ -914,9 +1147,9 @@ describe('session/compact + session/polish (A9 会话内工具批)', () => {
         // 回喂）
         const rows = [
           ...(await appendScript(session.id, [chatRow(1), chatRow(2)])),
-          ...(await leftover()),
+          ...(await leftOfFailedCompaction(session.id)),
           ...(await appendScript(session.id, [chatRow(5), chatRow(6)])),
-          ...(await leftover()),
+          ...(await leftOfFailedCompaction(session.id)),
           ...(await appendScript(session.id, [
             chatRow(9),
             chatRow(10),
@@ -925,7 +1158,7 @@ describe('session/compact + session/polish (A9 会话内工具批)', () => {
             chatRow(13),
             chatRow(14),
           ])),
-          ...(await leftover()),
+          ...(await leftOfFailedCompaction(session.id)),
           ...(await appendScript(session.id, [chatRow(17), chatRow(18)])),
         ];
         const idAt = (position: number): number => rows[position - 1].id;

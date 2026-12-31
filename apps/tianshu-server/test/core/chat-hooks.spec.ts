@@ -445,6 +445,69 @@ describe('聊天链路 × 生命周期 hook（无头端）', () => {
 
     expect(runs.map((run) => run.event)).not.toContain('PreCompact');
     expect(model.calls).toBe(0);
+    expect(await db.prisma.messageRecord.count({ where: { sessionId } })).toBe(
+      0,
+    );
+  });
+
+  it('PreCompact 评估期间被停止：不落指令行、不跑摘要轮、不回滚（没有可回滚的行）；compact 正常收尾、注册释放、可再次压缩', async () => {
+    const { sessionId, workspaceId } = await seedHookSession(db, dirs);
+    await appendCompactableHistory(db, sessionId);
+    writeHookConfig(['PreCompact']);
+    // 声明与赋值分离（PreCompact 回调须前向引用 runner，而 runner 构造又依赖
+    // hooks——构造序所迫，prefer-const 不适用）
+    // eslint-disable-next-line prefer-const
+    let hooked: ChatRunnerService | undefined;
+    /** 「停止」只落在第一次评估期间：第二次压缩走完整——证明注册没泄漏 */
+    let stopped = false;
+    const { hooks, runs } = makeHooks({
+      // 「停止」落在 PreCompact 评估期间（配了 hook 时这段 await 可达超时上限）
+      PreCompact: () => {
+        if (!stopped) {
+          stopped = true;
+          hooked?.stop(sessionId);
+        }
+        return OK;
+      },
+    });
+    await approveAll(hooks, workspaceId);
+    const { runner, model } = makeRunner(
+      [say('这是摘要'), say('再摘要')],
+      hooks,
+    );
+    hooked = runner;
+    const rowsBefore = await db.prisma.messageRecord.count({
+      where: { sessionId },
+    });
+    // 指令行落库与失败回滚删行都走 message 表：被停止的压缩两者都不该发生
+    const create = jest.spyOn(db.prisma.messageRecord, 'create');
+    const deleteMany = jest.spyOn(db.prisma.messageRecord, 'deleteMany');
+    const chunks: ChatStreamChunk[] = [];
+    try {
+      await runner.compact({
+        sessionId,
+        onChunk: (chunk) => chunks.push(chunk),
+      });
+      // 有计划才触发 PreCompact（确实评估了），之后按被停止收场——指令行没
+      // 落、没有可回滚的行（spy 断言须在还原之前：mockRestore 清调用记录）
+      expect(runs.map((run) => run.event)).toEqual(['PreCompact']);
+      expect(create).not.toHaveBeenCalled();
+      expect(deleteMany).not.toHaveBeenCalled();
+    } finally {
+      create.mockRestore();
+      deleteMany.mockRestore();
+    }
+    expect(model.calls).toBe(0);
+    expect(chunks).toEqual([]);
+    expect(await db.prisma.messageRecord.count({ where: { sessionId } })).toBe(
+      rowsBefore,
+    );
+    // 被停止不是失败：compact 正常收尾（不抛错）、注册已释放——再压一次照常
+    // 走完（PreCompact 再评估、摘要轮起跑）
+    expect(runner.stop(sessionId)).toBe(false);
+    await runner.compact({ sessionId });
+    expect(runs.map((run) => run.event)).toEqual(['PreCompact', 'PreCompact']);
+    expect(model.calls).toBe(1);
   });
 
   it('摘要轮失败：不 noteCompact——随后的回合 SessionStart 不按 compact 补发', async () => {

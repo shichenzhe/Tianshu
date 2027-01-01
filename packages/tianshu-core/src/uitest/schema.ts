@@ -529,6 +529,15 @@ const netMockSchema: z.ZodType<UitestNetMock> = z
     message: "netMock 的 respond 与 abort 必须二选一",
   });
 
+/** AJ1（2026-12-31 uitest-llm-judgment spec）：AI 判定辅助的用例级配置段——
+ *  modelId 存 model 表行 id（正整数，非字符串模型名）；review.enabled
+ *  缺省按关。schema 面在此，消费面归后续批次（review 批 2 / aiAssert
+ *  批 3 / 诊断批 4）。 */
+export interface UitestAiJudgmentConfig {
+  review?: { enabled?: boolean; modelId?: number };
+  assertModelId?: number;
+}
+
 /** EN1（工程版批 1 2026-12-07）：用例级配置（testCase.configJson 单列，
  * null=全缺省与现状等值）。zod object 默认 strip 未知键——旧端收到未来
  * 配置键优雅剥离。configJson 不承诺往返零改写（该不变式属 parseSteps）。 */
@@ -544,6 +553,10 @@ export interface UitestCaseConfig {
   harReplay?: boolean;
   /** DR73：每步截图——通过 / 失败 / 异常且没带截图的原子步补一张视口图；缺省不开 */
   stepScreenshots?: boolean;
+  /** AJ1（2026-12-31 uitest-llm-judgment spec）：AI 判定辅助的用例级配置段。
+   *  modelId 存 model 表行 id（正整数，非字符串模型名）——「具体用到的地方选
+   *  合适模型」（裁定 2）；review.enabled 缺省按关；zod strip 旧端收新段安全。 */
+  ai?: UitestAiJudgmentConfig;
 }
 
 const caseConfigSchema: z.ZodType<UitestCaseConfig> = z.object({
@@ -561,6 +574,17 @@ const caseConfigSchema: z.ZodType<UitestCaseConfig> = z.object({
   retryCount: z.number().int().min(0).max(2).optional(),
   harReplay: z.boolean().optional(),
   stepScreenshots: z.boolean().optional(),
+  ai: z
+    .object({
+      review: z
+        .object({
+          enabled: z.boolean().optional(),
+          modelId: z.number().int().min(1).optional(),
+        })
+        .optional(),
+      assertModelId: z.number().int().min(1).optional(),
+    })
+    .optional(),
 });
 
 /** configJson 文本 → 配置对象：null/空串返回 null（全缺省）；非法抛带原因 Error */

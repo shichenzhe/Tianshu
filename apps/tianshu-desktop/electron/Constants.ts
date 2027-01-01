@@ -69,10 +69,13 @@ export class Constants {
   // graphDefinition 的 centralId / centralVersion / lastSyncedLocalVersion 三个镜像列 +
   // 唯一索引 (userId, centralId) 防并发双拉；只加列与索引、不回填——存量图三列为
   // NULL 即纯本地；代码步骤 steps.ensureGraphTeamLibrary 幂等补列/建索引）
-  // v24 = 会话压缩加固批 2（2026-12-31，设计 2026-12-30-session-compaction-hardening
+  // v24 = uitest AI 判定批（2026-12-31，设计 2026-12-31-uitest-llm-judgment AJ7：
+  // testStepResult 复核结论两列 + testRun 诊断文本一列，只加列不回填）
+  // v25 = 会话压缩加固批 2（2026-12-31，设计 2026-12-30-session-compaction-hardening
   // §6 CH11：session 的 compactedKeptFromId / compactedKeptToId 两个保留窗口列——
   // 压缩后仍回到模型历史的最近几轮原文，范围 (from, to]；只加列、不回填——存量
   // 会话两列为 NULL 即旧行为（模型历史只取压缩点之后）；代码步骤
-  // steps.ensureCompactionKeptWindow 幂等补列）
-  static readonly DATABASE_VERSION: number = 24;
+  // steps.ensureCompactionKeptWindow 幂等补列。开发期原编号 v24，与同日合入的
+  // uitest AI 判定批撞号后顺移为 v25——这一步连同 v24 的补列一起重跑，见 registry.ts）
+  static readonly DATABASE_VERSION: number = 25;
 }

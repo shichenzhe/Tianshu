@@ -482,6 +482,7 @@ UPDATE_SUMMARY_DIRECTIVE =
 - **未配模型**：手动压缩在前置段的装配上 reject `NO_MODEL`，不再以 `exception` 详情出现（前置段先于摘要轮解析生效模型）。
 - **任务 7 的摘要轮**：与桌面逐项同形——直接 `runTurn(…, { kind: "compact", summaryInput })`，不经回合包装；原文「回合包装的第八个参数 `{ summaryInput }`」作废（回合包装的参数面回到改动前）。
 - **收尾清单第 3 条**：无头端 `CLAUDE.md` 没有迁移清单可改；升级说明落在 `docs/user-manual.md`。
+- **桌面迁移版本号顺移（2027-01-01，合并 origin/main）**：任务 3 的「迁移 v24」合入 main 时是 v25——与同日另一条分支的 uitest AI 判定批（v24，`uitest-ai-judgment`）撞号，uitest 留 v24、保留窗口列顺移为 v25，`DATABASE_VERSION` = 25。v25 的 `up` 连同 v24 的补列一起重跑（执行器只按版本号记账，已按旧编号跑过它的开发库不会再跑 v24），注册表条目因此不再是 `steps.ensureCompactionKeptWindow` 的直接引用。真库重放另有 `tests/infrastructure/migration-v25.test.ts`；本文件用例标题里的「v24：session 的两列经模型面写读，缺省为 null」现为「v25：…」。详见设计 spec §13.4。
 
 ---
 

@@ -1071,3 +1071,45 @@ describe("对话框与下载的契约（PA 批 4c）", () => {
     );
   });
 });
+
+describe("caseConfig ai 段（AJ1，2026-12-31 uitest-llm-judgment spec）", () => {
+  it("解析 ai 段：review.enabled/modelId 与 assertModelId（model 表行 id，正整数）", () => {
+    const config = parseCaseConfig(
+      '{"ai":{"review":{"enabled":true,"modelId":7},"assertModelId":9}}',
+    );
+    expect(config?.ai).toEqual({
+      review: { enabled: true, modelId: 7 },
+      assertModelId: 9,
+    });
+  });
+
+  it("review.enabled/modelId 缺省按关处理（undefined 不报错）", () => {
+    const config = parseCaseConfig('{"ai":{"review":{"enabled":true}}}');
+    expect(config?.ai?.review?.enabled).toBe(true);
+    expect(config?.ai?.review?.modelId).toBeUndefined();
+  });
+
+  it("无 ai 段的旧配置读不炸、ai 为 undefined；null 配置仍回 null（C5）", () => {
+    expect(parseCaseConfig('{"vars":{"a":"b"}}')?.ai).toBeUndefined();
+    expect(parseCaseConfig(null)).toBeNull();
+  });
+
+  it("未知键 strip：ai 段内未来键优雅剥离（C5）", () => {
+    const config = parseCaseConfig(
+      '{"ai":{"review":{"enabled":true,"future":1},"future2":2}}',
+    );
+    expect(config?.ai).toEqual({ review: { enabled: true } });
+  });
+
+  it("enabled 非布尔拒绝；modelId 非正整数拒绝", () => {
+    expect(() =>
+      parseCaseConfig('{"ai":{"review":{"enabled":"yes"}}}'),
+    ).toThrow(/configJson 校验失败/);
+    expect(() => parseCaseConfig('{"ai":{"assertModelId":"x"}}')).toThrow(
+      /configJson 校验失败/,
+    );
+    expect(() => parseCaseConfig('{"ai":{"assertModelId":0}}')).toThrow(
+      /configJson 校验失败/,
+    );
+  });
+});

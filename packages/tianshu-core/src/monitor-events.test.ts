@@ -133,3 +133,14 @@ describe("recordLlmCall/recordToolCall 图三关联键（C2 批 Task 1）", () =
     expect("nodeRound" in data).toBe(false);
   });
 });
+
+describe("MonitorScene 扩 uitest（AJ6，uitest-llm-judgment 批 1）", () => {
+  it("scene 扩 uitest（AJ6）：复核/断言/诊断事件可落（fire-and-forget 静默吞错口径不变）", async () => {
+    const create = vi.fn(async () => null);
+    await recordLlmCall(
+      { llmCallEvent: { create } },
+      { scene: "uitest", inputTokens: 1, outputTokens: 2 },
+    );
+    expect(create.mock.calls[0]?.[0]?.data?.scene).toBe("uitest");
+  });
+});

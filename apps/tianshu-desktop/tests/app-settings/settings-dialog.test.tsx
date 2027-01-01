@@ -122,6 +122,7 @@ const DEFAULT_CHANNEL_RESULTS: Record<string, () => unknown> = {
   "settings:getAll": () => [],
   "settings:getAutoLaunch": () => false,
   "settings:getKeepAwake": () => false,
+  "settings:getUitestAiJudgment": () => ({ enabled: false }),
   "settings:storageInfo": () => DEFAULT_STORAGE_INFO,
   "settings:pickDirectory": () => null,
 };

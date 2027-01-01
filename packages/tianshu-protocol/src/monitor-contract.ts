@@ -1,7 +1,9 @@
 // packages/tianshu-protocol/src/monitor-contract.ts
 /** A6 批自桌面 monitor.api.ts 收编（单份权威源）。 */
 
-export type MonitorScene = "chat" | "graph" | "automation";
+/** uitest：读侧与 core 写侧（monitor-events.ts）对齐——uitest AI 判定批
+ *  1 桌面先行；dist 重建（合并主树）前 server/mobile 仍按旧联合消费 */
+export type MonitorScene = "chat" | "graph" | "automation" | "uitest";
 
 export interface MonitorStats {
   today: {

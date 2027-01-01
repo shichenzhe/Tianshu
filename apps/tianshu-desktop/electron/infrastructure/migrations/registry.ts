@@ -127,11 +127,26 @@ export const MIGRATIONS: readonly Migration[] = [
     id: "graph-team-library",
     up: steps.ensureGraphTeamLibrary,
   },
-  // v24（会话压缩加固批 2，2026-12-31）：session 两个保留窗口列
-  // （compactedKeptFromId / compactedKeptToId）；只加列，不回填存量会话
+  // v24（uitest AI 判定批，2026-12-31）：testStepResult 复核结论两列 +
+  // testRun 诊断文本一列；只加列，不回填
   {
     version: 24,
+    id: "uitest-ai-judgment",
+    up: steps.ensureUitestAiJudgment,
+  },
+  // v25（会话压缩加固批 2，2026-12-31）：session 两个保留窗口列
+  // （compactedKeptFromId / compactedKeptToId）；只加列，不回填存量会话。
+  // 改号说明：这一步开发期原编号 v24，与同日另一条分支的 v24（uitest-ai-judgment）
+  // 撞号后顺移为 v25。迁移执行器只按版本号记账（runner.ts）——已经按旧编号跑过它的
+  // 开发库不会再跑 v24，会缺 uitest 的三列；所以这一步连同 v24 的补列一起重跑。
+  // 两步都幂等（addMissingColumns：pragma 判缺才 ALTER），对 v23 及更早的库、按任一
+  // 编号跑过 v24 的库、全新库都补齐。真库重放见 tests/infrastructure/migration-v25.test.ts
+  {
+    version: 25,
     id: "compaction-kept-window",
-    up: steps.ensureCompactionKeptWindow,
+    up: async () => {
+      await steps.ensureUitestAiJudgment();
+      await steps.ensureCompactionKeptWindow();
+    },
   },
 ];

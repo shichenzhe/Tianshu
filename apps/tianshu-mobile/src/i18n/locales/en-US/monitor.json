@@ -4,6 +4,7 @@
   "sceneChat": "Chat",
   "sceneGraph": "Graphs",
   "sceneAutomation": "Automation",
+  "sceneUitest": "UI Testing",
   "todayTitle": "Today",
   "inputTokens": "Input tokens",
   "outputTokens": "Output tokens",

@@ -271,7 +271,7 @@ union（对齐 Vercel AI SDK UIMessage 形态的设计取向）：
   英文、正文中文」的对话上只有 0.31 倍）。成功才写入 `summary`（正文后追加读过的 / 改过
   的文件清单——从会话全部 `state` 为 `done` 的 `read` / `write` 调用提取、路径归一、不经
   模型）+ `compactedUpToId` + 两个保留窗口列；失败 / 被停止 / 被截断照批 1 回滚。未配
-  模型在前置段 reject `NO_MODEL`；桌面迁移 v24 与无头端迁移 21 只加列不回填（无头端存量
+  模型在前置段 reject `NO_MODEL`；桌面迁移 v25（开发期原编号 v24，合并时顺移）与无头端迁移 21 只加列不回填（无头端存量
   SQLite 库由启动幂等补列 `ensureCompactionKeptWindowColumns` 补上）；转录
   `compact_boundary` 带两个可选字段，旧记录文件照常可读。无头端 `chat-runner.service.ts`
   是同形 twin。

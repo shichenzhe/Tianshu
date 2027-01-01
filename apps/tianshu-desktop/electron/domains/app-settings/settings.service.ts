@@ -8,6 +8,7 @@
  * getRunRetention/setRunRetention（自动化执行历史保留，option 行
  * patch 合并持久化）、getTranscriptRetention/setTranscriptRetention（会话记录
  * 文件保留期，同款 patch 合并 + 严格校验，写后失效门面缓存并立即清扫）、
+ * getUitestAiJudgment/setUitestAiJudgment（uitest AI 判定总闸，读缺席/坏值回缺省关、写严格校验坏值拒绝——AJ4 uitest-llm-judgment 批 1）、
  * beep（提示音）、
  * openExternal（白名单外部地址跳转，当前仅系统通知授权设置页）、
  * testNotification（测试通知，主进程 Notification：未签名 dev 下渲染层
@@ -38,6 +39,11 @@ import {
   setAppOption,
   type OptionPrismaLike,
 } from "./option-store";
+import {
+  parseUitestAiJudgmentPatch,
+  parseUitestAiJudgmentValue,
+  type UitestAiJudgmentSetting,
+} from "./uitest-ai-judgment";
 import {
   normalizeProxyParams,
   proxyOptionsToParams,
@@ -188,6 +194,15 @@ export default class SettingsService {
       "settings:setTranscriptRetention",
       (_, patch: Partial<TranscriptRetention>): Promise<void> =>
         this.setTranscriptRetention(patch),
+    );
+    // uitest AI 判定总闸（AJ4）：读缺席/坏值回缺省关；写严格校验坏值拒绝
+    ipcMain.handle(
+      "settings:getUitestAiJudgment",
+      (): Promise<UitestAiJudgmentSetting> => this.getUitestAiJudgment(),
+    );
+    ipcMain.handle(
+      "settings:setUitestAiJudgment",
+      (_, patch: unknown): Promise<void> => this.setUitestAiJudgment(patch),
     );
     ipcMain.handle("settings:getAutoLaunch", () => this.getAutoLaunch());
     ipcMain.handle(
@@ -387,6 +402,26 @@ export default class SettingsService {
     );
     invalidateTranscriptSettings();
     void runRetentionSweep().catch(() => undefined);
+  }
+
+  /** uitest AI 判定总闸：读 option 行（缺席 = 缺省关；坏值归一关） */
+  async getUitestAiJudgment(): Promise<UitestAiJudgmentSetting> {
+    const map = await getAppOptionMap(this.db, [OPTION_NAMES.uitestAiJudgment]);
+    return parseUitestAiJudgmentValue(map.get(OPTION_NAMES.uitestAiJudgment));
+  }
+
+  /** 改总闸：严格校验（enabled 须布尔，坏值拒绝）后整行 JSON upsert；
+   *  读值无缓存，无需失效动作 */
+  async setUitestAiJudgment(patch: unknown): Promise<void> {
+    const next = parseUitestAiJudgmentPatch(patch);
+    if (!next) {
+      throw new Error("UITEST_AI_JUDGMENT_INVALID");
+    }
+    await setAppOption(
+      this.db,
+      OPTION_NAMES.uitestAiJudgment,
+      JSON.stringify(next),
+    );
   }
 
   /** 存储信息：~/.tianshu 数据根递归占用 + 所在卷总量/可用（statfs 失败降级 0 并记日志） */

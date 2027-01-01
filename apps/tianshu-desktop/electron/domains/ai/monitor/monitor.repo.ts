@@ -10,7 +10,9 @@ import { computeMonitorStats } from "./monitor-stats";
 const DAY_MS = 24 * 60 * 60 * 1000;
 const WINDOW_DAYS = 7;
 
-const SCENES: MonitorScene[] = ["chat", "graph", "automation"];
+// uitest（AI 判定批 1）：读侧协议联合已扩——chip 过滤真实生效须同步白名单，
+// 否则 uitest 静默回落全场景统计
+const SCENES: MonitorScene[] = ["chat", "graph", "automation", "uitest"];
 
 export class MonitorRepository {
   constructor() {

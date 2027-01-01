@@ -1,5 +1,5 @@
 /**
- * 迁移 v24 的两列经模型面写读（真库）：钉住「生成的 Prisma 客户端已随 schema 重新
+ * 迁移 v25 的两列经模型面写读（真库）：钉住「生成的 Prisma 客户端已随 schema 重新
  * 生成」——替身测试与迁移重放都看不到「客户端不认识新列」这种漏；另跑一次模型
  * 历史读取范围的 OR 查询（压缩点之后 ∪ 保留窗口）——替身测试只验过手写的
  * Prisma 语义模拟器。
@@ -47,8 +47,8 @@ afterAll(async () => {
   await prisma.$disconnect();
 });
 
-describe("v24 的两列（真库）", () => {
-  it("v24：session 的两列经模型面写读，缺省为 null", async () => {
+describe("v25 的两列（真库）", () => {
+  it("v25：session 的两列经模型面写读，缺省为 null", async () => {
     const created = await prisma.session.create({ data: { workspaceId: 1 } });
     expect(created).toMatchObject({
       compactedKeptFromId: null,

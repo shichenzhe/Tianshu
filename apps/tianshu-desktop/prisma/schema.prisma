@@ -688,6 +688,8 @@ model testRun {
   startedAt         DateTime  @default(now())
   finishedAt        DateTime?
   failureCategory   String? // assertion | timeout | network | navigation | selector | credential | unknown（DR60）
+  /// v24（uitest AI 判定批 AJ7）：手动「AI 解释」的诊断结论（重复生成覆盖）
+  diagnosisText String?
   datasetIndex      Int? // 数据集第几组（从 1 起）
   attempt           Int? // 第几次尝试（从 1 起，失败重试每轮加一）
 
@@ -706,6 +708,10 @@ model testStepResult {
   durationMs     Int?
   screenshotPath String? // 相对数据根 uitest/runs/<runId>/step-<n>.png，专用预览 IPC
   diffImageRelPath String? // 视觉 diff 图相对路径（uitest/runs/<runId>/step-<n>-diff.png，R27）
+  /// v24（uitest AI 判定批 AJ7）：VLM 视觉复核三态（agrees/disagrees/undetermined），advisory 不翻 pass/fail
+  reviewStatus String?
+  /// v24：复核 reason 原文
+  reviewText   String?
   startedAt      DateTime @default(now())
 
   @@index([runId])

@@ -299,3 +299,7 @@
 - **回合包装里针对压缩轮的死分支删除**（批 2 的评审点到、留到本批）：两端自批 2 起摘要轮直接调 `runTurn`、不经包装；无头端的保留窗口范围改为由调用方传参。
 - **与设计的出入 / 落实细节**：CH15「零可见块」的判据是共享包的 `hasVisibleBlocks`（text / thinking / tool_call 任一在场即有产出，usage 块不算）；暂挂轮的转录 `turn_end` 记 `error` 与错误码、没有 `assistantMessageId`——`fail()` 落的错误行在它之后才追加；`stop()` 路径转录记 error 而库里没有错误行、界面是 finish + warning 提示。CH16 第一步（截旧工具结果）没有 Anthropic 族起跑截断那样的缓存豁免——超预算的那个回合首次触发时多一次前缀缓存写入；丢轮的起点不严格单调（某个旧工具轮刚出「最近两轮」时被截后总量回落，起点可以往回退、重新纳入瘦身副本），代价是多一次缓存失效，对模型是多了上下文。CH17（回合中途的 LLM 摘要压缩）不做，记复杂度台账。
 - **移动端**不补文案：对协议词表外的错误码显示上游原文、对未知提示码静默忽略，与改动前一致（记复杂度台账）。
+
+### 13.4 合并期勘误（2027-01-01）
+
+- **桌面迁移的版本号顺移为 v25**：本设计与计划里的「桌面迁移 v24」指保留窗口两列这一步（`steps.ensureCompactionKeptWindow`，id `compaction-kept-window`）。它与同日另一条分支上的 uitest AI 判定批（设计 2026-12-31-uitest-llm-judgment AJ7）撞了 v24；合并 origin/main 时 uitest 留 v24、这一步顺移为 v25，`Constants.DATABASE_VERSION` = 25。迁移执行器只按版本号记账（`runner.ts`）——已经按旧编号跑过这一步的开发库不会再跑 v24、会缺 uitest 的三列，所以 v25 的 `up` 连同 v24 的补列（`steps.ensureUitestAiJudgment`）一起重跑；两步都幂等（`addMissingColumns`：pragma 判缺才 ALTER），v23 及更早的库、按任一编号跑过 v24 的库、全新库都补齐。真库重放 `tests/infrastructure/migration-v25.test.ts`（三种来路各一条，另钉存量行两列为 NULL 与重跑零副作用——顺带清掉台账 P3-241 的第一项）。无头端迁移 21 不受影响；无头端迁移 21 的 `.sql` 注释里「桌面 v24 同形态」是写入当时的说法，已应用的迁移文件不再改。

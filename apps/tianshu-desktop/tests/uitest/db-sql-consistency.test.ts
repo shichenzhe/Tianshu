@@ -16,8 +16,10 @@
  * automationRun 两条覆盖索引、v22（工作流版本历史批）graphDefinitionVersion
  * 新表（建表列逐列对齐 + 唯一索引 / 索引）、v23（工作流团队共享批）
  * graphDefinition 三个镜像列（ALTER 与 pragma 列守卫）与防并发双拉唯一索引、
- * v24（会话压缩加固批 2）session 两个保留窗口列（ALTER 与 pragma 列守卫）
- * （v21–v24 的对照在文件末尾的 describe）——prisma/
+ * v24（uitest AI 判定批）testStepResult 复核结论两列（reviewStatus /
+ * reviewText）与 testRun 诊断文本一列（diagnosisText）、v25（会话压缩加固批
+ * 2）session 两个保留窗口列（ALTER 与 pragma 列守卫）（v21–v25 的对照在
+ * 文件末尾的 describe）——prisma/
  * schema.prisma 与 electron/
  * infrastructure/script/vN/upgrade-table.sql 必须逐列对齐——列名序列 /
  * 类型映射 / 可空性（`?` ↔ NULL|NOT NULL）/ 默认值存在性（@default ↔
@@ -258,8 +260,9 @@ function expectIndexesAligned(table: string, text: string): void {
  * v2 后增量列（schema 已含；v2 建表保持建表时形态——老库已执行 v2，
  * 建表回写重复列会炸——v2 对照时从 schema 侧剔除，由对应版本的 ALTER 段
  * 单独对照）：v4 两列 + v5 一列（script/vN，本文件各 describe）+ v19 一列
- *（testCase.configJson）+ v20 八列（testCase 五列 / testRun 三列）——
- * 后两版是代码步骤，对照在下方 v19 / v20 的 describe
+ *（testCase.configJson）+ v20 八列（testCase 五列 / testRun 三列）+ v24 三列
+ *（testStepResult 复核结论两列 / testRun 诊断文本一列）——v19 / v20 / v24
+ * 是代码步骤，对照在文件末尾对应的 describe
  */
 const POST_V2_ADDED_COLUMNS: Record<string, string[]> = {
   testCase: [
@@ -272,8 +275,8 @@ const POST_V2_ADDED_COLUMNS: Record<string, string[]> = {
     "lastRunStatus",
     "version",
   ],
-  testStepResult: ["diffImageRelPath"],
-  testRun: ["failureCategory", "datasetIndex", "attempt"],
+  testStepResult: ["diffImageRelPath", "reviewStatus", "reviewText"],
+  testRun: ["failureCategory", "datasetIndex", "attempt", "diagnosisText"],
 };
 
 describe("prisma schema ↔ v2 upgrade-table.sql 三表对齐", () => {
@@ -809,14 +812,74 @@ describe("prisma schema ↔ v23 代码步骤（工作流团队共享：graphDefi
 /** steps.ts 的 v24 段源文本（v24 补列清单起到文件末尾）——守卫断言只看这一段，
  *  理由同 v20StepsText */
 function v24StepsText(): string {
-  const start = stepsText.indexOf("const COMPACTION_KEPT_WINDOW_COLUMNS");
+  const start = stepsText.indexOf("const UITEST_AI_JUDGMENT_COLUMNS");
   if (start < 0) {
-    throw new Error("steps.ts 缺 v24 补列清单 COMPACTION_KEPT_WINDOW_COLUMNS");
+    throw new Error("steps.ts 缺 v24 补列清单 UITEST_AI_JUDGMENT_COLUMNS");
   }
   return stepsText.slice(start);
 }
 
-describe("prisma schema ↔ v24 代码步骤（会话压缩加固批 2：session 两个保留窗口列）", () => {
+describe("prisma schema ↔ v24 代码步骤（uitest AI 判定：testStepResult 复核结论两列与 testRun 诊断文本一列）", () => {
+  const added: Array<
+    [table: string, name: string, type: string, nullable: boolean, ddl: string]
+  > = [
+    [
+      "testStepResult",
+      "reviewStatus",
+      "String",
+      true,
+      "ALTER TABLE testStepResult ADD COLUMN reviewStatus TEXT",
+    ],
+    [
+      "testStepResult",
+      "reviewText",
+      "String",
+      true,
+      "ALTER TABLE testStepResult ADD COLUMN reviewText TEXT",
+    ],
+    [
+      "testRun",
+      "diagnosisText",
+      "String",
+      true,
+      "ALTER TABLE testRun ADD COLUMN diagnosisText TEXT",
+    ],
+  ];
+
+  it("三列：schema 字段（类型/可空/默认值）↔ steps.ts 的 ALTER 语句；两张表补列前都有 pragma 守卫", () => {
+    for (const [table, name, type, nullable, ddl] of added) {
+      const field = schemaFields(table).find((f) => f.name === name);
+      expect(field, `${table} 缺 ${name}`).toBeDefined();
+      expect(field!.type).toBe(type);
+      expect(field!.nullable).toBe(nullable);
+      expect(
+        field!.attrs.includes("@default("),
+        `${name} 的 @default 有无`,
+      ).toBe(ddl.includes(" DEFAULT "));
+      expect(stepsText.includes(ddl), `steps.ts v24 缺：${ddl}`).toBe(true);
+    }
+    // 守卫只认 v24 段（v20StepsText 注）：两张表各有一条 pragma 守卫查询
+    const v24Text = v24StepsText();
+    for (const table of ["testStepResult", "testRun"]) {
+      expect(
+        v24Text.includes(`SELECT name FROM pragma_table_info('${table}')`),
+        `steps.ts v24 段缺 ${table} 的 pragma 列守卫`,
+      ).toBe(true);
+    }
+  });
+});
+
+/** steps.ts 的 v25 段源文本（v25 补列清单起到文件末尾）——守卫断言只看这一段，
+ *  理由同 v20StepsText */
+function v25StepsText(): string {
+  const start = stepsText.indexOf("const COMPACTION_KEPT_WINDOW_COLUMNS");
+  if (start < 0) {
+    throw new Error("steps.ts 缺 v25 补列清单 COMPACTION_KEPT_WINDOW_COLUMNS");
+  }
+  return stepsText.slice(start);
+}
+
+describe("prisma schema ↔ v25 代码步骤（会话压缩加固批 2：session 两个保留窗口列）", () => {
   const added: Array<
     [table: string, name: string, type: string, nullable: boolean, ddl: string]
   > = [
@@ -836,7 +899,7 @@ describe("prisma schema ↔ v24 代码步骤（会话压缩加固批 2：session
     ],
   ];
 
-  it("两个保留窗口列：schema 字段（类型/可空/默认值）↔ v24 段的 ALTER 语句", () => {
+  it("两个保留窗口列：schema 字段（类型/可空/默认值）↔ v25 段的 ALTER 语句", () => {
     for (const [table, name, type, nullable, ddl] of added) {
       const field = schemaFields(table).find((f) => f.name === name);
       expect(field, `${table} 缺 ${name}`).toBeDefined();
@@ -846,19 +909,19 @@ describe("prisma schema ↔ v24 代码步骤（会话压缩加固批 2：session
         field!.attrs.includes("@default("),
         `${name} 的 @default 有无`,
       ).toBe(ddl.includes(" DEFAULT "));
-      // ALTER 只认 v24 段（v23 段读的是整个文件）：两列的 DDL 出现在这里才算数
-      expect(v24StepsText().includes(ddl), `steps.ts v24 段缺：${ddl}`).toBe(
+      // ALTER 只认 v25 段（v23 段读的是整个文件）：两列的 DDL 出现在这里才算数
+      expect(v25StepsText().includes(ddl), `steps.ts v25 段缺：${ddl}`).toBe(
         true,
       );
     }
   });
 
-  it("补列前有 pragma 守卫：v24 段含 session 的列存在性查询", () => {
-    // 守卫只认 v24 段（v20StepsText 注，v20–v23 同法）：与两条 ALTER 同在
-    // v24 补列清单里才算数，别的步骤碰巧带同一句不算
+  it("补列前有 pragma 守卫：v25 段含 session 的列存在性查询", () => {
+    // 守卫只认 v25 段（v20StepsText 注，v20–v23 同法）：与两条 ALTER 同在
+    // v25 补列清单里才算数，别的步骤碰巧带同一句不算
     expect(
-      v24StepsText().includes("SELECT name FROM pragma_table_info('session')"),
-      "steps.ts v24 段缺 session 的 pragma 列守卫",
+      v25StepsText().includes("SELECT name FROM pragma_table_info('session')"),
+      "steps.ts v25 段缺 session 的 pragma 列守卫",
     ).toBe(true);
   });
 });

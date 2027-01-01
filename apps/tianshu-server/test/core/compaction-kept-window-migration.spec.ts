@@ -27,7 +27,7 @@ const PG_MIGRATION = join(
   'migration.sql',
 );
 
-// 保留窗口两列（桌面 v24 同形态）
+// 保留窗口两列（桌面 v25 同形态；桌面开发期原编号 v24）
 const KEPT_WINDOW_COLUMNS = ['compactedKeptFromId', 'compactedKeptToId'];
 
 /** model 块体（无嵌套花括号，闭于行首 `}`；表不在场即红） */

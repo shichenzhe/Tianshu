@@ -4,6 +4,7 @@
   "sceneChat": "聊天",
   "sceneGraph": "流程",
   "sceneAutomation": "自动化",
+  "sceneUitest": "UI 测试",
   "todayTitle": "今日概览",
   "inputTokens": "输入 Tokens",
   "outputTokens": "输出 Tokens",

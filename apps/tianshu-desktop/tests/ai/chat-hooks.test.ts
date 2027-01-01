@@ -200,9 +200,11 @@ vi.mock("../../electron/domains/ai/chat/chat-stream-orchestrator", () => ({
 }));
 
 import ChatService from "../../electron/domains/ai/chat/chat.service";
+import Log from "../../electron/commons/Log";
 import type { CompactionVerdict } from "@tianshu/core";
 import type { TurnResult } from "../../electron/domains/ai/chat/chat-stream-orchestrator";
 import type { SessionRepository } from "../../electron/domains/ai/chat/session.repo";
+import type { ApprovalPendingMeta } from "../../electron/domains/ai/agent/approval";
 import type { ChatStreamChunk } from "../../src-react/domains/ai/api/chat.api";
 
 // 编排器替身是模块级单例：记录、脚本与形态开关逐测试清空（vi.clearAllMocks
@@ -256,6 +258,16 @@ type Internals = {
   ): Promise<{
     hooks?: { abortTurn: (reason: string) => void };
   }>;
+  /** 审批恢复入口（带 failureTerminal: "caller" 标记的唯一入口——失败终态
+   *  归调用方）；findResumableTurn 回 null = 会话没有可恢复轮 → 降级续新流经
+   *  send（替身：不探 checkpoint 库） */
+  findResumableTurn(session: {
+    id: number;
+  }): Promise<{ turnKey: string; interruptedAt: string | null } | null>;
+  resumeRestoredApproval(
+    meta: ApprovalPendingMeta,
+    approved: boolean,
+  ): Promise<void>;
   releaseAbort(sessionId: number, abort: AbortController): void;
 };
 
@@ -930,6 +942,45 @@ describe("Stop（评估由编排器在 finish 之前回调——R59）", () => {
       { type: "round-end", reason: "continuation" },
       { type: "error", errorCode: "UNKNOWN", message: "boom", quiet: true },
     ]);
+    expect(internals.aborts.has(1)).toBe(false);
+  });
+
+  it("带调用方标记的入口（审批恢复，failureTerminal: caller）扣下 finish 之后编排器异常逃逸：兜底不补推——终态只有调用方的 APPROVAL_RESUME_FAILED，没有 quiet error", async () => {
+    const { internals } = makeService();
+    // 经生产调用方走到带标记的 send：审批恢复入口发现会话没有可恢复轮 →
+    // 降级续新流（entry = { failureTerminal: "caller" }）；流失败时它必发自己的
+    // 终态 error（APPROVAL_RESUME_FAILED 是这条入口唯一的失败提示）
+    vi.spyOn(internals, "findResumableTurn").mockResolvedValue(null);
+    fakeHooks.stop.mockResolvedValueOnce({ continuation: "继续" });
+    orchestrator.rejectAfterEmit = new Error("boom");
+    // 审批恢复入口的失败面必经一条 warn（「审批恢复续跑失败」）：用例内静音，
+    // 不往测试输出里添噪音（finally 还原——本文件的 beforeEach 只 clear 不 restore）
+    const warn = vi.spyOn(Log, "warn").mockImplementation(() => {});
+    try {
+      await internals.resumeRestoredApproval(
+        {
+          toolCallId: "r-1",
+          sessionId: 1,
+          userId: null,
+          toolName: "bash",
+          argSummary: "bash → git push",
+          messageId: null,
+          argsDigest: null,
+        },
+        true,
+      );
+    } finally {
+      warn.mockRestore();
+    }
+    // 此前是 [error(quiet):UNKNOWN, error:APPROVAL_RESUME_FAILED]——两个终态：
+    // 兜底（closeHeldTurn）不看调用方标记。现在带标记时不发，终态恰一个、
+    // 归调用方（过界之后抛错逃逸的补推早就这么判，见 closeCrossedSend）
+    expect(terminalsOf()).toEqual([
+      { type: "error", errorCode: "APPROVAL_RESUME_FAILED", message: "boom" },
+    ]);
+    expect(
+      terminalsOf().filter((chunk) => chunk.type === "error" && chunk.quiet),
+    ).toEqual([]);
     expect(internals.aborts.has(1)).toBe(false);
   });
 

@@ -448,8 +448,9 @@ interface TurnEmitter {
  * ——现在成立：resumeTurn 的非 RESUME_THREAD_LOST 错误上抛进调用方 catch，
  * RESUME_THREAD_LOST 只在过界前抛出并降级到 send，send 的任何拒绝同样进外层
  * catch。回合包装层与 send() 的 catch 在过界之后抛错逃逸时不替它补推静默的
- * 终态 error（ST4 b 的例外，见 closeCrossedSend）；过界之后被「停止」的补推
- * finish 不受影响（ST4 a）。IPC 入口与被控面入口不传
+ * 终态 error（ST4 b 的例外，见 closeCrossedSend），扣下 finish 之后编排器异常
+ * 逃逸的兜底（closeHeldTurn）同样不发；过界之后被「停止」的补推 finish 不受
+ * 影响（ST4 a）。IPC 入口与被控面入口不传
  */
 interface EntryOptions {
   failureTerminal?: "caller";
@@ -970,22 +971,21 @@ export default class ChatService {
   }
 
   /**
-   * 本流的过界登记（ST4，按中止控制器——一次发送从头到尾同一个）：登记过 =
+   * 本流的过界登记（ST4，按中止控制器——一次发送从头到尾同一个）：在册 =
    * 已向控制端发过 round-end、此后还没有终态下发。终态一经下发即清登记（见
    * turnEmitter），所以同一次发送里不会出现第二个补推的终态；本流在过界
-   * 之后抛错逃逸或被「停止」时据此补推终态（closeCrossedSend / emitHeldFinish）
+   * 之后抛错逃逸或被「停止」时据此补推终态（closeCrossedSend / emitHeldFinish），
+   * 扣下 finish 后编排器异常逃逸的兜底（closeHeldTurn）推完终态同样清它
    */
-  private readonly crossings = new WeakMap<
-    AbortController,
-    { crossed: boolean }
-  >();
+  private readonly crossings = new WeakSet<AbortController>();
 
   /**
    * 失败终态由调用方发的入口登记（Ruling P-8，按中止控制器——按流隔离：
    * resumeRestoredApproval 是 fire-and-forget，会与别的会话的普通发送在时间上
    * 重叠，不能是实例级布尔）：在册 = 这条流的失败终态归调用方，回合包装层与
-   * send() 的 catch 过界之后不替它补推静默的终态 error（见 closeCrossedSend）；
-   * 只影响过界之后抛错逃逸这一处，补推 finish 不看它
+   * send() 的 catch 过界之后不替它补推静默的终态 error（见 closeCrossedSend），
+   * 扣下 finish 之后编排器异常逃逸的兜底（closeHeldTurn）也不发；只影响这两处
+   * 补推 error 的地方，补推 finish 不看它
    */
   private readonly callerTerminals = new WeakSet<AbortController>();
 
@@ -999,13 +999,13 @@ export default class ChatService {
   }
 
   /** 过界（ST2 / ST3）：登记本流已过界并推 round-end——一次发送里的一轮到头
-   *  了、后面还有轮次；同一流再次过界只是刷新登记 */
+   *  了、后面还有轮次；同一流再次过界时登记已在（WeakSet，add 幂等） */
   private emitRoundEnd(
     sessionId: number,
     abort: AbortController,
     reason: RoundEndReason,
   ): void {
-    this.crossings.set(abort, { crossed: true });
+    this.crossings.add(abort);
     this.emit(sessionId, { type: "round-end", reason });
   }
 
@@ -2941,7 +2941,8 @@ export default class ChatService {
    * 编排器的发射口经 turnEmitter（ST 五步判定）：静默轮 / 发送前自动压缩的
    * 摘要轮不发自己的终态，将续跑的轮次不发 finish——终态由回合包装层按事实
    * 收口（过界 + 按 finishHeld 补推）；编排器在 finish 被扣下之后异常逃逸
-   * （生产不可达）由 catch 兜底补推带 quiet 的终态 error（见 closeHeldTurn）
+   * （生产不可达）由 catch 兜底补推带 quiet 的终态 error（见 closeHeldTurn；
+   * 失败终态归调用方的入口除外）
    */
   private async runTurn(
     sessionId: number,
@@ -3081,7 +3082,10 @@ export default class ChatService {
    * 自吞错的 turnEnd），但「过界之后一定有终态」的不变量不依赖这一点：扣留
    * 在册就补推一条带 quiet 的终态 error 并复位扣留登记；终态一经下发，本流的
    * 过界登记作废（上一轮已过界的续跑轮走到这里时，包装层的 catch 不再补推
-   * 第二个）。没扣下则什么都不发——形态不变
+   * 第二个）。本流的失败终态归调用方（callerTerminals 在册，见 EntryOptions）
+   * 则什么都不发——调用方必发自己的那条（审批恢复入口的
+   * APPROVAL_RESUME_FAILED），与过界之后抛错逃逸的补推同判（closeCrossedSend）。
+   * 没扣下也不发——形态不变
    */
   private closeHeldTurn(
     sessionId: number,
@@ -3089,7 +3093,7 @@ export default class ChatService {
     held: { finish: boolean },
     error: unknown,
   ): void {
-    if (!held.finish) return;
+    if (!held.finish || this.callerTerminals.has(abort)) return;
     held.finish = false;
     this.crossings.delete(abort);
     this.emit(sessionId, quietErrorChunk(error));

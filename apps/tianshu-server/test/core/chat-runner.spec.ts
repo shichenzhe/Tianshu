@@ -20,6 +20,8 @@ import {
   type TurnEndRecord,
 } from '@tianshu/core/dist/session-transcript';
 import { ChatRunnerService } from 'src/core/chat-runner.service';
+import * as chatStreamOrchestrator from 'src/core/chat/chat-stream-orchestrator';
+import type { HookService } from 'src/core/hooks/hook.service';
 import { SessionTranscriptService } from 'src/core/session-transcript.service';
 import { SessionRepository } from 'src/modules/session/session.repository';
 import {
@@ -1884,5 +1886,191 @@ describe('ChatRunnerService 审批挂起持久化（A1 批 Task 5）', () => {
     const repo = new SessionRepository(db.prisma);
     await repo.delete(session.id);
     expect(await db.prisma.approvalPending.count()).toBe(0);
+  }, 15_000);
+});
+
+/**
+ * 扣下 finish 之后编排器异常逃逸的兜底（closeHeldTurn——桌面 chat.service 同名
+ * 同义；一次发送一次终态 ST 的收口）：真编排器推完终态 chunk 之后只剩 return，
+ * 这条路径生产不可达，但「过界之后一定有终态」的不变量不依赖这一点——被扣的
+ * finish 此时没人补（回合包装层的补推只对已登记的过界动手），不兜底就是零终态。
+ * 编排器换成「onStreamEnd → evaluateStop → 推 finish → 抛错」的替身（桌面
+ * tests/ai/chat-hooks.test.ts 的 rejectAfterEmit 同款）；Stop 评估经 hook 门面
+ * 替身给出续跑指令（finish 才会被发射口扣下）。真临时库——run 的落库段照常
+ */
+describe('ChatRunnerService 扣下 finish 之后编排器异常逃逸的兜底（closeHeldTurn，桌面同构）', () => {
+  let db: TestDb;
+  let dirs: TestDirs;
+
+  beforeAll(async () => {
+    db = await createTestDb();
+    dirs = makeDirs('tianshu-chat-held-');
+  }, 120_000);
+
+  afterAll(async () => {
+    await db.cleanup();
+    dirs.cleanup();
+  });
+
+  // 编排器替身挂在模块出口上（jest.spyOn）：每条用例后还原
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  /** 一次发送收到的「终态与过界」序列（桌面 chat-hooks 的 marks 同款）：
+   *  round-end:原因 / finish / error[(quiet)]:码——增量与其它类型不出现 */
+  const marksOf = (chunks: ChatStreamChunk[]): string[] =>
+    chunks.flatMap((chunk) => {
+      if (chunk.type === 'round-end') {
+        return [`round-end:${chunk.reason}`];
+      }
+      if (chunk.type === 'finish') {
+        return ['finish'];
+      }
+      return chunk.type === 'error'
+        ? [`error${chunk.quiet ? '(quiet)' : ''}:${chunk.errorCode}`]
+        : [];
+    });
+
+  /** 编排器替身：收尾序列 = onStreamEnd → evaluateStop（未中止时）→ 推 finish
+   *  （经服务层发射口——将续跑的轮次在那里按 ST3 扣下）→ rejectAfterEmit 非空
+   *  即抛出（真身不可达：推完终态 chunk 之后只剩 return）。不交回回合结局 */
+  const stubOrchestrator = () => {
+    const stub = { rejectAfterEmit: null as null | Error };
+    jest
+      .spyOn(chatStreamOrchestrator, 'streamAndPersist')
+      .mockImplementation(
+        async (sessionId, _userId, abort, options, _resume, deps) => {
+          deps.onStreamEnd(sessionId);
+          if (deps.evaluateStop && !abort.signal.aborted) {
+            await deps.evaluateStop();
+          }
+          options.onChunk?.({ type: 'finish' });
+          if (stub.rejectAfterEmit) throw stub.rejectAfterEmit;
+          return undefined as never;
+        },
+      );
+    return stub;
+  };
+
+  /** 让 finish 被扣下的最小 hook 门面替身（桌面 chat-hooks.test.ts 的 fakeHooks
+   *  同款——只有服务层用到的六个面）：stop 回续跑指令 = 这一轮的 finish 被扣下。
+   *  异步面一律 `Promise.resolve`（本仓 eslint 开 require-await，无 await 的
+   *  async 箭头是 error） */
+  const makeHooks = () => {
+    const stop = jest.fn((): Promise<{ continuation: string } | null> =>
+      Promise.resolve(null),
+    );
+    const hooks = {
+      stop,
+      lastAssistantId: jest.fn(() => Promise.resolve(null)),
+      residentContext: jest.fn(() => undefined),
+      onTurnStart: jest.fn(() => Promise.resolve(undefined)),
+      systemMessage: jest.fn(),
+      userPromptSubmit: jest.fn(() => Promise.resolve({})),
+    };
+    return { stop, hooks: hooks as unknown as HookService };
+  };
+
+  /** 带上 hook 门面替身直构 runner（夹具的 makeRunner 不带 hook 面）——编排器
+   *  是替身，模型不会被调用 */
+  const makeHeldRunner = (hooks: HookService) =>
+    new ChatRunnerService(
+      db.prisma,
+      {
+        modelFactory: () => new ScriptedChatModel([]),
+        config: () => ({
+          dataRoot: dirs.dataRoot,
+          allowDangerousTools: false,
+          deleteProtection: true,
+          accessMode: 'default',
+        }),
+      },
+      undefined,
+      hooks,
+    );
+
+  /** 跑一次发送并收集 chunk 流；编排器抛出的错误原样上抛到调用方 */
+  const runAndCollect = async (
+    runner: ChatRunnerService,
+    sessionId: number,
+    entry?: { failureTerminal?: 'caller' },
+  ) => {
+    const chunks: ChatStreamChunk[] = [];
+    await expect(
+      runner.run(
+        {
+          sessionId,
+          content: '写文章',
+          onChunk: (chunk) => chunks.push(chunk),
+        },
+        entry,
+      ),
+    ).rejects.toThrow('boom');
+    return chunks;
+  };
+
+  it('普通入口：编排器扣下 finish 之后异常逃逸——兜底补推带 quiet 的终态 error，终态恰一个（不兜底就是零终态）', async () => {
+    const { session } = await seedSession(db, dirs);
+    const sessionId = session.id;
+    const { hooks, stop } = makeHooks();
+    stop.mockResolvedValueOnce({ continuation: '继续' });
+    const runner = makeHeldRunner(hooks);
+    stubOrchestrator().rejectAfterEmit = new Error('boom');
+    const chunks = await runAndCollect(runner, sessionId);
+    // 这一轮的 finish 已按续跑扣下、还没过界（包装层的补推只对已登记的过界
+    // 动手）——被扣的终态由 runTurn 的 catch 兜底，控制端收到的终态恰一个
+    expect(marksOf(chunks)).toEqual(['error(quiet):UNKNOWN']);
+    expect(chunks).toEqual([
+      { type: 'error', errorCode: 'UNKNOWN', message: 'boom', quiet: true },
+    ]);
+    expect(runner.stop(sessionId)).toBe(false);
+  }, 15_000);
+
+  it('带调用方标记的入口 run(options, { failureTerminal: "caller" })：同场景不补推——流里没有任何终态（终态由调用方发：审批恢复入口的 APPROVAL_RESUME_FAILED）', async () => {
+    const { session } = await seedSession(db, dirs);
+    const sessionId = session.id;
+    const { hooks, stop } = makeHooks();
+    stop.mockResolvedValueOnce({ continuation: '继续' });
+    const runner = makeHeldRunner(hooks);
+    stubOrchestrator().rejectAfterEmit = new Error('boom');
+    const chunks = await runAndCollect(runner, sessionId, {
+      failureTerminal: 'caller',
+    });
+    // 带标记的入口在流失败时必发自己的终态 error（APPROVAL_RESUME_FAILED 是
+    // 它唯一的失败提示）：兜底若不看标记就是 [error(quiet), 调用方的
+    // APPROVAL_RESUME_FAILED] 两个终态（桌面修前的形态）。本用例没有调用方
+    // 替身——钉服务层一个终态都不发，尤其没有带 quiet 的 error
+    expect(chunks.filter((chunk) => chunk.type === 'error')).toEqual([]);
+    expect(marksOf(chunks)).toEqual([]);
+    expect(runner.stop(sessionId)).toBe(false);
+  }, 15_000);
+
+  it('对照：上一轮已过界的续跑轮走到这里——兜底终态下发时过界登记作废，包装层的 catch 不再补推第二个，终态总数不变（仍恰一个）', async () => {
+    const { session } = await seedSession(db, dirs);
+    const sessionId = session.id;
+    const { hooks, stop } = makeHooks();
+    const stub = stubOrchestrator();
+    // 首轮正常收尾（finish 扣下、过界）；续跑轮评估 Stop 时上抛就位——推完
+    // finish（扣下）之后异常逃逸
+    stop
+      .mockResolvedValueOnce({ continuation: '继续' })
+      .mockImplementationOnce(() => {
+        stub.rejectAfterEmit = new Error('boom');
+        return Promise.resolve({ continuation: '再继续' });
+      });
+    const runner = makeHeldRunner(hooks);
+    const chunks = await runAndCollect(runner, sessionId);
+    // 兜底终态与过界补推不重叠：[round-end, error(quiet)]——恰一个终态
+    expect(marksOf(chunks)).toEqual([
+      'round-end:continuation',
+      'error(quiet):UNKNOWN',
+    ]);
+    expect(
+      chunks.filter(
+        (chunk) => chunk.type === 'finish' || chunk.type === 'error',
+      ),
+    ).toHaveLength(1);
+    expect(runner.stop(sessionId)).toBe(false);
   }, 15_000);
 });

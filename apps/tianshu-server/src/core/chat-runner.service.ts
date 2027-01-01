@@ -333,9 +333,10 @@ type RoundEndReason = Extract<ChatStreamChunk, { type: 'round-end' }>['reason'];
 
 /**
  * 静默终态 error（quiet：控制端照常收尾流态、不弹通用错误——原因由随后的
- * notice 说明，或发起端另有 session.error）：摘要轮编排器抛错后的补发（CH1）
- * 与过界之后本流抛错逃逸的补推（ST4 b）共用；与同一轮 notice 的详情共用一处
- * 取文本（非 Error 但带字符串 message 的对象不写成 [object Object]）
+ * notice 说明，或发起端另有 session.error）：摘要轮编排器抛错后的补发（CH1）、
+ * 过界之后本流抛错逃逸的补推（ST4 b）与扣下 finish 后编排器异常逃逸的兜底
+ * （closeHeldTurn，生产不可达）共用；与同一轮 notice 的详情共用一处取文本
+ * （非 Error 但带字符串 message 的对象不写成 [object Object]）
  */
 function quietErrorChunk(error: unknown): ChatStreamChunk {
   return {
@@ -1502,8 +1503,8 @@ export class ChatRunnerService implements OnModuleInit {
 
   /** 三刀（OM-S4d）依赖面：运行态窄面 + this.run 续跑回调（入口标记
    *  failureTerminal: "caller"——审批恢复续跑的流拒绝时调用方必发
-   *  APPROVAL_RESUME_FAILED，过界之后包装层不再补推 quiet error，见
-   *  callerTerminals） */
+   *  APPROVAL_RESUME_FAILED，过界之后的补推与扣下 finish 之后的兜底都不推
+   *  quiet error，见 callerTerminals） */
   private approvalDeps(): ChatApprovalResumeDeps {
     return {
       prisma: this.prisma,
@@ -1575,26 +1576,24 @@ export class ChatRunnerService implements OnModuleInit {
   }
 
   /**
-   * 本流的过界登记（ST4，按中止控制器——一次发送从头到尾同一个）：登记过 =
+   * 本流的过界登记（ST4，按中止控制器——一次发送从头到尾同一个）：在册 =
    * 已向控制端推过 round-end、此后还没有终态下发。终态一经下发即清登记（见
    * turnEmitter），所以同一次发送里不会出现第二个补推的终态；本流在过界之后
-   * 抛错逃逸或被「停止」时据此补推终态（closeCrossedSend / emitHeldFinish）
+   * 抛错逃逸或被「停止」时据此补推终态（closeCrossedSend / emitHeldFinish），
+   * 扣下 finish 后编排器异常逃逸的兜底（closeHeldTurn）推完终态同样清它
    */
-  private readonly crossings = new WeakMap<
-    AbortController,
-    { crossed: boolean }
-  >();
+  private readonly crossings = new WeakSet<AbortController>();
 
   /**
    * 调用方自己必发终态的入口登记（终审修复波 B1，裁定 P-8；与 crossings 同键
-   * ——不并进 crossings 的值对象：emitRoundEnd 会整值覆盖）：审批恢复续跑
-   * 经 deps.run 进 run，流拒绝时调用方（resumeRestoredApproval）必发
-   * APPROVAL_RESUME_FAILED——它是这条入口唯一的失败提示（不经
-   * SessionService、没有 session.error；压掉它等于失败静默）。登记过的流在
-   * 过界之后抛错逃逸，包装层不补推 quiet error（closeCrossedSend），否则
-   * 控制端收到两个终态（ST1）。标记只在「已过界」时有区别：没过界的失败
-   * 形态不变（包装层本来就不补推）；被「停止」的 finish 补推（emitHeldFinish）
-   * 不看标记——那条终态调用方不发
+   * 但不并进去——crossings 在终态一经下发即清，本登记跟控制器走、不随终态
+   * 清除）：审批恢复续跑经 deps.run 进 run，流拒绝时调用方
+   * （resumeRestoredApproval）必发 APPROVAL_RESUME_FAILED——它是这条入口唯一的
+   * 失败提示（不经 SessionService、没有 session.error；压掉它等于失败静默）。
+   * 登记过的流不补推 quiet error——过界之后抛错逃逸的补推（closeCrossedSend）
+   * 与扣下 finish 之后编排器异常逃逸的兜底（closeHeldTurn）同判：补推就是
+   * 两个终态（ST1）。被「停止」的 finish 补推（emitHeldFinish）不看标记——
+   * 那条终态调用方不发
    */
   private readonly callerTerminals = new WeakSet<AbortController>();
 
@@ -1609,13 +1608,13 @@ export class ChatRunnerService implements OnModuleInit {
   }
 
   /** 过界（ST3）：登记本流已过界并推 round-end——一次发送里的一轮到头了、
-   *  后面还有轮次；同一流再次过界只是刷新登记 */
+   *  后面还有轮次；同一流再次过界时登记已在（WeakSet，add 幂等） */
   private emitRoundEnd(
     abort: AbortController,
     onChunk: OnChunk | undefined,
     reason: RoundEndReason,
   ): void {
-    this.crossings.set(abort, { crossed: true });
+    this.crossings.add(abort);
     onChunk?.({ type: 'round-end', reason });
   }
 
@@ -1628,7 +1627,8 @@ export class ChatRunnerService implements OnModuleInit {
    * 裁定 P-8）：带「调用方自己必发终态」标记的入口（审批恢复续跑，见
    * callerTerminals）只清登记、不补推——调用方在流拒绝时必发
    * APPROVAL_RESUME_FAILED，补推就是两个终态；登记照清，所以同一次发送
-   * 里也不会再有第二个补推的终态。标记只在「已过界」时有区别
+   * 里也不会再有第二个补推的终态。没过界的失败不经这里——扣下 finish 之后
+   * 编排器异常逃逸的兜底见 closeHeldTurn（对标记同判）
    */
   private closeCrossedSend(
     abort: AbortController,
@@ -1724,7 +1724,8 @@ export class ChatRunnerService implements OnModuleInit {
     let heldFinish = false;
     // ST4 (b)：过界之后本流抛错逃逸（续跑轮的预检段——装配 / 模型构造）——补推
     // 一条带 quiet 的终态 error 再原样上抛；没过界（首轮就抛错）则什么都不发。
-    // 抛错的这一轮没有未补的 finish：扣下 finish 的那一轮只会 resolve（见 runTurn）
+    // 抛错的这一轮若有被扣下未补的 finish，已由 runTurn 的 catch 兜底
+    // （closeHeldTurn）——兜底推完终态即清过界登记，这里不会再补推第二个
     try {
       for (let continuations = 0; ; continuations += 1) {
         const stop = this.hooks
@@ -1853,8 +1854,10 @@ export class ChatRunnerService implements OnModuleInit {
    * 为 undefined 只出现在编排器替身不交回结局的测试里）与本轮 finish 确被
    * 扣下的事实（finishHeld）。编排器的 chunk 出口是包过一层的 turnEmitter
    * （ST 判定）：静默轮什么都不发，将续跑的轮次不发 finish——终态由回合包装
-   * 层按事实收口（过界 + 按 finishHeld 补推）。压缩摘要轮用 summary 视图的
-   * 快路径（带摘要请求，CH9）
+   * 层按事实收口（过界 + 按 finishHeld 补推）；编排器在 finish 被扣下之后异常
+   * 逃逸（生产不可达）由 catch 兜底补推带 quiet 的终态 error（见 closeHeldTurn，
+   * 失败终态归调用方的入口除外）。压缩摘要轮用 summary 视图的快路径（带摘要
+   * 请求，CH9）
    */
   private async runTurn(
     sessionId: number,
@@ -1890,9 +1893,9 @@ export class ChatRunnerService implements OnModuleInit {
     // 发射口（ST 判定，见 turnEmitter）：Stop 评估要求续跑（continuation 有值）
     // 且发射时未被「停止」的轮次不发 finish——扣下的事实经 held 交回给回合包装
     // 层；首步溢出暂挂轮的 stop() / fail() 也经这里。扣下只发生在编排器 finally
-    // 的最后一条语句（推终态 chunk）——其后只有 return，所以 finish 一旦扣下，
-    // 本函数只会 resolve、交回 finishHeld（不存在「扣下之后又 reject、被扣的
-    // finish 丢失」的路径）
+    // 的最后一条语句（推终态 chunk）——其后只有 return，所以生产里 finish 一旦
+    // 扣下，本函数只会 resolve、交回 finishHeld；编排器在那之后异常逃逸（生产
+    // 不可达）由 catch 兜底（closeHeldTurn），不变量不依赖这一点
     const emitter = this.turnEmitter(
       abort,
       options,
@@ -1952,8 +1955,32 @@ export class ChatRunnerService implements OnModuleInit {
           sessionId,
           error instanceof Error ? error.message : String(error),
         );
+        this.closeHeldTurn(abort, options.onChunk, emitter.held, error);
         throw error;
       });
+  }
+
+  /**
+   * 扣下 finish 之后编排器异常逃逸的兜底（ST4，桌面 chat.service 同名同义）：
+   * 被扣的 finish 已不会有人补——回合包装层的 catch 只对已登记的过界动手，
+   * 首轮走到这里时还没发过 round-end——不补就是零终态。生产不可达（编排器
+   * 推完终态 chunk 之后只剩 return），但「过界之后一定有终态」的不变量不依赖
+   * 这一点：扣留在册就补推一条带 quiet 的终态 error 并复位扣留登记；终态一经
+   * 下发，本流的过界登记作废（上一轮已过界的续跑轮走到这里时，包装层的 catch
+   * 不再补推第二个）。本流的失败终态归调用方（callerTerminals 在册）则什么都
+   * 不发——调用方必发自己的那条（审批恢复续跑的 APPROVAL_RESUME_FAILED），与
+   * 过界之后抛错逃逸的补推同判（closeCrossedSend）。没扣下也不发——形态不变
+   */
+  private closeHeldTurn(
+    abort: AbortController,
+    onChunk: OnChunk | undefined,
+    held: { finish: boolean },
+    error: unknown,
+  ): void {
+    if (!held.finish || this.callerTerminals.has(abort)) return;
+    held.finish = false;
+    this.crossings.delete(abort);
+    onChunk?.(quietErrorChunk(error));
   }
 
   /** 四刀（OM-S4e）依赖面：组装/工具集/落库回调 + aborts/approvals 运行态窄面。

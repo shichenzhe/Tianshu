@@ -738,7 +738,12 @@
     "stepCategory": "第 {{step}} 步 · {{category}}",
     "runLevel": "运行异常",
     "openInEditor": "在编辑器里看这一步",
-    "copy": "复制错误信息"
+    "copy": "复制错误信息",
+    "diagnoseButton": "AI 解释",
+    "diagnosing": "生成中…",
+    "diagnosisTitle": "AI 诊断",
+    "diagnosisCollapse": "收起",
+    "diagnosisExpand": "展开"
   },
   "runView": {
     "title": "运行 #{{id}}",

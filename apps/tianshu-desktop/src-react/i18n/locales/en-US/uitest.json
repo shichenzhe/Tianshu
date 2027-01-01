@@ -738,7 +738,12 @@
     "stepCategory": "Step {{step}} · {{category}}",
     "runLevel": "Run error",
     "openInEditor": "View this step in the editor",
-    "copy": "Copy error message"
+    "copy": "Copy error message",
+    "diagnoseButton": "Explain with AI",
+    "diagnosing": "Diagnosing…",
+    "diagnosisTitle": "AI diagnosis",
+    "diagnosisCollapse": "Collapse",
+    "diagnosisExpand": "Expand"
   },
   "runView": {
     "title": "Run #{{id}}",

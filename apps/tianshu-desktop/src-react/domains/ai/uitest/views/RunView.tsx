@@ -49,6 +49,10 @@
  *   「正在发起」在 finally 里组件仍挂载才清。
  * - 「让 AI 修复」照旧详情页 handleHeal：buildHealPrompt 写 sessionStorage，
  *   跳 /module/ai/new（标题行与错误摘要卡两处入口同一个动作）。
+ * - 「AI 解释」（uitest AI 判定批 3，AJ18/AJ20/AJ21）：错误摘要卡第四个按
+ *   钮，触发与在途守卫在 use-diagnose（Set 键 runId；成功只失效本页的
+ *   ["uitest","run",runId]——runGet 重取带新 diagnosisText 上屏，单一数据
+ *   源），失败 toast 原因；结论区诊断非空才渲染（run.diagnosisText 透传）。
  */
 import { useEffect, useMemo, useRef, useState, type JSX } from "react";
 import { useTranslation } from "react-i18next";
@@ -84,6 +88,7 @@ import {
   StepListPane,
   type StepCounts,
 } from "../components/run-viewer/step-list-pane";
+import { useDiagnose } from "../hooks/use-diagnose";
 import { useHealLaunch } from "../hooks/use-heal";
 import { useRunFrames, useRunStartedFollow } from "../hooks/use-run-observe";
 import { stepScreenshotsEnabled } from "../lib/case-config";
@@ -380,6 +385,8 @@ function RunDetailPane({
   caseMissing,
   canSuggestConfig,
   onHeal,
+  onDiagnose,
+  diagnosing,
 }: {
   run: UitestRunRow;
   steps: UitestStepRow[];
@@ -397,6 +404,10 @@ function RunDetailPane({
   /** 劝不劝开（私有行才劝；团队只读行改不了配置——V-08 / 复审补修 S-3） */
   canSuggestConfig: boolean;
   onHeal: () => void;
+  /** 「AI 解释」：触发与在途守卫在页面层的 use-diagnose（AJ18/AJ20） */
+  onDiagnose: () => void;
+  /** 诊断在途（这次运行的「AI 解释」进行中） */
+  diagnosing: boolean;
 }): JSX.Element {
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2">
@@ -406,6 +417,9 @@ function RunDetailPane({
         firstFailed={firstFailedStep(groups)}
         caseId={caseId}
         onHeal={onHeal}
+        diagnosis={run.diagnosisText ?? null}
+        onDiagnose={onDiagnose}
+        diagnosing={diagnosing}
       />
       {group !== null && (
         <div className="flex min-h-0 flex-1 flex-col">
@@ -452,6 +466,9 @@ function RunPage({
     run.totalSteps,
   );
   const rerun = useRerun(run.caseId);
+  // 「AI 解释」（AJ18/AJ20）：入口守卫（Set 键 runId）、失效与失败 toast 都在
+  // use-diagnose——页面只接线：按 run.id 触发、按 diagnosingIds 判在途
+  const { diagnose, diagnosingIds } = useDiagnose(run.caseId);
   const caseRow = caseQuery.data ?? null;
   // 用例查到 null = 已删除（标题行与下面的开关三态共用这一条判据）
   const caseMissing = caseQuery.isSuccess && caseQuery.data === null;
@@ -505,6 +522,8 @@ function RunPage({
           caseMissing={caseMissing}
           canSuggestConfig={canSuggestConfig}
           onHeal={heal}
+          onDiagnose={() => void diagnose(run.id)}
+          diagnosing={diagnosingIds.includes(run.id)}
         />
       </div>
     </>

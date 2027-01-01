@@ -9,13 +9,23 @@
  * - 三个按钮：「让 AI 修复」（仅 failed 且用例在——回调 onHeal）、「在编辑器
  *   里看这一步」（链到 /module/ai/uitest/case/:id?edit=1&step=N，仅有失败步
  *   且用例在）、「复制错误信息」（标题 / 原因 / 运行级错误各一行拼进剪贴板，
- *   同一句只留第一次出现的；成功后文案换成「已复制」）。
+ *   同一句只留第一次出现的；成功后文案换成「已复制」）；
  * - 原因的退路：失败步的 detail 为 null 时用 run.error，两者皆空不出原因行；
  *   run.error 是空串时不出「错误信息」区。
+ * - AI 判定批 3（AJ20/AJ21，2027-01-01）：第四个按钮「AI 解释」——不在途时
+ *   回调 onDiagnose、在途换「生成中…」并带 aria-disabled（入口守卫在
+ *   use-diagnose，照批量条先例不用原生 disabled）；结论区 diagnosis 非空才
+ *   渲染（页面透传 run.diagnosisText），标题行可收放、缺省展开。
  * MemoryRouter 供链接；useCopyText 用 vi.mock 换成记调用的桩（tests/ai
  * code-block 先例）；真实 i18n（zh-CN）据成品文案断言。
  */
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -82,6 +92,10 @@ function renderCard(overrides: Partial<ErrorSummaryCardProps> = {}) {
     firstFailed: FIRST_FAILED,
     caseId: 12,
     onHeal: NOOP,
+    // 批3（AJ20/AJ21）：AI 解释按钮与结论区的缺省——失败路径安静
+    diagnosis: null,
+    onDiagnose: NOOP,
+    diagnosing: false,
     ...overrides,
   };
   return render(
@@ -113,7 +127,7 @@ describe("ErrorSummaryCard（DR 批2 Task 6，DR32）", () => {
     expect(screen.queryByText("错误信息")).toBeNull();
   });
 
-  it("三个按钮：「让 AI 修复」回调 onHeal；「在编辑器里看这一步」链到 /module/ai/uitest/case/12?edit=1&step=2；「复制错误信息」把标题、原因、运行级错误拼进 clipboard", () => {
+  it("「让 AI 修复」回调 onHeal；「在编辑器里看这一步」链到 /module/ai/uitest/case/12?edit=1&step=2；「复制错误信息」把标题、原因、运行级错误拼进 clipboard", () => {
     const onHeal = vi.fn();
     renderCard({
       run: runRow({ error: RUN_ERROR }),
@@ -247,5 +261,55 @@ describe("ErrorSummaryCard（DR 批2 Task 6，DR32）", () => {
     expect(screen.getByTestId("run-copy-error").textContent).toBe(
       "复制错误信息",
     );
+  });
+
+  it("批3（AJ20）：diagnosis 非空 → 结论区渲染「AI 诊断」标题与诊断文本；点标题收起、再点展开", () => {
+    const diagnosis =
+      "1. 登录按钮未出现在页面。2. 可能是路由守卫拦截了跳转。3. 建议检查跳转参数。";
+    renderCard({ diagnosis });
+    const block = screen.getByTestId("diagnosis-block");
+    expect(block.textContent).toContain("AI 诊断");
+    expect(block.textContent).toContain(diagnosis);
+    const header = within(block).getByRole("button");
+    // 缺省展开：可访问名是收起的动作（「收起」）
+    expect(header.getAttribute("aria-label")).toBe("收起");
+    fireEvent.click(header);
+    expect(block.textContent).not.toContain(diagnosis);
+    expect(header.getAttribute("aria-label")).toBe("展开");
+    // 再点回来：文本重新在场
+    fireEvent.click(header);
+    expect(block.textContent).toContain(diagnosis);
+  });
+
+  it("批3（AJ21）：diagnosis 空或 null → 不渲染结论区（失败路径安静）", () => {
+    renderCard();
+    expect(screen.queryByTestId("diagnosis-block")).toBeNull();
+    expect(screen.queryByText("AI 诊断")).toBeNull();
+    cleanup();
+    // 空串同 null：不出只有标题的空结论区
+    renderCard({ diagnosis: "" });
+    expect(screen.queryByTestId("diagnosis-block")).toBeNull();
+    expect(screen.queryByText("AI 诊断")).toBeNull();
+    // 卡片其余部分照常
+    expect(screen.getByTestId("run-error-title").textContent).toBe(
+      "第 3 步 · 选择器未命中",
+    );
+  });
+
+  it("批3：diagnosing=true → 按钮换「生成中…」并带 aria-disabled；不在途时是「AI 解释」、点击回调 onDiagnose", () => {
+    const onDiagnose = vi.fn();
+    const { unmount } = renderCard({ onDiagnose });
+    const button = screen.getByTestId("diagnose-button");
+    expect(button.textContent).toContain("AI 解释");
+    expect(button.getAttribute("aria-disabled")).not.toBe("true");
+    fireEvent.click(button);
+    expect(onDiagnose).toHaveBeenCalledTimes(1);
+    unmount();
+
+    renderCard({ onDiagnose, diagnosing: true });
+    const busy = screen.getByTestId("diagnose-button");
+    expect(busy.textContent).toContain("生成中…");
+    expect(busy.textContent).not.toContain("AI 解释");
+    expect(busy.getAttribute("aria-disabled")).toBe("true");
   });
 });

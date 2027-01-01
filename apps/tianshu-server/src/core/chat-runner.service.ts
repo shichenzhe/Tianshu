@@ -35,6 +35,7 @@ import {
 import path from 'node:path';
 import fs from 'node:fs';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
+import type { Prisma, SessionRecord } from '@prisma/client';
 // 值导入（非 import type）：Nest DI 按 emitDecoratorMetadata 解析构造参数，
 // type-only 导入会退化为 Function 导致 ChatCoreModule 装配失败
 import { PrismaService } from 'src/commons/database/prisma.service';
@@ -358,6 +359,16 @@ interface OverflowRecovery {
   held: NonNullable<TurnResult['overflowHeld']>;
 }
 
+/** 删尾是否覆盖压缩点（PD1-1，桌面 truncateAfterAndStream 的 clearsCompact
+ *  同义）：压缩点在、且落在被删的行里才清压缩态——删尾在压缩点之后时摘要、
+ *  压缩点、保留窗口都不动 */
+function clearsCompaction(
+  compactedUpToId: number | null,
+  deletedIds: readonly number[],
+): boolean {
+  return compactedUpToId !== null && deletedIds.includes(compactedUpToId);
+}
+
 /** Nest 注入 token（缺席时构造缺省依赖，直连单测无需装配） */
 export const CHAT_RUNNER_DEPS = Symbol('CHAT_RUNNER_DEPS');
 
@@ -647,7 +658,8 @@ export class ChatRunnerService implements OnModuleInit {
    * 重新生成（mirror ChatService.regenerate 无头版）：定位目标 assistant
    * 消息（messageId 缺省=最后一条）→ 删除其自身及之后全部 → 原位重跑
    * （streamAndPersist 直接吃库内历史——不新增 user 行，与本地语义一致：
-   * 删除保留边界(含)之后全部，重跑其前最近一轮 user 输入）
+   * 删除保留边界(含)之后全部，重跑其前最近一轮 user 输入）。被删的尾部连
+   * 压缩点一起删掉时清压缩态（PD1，桌面 truncateAfterAndStream 同构）
    */
   async regenerate(options: {
     sessionId: number;
@@ -698,10 +710,22 @@ export class ChatRunnerService implements OnModuleInit {
       if (targetId == null) {
         throw new Error('NOTHING_TO_REGENERATE');
       }
-      await this.prisma.messageRecord.deleteMany({
-        where: { sessionId: options.sessionId, id: { gte: targetId } },
-      });
-      // TR：删尾留痕——显式 truncate（保留边界 = 目标 assistant 之前最近一条 user）
+      // 被删的尾部（id ≥ 目标行）；压缩点落在其中才清压缩态（PD1-1，判定
+      // 单次算定——留痕入参与清态行为同源一值）
+      const deletedIds = rows
+        .filter((row) => row.id >= targetId)
+        .map((row) => row.id);
+      const clears = clearsCompaction(session.compactedUpToId, deletedIds);
+      // 删行与清态同一个事务（PD1-3）：删行成功、清态之前崩溃不会留下
+      // 「压缩点指向已删行」
+      await this.prisma.$transaction([
+        this.prisma.messageRecord.deleteMany({
+          where: { sessionId: options.sessionId, id: { gte: targetId } },
+        }),
+        ...(clears ? [this.clearCompaction(options.sessionId)] : []),
+      ]);
+      // TR：删尾留痕——显式 truncate（保留边界 = 目标 assistant 之前最近一条
+      // user）；清态时入参带 compactTrigger、紧随补一条幂等的压缩边界（PD1-4）
       void this.transcripts?.recordTruncate(options.sessionId, {
         reason: 'regenerate',
         keepUpToMessageId:
@@ -709,10 +733,12 @@ export class ChatRunnerService implements OnModuleInit {
             .filter((row) => row.id < targetId && row.role === 'user')
             .map((row) => row.id)
             .pop() ?? null,
-        deletedMessageIds: rows
-          .filter((row) => row.id >= targetId)
-          .map((row) => row.id),
+        deletedMessageIds: deletedIds,
+        ...(clears ? { compactTrigger: 'clear' as const } : {}),
       });
+      if (clears) {
+        void this.transcripts?.recordCompact(options.sessionId, 'clear');
+      }
       // content 不参与（streamAndPersist 仅消费库内历史）；onChunk 透传
       await this.streamAndPersist(
         options.sessionId,
@@ -735,7 +761,8 @@ export class ChatRunnerService implements OnModuleInit {
   /**
    * 编辑重发（mirror ChatService.editAndResend 无头版）：定位目标 user
    * 消息 → 改写其 blocks 为新文本 → 删除其后全部 → 原位重跑（历史已含
-   * 改写后的 user 行，streamAndPersist 直接消费，不新增行）
+   * 改写后的 user 行，streamAndPersist 直接消费，不新增行）。被删的尾部连
+   * 压缩点一起删掉时清压缩态（PD1，桌面 truncateAfterAndStream 同构）
    */
   async editAndResend(options: {
     sessionId: number;
@@ -776,7 +803,14 @@ export class ChatRunnerService implements OnModuleInit {
         where: { sessionId: options.sessionId, id: { gt: target.id } },
         select: { id: true },
       });
-      // 改写 user 行 + 截断其后（id 升序边界，regenerate 同口径）
+      // 压缩点落在被删尾部才清压缩态（PD1-1，判定单次算定——留痕入参与清态
+      // 行为同源一值）
+      const clears = clearsCompaction(
+        session.compactedUpToId,
+        tail.map((row) => row.id),
+      );
+      // 改写 user 行 + 截断其后（id 升序边界，regenerate 同口径）+ 清态——
+      // 同一个事务（PD1-3）：删行成功、清态之前崩溃不会留下「压缩点指向已删行」
       await this.prisma.$transaction([
         this.prisma.messageRecord.update({
           where: { id: target.id },
@@ -790,14 +824,20 @@ export class ChatRunnerService implements OnModuleInit {
             id: { gt: target.id },
           },
         }),
+        ...(clears ? [this.clearCompaction(options.sessionId)] : []),
       ]);
-      // TR：删尾留痕——显式 truncate + 改写的 user 行以 rev+1 重录
+      // TR：删尾留痕——显式 truncate + 改写的 user 行以 rev+1 重录；清态时
+      // 入参带 compactTrigger、紧随补一条幂等的压缩边界（PD1-4）
       void this.transcripts?.recordTruncate(options.sessionId, {
         reason: 'editAndResend',
         keepUpToMessageId: target.id,
         deletedMessageIds: tail.map((row) => row.id),
         rewrittenMessageId: target.id,
+        ...(clears ? { compactTrigger: 'clear' as const } : {}),
       });
+      if (clears) {
+        void this.transcripts?.recordCompact(options.sessionId, 'clear');
+      }
       await this.streamAndPersist(
         options.sessionId,
         userId,
@@ -814,6 +854,25 @@ export class ChatRunnerService implements OnModuleInit {
       this.releaseAbort(options.sessionId, abort);
       throw error;
     }
+  }
+
+  /**
+   * 清压缩态（PD1-2）：会话行四列一次置空——摘要、压缩点、保留窗口两端
+   * （保留窗口只引用压缩点之前的行，压缩点被删时窗口随之失效，一起清）。
+   * 只构造并返回 PrismaPromise、不在这里 await——放进事务数组里用（PD1-3）
+   */
+  private clearCompaction(
+    sessionId: number,
+  ): Prisma.PrismaPromise<SessionRecord> {
+    return this.prisma.sessionRecord.update({
+      where: { id: sessionId },
+      data: {
+        summary: null,
+        compactedUpToId: null,
+        compactedKeptFromId: null,
+        compactedKeptToId: null,
+      },
+    });
   }
 
   /**

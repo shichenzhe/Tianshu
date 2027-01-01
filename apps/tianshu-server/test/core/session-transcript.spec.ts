@@ -258,6 +258,162 @@ describe('会话记录无头端接线', () => {
     expect(kindsOf(session.id)).toEqual(['send', 'editResend']);
   }, 15000);
 
+  /** 会话行上与压缩态有关的四列（清态断言用） */
+  const compactionStateOf = async (sessionId: number) => {
+    const row = await db.prisma.sessionRecord.findUniqueOrThrow({
+      where: { id: sessionId },
+    });
+    return {
+      summary: row.summary,
+      compactedUpToId: row.compactedUpToId,
+      compactedKeptFromId: row.compactedKeptFromId,
+      compactedKeptToId: row.compactedKeptToId,
+    };
+  };
+
+  it('regenerate：删尾覆盖压缩点 → 压缩态四列清空、truncate 带 compactTrigger clear、落 compact_boundary(clear)', async () => {
+    const { session } = await seedSession(db, dirs);
+    const { runner, transcripts } = makeTranscriptRunner([
+      say('摘要正文'),
+      say('重跑的回答'),
+    ]);
+    const history = await appendCompactableHistory(db, session.id);
+    await runner.compact({ sessionId: session.id });
+    // 取证前置：压缩态在（压缩点 = 摘要那条 assistant 行，落在历史之后）
+    const compacted = await compactionStateOf(session.id);
+    expect(compacted.summary).toContain('摘要正文');
+    expect(compacted.compactedUpToId).not.toBeNull();
+    // compactTrigger 是 recordTruncate 的入参（只给同一次同步落下的压缩边界标
+    // trigger），truncate 记录行本身不带这一键——在门面入参上取证（桌面
+    // chat-truncate-transcript.test 同款）
+    const truncateSpy = jest.spyOn(transcripts, 'recordTruncate');
+
+    // 从压缩点之前的一条 assistant 行起重生成——被删的尾部连摘要行一起删掉
+    await runner.regenerate({
+      sessionId: session.id,
+      messageId: history[1].id,
+    });
+    await transcripts.touch(session.id);
+
+    expect(await compactionStateOf(session.id)).toEqual({
+      summary: null,
+      compactedUpToId: null,
+      compactedKeptFromId: null,
+      compactedKeptToId: null,
+    });
+    expect(truncateSpy).toHaveBeenCalledWith(
+      session.id,
+      expect.objectContaining({
+        reason: 'regenerate',
+        compactTrigger: 'clear',
+      }),
+    );
+    const records = recordsOf(session.id);
+    const truncate = records
+      .filter((record) => record.type === 'truncate')
+      .at(-1) as { reason: string; compactTrigger?: string };
+    expect(truncate).toMatchObject({
+      reason: 'regenerate',
+    });
+    const boundary = records
+      .filter((record) => record.type === 'compact_boundary')
+      .at(-1) as CompactBoundaryRecord;
+    expect(boundary).toMatchObject({ trigger: 'clear' });
+  }, 15000);
+
+  it('editAndResend：删尾覆盖压缩点 → 压缩态四列清空、truncate 带 compactTrigger clear、落 compact_boundary(clear)', async () => {
+    const { session } = await seedSession(db, dirs);
+    const { runner, transcripts } = makeTranscriptRunner([
+      say('摘要正文'),
+      say('新答'),
+    ]);
+    const history = await appendCompactableHistory(db, session.id);
+    await runner.compact({ sessionId: session.id });
+    expect(
+      (await compactionStateOf(session.id)).compactedUpToId,
+    ).not.toBeNull();
+    // compactTrigger 在门面入参上取证（同上一条：truncate 记录行不带这一键）
+    const truncateSpy = jest.spyOn(transcripts, 'recordTruncate');
+
+    // 改写压缩点之前的 user 行——其后全部（含摘要行）被删
+    await runner.editAndResend({
+      sessionId: session.id,
+      messageId: history[2].id,
+      content: '改写后的问题',
+    });
+    await transcripts.touch(session.id);
+
+    expect(await compactionStateOf(session.id)).toEqual({
+      summary: null,
+      compactedUpToId: null,
+      compactedKeptFromId: null,
+      compactedKeptToId: null,
+    });
+    expect(truncateSpy).toHaveBeenCalledWith(
+      session.id,
+      expect.objectContaining({
+        reason: 'editAndResend',
+        compactTrigger: 'clear',
+      }),
+    );
+    const records = recordsOf(session.id);
+    const truncate = records
+      .filter((record) => record.type === 'truncate')
+      .at(-1) as { reason: string; compactTrigger?: string };
+    expect(truncate).toMatchObject({
+      reason: 'editAndResend',
+    });
+    const boundary = records
+      .filter((record) => record.type === 'compact_boundary')
+      .at(-1) as CompactBoundaryRecord;
+    expect(boundary).toMatchObject({ trigger: 'clear' });
+  }, 15000);
+
+  it('regenerate：删尾在压缩点之后 → 摘要与压缩点原样、truncate 不带 compactTrigger、不新增压缩边界', async () => {
+    const { session } = await seedSession(db, dirs);
+    const { runner, transcripts } = makeTranscriptRunner([
+      say('摘要正文'),
+      say('压缩后的回答'),
+      say('重跑的回答'),
+    ]);
+    await appendCompactableHistory(db, session.id);
+    await runner.compact({ sessionId: session.id });
+    // 压缩之后再聊一轮——最后一次重新生成删的是这一轮的回答，不动摘要行
+    await runner.run({ sessionId: session.id, content: '压缩后的问题' });
+    const before = await compactionStateOf(session.id);
+    const boundariesBefore = recordsOf(session.id).filter(
+      (record) => record.type === 'compact_boundary',
+    ).length;
+    // 入参精确匹配（多出 compactTrigger 键即不等）：删的是最后一轮的回答、
+    // 保留边界是它的 user 行
+    const truncateSpy = jest.spyOn(transcripts, 'recordTruncate');
+    const rowsBefore = await db.prisma.messageRecord.findMany({
+      where: { sessionId: session.id },
+      orderBy: { id: 'asc' },
+      select: { id: true, role: true },
+    });
+
+    await runner.regenerate({ sessionId: session.id });
+    await transcripts.touch(session.id);
+
+    expect(await compactionStateOf(session.id)).toEqual(before);
+    expect(truncateSpy).toHaveBeenCalledWith(session.id, {
+      reason: 'regenerate',
+      keepUpToMessageId: rowsBefore.filter((row) => row.role === 'user').at(-1)
+        ?.id,
+      deletedMessageIds: [rowsBefore.at(-1)?.id],
+    });
+    const records = recordsOf(session.id);
+    const truncate = records
+      .filter((record) => record.type === 'truncate')
+      .at(-1) as { reason: string; compactTrigger?: string };
+    expect(truncate.reason).toBe('regenerate');
+    expect(truncate.compactTrigger).toBeUndefined();
+    expect(
+      records.filter((record) => record.type === 'compact_boundary').length,
+    ).toBe(boundariesBefore);
+  }, 15000);
+
   it('compact：每次成功压缩一条 compact_boundary（manual，带保留窗口两端）', async () => {
     const { session } = await seedSession(db, dirs);
     const { runner, transcripts } = makeTranscriptRunner([

@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
@@ -352,8 +353,10 @@ const ANTHROPIC_PROVIDER = {
   apiKey: "k",
 } as const;
 const SAMPLED = { temperature: 0.7, topP: 0.9, maxTokens: 64 };
+/** 本测试文件所在目录（tests/ai）：源码文本守卫都从这里出发解析路径 */
+const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
 const CORE_SRC = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
+  TEST_DIR,
   "..",
   "..",
   "..",
@@ -362,6 +365,9 @@ const CORE_SRC = path.resolve(
   "tianshu-core",
   "src",
 );
+/** 桌面端应用的源码文本（相对 apps/tianshu-desktop 的路径，如 electron/Application.ts） */
+const desktopSource = (relative: string) =>
+  fs.readFileSync(path.resolve(TEST_DIR, "..", "..", relative), "utf8");
 
 /** 内置模型目录源文件里全部 `claude-` 开头的 id（CATALOG 与 ALIASES 两张表
  *  的键——表本身没有导出，按源码文本取，与 vitest alias 的目录假设同一条） */
@@ -375,6 +381,35 @@ function builtinCatalogClaudeIds(): string[] {
     ids.add(m[1]);
   }
   return [...ids].sort();
+}
+
+/**
+ * 适配器包里 ADAPTIVE_ONLY_MODEL_PREFIXES 的字面量，按源码文本读
+ * （builtinCatalogClaudeIds 同款做法）。从本测试文件解析包：与上面
+ * `import { ChatAnthropic }` 是同一份。包的 exports 只放出 `.` 与
+ * `./package.json`，子路径 resolve 不到 utils/params——经 package.json 取包
+ * 目录再拼 dist/utils/params.js（import 条件解析到 dist/index.js，它经
+ * chat_models.js 引的就是 params.js 这一份，不是 params.cjs）。读不到或正则
+ * 不中直接抛：fail-loud，不 skip（SP5 守卫对「适配器新增前缀」也要红）
+ */
+function adapterAdaptiveOnlyPrefixes(): string[] {
+  const resolveFromTest = createRequire(import.meta.url);
+  const pkgDir = path.dirname(
+    resolveFromTest.resolve("@langchain/anthropic/package.json"),
+  );
+  const source = fs.readFileSync(
+    path.join(pkgDir, "dist", "utils", "params.js"),
+    "utf8",
+  );
+  const table = source.match(
+    /\bADAPTIVE_ONLY_MODEL_PREFIXES\s*=\s*\[([\s\S]*?)\]/,
+  );
+  if (!table) {
+    throw new Error(
+      "@langchain/anthropic dist/utils/params.js 里找不到 ADAPTIVE_ONLY_MODEL_PREFIXES 的数组字面量——适配器改了形态：按新形态改这里，并核对 core 的前缀表",
+    );
+  }
+  return [...table[1].matchAll(/["']([^"']+)["']/g)].map((m) => m[1]);
 }
 
 /** 适配器对这个 id 带非默认温度时会不会抛（只构造 + 组装请求体，不发请求） */
@@ -489,5 +524,37 @@ describe("createChatModel × 仅自适应思考的 Claude（SP2 / SP3 / SP5）",
     for (const { id, ours, adapter } of results) {
       expect(ours, id).toBe(adapter);
     }
+  });
+
+  it("⑥ 适配器的前缀表 ↔ core 的前缀表逐项相等（字面与顺序）：⑤ 的样本都出自我们自己的表，适配器新增前缀时只有这条会红", () => {
+    const adapterPrefixes = adapterAdaptiveOnlyPrefixes();
+    // 源码文本取表的防呆：取空或取偏了在这里红，不让下面的相等空真
+    expect(adapterPrefixes.length).toBeGreaterThan(0);
+    expect(adapterPrefixes).toContain("claude-opus-5");
+    expect([...ADAPTIVE_ONLY_CLAUDE_PREFIXES]).toEqual(adapterPrefixes);
+    // 读到的那份与 import 进来的 ChatAnthropic 是同一个包：表里每条前缀，
+    // 导入的那份都认（裸 startsWith——前缀后随意接版本段）
+    for (const prefix of adapterPrefixes) {
+      expect(adapterThrowsOn(`${prefix}-9`), prefix).toBe(true);
+    }
+  });
+});
+
+// —— 终审修复波 B（M-B3）：宿主的 glue 内联在 Electron 入口里，没有任何运行时
+//    测试会引入 Application.ts——按源码文本守（先例：memory-file.test.ts 的 RM17
+//    守卫）；glue 被误删或挪到 registerServices() 之后时，SP3 的唯一出口（主进程
+//    日志里那条 warn）会静默消失
+describe("Application 装配绑定（采样参数丢弃的提示口，SP3 的唯一出口）", () => {
+  it("Application.ts 恰好在 registerServices() 之前把 Log.warn 接到 setAnthropicSamplingDropSink", () => {
+    const source = desktopSource(path.join("electron", "Application.ts"));
+    const registerAt = source.indexOf("setAnthropicSamplingDropSink(");
+    const servicesAt = source.search(/^\s*await this\.registerServices\(\);/m);
+    // 两处都得在场（否则 -1 参与比较会空真），且 glue 只有一处
+    expect(source.split("setAnthropicSamplingDropSink(").length - 1).toBe(1);
+    expect(servicesAt).toBeGreaterThan(-1);
+    expect(registerAt).toBeLessThan(servicesAt);
+    // glue 接的是 Log.warn（不是空函数）：取这一处调用到收尾的片段
+    const glue = source.slice(registerAt, source.indexOf("});", registerAt));
+    expect(glue).toContain("Log.warn(");
   });
 });

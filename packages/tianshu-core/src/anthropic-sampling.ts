@@ -81,20 +81,22 @@ export function setAnthropicSamplingDropSink(
 }
 
 /**
- * 模型工厂摘掉采样参数后调用：`dropped` 非空且该模型 id 本进程还没提示过时
- * 调一次提示口并登记（空 dropped 不提示、也不占登记位）。先登记再调，提示口
- * 缺席或抛错都不外抛——一条提示不该拖垮模型构造。
+ * 模型工厂摘掉采样参数后调用：`dropped` 非空、提示口在场、且该模型 id 本进程
+ * 还没提示过时，先登记再调一次提示口。空 dropped 不提示、也不占登记位；提示口
+ * 缺席同样不登记——之后再注册提示口，这个模型 id 的第一条提示不会被吞掉
+ * （「提示能出来」不依赖「宿主注册早于第一次模型构造」这个时序）。提示口抛错
+ * 不外抛——一条提示不该拖垮模型构造。
  */
 export function noteAnthropicSamplingDrop(
   modelId: string,
   dropped: readonly string[],
 ): void {
-  if (dropped.length === 0 || notedModels.has(modelId)) {
+  if (dropped.length === 0 || !dropSink || notedModels.has(modelId)) {
     return;
   }
   notedModels.add(modelId);
   try {
-    dropSink?.(modelId, dropped);
+    dropSink(modelId, dropped);
   } catch {
     // 提示口是旁路（日志）：失败无处可报，也不打断主流程
   }

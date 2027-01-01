@@ -74,15 +74,17 @@
  *     判定（确实改写过却没被看出，才是这个模型 / 平台没接这道校验）；字段
  *     缺席 = 头被剥 / 这个模型没有前缀校验，要一次跑出确定结论用
  *     PROBE_MODEL=claude-fable-5-2；记了 thinking_mismatch_allowed = 字段被剥、
- *     只记录不拒绝。退回不带字段后仍 200 = 这个模型 / 账号上没拒——Fable 5.1 /
+ *     只记录不拒绝（条目全是它时才这么归因）；条目不全是它——如
+ *     thinking_dropped（模型 / 组织检查先把块丢了，与字段是否到达无关）——
+ *     只打中性文案。退回不带字段后仍 200 = 这个模型 / 账号上没拒——Fable 5.1 /
  *     Opus 5.5 / Sonnet 5.5 / Haiku 5.5 不带开关时「可能 400、可能不 400，一次
  *     结果不承诺后续」。都不等于剥块修法有问题）、400 但只有 Invalid signature
  *     （签名损坏，不是前缀校验）、非 400/200（429 / 5xx / 401：网关 / 厂商侧
  *     错误，对照没做成）、没响应（超时 / 网络错误）。网关剥掉 beta 头时带开关
  *     的对照会 400「block_binding: Extra inputs are not permitted」（厂商参考
  *     2.1：字段没带头就是这个 400）——退回不带字段的对照（anthropic-beta 头
- *     仍沿原请求头发出：头不带字段不改变模型收到的东西）并注明「网关剥掉了
- *     beta 头，对照结论不确定」。
+ *     仍沿原请求头发出：头不带字段不改变模型收到的东西）并在判定里注明
+ *     「这次对照不带字段、beta 头被网关剥掉、结论只对这次有效」。
  *  失败退路（设计 §7 PB3）：在 run-chat-stream.ts 的 attemptOnce 里对 anthropic
  *  族不建裁剪器。
  *
@@ -93,15 +95,17 @@
  * 新桩）：PASS 场景必须 PASS；负例场景断言探针给出预期的非 PASS 结论与预期
  * 的那句理由（关掉桩的前缀校验 → 对照 200 且响应里没有
  * input_transformations 字段、对照 200 且 input_transformations 是 []、对照
- * 200 且记了 thinking_mismatch_allowed、响应走 CRLF 仍 PASS、网关地址协议
- * 大写仍 PASS、对照回 500、对照挂起、模型一轮并发四个 tool_use、模型不
+ * 200 且记了 thinking_mismatch_allowed、对照 200 且记了 thinking_dropped、
+ * 对照 200 且条目混合、响应走 CRLF 仍 PASS、网关地址协议大写仍 PASS、
+ * 对照回 500、对照挂起、模型一轮并发四个 tool_use、模型不
  * 回答 done、末轮撞到输出上限（截断提示要出）、主流程被 400、没有思考块、
  * 模型第 3 轮才思考、剥块失效（探针侧故障注入——把被剥掉的思考块放回第 5
  * 个请求，第一个被改写的请求保持干净，核的是「全部被改写的请求」）、网关
  * 剥 beta 头、签名损坏、主流程挂起看门狗、PROBE_THINKING=adaptive 路径）。
  * 每个场景另断言请求头只有占位 key、没有 Authorization，打印里不出现 key；
  * 到了对照的场景另按**桩收到的请求体**断言对照请求的 max_tokens 是
- * CONTROL_MAX_TOKENS（不取探针自己的记录）。
+ * CONTROL_MAX_TOKENS（不取探针自己的记录）；改过文案的场景另断言截获的输出
+ * 含新措辞、不含旧措辞（expect.wording）。
  * 自检验证的是探针自己的机理（抓包、裁剪触发、判定、对照），不是真模型的行为。
  *
  * PB5 花费：Haiku 5.5 上是几分钱量级（5 次请求、输入逐次约 1 千到 3 万
@@ -239,7 +243,7 @@ function thinkingOption(value) {
 
 function printUsage() {
   console.error(
-    "用法：npm run probe:midrun-trim -- [--self-test]；环境变量 ANTHROPIC_API_KEY（必填）、ANTHROPIC_BASE_URL（可选）、PROBE_MODEL（可选，缺省 claude-haiku-5-5；对照要一次出确定结论用 claude-fable-5-2）、PROBE_THINKING（可选，adaptive）",
+    `用法：npm run probe:midrun-trim -- [--self-test]；环境变量 ANTHROPIC_API_KEY（必填）、ANTHROPIC_BASE_URL（可选）、PROBE_MODEL（可选，缺省 ${DEFAULT_MODEL}；对照要一次出确定结论用 ${DECISIVE_MODEL}）、PROBE_THINKING（可选，adaptive）`,
   );
 }
 
@@ -372,7 +376,7 @@ function scenarioChecks(scenario, outcome, context, lines, requests) {
   ];
 }
 
-/** 场景专属断言：PROBE_THINKING=adaptive 路径下每个请求体都带 thinking: { type: "adaptive" }；expect.line 点名的一行要在截获的输出里 */
+/** 场景专属断言：PROBE_THINKING=adaptive 路径下每个请求体都带 thinking: { type: "adaptive" }；expect.line 点名的一行要在截获的输出里；另加文案断言（wordingChecks） */
 function extraChecks(scenario, records, lines) {
   const expected = scenario.expect.requestThinking;
   const thinkingOk =
@@ -390,7 +394,17 @@ function extraChecks(scenario, records, lines) {
     ...(line
       ? [[`打印里含「${line}」`, lines.some((item) => item.includes(line))]]
       : []),
+    ...wordingChecks(scenario, lines),
   ];
+}
+
+/** 文案断言（expect.wording，[{ has, lacks }]）：截获的输出里含 has、不含 lacks——改过文案的场景用它钉「新措辞在、旧措辞不在」 */
+function wordingChecks(scenario, lines) {
+  const printed = lines.join("\n");
+  return (scenario.expect.wording ?? []).map(({ has, lacks }) => [
+    `打印里含「${has}」、不含「${lacks}」`,
+    printed.includes(has) && !printed.includes(lacks),
+  ]);
 }
 
 /** 对照请求在线上的形态（桩收到的请求体，不取探针自己的记录）：到了对照的场景里，桩收到的对照请求（带厂商 beta 头重发的那些）max_tokens 都是 CONTROL_MAX_TOKENS */
@@ -419,7 +433,6 @@ function summarizeScenarios(results) {
   return verdict === "PASS" ? 0 : 1;
 }
 
-/** 自检场景的上下文：占位 key 指向桩；场景可缩短对照超时 / 看门狗 */
 /** 自检场景的上下文：占位 key 指向桩；场景可缩短对照超时 / 看门狗、注入故障 */
 function selfTestContext(baseUrl, scenario) {
   return captureContext(
@@ -434,7 +447,7 @@ function selfTestContext(baseUrl, scenario) {
   );
 }
 
-/** 场景表：stub 是桩的开关（缺省空对象 = 桩的缺省行为）、thinking 是 PROBE_THINKING、limits 缩短时限、faults 是探针侧故障注入、upperCaseBaseUrl 把网关地址的协议写成大写；expect 是断言——verdict / reason（理由里必须含的那句）/ control（对照的 HTTP 状态；设了才另断言对照请求在线上的形态）/ line（截获输出里必须含的一行） */
+/** 场景表：stub 是桩的开关（缺省空对象 = 桩的缺省行为）、thinking 是 PROBE_THINKING、limits 缩短时限、faults 是探针侧故障注入、upperCaseBaseUrl 把网关地址的协议写成大写；expect 是断言——verdict / reason（理由里必须含的那句）/ control（对照的 HTTP 状态；设了才另断言对照请求在线上的形态）/ line（截获输出里必须含的一行）/ wording（[{ has, lacks }]：截获输出里含 has、不含 lacks） */
 const SCENARIOS = [
   {
     name: "缺省脚本（PASS 路径）",
@@ -445,12 +458,18 @@ const SCENARIOS = [
     },
   },
   {
-    name: "关掉桩的前缀校验（对照 200、响应里没有 input_transformations 字段 → 归因「剥头 / 剥字段 / 无校验」）",
+    name: "关掉桩的前缀校验（对照 200、响应里没有 input_transformations 字段 → 归因「剥头 / 无校验」）",
     stub: { enforcePrefixCheck: false },
     expect: {
       verdict: "INCONCLUSIVE",
       reason: "响应里没有 input_transformations 字段",
       control: 200,
+      wording: [
+        {
+          has: "网关 / 平台把 beta 头剥掉了，或这个模型 / 平台没有这道校验",
+          lacks: "或 block_binding 字段剥掉了",
+        },
+      ],
     },
   },
   {
@@ -463,7 +482,7 @@ const SCENARIOS = [
     },
   },
   {
-    name: "对照带开关回 200、响应里记了 thinking_mismatch_allowed（字段被剥、头到了：校验看出了改动却只记录不拒绝）",
+    name: "对照带开关回 200、响应里记了 thinking_mismatch_allowed（字段被剥、头到了：校验看出了改动却只记录不拒绝 → 归因指向字段没到达厂商）",
     stub: {
       enforcePrefixCheck: false,
       controlTransformations: [
@@ -478,6 +497,82 @@ const SCENARIOS = [
       verdict: "INCONCLUSIVE",
       reason: "block_binding 字段没到达厂商",
       control: 200,
+      wording: [
+        {
+          has: "block_binding 字段没到达厂商（被网关 / 平台剥掉）",
+          lacks: "（含义见厂商参考 2.2）",
+        },
+        {
+          has: "换不剥字段的网关或直连",
+          lacks: "按条目的 type / reason 对照厂商参考 2.2 定位",
+        },
+      ],
+    },
+  },
+  {
+    name: "对照带开关回 200、响应里记了 thinking_dropped（模型 / 组织检查先把块丢了——与字段是否到达无关：只打中性文案，不让用户去查没坏的网关）",
+    stub: {
+      enforcePrefixCheck: false,
+      controlTransformations: [
+        {
+          type: "thinking_dropped",
+          path: "messages.3.content.0",
+          reason: "model_binding_mismatch",
+        },
+        {
+          type: "thinking_dropped",
+          path: "messages.3.content.1",
+          reason: "organization_binding_mismatch",
+        },
+      ],
+    },
+    expect: {
+      verdict: "INCONCLUSIVE",
+      reason: "记了 thinking_dropped",
+      control: 200,
+      wording: [
+        {
+          has: "记了 thinking_dropped（含义见厂商参考 2.2）",
+          lacks: "block_binding 字段没到达厂商（被网关 / 平台剥掉）",
+        },
+        {
+          has: "按条目的 type / reason 对照厂商参考 2.2 定位",
+          lacks: "换不剥字段的网关或直连",
+        },
+      ],
+    },
+  },
+  {
+    name: "对照带开关回 200、响应里条目混合（thinking_mismatch_allowed + thinking_dropped：不全是前者 → 仍是中性文案）",
+    stub: {
+      enforcePrefixCheck: false,
+      controlTransformations: [
+        {
+          type: "thinking_mismatch_allowed",
+          path: "messages.3.content.0",
+          reason: "prefix_binding_mismatch",
+        },
+        {
+          type: "thinking_dropped",
+          path: "messages.3.content.1",
+          reason: "model_binding_mismatch",
+        },
+      ],
+    },
+    expect: {
+      verdict: "INCONCLUSIVE",
+      reason: "记了 thinking_mismatch_allowed、thinking_dropped",
+      control: 200,
+      wording: [
+        {
+          has: "记了 thinking_mismatch_allowed、thinking_dropped（含义见厂商参考 2.2）",
+          lacks: "block_binding 字段没到达厂商（被网关 / 平台剥掉）",
+        },
+        {
+          has: "按条目的 type / reason 对照厂商参考 2.2 定位",
+          lacks: "换不剥字段的网关或直连",
+        },
+      ],
     },
   },
   {
@@ -560,7 +655,21 @@ const SCENARIOS = [
   {
     name: "网关剥掉 beta 头（对照退回不带字段——anthropic-beta 头仍在）",
     stub: { stripBetaHeader: true },
-    expect: { verdict: "PASS", reason: "网关剥掉了 beta 头", control: 400 },
+    expect: {
+      verdict: "PASS",
+      reason: "这次对照不带字段、beta 头被网关剥掉、结论只对这次有效",
+      control: 400,
+      wording: [
+        {
+          has: "这次对照不带字段、beta 头被网关剥掉、结论只对这次有效",
+          lacks: "这次对照不带开关",
+        },
+        {
+          has: "退回不带字段的对照（探针仍发 anthropic-beta 头，网关会再剥一次）",
+          lacks: "退回不带字段（anthropic-beta 头仍在）的对照",
+        },
+      ],
+    },
   },
   {
     name: "对照 400 但只有 Invalid signature",
@@ -1233,7 +1342,7 @@ function passReason(records, first, earlier, control) {
       ? `#${first.index}`
       : `#${first.index} 到 #${rewritten.at(-1).index}（共 ${rewritten.length} 个被改写的请求）`;
   const caveat = control.fallback
-    ? "；网关剥掉了 beta 头，这次对照不带开关、结论只对这次有效"
+    ? "；这次对照不带字段、beta 头被网关剥掉、结论只对这次有效"
     : "";
   return `请求 ${range}的思考块都被剥掉、历史被改写、全程无 400；#${first.index} 之前的请求带过思考块（共 ${earlier} 个）；对照把思考块放回去被厂商 400（前缀校验生效）${caveat}`;
 }
@@ -1268,7 +1377,7 @@ async function runControl(context, k, records) {
  */
 async function controlFallback(context, body, requestHeaders) {
   console.log(
-    "对照（带开关）被 400「block_binding: Extra inputs are not permitted」——网关 / 平台剥掉了 anthropic-beta 头；退回不带字段（anthropic-beta 头仍在）的对照：网关剥掉了 beta 头，对照结论不确定",
+    "对照（带开关）被 400「block_binding: Extra inputs are not permitted」——网关 / 平台剥掉了 anthropic-beta 头；退回不带字段的对照（探针仍发 anthropic-beta 头，网关会再剥一次）",
   );
   const fallback = classifyControl(
     await sendControl(context, body, requestHeaders, false),
@@ -1420,8 +1529,9 @@ function switched200(text) {
   return entries.length === 0 ? NO_CHANGE_200 : recorded200(entries);
 }
 
+/** 字段缺席（厂商参考 2.2 第 1 条：带 beta 头时思考模型的每个响应都带这个字段——只剥字段不剥头时它仍在）：头被剥 / 这个模型 / 平台没有这道校验 */
 const STRIPPED_OR_NO_CHECK =
-  "带了 prefix_mismatch_behavior: error 仍回 200（响应里没有 input_transformations 字段）：网关 / 平台把 beta 头或 block_binding 字段剥掉了，或这个模型没有前缀校验";
+  "带了 prefix_mismatch_behavior: error 仍回 200（响应里没有 input_transformations 字段）：网关 / 平台把 beta 头剥掉了，或这个模型 / 平台没有这道校验";
 
 /**
  * 校验跑了、没看出改动：对照放回去的思考块按探针的判定前缀被改写过，厂商的
@@ -1430,19 +1540,41 @@ const STRIPPED_OR_NO_CHECK =
  */
 const NO_CHANGE_200 = {
   how: "带了 prefix_mismatch_behavior: error 仍回 200，响应里 input_transformations 是 []：前缀校验跑了、没看出改动",
-  next: "下一步查探针的前缀判定——对照行里「前缀被裁剪改写过」的条数是怎么算出来的、放回去的思考块之前的内容在厂商眼里是否真的变了；确实变了却没被看出，才是这个模型 / 平台没接这道校验，换 PROBE_MODEL=claude-fable-5-2 再跑",
+  next: `下一步查探针的前缀判定——对照行里「前缀被裁剪改写过」的条数是怎么算出来的、放回去的思考块之前的内容在厂商眼里是否真的变了；确实变了却没被看出，才是这个模型 / 平台没接这道校验，换 PROBE_MODEL=${DECISIVE_MODEL} 再跑`,
 };
 
-/** 记了条目：有块校验失败却没拒。带 error 的请求不会被放行（厂商参考 2.2 第 1 条）——是 block_binding 字段被网关 / 平台剥掉、beta 头到了，只记录不拒绝 */
+/**
+ * 记了条目：有块校验失败却没拒。条目分两类（厂商参考 2.2 第 1 条）。全是
+ * thinking_mismatch_allowed：设了字段的请求不会被放行，见到它就是 block_binding
+ * 字段被网关 / 平台剥掉、beta 头到了，只记录不拒绝。另有 thinking_dropped
+ * （reason 是 model / organization_binding_mismatch：模型 / 组织检查先把块丢了，
+ * error 模式下同样是 200）或认不出的条目：不能据此判断字段有没有到达，只打
+ * 中性文案、不下归因——不让用户去查一个没坏的网关
+ */
 function recorded200(entries) {
   const types = [
     ...new Set(entries.map((entry) => String(entry?.type ?? "?"))),
   ].join("、");
-  return {
-    how: `带了 prefix_mismatch_behavior: error 仍回 200，响应里记了 ${types}：前缀校验看出了改动却没拒——block_binding 字段没到达厂商（被网关 / 平台剥掉），beta 头到了、只记录不拒绝`,
-    next: "下一步：让 block_binding 字段到达厂商（换不剥字段的网关或直连）后再跑，这次对照说明不了问题",
-  };
+  const head = `带了 prefix_mismatch_behavior: error 仍回 200，响应里记了 ${types}`;
+  const allAllowed = entries.every(
+    (entry) => entry?.type === "thinking_mismatch_allowed",
+  );
+  return allAllowed
+    ? { how: `${head}：${MISMATCH_ALLOWED_HOW}`, next: MISMATCH_ALLOWED_NEXT }
+    : {
+        how: `${head}（含义见厂商参考 2.2）：${NEUTRAL_HOW}`,
+        next: NEUTRAL_NEXT,
+      };
 }
+
+const MISMATCH_ALLOWED_HOW =
+  "前缀校验看出了改动却没拒——block_binding 字段没到达厂商（被网关 / 平台剥掉），beta 头到了、只记录不拒绝";
+const MISMATCH_ALLOWED_NEXT =
+  "下一步：让 block_binding 字段到达厂商（换不剥字段的网关或直连）后再跑，这次对照说明不了问题";
+const NEUTRAL_HOW =
+  "有块校验失败却没拒——条目不全是 thinking_mismatch_allowed，不能据此判断 block_binding 字段有没有到达厂商";
+const NEUTRAL_NEXT =
+  "下一步：按条目的 type / reason 对照厂商参考 2.2 定位——thinking_dropped 且 reason 是 model_binding_mismatch / organization_binding_mismatch 的，是模型 / 组织检查先把块丢了、与字段是否到达无关（查网关 / 路由有没有把对照请求转到别的模型或账号）；认不出的 type / reason 按厂商的说法忽略；这次对照说明不了问题";
 
 /** 不带字段的对照仍 200：这个模型 / 账号上「可能 400 可能不 400」；头仍在（厂商只记录不拒绝），校验失败时会记 thinking_mismatch_allowed */
 function fallback200(text) {

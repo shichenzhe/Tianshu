@@ -3,7 +3,8 @@
  * 逐字钉死；判定是裸 startsWith（表外不命中、大小写不归一、空值判否）；
  * split 的三种结局（命中全丢 / 不命中原样 / 命中但没带采样参数不算丢）；
  * 提示口（宿主启动时注册的 drop sink）：登记一次、空 dropped 不提示也不占位、
- * 换提示口后生效、提示口缺席 / 抛错不外抛
+ * 提示口缺席不占位（注册之后同一模型 id 的第一次仍提示）、换提示口后生效、
+ * 提示口缺席 / 抛错不外抛
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -154,6 +155,20 @@ describe("提示口（noteAnthropicSamplingDrop / setAnthropicSamplingDropSink�
       noteAnthropicSamplingDrop("claude-opus-5-2", ["temperature"]),
     ).not.toThrow();
     expect(sink).not.toHaveBeenCalled();
+  });
+
+  it("提示口缺席时不占登记位：缺席时丢过参数的模型 id，注册提示口之后第一次仍提示（「提示能出来」不依赖宿主注册早于第一次模型构造）", () => {
+    noteAnthropicSamplingDrop("claude-sonnet-5-late-sink", ["temperature"]);
+    const sink = vi.fn<AnthropicSamplingDropSink>();
+    setAnthropicSamplingDropSink(sink);
+    noteAnthropicSamplingDrop("claude-sonnet-5-late-sink", ["temperature"]);
+    expect(sink).toHaveBeenCalledTimes(1);
+    expect(sink).toHaveBeenCalledWith("claude-sonnet-5-late-sink", [
+      "temperature",
+    ]);
+    // 注册之后的去重照旧：每个模型 id 每进程一次
+    noteAnthropicSamplingDrop("claude-sonnet-5-late-sink", ["temperature"]);
+    expect(sink).toHaveBeenCalledTimes(1);
   });
 
   it("提示口抛错不外抛：一条提示不该拖垮模型构造", () => {

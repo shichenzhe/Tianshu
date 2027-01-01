@@ -97,6 +97,7 @@ import {
   parseCaseConfig,
   parseSteps,
   runTestSteps,
+  stepsHaveAiExpect,
   type PlaywrightPageLike,
   type UitestCaseConfig,
   type UitestNetMock,
@@ -831,10 +832,11 @@ export async function replayCase(
   // matcher:"ai" 步消费——无 ai 步的用例装它是白费总闸/模型两次 prisma
   // 读，也会破坏「aiReview:false 时 replayCase 不读总闸」的既有 AJ15
   // 断言语义）。恒 fail 指引 judge（总闸关/模型不可用）不抛错——ai 步
-  // fail 指引文案、不拦截整次重放（AJ27 advisory 语义）。
-  const hasAiStep = steps.some(
-    (step) => step.kind === "expect" && step.matcher === "ai",
-  );
+  // fail 指引文案、不拦截整次重放（AJ27 advisory 语义）。谓词单份在
+  // core 的 stepsHaveAiExpect（批 4 顺手项 ③：递归含 loop/branch 子步
+  // ——runner 会执行嵌套 ai 步并消费同一份 opts.judge，装配条件覆盖到
+  // 嵌套形态；与 save_case 验证重放共用一份）
+  const hasAiStep = stepsHaveAiExpect(steps);
   const judge = hasAiStep
     ? await makeUitestJudge(userId, caseId, row, { db: prisma })
     : undefined;
@@ -1774,14 +1776,47 @@ export function registerUitestIpc(
 
   /** 发布（R61/R85 三态）：getCase → 前置拒发（storageStateRelPath 用例
    *  永久拒发——legacy 登录态不可携带，R85 文案引导重录铸凭据；
-   *  credentialId 用例 carry=false 维持 R62 拒发；空 baseUrl → R62）→
-   *  携带流（缺省 carry=true）：getCredentialPlaintext 解封 → vault/upload
-   *  上传（名字=teamCredentialName ?? 本地凭据名——按名 upsert 团队侧）
-   *  → publish 载荷 +credentialRef；无凭据用例载荷恰六字段（configJson
-   *  为 EN1 工程版批 1 第六字段，nullable 直传——旧 server 无 whitelist
+   *  credentialId 用例 carry=false 维持 R62 拒发；空 baseUrl → R62；AI
+   *  判定批 4（AJ30）导出闸——含 loop/branch 子步遍历里 ai 断言步缺
+   *  prompt 拒发，三处守之一）→ 携带流（缺省 carry=true）：
+   *  getCredentialPlaintext 解封 → vault/upload 上传（名字=
+   *  teamCredentialName ?? 本地凭据名——按名 upsert 团队侧）→ publish
+   *  载荷 +credentialRef；无凭据用例载荷恰六字段（configJson 为 EN1
+   *  工程版批 1 第六字段，nullable 直传——旧 server 无 whitelist
    *  静默忽略不拒收，Task 0 兼容定案）→ attachCentral 回填 centralId
    *  （回填不经 updateCase——patch 白名单无此键且 R69 方向相反）。
    *  blob 明文只在主进程内存（R77——不落渲染层返回值/日志） */
+  /** AJ30 导出闸（AI 判定批 4 三处守之一；编辑器闸在渲染层 step-forms 的
+   *  EXPECT_REQUIRED_KEYS.ai、驱动侧在 core runner 的 runAiExpect）：含
+   *  loop / branch 子步的平铺遍历里有没有缺 prompt 的 ai 断言步（缺键或
+   *  纯空白都拦——与驱动侧同口径）——有返回错误文案，无返回 null */
+  function aiPromptGate(steps: UitestStep[]): string | null {
+    const walk = (list: UitestStep[]): UitestStep[] =>
+      list.flatMap((step) => {
+        // 块子步字段名以 core schema 实况为准：loop 是 steps、branch 是
+        // then / else 两臂（同 walk 各自展开）
+        if (step.kind === "loop") return [step, ...walk(step.steps)];
+        if (step.kind === "branch") {
+          return [
+            step,
+            ...walk(step.then),
+            ...(step.else !== undefined ? walk(step.else) : []),
+          ];
+        }
+        return [step];
+      });
+    const missing = walk(steps).some(
+      (step) =>
+        step.kind === "expect" &&
+        step.matcher === "ai" &&
+        (typeof step.args.prompt !== "string" ||
+          step.args.prompt.trim().length === 0),
+    );
+    return missing
+      ? "AI 判定断言必须填写判定提示词（args.prompt）后再发布"
+      : null;
+  }
+
   handleUser(
     "uitest:casePublishToTeam",
     async (
@@ -1819,6 +1854,17 @@ export function registerUitestIpc(
         throw new Error("登录态用例待团队凭据线");
       }
       if (!row.baseUrl) throw new Error("请先补 baseUrl");
+      // AJ30 导出闸：发布前拦下缺 prompt 的 ai 断言步（见上方 aiPromptGate
+      // ——三处守之一）；stepsJson 解析失败受控报错（同 replayCase 的读侧
+      // 口径——发布不该把解析不了的步骤送进中心库）
+      let gateSteps: UitestStep[];
+      try {
+        gateSteps = parseSteps(row.stepsJson);
+      } catch (cause) {
+        throw new Error(`步骤快照解析失败: ${describeCause(cause)}`, { cause });
+      }
+      const gateError = aiPromptGate(gateSteps);
+      if (gateError !== null) throw new Error(gateError);
       let credentialRef: string | undefined;
       if (row.credentialId !== null) {
         const plaintext = await UitestRepo.getCredentialPlaintext(

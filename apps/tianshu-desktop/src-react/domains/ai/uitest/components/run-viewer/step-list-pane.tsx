@@ -55,6 +55,7 @@ import {
 import {
   STEP_DOT_CLASS,
   STEP_STATUS_CLASS,
+  isAiAssertStep,
   isBlockStepKind,
   type StepFilter,
   type StepGroup,
@@ -243,6 +244,12 @@ function StepHeadline({ group }: { group: StepGroup }): JSX.Element {
   const sentence = group.step === undefined ? "" : stepSentence(t, group.step);
   const kind = parentKindLabel(t, group);
   const locator = locatorSuffix(group.step);
+  // AJ28：ai 断言行在类型徽标后并列出「AI 断言」徽标——判据单份
+  // isAiAssertStep（双信源：快照 matcher=ai 首选 + detail 前缀兜底）。
+  // 非块组才出：块组的 rows 是子行、at(-1) 不代表本步（块步本身不是
+  // expect，快照信源自然不中）
+  const aiRow = group.isBlock ? undefined : group.rows.at(-1);
+  const aiAssert = aiRow !== undefined && isAiAssertStep(aiRow, group.step);
   return (
     <span className="flex flex-wrap items-center gap-1.5 text-sm">
       <span className="text-xs text-muted-foreground">{group.index + 1}.</span>
@@ -253,6 +260,15 @@ function StepHeadline({ group }: { group: StepGroup }): JSX.Element {
           className={BADGE_CLASS}
         >
           {kind}
+        </Badge>
+      )}
+      {aiAssert && (
+        <Badge
+          data-testid="run-step-ai"
+          variant="outline"
+          className={BADGE_CLASS}
+        >
+          {t("uitest:aiAssert.badge")}
         </Badge>
       )}
       {sentence.length > 0 && (

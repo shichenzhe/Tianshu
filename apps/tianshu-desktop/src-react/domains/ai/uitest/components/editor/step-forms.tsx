@@ -89,6 +89,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
 import { KIND_ICON } from "../step-kind";
 import { kindLabelKey, parseStepsError } from "../../lib/display";
 import {
@@ -153,7 +154,10 @@ export function makeDefaultStep(kind: UitestStep["kind"]): UitestStep {
  *  args.name——value 可选（缺省只验属性存在性，driver attr probe 同款
  *  语义——批 2「name+value 两键必填」旧约定已废）；visible/enabled/
  *  editable/checked 无参——否定态走 not 反转；PA 批 4c：dialog 必需
- *  args.text（消息包含），download 无必需键（args.name 可选，缺省任意） */
+ *  args.text（消息包含），download 无必需键（args.name 可选，缺省任意）；
+ *  AI 判定批 4（AJ22/AJ24 编辑器闸）：ai 必需 args.prompt——三处守的
+ *  渲染层一守（发布闸在 uitest-ipc 的 casePublishToTeam、驱动侧在
+ *  core runner 的 runAiExpect，缺口/纯空白都拦——空白串不是提示词） */
 const EXPECT_REQUIRED_KEYS: Partial<
   Record<ExpectStep["matcher"], readonly string[]>
 > = {
@@ -164,6 +168,7 @@ const EXPECT_REQUIRED_KEYS: Partial<
   title: ["text"],
   attr: ["name"],
   dialog: ["text"],
+  ai: ["prompt"],
 };
 
 /** 定位链里是否有 hint 的值字段为空（trim 后长度 0）——act 源定位链、
@@ -455,10 +460,16 @@ function withArg(
  *  必需 + value 可选双输入（可选输入空值经 withArg 剔除键——缺省即
  *  存在性断言语义，非批 2 旧「双键必填」约定）；PA 批 4c：dialog 必需
  *  args.text（消息包含，与 text 同键），download 可选 args.name（建议文件名
- *  的 glob，空值剔除键=任意文件） */
-function expectArgFields(
-  matcher: ExpectStep["matcher"],
-): { key: string; labelKey: string; numeric: boolean }[] {
+ *  的 glob，空值剔除键=任意文件）；AI 判定批 4（AJ22）：ai 必需
+ *  args.prompt（判定提示词）——它是长文本，控件走 Textarea（编辑器首个
+ *  textarea 字段，multiline 标记；写回同 withArg 形态，空值剔除键） */
+function expectArgFields(matcher: ExpectStep["matcher"]): {
+  key: string;
+  labelKey: string;
+  numeric: boolean;
+  /** 长文本字段（AI 判定批 4 的 ai.prompt）：控件换 Textarea */
+  multiline?: boolean;
+}[] {
   switch (matcher) {
     case "text":
       return [
@@ -529,6 +540,16 @@ function expectArgFields(
           numeric: false,
         },
       ];
+    case "ai":
+      return [
+        {
+          key: "prompt",
+          labelKey: "uitest:editor.fieldArgAiPrompt",
+          numeric: false,
+          // 批 4：判定提示词是长文本——控件换 Textarea（见 expectArgFields 头注）
+          multiline: true,
+        },
+      ];
     case "visible":
     case "enabled":
     case "editable":
@@ -542,6 +563,8 @@ function expectArgFields(
  *  title/enabled/editable/checked）、wait 5 项（含 EN4 netMock/networkidle）；
  *  PA 批 4c Task 6 起 expect 13 项（末尾 dialog / download 两个事件断言，
  *  序照 schema 枚举）。
+ *  AI 判定批 4（AJ22）起 expect 14 项（末尾再加 ai——判定走 judge 端口
+ *  的 AI 断言，序照 schema 枚举）。
  *  act 动作枚举 PA 批 4a 起改引 core 的 ACT_ACTIONS（单份） */
 const EXPECT_MATCHERS: ExpectStep["matcher"][] = [
   "text",
@@ -557,6 +580,7 @@ const EXPECT_MATCHERS: ExpectStep["matcher"][] = [
   "screenshot",
   "dialog",
   "download",
+  "ai",
 ];
 const WAIT_TARGETS: WaitStep["for"][] = [
   "selector",
@@ -953,8 +977,9 @@ function ExpectForm({
   const uid = useId();
   const argFields = expectArgFields(step.matcher);
   // 定位链编辑器与所在框架区块同进退：url / title / screenshot / dialog /
-  // download 五个无定位 matcher 都不出（对 expect 而言「出区块」与「matcher
-  // 消费定位」并不完全等价——带 locators 的 screenshot 消费定位但不出区块；
+  // download 五个无定位 matcher 都不出（批 4 起 ai 同此——六个；对 expect
+  // 而言「出区块」与「matcher 消费定位」并不完全等价——带 locators 的
+  // screenshot 消费定位但不出区块；
   // 判据单份见 formShowsFrameBlock）。带 locators 的 screenshot 是元素级
   // 截图，执行面照常消费 locators 与 frames，但表单层不为它提供这两段编辑
   // ——frames 作为数据保留（switchExpectMatcher），要改得切回定位类 matcher
@@ -990,26 +1015,44 @@ function ExpectForm({
             id={`${uid}-${field.key}`}
             label={t(field.labelKey)}
           >
-            <Input
-              id={`${uid}-${field.key}`}
-              type={field.numeric ? "number" : "text"}
-              value={
-                step.args[field.key] === undefined
-                  ? ""
-                  : String(step.args[field.key])
-              }
-              onChange={(event) =>
-                onChange(
-                  withArg(
-                    step,
-                    field.key,
-                    field.numeric
-                      ? numberOrUndefined(event.target.value)
-                      : event.target.value,
-                  ),
-                )
-              }
-            />
+            {field.multiline === true ? (
+              // 批 4（AI 判定）：长文本参数（ai.prompt）走 Textarea——编辑器
+              // 首个 textarea 字段；写回照 dialog.text 的 withArg 形态
+              //（空值剔除键）
+              <Textarea
+                id={`${uid}-${field.key}`}
+                className="min-h-16"
+                value={
+                  step.args[field.key] === undefined
+                    ? ""
+                    : String(step.args[field.key])
+                }
+                onChange={(event) =>
+                  onChange(withArg(step, field.key, event.target.value))
+                }
+              />
+            ) : (
+              <Input
+                id={`${uid}-${field.key}`}
+                type={field.numeric ? "number" : "text"}
+                value={
+                  step.args[field.key] === undefined
+                    ? ""
+                    : String(step.args[field.key])
+                }
+                onChange={(event) =>
+                  onChange(
+                    withArg(
+                      step,
+                      field.key,
+                      field.numeric
+                        ? numberOrUndefined(event.target.value)
+                        : event.target.value,
+                    ),
+                  )
+                }
+              />
+            )}
           </Field>
         ))}
       </div>

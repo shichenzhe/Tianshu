@@ -442,6 +442,7 @@
     "fieldDialogDefault": "Default (dismiss)",
     "fieldArgDialogText": "Dialog message contains",
     "fieldArgDownloadName": "Filename pattern (optional)",
+    "fieldArgAiPrompt": "Assertion prompt",
     "fieldExtractName": "Extract name",
     "fieldSchemaHint": "Schema hint",
     "fieldWaitFor": "Wait type",
@@ -675,6 +676,7 @@
     "expectDialog": "dialog message contains \"{{text}}\"",
     "expectDownload": "triggers a download named \"{{name}}\"",
     "expectDownloadAny": "triggers a download",
+    "expectAi": "AI assertion: {{prompt}}",
     "extract": "Extract {{name}}",
     "waitTimeout": "Wait {{ms}} ms",
     "waitSelector": "Wait for \"{{target}}\" to appear",
@@ -721,6 +723,9 @@
     "statusAgrees": "AI review: likely real regression",
     "statusDisagrees": "AI review: likely dynamic-content false positive",
     "statusUndetermined": "AI review: undetermined"
+  },
+  "aiAssert": {
+    "badge": "AI assert"
   },
   "stepsLabel": "Steps",
   "stepsFilter": {
@@ -827,7 +832,8 @@
       "vars": "Variables",
       "datasets": "Datasets",
       "netMocks": "Network mocks",
-      "har": "HAR"
+      "har": "HAR",
+      "ai": "AI judgment"
     },
     "stopOnFailure": "Stop on failure",
     "retryCount": "Retries on failure",
@@ -882,6 +888,10 @@
     "harClearConfirmTitle": "Clear all HAR recordings?",
     "harClearConfirmBody": "All {{count}} recordings of this case will be removed from disk.",
     "harDeleted": "Deleted",
+    "aiReviewSwitch": "AI visual review",
+    "aiReviewModel": "Review model",
+    "aiAssertModel": "AI assertion model",
+    "aiModelDefault": "Follow global default",
     "broken": "The configuration can't be parsed: {{message}}",
     "brokenHint": "You can replace it as a whole with \"Paste JSON to import\"",
     "extraKeys": "Kept as-is when saving — {{count}} key(s) not managed by this form: {{keys}}",
@@ -902,7 +912,9 @@
       "mockDelayInvalid": "Delay must be an integer of 0 or more",
       "mockTimesInvalid": "Times must be an integer of 1 or more",
       "viewportInvalid": "Width and height must be positive integers",
-      "retryInvalid": "Retries can only be 0, 1 or 2"
+      "retryInvalid": "Retries can only be 0, 1 or 2",
+      "aiReviewModelInvalid": "Review model id must be a non-negative integer",
+      "aiAssertModelInvalid": "AI assertion model id must be a non-negative integer"
     }
   }
 }

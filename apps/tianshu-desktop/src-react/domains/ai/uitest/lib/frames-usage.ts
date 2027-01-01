@@ -15,6 +15,8 @@
  * 撤销）。
  * PA 批 4c（2026-12-15）：expect 的 dialog / download 两个运行期事件断言无定位
  * ——进免定位集合，表单区块、摘要前缀、切换去留、完整度闸四处判据随之跟上。
+ * AI 判定批 4（2027-01-01）：expect 的 ai 断言同此口径进免定位集合——判定走
+ *   judge 端口的视口整图，无定位无探测、不触达 frames，四处判据同步跟上。
  */
 import type { UitestStep } from "@tianshu/core/uitest/schema";
 
@@ -25,17 +27,20 @@ export type FrameScopedStep = Extract<
 >;
 
 /** 无定位 matcher（url=地址断言 / title=页面标题 / screenshot=视觉断言 /
- *  dialog / download=PA 批 4c 的两个运行期事件断言，读事件记录面）：表单
- *  不为它们编辑 locators。表达的是表单层语义——screenshot 带非空定位链时是
+ *  dialog / download=PA 批 4c 的两个运行期事件断言，读事件记录面；ai=
+ *  AI 判定批 4 的 AI 断言——判定走 judge 端口的视口整图，无定位无探测）：
+ *  表单不为它们编辑 locators。表达的是表单层语义——screenshot 带非空定位链时是
  *  元素级截图，执行面照常消费 locators 与 frames，「执行面是否忽略 frames」
  *  另由 expectFramesIgnored 判定（两者只对 url / title / dialog / download
  *  重合） */
 export const LOCATOR_EXEMPT_MATCHERS: ReadonlySet<
   Extract<UitestStep, { kind: "expect" }>["matcher"]
-> = new Set(["url", "title", "screenshot", "dialog", "download"]);
+> = new Set(["url", "title", "screenshot", "dialog", "download", "ai"]);
 
 /** expect 步执行面是否忽略 frames：url/title 恒忽略；dialog / download
- *  同样恒忽略（PA 批 4c 的两个事件断言读事件记录面，不进 frame）；screenshot
+ *  同样恒忽略（PA 批 4c 的两个事件断言读事件记录面，不进 frame）；ai
+ *  （AI 判定批 4）同样恒忽略——判定走视口整图（judge 端口），不进
+ *  frame；screenshot
  *  仅无有效定位链（locators 缺省或空数组——runner elChain 取值同款判据）即
  *  全视口视觉断言时忽略，带非空 locators 是元素级截图，frames 传入驱动在
  *  frame 内解析定位链，照常加前缀。 */

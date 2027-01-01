@@ -2308,6 +2308,48 @@ describe("replayCase 装配 AI 断言 judge（批 4 Task 2，AJ27）", () => {
       }
     },
   );
+
+  it(
+    "批4：env 注入缝非合法两态（verdict maybe）→ 回落正常链：总闸关 → 恒 fail 指引文案（T2 审查顺手项——非法 env 不炸不直回）",
+    { timeout: 15_000 },
+    async () => {
+      stubAiCase(JSON.stringify({ ai: { assertModelId: 9 } }));
+      // 总闸关：env 判不合法当缺席走正常链 → 正常链第一步就是总闸检查
+      stubGate(false);
+      stubModelRows();
+      const fakeChatInvoke = fakePassChatInvoke();
+      createChatModelMock.mockImplementation(() => ({
+        invoke: fakeChatInvoke,
+      }));
+      // verdict 不是 pass/fail——e2eJudgeResponse 判不合法 → 当缺席
+      process.env.TIANSHU_E2E_AI_JUDGE_RESPONSE = JSON.stringify({
+        verdict: "maybe",
+        reason: "x",
+      });
+      try {
+        const summary = await replayCase(UID, 5);
+        // 恒 fail 指引 judge 接住——run 收口 failed、指引文案进 detail
+        //（回落而不是炸 / 不是直回非法值）
+        expect(summary.status).toBe("failed");
+        expect(summary.error).toContain("总闸未开启");
+        expect(prismaStub.testStepResult.create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: expect.objectContaining({
+              stepIndex: 1,
+              status: "failed",
+              detail:
+                "[AI 断言] AI 断言总闸未开启：设置 → UI 测试 → AI 判定辅助",
+            }),
+          }),
+        );
+        // 回落正常链（总闸关在模型解析之前收口）——零模型调用零埋点
+        expect(fakeChatInvoke).not.toHaveBeenCalled();
+        expect(prismaStub.llmCallEvent.create).not.toHaveBeenCalled();
+      } finally {
+        delete process.env.TIANSHU_E2E_AI_JUDGE_RESPONSE;
+      }
+    },
+  );
 });
 
 /** 批 3（AJ18-AJ21，spec 2026-12-31-uitest-llm-judgment §5.3）：uitest:aiDiagnose

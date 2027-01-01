@@ -35,6 +35,7 @@ import {
   firstFailedStep,
   focusRowOf,
   groupRunSteps,
+  isAiAssertStep,
   isBlockStepKind,
   isVisualStepRow,
   networkRequestsOf,
@@ -851,5 +852,69 @@ describe("isBlockStepKind（DR 批2 Task 6：块类型判定单份）", () => {
     expect(isBlockStepKind("")).toBe(false);
     expect(isBlockStepKind("legacy")).toBe(false);
     expect(isBlockStepKind("Loop")).toBe(false);
+  });
+});
+
+/** AI 判定批 4（AJ28，spec 2026-12-31-uitest-llm-judgment）：ai 断言行判定
+ *  ——双信源同构（快照 matcher=ai 首选 + detail 的 [AI 断言] 前缀兜底，
+ *  isVisualStepRow 同款），两清单的「AI 断言」徽标与真浏览器冒烟路径 X 都
+ *  消费这份判据。兜底信源覆盖快照解析失败 / 越界（capture undefined）——
+ *  行的 detail 前缀就是判据（core runner 的 detail 文案锚） */
+describe("isAiAssertStep（AI 判定批 4，AJ28 双信源）", () => {
+  const aiStep = {
+    kind: "expect",
+    matcher: "ai",
+    args: { prompt: "页面显示登录成功" },
+  } satisfies UitestStep;
+
+  it("快照信源（首选）：快照 matcher=ai → 真——不看 detail", () => {
+    expect(isAiAssertStep(row(0, { stepKind: "expect" }), aiStep)).toBe(true);
+    // capture 在且是 ai 步：行 detail 为 null / 别的行形态都算（快照说了算）
+    expect(
+      isAiAssertStep(row(0, { stepKind: "expect", detail: null }), aiStep),
+    ).toBe(true);
+  });
+
+  it("detail 兜底：快照缺失（解析失败 / 越界）时行 detail 的前缀生效", () => {
+    expect(
+      isAiAssertStep(
+        row(0, {
+          stepKind: "expect",
+          detail: "[AI 断言] 页面符合预期",
+        }),
+        undefined,
+      ),
+    ).toBe(true);
+    // 快照在但不是 ai 步、行 detail 带前缀（运行快照与中心库不同步的防御
+    // 面）——兜底信源生效
+    expect(
+      isAiAssertStep(
+        row(0, { stepKind: "expect", detail: "[AI 断言] 页面符合预期" }),
+        actStep,
+      ),
+    ).toBe(true);
+  });
+
+  it("假形态：无前缀 detail / 非 expect 行带前缀 / 快照与 detail 都不指名", () => {
+    expect(
+      isAiAssertStep(
+        row(0, { stepKind: "expect", detail: "文本不包含「退出」" }),
+        actStep,
+      ),
+    ).toBe(false);
+    // [AI 断言] 前缀只可能出现在 expect 行的 detail（core runner 文案锚）——
+    // 其它 stepKind 的同前缀 detail 不认（防御）
+    expect(
+      isAiAssertStep(
+        row(0, { stepKind: "act", detail: "[AI 断言] x" }),
+        undefined,
+      ),
+    ).toBe(false);
+    expect(
+      isAiAssertStep(row(0, { stepKind: "expect", detail: null }), actStep),
+    ).toBe(false);
+    expect(
+      isAiAssertStep(row(0, { stepKind: "expect", detail: null }), undefined),
+    ).toBe(false);
   });
 });

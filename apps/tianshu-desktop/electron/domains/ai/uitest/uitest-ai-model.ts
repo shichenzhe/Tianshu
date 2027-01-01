@@ -389,11 +389,12 @@ export interface UitestJudgeDbLike
 }
 
 /** makeUitestJudge 的替身缝（裁定 16）：db 必经参数注入（本文件不
- *  import prisma-client 单例——见文件头 ⑤）；invoke 可注入假回复
- *  （缺省走 makeUitestVisionInvoke(chatModel)） */
+ *  import prisma-client 单例——见文件头 ⑤）。模型调用的替身走
+ *  createChatModel 的工厂替身（测试经 langchain-model-factory 的 mock
+ *  注入假 chatModel——原设计的 deps.invoke 键零消费者，批 4 审查删除：
+ *  生产只传 { db }，测试只 mock 工厂） */
 export interface UitestJudgeDeps {
   db: UitestJudgeDbLike;
-  invoke?: UitestVisionInvokeFn;
 }
 
 /** E2E env 注入缝：TIANSHU_E2E_AI_JUDGE_RESPONSE 在场且为合法
@@ -475,10 +476,9 @@ export async function makeUitestJudge(
       reason: `AI 断言模型不可用：${resolution.reason}`,
     });
   }
-  // 3. 真 judge：invoke 包装（替身缝缺省走真 makeUitestVisionInvoke——
-  //    30s AbortSignal 自限，UitestAiJudge 端口契约满足）+ 两态宽解析 +
-  //    监控埋点
-  const invoke = deps.invoke ?? makeUitestVisionInvoke(resolution.chatModel);
+  // 3. 真 judge：invoke 包装（真 makeUitestVisionInvoke——30s AbortSignal
+  //    自限，UitestAiJudge 端口契约满足）+ 两态宽解析 + 监控埋点
+  const invoke = makeUitestVisionInvoke(resolution.chatModel);
   return async ({ screenshot, prompt }) => {
     const startedAt = Date.now();
     const result = await invoke({

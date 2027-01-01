@@ -30,6 +30,7 @@ import {
   dialogMarkOf,
   dismissedDialogsSince,
   runTestSteps,
+  stepsHaveAiExpect,
 } from "./runner";
 import { DIALOG_BUFFER_MAX, pushCapped } from "./page-events";
 import type { UitestDialogEntry } from "./page-events";
@@ -2895,5 +2896,83 @@ describe("expect matcher=ai（AJ22-AJ26）", () => {
     expect(result.outcomes[30].status).toBe("passed");
     expect(result.outcomes[30].detail).toBe("[AI 断言] 符合预期");
     expect(judge).toHaveBeenCalledTimes(1);
+  });
+});
+
+/** 批 4 顺手项 ③（原桌面两处字面重复上收的 judge 装配谓词单份）：步骤
+ *  列表是否含 ai 断言步——**递归遍历 loop / branch 子步**（runBlockSteps
+ *  会执行嵌套 ai 步并消费同一份 opts.judge——judge 装配条件必须覆盖到
+ *  嵌套形态，否则嵌套 ai 步判「宿主未支持」）；懒装配语义不变（无 ai
+ *  步的用例不装 judge）。 */
+describe("stepsHaveAiExpect（批 4：judge 装配谓词）", () => {
+  it("顶层 / loop 块内 / branch 两臂内的 ai 步都算；无 ai 步与空列表为假", () => {
+    const aiStep = {
+      kind: "expect",
+      matcher: "ai",
+      args: {},
+    } satisfies UitestStep;
+    const textStep = {
+      kind: "expect",
+      matcher: "text",
+      args: { text: "x" },
+    } satisfies UitestStep;
+
+    expect(stepsHaveAiExpect([aiStep])).toBe(true);
+    // loop 块内
+    expect(
+      stepsHaveAiExpect([
+        {
+          kind: "loop",
+          count: 2,
+          steps: [{ kind: "goto", url: "/a" }, aiStep],
+        },
+      ]),
+    ).toBe(true);
+    // branch 的 else 臂（then 臂没有 ai）
+    expect(
+      stepsHaveAiExpect([
+        {
+          kind: "branch",
+          condition: { left: "x", op: "eq", right: "y" },
+          then: [{ kind: "goto", url: "/a" }],
+          else: [aiStep],
+        },
+      ]),
+    ).toBe(true);
+    // 嵌套两层（schema 深度上限内）
+    expect(
+      stepsHaveAiExpect([
+        {
+          kind: "loop",
+          count: 1,
+          steps: [
+            {
+              kind: "branch",
+              condition: { left: "x", op: "exists" },
+              then: [aiStep],
+            },
+          ],
+        },
+      ]),
+    ).toBe(true);
+
+    // 假形态：别的 matcher、块内无 ai、空列表
+    expect(stepsHaveAiExpect([textStep])).toBe(false);
+    expect(
+      stepsHaveAiExpect([
+        textStep,
+        { kind: "loop", count: 2, steps: [{ kind: "screenshot" }] },
+      ]),
+    ).toBe(false);
+    expect(
+      stepsHaveAiExpect([
+        {
+          kind: "branch",
+          condition: { left: "x", op: "eq", right: "y" },
+          then: [textStep],
+        },
+      ]),
+    ).toBe(false);
+    expect(stepsHaveAiExpect([])).toBe(false);
   });
 });

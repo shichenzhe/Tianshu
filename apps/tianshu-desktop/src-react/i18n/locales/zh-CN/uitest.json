@@ -442,6 +442,7 @@
     "fieldDialogDefault": "缺省（出现即取消）",
     "fieldArgDialogText": "对话框消息包含",
     "fieldArgDownloadName": "文件名匹配（可选）",
+    "fieldArgAiPrompt": "判定提示词",
     "fieldExtractName": "抽取名",
     "fieldSchemaHint": "结构提示",
     "fieldWaitFor": "等待类型",
@@ -675,6 +676,7 @@
     "expectDialog": "弹出提示包含「{{text}}」",
     "expectDownload": "触发下载「{{name}}」",
     "expectDownloadAny": "触发下载",
+    "expectAi": "AI 断言：{{prompt}}",
     "extract": "抽取 {{name}}",
     "waitTimeout": "等 {{ms}} 毫秒",
     "waitSelector": "等「{{target}}」出现",
@@ -721,6 +723,9 @@
     "statusAgrees": "AI 复核：疑似真实回归",
     "statusDisagrees": "AI 复核：疑似动态内容误报",
     "statusUndetermined": "AI 复核：无法判断"
+  },
+  "aiAssert": {
+    "badge": "AI 断言"
   },
   "stepsLabel": "步骤",
   "stepsFilter": {
@@ -827,7 +832,8 @@
       "vars": "变量",
       "datasets": "数据集",
       "netMocks": "网络模拟",
-      "har": "HAR"
+      "har": "HAR",
+      "ai": "AI 判定"
     },
     "stopOnFailure": "失败即停",
     "retryCount": "失败重试次数",
@@ -882,6 +888,10 @@
     "harClearConfirmTitle": "清空全部 HAR 录制？",
     "harClearConfirmBody": "该用例已录的 {{count}} 份 HAR 将全部从磁盘删除。",
     "harDeleted": "已删除",
+    "aiReviewSwitch": "AI 视觉复核",
+    "aiReviewModel": "复核模型",
+    "aiAssertModel": "AI 断言模型",
+    "aiModelDefault": "跟随全局默认",
     "broken": "配置无法解析：{{message}}",
     "brokenHint": "可以用「粘贴 JSON 导入」整体替换",
     "extraKeys": "另有 {{count}} 个键不由这个表单管理，保存时原样保留：{{keys}}",
@@ -902,7 +912,9 @@
       "mockDelayInvalid": "延时须是不小于 0 的整数",
       "mockTimesInvalid": "次数须是不小于 1 的整数",
       "viewportInvalid": "宽和高须是正整数",
-      "retryInvalid": "重试次数只能是 0、1、2"
+      "retryInvalid": "重试次数只能是 0、1、2",
+      "aiReviewModelInvalid": "复核模型编号须为非负整数",
+      "aiAssertModelInvalid": "AI 断言模型编号须为非负整数"
     }
   }
 }

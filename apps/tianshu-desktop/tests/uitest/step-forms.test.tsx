@@ -739,13 +739,14 @@ describe("StepForm wait 三分支", () => {
 
 /** 批7 Task 2：表单枚举与键约定对齐 schema/driver——EXPECT_MATCHERS 补至
  *  schema zod 枚举 11 项（PA 批 4c Task 6 起随 schema 扩到 13 项：末尾
- *  dialog / download 两个事件断言）、WAIT_TARGETS 补至 5 项；attr 必需键
+ *  dialog / download 两个事件断言；AI 判定批 4（AJ22）起随 schema 加 ai
+ *  扩到 14 项）、WAIT_TARGETS 补至 5 项；attr 必需键
  *  收窄 ["name"]（R6 裁定=driver REQUIRED_ARG_KEY 同款：value 可选，缺省
  *  存在性断言——表单 value 可选输入空值保存剔键）；wait netMock 态附加
  *  urlPattern/times 两输入（driver urlPattern 缺失快速抛错 → 完整度闸前置
  *  镜像；times 缺省 1 可选）。 */
 describe("批7 枚举对齐：Select 选项 = schema zod 枚举全集", () => {
-  it("expect matcher 选项 13 项且 DOM 序 = schema.ts expect 枚举序", async () => {
+  it("expect matcher 选项 14 项且 DOM 序 = schema.ts expect 枚举序（批 4 末尾加 ai）", async () => {
     renderStepForm(makeDefaultStep("expect"));
     fireEvent.pointerDown(screen.getByLabelText("断言类型"), {
       button: 0,
@@ -754,7 +755,7 @@ describe("批7 枚举对齐：Select 选项 = schema zod 枚举全集", () => {
     });
     // fix round R1 P3-1：findAllByRole 取 DOM 序——既证在场全集也证同序
     const options = await screen.findAllByRole("option");
-    expect(options).toHaveLength(13);
+    expect(options).toHaveLength(14);
     expect(options.map((option) => option.textContent)).toEqual([
       "text",
       "visible",
@@ -769,6 +770,7 @@ describe("批7 枚举对齐：Select 选项 = schema zod 枚举全集", () => {
       "screenshot",
       "dialog",
       "download",
+      "ai",
     ]);
   });
 
@@ -2559,6 +2561,142 @@ describe("对话框处理与两个新 matcher（PA 批 4c）", () => {
       cleanup();
       renderStepForm({ kind: "expect", matcher: "download", args: {} });
       expect(screen.getByLabelText("Filename pattern (optional)")).toBeTruthy();
+    } finally {
+      cleanup();
+      await i18n.changeLanguage("zh-CN");
+    }
+  });
+});
+
+// AI 判定批 4（AJ22/AJ30，spec 2026-12-31-uitest-llm-judgment）：expect
+// matcher=ai 的编辑器闸——prompt 是必需 args（EXPECT_REQUIRED_KEYS.ai，
+// 三处守之一：此处编辑器闸、uitest-ipc 的发布闸、runner 的 runAiExpect
+// 驱动侧）；控件是编辑器首个 textarea 字段（判定提示词是长文本）；免定位
+// （LOCATOR_EXEMPT_MATCHERS 含 ai——不出定位链编辑器与所在框架区块、
+// locators 空数组不报 reasonLocators、闸不查 frames）。
+describe("expect ai 断言（AI 判定批 4，编辑器闸 AJ22）", () => {
+  const css = (selector: string) => ({ by: "css" as const, selector });
+  /** 最新产物的 args（受控装配恒回灌 expect 步——非 expect 即装配有误） */
+  function argsOf(step: UitestStep) {
+    if (step.kind !== "expect") throw new Error("expected expect step");
+    return step.args;
+  }
+
+  it("matcher=ai：出「判定提示词」textarea（编辑器首个 textarea 字段），填写产出 args.prompt、清空删键（withArg 形态同 dialog.text）", () => {
+    const { last } = renderStepForm({
+      kind: "expect",
+      matcher: "ai",
+      args: {},
+    });
+    // 免定位：不出定位链编辑器与「所在框架」区块（判据单份在 frames-usage）
+    expect(screen.queryAllByTestId("locator-chain-editor")).toHaveLength(0);
+    expect(screen.queryByText("所在框架")).toBeNull();
+    const prompt = screen.getByLabelText("判定提示词");
+    expect(prompt.tagName.toLowerCase()).toBe("textarea");
+    fireEvent.change(prompt, { target: { value: "页面显示登录成功" } });
+    expect(last()).toEqual({
+      kind: "expect",
+      matcher: "ai",
+      args: { prompt: "页面显示登录成功" },
+    });
+    fireEvent.change(prompt, { target: { value: "" } });
+    expect(last()).toEqual({ kind: "expect", matcher: "ai", args: {} });
+    // 删的是键，不是留下 prompt: undefined（toEqual 分不出两者）
+    expect(argsOf(last())).not.toHaveProperty("prompt");
+  });
+
+  it("完整度（编辑器闸）：ai 缺 prompt / 纯空白 prompt → reasonArg；有 prompt → null；免定位不报 reasonLocators", () => {
+    expect(
+      stepIncompleteReason({ kind: "expect", matcher: "ai", args: {} }),
+    ).toBe("reasonArg");
+    // 纯空白与缺键同报（与驱动的 runAiExpect 守卫同口径——空白串不是提示词）
+    expect(
+      stepIncompleteReason({
+        kind: "expect",
+        matcher: "ai",
+        args: { prompt: "   " },
+      }),
+    ).toBe("reasonArg");
+    expect(
+      stepIncompleteReason({
+        kind: "expect",
+        matcher: "ai",
+        args: { prompt: "页面显示登录成功" },
+      }),
+    ).toBeNull();
+    // 免定位：locators 缺省与空数组（外部数据）都不报缺定位
+    expect(
+      stepIncompleteReason({
+        kind: "expect",
+        matcher: "ai",
+        locators: [],
+        args: { prompt: "x" },
+      }),
+    ).toBeNull();
+    // 不触达 frames：带不完整的 frames（空层 / 层内值空）不留红（区块不出）
+    expect(
+      stepIncompleteReason({
+        kind: "expect",
+        matcher: "ai",
+        args: { prompt: "x" },
+        frames: [[]],
+      }),
+    ).toBeNull();
+    expect(
+      stepIncompleteReason({
+        kind: "expect",
+        matcher: "ai",
+        args: { prompt: "x" },
+        frames: [[css("")]],
+      }),
+    ).toBeNull();
+  });
+
+  it("从定位类切到 ai：完整的 frames 保留、不完整的清掉（照 url/title 的口径——区块不出，留着绕过完整度闸）", async () => {
+    const complete = renderStepForm({
+      kind: "expect",
+      matcher: "visible",
+      locators: [css("#n")],
+      args: {},
+      frames: [[css("#outer")]],
+    });
+    await selectOption(screen.getByLabelText("断言类型"), "ai");
+    expect(complete.last()).toEqual({
+      kind: "expect",
+      matcher: "ai",
+      locators: [css("#n")],
+      args: {},
+      frames: [[css("#outer")]],
+    });
+    // 不完整的 frames（层内值空 / 空层）切过去就清掉——闸不查、区块不出，
+    // 留着就绕过完整度闸落库、重放才被 runner 拒收
+    const incomplete: FramePath[] = [[[css("")]], [[css("#outer")], []]];
+    for (const frames of incomplete) {
+      cleanup();
+      const { last } = renderStepForm({
+        kind: "expect",
+        matcher: "visible",
+        locators: [css("#n")],
+        args: {},
+        frames,
+      });
+      await selectOption(screen.getByLabelText("断言类型"), "ai");
+      expect(last(), JSON.stringify(frames)).toEqual({
+        kind: "expect",
+        matcher: "ai",
+        locators: [css("#n")],
+        args: {},
+      });
+      // 删的是键，不是留下 frames: undefined
+      expect(last()).not.toHaveProperty("frames");
+    }
+  });
+
+  it("en-US 下新键有文案：判定提示词", async () => {
+    try {
+      await i18n.changeLanguage("en-US");
+      renderStepForm({ kind: "expect", matcher: "ai", args: {} });
+      expect(screen.getByLabelText("Assertion prompt")).toBeTruthy();
     } finally {
       cleanup();
       await i18n.changeLanguage("zh-CN");

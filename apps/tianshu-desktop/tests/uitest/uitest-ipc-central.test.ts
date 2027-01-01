@@ -328,6 +328,67 @@ describe("uitest:casePublishToTeam 发布编排（R61/R62/R73）", () => {
     ).rejects.toThrow("用例不存在或无权访问");
     expect(remoteRequest).not.toHaveBeenCalled();
   });
+
+  // AI 判定批 4（AJ30 导出闸，spec 2026-12-31-uitest-llm-judgment）：三处
+  // 守之一——发布前遍历（含 loop / branch 子步平铺）确认没有缺 prompt 的
+  // ai 断言步（编辑器闸在 step-forms 的 EXPECT_REQUIRED_KEYS、驱动侧在
+  // runner 的 runAiExpect，本闸守发布）。
+  it("AJ30 导出闸：ai 步缺 prompt / 纯空白 → 拒发（含 loop 与 branch else 臂的子步），remote 未被调", async () => {
+    const gateCases: string[] = [
+      '[{"kind":"expect","matcher":"ai","args":{}}]',
+      '[{"kind":"expect","matcher":"ai","args":{"prompt":"   "}}]',
+      '[{"kind":"loop","count":2,"steps":[{"kind":"expect","matcher":"ai","args":{}}]}]',
+      '[{"kind":"branch","condition":{"left":"x","op":"eq","right":"y"},"then":[{"kind":"goto","url":"/"}],"else":[{"kind":"expect","matcher":"ai","args":{}}]}]',
+    ];
+    for (const stepsJson of gateCases) {
+      prismaStub.testCase.findFirst.mockResolvedValue(
+        makeCaseRow({ stepsJson }),
+      );
+      await expect(
+        handler("uitest:casePublishToTeam")(undefined, UID, {
+          caseId: 5,
+          connId: "c1",
+        }),
+      ).rejects.toThrow("AI 判定断言必须填写判定提示词（args.prompt）后再发布");
+      expect(remoteRequest).not.toHaveBeenCalled();
+      expect(prismaStub.testCase.update).not.toHaveBeenCalled();
+    }
+  });
+
+  it("AJ30 导出闸：ai 步带 prompt → 照常发布（闸不拦合规用例）", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue(
+      makeCaseRow({
+        stepsJson:
+          '[{"kind":"expect","matcher":"ai","args":{"prompt":"页面显示登录成功"}}]',
+      }),
+    );
+    prismaStub.testCase.update.mockResolvedValue(
+      makeCaseRow({ centralId: "ct-9" }),
+    );
+    remoteRequest.mockResolvedValue(OK_ENVELOPE({ id: "ct-9", version: 1 }));
+
+    const result = (await handler("uitest:casePublishToTeam")(undefined, UID, {
+      caseId: 5,
+      connId: "c1",
+    })) as { centralId: string; version: number };
+
+    expect(result).toEqual({ centralId: "ct-9", version: 1 });
+    expect(remoteRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it("AJ30 导出闸：stepsJson 解析失败 → 受控报错（同 replayCase 口径——发布不送解析不了的步骤），remote 未被调", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue(
+      makeCaseRow({ stepsJson: "not json" }),
+    );
+    await expect(
+      handler("uitest:casePublishToTeam")(undefined, UID, {
+        caseId: 5,
+        connId: "c1",
+      }),
+    ).rejects.toThrow("步骤快照解析失败");
+    expect(remoteRequest).not.toHaveBeenCalled();
+    expect(prismaStub.testCase.update).not.toHaveBeenCalled();
+  });
 });
 
 describe("uitest:casePullFromTeam 拉取编排（R68 幂等双用途）", () => {

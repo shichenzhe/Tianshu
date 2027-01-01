@@ -323,4 +323,57 @@ describe("StepList（DR 批3 Task 10，DR42）", () => {
     expect(screen.getAllByTestId("step-row")).toHaveLength(3);
     expect(screen.queryAllByTestId("step-sub-row")).toHaveLength(0);
   });
+
+  // AI 判定批 4（AJ28，spec 2026-12-31-uitest-llm-judgment）：ai 断言行出
+  // 「AI 断言」徽标（data-testid=step-ai）——capture 取当前这步（用例当前
+  // 的步骤），行取叠加组里的末行（详情页的清单按快照步骤排——快照信源是
+  // 主信源；行 detail 前缀是叠加运行结果带来的兜底信源）
+  it("AJ28：ai 断言行出「AI 断言」徽标——当前步骤快照与叠加 detail 前缀两形态；非 ai 步不出", () => {
+    const aiSteps: readonly UitestStep[] = [
+      { kind: "goto", url: "/login" },
+      {
+        kind: "expect",
+        matcher: "ai",
+        args: { prompt: "页面显示登录成功" },
+      },
+    ];
+    // 不叠加：当前步骤是 ai 断言 → 徽标（capture 信源）
+    renderList(aiSteps);
+    expect(
+      within(screen.getAllByTestId("step-row")[1]!).queryByTestId("step-ai"),
+    ).toBeTruthy();
+    expect(
+      within(screen.getAllByTestId("step-row")[0]!).queryByTestId("step-ai"),
+    ).toBeNull();
+    expect(
+      within(screen.getAllByTestId("step-row")[1]!).getByTestId("step-ai")
+        .textContent,
+    ).toBe("AI 断言");
+    cleanup();
+    // 叠加：这一步有结果行（detail 带 [AI 断言] 前缀）→ 徽标照出
+    //（双信源同构——快照与行 detail 都指名）
+    const aiRows: UitestStepRow[] = [
+      stepRow(0, { stepKind: "goto" }),
+      stepRow(1, {
+        stepKind: "expect",
+        detail: "[AI 断言] 页面符合预期",
+        durationMs: 45,
+      }),
+    ];
+    renderList(aiSteps, {
+      groups: groupRunSteps(aiRows, aiSteps),
+      onSelect: () => {},
+    });
+    expect(
+      within(screen.getAllByTestId("step-row")[1]!).queryByTestId("step-ai"),
+    ).toBeTruthy();
+    // 非 ai 断言行（别的 expect / 块）不出徽标
+    cleanup();
+    const plainRows: UitestStepRow[] = [
+      stepRow(0, { stepKind: "goto" }),
+      stepRow(1, { stepKind: "expect", detail: "文本不包含「退出」" }),
+    ];
+    renderList(SNAPSHOT, { groups: groupRunSteps(plainRows, SNAPSHOT) });
+    expect(screen.queryAllByTestId("step-ai")).toHaveLength(0);
+  });
 });

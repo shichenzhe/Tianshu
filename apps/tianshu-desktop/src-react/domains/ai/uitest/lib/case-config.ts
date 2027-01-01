@@ -12,6 +12,9 @@
  *   retryCount 只在非 "0" 时落（空串按 "0"）、两个开关只在 true 时落、语言与
  *   时区去首尾空格后非空才落、视口在 viewportPreset 不是 "default" 时落；
  *   规则行按 mode 落 respond（状态码、延时、响应体合法 / 非空才落）或 abort。
+ *   ai 段（批 4，AJ1/AJ27）同款口径：reviewEnabled 只在 true 时落
+ *   ai.review.enabled、modelId 是正整数才落（null 与 0 都不落——core schema
+ *   int().min(1)）、三处全空不落 ai 键。
  * - {} 与 null 等价：比较一律经 normalizeConfigJson（键排序后的紧凑 JSON，
  *   已知键的空容器当没设置），configJsonToWire 拿「库内值解成草稿再写回」的
  *   文本作比较基准，只在与它归一后不同才给出发送的文本——没配过配置的用例
@@ -73,6 +76,14 @@ export interface ConfigNetMockRow {
    *  （headers、bodyBase64 及未知键——以 respond 为键收）。写回时先铺它再铺表单字段 */
   extra: Record<string, unknown>;
 }
+/** AI 判定辅助段（批 4，AJ1/AJ27）的草稿形态：两个 modelId 都是 model 表
+ *  行 id（null = 跟随全局默认，写回不落键）；reviewEnabled 只有显式 true
+ *  才落 ai.review.enabled */
+export interface CaseAiDraft {
+  reviewEnabled: boolean;
+  reviewModelId: number | null;
+  assertModelId: number | null;
+}
 export interface CaseConfigDraft {
   stopOnFailure: boolean; // 表单开关「失败即停」；true 是运行时缺省，不落键
   retryCount: string; // "0" | "1" | "2"；空草稿是 "0"，空串按 "0" 处理
@@ -88,6 +99,9 @@ export interface CaseConfigDraft {
   datasets: ConfigDatasetDraft;
   netMocks: ConfigNetMockRow[];
   harReplay: boolean;
+  /** AI 判定辅助段（批 4）：复核开关与两个模型选择——全「未设置」时写回
+   *  不落 ai 键（形态见 CaseAiDraft） */
+  ai: CaseAiDraft;
   /** 表单盖不住的键，原样透传 */
   extra: Record<string, unknown>;
   /** 库里的 configJson 解析不了时的原文；正常是 null（此时表单不可编辑，Task 11 据此出说明） */
@@ -121,7 +135,7 @@ const CUSTOM_PRESET = "custom";
 const DEFAULT_VIEWPORT = { width: 1280, height: 720 } as const;
 /** 新行切到「中断」时的缺省中断方式（respond 行读不出 abort，先给个合法值） */
 const DEFAULT_ABORT_MODE = "connectionrefused";
-/** 已知的十个顶层键（core UitestCaseConfig——那边加键时这里要跟） */
+/** 已知的十一个顶层键（core UitestCaseConfig——那边加键时这里要跟） */
 const KNOWN_KEYS = [
   "vars",
   "datasets",
@@ -133,6 +147,7 @@ const KNOWN_KEYS = [
   "retryCount",
   "harReplay",
   "stepScreenshots",
+  "ai",
 ] as const;
 /** 其中值是容器的三个键：空容器（没键的 vars、没元素的 datasets / netMocks）
  *  草稿表达不了，归一时当没设置 */
@@ -163,6 +178,8 @@ const ISSUE = {
   mockTimesInvalid: "uitest:config.issue.mockTimesInvalid",
   viewportInvalid: "uitest:config.issue.viewportInvalid",
   retryInvalid: "uitest:config.issue.retryInvalid",
+  aiReviewModelInvalid: "uitest:config.issue.aiReviewModelInvalid",
+  aiAssertModelInvalid: "uitest:config.issue.aiAssertModelInvalid",
 } as const;
 
 export type ConfigIssueKey = (typeof ISSUE)[keyof typeof ISSUE];
@@ -187,6 +204,7 @@ export function emptyConfigDraft(): CaseConfigDraft {
     datasets: { columns: [], rows: [] },
     netMocks: [],
     harReplay: false,
+    ai: { reviewEnabled: false, reviewModelId: null, assertModelId: null },
     extra: {},
     brokenRaw: null,
   };
@@ -397,6 +415,22 @@ function mockExtra(
   return extra;
 }
 
+/** 批 2 遗留补落（批 4 起有消费者——本文件草稿读侧的判读入口）：用例级
+ *  AI 视觉复核开关判读——只有显式 true 为开（缺段 / 非 true 都按关） */
+export function aiReviewEnabled(config: UitestCaseConfig | null): boolean {
+  return config?.ai?.review?.enabled === true;
+}
+
+/** ai 段 → 草稿（读侧）：enabled 的判读走 aiReviewEnabled 单份（只有显式
+ *  true 是开）；modelId 缺段按 null（跟随全局默认） */
+function aiDraftFromConfig(cfg: UitestCaseConfig): CaseAiDraft {
+  return {
+    reviewEnabled: aiReviewEnabled(cfg),
+    reviewModelId: cfg.ai?.review?.modelId ?? null,
+    assertModelId: cfg.ai?.assertModelId ?? null,
+  };
+}
+
 function draftFromParsed(
   cfg: UitestCaseConfig,
   raw: Record<string, unknown>,
@@ -413,6 +447,7 @@ function draftFromParsed(
     vars: varsDraft(cfg.vars),
     datasets: datasetsDraft(cfg.datasets ?? []),
     netMocks: mocksDraft(cfg.netMocks ?? [], raw.netMocks),
+    ai: aiDraftFromConfig(cfg),
     extra: omitKeys(raw, KNOWN_KEYS),
   };
 }
@@ -522,10 +557,35 @@ function mockIssues(rows: ConfigNetMockRow[]): ConfigIssue[] {
   return issues;
 }
 
+/** ai 段 modelId 的校验口径（批 4）：null（跟随全局默认）或非负整数——
+ *  表单下拉只会给正整数（model 表行 id）或 null，这条拦的是程序态草稿的
+ *  坏值；放行的 0 在写回侧另有下限（见 aiModelWritten） */
+function aiModelIdOk(modelId: number | null): boolean {
+  return modelId === null || (Number.isInteger(modelId) && modelId >= 0);
+}
+
+/** ai 段 modelId 的落键口径（写回侧）：正整数才落——core schema 是
+ *  int().min(1)，0 / 小数落进去会写出下次读取 broken 的文本；不落等于回到
+ *  缺省（跟 null 一样），校验放行的 0 也走这条 */
+function aiModelWritten(modelId: number | null): modelId is number {
+  return modelId !== null && Number.isInteger(modelId) && modelId >= 1;
+}
+
+function aiIssues(ai: CaseAiDraft): ConfigIssue[] {
+  const issues: ConfigIssue[] = [];
+  if (!aiModelIdOk(ai.reviewModelId)) {
+    issues.push(issue(ISSUE.aiReviewModelInvalid));
+  }
+  if (!aiModelIdOk(ai.assertModelId)) {
+    issues.push(issue(ISSUE.aiAssertModelInvalid));
+  }
+  return issues;
+}
+
 /** 校验草稿（保存前渲染层先做一遍；文案走 i18n）。次序是表单的分组次序：
- *  运行 → 浏览器 → 变量 → 数据集 → 网络模拟；空行跳过、不报错。给了基准草稿
- *  （库内值解出的那份）时，与基准深等的行 / 列上的名称、值、格式三类校验项
- *  不报（exemptUntouched，终审修复波 C-01） */
+ *  运行 → 浏览器 → 变量 → 数据集 → 网络模拟 → AI 判定；空行跳过、不报错。
+ *  给了基准草稿（库内值解出的那份）时，与基准深等的行 / 列上的名称、值、
+ *  格式三类校验项不报（exemptUntouched，终审修复波 C-01） */
 export function validateConfigDraft(
   draft: CaseConfigDraft,
   baseline?: CaseConfigDraft,
@@ -538,6 +598,7 @@ export function validateConfigDraft(
     ...varIssues(draft.vars),
     ...datasetIssues(draft.datasets),
     ...mockIssues(draft.netMocks),
+    ...aiIssues(draft.ai),
   ];
   return exemptUntouched(issues, draft, baseline);
 }
@@ -718,6 +779,19 @@ function trimmedOrUndefined(text: string): string | undefined {
   return trimmed === "" ? undefined : trimmed;
 }
 
+/** ai 段 → JSON（批 4）：同一条「未设置不落键」——enabled 只在 true 时落
+ *  （false 是缺省，照 stopOnFailure 口径）、modelId 经 aiModelWritten 正整数
+ *  才落、三处都空就不落 ai 键（全缺省，写回与没配过等价） */
+function aiToJson(ai: CaseAiDraft): Record<string, unknown> | undefined {
+  const review: Record<string, unknown> = {};
+  if (ai.reviewEnabled) review.enabled = true;
+  if (aiModelWritten(ai.reviewModelId)) review.modelId = ai.reviewModelId;
+  const out: Record<string, unknown> = {};
+  if (Object.keys(review).length > 0) out.review = review;
+  if (aiModelWritten(ai.assertModelId)) out.assertModelId = ai.assertModelId;
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 /** 固定次序：先铺 extra，再按 core schema 的键序写已知键 */
 function buildConfig(draft: CaseConfigDraft): Record<string, unknown> {
   const out: Record<string, unknown> = { ...draft.extra };
@@ -737,6 +811,7 @@ function buildConfig(draft: CaseConfigDraft): Record<string, unknown> {
   );
   put(out, "harReplay", draft.harReplay ? true : undefined);
   put(out, "stepScreenshots", draft.stepScreenshots ? true : undefined);
+  put(out, "ai", aiToJson(draft.ai));
   return out;
 }
 

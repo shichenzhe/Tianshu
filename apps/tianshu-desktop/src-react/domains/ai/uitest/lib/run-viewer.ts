@@ -340,6 +340,34 @@ export function isVisualStepRow(
   );
 }
 
+/**
+ * 快照步是不是 ai 断言步（isAiAssertStep 的快照信源单份，批 4）：
+ * 详情页步骤清单（step-list，按快照排——没有结果行可作兜底）也用它。
+ */
+export function isAiExpectStep(step: UitestStep | undefined): boolean {
+  return step?.kind === "expect" && step.matcher === "ai";
+}
+
+/**
+ * ai 断言行判定（批 4 AJ28，双信源——与 isVisualStepRow 同构）：步快照
+ * matcher=ai 首选；快照缺失/解析失败时 detail 前缀兜底（core runner 的
+ * AI_ASSERT_DETAIL_PREFIX——与视觉步一样锚文案字面量，不引 runner 的
+ * 运行时导出）。
+ */
+export function isAiAssertStep(
+  step: UitestStepRow,
+  capture: UitestStep | undefined,
+): boolean {
+  if (isAiExpectStep(capture)) {
+    return true;
+  }
+  return (
+    step.stepKind === "expect" &&
+    step.detail !== null &&
+    step.detail.startsWith("[AI 断言]")
+  );
+}
+
 /** diff 率解析（detail 文案锚「视觉基线不一致：diff 25% > 阈 2%」）：
  *  取 diff 值百分数文案，非视觉失败步 detail 不命中返回 null */
 export function parseDiffRatio(detail: string | null): string | null {

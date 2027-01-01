@@ -314,6 +314,26 @@ export const AI_ASSERT_MISSING_PROMPT_DETAIL = `${AI_ASSERT_DETAIL_PREFIX} 缺�
  */
 export const AI_ASSERT_UNAVAILABLE_DETAIL = `${AI_ASSERT_DETAIL_PREFIX} AI 断言在当前环境不可用（宿主未支持）`;
 
+/**
+ * 步骤列表是否含 AI 断言步（AI 判定批 4 顺手项 ③：原桌面两处字面重复
+ * 上收的 judge 装配谓词单份——replayCase 与 save_case 验证重放共用）。
+ * **递归遍历 loop / branch 子步**（loop.steps / branch.then / branch.else
+ * ——runBlockSteps 会执行嵌套 ai 步并消费同一份 opts.judge，装配条件
+ * 必须覆盖到嵌套形态，否则嵌套 ai 步判「宿主未支持」）。懒装配语义不变：
+ * 无 ai 步的用例不装 judge（省总闸/模型两次 prisma 读，也不破坏
+ * 「aiReview:false 时 replayCase 不读总闸」的既有 AJ15 断言语义）。
+ */
+export function stepsHaveAiExpect(steps: readonly UitestStep[]): boolean {
+  return steps.some(
+    (step) =>
+      (step.kind === "expect" && step.matcher === "ai") ||
+      (step.kind === "loop" && stepsHaveAiExpect(step.steps)) ||
+      (step.kind === "branch" &&
+        (stepsHaveAiExpect(step.then) ||
+          (step.else !== undefined && stepsHaveAiExpect(step.else)))),
+  );
+}
+
 export interface RunTestStepsOptions {
   baseUrl?: string;
   /** url 安检：非 null = 拒绝原因（goto 导航前先过检） */

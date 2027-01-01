@@ -147,6 +147,7 @@ import {
   runTestSteps,
   serializeCaseConfig,
   serializeSteps,
+  stepsHaveAiExpect,
   uitestUploadFilesSchema,
   UPLOAD_CONTENT_OMITTED,
   UPLOAD_FILE_CONTENT_MAX,
@@ -1996,10 +1997,11 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
           caseCfg?.viewport ?? CONTEXT_VIEWPORT,
         );
         // 批 4（AJ27 同语义）：judge 装配行取保存后重读的 savedRow
-        //（repo 替身行可缺 configJson 键——?? null 归一全缺省模型链）
-        const hasAiStep = steps.some(
-          (step) => step.kind === "expect" && step.matcher === "ai",
-        );
+        //（repo 替身行可缺 configJson 键——?? null 归一全缺省模型链）；
+        // 谓词单份在 core 的 stepsHaveAiExpect（批 4 顺手项 ③——递归含
+        // loop/branch 子步，与 replayCase 同一份；runner 执行嵌套 ai 步
+        // 消费同一份 opts.judge，装配条件覆盖到嵌套形态）
+        const hasAiStep = stepsHaveAiExpect(steps);
         judge =
           hasAiStep && deps.makeJudge
             ? await deps.makeJudge(ctx.userId, caseId, {

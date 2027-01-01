@@ -1102,3 +1102,39 @@ describe("spec-export 对话框的导出（PA 批 4c）", () => {
     expectParsable(code!);
   });
 });
+
+/** AI 判定批 4（AJ30 三处守的导出面，spec 2026-12-31-uitest-llm-judgment）：
+ *  expect ai 走平台内的 judge 端口（LLM 判定），无逐字 Playwright 模板——
+ *  一律注释占位；缺 prompt 的占位指名 args.prompt（与编辑器闸 / 发布闸
+ *  同口径）。 */
+describe("expect ai 断言（AI 判定批 4，导出占位）", () => {
+  it("ai 断言 → 注释占位（judge 端口无逐字模板，带 prompt 也不导出代码行）", () => {
+    const { code } = buildSpecSource({
+      name: "t",
+      baseUrl: null,
+      stepsJson:
+        '[{"kind":"expect","matcher":"ai","args":{"prompt":"页面显示登录成功"}}]',
+    });
+    expectLine(
+      code,
+      "// TODO: 步骤 1（expect）无法自动映射：ai 断言暂无导出模板——请在天枢内重放",
+    );
+    expect(code).not.toContain("toContainText");
+    expectParsable(code);
+  });
+
+  it("ai 缺 prompt / 纯空白 prompt → 占位指名 args.prompt（不再说「暂无导出模板」）", () => {
+    for (const args of ["{}", '{"prompt":"   "}']) {
+      const { code } = buildSpecSource({
+        name: "t",
+        baseUrl: null,
+        stepsJson: `[{"kind":"expect","matcher":"ai","args":${args}}]`,
+      });
+      expectLine(
+        code,
+        "// TODO: 步骤 1（expect）无法自动映射：缺少断言参数 args.prompt——请在天枢内重放",
+      );
+      expectParsable(code);
+    }
+  });
+});

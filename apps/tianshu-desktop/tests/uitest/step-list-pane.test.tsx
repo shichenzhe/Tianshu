@@ -803,4 +803,65 @@ describe("StepListPane（DR 批2 Task 6，DR30）", () => {
       " · h1",
     );
   });
+
+  // AI 判定批 4（AJ28，spec 2026-12-31-uitest-llm-judgment）：ai 断言行在
+  // 类型徽标后并列出「AI 断言」徽标（data-testid=run-step-ai）——判据单份
+  // 在 lib/run-viewer 的 isAiAssertStep（双信源：快照 matcher=ai 首选 +
+  // detail 的 [AI 断言] 前缀兜底，isVisualStepRow 同构）
+  it("AJ28：ai 断言行出「AI 断言」徽标——快照 matcher 与 detail 前缀兜底两形态；非 ai 步不出", () => {
+    const aiSnapshot: readonly UitestStep[] = [
+      { kind: "goto", url: "/login" },
+      {
+        kind: "expect",
+        matcher: "ai",
+        args: { prompt: "页面显示登录成功" },
+      },
+    ];
+    // 快照信源：快照说这步是 ai 断言 → 父行出徽标（detail 也可以没有前缀）
+    const aiGroups = groupRunSteps(
+      [
+        stepRow(0, { stepKind: "goto" }),
+        stepRow(1, { stepKind: "expect", detail: null, durationMs: 45 }),
+      ],
+      aiSnapshot,
+    );
+    renderPane(aiGroups);
+    expect(
+      within(screen.getAllByTestId("run-step-row")[1]!).queryByTestId(
+        "run-step-ai",
+      ),
+    ).toBeTruthy();
+    expect(
+      within(screen.getAllByTestId("run-step-row")[1]!).getByTestId(
+        "run-step-ai",
+      ).textContent,
+    ).toBe("AI 断言");
+    expect(
+      within(screen.getAllByTestId("run-step-row")[0]!).queryByTestId(
+        "run-step-ai",
+      ),
+    ).toBeNull();
+    cleanup();
+    // detail 兜底：快照解析不出（capture undefined——解析失败 / 越界）时
+    // 行 detail 的前缀生效
+    const fallbackGroups = groupRunSteps(
+      [stepRow(1, { stepKind: "expect", detail: "[AI 断言] 页面符合预期" })],
+      [],
+    );
+    renderPane(fallbackGroups);
+    expect(
+      within(screen.getAllByTestId("run-step-row")[0]!).getByTestId(
+        "run-step-ai",
+      ).textContent,
+    ).toBe("AI 断言");
+    // 非 ai 断言的失败行不出徽标（detail 无前缀）
+    cleanup();
+    renderPane(
+      groupRunSteps(
+        [stepRow(0, { stepKind: "expect", detail: FAILED_DETAIL })],
+        [],
+      ),
+    );
+    expect(screen.queryAllByTestId("run-step-ai")).toHaveLength(0);
+  });
 });

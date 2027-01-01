@@ -13,6 +13,7 @@ vi.mock("../../electron/commons/prisma-client", () => ({ default: {} }));
 
 import {
   makeUitestVisionInvoke,
+  parseAssertVerdict,
   parseVisionVerdict,
   resolveUitestAiModel,
   type UitestAiPrismaLike,
@@ -256,5 +257,50 @@ describe("parseVisionVerdict（AJ3）", () => {
   it("完全垃圾与空串 → null", () => {
     expect(parseVisionVerdict("页面加载失败")).toBeNull();
     expect(parseVisionVerdict("")).toBeNull();
+  });
+});
+
+/** 批 4（AJ27，T2 审查顺手项 ②）：断言两态宽解析 parseAssertVerdict 表驱动
+ *  直测——照 parseVisionVerdict 的单测块形态（合法 JSON / 围栏 / 非法
+ *  verdict 不兜底 / 非 JSON 全文的词兜底 / jsonParsed 早退纪律） */
+describe("parseAssertVerdict（批 4，AJ27）", () => {
+  it("合法 pass/fail JSON + reason", () => {
+    expect(
+      parseAssertVerdict('{"verdict":"pass","reason":"页面符合预期"}'),
+    ).toEqual({ verdict: "pass", reason: "页面符合预期" });
+    expect(
+      parseAssertVerdict('{"verdict":"fail","reason":"页面缺少登录按钮"}'),
+    ).toEqual({ verdict: "fail", reason: "页面缺少登录按钮" });
+  });
+
+  it("代码围栏包裹的 JSON 可解析", () => {
+    expect(
+      parseAssertVerdict('```\n{"verdict":"fail","reason":"按钮缺失"}\n```'),
+    ).toMatchObject({ verdict: "fail", reason: "按钮缺失" });
+  });
+
+  it("非法 verdict → null（jsonParsed 早退——不走词兜底）", () => {
+    expect(parseAssertVerdict('{"verdict":"maybe"}')).toBeNull();
+    // 合法 JSON 但 verdict 非两态：reason 散文含两态词也不兜底（词兜底只
+    // 服务「全文非 JSON」形态——final review fix 波同款纪律）
+    expect(
+      parseAssertVerdict('{"verdict":"ok","reason":"与 pass 一致"}'),
+    ).toBeNull();
+  });
+
+  it("非 JSON 全文含两态词 → 兜底采纳（模型没按 JSON 回时的最低保障）", () => {
+    expect(parseAssertVerdict("我认为页面符合预期，判定 pass")).toMatchObject({
+      verdict: "pass",
+      reason: "",
+    });
+    expect(parseAssertVerdict("整体来看是 fail 的")).toMatchObject({
+      verdict: "fail",
+    });
+  });
+
+  it("完全垃圾与空串 → null（中文失败词不触发词兜底——只认英文两态词）", () => {
+    expect(parseAssertVerdict("页面加载失败")).toBeNull();
+    expect(parseAssertVerdict("")).toBeNull();
+    expect(parseAssertVerdict("无结论")).toBeNull();
   });
 });

@@ -7,6 +7,7 @@
  */ import { describe, expect, it } from "vitest";
 import {
   VIEWPORT_PRESETS,
+  aiReviewEnabled,
   configDraftFromJson,
   configDraftToJson,
   configJsonToWire,
@@ -888,5 +889,117 @@ describe("VIEWPORT_PRESETS / newRowId", () => {
     const first = newRowId();
     expect(first).not.toBe("");
     expect(newRowId()).not.toBe(first);
+  });
+});
+
+/** AI 判定批 4（AJ1 编辑组 / AJ27，spec 2026-12-31-uitest-llm-judgment）：
+ *  ai 段的读 / 写 / 校验——modelId 是 model 表行 id（null=跟随全局默认，
+ *  写回不落键）；reviewEnabled 只有显式 true 才落 ai.review.enabled；
+ *  判读单份 aiReviewEnabled（批 2 遗留补落，草稿读侧消费）。 */
+describe("ai 段（AI 判定批 4：读 / 写 / 校验 / 判读）", () => {
+  /** ai 段草稿：缺省全「未设置」（reviewEnabled 关、两个模型 null） */
+  const aiDraft = (ai: Partial<CaseConfigDraft["ai"]>): CaseConfigDraft => ({
+    ...emptyConfigDraft(),
+    ai: {
+      reviewEnabled: false,
+      reviewModelId: null,
+      assertModelId: null,
+      ...ai,
+    },
+  });
+
+  it("读：ai 段映射进草稿；无 ai 段与 null 是全缺省；ai 不进 extra（KNOWN_KEYS 登记）", () => {
+    expect(
+      configDraftFromJson(
+        JSON.stringify({
+          ai: { review: { enabled: true, modelId: 9 }, assertModelId: 21 },
+        }),
+      ).ai,
+    ).toEqual({ reviewEnabled: true, reviewModelId: 9, assertModelId: 21 });
+    expect(configDraftFromJson(null).ai).toEqual({
+      reviewEnabled: false,
+      reviewModelId: null,
+      assertModelId: null,
+    });
+    // enabled 非 true（缺段 / 显式 false / 只给模型）——只有显式 true 是开
+    expect(
+      configDraftFromJson(JSON.stringify({ ai: { review: { modelId: 9 } } }))
+        .ai,
+    ).toEqual({ reviewEnabled: false, reviewModelId: 9, assertModelId: null });
+    expect(configDraftFromJson(JSON.stringify({ ai: {} })).ai).toEqual({
+      reviewEnabled: false,
+      reviewModelId: null,
+      assertModelId: null,
+    });
+    // ai 段整体进草稿、不进 extra（KNOWN_KEYS 加了 ai——透传键只剩未知的）
+    expect(configDraftFromJson(JSON.stringify({ ai: {} })).extra).toEqual({});
+  });
+
+  it("写：reviewEnabled 才落 ai.review.enabled；modelId 非 null 才落键——全缺省时 ai 键整个不落", () => {
+    // 全缺省 → {}（与空草稿等价）
+    expect(configDraftToJson(aiDraft({}))).toBe("{}");
+    // 只开复核
+    expect(
+      JSON.parse(configDraftToJson(aiDraft({ reviewEnabled: true }))),
+    ).toEqual({ ai: { review: { enabled: true } } });
+    // 复核 + 两个模型（review.modelId 落在 review 段、assertModelId 平级）
+    expect(
+      JSON.parse(
+        configDraftToJson(
+          aiDraft({ reviewEnabled: true, reviewModelId: 9, assertModelId: 21 }),
+        ),
+      ),
+    ).toEqual({
+      ai: { review: { enabled: true, modelId: 9 }, assertModelId: 21 },
+    });
+    // 开关关着、复核模型给了 → 只有 review.modelId 落（enabled 不落）
+    expect(
+      JSON.parse(configDraftToJson(aiDraft({ reviewModelId: 9 }))),
+    ).toEqual({ ai: { review: { modelId: 9 } } });
+    // 只给断言模型
+    expect(
+      JSON.parse(configDraftToJson(aiDraft({ assertModelId: 21 }))),
+    ).toEqual({ ai: { assertModelId: 21 } });
+  });
+
+  it("往返：读出的草稿写回等值；没动过不发（configJsonToWire）", () => {
+    const json = JSON.stringify({
+      ai: { review: { enabled: true, modelId: 9 }, assertModelId: 21 },
+    });
+    const draft = configDraftFromJson(json);
+    expect(JSON.parse(configDraftToJson(draft))).toEqual(JSON.parse(json));
+    expect(configJsonToWire(draft, json)).toBeUndefined();
+    // 改了才发：清掉断言模型 → 发清后的文本
+    expect(
+      configJsonToWire(
+        { ...draft, ai: { ...draft.ai, assertModelId: null } },
+        json,
+      ),
+    ).toBe(JSON.stringify({ ai: { review: { enabled: true, modelId: 9 } } }));
+    // 全空草稿 vs 库内 ai 配置 → 发 null（清掉 ai 段本身算动）
+    expect(configJsonToWire(emptyConfigDraft(), json)).toBeNull();
+  });
+
+  it("校验：modelId 非负整数或 null——0.5 / 负数各报一条 issue；null 与非负整数合法", () => {
+    expect(validateConfigDraft(aiDraft({}))).toEqual([]);
+    expect(validateConfigDraft(aiDraft({ reviewModelId: 9 }))).toEqual([]);
+    expect(validateConfigDraft(aiDraft({ assertModelId: 9 }))).toEqual([]);
+    expect(validateConfigDraft(aiDraft({ reviewModelId: 0 }))).toEqual([]);
+    expect(
+      validateConfigDraft(aiDraft({ reviewModelId: 0.5, assertModelId: -1 })),
+    ).toEqual([
+      { messageKey: "uitest:config.issue.aiReviewModelInvalid" },
+      { messageKey: "uitest:config.issue.aiAssertModelInvalid" },
+    ]);
+  });
+
+  it("aiReviewEnabled（批 2 遗留判读，草稿读侧消费）：只有显式 true 为开", () => {
+    expect(aiReviewEnabled(null)).toBe(false);
+    expect(aiReviewEnabled({})).toBe(false);
+    expect(aiReviewEnabled({ ai: {} })).toBe(false);
+    expect(aiReviewEnabled({ ai: { review: { enabled: true } } })).toBe(true);
+    expect(aiReviewEnabled({ ai: { review: { enabled: false } } })).toBe(false);
+    expect(aiReviewEnabled({ ai: { review: { modelId: 9 } } })).toBe(false);
+    expect(aiReviewEnabled({ ai: { assertModelId: 21 } })).toBe(false);
   });
 });

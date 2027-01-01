@@ -6,7 +6,9 @@
 // WorkspaceService.delete
 // 删文件、启动清扫孤儿（onModuleInit / sweepOrphans 两面）、回合起止三角
 // （turn_start.kind 四值 / 预检段与 try 体内逃逸的 interrupted 带文案 /
-// turnInterrupted 对开着的回合）。
+// turnInterrupted 对开着的回合）、删尾覆盖压缩点即清压缩态（台账 P2-17，
+// spec 2027-01-01-p2-debt-batch1-design PD1——删行与清态同一事务的回滚用
+// SQLite 触发器钉）。
 import {
   existsSync,
   mkdirSync,
@@ -291,24 +293,113 @@ describe('会话记录无头端接线', () => {
       .filter((record) => record.type === 'compact_boundary')
       .at(-1) as CompactBoundaryRecord;
 
-  it('regenerate：删尾覆盖压缩点 → 压缩态四列清空、truncate 带 compactTrigger clear、落 compact_boundary(clear)', async () => {
+  /** 会话全部消息行（整行，id 升序）——事务回滚断言用：逐行相等即「条数与
+   *  内容都没变」 */
+  const rowsOf = async (sessionId: number) =>
+    db.prisma.messageRecord.findMany({
+      where: { sessionId },
+      orderBy: { id: 'asc' },
+    });
+
+  /** 压出压缩态的准备段（删尾清态各用例同形）：造会话 + runner（脚本模型）→
+   *  落可压缩历史 → 手动压缩一次 → touch 冲刷屏障 → 取证前置：压缩态四列
+   *  在场（含保留窗口两端——否则末尾的 null 断言恒真）、恰一条 manual 边界。
+   *  返回各用例断言要用的基线（compacted / boundariesBefore） */
+  async function seedCompactedSession(scripts: StepScript[]) {
     const { session } = await seedSession(db, dirs);
-    const { runner, transcripts, model } = makeTranscriptRunner([
-      say('摘要正文'),
-      say('重跑的回答'),
-    ]);
+    const made = makeTranscriptRunner(scripts);
     const history = await appendCompactableHistory(db, session.id);
-    await runner.compact({ sessionId: session.id });
-    // touch 为同会话尾链冲刷屏障（recordCompact 是 fire-and-forget，读文件前须
-    // 等其落盘）
-    await transcripts.touch(session.id);
-    // 取证前置：压缩态在（压缩点 = 摘要那条 assistant 行，落在历史之后）、手动
-    // 压缩已落一条边界
+    await made.runner.compact({ sessionId: session.id });
+    // touch 为同会话尾链冲刷屏障（recordCompact 是 fire-and-forget，读文件前
+    // 须等其落盘）
+    await made.transcripts.touch(session.id);
     const compacted = await compactionStateOf(session.id);
+    const boundariesBefore = boundaryCountOf(session.id);
     expect(compacted.summary).toContain('摘要正文');
     expect(compacted.compactedUpToId).not.toBeNull();
-    const boundariesBefore = boundaryCountOf(session.id);
+    expect(compacted.compactedKeptFromId).not.toBeNull();
+    expect(compacted.compactedKeptToId).not.toBeNull();
     expect(boundariesBefore).toBe(1);
+    return { session, history, ...made, compacted, boundariesBefore };
+  }
+  type SeededCompacted = Awaited<ReturnType<typeof seedCompactedSession>>;
+
+  /** PD1-3 行为钉的 SQLite 触发器（整批终审修复 A1）：会话行的 compactedUpToId
+   *  从非空改成空即 ABORT——只有清压缩态那条 UPDATE（PD1-2 四列一起置空）会
+   *  走到；表名见 prisma/schema.prisma 的 @@map("session")。建 / 撤成对，
+   *  用例里 try / finally */
+  const CLEAR_BLOCK_TRIGGER = 'block_clear_compaction';
+  const blockCompactionClear = (): Promise<number> =>
+    db.prisma.$executeRawUnsafe(`
+      CREATE TRIGGER ${CLEAR_BLOCK_TRIGGER}
+      BEFORE UPDATE OF compactedUpToId ON session
+      WHEN OLD.compactedUpToId IS NOT NULL AND NEW.compactedUpToId IS NULL
+      BEGIN SELECT RAISE(ABORT, 'blocked'); END
+    `);
+  const unblockCompactionClear = (): Promise<number> =>
+    db.prisma.$executeRawUnsafe(
+      `DROP TRIGGER IF EXISTS ${CLEAR_BLOCK_TRIGGER}`,
+    );
+
+  /** 跑 act、断言它拒绝且错误来自拦清态的触发器：Prisma 把 SQLite 触发器的
+   *  RAISE(ABORT) 归成约束违例 P2003、原文 'blocked' 不透出——按错误码与出错
+   *  的语句认（本夹具里会话行这条 UPDATE 只有触发器拦得住：表上没有外键、这
+   *  四列上没有约束） */
+  async function expectRejectedByClearTrigger(
+    act: () => Promise<void>,
+  ): Promise<void> {
+    const error = await act().then(
+      () => {
+        throw new Error('清态被触发器拦下时删尾应当拒绝');
+      },
+      (e: unknown) => e,
+    );
+    expect(error).toMatchObject({
+      name: 'PrismaClientKnownRequestError',
+      code: 'P2003',
+      meta: { modelName: 'SessionRecord' },
+    });
+    expect((error as Error).message).toContain('sessionRecord.update');
+  }
+
+  /** 「什么都没变」的断言（PD1-3 两条用例共用）：消息行逐行相等（条数与
+   *  内容）、四列原样、留痕不发——门面零调用、记录文件里没有 truncate 行、
+   *  压缩边界不新增 */
+  async function expectTailTruncateRolledBack(
+    seeded: SeededCompacted,
+    rowsBefore: Awaited<ReturnType<typeof rowsOf>>,
+    truncateSpy: jest.SpyInstance,
+  ): Promise<void> {
+    const { session, transcripts, compacted, boundariesBefore } = seeded;
+    expect(await rowsOf(session.id)).toEqual(rowsBefore);
+    expect(await compactionStateOf(session.id)).toEqual(compacted);
+    expect(truncateSpy).not.toHaveBeenCalled();
+    await transcripts.touch(session.id);
+    expect(typesOf(session.id)).not.toContain('truncate');
+    expect(boundaryCountOf(session.id)).toBe(boundariesBefore);
+  }
+
+  /** 在「清压缩态的 UPDATE 被触发器拦下」的条件下跑一次删尾（regenerate /
+   *  editAndResend 两条 PD1-3 用例共用）：拒绝且错误来自触发器 → 什么都没变
+   *  → finally 撤触发器 */
+  async function expectClearFailureRollsBack(
+    seeded: SeededCompacted,
+    rowsBefore: Awaited<ReturnType<typeof rowsOf>>,
+    act: () => Promise<void>,
+  ): Promise<void> {
+    const truncateSpy = jest.spyOn(seeded.transcripts, 'recordTruncate');
+    await blockCompactionClear();
+    try {
+      await expectRejectedByClearTrigger(act);
+      await expectTailTruncateRolledBack(seeded, rowsBefore, truncateSpy);
+    } finally {
+      await unblockCompactionClear();
+    }
+  }
+
+  it('regenerate：删尾覆盖压缩点 → 压缩态四列清空、truncate 带 compactTrigger clear、落 compact_boundary(clear)', async () => {
+    const { session, history, runner, transcripts, model, boundariesBefore } =
+      await seedCompactedSession([say('摘要正文'), say('重跑的回答')]);
     // compactTrigger 是 recordTruncate 的入参（只给同一次同步落下的压缩边界标
     // trigger），truncate 记录行本身不带这一键——在门面入参上取证（桌面
     // chat-truncate-transcript.test 同款）
@@ -328,8 +419,10 @@ describe('会话记录无头端接线', () => {
       compactedKeptToId: null,
     });
     // P2-17 的用户可见症状：重跑那一轮的模型历史拿回压缩点之前的原文、不再
-    // 只剩摘要（seenInputs[0] 是压缩的摘要轮，[1] 是这次重跑；消息内容按 JSON
-    // 文本化后找子串——字符串内容与块数组两种形态都能查）
+    // 只剩摘要（消息内容按 JSON 文本化后找子串——字符串内容与块数组两种形态
+    // 都能查）。模型恰两次调用：seenInputs[0] 是压缩的摘要轮（专用请求）、
+    // [1] 是这次重跑——长度先钉住，下标才是显式耦合
+    expect(model.seenInputs).toHaveLength(2);
     const rerunInput = model.seenInputs[1].map((message) =>
       JSON.stringify(message.content),
     );
@@ -350,20 +443,8 @@ describe('会话记录无头端接线', () => {
   }, 15000);
 
   it('editAndResend：删尾覆盖压缩点 → 压缩态四列清空、truncate 带 compactTrigger clear、落 compact_boundary(clear)', async () => {
-    const { session } = await seedSession(db, dirs);
-    const { runner, transcripts } = makeTranscriptRunner([
-      say('摘要正文'),
-      say('新答'),
-    ]);
-    const history = await appendCompactableHistory(db, session.id);
-    await runner.compact({ sessionId: session.id });
-    // touch 为同会话尾链冲刷屏障（读文件前须等 fire-and-forget 的留痕落盘）
-    await transcripts.touch(session.id);
-    expect(
-      (await compactionStateOf(session.id)).compactedUpToId,
-    ).not.toBeNull();
-    const boundariesBefore = boundaryCountOf(session.id);
-    expect(boundariesBefore).toBe(1);
+    const { session, history, runner, transcripts, boundariesBefore } =
+      await seedCompactedSession([say('摘要正文'), say('新答')]);
     // compactTrigger 在门面入参上取证（同上一条：truncate 记录行不带这一键）
     const truncateSpy = jest.spyOn(transcripts, 'recordTruncate');
 
@@ -395,34 +476,25 @@ describe('会话记录无头端接线', () => {
   }, 15000);
 
   it('regenerate：删尾在压缩点之后 → 摘要与压缩点原样、truncate 不带 compactTrigger、不新增压缩边界', async () => {
-    const { session } = await seedSession(db, dirs);
-    const { runner, transcripts } = makeTranscriptRunner([
-      say('摘要正文'),
-      say('压缩后的回答'),
-      say('重跑的回答'),
-    ]);
-    await appendCompactableHistory(db, session.id);
-    await runner.compact({ sessionId: session.id });
+    const { session, runner, transcripts, compacted, boundariesBefore } =
+      await seedCompactedSession([
+        say('摘要正文'),
+        say('压缩后的回答'),
+        say('重跑的回答'),
+      ]);
     // 压缩之后再聊一轮——最后一次重新生成删的是这一轮的回答，不动摘要行
     await runner.run({ sessionId: session.id, content: '压缩后的问题' });
     // touch 为同会话尾链冲刷屏障（读文件前须等 fire-and-forget 的留痕落盘）
     await transcripts.touch(session.id);
-    const before = await compactionStateOf(session.id);
-    const boundariesBefore = boundaryCountOf(session.id);
-    expect(boundariesBefore).toBe(1);
     // 入参精确匹配（多出 compactTrigger 键即不等）：删的是最后一轮的回答、
     // 保留边界是它的 user 行
     const truncateSpy = jest.spyOn(transcripts, 'recordTruncate');
-    const rowsBefore = await db.prisma.messageRecord.findMany({
-      where: { sessionId: session.id },
-      orderBy: { id: 'asc' },
-      select: { id: true, role: true },
-    });
+    const rowsBefore = await rowsOf(session.id);
 
     await runner.regenerate({ sessionId: session.id });
     await transcripts.touch(session.id);
 
-    expect(await compactionStateOf(session.id)).toEqual(before);
+    expect(await compactionStateOf(session.id)).toEqual(compacted);
     expect(truncateSpy).toHaveBeenCalledWith(session.id, {
       reason: 'regenerate',
       keepUpToMessageId: rowsBefore.filter((row) => row.role === 'user').at(-1)
@@ -431,6 +503,80 @@ describe('会话记录无头端接线', () => {
     });
     expect(lastTruncateOf(session.id).reason).toBe('regenerate');
     expect(boundaryCountOf(session.id)).toBe(boundariesBefore);
+  }, 15000);
+
+  it('editAndResend：删尾在压缩点之后 → 摘要与压缩点原样、truncate 入参不带 compactTrigger（精确匹配）、不新增压缩边界', async () => {
+    const { session, runner, transcripts, compacted, boundariesBefore } =
+      await seedCompactedSession([
+        say('摘要正文'),
+        say('压缩后的回答'),
+        say('新答'),
+      ]);
+    // 压缩之后再聊一轮——编辑重发改写的是这一轮的 user 行（压缩点之后），
+    // 只删它的回答，不动摘要行
+    await runner.run({ sessionId: session.id, content: '压缩后的问题' });
+    // touch 为同会话尾链冲刷屏障（读文件前须等 fire-and-forget 的留痕落盘）
+    await transcripts.touch(session.id);
+    const rowsBefore = await rowsOf(session.id);
+    const user = rowsBefore.filter((row) => row.role === 'user').at(-1)!;
+    // 入参精确匹配（多出 compactTrigger 键即不等）：保留边界与改写的都是这
+    // 条 user 行
+    const truncateSpy = jest.spyOn(transcripts, 'recordTruncate');
+
+    await runner.editAndResend({
+      sessionId: session.id,
+      messageId: user.id,
+      content: '改写后的问题',
+    });
+    await transcripts.touch(session.id);
+
+    expect(await compactionStateOf(session.id)).toEqual(compacted);
+    expect(truncateSpy).toHaveBeenCalledWith(session.id, {
+      reason: 'editAndResend',
+      keepUpToMessageId: user.id,
+      deletedMessageIds: [rowsBefore.at(-1)?.id],
+      rewrittenMessageId: user.id,
+    });
+    expect(lastTruncateOf(session.id).reason).toBe('editAndResend');
+    expect(boundaryCountOf(session.id)).toBe(boundariesBefore);
+  }, 15000);
+
+  it('PD1-3 regenerate：清态失败（触发器拦下清压缩态的 UPDATE）→ 删行一并回滚：尾部行与四列原样、留痕不发；抛错后中止槽位释放', async () => {
+    const seeded = await seedCompactedSession([
+      say('摘要正文'),
+      say('重跑的回答'),
+    ]);
+    const rowsBefore = await rowsOf(seeded.session.id);
+    const regenerateFrom = () =>
+      seeded.runner.regenerate({
+        sessionId: seeded.session.id,
+        messageId: seeded.history[1].id,
+      });
+    await expectClearFailureRollsBack(seeded, rowsBefore, regenerateFrom);
+    // 抛错后中止槽位已释放：闸撤掉后同一 runner 的合法调用不被
+    // CONCURRENT_REQUEST 拒掉
+    await expect(regenerateFrom()).resolves.toBeUndefined();
+  }, 15000);
+
+  it('PD1-3 editAndResend：清态失败 → 改写 / 删行一并回滚：user 行 blocks 没变、尾部行与四列原样、留痕不发；抛错后中止槽位释放', async () => {
+    const seeded = await seedCompactedSession([say('摘要正文'), say('新答')]);
+    const target = seeded.history[2];
+    const rowsBefore = await rowsOf(seeded.session.id);
+    const rewriteTarget = () =>
+      seeded.runner.editAndResend({
+        sessionId: seeded.session.id,
+        messageId: target.id,
+        content: '改写后的问题',
+      });
+    await expectClearFailureRollsBack(seeded, rowsBefore, rewriteTarget);
+    // rewritten 那一步与删行 / 清态在同一个事务里：改写的 user 行 blocks 连同
+    // 被删的尾部一并回滚（整表逐行相等已盖住，这里点名这一行）
+    expect(
+      (await rowsOf(seeded.session.id)).find((row) => row.id === target.id)
+        ?.blocks,
+    ).toBe(target.blocks);
+    // 抛错后中止槽位已释放（同上一条）
+    await expect(rewriteTarget()).resolves.toBeUndefined();
   }, 15000);
 
   it('compact：每次成功压缩一条 compact_boundary（manual，带保留窗口两端）', async () => {

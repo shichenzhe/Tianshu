@@ -67,7 +67,7 @@ describe("@tianshu/protocol 协议包", () => {
       "uitestRun",
       // HK 批 3（2026-12-20）：hooks/* 审阅四段（无头端专属）
       "hooks",
-      // 工作流团队共享批（2026-12-28）：graph-library/* 八端点
+      // 工作流团队共享批（2026-12-28）：graph-library/* 九段（2026-12-30 移动端接入批加 pull）
       "graphLibrary",
     ]);
     expect([...DESKTOP_CAPABILITIES]).toEqual([

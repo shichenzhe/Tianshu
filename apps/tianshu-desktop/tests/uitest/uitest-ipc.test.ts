@@ -5766,7 +5766,7 @@ describe("运行中的逐步结果（DR 批3 Task 4：内存表 + uitest:stepFin
     });
   });
 
-  /** 库里的一行 testStepResult（跑完落库的形态：库行 id、带截图相对路径） */
+  /** 库里的一行 testStepResult（跑完落库的形态：库行 id、带截图相对路径与复核结论两列） */
   const DB_STEP_ROW = {
     id: 41,
     runId: 9,
@@ -5778,6 +5778,10 @@ describe("运行中的逐步结果（DR 批3 Task 4：内存表 + uitest:stepFin
     durationMs: 3,
     screenshotPath: "uitest/runs/9/step-0.png",
     diffImageRelPath: null,
+    // v24（uitest AI 判定批）复核结论两列——跑完且复核过的库行带着它们
+    //（13 列齐，与 schema.prisma 的 testStepResult 同形）
+    reviewStatus: "agrees",
+    reviewText: "页面与基线一致",
     startedAt: new Date("2026-12-21T10:00:00.000Z"),
   };
 

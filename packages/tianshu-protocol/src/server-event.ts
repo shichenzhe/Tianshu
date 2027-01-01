@@ -282,7 +282,7 @@ export interface GraphChangedPayload {
  * 通道全集（调度五段/运行四段），控制端据此渲染团队 tab「调度」「运行」
  * 两区（R92/R96）；HK 批 3（2026-12-20）增 hooks——hooks/* 审阅四段
  * （全 owner 专属，R76），控制端据此渲染设置页远程态；工作流团队共享批
- * （2026-12-28）增 graphLibrary——graph-library/* 八端点（发布/同步/
+ * （2026-12-28）增 graphLibrary——graph-library/* 九段（发布/同步/拉取/
  * 删除/版本链与回滚——级联解析与密钥检测在桌面主进程），控制端据此
  * 渲染工作流库团队面 */
 export const CAPABILITIES = [
@@ -318,7 +318,7 @@ export const CAPABILITIES = [
   // 桌面被控面走本地 IPC 不报；控制端设置页远程态据此渲染，四端点全 owner
   // 专属，R76），三上报点（info / event / relay）单源自动携带
   "hooks",
-  // 工作流团队共享批（2026-12-28）：graph-library/* 八端点（发布/同步/
+  // 工作流团队共享批（2026-12-28）：graph-library/* 九段（发布/同步/拉取/
   // 删除/版本链与回滚——级联解析与密钥检测在桌面主进程），三上报点
   // （info / event / relay）单源自动携带
   "graphLibrary",
@@ -785,11 +785,12 @@ export const ENDPOINTS = {
     reject: "hooks/reject",
     recentRuns: "hooks/recent-runs",
   },
-  // 工作流团队共享批（2026-12-28 T2）：graph-library/* 八段（无头端专属
+  // 工作流团队共享批（2026-12-28 T2）：graph-library/* 九段（无头端专属
   // 团队工作流库——桌面被控面无此概念不实现不报；控制端编排口 wire 消费，
   // 键漂移编译期红）。路径以 tianshu-server graph-library.controller 实际
   // 路由为准；GET 读面四段（list/get/versions/versionGet）+ 写面 POST
-  // 四段（publish 批量发布/sync 单图同步/delete/rollback 带乐观锁）。
+  // 五段（publish 批量发布/sync 单图同步/delete/rollback 带乐观锁/pull
+  // 拉取编排——2026-12-30 移动端接入批）。
   // 级联解析（refs 重写）与内嵌密钥检测在桌面主进程编排口（设计 §6.2——
   // publish refs 恰 clientKey 或 refCentralId 其一），通道名常量不设
   // （R-P18：协议无通道名层，桌面 ipc.ts 字面量即基准）
@@ -811,7 +812,7 @@ export const ENDPOINTS = {
 
 /** 工作流团队共享批（2026-12-28，设计
  * 2026-12-28-graph-team-library-design.md §5.2/§6）：graph-library/*
- * 八端点载荷类型（server controller 与桌面编排口共同消费，名字逐字
+ * 九段载荷类型（server controller 与桌面编排口共同消费，名字逐字
  * 固定）。refs 带 nodeId——引用边挂在图内引用节点（subflow/iterate）
  * 上，指向目标中心图 */
 

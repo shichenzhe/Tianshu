@@ -60,6 +60,10 @@
  * 记录标签页用带 caseId 的 uitest:runListAll）；通道总数四十。
  * DR 批4 Task 3（DR66）：+uitest:overview（注册在 uitest-ipc-overview.ts，
  * 这里用真仓储钉「300 个用例也还是四条语句」）；通道总数四十一。
+ * 批 2 Task 2（AJ15，spec 2026-12-31-uitest-llm-judgment）：replayCase
+ * 收口派发视觉复核的集成链——三闸（aiReview/用例闸/总闸）与三态落列
+ * （testStepResult.updateMany）；invoke 面经 vi.mock uitest-ai-model 的
+ * makeUitestVisionInvoke 假回（对收口处的动态 import 同样生效）。
  */
 import {
   existsSync,
@@ -103,6 +107,8 @@ const prismaStub = vi.hoisted(() => ({
   testStepResult: {
     findMany: vi.fn(),
     create: vi.fn(),
+    // 批 2 Task 2（AJ15 复核落列）：repo updateStepReview 的写面
+    updateMany: vi.fn(),
     deleteMany: vi.fn(),
   },
   credentialRecord: {
@@ -116,6 +122,29 @@ const prismaStub = vi.hoisted(() => ({
     // locale 功能批：uitest.locale option 行读取面（缺省空 → auto 跟随
     // appLocale）；per-test mockResolvedValue 配置具体值
     findMany: vi.fn(async (): Array<{ name: string; value: string }> => []),
+  },
+  // 批 2 Task 2（AJ15 复核集成链）：uitest-review 依赖的模型解析三面
+  // （model/workspace/provider——resolveUitestAiModel 消费）与监控埋点
+  // （llmCallEvent.create——recordLlmCall 消费）；缺省空数组 = 未配置
+  // 可用模型 → 复核 unavailable 静默跳过（安全缺省）
+  model: {
+    findMany: vi.fn(
+      async (): Array<{
+        id: number;
+        providerId: number;
+        modelId: string;
+        enabled: boolean;
+      }> => [],
+    ),
+  },
+  workspace: {
+    findMany: vi.fn(async (): Array<{ defaultModelId: number | null }> => []),
+  },
+  provider: {
+    findUnique: vi.fn(),
+  },
+  llmCallEvent: {
+    create: vi.fn(),
   },
   // 目录表（testFolder，DR 批1 v20）：目录与本地字段七通道消费
   testFolder: {
@@ -252,6 +281,22 @@ vi.mock("@tianshu/core", async (importOriginal) => {
     },
   };
 });
+
+/** 视觉 invoke 替身（批 2 Task 2，AJ15 复核集成链）：makeUitestVisionInvoke
+ *  假回（不真调网络）；resolveUitestAiModel / parseVisionVerdict 等其余
+ *  面照真模块（上面 @tianshu/core 替身同款部分 mock）——对 replayCase
+ *  收口处的动态 import 同样生效（vitest 拦模块解析器） */
+const visionInvokeMock = vi.hoisted(() => vi.fn());
+vi.mock(
+  "../../electron/domains/ai/uitest/uitest-ai-model",
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import("../../electron/domains/ai/uitest/uitest-ai-model")
+      >();
+    return { ...actual, makeUitestVisionInvoke: visionInvokeMock };
+  },
+);
 
 /** fs 替身锚（DR 批3 Task 3）：包装转发 + 记调用——harName 的归属用例要钉
  *  「先验用例归属、再碰文件系统」（existsSync / readFile 零调用），harName
@@ -1816,6 +1861,165 @@ describe("replayCase 视觉 ctx 全链（三期 Task 6，R25/R27）", () => {
       expect(existsSync(baselineAbs("step-1@1280x720.png"))).toBe(false);
     } finally {
       cleanupVisualArtifacts();
+    }
+  });
+});
+
+/** 批 2 Task 2（AJ15，spec 2026-12-31-uitest-llm-judgment）：replayCase
+ *  收口派发视觉复核的集成链——三闸（aiReview / 用例闸 / 总闸）与三态落列
+ *  （testStepResult.updateMany）；复用上方视觉全链 describe 的 png/fs/
+ *  prismaStub 形态（旧名基线全黑 vs 白块 25% 差异 → diff 超阈产非空
+ *  diffImageRelPath 的步——复核候选）。 */
+describe("replayCase 收口派发视觉复核（批 2 Task 2，AJ15）", () => {
+  const VISUAL_STEPS_JSON = JSON.stringify([
+    { kind: "goto", url: "/" },
+    { kind: "expect", matcher: "screenshot", args: {} },
+  ]);
+
+  /** 基线绝对路径（旧名 step-1.png——复核读侧新名 miss 后回退命中） */
+  function baselineAbs(file: string): string {
+    return path.join(appDataHome(), "uitest", "baselines", "5", file);
+  }
+
+  function cleanupReviewArtifacts() {
+    rmSync(path.join(appDataHome(), "uitest", "baselines", "5"), {
+      recursive: true,
+      force: true,
+    });
+    rmSync(path.join(appDataHome(), "uitest", "runs", "9"), {
+      recursive: true,
+      force: true,
+    });
+  }
+
+  /** 用例闸开 + diff 超阈的视觉链设置（照上方 describe 的 diff 用例形态：
+   *  旧名基线全黑 vs 白块 25% > 缺省阈 2% → failed + diff 落盘 +
+   *  diffImageRelPath 非空；actual 视口图由 persist 归档
+   *  uitest/runs/9/step-1.png——复核两图的读来源都在场） */
+  function stubDiffCase() {
+    prismaStub.testCase.findFirst.mockResolvedValue(
+      makeCaseRow({
+        stepsJson: VISUAL_STEPS_JSON,
+        configJson: JSON.stringify({ ai: { review: { enabled: true } } }),
+      }),
+    );
+    prismaStub.testRun.create.mockResolvedValue({ id: 9 });
+    prismaStub.testRun.update.mockResolvedValue({ caseId: 5 });
+    prismaStub.testStepResult.create.mockResolvedValue(undefined);
+    mkdirSync(path.dirname(baselineAbs("step-1.png")), { recursive: true });
+    writeFileSync(baselineAbs("step-1.png"), canvasPng(100, 100));
+  }
+
+  /** 白块实际图（同上 describe 的 diff 用例形态） */
+  function stubDiffPage() {
+    hostMock.openEphemeral.mockResolvedValue({
+      page: makeFakePage({
+        screenshot: async () => canvasPng(100, 100, 50, 50),
+      }),
+      close: vi.fn(async () => {}),
+    });
+  }
+
+  it("批2：用例开了 ai.review.enabled 时收口后派发复核——diff 步被 updateMany 落列（AJ15）", async () => {
+    stubDiffCase();
+    // 总闸开（AJ4）：option 行返回 enabled
+    prismaStub.option.findMany.mockResolvedValue([
+      { name: "uitestAiJudgment", value: JSON.stringify({ enabled: true }) },
+    ]);
+    // 模型解析链（AJ2）：启用中的 openai-compatible 模型行（构造不发网络
+    // 请求）；invoke 假回三态 agrees + usage（监控 tokens 来源）
+    prismaStub.model.findMany.mockResolvedValue([
+      { id: 11, providerId: 21, modelId: "test-model", enabled: true },
+    ]);
+    prismaStub.workspace.findMany.mockResolvedValue([{ defaultModelId: null }]);
+    prismaStub.provider.findUnique.mockResolvedValue({
+      type: "openai-compatible",
+      baseUrl: "http://127.0.0.1:9/v1",
+      apiKey: "test-key",
+      extraHeaders: null,
+      enabled: true,
+    });
+    visionInvokeMock.mockImplementation(() => async () => ({
+      text: '{"verdict":"agrees","reason":"疑似动态内容"}',
+      usage: { inputTokens: 10, outputTokens: 5 },
+    }));
+    stubDiffPage();
+    try {
+      const summary = await replayCase(UID, 5);
+      expect(summary.status).toBe("failed");
+      // 复核是收口后的 fire-and-forget 异步链——waitFor 到三态落列
+      //（首次经动态 import 加载 uitest-review 及其 langchain 依赖，余量放宽）
+      await vi.waitFor(
+        () => expect(prismaStub.testStepResult.updateMany).toHaveBeenCalled(),
+        { timeout: 10_000 },
+      );
+      // 三态之一落列（本用例假回 agrees + reason 原文）
+      expect(prismaStub.testStepResult.updateMany).toHaveBeenCalledWith({
+        where: { runId: 9, stepIndex: 1 },
+        data: { reviewStatus: "agrees", reviewText: "疑似动态内容" },
+      });
+      // A1：advisory 不翻 pass/fail——testRun.update 只有 finishRun 那一次
+      //（failed 收口），复核不碰任何 run/outcome 写路径
+      expect(prismaStub.testRun.update).toHaveBeenCalledTimes(1);
+      expect(prismaStub.testRun.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 9 },
+          data: expect.objectContaining({ status: "failed" }),
+          select: { caseId: true },
+        }),
+      );
+    } finally {
+      cleanupReviewArtifacts();
+    }
+  });
+
+  it("批2：总闸关时收口零复核——updateMany 不被调用", async () => {
+    stubDiffCase();
+    // 总闸关：option 行缺席（parseUitestAiJudgmentValue 缺席=关的归一；
+    // 显式置空防前条 mockResolvedValue 跨用例泄漏——clearAllMocks 不清实现）
+    prismaStub.option.findMany.mockResolvedValue([]);
+    stubDiffPage();
+    try {
+      const summary = await replayCase(UID, 5);
+      expect(summary.status).toBe("failed");
+      // 先钉复核链确实跑到了总闸读（option 查过 uitestAiJudgment）——
+      // 不然「零调用」可能只是链还没开始（异步时序的假绿）
+      await vi.waitFor(
+        () =>
+          expect(prismaStub.option.findMany).toHaveBeenCalledWith(
+            expect.objectContaining({
+              where: { type: "app", name: { in: ["uitestAiJudgment"] } },
+            }),
+          ),
+        { timeout: 10_000 },
+      );
+      expect(prismaStub.testStepResult.updateMany).not.toHaveBeenCalled();
+    } finally {
+      cleanupReviewArtifacts();
+    }
+  });
+
+  it("批2：aiReview:false（automation 路径）时用例闸开着也不复核", async () => {
+    stubDiffCase();
+    // 总闸开着也零复核——aiReview 在派发点前置短路（裁定 7）；automation
+    // shim 的单行改动由本任务实现覆盖，这里从编排入口钉语义
+    prismaStub.option.findMany.mockResolvedValue([
+      { name: "uitestAiJudgment", value: JSON.stringify({ enabled: true }) },
+    ]);
+    stubDiffPage();
+    try {
+      const summary = await replayCase(UID, 5, { aiReview: false });
+      expect(summary.status).toBe("failed");
+      // 派发前置条件同步短路——复核编排的门（总闸 option 读）都没碰过，
+      // updateMany 零调用（无异步在途链，断言即时成立）
+      expect(prismaStub.testStepResult.updateMany).not.toHaveBeenCalled();
+      expect(prismaStub.option.findMany).not.toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { type: "app", name: { in: ["uitestAiJudgment"] } },
+        }),
+      );
+    } finally {
+      cleanupReviewArtifacts();
     }
   });
 });

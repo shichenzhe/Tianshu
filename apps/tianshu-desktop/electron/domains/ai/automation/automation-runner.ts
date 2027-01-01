@@ -471,8 +471,11 @@ async function executeUitestTask(
     const batch = await runUitestBatch(
       {
         loadCase: (id) => UitestRepo.getCase(id, task.userId ?? 0),
+        // AJ15 裁定 7（批 2，spec 2026-12-31-uitest-llm-judgment）：automation
+        // 定时批显式关视觉复核——无人值守不消耗模型额度（aiReview 在
+        // replayCase 收口派发点前置短路）
         replay: (userId, caseId, replayOpts) =>
-          replayCase(userId, caseId, replayOpts),
+          replayCase(userId, caseId, { ...replayOpts, aiReview: false }),
       },
       { userId: task.userId ?? 0, target, concurrency: batchConcurrency },
     );

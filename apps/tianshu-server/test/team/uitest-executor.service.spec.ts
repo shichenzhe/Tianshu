@@ -2182,6 +2182,28 @@ describe('uitest-browser-supply', () => {
     rmSync(tmpRoot, { recursive: true, force: true });
   });
 
+  /** 按 resolveBrowserSupply 读的真实平台造齐伴随文件（2027-01-01 PD2：
+   *  标记 + 可执行在场但伴随文件缺 = 坏目录，不再是 cached）——win / linux
+   *  与可执行同目录，mac 在上两级（.app/Contents）的 Frameworks/ 下 */
+  function plantCompanions(exe: string): void {
+    if (process.platform === 'darwin') {
+      mkdirSync(
+        join(
+          dirname(dirname(exe)),
+          'Frameworks',
+          'Chromium Framework.framework',
+        ),
+        { recursive: true },
+      );
+      return;
+    }
+    const names =
+      process.platform === 'win32'
+        ? ['chrome.dll', 'chrome_elf.dll', 'icudtl.dat']
+        : ['icudtl.dat', 'snapshot_blob.bin', 'v8_context_snapshot.bin'];
+    for (const name of names) writeFileSync(join(dirname(exe), name), '');
+  }
+
   it('UITEST_BROWSER_PATH 命中直用（Docker 内置，R86）：source=env', async () => {
     process.env[ENV_KEY] = join(tmpRoot, 'chrome');
     const r = await resolveBrowserSupply({ dataRoot: tmpRoot });
@@ -2197,6 +2219,8 @@ describe('uitest-browser-supply', () => {
     const dir = join(tmpRoot, 'uitest', 'browser', 'chromium-9999');
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'chrome.exe'), '');
+    // 旧版空标记 + 可执行 + 伴随文件齐全才 cached（PD2：只造 exe 会被判坏重下）
+    plantCompanions(join(dir, 'chrome.exe'));
     writeFileSync(join(dir, 'INSTALLATION_COMPLETE'), '');
     const r = await resolveBrowserSupply({
       dataRoot: tmpRoot,

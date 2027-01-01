@@ -5,9 +5,12 @@
  * （cached→downloaded→系统浏览器降级——desktop
  * `electron/domains/ai/uitest/binary-resolver.ts` 零 electron 纯 node
  * **直摘**，resolveChromiumBinary 逐行同源，降级是结果而非异常）。
- * 解析链语义（批 8 双端同源恢复，对齐 desktop 2026-12-07 三修）：有
- * INSTALLATION_COMPLETE 标记且可执行齐全直用；无标记但可执行齐全自愈
- * 收编（补执行位+补标记，零下载）；未装下载归位后恢复执行权限位再找。
+ * 解析链语义（批 8 双端同源恢复，对齐 desktop 2026-12-07 三修；2027-01-01
+ * PD2 双端同源补伴随文件校验）：有 INSTALLATION_COMPLETE 标记且缺的伴随
+ * 文件都是标记里记着的才直用；无标记但可执行与伴随文件齐全自愈收编
+ * （补执行位+补标记，零下载）；判坏的目录先移除；未装下载归位后恢复执行
+ * 权限位、记下仍缺的伴随文件、写标记（chrome.dll 被隔离 / 解压半截不再
+ * 冒充 cached）。
  * 降级链装在数据根 `uitest/browser/` 子树（runs/baselines 同根）；
  * browsers.json 的 chromium revision+browserVersion 经 require.resolve
  * （"playwright-core/package.json" 的 dirname 拼取——desktop
@@ -21,6 +24,7 @@ import {
   chmod,
   mkdir,
   readdir,
+  readFile,
   rename,
   rm,
   stat,
@@ -54,8 +58,37 @@ const CDN_BASE = 'https://cdn.playwright.dev/builds/cft';
 
 /** 安装完成标记文件名（playwright 官方注册表先例）：解压完整且可执行
  *  校验+权限恢复通过后才写入；解压中途死亡（磁盘满/进程被杀）的残留
- *  目录无标记——可执行仍在则自愈收编（补标记），可执行缺失才重下载 */
+ *  目录无标记——可执行与伴随文件仍在则自愈收编（补标记），可执行缺失或
+ *  伴随文件缺才重下载。内容见 InstallMarker（旧版是空文件） */
 const INSTALLATION_COMPLETE = 'INSTALLATION_COMPLETE';
+
+/** win32 伴随文件清单（spec PD2-1）：相对可执行文件同目录、主程序启动
+ *  必需、各版本发布包里必然有的——chrome.exe 只是加载器，本体在 chrome.dll。
+ *  三项在本机缓存实物上核过（chromium-1255 / 159.0.8154.6）。清单宁少勿多：
+ *  列错名字会把好目录判坏（代价由标记限成一次重下，见 writeMarker） */
+const WIN32_COMPANIONS: readonly string[] = [
+  'chrome.dll',
+  'chrome_elf.dll',
+  'icudtl.dat',
+];
+
+/** linux 伴随文件清单（spec PD2-1）：取自发布包布局，这台机器上没有实物
+ *  可核——与实物不符时最多多下一次（装好时就缺的记进标记，此后照常 cached） */
+const LINUX_COMPANIONS: readonly string[] = [
+  'icudtl.dat',
+  'snapshot_blob.bin',
+  'v8_context_snapshot.bin',
+];
+
+/** darwin 的伴随文件 = 可执行文件上两级（.app/Contents）下 Frameworks/ 里
+ *  至少一个 *.framework 条目；缺时回这个固定标签（标记里原样存它） */
+const DARWIN_FRAMEWORKS_LABEL = 'Frameworks/*.framework';
+
+/** 安装完成标记内容（spec PD2-2）：absentAtInstall = 装好那一刻就缺的
+ *  伴随文件名。旧版空标记 / 读不出内容按 [] 读（装好时齐全，清单里的都要有） */
+interface InstallMarker {
+  absentAtInstall: string[];
+}
 
 /** 可执行文件名优先序（win → linux → mac 三布局全覆盖）。mac CFT 真名
  * 「Google Chrome for Testing」垫底（2026-12-07 事故批 2：mac 上 CFT 下
@@ -83,9 +116,10 @@ const CHANNEL_FALLBACK: BrowserResolution = {
  * 纯 node：node fs + adm-zip 直接引；browsers.json 由调用方读取后仅传
  * {revision, browserVersion}，本模块不读文件不锁版本）：
  * 按注入的 playwright-core browsers.json chromium revision 判定本地已装
- * （installDir/chromium-<rev>/ 下递归找到可执行文件——有
- * INSTALLATION_COMPLETE 标记直用，无标记但可执行齐全则自愈收编：
- * 补执行位+补标记，playwright 官方注册表标记先例）→ 未装则从 CDN
+ * （installDir/chromium-<rev>/ 下递归找到可执行文件且伴随文件校验过关
+ * ——有 INSTALLATION_COMPLETE 标记：缺的伴随文件都是标记里记着的才直用，
+ * 无标记但可执行与伴随文件齐全则自愈收编：补执行位+补标记，playwright
+ * 官方注册表标记先例；判坏的目录先移除）→ 未装则从 CDN
  * 下载 zip 解压到 installDir 归位（chrome-<cftPlatform>/ rename 为
  * chromium-<revision>/，官方 Install location 布局对齐）+ 恢复执行
  * 权限位再找 → 任一步失败降级系统 Edge（channel）。
@@ -104,26 +138,17 @@ export async function resolveChromiumBinary(deps: {
   const { revision, browserVersion } = deps.browsersJson;
   const installSubdir = path.join(deps.installDir, `chromium-${revision}`);
 
-  // cached 判定（真实 fs，与递归扫描同源）：标记在且可执行齐全 → 直用。
-  // 无标记但可执行齐全视为可收编残留——自愈（补权限+补标记）防每次
-  // 重放重复下载+挂死（2026-12-07 真实事故：zip 归位后权限位丢失致
-  // 校验链断、标记未写，此后每次重放重新连 CDN 下载，网络挂死+无超时
-  // =重放永久卡死）；真半截（可执行在但 resources 缺）可能被收编，风
-  // 险接受（对照现状每次重下+无超时挂死更糟）
-  const hasMarker = await installationComplete(installSubdir);
-  const cached = await findExecutable(installSubdir, deps.existsImpl);
-  if (cached && hasMarker) {
-    return { executablePath: cached, channel: null, source: 'cached' };
-  }
-
   try {
-    if (cached) {
-      // 自愈收编（不下载）：补执行位 + 补标记，返回 cached；任一失败按
-      // 坏目录降级 channel（标记不落盘，防半自愈状态冒充 cached）
-      await ensureExecutableBits(installSubdir, deps.platform);
-      await writeFile(path.join(installSubdir, INSTALLATION_COMPLETE), '');
-      return { executablePath: cached, channel: null, source: 'cached' };
-    }
+    // 已装判定（spec PD2-3 流程表，真实 fs 与递归扫描同源）：回非 null 即
+    // cached 直用；null = 去下载（可执行在但判坏的目录已在里面移除）。
+    // 自愈收编的补权限 / 补标记、移除坏目录任一步失败照旧上抛 → 既有
+    // catch 降级 channel（标记不落盘，防半自愈状态冒充 cached）
+    const installed = await resolveInstalled(
+      installSubdir,
+      deps.platform,
+      deps.existsImpl,
+    );
+    if (installed) return installed;
     const zip = await fetchWithTimeout(
       deps.fetchImpl(chromiumDownloadUrl(browserVersion, deps.platform)),
       deps.downloadTimeoutMs,
@@ -143,19 +168,150 @@ export async function resolveChromiumBinary(deps: {
     // unix 权限，主二进制与 helpers 均无 x 位 → 校验链断/标记不落 →
     // cached 判定否决重复下载）。失败上抛走既有 catch 降级（不写标记）
     await ensureExecutableBits(installSubdir, deps.platform);
-    // 可执行校验通过后才写标记（写在前面会把校验失败的坏目录变 cached）
-    await writeFile(path.join(installSubdir, INSTALLATION_COMPLETE), '');
+    // 可执行校验通过后才写标记（写在前面会把校验失败的坏目录变 cached）；
+    // 装好这一刻就缺的伴随文件一并记下
+    await writeMarker(
+      installSubdir,
+      await missingCompanions(executablePath, deps.platform),
+    );
     return { executablePath, channel: null, source: 'downloaded' };
   } catch {
     return CHANNEL_FALLBACK;
   }
 }
 
-/** 安装完成标记是否存在（普通文件；目录缺失/不可读按无标记计） */
-async function installationComplete(installSubdir: string): Promise<boolean> {
-  return stat(path.join(installSubdir, INSTALLATION_COMPLETE))
+/** 普通文件是否存在（目录缺失/不可读按不存在计）——标记与伴随文件同款判法 */
+async function isRegularFile(p: string): Promise<boolean> {
+  return stat(p)
     .then((s) => s.isFile())
     .catch(() => false);
+}
+
+/** 读安装完成标记：无标记文件回 null；有则解析内容——空文件（旧版标记）/
+ *  读不出 / 形状不对一律按 { absentAtInstall: [] } */
+async function readMarker(
+  installSubdir: string,
+): Promise<InstallMarker | null> {
+  const markerFile = path.join(installSubdir, INSTALLATION_COMPLETE);
+  if (!(await isRegularFile(markerFile))) return null;
+  return parseMarker(await readFile(markerFile, 'utf8').catch(() => ''));
+}
+
+function parseMarker(text: string): InstallMarker {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (isInstallMarker(parsed)) {
+      return { absentAtInstall: parsed.absentAtInstall };
+    }
+  } catch {
+    // 空文件等读不出 JSON 的文本：落到缺省
+  }
+  return { absentAtInstall: [] };
+}
+
+function isInstallMarker(value: unknown): value is InstallMarker {
+  if (typeof value !== 'object' || value === null) return false;
+  const absent = (value as { absentAtInstall?: unknown }).absentAtInstall;
+  return (
+    Array.isArray(absent) && absent.every((name) => typeof name === 'string')
+  );
+}
+
+/** 写安装完成标记：absentAtInstall = 装好这一刻就缺的伴随文件名 */
+function writeMarker(
+  installSubdir: string,
+  absentAtInstall: readonly string[],
+): Promise<void> {
+  return writeFile(
+    path.join(installSubdir, INSTALLATION_COMPLETE),
+    JSON.stringify({ absentAtInstall }),
+  );
+}
+
+/**
+ * 不在场的伴随文件名（spec PD2-1；走真实 fs，与标记同款判法——existsImpl
+ * 只管可执行候选的「扫描见名 vs 实际可用」解耦，伴随文件按路径直接查）。
+ * darwin 回固定标签 DARWIN_FRAMEWORKS_LABEL；非 win32 / darwin 的平台沿
+ * cftPlatformName 的 linux 家族归并
+ */
+async function missingCompanions(
+  executablePath: string,
+  platform: NodeJS.Platform,
+): Promise<string[]> {
+  if (platform === 'darwin') return missingFrameworks(executablePath);
+  const names = platform === 'win32' ? WIN32_COMPANIONS : LINUX_COMPANIONS;
+  const dir = path.dirname(executablePath);
+  const present = await Promise.all(
+    names.map((name) => isRegularFile(path.join(dir, name))),
+  );
+  return names.filter((_name, index) => !present[index]);
+}
+
+/** darwin：可执行文件上两级（.app/Contents）下 Frameworks/ 里至少一个
+ *  *.framework 条目；缺时回固定标签（标记里原样存它） */
+async function missingFrameworks(executablePath: string): Promise<string[]> {
+  const contents = path.dirname(path.dirname(executablePath));
+  const entries = await readdir(path.join(contents, 'Frameworks')).catch(
+    (): string[] => [],
+  );
+  if (entries.some((name) => name.endsWith('.framework'))) return [];
+  return [DARWIN_FRAMEWORKS_LABEL];
+}
+
+/**
+ * 已装判定（spec PD2-3 流程表）——回 cached 结果或 null（= 去下载）：
+ * - 无可执行 → null（有无标记都下载；目录留给归位时的清场）
+ * - 无标记、伴随文件齐全 → 自愈收编 → cached
+ * - 无标记、伴随文件缺 → 坏目录：先移除 → null
+ * - 有标记、缺的伴随文件都在 absentAtInstall 里 → cached
+ * - 有标记、缺的有清单外 → 坏目录：先移除 → null
+ */
+async function resolveInstalled(
+  installSubdir: string,
+  platform: NodeJS.Platform,
+  existsImpl: (p: string) => Promise<boolean>,
+): Promise<BrowserResolution | null> {
+  const executablePath = await findExecutable(installSubdir, existsImpl);
+  if (!executablePath) return null;
+  const marker = await readMarker(installSubdir);
+  const missing = await missingCompanions(executablePath, platform);
+  if (!installIsSound(marker, missing)) return removeInstall(installSubdir);
+  if (!marker) await adoptResidual(installSubdir, platform);
+  return { executablePath, channel: null, source: 'cached' };
+}
+
+/** 可执行在的目录是否可信：无标记看伴随文件齐全；有标记看「缺的 ⊆
+ *  absentAtInstall」（此刻并不缺的名字记在标记里不用管，不重写标记） */
+function installIsSound(
+  marker: InstallMarker | null,
+  missing: readonly string[],
+): boolean {
+  if (!marker) return missing.length === 0;
+  return missing.every((name) => marker.absentAtInstall.includes(name));
+}
+
+/** 判坏的目录先移除再回 null（spec 裁定 D-4：半截目录留着没有用处，留在
+ *  原地还会让「下载失败后的状态」说不清）。移除抛错不单独 catch——上抛进
+ *  resolveChromiumBinary 既有 catch 降级 channel（Windows 上文件被占用时
+ *  移除失败 → 本次降级系统 Edge） */
+async function removeInstall(installSubdir: string): Promise<null> {
+  await rm(installSubdir, { recursive: true, force: true });
+  return null;
+}
+
+/**
+ * 自愈收编（不下载）：无标记、可执行与伴随文件齐全的残留视同装好。
+ * 2026-12-07 真实事故：zip 归位后权限位丢失致校验链断、标记未写，此后
+ * 每次重放重新连 CDN 下载，网络挂死 + 无超时 = 重放永久卡死——补执行位 →
+ * 写空清单标记 → cached。任一步失败上抛进既有 catch 降级 channel（标记
+ * 不落盘，防半自愈状态冒充 cached）
+ */
+async function adoptResidual(
+  installSubdir: string,
+  platform: NodeJS.Platform,
+): Promise<void> {
+  await ensureExecutableBits(installSubdir, platform);
+  await writeMarker(installSubdir, []);
 }
 
 /** 平台 → CFT 构建平台段（playwright-core 1.65.1 注册表 DOWNLOAD_PATHS/
@@ -208,8 +364,9 @@ async function fetchWithTimeout(
 
 /**
  * CFT zip 顶层 chrome-<cftPlatform>/ 归位为 chromium-<revision>/（rename
- * 移动非复制，归位后旧顶层不复存在）。目标目录先清场（rm force：无可
- * 执行的半截残留才会走到下载路径——自愈收编盖不到的「重下载自愈」面，
+ * 移动非复制，归位后旧顶层不复存在）。目标目录先清场（rm force：走到
+ * 下载路径的只剩无可执行的残留——可执行在但判坏的目录已在
+ * resolveInstalled 里移除，这里兜无可执行那一档的「重下载自愈」面，
  * rename 在 Windows 下目标已存在即失败）；清场/改名任一失败抛错走
  * resolveChromiumBinary 既有 catch 降级 Edge——不引入新错误面。
  */
@@ -263,8 +420,8 @@ async function collectExecutableCandidates(dir: string): Promise<string[]> {
 /** 缺省解压：adm-zip 全量解压到 installDir（CFT zip 顶层自带
  *  chrome-<cftPlatform>/ 目录，归位由 relocateCftTopLevel 落
  *  chromium-<rev>/），overwrite=true 让重下载覆盖无可执行半截残留里的
- *  同名旧文件——残留识别靠可执行文件在否（无标记但可执行在会被自愈
- *  收编，不走重下载），overwrite 不承担该职责；目录先递归建齐 */
+ *  同名旧文件——残留识别靠已装判定 resolveInstalled（可执行 + 伴随文件 +
+ *  标记都可信的不走重下载），overwrite 不承担该职责；目录先递归建齐 */
 async function unzipWithAdmZip(zip: ArrayBuffer, dir: string): Promise<void> {
   await mkdir(dir, { recursive: true });
   await new AdmZip(Buffer.from(zip)).extractAllToAsync(dir, true);

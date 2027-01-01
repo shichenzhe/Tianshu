@@ -10,12 +10,17 @@
  * 执行齐全直用；无标记但可执行齐全 → chmod 恢复执行位+补标记自愈收编
  * 为 cached（零下载）；无可执行才重下载（relocate 清场清走残留）；
  * 标记只在解压后可执行校验+权限恢复通过时写。
+ * 伴随文件校验（2027-01-01 台账 P2-4 前半，spec PD2）：cached 判定与自愈
+ * 收编除可执行文件外还看伴随文件（win chrome.dll 等 / mac
+ * Contents/Frameworks）；缺了不判 cached，坏目录先移除再重下；标记带
+ * 内容——装好那一刻就缺的伴随文件记进 absentAtInstall，此后照常 cached。
  */
 import AdmZip from "adm-zip";
 import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -131,6 +136,7 @@ describe("resolveChromiumBinary cached", () => {
   it("已装（win 布局 chrome.exe）→ 命中且不发起下载", async () => {
     plantInstallationMarker();
     const exe = plantExecutable("chrome-win64", "chrome.exe");
+    plantCompanions(exe, "win32");
     const fetchImpl = vi.fn(async () => {
       throw new Error("cached 命中不应下载");
     });
@@ -160,6 +166,7 @@ describe("resolveChromiumBinary cached", () => {
       "MacOS",
       "Chromium",
     );
+    plantCompanions(exe, "darwin");
     const fetchImpl = vi.fn(async () => {
       throw new Error("cached 命中不应下载");
     });
@@ -420,6 +427,8 @@ describe("安装完成标记（防半截解压残留污染缓存）", () => {
     // 标记未写（权限丢失致校验链断）的残留上，会退化为每次重放重新连
     // CDN 下载+挂死——改为自愈收编：补权限+补标记+零下载
     const exe = plantExecutable("chrome-win64", "chrome.exe");
+    // 伴随文件齐全的残留才可收编（PD2：缺了是坏目录，见「伴随文件校验」组）
+    plantCompanions(exe, "win32");
     const fetchImpl = vi.fn(async () => {
       throw new Error("自愈收编不应下载");
     });
@@ -531,6 +540,7 @@ describe("安装完成标记（防半截解压残留污染缓存）", () => {
       "MacOS",
       "Google Chrome for Testing",
     );
+    plantCompanions(exe, "darwin");
     const fetchImpl = vi.fn(async () => {
       throw new Error("自愈收编不应下载");
     });
@@ -737,5 +747,188 @@ describe("下载超时（downloadTimeoutMs）", () => {
 
     expect(result.source).toBe("downloaded");
     expect(unzipImpl).toHaveBeenCalledTimes(1);
+  });
+});
+
+/** 造齐该平台可执行文件的伴随文件（spec PD2-1）：win / linux 在同目录，mac 在
+ *  上两级（.app/Contents）下的 Frameworks/ 里造一个 .framework 目录 */
+function plantCompanions(exe: string, platform: NodeJS.Platform): void {
+  if (platform === "darwin") {
+    const contents = path.dirname(path.dirname(exe));
+    mkdirSync(
+      path.join(contents, "Frameworks", "Chromium Framework.framework"),
+      {
+        recursive: true,
+      },
+    );
+    return;
+  }
+  const names =
+    platform === "win32"
+      ? ["chrome.dll", "chrome_elf.dll", "icudtl.dat"]
+      : ["icudtl.dat", "snapshot_blob.bin", "v8_context_snapshot.bin"];
+  for (const name of names) {
+    writeFileSync(path.join(path.dirname(exe), name), "fake-companion");
+  }
+}
+
+describe("伴随文件校验（P2-4：半截缓存不再冒充 cached）", () => {
+  const WIN_EXE = ["chrome-win64", "chrome.exe"];
+  const badWinInstall = () => {
+    plantInstallationMarker();
+    return plantExecutable(...WIN_EXE);
+  };
+  /** 假解压：产 CFT 顶层 win64 布局（`full` 时连伴随文件一起产） */
+  const fakeWinUnzip = (full: boolean) =>
+    vi.fn(async () => {
+      const exe = plantCftExecutable("win64", "chrome.exe");
+      if (full) plantCompanions(exe, "win32");
+    });
+
+  it("win：标记与 chrome.exe 都在但缺伴随文件 → 不判 cached，坏目录移除后重下", async () => {
+    badWinInstall();
+    const fetchImpl = vi.fn(async () => new ArrayBuffer(8));
+    const result = await resolveWith({
+      platform: "win32",
+      fetchImpl,
+      unzipImpl: fakeWinUnzip(true),
+    });
+    expect(result.source).toBe("downloaded");
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("win：下载失败也不留半截目录——判坏的目录在下载前就移除", async () => {
+    badWinInstall();
+    const fetchImpl = vi.fn(async () => {
+      throw new Error("网络不通");
+    });
+    const result = await resolveWith({ platform: "win32", fetchImpl });
+    expect(result).toEqual({
+      executablePath: null,
+      channel: "msedge",
+      source: "channel",
+    });
+    expect(existsSync(path.join(installDir, `chromium-${REVISION}`))).toBe(
+      false,
+    );
+  });
+
+  it("win：无标记的半截残留（有 chrome.exe、缺伴随文件）→ 不收编，重下", async () => {
+    plantExecutable(...WIN_EXE);
+    const fetchImpl = vi.fn(async () => new ArrayBuffer(8));
+    const unzipImpl = vi.fn(async () => {
+      // 解压开始前，半截目录已经不在了
+      expect(existsSync(path.join(installDir, `chromium-${REVISION}`))).toBe(
+        false,
+      );
+      plantCftExecutable("win64", "chrome.exe");
+      plantCftExecutable("win64", "chrome.dll");
+      plantCftExecutable("win64", "chrome_elf.dll");
+      plantCftExecutable("win64", "icudtl.dat");
+    });
+    const result = await resolveWith({
+      platform: "win32",
+      fetchImpl,
+      unzipImpl,
+    });
+    expect(result.source).toBe("downloaded");
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("win：标记与伴随文件齐全 → 照旧 cached（零下载）", async () => {
+    plantInstallationMarker();
+    const exe = plantExecutable(...WIN_EXE);
+    plantCompanions(exe, "win32");
+    const fetchImpl = vi.fn(async () => {
+      throw new Error("cached 命中不应下载");
+    });
+    const result = await resolveWith({ platform: "win32", fetchImpl });
+    expect(result).toEqual({
+      executablePath: exe,
+      channel: null,
+      source: "cached",
+    });
+  });
+
+  it("linux：缺伴随文件 → 不判 cached，重下", async () => {
+    plantInstallationMarker();
+    plantExecutable("chrome-linux64", "chrome");
+    const fetchImpl = vi.fn(async () => new ArrayBuffer(8));
+    const result = await withArch("x64", () =>
+      resolveWith({
+        platform: "linux",
+        fetchImpl,
+        unzipImpl: vi.fn(async () => {
+          plantCftExecutable("linux64", "chrome");
+        }),
+      }),
+    );
+    expect(result.source).toBe("downloaded");
+  });
+
+  it("mac：缺 Contents/Frameworks → 不判 cached，重下", async () => {
+    plantInstallationMarker();
+    plantExecutable(
+      "Google Chrome for Testing.app",
+      "Contents",
+      "MacOS",
+      "Google Chrome for Testing",
+    );
+    const fetchImpl = vi.fn(async () => new ArrayBuffer(8));
+    const result = await withArch("x64", () =>
+      resolveWith({
+        platform: "darwin",
+        fetchImpl,
+        unzipImpl: vi.fn(async () => {
+          plantCftExecutable(
+            "mac-x64",
+            "Google Chrome for Testing.app",
+            "Contents",
+            "MacOS",
+            "Google Chrome for Testing",
+          );
+        }),
+      }),
+    );
+    expect(result.source).toBe("downloaded");
+  });
+
+  it("新解压出来的目录本来就缺的伴随文件记进标记——第二次 resolve 不再下载", async () => {
+    const fetchImpl = vi.fn(async () => new ArrayBuffer(8));
+    const unzipImpl = fakeWinUnzip(false);
+    expect(
+      (await resolveWith({ platform: "win32", fetchImpl, unzipImpl })).source,
+    ).toBe("downloaded");
+    expect(JSON.parse(readFileSync(markerPath(), "utf8"))).toEqual({
+      absentAtInstall: ["chrome.dll", "chrome_elf.dll", "icudtl.dat"],
+    });
+
+    const again = await resolveWith({
+      platform: "win32",
+      fetchImpl,
+      unzipImpl,
+    });
+    expect(again.source).toBe("cached");
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("装好之后才丢的伴随文件（标记里没记）→ 判坏、重下", async () => {
+    plantInstallationMarker();
+    const exe = plantExecutable(...WIN_EXE);
+    plantCompanions(exe, "win32");
+    const fetchImpl = vi.fn(async () => new ArrayBuffer(8));
+    const unzipImpl = fakeWinUnzip(true);
+    expect(
+      (await resolveWith({ platform: "win32", fetchImpl, unzipImpl })).source,
+    ).toBe("cached");
+
+    rmSync(path.join(path.dirname(exe), "chrome.dll"));
+    const healed = await resolveWith({
+      platform: "win32",
+      fetchImpl,
+      unzipImpl,
+    });
+    expect(healed.source).toBe("downloaded");
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 });

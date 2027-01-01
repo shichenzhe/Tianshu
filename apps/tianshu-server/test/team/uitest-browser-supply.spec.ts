@@ -10,7 +10,12 @@
 // (d) 下载超时兜底（fetchImpl 永不 resolve+超时窗到→降级 channel 且
 //     unzip 零调用；窗内正常返回 downloaded 语义保持）；
 // (e) 安装完成标记（有 exe 无标记→自愈收编零下载+补标记+二次 resolve
-//     仍 cached；无可执行残留→清场重下载）。
+//     仍 cached；无可执行残留→清场重下载）；
+// (f) 伴随文件校验（2027-01-01 台账 P2-4 前半，spec PD2——cached 判定与
+//     自愈收编还看伴随文件：有标记缺伴随文件→重下；无标记缺伴随文件→
+//     不收编、重下；伴随文件齐全→照旧 cached；下载前坏目录已移除（下载
+//     失败也不留）；新解压就缺的伴随文件记进标记、第二次不再下载；装好
+//     后才丢的→判坏重下；mac 缺 Frameworks→不判 cached）。
 // 桩形状：deps 注入照 desktop resolveWith(overrides) 包装（platform 传
 // 字面量不 mock process.platform；installDir 真 mkdtemp tmp——readdir/
 // stat/writeFile/rename/rm 不可注入必须真 IO 造件；fetchImpl 成功路径
@@ -32,6 +37,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -66,6 +72,14 @@ function plantCftExecutable(cft: string, ...segments: string[]): string {
 /** 安装完成标记路径（<installDir>/chromium-<rev>/INSTALLATION_COMPLETE） */
 function markerPath(): string {
   return join(installDir, `chromium-${REVISION}`, 'INSTALLATION_COMPLETE');
+}
+
+/** 伪造安装完成标记（cached 判定要件；residual 场景刻意不写）——旧版
+ *  是空文件，这里照旧版造：读不出内容按 absentAtInstall: [] 兼容 */
+function plantInstallationMarker(): string {
+  mkdirSync(dirname(markerPath()), { recursive: true });
+  writeFileSync(markerPath(), '');
+  return markerPath();
 }
 
 /** 跑一轮解析（常用缺省：exists 恒真 / fetch 不应被调到即抛） */
@@ -130,6 +144,7 @@ describe('mac CFT 真名（EXECUTABLE_NAMES 补名事故批）', () => {
       'MacOS',
       'Google Chrome for Testing',
     );
+    plantCompanions(exe, 'darwin');
     const fetchImpl = jest.fn(async () => {
       throw new Error('不应触网');
     });
@@ -331,6 +346,8 @@ describe('安装完成标记（防半截解压残留污染缓存）', () => {
     // 标记未写（权限丢失致校验链断）的残留上，会退化为每次重放重新连
     // CDN 下载+挂死——改为自愈收编：补权限+补标记+零下载
     const exe = plantExecutable('chrome-win64', 'chrome.exe');
+    // 伴随文件齐全的残留才可收编（PD2：缺了是坏目录，见「伴随文件校验」组）
+    plantCompanions(exe, 'win32');
     const fetchImpl = jest.fn(async () => {
       throw new Error('不应触网');
     });
@@ -389,5 +406,181 @@ describe('安装完成标记（防半截解压残留污染缓存）', () => {
     expect(
       existsSync(join(installDir, `chromium-${REVISION}`, 'chrome.exe')),
     ).toBe(true);
+  });
+});
+
+/** 造齐该平台可执行文件的伴随文件（spec PD2-1）：win / linux 在同目录，mac 在
+ *  上两级（.app/Contents）下的 Frameworks/ 里造一个 .framework 目录 */
+function plantCompanions(exe: string, platform: NodeJS.Platform): void {
+  if (platform === 'darwin') {
+    const contents = dirname(dirname(exe));
+    mkdirSync(join(contents, 'Frameworks', 'Chromium Framework.framework'), {
+      recursive: true,
+    });
+    return;
+  }
+  const names =
+    platform === 'win32'
+      ? ['chrome.dll', 'chrome_elf.dll', 'icudtl.dat']
+      : ['icudtl.dat', 'snapshot_blob.bin', 'v8_context_snapshot.bin'];
+  for (const name of names) {
+    writeFileSync(join(dirname(exe), name), 'fake-companion');
+  }
+}
+
+describe('伴随文件校验（P2-4：半截缓存不再冒充 cached）', () => {
+  const WIN_EXE = ['chrome-win64', 'chrome.exe'];
+  const badWinInstall = () => {
+    plantInstallationMarker();
+    return plantExecutable(...WIN_EXE);
+  };
+  /** 假解压：产 CFT 顶层 win64 布局（`full` 时连伴随文件一起产） */
+  const fakeWinUnzip = (full: boolean) =>
+    jest.fn(async () => {
+      const exe = plantCftExecutable('win64', 'chrome.exe');
+      if (full) plantCompanions(exe, 'win32');
+    });
+
+  it('win：标记与 chrome.exe 都在但缺伴随文件 → 不判 cached，坏目录移除后重下', async () => {
+    badWinInstall();
+    const fetchImpl = jest.fn(async () => new ArrayBuffer(8));
+    const result = await resolveWith({
+      platform: 'win32',
+      fetchImpl,
+      unzipImpl: fakeWinUnzip(true),
+    });
+    expect(result.source).toBe('downloaded');
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it('win：下载失败也不留半截目录——判坏的目录在下载前就移除', async () => {
+    badWinInstall();
+    const fetchImpl = jest.fn(async () => {
+      throw new Error('网络不通');
+    });
+    const result = await resolveWith({ platform: 'win32', fetchImpl });
+    expect(result).toEqual({
+      executablePath: null,
+      channel: 'msedge',
+      source: 'channel',
+    });
+    expect(existsSync(join(installDir, `chromium-${REVISION}`))).toBe(false);
+  });
+
+  it('win：无标记的半截残留（有 chrome.exe、缺伴随文件）→ 不收编，重下', async () => {
+    plantExecutable(...WIN_EXE);
+    const fetchImpl = jest.fn(async () => new ArrayBuffer(8));
+    const unzipImpl = jest.fn(async () => {
+      // 解压开始前，半截目录已经不在了
+      expect(existsSync(join(installDir, `chromium-${REVISION}`))).toBe(false);
+      plantCftExecutable('win64', 'chrome.exe');
+      plantCftExecutable('win64', 'chrome.dll');
+      plantCftExecutable('win64', 'chrome_elf.dll');
+      plantCftExecutable('win64', 'icudtl.dat');
+    });
+    const result = await resolveWith({
+      platform: 'win32',
+      fetchImpl,
+      unzipImpl,
+    });
+    expect(result.source).toBe('downloaded');
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it('win：标记与伴随文件齐全 → 照旧 cached（零下载）', async () => {
+    plantInstallationMarker();
+    const exe = plantExecutable(...WIN_EXE);
+    plantCompanions(exe, 'win32');
+    const fetchImpl = jest.fn(async () => {
+      throw new Error('cached 命中不应下载');
+    });
+    const result = await resolveWith({ platform: 'win32', fetchImpl });
+    expect(result).toEqual({
+      executablePath: exe,
+      channel: null,
+      source: 'cached',
+    });
+  });
+
+  it('linux：缺伴随文件 → 不判 cached，重下', async () => {
+    plantInstallationMarker();
+    plantExecutable('chrome-linux64', 'chrome');
+    const fetchImpl = jest.fn(async () => new ArrayBuffer(8));
+    const result = await withArch('x64', () =>
+      resolveWith({
+        platform: 'linux',
+        fetchImpl,
+        unzipImpl: jest.fn(async () => {
+          plantCftExecutable('linux64', 'chrome');
+        }),
+      }),
+    );
+    expect(result.source).toBe('downloaded');
+  });
+
+  it('mac：缺 Contents/Frameworks → 不判 cached，重下', async () => {
+    plantInstallationMarker();
+    plantExecutable(
+      'Google Chrome for Testing.app',
+      'Contents',
+      'MacOS',
+      'Google Chrome for Testing',
+    );
+    const fetchImpl = jest.fn(async () => new ArrayBuffer(8));
+    const result = await withArch('x64', () =>
+      resolveWith({
+        platform: 'darwin',
+        fetchImpl,
+        unzipImpl: jest.fn(async () => {
+          plantCftExecutable(
+            'mac-x64',
+            'Google Chrome for Testing.app',
+            'Contents',
+            'MacOS',
+            'Google Chrome for Testing',
+          );
+        }),
+      }),
+    );
+    expect(result.source).toBe('downloaded');
+  });
+
+  it('新解压出来的目录本来就缺的伴随文件记进标记——第二次 resolve 不再下载', async () => {
+    const fetchImpl = jest.fn(async () => new ArrayBuffer(8));
+    const unzipImpl = fakeWinUnzip(false);
+    expect(
+      (await resolveWith({ platform: 'win32', fetchImpl, unzipImpl })).source,
+    ).toBe('downloaded');
+    expect(JSON.parse(readFileSync(markerPath(), 'utf8'))).toEqual({
+      absentAtInstall: ['chrome.dll', 'chrome_elf.dll', 'icudtl.dat'],
+    });
+
+    const again = await resolveWith({
+      platform: 'win32',
+      fetchImpl,
+      unzipImpl,
+    });
+    expect(again.source).toBe('cached');
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it('装好之后才丢的伴随文件（标记里没记）→ 判坏、重下', async () => {
+    plantInstallationMarker();
+    const exe = plantExecutable(...WIN_EXE);
+    plantCompanions(exe, 'win32');
+    const fetchImpl = jest.fn(async () => new ArrayBuffer(8));
+    const unzipImpl = fakeWinUnzip(true);
+    expect(
+      (await resolveWith({ platform: 'win32', fetchImpl, unzipImpl })).source,
+    ).toBe('cached');
+
+    rmSync(join(dirname(exe), 'chrome.dll'));
+    const healed = await resolveWith({
+      platform: 'win32',
+      fetchImpl,
+      unzipImpl,
+    });
+    expect(healed.source).toBe('downloaded');
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 });

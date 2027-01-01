@@ -180,11 +180,31 @@ export async function resolveChromiumBinary(deps: {
   }
 }
 
-/** 普通文件是否存在（目录缺失/不可读按不存在计）——标记与伴随文件同款判法 */
+/** 标记文件是否在场（普通文件；任何 stat 错误按不在场计——改动前的既有
+ *  口径：读不出的标记按无标记处理，由自愈收编覆写） */
 async function isRegularFile(p: string): Promise<boolean> {
   return stat(p)
     .then((s) => s.isFile())
     .catch(() => false);
+}
+
+/** 路径确实不在（ENOENT / 路径上的目录段其实是文件 ENOTDIR）——只有这才算
+ *  伴随文件缺；其它错误码（EPERM / EBUSY——如杀软正在扫描）原样上抛 */
+function isMissingPathError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | null | undefined)?.code;
+  return code === 'ENOENT' || code === 'ENOTDIR';
+}
+
+/** 伴随文件是否在场：只把「路径不在」当缺，其它 stat 错误上抛进
+ *  resolveChromiumBinary 既有 catch 降级 channel——一次瞬时错误不该把好目录
+ *  判坏、整个删掉再重下（效果：不删目录、不下载、本次降级） */
+async function companionPresent(p: string): Promise<boolean> {
+  try {
+    return (await stat(p)).isFile();
+  } catch (error) {
+    if (isMissingPathError(error)) return false;
+    throw error;
+  }
 }
 
 /** 读安装完成标记：无标记文件回 null；有则解析内容——空文件（旧版标记）/
@@ -229,8 +249,9 @@ function writeMarker(
 }
 
 /**
- * 不在场的伴随文件名（spec PD2-1；走真实 fs，与标记同款判法——existsImpl
- * 只管可执行候选的「扫描见名 vs 实际可用」解耦，伴随文件按路径直接查）。
+ * 不在场的伴随文件名（spec PD2-1；走真实 fs——existsImpl 只管可执行候选的
+ * 「扫描见名 vs 实际可用」解耦，伴随文件按路径直接查）。只把「路径不在」当缺：
+ * 其它 fs 错误上抛进既有 catch 降级 channel，不删目录（见 companionPresent）。
  * darwin 回固定标签 DARWIN_FRAMEWORKS_LABEL；非 win32 / darwin 的平台沿
  * cftPlatformName 的 linux 家族归并
  */
@@ -242,17 +263,21 @@ async function missingCompanions(
   const names = platform === 'win32' ? WIN32_COMPANIONS : LINUX_COMPANIONS;
   const dir = path.dirname(executablePath);
   const present = await Promise.all(
-    names.map((name) => isRegularFile(path.join(dir, name))),
+    names.map((name) => companionPresent(path.join(dir, name))),
   );
   return names.filter((_name, index) => !present[index]);
 }
 
 /** darwin：可执行文件上两级（.app/Contents）下 Frameworks/ 里至少一个
- *  *.framework 条目；缺时回固定标签（标记里原样存它） */
+ *  *.framework 条目；缺时回固定标签（标记里原样存它）。Frameworks/ 不在
+ *  （ENOENT / ENOTDIR）才算缺，readdir 的其它错误码原样上抛（同伴随文件） */
 async function missingFrameworks(executablePath: string): Promise<string[]> {
   const contents = path.dirname(path.dirname(executablePath));
   const entries = await readdir(path.join(contents, 'Frameworks')).catch(
-    (): string[] => [],
+    (error: unknown) => {
+      if (isMissingPathError(error)) return [];
+      throw error;
+    },
   );
   if (entries.some((name) => name.endsWith('.framework'))) return [];
   return [DARWIN_FRAMEWORKS_LABEL];

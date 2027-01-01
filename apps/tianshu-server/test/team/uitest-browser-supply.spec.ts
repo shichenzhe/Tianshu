@@ -15,7 +15,12 @@
 //     自愈收编还看伴随文件：有标记缺伴随文件→重下；无标记缺伴随文件→
 //     不收编、重下；伴随文件齐全→照旧 cached；下载前坏目录已移除（下载
 //     失败也不留）；新解压就缺的伴随文件记进标记、第二次不再下载；装好
-//     后才丢的→判坏重下；mac 缺 Frameworks→不判 cached）。
+//     后才丢的→判坏重下；mac 缺 Frameworks→不判 cached）；
+// (g) 评审修复轮：判坏目录移除失败→降级 channel 不抛错且目录原样在（D-4）；
+//     非空标记下「缺的 ⊆ absentAtInstall」→ cached、再有清单外缺失→重下；
+//     伴随文件 stat / mac Frameworks readdir 以 EPERM 拒绝→不把好目录当坏的
+//     删，降级 channel、不下载（只把 ENOENT / ENOTDIR 当缺）。桩法：(e) 的
+//     chmod 同款 jest.spyOn(fsPromises, 'rm' | 'stat' | 'readdir')，用完恢复。
 // 桩形状：deps 注入照 desktop resolveWith(overrides) 包装（platform 传
 // 字面量不 mock process.platform；installDir 真 mkdtemp tmp——readdir/
 // stat/writeFile/rename/rm 不可注入必须真 IO 造件；fetchImpl 成功路径
@@ -428,6 +433,33 @@ function plantCompanions(exe: string, platform: NodeJS.Platform): void {
   }
 }
 
+/** 命中闸时抛的错误：带 code——伴随文件检查按错误码分流（ENOENT 才算缺） */
+function epermError(): Error {
+  return Object.assign(new Error('EPERM mock'), { code: 'EPERM' });
+}
+
+/** 带 EPERM 闸的 stat：路径以 suffix 结尾即以 EPERM 拒绝，其余调用走真实现
+ *  （jest.spyOn(fsPromises, 'stat') 的替身——ts-jest CommonJS 下生产代码经
+ *  同一模块对象取 stat，spyOn 生效）。须在 spyOn **之前**调用：它记下的真
+ *  实现取自 spyOn 前的 fsPromises.stat，否则透传分支会递归回 spy 自身。
+ *  真实现不用 .bind 取——重载函数经 bind 会被推成 any（这些函数不依赖 this） */
+function statDenying(suffix: string): typeof fsPromises.stat {
+  const real: typeof fsPromises.stat = fsPromises.stat;
+  return ((...args: Parameters<typeof fsPromises.stat>) =>
+    String(args[0]).endsWith(suffix)
+      ? Promise.reject(epermError())
+      : real(...args)) as typeof fsPromises.stat;
+}
+
+/** 同上，readdir 按整段路径命中 */
+function readdirDenying(target: string): typeof fsPromises.readdir {
+  const real: typeof fsPromises.readdir = fsPromises.readdir;
+  return ((...args: Parameters<typeof fsPromises.readdir>) =>
+    String(args[0]) === target
+      ? Promise.reject(epermError())
+      : real(...args)) as typeof fsPromises.readdir;
+}
+
 describe('伴随文件校验（P2-4：半截缓存不再冒充 cached）', () => {
   const WIN_EXE = ['chrome-win64', 'chrome.exe'];
   const badWinInstall = () => {
@@ -582,5 +614,111 @@ describe('伴随文件校验（P2-4：半截缓存不再冒充 cached）', () =>
     });
     expect(healed.source).toBe('downloaded');
     expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  /** 造带内容的标记（absentAtInstall = 装好那一刻就缺的伴随文件） */
+  const plantMarker = (absentAtInstall: string[]) => {
+    mkdirSync(dirname(markerPath()), { recursive: true });
+    writeFileSync(markerPath(), JSON.stringify({ absentAtInstall }));
+  };
+  const CHANNEL_RESULT = {
+    executablePath: null,
+    channel: 'msedge',
+    source: 'channel',
+  } as const;
+
+  it('win：判坏的目录移除失败（D-4）→ 降级 channel 不抛错，坏目录原样留着、不下载', async () => {
+    const exe = badWinInstall();
+    const fetchImpl = jest.fn(async () => new ArrayBuffer(8));
+    const rmSpy = jest
+      .spyOn(fsPromises, 'rm')
+      .mockRejectedValue(new Error('EPERM mock'));
+    try {
+      const result = await resolveWith({ platform: 'win32', fetchImpl });
+      expect(result).toEqual(CHANNEL_RESULT);
+    } finally {
+      rmSpy.mockRestore();
+    }
+    // 移除失败不算成功：目录、可执行与标记都原样在
+    expect(existsSync(exe)).toBe(true);
+    expect(existsSync(markerPath())).toBe(true);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('有标记、缺的伴随文件都在 absentAtInstall 里（非空标记）→ cached；再有清单外的缺失 → 判坏、重下一次', async () => {
+    plantMarker(['chrome.dll']);
+    const exe = plantExecutable(...WIN_EXE);
+    // 装好时就缺 chrome.dll（记在标记里）；此刻另两个伴随文件在
+    for (const name of ['chrome_elf.dll', 'icudtl.dat']) {
+      writeFileSync(join(dirname(exe), name), 'fake-companion');
+    }
+    const fetchImpl = jest.fn(async () => new ArrayBuffer(8));
+    const unzipImpl = fakeWinUnzip(true);
+    const kept = await resolveWith({ platform: 'win32', fetchImpl, unzipImpl });
+    expect(kept.source).toBe('cached');
+    expect(fetchImpl).not.toHaveBeenCalled();
+
+    // 清单外的 chrome_elf.dll 也丢了：缺的里面有标记没记的 → 判坏、重下一次
+    rmSync(join(dirname(exe), 'chrome_elf.dll'));
+    const healed = await resolveWith({
+      platform: 'win32',
+      fetchImpl,
+      unzipImpl,
+    });
+    expect(healed.source).toBe('downloaded');
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it('win：伴随文件的 stat 以 EPERM 拒绝（如杀软正在扫描）→ 不把好目录当坏的删：降级 channel、目录原样在、不下载', async () => {
+    plantInstallationMarker();
+    const exe = plantExecutable(...WIN_EXE);
+    plantCompanions(exe, 'win32');
+    const chromeDll = join(dirname(exe), 'chrome.dll');
+    const fetchImpl = jest.fn(async () => new ArrayBuffer(8));
+    // 先造替身（取真实现）再 spy——次序反了透传分支会递归回 spy 自身
+    const denyStat = statDenying('chrome.dll');
+    const statSpy = jest.spyOn(fsPromises, 'stat').mockImplementation(denyStat);
+    try {
+      const result = await resolveWith({ platform: 'win32', fetchImpl });
+      expect(result).toEqual(CHANNEL_RESULT);
+      // 闸确实命中在伴随文件上（解析器读 chrome.dll 走的就是这个 stat）
+      expect(statSpy).toHaveBeenCalledWith(chromeDll);
+    } finally {
+      statSpy.mockRestore();
+    }
+    expect(existsSync(chromeDll)).toBe(true);
+    expect(existsSync(exe)).toBe(true);
+    expect(existsSync(markerPath())).toBe(true);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('mac：Frameworks 目录的 readdir 以 EPERM 拒绝 → 同上：降级 channel、目录原样在、不下载', async () => {
+    plantInstallationMarker();
+    const exe = plantExecutable(
+      'Google Chrome for Testing.app',
+      'Contents',
+      'MacOS',
+      'Google Chrome for Testing',
+    );
+    plantCompanions(exe, 'darwin');
+    const contents = dirname(dirname(exe));
+    const fetchImpl = jest.fn(async () => new ArrayBuffer(8));
+    const denyReaddir = readdirDenying(join(contents, 'Frameworks'));
+    const readdirSpy = jest
+      .spyOn(fsPromises, 'readdir')
+      .mockImplementation(denyReaddir);
+    try {
+      const result = await resolveWith({ platform: 'darwin', fetchImpl });
+      expect(result).toEqual(CHANNEL_RESULT);
+      // 闸确实命中在伴随目录上（只有伴随文件检查会不带选项地读它）
+      expect(readdirSpy).toHaveBeenCalledWith(join(contents, 'Frameworks'));
+    } finally {
+      readdirSpy.mockRestore();
+    }
+    expect(existsSync(exe)).toBe(true);
+    expect(
+      existsSync(join(contents, 'Frameworks', 'Chromium Framework.framework')),
+    ).toBe(true);
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 });

@@ -14,6 +14,11 @@
  * 收编除可执行文件外还看伴随文件（win chrome.dll 等 / mac
  * Contents/Frameworks）；缺了不判 cached，坏目录先移除再重下；标记带
  * 内容——装好那一刻就缺的伴随文件记进 absentAtInstall，此后照常 cached。
+ * 评审修复轮：判坏目录移除失败→降级 channel 不抛错且目录原样在（D-4）；
+ * 非空标记下「缺的 ⊆ absentAtInstall」→ cached、再有清单外缺失→重下；
+ * 伴随文件 stat / mac Frameworks readdir 以 EPERM 拒绝→不把好目录当坏的删，
+ * 降级 channel、不下载（只把 ENOENT / ENOTDIR 当缺）——rm / stat / readdir 的
+ * 错误注入与 chmod 同款模块级包装转发（fsFault 闸）。
  */
 import AdmZip from "adm-zip";
 import {
@@ -35,16 +40,57 @@ import { resolveChromiumBinary } from "../../electron/domains/ai/uitest/binary-r
 // spyOn，须模块级包装转发）：缺省透传真 chmod，错误路径用例翻转
 // chmodGate.fail 置换为抛错——真 fs 无法跨平台确定性造 chmod EPERM
 const chmodGate = vi.hoisted(() => ({ fail: false }));
-vi.mock("node:fs/promises", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("node:fs/promises")>();
-  const wrapped = (async (...args: Parameters<typeof actual.chmod>) => {
+// rm / stat / readdir 错误路径注入（同款包装转发，评审修复轮）：rmFail =
+// rm 整体抛错（判坏目录的移除失败）；statEpermPath / readdirEpermPath =
+// 对该路径以带 code 的 EPERM 拒绝、其余路径透传（伴随文件检查遇非
+// ENOENT 错误不删好目录）
+const fsFault = vi.hoisted(() => ({
+  rmFail: false,
+  statEpermPath: null as string | null,
+  readdirEpermPath: null as string | null,
+}));
+type FsPromises = typeof import("node:fs/promises");
+
+/** 命中闸时抛的错误：带 code——伴随文件检查按错误码分流（ENOENT 才算缺） */
+function eperm(): Error {
+  return Object.assign(new Error("EPERM mock"), { code: "EPERM" });
+}
+
+/** chmod / rm 的布尔闸包装：闸开即抛，否则转发真实现 */
+function flagGated(actual: FsPromises) {
+  const chmod = (async (...args: Parameters<typeof actual.chmod>) => {
     if (chmodGate.fail) throw new Error("EPERM mock");
     return actual.chmod(...args);
   }) as typeof actual.chmod;
+  const rm = (async (...args: Parameters<typeof actual.rm>) => {
+    if (fsFault.rmFail) throw new Error("EPERM mock");
+    return actual.rm(...args);
+  }) as typeof actual.rm;
+  return { chmod, rm };
+}
+
+/** stat / readdir 的路径闸包装：命中闸的路径以 EPERM 拒绝，其余转发 */
+function pathGated(actual: FsPromises) {
+  const hit = (target: unknown, gate: string | null) =>
+    gate !== null && String(target) === gate;
+  const stat = (async (p: Parameters<typeof actual.stat>[0]) => {
+    if (hit(p, fsFault.statEpermPath)) throw eperm();
+    return actual.stat(p);
+  }) as typeof actual.stat;
+  const readdir = (async (...args: Parameters<typeof actual.readdir>) => {
+    if (hit(args[0], fsFault.readdirEpermPath)) throw eperm();
+    return actual.readdir(...args);
+  }) as typeof actual.readdir;
+  return { stat, readdir };
+}
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<FsPromises>();
+  const overrides = { ...flagGated(actual), ...pathGated(actual) };
   return {
     ...actual,
-    chmod: wrapped,
-    default: { ...actual.default, chmod: wrapped },
+    ...overrides,
+    default: { ...actual.default, ...overrides },
   };
 });
 
@@ -930,5 +976,102 @@ describe("伴随文件校验（P2-4：半截缓存不再冒充 cached）", () =>
     });
     expect(healed.source).toBe("downloaded");
     expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  /** 造带内容的标记（absentAtInstall = 装好那一刻就缺的伴随文件） */
+  const plantMarker = (absentAtInstall: string[]) => {
+    mkdirSync(path.dirname(markerPath()), { recursive: true });
+    writeFileSync(markerPath(), JSON.stringify({ absentAtInstall }));
+  };
+  const CHANNEL_RESULT = {
+    executablePath: null,
+    channel: "msedge",
+    source: "channel",
+  } as const;
+
+  it("win：判坏的目录移除失败（D-4）→ 降级 channel 不抛错，坏目录原样留着、不下载", async () => {
+    const exe = badWinInstall();
+    const fetchImpl = vi.fn(async () => new ArrayBuffer(8));
+    fsFault.rmFail = true;
+    try {
+      const result = await resolveWith({ platform: "win32", fetchImpl });
+      expect(result).toEqual(CHANNEL_RESULT);
+    } finally {
+      fsFault.rmFail = false;
+    }
+    // 移除失败不算成功：目录、可执行与标记都原样在
+    expect(existsSync(exe)).toBe(true);
+    expect(existsSync(markerPath())).toBe(true);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("有标记、缺的伴随文件都在 absentAtInstall 里（非空标记）→ cached；再有清单外的缺失 → 判坏、重下一次", async () => {
+    plantMarker(["chrome.dll"]);
+    const exe = plantExecutable(...WIN_EXE);
+    // 装好时就缺 chrome.dll（记在标记里）；此刻另两个伴随文件在
+    for (const name of ["chrome_elf.dll", "icudtl.dat"]) {
+      writeFileSync(path.join(path.dirname(exe), name), "fake-companion");
+    }
+    const fetchImpl = vi.fn(async () => new ArrayBuffer(8));
+    const unzipImpl = fakeWinUnzip(true);
+    const kept = await resolveWith({ platform: "win32", fetchImpl, unzipImpl });
+    expect(kept.source).toBe("cached");
+    expect(fetchImpl).not.toHaveBeenCalled();
+
+    // 清单外的 chrome_elf.dll 也丢了：缺的里面有标记没记的 → 判坏、重下一次
+    rmSync(path.join(path.dirname(exe), "chrome_elf.dll"));
+    const healed = await resolveWith({
+      platform: "win32",
+      fetchImpl,
+      unzipImpl,
+    });
+    expect(healed.source).toBe("downloaded");
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("win：伴随文件的 stat 以 EPERM 拒绝（如杀软正在扫描）→ 不把好目录当坏的删：降级 channel、目录原样在、不下载", async () => {
+    plantInstallationMarker();
+    const exe = plantExecutable(...WIN_EXE);
+    plantCompanions(exe, "win32");
+    const chromeDll = path.join(path.dirname(exe), "chrome.dll");
+    const fetchImpl = vi.fn(async () => new ArrayBuffer(8));
+    fsFault.statEpermPath = chromeDll;
+    try {
+      const result = await resolveWith({ platform: "win32", fetchImpl });
+      expect(result).toEqual(CHANNEL_RESULT);
+    } finally {
+      fsFault.statEpermPath = null;
+    }
+    expect(existsSync(chromeDll)).toBe(true);
+    expect(existsSync(exe)).toBe(true);
+    expect(existsSync(markerPath())).toBe(true);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("mac：Frameworks 目录的 readdir 以 EPERM 拒绝 → 同上：降级 channel、目录原样在、不下载", async () => {
+    plantInstallationMarker();
+    const exe = plantExecutable(
+      "Google Chrome for Testing.app",
+      "Contents",
+      "MacOS",
+      "Google Chrome for Testing",
+    );
+    plantCompanions(exe, "darwin");
+    const contents = path.dirname(path.dirname(exe));
+    const fetchImpl = vi.fn(async () => new ArrayBuffer(8));
+    fsFault.readdirEpermPath = path.join(contents, "Frameworks");
+    try {
+      const result = await resolveWith({ platform: "darwin", fetchImpl });
+      expect(result).toEqual(CHANNEL_RESULT);
+    } finally {
+      fsFault.readdirEpermPath = null;
+    }
+    expect(existsSync(exe)).toBe(true);
+    expect(
+      existsSync(
+        path.join(contents, "Frameworks", "Chromium Framework.framework"),
+      ),
+    ).toBe(true);
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 });

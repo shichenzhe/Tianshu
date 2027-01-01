@@ -28,6 +28,10 @@
 // 两个 matcher 往返、matcher 枚举全集的拒收文案。
 // DR 批 3 Task 1 追加（2026-12-21）：用例级配置的 stepScreenshots（每步截图
 // 开关，DR73）——全字段往返带上、true 原样回且缺省不带键。
+// AJ 批 4 追加（2027-01-01，2026-12-31 uitest-llm-judgment spec 战线收官）：
+// expect matcher=ai（AI 断言——无定位无探测，判定端口由宿主注入 runner，
+// 必需 args.prompt 照三处守口径不在 schema 守）——含 ai 步的 JSON 解析与
+// 往返、matcher 枚举拒收文案补列到 ai。
 import { describe, expect, it } from "vitest";
 
 import {
@@ -1061,13 +1065,13 @@ describe("对话框与下载的契约（PA 批 4c）", () => {
     }
   });
 
-  it("matcher 非法值的拒收文案列到 download 为止", () => {
+  it("matcher 非法值的拒收文案列到 ai 为止", () => {
     expect(() =>
       parseSteps(
         JSON.stringify([{ kind: "expect", matcher: "dialogs", args: {} }]),
       ),
     ).toThrow(
-      'uitest 步骤校验失败：0.matcher: Invalid option: expected one of "text"|"visible"|"url"|"value"|"count"|"attr"|"title"|"enabled"|"editable"|"checked"|"screenshot"|"dialog"|"download"',
+      'uitest 步骤校验失败：0.matcher: Invalid option: expected one of "text"|"visible"|"url"|"value"|"count"|"attr"|"title"|"enabled"|"editable"|"checked"|"screenshot"|"dialog"|"download"|"ai"',
     );
   });
 });
@@ -1111,5 +1115,35 @@ describe("caseConfig ai 段（AJ1，2026-12-31 uitest-llm-judgment spec）", () 
     expect(() => parseCaseConfig('{"ai":{"assertModelId":0}}')).toThrow(
       /configJson 校验失败/,
     );
+  });
+});
+
+// AJ 批 4（2026-12-31 uitest-llm-judgment spec，2027-01-01 战线收官）：
+// expect matcher=ai（AI 断言）——无定位无探测（判定端口由宿主注入
+// runner），必需 args.prompt 照三处守口径不在 schema 守（驱动侧在
+// runner 的 runAiExpect——执行核行为盖在 runner.test.ts 的
+// AJ22-AJ26 describe）。
+describe("expect matcher=ai（AJ22，AI 判定批 4）", () => {
+  it("parseSteps 解析含 ai 步的 JSON 不炸且 matcher 保留", () => {
+    const step: UitestStep = {
+      kind: "expect",
+      matcher: "ai",
+      args: { prompt: "页面包含登录按钮" },
+      not: true,
+    };
+    const parsed = parseSteps(serializeSteps([step]));
+    expect(parsed).toEqual([step]);
+    expect(parsed[0].matcher).toBe("ai");
+  });
+
+  it("无 prompt 的 ai 步同样过 schema（必需键不在此守——三处守口径）", () => {
+    const step: UitestStep = {
+      kind: "expect",
+      matcher: "ai",
+      args: {},
+    };
+    const parsed = parseSteps(serializeSteps([step]));
+    expect(parsed).toEqual([step]);
+    expect(parsed[0].matcher).toBe("ai");
   });
 });

@@ -82,6 +82,16 @@
  * 补图耗时计入该步 durationMs）。缺省不开；只有桌面 replayCase 会传
  * （DR75）。DR 批 3 终审修复波 F-03：落在补图窗内、被缺省取消的对话框
  * 挂到通过步的 detail（补图前取标记、补图后补挂，与 finish 同一套算法）。
+ * AJ 批 4（2026-12-31 uitest-llm-judgment spec，2027-01-01 战线收官）：
+ * expect matcher=ai 的 AI 断言——judge 可选端口（RunTestStepsOptions.
+ * judge，宿主注入的判定函数）截流进 runAiExpect 分支（不触 driver.
+ * expect；截图走 viewportScreenshot；裁定 5：core 零模型代码，只有
+ * 端口与分支）。prompt 缺失/空白串 failed 固定文案（三处守的驱动侧，
+ * AJ22）；judge 缺省 failed「宿主未支持」（A2——判 failed 非 error，
+ * 模型装配是宿主可缺省态）；judge 异常重试恰 1 次（重截图再调，AJ25）；
+ * 次数闸 AI_ASSERT_MAX_PER_RUN=30（AJ26——run 级计数器在 executeSteps
+ * 体里建、真执行才计数，不入 RunTestStepsOptions）；detail 前缀
+ * [AI 断言] pass/fail 都带（计划期裁定，spec §11 回写由收口批做）。
  */
 import { interpolateStep, UitestVarError } from "./interpolate";
 import type { InterpVars } from "./interpolate";
@@ -256,6 +266,51 @@ export interface StepOutcome {
   startedAt?: number;
 }
 
+/**
+ * AJ 批 4（2026-12-31 uitest-llm-judgment spec）：AI 断言端口产物——
+ * verdict 由 runner 经 not 反转后决定步成败，reason 只透传进
+ * detail（带 [AI 断言] 前缀——pass/fail 都带，计划期裁定）。
+ */
+export interface UitestAiJudgeResult {
+  verdict: "pass" | "fail";
+  reason: string;
+}
+
+/**
+ * AJ 批 4：AI 断言端口——宿主注入的判定函数（截图 + 判定提示词 →
+ * verdict/reason；裁定 5：core 零模型代码——端口与分支之外不 import
+ * langchain/electron）。经 RunTestStepsOptions.judge 注入；
+ * expect matcher=ai 步截流进 runAiExpect 消费（不触 driver.expect）。
+ */
+export type UitestAiJudge = (input: {
+  screenshot: Buffer;
+  prompt: string;
+}) => Promise<UitestAiJudgeResult>;
+
+/**
+ * AJ26：单次运行 AI 断言步执行上限（次数闸——防整卷 ai 步烧穿模型配额；
+ * run 级计数、真执行才计数，见 runAiExpect）。导出供宿主/E2E 断言引用。
+ */
+export const AI_ASSERT_MAX_PER_RUN = 30;
+
+/**
+ * AI 断言 detail 前缀（pass/fail 都带——计划期裁定；spec §11 回写由
+ * 收口批做）
+ */
+export const AI_ASSERT_DETAIL_PREFIX = "[AI 断言]";
+
+/**
+ * AJ22/AJ24：prompt 缺失/空白串的固定失败文案（三处守的驱动侧在
+ * runAiExpect——编辑器闸与导出守在宿主；schema 按三处守口径不守）
+ */
+export const AI_ASSERT_MISSING_PROMPT_DETAIL = `${AI_ASSERT_DETAIL_PREFIX} 缺少 prompt（AI 断言必须填写判定提示词）`;
+
+/**
+ * A2/AJ24：宿主未注入 judge 端口的固定失败文案（判 failed 非 error——
+ * 模型装配是宿主可缺省态，与视觉步无 ctx 判 error 的基建缺口面不同）
+ */
+export const AI_ASSERT_UNAVAILABLE_DETAIL = `${AI_ASSERT_DETAIL_PREFIX} AI 断言在当前环境不可用（宿主未支持）`;
+
 export interface RunTestStepsOptions {
   baseUrl?: string;
   /** url 安检：非 null = 拒绝原因（goto 导航前先过检） */
@@ -288,6 +343,14 @@ export interface RunTestStepsOptions {
   netMocks?: UitestNetMock[];
   /** DR74：语义同 UitestCaseConfig.stepScreenshots；只有桌面的 replayCase 会传（DR75） */
   stepScreenshots?: boolean;
+  /**
+   * AJ 批 4（2026-12-31 spec）：AI 断言端口——expect matcher=ai 步的
+   * 判定注入面（裁定 5：core 零模型代码）。缺省 undefined 时该步
+   * failed 固定文案（AI_ASSERT_UNAVAILABLE_DETAIL，A2）；prompt 守、
+   * 重试与次数闸在 runner 的 runAiExpect（run 级计数器不入本
+   * options——并发 run 各自计数）
+   */
+  judge?: UitestAiJudge;
 }
 
 /** 未知异常转可读文案 */
@@ -543,6 +606,90 @@ async function runVisualExpect(
   }
 }
 
+/**
+ * expect matcher=ai 分支（AJ22-AJ26，AI 判定批 4——2026-12-31 spec，
+ * 2027-01-01 战线收官）：AI 断言步截流面——不触 driver.expect（判定
+ * 语义在宿主注入的 judge 端口，裁定 5：core 零模型代码；截图走
+ * viewportScreenshot，与视觉分支同源视口图）。
+ * - prompt 守（AJ22/AJ24，三处守的驱动侧）：args.prompt 缺失 / 空白串
+ *   （trim 后零长）→ failed 固定文案（AI_ASSERT_MISSING_PROMPT_DETAIL）
+ *   ——不触截图与 judge、不占计数；
+ * - 次数闸（AJ26）：counter 是 run 级计数器（executeSteps 体里建，
+ *   每 runTestSteps 一份——不入 RunTestStepsOptions，并发 run 各自
+ *   计数；块内子步与顶层步同闸共享同 run 计数）。同 run 超过
+ *   AI_ASSERT_MAX_PER_RUN 上限的 ai 步 failed 指明上限且不执行判定；
+ *   计数只算真执行（prompt 缺失 / 超限 / 无端口三种 fail 都不占计数）；
+ * - 端口缺位（A2，AJ24）：judge 缺省 undefined → failed 固定文案
+ *   （AI_ASSERT_UNAVAILABLE_DETAIL）——判 failed 非 error（模型装配是
+ *   宿主可缺省态，非基建缺口面；不触截图）；
+ * - 判定（AJ24）：judge({ screenshot, prompt }) → verdict pass/fail 经
+ *   not 反转（既有 not 语义）；reason 只透传进 detail、前缀 [AI 断言]
+ *   pass/fail 都带（计划期裁定——spec §11 回写由收口批做）；
+ * - AJ25：judge 抛错（含超时）重试恰 1 次——重截图再调（窗口内页面
+ *   状态可能变，新图才有意义）；fail 判定不是异常不重试；两次都抛 →
+ *   failed，detail 带异常摘要与「重试」字样。截图失败直接 failed 不
+ *   重试（基建面故障非判定异常——重试同图无意义）。
+ */
+async function runAiExpect(
+  step: Extract<UitestStep, { kind: "expect" }>,
+  driver: UitestDriver,
+  judge: UitestAiJudge | undefined,
+  finish: (status: "passed" | "failed", detail?: string) => StepOutcome,
+  counter: { count: number },
+): Promise<StepOutcome> {
+  const prompt = step.args.prompt;
+  if (typeof prompt !== "string" || prompt.trim().length === 0) {
+    return finish("failed", AI_ASSERT_MISSING_PROMPT_DETAIL);
+  }
+  if (counter.count >= AI_ASSERT_MAX_PER_RUN) {
+    return finish(
+      "failed",
+      `${AI_ASSERT_DETAIL_PREFIX} 超过单次运行 AI 断言上限（${AI_ASSERT_MAX_PER_RUN}），本步未执行判定`,
+    );
+  }
+  if (judge === undefined) {
+    return finish("failed", AI_ASSERT_UNAVAILABLE_DETAIL);
+  }
+  // 真执行才计数（prompt 缺失 / 超限 / 无端口三种 fail 都不占计数）
+  counter.count += 1;
+  // AJ25：judge 异常（含超时）重试1 次——重截图再调；fail 判定不是
+  // 异常不重试
+  let lastCause: unknown;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let screenshot: Buffer;
+    try {
+      screenshot = await driver.viewportScreenshot();
+    } catch (cause) {
+      // 截图失败直接 fail 不重试（截图不是 judge 异常——重试同图
+      // 无意义，截不出判定窗口）
+      return finish(
+        "failed",
+        `${AI_ASSERT_DETAIL_PREFIX} 截图失败：${describeError(cause)}`,
+      );
+    }
+    try {
+      const result = await judge({ screenshot, prompt });
+      // not 反转（AJ24 既有语义）：verdict fail + not:true → passed
+      const passed = step.not
+        ? result.verdict === "fail"
+        : result.verdict === "pass";
+      return finish(
+        passed ? "passed" : "failed",
+        `${AI_ASSERT_DETAIL_PREFIX} ${result.reason}`,
+      );
+    } catch (cause) {
+      // 首次异常落袋重试；两轮都抛走循环外的末次异常收口
+      lastCause = cause;
+    }
+  }
+  // 两轮判定都抛（轮内的截图失败与 verdict 出口都 return，能走到这里
+  // 只有两次 judge 抛错）——failed 带异常摘要与「重试」字样
+  return finish(
+    "failed",
+    `${AI_ASSERT_DETAIL_PREFIX} 判定异常（重试 1 次后仍失败）：${describeError(lastCause)}`,
+  );
+}
+
 /** 步骤有效限时：未填（或该 kind 无此字段）取 STEP_TIMEOUT_MS */
 function stepTimeoutMs(step: UitestStep): number {
   return "timeoutMs" in step && step.timeoutMs !== undefined
@@ -627,6 +774,7 @@ async function runStep(
   index: number,
   opts: RunTestStepsOptions,
   budgetRemaining: number,
+  aiCounter: { count: number },
 ): Promise<StepOutcome> {
   const startedAt = Date.now();
   // 对话框提示的步起点（缓冲末条的序号）：goto 步不取——goto 不挂提示
@@ -703,6 +851,13 @@ async function runStep(
       // 探测面不含视觉语义，R24/R42）
       if (step.matcher === "screenshot") {
         return runVisualExpect(step, index, opts.visual, driver, limit, finish);
+      }
+      // AJ 批 4（2026-12-31 spec）：ai matcher 同款截流进 AI 断言分支
+      // （判定语义在注入的 judge 端口、截图走视口图；prompt 守、次数闸
+      // 与 AJ25 重试收口都在 runAiExpect——run 级计数器 aiCounter 由
+      // executeSteps 体里建、逐 runTestSteps 一份，不入 options）
+      if (step.matcher === "ai") {
+        return runAiExpect(step, driver, opts.judge, finish, aiCounter);
       }
       try {
         const r = await expectLimit(driver.expect(step));
@@ -866,6 +1021,11 @@ async function executeSteps(
   let executedEnd = 0; // 已产出 outcome 的步数（含失败/超时步）
   let failed = false;
   let runError: string | undefined;
+  // AJ26（批 4）：run 级 AI 断言计数器——runAiExpect 的次数闸计数面
+  // （executeSteps 每 runTestSteps 恰调一次 → 每 run 一份；不入
+  // RunTestStepsOptions——并发 run 各自计数；块内子步与顶层步共享同
+  // run 计数）。计数只算真执行：prompt 缺失 / 超限 / 无端口的步不占
+  const aiCounter = { count: 0 };
   // EN1：显式开关缺省 true——undefined 等均按即停（!== false 判定）
   const stopOnFailure = opts.stopOnFailure !== false;
   // EN2 运行时变量池：opts.vars 作初始值（浅拷贝隔离宿主入参——池内
@@ -1061,7 +1221,14 @@ async function executeSteps(
       const outcome = await attachStepScreenshot(
         driver,
         target,
-        await runStep(driver, target, stepIndex, opts, RUN_BUDGET_MS - elapsed),
+        await runStep(
+          driver,
+          target,
+          stepIndex,
+          opts,
+          RUN_BUDGET_MS - elapsed,
+          aiCounter,
+        ),
         opts,
       );
       // extract 数据流注入（EN2 同语义下沉块内）：子步 extract 产出同
@@ -1158,7 +1325,14 @@ async function executeSteps(
       const outcome = await attachStepScreenshot(
         driver,
         current,
-        await runStep(driver, current, i, opts, RUN_BUDGET_MS - elapsed),
+        await runStep(
+          driver,
+          current,
+          i,
+          opts,
+          RUN_BUDGET_MS - elapsed,
+          aiCounter,
+        ),
         opts,
       );
       // extract 数据流注入（EN2）：passed 且产出非 undefined → 变量池

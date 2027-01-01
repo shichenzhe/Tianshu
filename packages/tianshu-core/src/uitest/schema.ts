@@ -34,6 +34,10 @@
  *   既有口径不在 schema 里守）。
  * - DR 批 3 Task 1（2026-12-21）：用例级配置加可选 stepScreenshots（每步
  *   截图开关，DR73——执行面在 runner，补图限时 STEP_SCREENSHOT_TIMEOUT_MS）。
+ * - AJ 批 4（2026-12-31 uitest-llm-judgment spec，2027-01-01 战线收官）：
+ *   expect matcher 加 ai（AI 断言——无定位无探测，判定端口 judge 由
+ *   宿主注入 runner；必需 args.prompt 照三处守口径不在 schema 守，
+ *   枚举两处——类型联合与 zod enum——同步加上）。
  */
 import { z } from "zod";
 import { type UitestUploadFile, uitestUploadFilesSchema } from "./upload";
@@ -137,7 +141,9 @@ export type UitestStep =
        * dialog / download（均无定位，读运行期的事件记录面；dialog 必需
        * args.text——消息包含，download 可选 args.name——建议文件名的 glob、
        * 缺省任意；必需键照既有口径由驱动、编辑器闸与导出三处守，不在
-       * schema 里守）。
+       * schema 里守）。ai（批 4）：AI 断言——判定端口 judge 由宿主注入
+       * runner（无定位无探测），必需 args.prompt 照三处守口径不在
+       * schema 守。
        */
       matcher:
         | "text"
@@ -152,7 +158,8 @@ export type UitestStep =
         | "checked"
         | "screenshot"
         | "dialog"
-        | "download";
+        | "download"
+        | "ai";
       locators?: LocatorChain;
       /** PA2：frame 路径（缺省/空 = 主 frame） */
       frames?: FramePath;
@@ -328,6 +335,9 @@ const uitestStepSchema: z.ZodType<UitestStep> = z.lazy(() =>
         // PA 批 4c：dialog / download 两个事件断言（均无定位）——dialog 必需
         // args.text、download 可选 args.name；必需键照既有口径不在 schema
         // 里守（驱动、编辑器闸与导出三处同口径）
+        // ai（批 4，2026-12-31 spec）：AI 断言——判定端口 judge 由宿主注入
+        // runner（无定位无探测）；必需 args.prompt 照三处守口径不在
+        // schema 守（驱动侧在 runner 的 runAiExpect）
         matcher: z.enum([
           "text",
           "visible",
@@ -342,6 +352,7 @@ const uitestStepSchema: z.ZodType<UitestStep> = z.lazy(() =>
           "screenshot",
           "dialog",
           "download",
+          "ai",
         ]),
         locators: z.array(locatorHintSchema).optional(),
         frames: framePathSchema,

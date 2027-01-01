@@ -63,9 +63,17 @@ export interface UitestVisionInvokeInput {
   timeoutMs?: number;
 }
 
+/** 批 2（AJ9）：invoke 返回扩 usage 元数据（监控埋点 tokens 来源）——
+ *  LangChain usage_metadata 的 input_tokens/output_tokens 映射，缺席
+ *  null（C6：缺席轮只落 durationMs，消费面 ?? 0 的「未知」口径） */
+export interface UitestVisionInvokeResult {
+  text: string;
+  usage: { inputTokens: number; outputTokens: number } | null;
+}
+
 export type UitestVisionInvokeFn = (
   input: UitestVisionInvokeInput,
-) => Promise<string>;
+) => Promise<UitestVisionInvokeResult>;
 
 export async function resolveUitestAiModel(
   prismaLike: UitestAiPrismaLike,
@@ -179,7 +187,26 @@ export function makeUitestVisionInvoke(
     const aiMessage = await chatModel.invoke([message], {
       signal: AbortSignal.timeout(timeoutMs),
     });
-    return aiMessageContentToText(aiMessage.content);
+    // usage 取 AIMessage 的 usage_metadata（@langchain/core v1.3 的字段
+    // 实况：{ input_tokens, output_tokens }——extractTokenUsage 同款防御式
+    // 读取；provider 未回 usage 的轮次缺席 null，不硬造 0）
+    const meta = (
+      aiMessage as {
+        usage_metadata?: { input_tokens?: unknown; output_tokens?: unknown };
+      }
+    ).usage_metadata;
+    const usage =
+      typeof meta?.input_tokens === "number" &&
+      typeof meta?.output_tokens === "number"
+        ? {
+            inputTokens: meta.input_tokens,
+            outputTokens: meta.output_tokens,
+          }
+        : null;
+    return {
+      text: aiMessageContentToText(aiMessage.content),
+      usage,
+    };
   };
 }
 

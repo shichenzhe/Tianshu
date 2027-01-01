@@ -1183,6 +1183,23 @@ export default class UitestRepo {
     });
   }
 
+  /** AJ13（批 2，spec 2026-12-31-uitest-llm-judgment）：复核结论落列
+   *  ——advisory 不翻 pass/fail（A1：只写 reviewStatus/reviewText 两列，
+   *  这是复核编排唯一允许的写路径，不碰任何 run/outcome/failureCategory
+   *  写路径）；updateMany 0 行匹配不抛错即天然幂等（run 已被清理时写
+   *  不进、不报错）。 */
+  static async updateStepReview(
+    runId: number,
+    stepIndex: number,
+    status: string,
+    text: string,
+  ): Promise<void> {
+    await prisma.testStepResult.updateMany({
+      where: { runId, stepIndex },
+      data: { reviewStatus: status, reviewText: text },
+    });
+  }
+
   /** 收口：终态字段+finishedAt 落库（error 缺省归一 null），并同步用例
    * 三个「最近」字段（lastRunAt / lastRunId / lastRunStatus，DR59）。
    * failureCategory（DR60）由调用方算好传入（failureCategoryOf）——未传

@@ -106,8 +106,8 @@ describe("resolveUitestAiModel（AJ2）", () => {
   });
 });
 
-describe("makeUitestVisionInvoke（AJ3）", () => {
-  it("图片转 image_url part + 文本 part，超时 signal 透传", async () => {
+describe("makeUitestVisionInvoke（AJ3；批 2 usage 扩形）", () => {
+  it("图片转 image_url part + 文本 part，超时 signal 透传；usage 缺席 null", async () => {
     const invoke = vi.fn(
       async (
         _messages: unknown[],
@@ -116,12 +116,13 @@ describe("makeUitestVisionInvoke（AJ3）", () => {
     );
     const chatModel = { invoke } as unknown as BaseChatModel;
     const visionInvoke = makeUitestVisionInvoke(chatModel);
-    const text = await visionInvoke({
+    const result = await visionInvoke({
       images: [Buffer.from("png-bytes")],
       prompt: "判断",
       timeoutMs: 1234,
     });
-    expect(text).toBe("ok");
+    expect(result.text).toBe("ok");
+    expect(result.usage).toBeNull(); // fake invoke 未提供 usage 元数据
     const [messages, opts] = invoke.mock.calls[0]!;
     expect(opts.signal).toBeInstanceOf(AbortSignal);
     const message = messages[0] as { content: Array<Record<string, unknown>> };
@@ -134,6 +135,26 @@ describe("makeUitestVisionInvoke（AJ3）", () => {
       },
       { type: "text", text: "判断" },
     ]);
+  });
+
+  it("usage_metadata 在场 → { inputTokens, outputTokens } 映射（批 2）", async () => {
+    const invoke = vi.fn(
+      async (): Promise<{
+        content: unknown;
+        usage_metadata: { input_tokens: number; output_tokens: number };
+      }> => ({
+        content: "ok",
+        usage_metadata: { input_tokens: 3, output_tokens: 5 },
+      }),
+    );
+    const chatModel = { invoke } as unknown as BaseChatModel;
+    const visionInvoke = makeUitestVisionInvoke(chatModel);
+    const result = await visionInvoke({
+      images: [Buffer.from("png-bytes")],
+      prompt: "判断",
+    });
+    expect(result.text).toBe("ok");
+    expect(result.usage).toEqual({ inputTokens: 3, outputTokens: 5 });
   });
 });
 

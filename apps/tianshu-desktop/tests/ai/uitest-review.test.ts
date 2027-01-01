@@ -1,7 +1,8 @@
 /**
  * 视觉复核编排单测（AJ9-AJ14/T6，spec 2026-12-31-uitest-llm-judgment
  * §5.2 批 2）：prisma 与 invoke 全注入替身，不真调网络（裁定 16）。
- * 钉：双闸零调用、只筛 diff 步、三态落列、异常落 undetermined 不中断、
+ * 钉：双闸零调用、只筛 diff 步（同 index 多行去重取末行——EN3 平铺、
+ * 终审 I1）、三态落列、异常落 undetermined 不中断、
  * A1（不碰 testRun 写面）、在途锁忙时跳过、读图链（基线新名/旧名回退/
  * 双 miss、actual 前缀校验与越界拒读）。
  * prisma 单例经 vi.mock stub（uitest-repo.test 先例）——编排的用例行与
@@ -118,10 +119,12 @@ const fakeInvoke = (text: string) =>
   }));
 
 /** 1×1 png（pngjs 合成——uitest-ipc.test canvasPng 的最小形态）：本 suite
- *  只验读图命中与拒读，比对不在面（invoke 是替身，图像内容不进模型） */
-function tinyPng(): Buffer {
+ *  只验读图命中与拒读，比对不在面（invoke 是替身，图像内容不进模型）；
+ *  red 参数造内容互异的两张图——同 index 去重取末行的用例以发模型的
+ *  actual 图内容区分行 */
+function tinyPng(red = 0): Buffer {
   const png = new PNG({ width: 1, height: 1 });
-  png.data[0] = 0;
+  png.data[0] = red;
   png.data[1] = 0;
   png.data[2] = 0;
   png.data[3] = 255;
@@ -150,6 +153,14 @@ function writeRunShot(stepIndex: number): string {
   fs.mkdirSync(runDir(), { recursive: true });
   fs.writeFileSync(path.join(runDir(), `step-${stepIndex}.png`), tinyPng());
   return `uitest/runs/${RUN_ID}/step-${stepIndex}.png`;
+}
+
+/** 造 actual（指定文件名 + 内容）：同 index 多行的行各指各的文件、内容
+ *  互异——去重取末行的用例以发模型的 actual 图区分取的是哪一行 */
+function writeRunShotNamed(name: string, png: Buffer): string {
+  fs.mkdirSync(runDir(), { recursive: true });
+  fs.writeFileSync(path.join(runDir(), name), png);
+  return `uitest/runs/${RUN_ID}/${name}`;
 }
 
 // 调用记录逐测清零（实现保留——$transaction 注入不重置；uitest-repo.test
@@ -246,6 +257,40 @@ describe("reviewRunVisualDiffs（AJ9-AJ14）", () => {
     expect(prismaStub.testRun.update).not.toHaveBeenCalled();
     expect(prismaStub.testRun.create).not.toHaveBeenCalled();
     expect(prismaStub.testRun.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("EN3 平铺：同 stepIndex 多行去重取末行——模型恰 1 次、发的是末行的图（终审 I1）", async () => {
+    writeBaseline(1);
+    // 同 index 两行（loop/branch 子步与父步同 stepIndex 落多行），actual
+    // 各指各的文件、内容互异——以发模型的第二张图区分取的是哪一行
+    const shotA = writeRunShotNamed("step-1a.png", tinyPng(0));
+    const shotB = writeRunShotNamed("step-1b.png", tinyPng(255));
+    makePrisma({ reviewEnabled: true });
+    const invoke = vi.fn(
+      async (_input: { images: Buffer[]; prompt: string }) => ({
+        text: '{"verdict":"agrees","reason":"按钮文案变了"}',
+        usage: { inputTokens: 1, outputTokens: 2 },
+      }),
+    );
+    await reviewRunVisualDiffs(
+      USER_ID,
+      reviewInput([diffStepRow(1, shotA), diffStepRow(1, shotB)]),
+      { prisma: prismaStub, invoke },
+    );
+    // 同 index 去重：模型只调一次（不去重会是两行各调一次）
+    expect(invoke).toHaveBeenCalledTimes(1);
+    // 取的是末行（step-1b）——发模型的 actual 图（第二张）是末行那张
+    const sent = invoke.mock.calls[0]![0].images[1]!;
+    expect(
+      sent.equals(fs.readFileSync(path.join(runDir(), "step-1b.png"))),
+    ).toBe(true);
+    // 落列恰一次、就是这一条结论——updateMany 按 (runId, stepIndex) 覆写
+    // 该 index 全部行，一行结论代表这一步（不逐行各写）
+    expect(prismaStub.testStepResult.updateMany).toHaveBeenCalledTimes(1);
+    expect(prismaStub.testStepResult.updateMany).toHaveBeenCalledWith({
+      where: { runId: RUN_ID, stepIndex: 1 },
+      data: { reviewStatus: "agrees", reviewText: "按钮文案变了" },
+    });
   });
 
   it("结论落列：updateStepReview 以 (runId, stepIndex, status, reason) 调用（AJ13）", async () => {

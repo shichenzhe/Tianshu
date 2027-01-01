@@ -245,8 +245,19 @@ export async function reviewRunVisualDiffs(
     if (cfg?.ai?.review?.enabled !== true) return;
     const viewport = cfg?.viewport ?? CONTEXT_VIEWPORT;
     // 只筛 diff 步（diffImageRelPath 非空 = pixelmatch 超阈者）——空集
-    // 跳过（无视觉失败步的 run 零消费）
-    const candidates = steps.filter((step) => step.diffImageRelPath != null);
+    // 跳过（无视觉失败步的 run 零消费）。EN3 平铺（persistUitestOutcomes）
+    // 下 loop/branch 子步与父步同 stepIndex 落 testStepResult 多行、无唯一
+    // 约束，同 index 每行都带同一非空 diff 值——按 stepIndex 去重取**末行**
+    // （Map 同键后写覆盖先写；与 diff 图「last wins」的既定展示降级一致）：
+    // 否则同 index 会逐行各调一次模型、updateMany 覆写该 index 全部行，
+    // 前一轮迭代的 agrees 可被后一轮的 disagrees 盖掉——吞掉真回归信号
+    const candidates = [
+      ...new Map(
+        steps
+          .filter((step) => step.diffImageRelPath != null)
+          .map((step) => [step.stepIndex, step] as const),
+      ).values(),
+    ];
     if (candidates.length === 0) return;
     // 模型解析（AJ2）：unavailable → 跳过不落列（空态由展示面解释）
     const resolution = await resolveUitestAiModel(db, cfg?.ai?.review?.modelId);

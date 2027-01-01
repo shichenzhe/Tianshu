@@ -115,7 +115,8 @@ export function StepDetailTab({ step, row }: StepDetailTabProps): JSX.Element {
             testId="run-view-step-review"
           >
             {t(REVIEW_STATUS_TEXT_KEY[row.reviewStatus])}
-            {row.reviewText != null && (
+            {/* 空串不渲染（终审 M1——reason 非字符串等路径落 "" 时不出空行） */}
+            {!!row.reviewText && (
               <span className="block">{row.reviewText}</span>
             )}
           </Fact>

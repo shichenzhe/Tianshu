@@ -372,6 +372,18 @@ describe("ScreenshotTab 视觉步的 AI 复核三态徽标与 reason 条（AI �
     expect(screen.queryByTestId("run-step-review-badge")).toBeNull();
     expect(screen.queryByTestId("run-step-review-text")).toBeNull();
   });
+
+  it("reviewText 空串：徽标照常、不出悬空的「AI 复核：」前缀 reason 条（终审 M1）", () => {
+    // 合法 JSON 但 reason 非字符串等路径会落 ""（uitest-ai-model 的
+    // parseVisionVerdict）——空串不出 reason 条，防悬空前缀
+    renderTab(
+      visualGroup("failed", { reviewStatus: "undetermined", reviewText: "" }),
+    );
+    expect(screen.getByTestId("run-step-review-badge").textContent).toBe(
+      "AI 复核：无法判断",
+    );
+    expect(screen.queryByTestId("run-step-review-text")).toBeNull();
+  });
 });
 
 describe("ScreenshotTab 单图 / 并排与空态（R-20、R-27）", () => {

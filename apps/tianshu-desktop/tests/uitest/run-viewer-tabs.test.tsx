@@ -807,4 +807,18 @@ describe("StepDetailTab", () => {
     expect(screen.queryByTestId("run-view-step-review")).toBeNull();
     expect(screen.queryByText("AI 复核")).toBeNull();
   });
+
+  it("reviewText 空串：Fact 只出三态文案、不渲染空的 reason 行（终审 M1）", () => {
+    // 合法 JSON 但 reason 非字符串等路径会落 ""（uitest-ai-model 的
+    // parseVisionVerdict）——空串不出 reason 行
+    render(
+      <StepDetailTab
+        step={SNAPSHOT[1]}
+        row={{ ...ROWS[1]!, reviewStatus: "undetermined", reviewText: "" }}
+      />,
+    );
+    const dd = screen.getByTestId("run-view-step-review");
+    expect(dd.textContent).toBe("AI 复核：无法判断");
+    expect(dd.querySelector("span")).toBeNull();
+  });
 });

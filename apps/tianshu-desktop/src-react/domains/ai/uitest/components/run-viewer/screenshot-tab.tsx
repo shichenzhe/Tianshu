@@ -460,7 +460,9 @@ function VisualStepBlock({
             : images.filter(({ mode }) => mode === active)
         }
       />
-      {isUitestReviewStatus(step.reviewStatus) && step.reviewText != null && (
+      {/* 空串不渲染（终审 M1：parseVisionVerdict 合法 JSON 但 reason 非字符串
+          等路径会落 ""——真值判断防悬空「AI 复核：」前缀条） */}
+      {isUitestReviewStatus(step.reviewStatus) && !!step.reviewText && (
         <ReviewReasonLine text={step.reviewText} />
       )}
     </div>

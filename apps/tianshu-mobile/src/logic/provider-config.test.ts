@@ -239,6 +239,26 @@ describe("buildModelSave", () => {
     ).toBe(true);
   });
 
+  // 非 llm 态两栏隐藏，输出上限是表单预填的 64K、照样提交——不参与这条新
+  // 校验（控制器裁定两端同口径；既有 maxTokensLtContext 触发条件不变）
+  it("非 llm 类型不比这条新校验：qwen-max + embedding + 预填 65536 + 窗口空 → ok", () => {
+    expect(
+      buildModelSave(3, { ...blankWindow, type: "embedding" }),
+    ).toStrictEqual({
+      ok: true,
+      item: {
+        providerId: 3,
+        modelId: "qwen-max",
+        name: "GPT 5",
+        type: "embedding",
+        temperature: 0.7,
+        topP: 0.9,
+        maxTokens: 65536,
+        contextWindow: undefined,
+      },
+    });
+  });
+
   it("uses null to clear optional values when editing", () => {
     const result = buildModelSave(
       3,

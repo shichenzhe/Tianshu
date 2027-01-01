@@ -59,14 +59,16 @@ function optionalInt(raw: string): number | undefined {
  * 两栏都有值走既有 maxTokensLtContext，不进这里
  */
 function exceedsEffectiveWindow(
-  modelId: string,
+  input: ModelFormValues,
   maxTokens: number | undefined,
   contextWindow: number | undefined,
   providerWindow: number | null | undefined,
 ): boolean {
+  // 非 llm 态两栏隐藏，输出上限是表单预填值——不比（桌面同口径）
+  if (input.type !== "llm") return false;
   if (maxTokens === undefined || contextWindow !== undefined) return false;
   const resolved = effectiveContextWindow(
-    modelId,
+    input.modelId.trim(),
     undefined,
     providerWindow ?? null,
   );
@@ -162,7 +164,7 @@ export function buildModelSave(
       return { ok: false, error: "maxTokensLtContext" };
     }
     if (
-      exceedsEffectiveWindow(modelId, maxTokens, contextWindow, providerWindow)
+      exceedsEffectiveWindow(input, maxTokens, contextWindow, providerWindow)
     ) {
       return { ok: false, error: "maxTokensLtEffectiveContext" };
     }

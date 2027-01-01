@@ -16,9 +16,9 @@ import { ChatOpenAI } from '@langchain/openai';
 import { ChatAnthropic } from '@langchain/anthropic';
 import { ChatGoogleGenerativeAI } from '@langchain/google-genai';
 import { ChatOllama } from '@langchain/ollama';
-import { Logger } from '@nestjs/common';
 import {
   anthropicSystemBreakpoint,
+  noteAnthropicSamplingDrop,
   splitAnthropicSampling,
 } from '@tianshu/core';
 
@@ -80,24 +80,6 @@ function definedFields(
   return out;
 }
 
-/** 已提示过「采样参数被忽略」的模型 id（每个模型 id 每进程只提示一次） */
-const droppedSamplingWarned = new Set<string>();
-const logger = new Logger('model-factory');
-
-/**
- * 仅自适应思考的 Claude 丢了采样参数时提示一次（SP3 可观察）：设置里的温度 /
- * topP 对这类模型不生效，至少在服务端日志里查得到。
- */
-function warnDroppedSampling(modelId: string, dropped: string[]): void {
-  if (dropped.length === 0 || droppedSamplingWarned.has(modelId)) {
-    return;
-  }
-  droppedSamplingWarned.add(modelId);
-  logger.warn(
-    `模型 ${modelId} 仅支持自适应思考，已忽略采样参数：${dropped.join('、')}（@langchain/anthropic 对这类模型不接受非默认采样参数，设置里的采样参数对它不生效）`,
-  );
-}
-
 /**
  * 按协议类型构造 LangChain ChatModel（构造不发网络请求）。
  * 第三参为采样/限额选项，各家分派到正确构造字段名。
@@ -117,9 +99,9 @@ export function createChatModel(
   switch (provider.type) {
     case 'anthropic': {
       // 仅自适应思考的 Claude 不接受采样参数（SP）：构造前先摘掉，
-      // maxTokens 不在采样参数之列、照传
+      // maxTokens 不在采样参数之列、照传；被丢的键经 core 的提示口报给宿主
       const sampling = splitAnthropicSampling(modelId, sampled);
-      warnDroppedSampling(modelId, sampling.dropped);
+      noteAnthropicSamplingDrop(modelId, sampling.dropped);
       return new ChatAnthropic({
         anthropicApiUrl: provider.baseUrl,
         apiKey: provider.apiKey ?? '',

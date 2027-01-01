@@ -9,20 +9,19 @@ import { ChatOllama } from "@langchain/ollama";
 import { HumanMessage, SystemMessage } from "@langchain/core/messages";
 import {
   ADAPTIVE_ONLY_CLAUDE_PREFIXES,
+  setAnthropicSamplingDropSink,
   splitAnthropicSampling,
+  type AnthropicSamplingDropSink,
 } from "@tianshu/core";
 
 // 传递依赖 prisma-client（provider-runtime→secret-field→master-key 链在
 // 模块作用域读 app.isPackaged，无 electron mock 时 import 期即炸）——
 // 本 suite 不触库，最小替身拦截（command-gate-integration.test 同款）
 vi.mock("../../electron/commons/prisma-client", () => ({ default: {} }));
-// 工厂的「采样参数被忽略」提示走 Log.warn（SP3）：替身拦截，既不建
-// winston 传输、也能数调用次数
-vi.mock("../../electron/commons/Log", () => ({
-  default: { warn: vi.fn(), info: vi.fn(), error: vi.fn() },
-}));
+// 本文件有意不替身 electron / Log：真加载工厂（connectivity.test 同款环境）。
+// 工厂一旦引入 import 期依赖 Electron 的模块（如 commons/Log），这里整个文件
+// 在 import 期就红——工厂只经 @tianshu/core 的提示口报事，不持日志器（F-9）
 
-import Log from "../../electron/commons/Log";
 import {
   anthropicCacheControl,
   createChatModel,
@@ -345,7 +344,8 @@ describe("anthropicCacheControl（factory 装配辅助）", () => {
 //    仅自适应思考的 Claude 不传采样参数——@langchain/anthropic 1.5.12 对
 //    ADAPTIVE_ONLY_MODEL_PREFIXES 里的模型，带了 temperature ≠ 1 / topP ≠ 1 /
 //    topK 就在组装请求体时抛错、请求发不出去；工厂的 anthropic 分支构造前
-//    经 @tianshu/core splitAnthropicSampling 把采样参数摘掉 ——
+//    经 @tianshu/core splitAnthropicSampling 把采样参数摘掉，并把被丢的键
+//    经 noteAnthropicSamplingDrop 报给宿主注册的提示口（工厂不持日志器）——
 const ANTHROPIC_PROVIDER = {
   type: "anthropic",
   baseUrl: "http://x",
@@ -429,23 +429,32 @@ describe("createChatModel × 仅自适应思考的 Claude（SP2 / SP3 / SP5）",
     expect(m.temperature).toBe(0.7);
   });
 
-  it("④ 丢了参数时 warn 一次：同一模型构造两次只提示一次，文案含模型 id 与被丢的键名；没丢参数不提示", () => {
-    vi.mocked(Log.warn).mockClear();
-    // 「每模型 id 每进程一次」是模块级状态——这里用一个本文件别的用例不构造的 id
-    createChatModel(ANTHROPIC_PROVIDER, "claude-opus-4-8", SAMPLED);
-    createChatModel(ANTHROPIC_PROVIDER, "claude-opus-4-8", SAMPLED);
-    expect(Log.warn).toHaveBeenCalledTimes(1);
-    const message = String(vi.mocked(Log.warn).mock.calls[0][0]);
-    expect(message).toContain("claude-opus-4-8");
-    expect(message).toContain("temperature");
-    expect(message).toContain("topP");
+  it("④ 工厂把被丢的参数报给提示口：同一模型构造两次只报一次 (id, 键名)；表外模型与「命中但没带采样参数」都不报", () => {
+    const sink = vi.fn<AnthropicSamplingDropSink>();
+    setAnthropicSamplingDropSink(sink);
+    try {
+      // 「每模型 id 每进程一次」是模块级状态——用一个本文件别的用例不经工厂构造的 id
+      createChatModel(ANTHROPIC_PROVIDER, "claude-opus-4-8", SAMPLED);
+      createChatModel(ANTHROPIC_PROVIDER, "claude-opus-4-8", SAMPLED);
+      expect(sink).toHaveBeenCalledTimes(1);
+      expect(sink).toHaveBeenCalledWith("claude-opus-4-8", [
+        "temperature",
+        "topP",
+      ]);
 
-    // 表外模型照传、不提示；命中但没带采样参数也不提示
-    createChatModel(ANTHROPIC_PROVIDER, "claude-haiku-5-5", SAMPLED);
-    createChatModel(ANTHROPIC_PROVIDER, "claude-opus-4-8", {
-      maxTokens: 64,
-    });
-    expect(Log.warn).toHaveBeenCalledTimes(1);
+      // 表外模型照传、不报
+      createChatModel(ANTHROPIC_PROVIDER, "claude-haiku-5-5", SAMPLED);
+      expect(sink).toHaveBeenCalledTimes(1);
+
+      // 命中但没带采样参数：不报。要用没进过去重集合的命中 id——拿上面已
+      // 报过的 id 来断言「不报」是必然成立的，验不出行为
+      createChatModel(ANTHROPIC_PROVIDER, "claude-sonnet-5-5", {
+        maxTokens: 64,
+      });
+      expect(sink).toHaveBeenCalledTimes(1);
+    } finally {
+      setAnthropicSamplingDropSink(undefined);
+    }
   });
 
   it("⑤ 与适配器逐 id 一致（SP5 守卫）：我们丢 ⇔ 适配器抛", () => {
@@ -465,6 +474,8 @@ describe("createChatModel × 仅自适应思考的 Claude（SP2 / SP3 / SP5）",
       "claude-haiku-5-5",
       "claude-sonnet-4-6",
       "claude-opus-4",
+      // 大小写敏感：两边同为裸 startsWith，都不认大写开头的 id
+      "Claude-Opus-5-5",
       "gpt-4o",
     ];
     const results = ids.map((id) => ({

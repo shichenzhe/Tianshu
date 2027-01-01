@@ -1,13 +1,18 @@
 /**
  * 仅自适应思考的 Claude 不传采样参数（清欠批 4 补充修复，设计 §2 SP）：前缀表
  * 逐字钉死；判定是裸 startsWith（表外不命中、大小写不归一、空值判否）；
- * split 的三种结局（命中全丢 / 不命中原样 / 命中但没带采样参数不算丢）
+ * split 的三种结局（命中全丢 / 不命中原样 / 命中但没带采样参数不算丢）；
+ * 提示口（宿主启动时注册的 drop sink）：登记一次、空 dropped 不提示也不占位、
+ * 换提示口后生效、提示口缺席 / 抛错不外抛
  */
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ADAPTIVE_ONLY_CLAUDE_PREFIXES,
   isAdaptiveOnlyClaude,
+  noteAnthropicSamplingDrop,
+  setAnthropicSamplingDropSink,
   splitAnthropicSampling,
+  type AnthropicSamplingDropSink,
 } from "./anthropic-sampling";
 
 describe("ADAPTIVE_ONLY_CLAUDE_PREFIXES", () => {
@@ -88,5 +93,75 @@ describe("splitAnthropicSampling", () => {
       kept: {},
       dropped: [],
     });
+  });
+});
+
+describe("提示口（noteAnthropicSamplingDrop / setAnthropicSamplingDropSink）", () => {
+  // 去重集合是模块级的、跨用例存活：每个用例用自己的模型 id；收尾摘掉提示口
+  afterEach(() => {
+    setAnthropicSamplingDropSink(undefined);
+  });
+
+  it("登记一次：同一模型 id 第一次带非空 dropped 时调提示口，之后不再调", () => {
+    const sink = vi.fn<AnthropicSamplingDropSink>();
+    setAnthropicSamplingDropSink(sink);
+    noteAnthropicSamplingDrop("claude-opus-5-5", ["temperature", "topP"]);
+    noteAnthropicSamplingDrop("claude-opus-5-5", ["temperature"]);
+    expect(sink).toHaveBeenCalledTimes(1);
+    expect(sink).toHaveBeenCalledWith("claude-opus-5-5", [
+      "temperature",
+      "topP",
+    ]);
+  });
+
+  it("空 dropped 不提示，也不占登记位——之后带了采样参数仍会提示", () => {
+    const sink = vi.fn<AnthropicSamplingDropSink>();
+    setAnthropicSamplingDropSink(sink);
+    noteAnthropicSamplingDrop("claude-sonnet-5-5", []);
+    expect(sink).not.toHaveBeenCalled();
+    noteAnthropicSamplingDrop("claude-sonnet-5-5", ["temperature"]);
+    expect(sink).toHaveBeenCalledTimes(1);
+  });
+
+  it("去重按模型 id：不同 id 各提示一次", () => {
+    const sink = vi.fn<AnthropicSamplingDropSink>();
+    setAnthropicSamplingDropSink(sink);
+    noteAnthropicSamplingDrop("claude-fable-5-2", ["topP"]);
+    noteAnthropicSamplingDrop("claude-mythos-5", ["topP"]);
+    expect(sink).toHaveBeenCalledTimes(2);
+  });
+
+  it("换提示口后生效：之后的提示走新提示口", () => {
+    const first = vi.fn<AnthropicSamplingDropSink>();
+    const second = vi.fn<AnthropicSamplingDropSink>();
+    setAnthropicSamplingDropSink(first);
+    noteAnthropicSamplingDrop("claude-opus-4-7", ["temperature"]);
+    setAnthropicSamplingDropSink(second);
+    noteAnthropicSamplingDrop("claude-opus-4-8", ["temperature"]);
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledWith("claude-opus-4-8", ["temperature"]);
+  });
+
+  it("提示口缺席（缺省 / 设回 undefined）不抛，也不调旧提示口", () => {
+    expect(() =>
+      noteAnthropicSamplingDrop("claude-opus-5-1", ["temperature"]),
+    ).not.toThrow();
+    const sink = vi.fn<AnthropicSamplingDropSink>();
+    setAnthropicSamplingDropSink(sink);
+    setAnthropicSamplingDropSink(undefined);
+    expect(() =>
+      noteAnthropicSamplingDrop("claude-opus-5-2", ["temperature"]),
+    ).not.toThrow();
+    expect(sink).not.toHaveBeenCalled();
+  });
+
+  it("提示口抛错不外抛：一条提示不该拖垮模型构造", () => {
+    setAnthropicSamplingDropSink(() => {
+      throw new Error("logger down");
+    });
+    expect(() =>
+      noteAnthropicSamplingDrop("claude-opus-4-6-x", ["temperature"]),
+    ).not.toThrow();
   });
 });

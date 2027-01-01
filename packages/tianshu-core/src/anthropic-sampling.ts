@@ -13,6 +13,11 @@
  * 「我们传了它抛」）。前缀表逐字取自适配器的 ADAPTIVE_ONLY_MODEL_PREFIXES
  * （dist/utils/params.js）；适配器不是本包的声明依赖，表若被适配器升级改掉，
  * 由桌面工厂测试的「逐 id 一致」用例报红（设计 §2 SP5）。
+ *
+ * 「采样参数被忽略」的提示（设计 §2 SP3）：共享包与两端模型工厂都不持日志器
+ * （工厂要保持 import 期不依赖宿主侧效模块），只经 noteAnthropicSamplingDrop
+ * 报「哪个模型 id 丢了哪些键」；去重（每个模型 id 每进程一次）在这里，日志器
+ * 由宿主启动时经 setAnthropicSamplingDropSink 接入（缺省不提示）。
  */
 
 /** 逐字取自 @langchain/anthropic 1.5.12 的 ADAPTIVE_ONLY_MODEL_PREFIXES */
@@ -56,4 +61,41 @@ export function splitAnthropicSampling(
     }
   }
   return { kept, dropped };
+}
+
+/** 采样参数被丢弃时的提示口：宿主启动时注册，接各自的日志器 */
+export type AnthropicSamplingDropSink = (
+  modelId: string,
+  dropped: readonly string[],
+) => void;
+
+let dropSink: AnthropicSamplingDropSink | undefined;
+/** 已提示过的模型 id（每个模型 id 每进程一次） */
+const notedModels = new Set<string>();
+
+/** 注册 / 摘掉提示口（传 undefined 即摘掉）；缺省不提示 */
+export function setAnthropicSamplingDropSink(
+  sink: AnthropicSamplingDropSink | undefined,
+): void {
+  dropSink = sink;
+}
+
+/**
+ * 模型工厂摘掉采样参数后调用：`dropped` 非空且该模型 id 本进程还没提示过时
+ * 调一次提示口并登记（空 dropped 不提示、也不占登记位）。先登记再调，提示口
+ * 缺席或抛错都不外抛——一条提示不该拖垮模型构造。
+ */
+export function noteAnthropicSamplingDrop(
+  modelId: string,
+  dropped: readonly string[],
+): void {
+  if (dropped.length === 0 || notedModels.has(modelId)) {
+    return;
+  }
+  notedModels.add(modelId);
+  try {
+    dropSink?.(modelId, dropped);
+  } catch {
+    // 提示口是旁路（日志）：失败无处可报，也不打断主流程
+  }
 }

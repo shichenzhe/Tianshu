@@ -11,10 +11,16 @@
  * 会话记录门面（TR 批）与生命周期 hook 门面（HK 批 3）各成模块（TranscriptModule
  * / HooksModule）并在此再导出——HooksModule 需要与 ChatRunnerService 同一个
  * SessionTranscriptService 实例，而 Nest 的 provider 只能在自身模块上下文解析。
+ * 模型工厂「采样参数被忽略」提示口（清欠批 4 补充修复 SP3）同宿主装配：
+ * AnthropicSamplingDropInstaller 在 onModuleInit 把 Nest Logger 接到
+ * @tianshu/core 的进程级提示口。
  */
-import { Injectable, Module, type OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, Module, type OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { ensureTokenCounting } from '@tianshu/core';
+import {
+  ensureTokenCounting,
+  setAnthropicSamplingDropSink,
+} from '@tianshu/core';
 import { PrismaModule } from 'src/commons/database/prisma.module';
 import { EventBusService } from 'src/commons/event-bus/event-bus.service';
 import type { TianshuConfig } from 'src/commons/config/tianshu-config.entity';
@@ -108,6 +114,30 @@ class SecurityGateInstaller implements OnModuleInit {
   }
 }
 
+/**
+ * 模型工厂「采样参数被忽略」提示口装配（清欠批 4 补充修复 SP3）：@tianshu/core
+ * 的 anthropic-sampling 只报「哪个模型 id 丢了哪些键」、缺省不提示——共享包与
+ * 模型工厂（与 mirror 逐行同形的 twin）都不持日志器，由宿主把 Nest Logger
+ * 接上；去重（每个模型 id 每进程一次）在 core。导出供单测直调。
+ */
+export function installAnthropicSamplingDropSink(
+  logger: Pick<Logger, 'warn'>,
+): void {
+  setAnthropicSamplingDropSink((modelId, dropped) => {
+    logger.warn(
+      `模型 ${modelId} 仅支持自适应思考，已忽略采样参数：${dropped.join('、')}（@langchain/anthropic 对这类模型不接受非默认采样参数，设置里的采样参数对它不生效）`,
+    );
+  });
+}
+
+/** 提示口装配器（OnModuleInit 宿主；装配函数已导出供单测直调） */
+@Injectable()
+class AnthropicSamplingDropInstaller implements OnModuleInit {
+  onModuleInit(): void {
+    installAnthropicSamplingDropSink(new Logger('model-factory'));
+  }
+}
+
 @Module({
   // TranscriptModule（会话记录门面）与 HooksModule（生命周期 hook 门面，HK 批 3
   // 裁定 R74）经本模块再导出——消费 ChatCoreModule 的模块（session /
@@ -149,6 +179,7 @@ class SecurityGateInstaller implements OnModuleInit {
       }),
     },
     SecurityGateInstaller,
+    AnthropicSamplingDropInstaller,
     ChatRunnerService,
   ],
   exports: [ChatRunnerService, TranscriptModule, HooksModule],

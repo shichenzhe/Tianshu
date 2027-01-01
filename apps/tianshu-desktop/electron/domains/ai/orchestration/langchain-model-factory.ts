@@ -4,7 +4,10 @@
  * B4 批 Task 4（LangChain 透传 probe 实证）：ChatAnthropic 构造**无需**
  * 任何新选项——cache_control 断点经 content block 逐字透传进 API payload
  * （system 块数组 / messages 内容块均验证；additional_kwargs 与工具级
- * cache_control 不透传），装配辅助 anthropicCacheControl 见文件尾。 */
+ * cache_control 不透传），装配辅助 anthropicCacheControl 见文件尾。
+ * 本文件不得引入带 import 期 Electron 侧效应的模块（commons/Log 等在模块作用域
+ * 读 app）：不 mock electron 的测试（connectivity.test 等）会真加载本文件，
+ * 引入即整份测试在 import 期红；要提示只经 @tianshu/core 的提示口（SP3）。 */
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import { SystemMessage } from "@langchain/core/messages";
 import { ChatOpenAI } from "@langchain/openai";
@@ -13,9 +16,9 @@ import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
 import { ChatOllama } from "@langchain/ollama";
 import {
   anthropicSystemBreakpoint,
+  noteAnthropicSamplingDrop,
   splitAnthropicSampling,
 } from "@tianshu/core";
-import Log from "../../../commons/Log";
 import {
   parseExtraHeaders,
   type ProviderRuntimeInfo,
@@ -52,26 +55,6 @@ function definedFields(
   return out;
 }
 
-/** 已提示过「采样参数被忽略」的模型 id（每个模型 id 每进程只提示一次） */
-const droppedSamplingWarned = new Set<string>();
-// 日志门面两端不同名（无头端 twin 是 Nest Logger 实例，经 logger.warn 调用）：
-// 这里取同名绑定，让下面的提示助手与 twin 逐行同形（check:drift 的 twin 对）
-const logger = Log;
-
-/**
- * 仅自适应思考的 Claude 丢了采样参数时提示一次（SP3 可观察）：设置里的温度 /
- * topP 对这类模型不生效，至少在主进程日志里查得到。
- */
-function warnDroppedSampling(modelId: string, dropped: string[]): void {
-  if (dropped.length === 0 || droppedSamplingWarned.has(modelId)) {
-    return;
-  }
-  droppedSamplingWarned.add(modelId);
-  logger.warn(
-    `模型 ${modelId} 仅支持自适应思考，已忽略采样参数：${dropped.join("、")}（@langchain/anthropic 对这类模型不接受非默认采样参数，设置里的采样参数对它不生效）`,
-  );
-}
-
 /**
  * 按协议类型构造 LangChain ChatModel（构造不发网络请求）。
  * 第三参为采样/限额选项，各家分派到正确构造字段名。
@@ -91,9 +74,9 @@ export function createChatModel(
   switch (provider.type) {
     case "anthropic": {
       // 仅自适应思考的 Claude 不接受采样参数（SP）：构造前先摘掉，
-      // maxTokens 不在采样参数之列、照传
+      // maxTokens 不在采样参数之列、照传；被丢的键经 core 的提示口报给宿主
       const sampling = splitAnthropicSampling(modelId, sampled);
-      warnDroppedSampling(modelId, sampling.dropped);
+      noteAnthropicSamplingDrop(modelId, sampling.dropped);
       return new ChatAnthropic({
         anthropicApiUrl: provider.baseUrl,
         apiKey: provider.apiKey ?? "",

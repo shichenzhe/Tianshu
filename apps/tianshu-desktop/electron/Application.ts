@@ -3,7 +3,10 @@ import path from "path";
 // B4 批 Task 2：校准 token 计数 init 三点之一（desktop 主进程启动）——
 // js-tiktoken 懒加载预热，fire-and-forget 不阻塞启动（计数面未就绪前
 // 经 token-count 单出口回退 len/2 口径）
-import { ensureTokenCounting } from "@tianshu/core";
+import {
+  ensureTokenCounting,
+  setAnthropicSamplingDropSink,
+} from "@tianshu/core";
 import VersionRepository from "./infrastructure/version/version.repo";
 import {
   dropAllTables,
@@ -201,6 +204,14 @@ export default class Application {
     // MF（RM 批）：个人记忆文件——画像真源迁到 memory/<userId>/memory.md（目录解析
     // 显式注册）；启动回填把库内既有画像落成文件（幂等，失败只告警）
     installMemoryFile({ userDir: memoryUserDir });
+    // 清欠批 4 补充修复（SP3）：模型工厂丢了采样参数的提示口——工厂与共享包都
+    // 不持日志器（工厂须保持 import 期不依赖 Electron），缺省不提示，宿主在此
+    // 接 Log；去重（每个模型 id 每进程一次）在 core
+    setAnthropicSamplingDropSink((modelId, dropped) => {
+      Log.warn(
+        `模型 ${modelId} 仅支持自适应思考，已忽略采样参数：${dropped.join("、")}（@langchain/anthropic 对这类模型不接受非默认采样参数，设置里的采样参数对它不生效）`,
+      );
+    });
     void backfillMemoryFiles(prisma.option)
       .then((count) => {
         if (count > 0) {

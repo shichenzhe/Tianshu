@@ -210,7 +210,9 @@ export * from "./graph-version-diff";
 // 清欠批 4 补充修复（2027-01-01，设计 2027-01-01-chat-single-terminal-followup
 // §2 SP）：仅自适应思考的 Claude 的采样参数拆分（前缀表逐字取自
 // @langchain/anthropic 的 ADAPTIVE_ONLY_MODEL_PREFIXES、同一判据裸 startsWith
-// 的 isAdaptiveOnlyClaude、splitAnthropicSampling 命中全丢 / 不命中原样）——
-// 桌面 langchain-model-factory 与无头端 model-factory 的 anthropic 分支同源
-// 消费（twin 对）；零运行时依赖
+// 的 isAdaptiveOnlyClaude、splitAnthropicSampling 命中全丢 / 不命中原样）与
+// 「采样参数被忽略」提示口（每个模型 id 每进程提示一次，日志器由宿主启动时
+// 经 setAnthropicSamplingDropSink 接入、缺省不提示）——桌面
+// langchain-model-factory 与无头端 model-factory 的 anthropic 分支同源消费
+// （twin 对）；零运行时依赖
 export * from "./anthropic-sampling";

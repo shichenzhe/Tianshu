@@ -7,8 +7,13 @@
  * 不带截图 Buffer、也没有 screenshotPath / diff（跑完落库才有）；清掉后回
  * null；两个 run 互不串。接线（onStep 推进 + uitest:stepFinished 广播 +
  * runGet 顶替）在 uitest-ipc.test。
+ * 「同形」钉在 schema 上（2027-01-01，合并 origin/main 后补）：内存行的键集合
+ * 等于 schema.prisma 里 testStepResult 的字段名——uitest AI 判定批给这张表加
+ * 复核结论两列时这里只有手写的键清单，单测照绿、真库 E2E 才红（路径 V）。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import type { StepOutcome } from "@tianshu/core";
 
 import {
@@ -16,6 +21,33 @@ import {
   pushLiveStep,
   readLiveSteps,
 } from "../../electron/domains/ai/uitest/live-steps";
+
+/** schema.prisma 全文——键集合守卫的对照源 */
+const SCHEMA_TEXT = readFileSync(
+  path.resolve(__dirname, "../../prisma/schema.prisma"),
+  "utf8",
+);
+
+/** schema.prisma 里一个模型的字段名（按声明次序；剥行内注释，跳过空行与
+ *  `@@` 级属性，认不出的行直接报错——写法同
+ *  tests/uitest/db-sql-consistency.test.ts 的 schemaFields） */
+function schemaFieldNames(model: string): string[] {
+  const block = SCHEMA_TEXT.match(
+    new RegExp(`model ${model} \\{([\\s\\S]*?)\\n\\}`),
+  );
+  if (!block) throw new Error(`schema.prisma 缺 model ${model}`);
+  const names: string[] = [];
+  for (const rawLine of block[1]!.split(/\r?\n/)) {
+    const line = rawLine.replace(/\/\/.*$/, "").trim();
+    if (line.length === 0 || line.startsWith("@@")) continue;
+    const m = line.match(/^(\w+)\s+\w+/);
+    if (!m) {
+      throw new Error(`schema.prisma model ${model} 无法解析行: ${rawLine}`);
+    }
+    names.push(m[1]!);
+  }
+  return names;
+}
 
 /** 推进那一刻（假时钟钉死）：outcome 不带 startedAt 时行的 startedAt 取它 */
 const NOW = new Date("2026-12-21T10:00:00.000Z");
@@ -104,7 +136,8 @@ describe("live-steps（DR 批3 Task 4：运行中的逐步结果内存表）", (
     const row = rows[0]!;
     expect(Object.keys(row)).not.toContain("screenshot");
     expect("screenshot" in row).toBe(false);
-    // 整行形状与 testStepResult 行同形（11 个键，无多出的键）
+    // 整行形状与 testStepResult 行同形（13 个键，无多出的键；键集合另有一条钉在
+    // schema 上）
     expect(row).toEqual({
       id: 1,
       runId: 1,
@@ -116,8 +149,23 @@ describe("live-steps（DR 批3 Task 4：运行中的逐步结果内存表）", (
       durationMs: 0,
       screenshotPath: null,
       diffImageRelPath: null,
+      reviewStatus: null,
+      reviewText: null,
       startedAt: NOW,
     });
+  });
+
+  it("内存行与 testStepResult 库行同形：键集合等于 schema.prisma 里这个模型的字段名（uitest:runGet 运行中拿内存行顶替库行，消费端看到的形状不能变）", () => {
+    pushLiveStep(1, outcome());
+    const keys = Object.keys(readLiveSteps(1)![0]!).sort();
+    expect(keys).toEqual(schemaFieldNames("testStepResult").sort());
+  });
+
+  it("复核结论两列恒 null：运行中还没有复核（uitest AI 判定批在运行结束后才写），与落库后、复核前的库行一样", () => {
+    pushLiveStep(1, outcome({ status: "failed", detail: "文本不符" }));
+
+    const row = readLiveSteps(1)![0]!;
+    expect([row.reviewStatus, row.reviewText]).toEqual([null, null]);
   });
 
   it("clearLiveSteps 之后 → 回 null；再推重新从 1 起", () => {

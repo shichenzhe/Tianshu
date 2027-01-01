@@ -1384,7 +1384,7 @@ export function registerUitestIpc(
     );
     // DR 批3 Task 4（DR30/DR33）：run 还在跑且主进程内存表里有它的步骤
     // 结果时，用内存行顶替库里的行（步骤结果跑完成批落库，运行中的结果页
-    // 靠内存行逐步显示；内存行没有截图与 diff）——归属验证在顶替之前；
+    // 靠内存行逐步显示；内存行没有截图、diff 与复核结论）——归属验证在顶替之前；
     // 不是 running 或还没有任何步完成（表里没这个 run）照旧回库里的行
     if (detail === null || detail.run.status !== "running") return detail;
     const live = readLiveSteps(detail.run.id);

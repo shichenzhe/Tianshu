@@ -11,18 +11,20 @@
  * 子行与汇总行的 index 都是父步的）会打乱落表顺序（库行按 stepIndex、id
  * 排序读回）。落库、trace 配对、失败步整页兜底图与 finishRun 的计数照旧
  * 在 runTestSteps 返回后一次做。
- * 内存行与 testStepResult 行同形，但永远没有截图与 diff（screenshotPath /
- * diffImageRelPath 恒 null——跑完落库才有）：outcome 带的 screenshot
+ * 内存行与 testStepResult 行同形，但永远没有截图、diff 与复核结论
+ * （screenshotPath / diffImageRelPath / reviewStatus / reviewText 恒 null
+ * ——跑完落库、复核之后才有）：outcome 带的 screenshot
  * Buffer（视觉步比对图 / 截图步产物 / 每步截图补的图）不留在表里，失败步
- * 的整页兜底图更是 persist 阶段才拍。
+ * 的整页兜底图更是 persist 阶段才拍。「同形」含键集合——testStepResult
+ * 加列时这里要跟着加（live-steps.test 钉在 schema.prisma 上）。
  * 表是模块级单例：只在主进程内、按 runId 分桶，run 结束即删——应用重启
  * 后表是空的，遗留的 running run 由启动清扫（R12 markOrphanRunsError）
  * 收口，不依赖本表。
  */
 import type { StepOutcome } from "@tianshu/core";
 
-/** 运行中的一条步骤结果——与 testStepResult 行同形，但永远没有截图与
- *  diff（跑完落库才有） */
+/** 运行中的一条步骤结果——与 testStepResult 行同形，但永远没有截图、
+ *  diff 与复核结论（跑完落库、复核之后才有） */
 export interface LiveStepRow {
   /** 这次运行里的序号，从 1 起（推进次序，不是库行 id） */
   id: number;
@@ -35,12 +37,24 @@ export interface LiveStepRow {
   durationMs: number;
   screenshotPath: null;
   diffImageRelPath: null;
+  /** 复核结论两列（uitest AI 判定批，桌面迁移 v24）：恒 null——复核在
+   *  运行结束后才做；落库后、复核前的库行也是 NULL */
+  reviewStatus: null;
+  reviewText: null;
   /** StepOutcome.startedAt（步骤真实的开始时刻）；没有的取推进那一刻 */
   startedAt: Date;
 }
 
 /** runId → 该 run 已产生的步骤行（推进次序；首次推进时建桶） */
 const liveSteps = new Map<number, LiveStepRow[]>();
+
+/** 跑完落库、复核之后才有的四列——内存行上恒 null */
+const NOT_YET_COLUMNS = {
+  screenshotPath: null,
+  diffImageRelPath: null,
+  reviewStatus: null,
+  reviewText: null,
+} as const;
 
 /** outcome → 内存行：逐字段显式构造，outcome 上的 screenshot /
  *  extractValue / ariaSnapshot 不带入 */
@@ -58,8 +72,7 @@ function toLiveStep(
     status: outcome.status,
     detail: outcome.detail ?? null,
     durationMs: outcome.durationMs,
-    screenshotPath: null,
-    diffImageRelPath: null,
+    ...NOT_YET_COLUMNS,
     startedAt: new Date(outcome.startedAt ?? Date.now()),
   };
 }

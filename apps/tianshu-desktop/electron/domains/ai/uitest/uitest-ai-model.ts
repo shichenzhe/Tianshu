@@ -180,8 +180,13 @@ export function makeUitestVisionInvoke(
       type: "image_url",
       image_url: { url: pngDataUrl(png) },
     }));
+    // 空 images（批 3 无图诊断路径）→ 纯文本 HumanMessage：content 直接
+    // 用 prompt 字符串，不再拼空 image parts 的数组形态
     const message = new HumanMessage({
-      content: [...imageParts, { type: "text", text: prompt }],
+      content:
+        images.length === 0
+          ? prompt
+          : [...imageParts, { type: "text", text: prompt }],
     });
     // M7：非流式补全必须带超时——半开连接时调用方永久挂起（handover 同款）
     const aiMessage = await chatModel.invoke([message], {
@@ -189,20 +194,36 @@ export function makeUitestVisionInvoke(
     });
     // usage 取 AIMessage 的 usage_metadata（@langchain/core v1.3 的字段
     // 实况：{ input_tokens, output_tokens }——extractTokenUsage 同款防御式
-    // 读取；provider 未回 usage 的轮次缺席 null，不硬造 0）
-    const meta = (
+    // 读取；provider 未回 usage 的轮次缺席 null，不硬造 0）。批 3 triage
+    // ② 回退：旧族模型只回 response_metadata.usage 的 prompt_tokens/
+    // completion_tokens——两源同时在取前者（usage_metadata 是 LangChain
+    // 标准位）
+    const um = (
       aiMessage as {
         usage_metadata?: { input_tokens?: unknown; output_tokens?: unknown };
       }
     ).usage_metadata;
+    const rm = (
+      aiMessage as {
+        response_metadata?: {
+          usage?: { prompt_tokens?: unknown; completion_tokens?: unknown };
+        };
+      }
+    ).response_metadata?.usage;
     const usage =
-      typeof meta?.input_tokens === "number" &&
-      typeof meta?.output_tokens === "number"
+      typeof um?.input_tokens === "number" &&
+      typeof um?.output_tokens === "number"
         ? {
-            inputTokens: meta.input_tokens,
-            outputTokens: meta.output_tokens,
+            inputTokens: um.input_tokens,
+            outputTokens: um.output_tokens,
           }
-        : null;
+        : typeof rm?.prompt_tokens === "number" &&
+            typeof rm?.completion_tokens === "number"
+          ? {
+              inputTokens: rm.prompt_tokens,
+              outputTokens: rm.completion_tokens,
+            }
+          : null;
     return {
       text: aiMessageContentToText(aiMessage.content),
       usage,

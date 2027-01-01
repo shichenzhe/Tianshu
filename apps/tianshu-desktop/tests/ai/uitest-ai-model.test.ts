@@ -156,6 +156,71 @@ describe("makeUitestVisionInvoke（AJ3；批 2 usage 扩形）", () => {
     expect(result.text).toBe("ok");
     expect(result.usage).toEqual({ inputTokens: 3, outputTokens: 5 });
   });
+
+  it("usage 提取回退：无 usage_metadata 时读 response_metadata.usage.prompt_tokens/completion_tokens（批 2 triage ②）", async () => {
+    const invoke = vi.fn(
+      async (): Promise<{
+        content: unknown;
+        response_metadata: {
+          usage: { prompt_tokens: number; completion_tokens: number };
+        };
+      }> => ({
+        content: "ok",
+        response_metadata: {
+          usage: { prompt_tokens: 7, completion_tokens: 3 },
+        },
+      }),
+    );
+    const chatModel = { invoke } as unknown as BaseChatModel;
+    const visionInvoke = makeUitestVisionInvoke(chatModel);
+    const result = await visionInvoke({
+      images: [Buffer.from("png-bytes")],
+      prompt: "判断",
+    });
+    expect(result.text).toBe("ok");
+    expect(result.usage).toEqual({ inputTokens: 7, outputTokens: 3 });
+  });
+
+  it("usage_metadata 优先于 response_metadata.usage（两源同时在取前者）", async () => {
+    const invoke = vi.fn(
+      async (): Promise<{
+        content: unknown;
+        usage_metadata: { input_tokens: number; output_tokens: number };
+        response_metadata: {
+          usage: { prompt_tokens: number; completion_tokens: number };
+        };
+      }> => ({
+        content: "ok",
+        usage_metadata: { input_tokens: 11, output_tokens: 13 },
+        response_metadata: {
+          usage: { prompt_tokens: 7, completion_tokens: 3 },
+        },
+      }),
+    );
+    const chatModel = { invoke } as unknown as BaseChatModel;
+    const visionInvoke = makeUitestVisionInvoke(chatModel);
+    const result = await visionInvoke({
+      images: [Buffer.from("png-bytes")],
+      prompt: "判断",
+    });
+    expect(result.usage).toEqual({ inputTokens: 11, outputTokens: 13 });
+  });
+
+  it("images 空数组 → 产出纯文本 HumanMessage（content 为字符串，无空 image part）", async () => {
+    // 批 3 无图诊断路径：content 直接用 prompt 字符串（不再拼空 image
+    // parts 的数组形态）
+    const invoke = vi.fn(
+      async (_messages: unknown[]): Promise<{ content: unknown }> => ({
+        content: "ok",
+      }),
+    );
+    const chatModel = { invoke } as unknown as BaseChatModel;
+    const visionInvoke = makeUitestVisionInvoke(chatModel);
+    await visionInvoke({ images: [], prompt: "诊断" });
+    const [messages] = invoke.mock.calls[0]!;
+    const message = messages[0] as { content: unknown };
+    expect(message.content).toBe("诊断");
+  });
 });
 
 describe("parseVisionVerdict（AJ3）", () => {

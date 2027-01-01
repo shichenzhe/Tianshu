@@ -18,7 +18,11 @@ import path from "node:path";
 
 import Log from "../../../commons/Log";
 import prisma from "../../../commons/prisma-client";
-import { appDataHome, uitestBaselinesDir } from "../../../commons/paths";
+import {
+  appDataHome,
+  uitestBaselinesDir,
+  uitestRunsDir,
+} from "../../../commons/paths";
 import {
   baselineFileName,
   parseCaseConfig,
@@ -46,13 +50,17 @@ import {
 } from "./uitest-ai-model";
 
 /** 复核入参的步结果行（testStepResult 行的结构子集，AJ9——steps 由
- *  派发点直传最终保留结果的内存行，编排不查步表；字段名与列名同名） */
+ *  派发点直传最终保留结果的内存行，编排不查步表；字段名与列名同名。
+ *  批 3（AJ19 失败诊断）扩 status/detail 两可选列——诊断编排的失败步
+ *  筛选与 failedLines 摘要来源；批 2 复核路径不读它们） */
 export interface UitestRunStepRow {
   stepIndex: number;
   screenshotPath?: string | null;
   diffImageRelPath?: string | null;
   reviewStatus?: string | null;
   reviewText?: string | null;
+  status?: string | null;
+  detail?: string | null;
 }
 
 /** 复核入参（AJ9 签名）：runId=最终保留 run（裁定 6）、caseId、步结果行 */
@@ -182,15 +190,17 @@ function readBaselineImage(
   }
 }
 
-/** actual 图读取：resolve 后前缀校验须在 <数据根>/uitest/runs/<runId>/ 内
- *  （C9——库值污染 relPath 的越界与跨 run 越权拒读，
- *  uitest:screenshotRead 同款口径）；越界与 ENOENT 返回 null（调用方落
- *  图像缺失），其余 IO 异常上抛 */
-function readActualImage(
+/** actual 图读取（批 3 起 export——失败诊断编排复用，AJ19 读图同口径）：
+ *  resolve 后前缀校验须在 <数据根>/uitest/runs/<runId>/ 内（C9——库值
+ *  污染 relPath 的越界与跨 run 越权拒读，uitest:screenshotRead 同款口径）；
+ *  越界与 ENOENT 返回 null（调用方落图像缺失），其余 IO 异常上抛。
+ *  runsRoot 走 commons/paths 具名出口 uitestRunsDir()（批 2 triage ③
+ *  对齐——同一目录，行为不变） */
+export function readActualImage(
   runId: number,
   screenshotRelPath: string,
 ): Buffer | null {
-  const runsRoot = path.resolve(appDataHome(), "uitest", "runs");
+  const runsRoot = uitestRunsDir();
   const abs = path.resolve(appDataHome(), screenshotRelPath);
   const scoped = path.join(runsRoot, String(runId)) + path.sep;
   if (!abs.startsWith(scoped)) return null; // 越界路径拒绝读

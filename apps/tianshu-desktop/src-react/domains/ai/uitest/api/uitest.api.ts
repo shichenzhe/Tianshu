@@ -248,6 +248,12 @@ export interface UitestStepRow {
   /** 视觉 diff 图相对路径（uitest/runs/<runId>/step-<n>-diff.png，三期
    *  R27；null=无 diff 图——通过/捕获/尺寸过期步不落 diff） */
   diffImageRelPath: string | null;
+  /** 视觉复核三态（AI 判定批 2，v24 两列：agrees / disagrees /
+   *  undetermined——VLM advisory，不翻 pass/fail；null=未复核。主进程
+   *  findMany 行直传，字段名同列名，toStepRow 展开透传） */
+  reviewStatus?: string | null;
+  /** 复核 reason 原文（advisory 结论摘要；null=未复核） */
+  reviewText?: string | null;
   startedAt: string;
 }
 

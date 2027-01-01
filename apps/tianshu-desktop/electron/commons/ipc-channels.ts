@@ -807,6 +807,10 @@ export const IPC_EVENT_ALLOWLIST = [
   // 每条步骤结果推进主进程内存表后广播（{runId, caseId}），渲染层只失效
   // 那一次运行的详情键（uitest:runGet 在 run 仍 running 时回内存行）
   "uitest:stepFinished",
+  // reviewUpdated（uitest AI 判定批 2，AJ15/AJ16）：复核完成广播——视觉
+  // 复核异步落列后推送（payload {runId, caseId}，走 sendScreencastFrame
+  // 面），渲染层订阅失效那一次运行的详情键（query-invalidate-events）
+  "uitest:reviewUpdated",
   // batchProgress（uitest DR 批1 Task 8，DR69）：批量运行进度——每个用例
   // 开跑 / 跑完各一条 started / finished（{index, total, caseId, runId?,
   // status?}），整批结束一条 done（{index, total, cancelled}）；不触发查询

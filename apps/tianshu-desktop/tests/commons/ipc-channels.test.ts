@@ -239,6 +239,15 @@ describe("ipc-channels uitest 域通道（T9 装配）", () => {
     expect(isEventAllowed("uitest:stepFinished")).toBe(true);
   });
 
+  // 复核完成广播（uitest AI 判定批 2，AJ15/AJ16）：视觉复核异步落列后推送
+  // （payload {runId, caseId}），渲染层订阅失效那一次运行的详情键
+  it("事件放行 uitest:reviewUpdated（uitest AI 判定批 2：复核完成广播）", () => {
+    expect(IPC_EVENT_ALLOWLIST).toContain("uitest:reviewUpdated");
+    expect(isEventAllowed("uitest:reviewUpdated")).toBe(true);
+    // 拼写变体拒绝（防拼写绕过）
+    expect(isEventAllowed("uitest:reviewUpdatedX")).toBe(false);
+  });
+
   it("invoke 拒绝未注册的 uitest:* 变体（防拼写绕过）", () => {
     expect(isInvokeAllowed("uitest:nope")).toBe(false);
     expect(isInvokeAllowed("uitest:runDelete")).toBe(false);

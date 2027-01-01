@@ -18,6 +18,9 @@
  * uitest 逐步结果（DR 批3 Task 14；规格 DR30、DR33，裁定 B3-1）：主进程每出
  * 一条步骤结果广播 uitest:stepFinished——只失效那一个运行键
  * ["uitest","run",runId]，150ms 窗口合并（subscribeStepFinishedInvalidation）。
+ * uitest 视觉复核完成（AI 判定批 2，AJ15/AJ16）：复核异步落列后广播
+ * uitest:reviewUpdated——同款合并窗失效那一个运行键
+ * （subscribeReviewUpdatedInvalidation；复核晚于运行收口上屏，靠重取补上）。
  */
 import type { QueryClient } from "@tanstack/react-query";
 import { on } from "@/lib/ipc";
@@ -28,21 +31,18 @@ import { SESSION_CHANGED_EVENT } from "@/domains/ai/api/session.api";
 import { PROJECT_CHANGED_EVENT } from "@/domains/project/api/project.api";
 import { useHostStore } from "@/domains/ai/host-routing/host.store";
 
-/** uitest:stepFinished 的合并窗口（毫秒）：同一个窗口里同一个 runId 只失效一次 */
-const STEP_FINISHED_WINDOW_MS = 150;
+/** uitest 运行键的合并窗口（毫秒）：同一个窗口里同一个 runId 只失效一次
+ *  （stepFinished / reviewUpdated 两个订阅共用，语义单份在实现里） */
+const UITEST_RUN_WINDOW_MS = 150;
 
-/**
- * 订阅 uitest:stepFinished（DR 批3 Task 14；DR30 / DR33，裁定 B3-1）：主进程每
- * 出一条步骤结果就广播 { runId, caseId }（运行中的结果行在主进程内存里，
- * uitest:runGet 运行期间回内存行——渲染层靠重取这个运行键拿到已出结果的步；
- * 运行结果页与用例详情页的叠加共用这一份缓存）。跳过补标的步会一口气发几十
- * 条：收进集合、150ms 到点后逐个失效 ["uitest","run",runId]——同一个窗口里同
- * 一个 runId 只失效一次（每条都失效的话每条都会打断上一次重取）。载荷的
- * runId 不是数字就不收。返回退订函数：退订时清掉没到点的定时器与待失效的
- * 集合，再退掉监听。
- */
-export function subscribeStepFinishedInvalidation(
+/** 「150ms 合并窗 + 失效 ["uitest","run",runId]」的单份实现——载荷同为
+ *  {runId, caseId} 的两个 uitest 事件（stepFinished / reviewUpdated）共用：
+ *  收进集合、到点后逐个失效，同一个窗口里同一个 runId 只失效一次（每条
+ *  都失效的话每条都会打断上一次重取）；载荷的 runId 不是数字就不收；
+ *  退订时清掉没到点的定时器与待失效的集合，再退掉监听 */
+function subscribeUitestRunInvalidation(
   client: QueryClient,
+  channel: "uitest:stepFinished" | "uitest:reviewUpdated",
 ): () => void {
   const pending = new Set<number>();
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -55,12 +55,12 @@ export function subscribeStepFinishedInvalidation(
       void client.invalidateQueries({ queryKey: ["uitest", "run", runId] });
     }
   };
-  const unsubscribe = on("uitest:stepFinished", (_, payload) => {
+  const unsubscribe = on(channel, (_, payload) => {
     const runId = (payload as { runId?: unknown } | undefined)?.runId;
     if (typeof runId !== "number") return;
     pending.add(runId);
     // 窗口从第一条起算（不随后来的条目顺延）：长串连发时最多每 150ms 打断一次
-    timer ??= setTimeout(flush, STEP_FINISHED_WINDOW_MS);
+    timer ??= setTimeout(flush, UITEST_RUN_WINDOW_MS);
   });
   return () => {
     if (timer !== null) clearTimeout(timer);
@@ -68,6 +68,30 @@ export function subscribeStepFinishedInvalidation(
     pending.clear();
     unsubscribe();
   };
+}
+
+/**
+ * 订阅 uitest:stepFinished（DR 批3 Task 14；DR30 / DR33，裁定 B3-1）：主进程每
+ * 出一条步骤结果就广播 { runId, caseId }（运行中的结果行在主进程内存里，
+ * uitest:runGet 运行期间回内存行——渲染层靠重取这个运行键拿到已出结果的步；
+ * 运行结果页与用例详情页的叠加共用这一份缓存）。跳过补标的步会一口气发几十
+ * 条——合并窗与退订语义单份在 subscribeUitestRunInvalidation。
+ */
+export function subscribeStepFinishedInvalidation(
+  client: QueryClient,
+): () => void {
+  return subscribeUitestRunInvalidation(client, "uitest:stepFinished");
+}
+
+/** 订阅 uitest:reviewUpdated（uitest AI 判定批 2，AJ15/AJ16）：视觉复核
+ *  异步落列后广播 { runId, caseId }——复核晚于运行收口（runFinished 时
+ *  reviewStatus / reviewText 两列还是 null），靠这份失效重取那一次
+ *  运行的详情键让复核结论上屏（Task 4 三态徽标消费这份缓存失效）。
+ *  合并窗与退订语义与 stepFinished 同款，单份在 subscribeUitestRunInvalidation。 */
+export function subscribeReviewUpdatedInvalidation(
+  client: QueryClient,
+): () => void {
+  return subscribeUitestRunInvalidation(client, "uitest:reviewUpdated");
 }
 
 export function registerQueryInvalidation(client: QueryClient): void {
@@ -120,6 +144,10 @@ export function registerQueryInvalidation(client: QueryClient): void {
   // 步骤结果刷新那一个运行键（合并与退订见 subscribeStepFinishedInvalidation）。
   // app 级常驻注册，与上面几个订阅一样不退订
   subscribeStepFinishedInvalidation(client);
+  // uitest 视觉复核完成（AI 判定批 2，AJ15/AJ16）：复核异步落列后刷新那
+  // 一个运行键（订阅见 subscribeReviewUpdatedInvalidation——复核晚于
+  // 运行收口上屏，靠重取补上两列复核结论）。app 级常驻注册，同上不退订
+  subscribeReviewUpdatedInvalidation(client);
 
   // —— 远程 graph.changed / automation.changed 桥（见头注释）——
   let unsubscribeRemote: (() => void) | null = null;

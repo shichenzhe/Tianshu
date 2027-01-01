@@ -223,7 +223,7 @@ union（对齐 Vercel AI SDK UIMessage 形态的设计取向）：
 - **重生成/编辑重发**：`regenerate()`（任意位置 assistant 消息 → 定位其前最后一条
   user → `truncateAfterAndStream` 删其后全部重跑）；`editAndResend()`（user 消息就地
   改写，保留原 skill_ref/image 块，删其后重跑）。压缩点消息被删时同步清
-  `summary/compactedUpToId`（否则历史过滤会得到空上下文）。均为**破坏性覆盖**，
+  `summary/compactedUpToId`（否则历史过滤会得到空上下文；保留窗口两列一并清。无头端 `regenerate` / `editAndResend` 同构，且删行与清态在同一事务——2027-01-01 台账 P2-17；桌面这两步仍不在一个事务里，台账 P3-270）。均为**破坏性覆盖**，
   无分叉树（§5 对比）。
 - **续跑/压缩**（2026-12-31 会话压缩加固批 1）：`/compact` 指令 `COMPACT_DIRECTIVE` 走一次
   摘要轮（批 1 是**摘要视图**——`assembleChatContext(…, view = "summary")`，不注入旧

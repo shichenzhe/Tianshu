@@ -45,6 +45,14 @@
  *   uitest:stepFinished，运行结束（成败或重放中断）清表；runGet 在 run
  *   仍 running 且内存表里有行时用内存行顶替库里的步骤行（截图与 diff
  *   跑完落库才有——落库口径不动，裁定 B3-1）；
+ *   AI 判定批 4（AJ27，spec 2026-12-31-uitest-llm-judgment §5.4）：
+ *   replayCase 装配 AI 断言 judge（expect matcher=ai 步的判定端口——
+ *   makeUitestJudge 三态：总闸关恒 fail 指引 / 总闸开 assertModelId 真
+ *   模型链 / unavailable 恒 fail 指引带原因；E2E env 注入缝
+ *   TIANSHU_E2E_AI_JUDGE_RESPONSE 优先于总闸），每 replayCase 装配一次
+ *   注入 runTestSteps opts.judge；uitest-tools 的 save_case 验证重放同
+ *   语义经 installUitestTools 的 makeJudge deps 注入（该模块图不引
+ *   prisma）；
  *   uitest:setBaseline（三期 R29①）：视觉步「设为新基线」——校验 run→用例
  *   归属 + 视觉步判定（快照对位 expect matcher:screenshot，双层 gating 的
  *   IPC 侧）后复制该步视口 actual 覆盖基线；createRun 后落库中断
@@ -124,6 +132,7 @@ import {
   requirePriority,
 } from "./ipc-args";
 import UitestRepo from "./uitest.repo";
+import { makeUitestJudge } from "./uitest-ai-model";
 import { CONTEXT_VIEWPORT, UitestHost } from "./uitest-browser";
 import { sanitizeSpecSaveName } from "./spec-save";
 import { readUploadFiles } from "./upload-pick";
@@ -406,6 +415,12 @@ export function installUitestTools(): void {
       // locale 现读面（locale 功能批）：uitest_open/save_case 开 context 前
       // 现读现传（同 replayCase/recordStart 一源）
       resolveLocale: currentUitestLocale,
+      // 批 4（AJ27）：save_case 验证重放的 AI 断言 judge 装配——deps 注入
+      //（resolveLocale 同款先例：uitest-tools 模块图不引 prisma/langchain，
+      // 真装配在此闭包注入）；ai 步判定语义与 replayCase 同一份
+      // makeUitestJudge（总闸双态 + assertModelId + E2E env 注入缝都在里面）
+      makeJudge: (userId, caseId, caseRow) =>
+        makeUitestJudge(userId, caseId, caseRow, { db: prisma }),
     }),
   );
 }
@@ -809,6 +824,20 @@ export async function replayCase(
   // 不受此限）：首 run 的 executeOnce 消费置 false，后续 run 只发事件帧
   // 不开 CDP 流
   let screencastPending = observe;
+  // 批 4（AJ27）：AI 断言 judge 装配——总闸与模型解析都在 makeUitestJudge
+  // 内部（本函数不重复判闸，见其 doc 注释三态）；每 replayCase 装配一次
+  // （datasets 各轮与 retry 各 attempt 共用同一 judge——闸与模型在单次
+  // 重放内不翻转）。懒装配：只有含 ai 步的用例才装（judge 只被
+  // matcher:"ai" 步消费——无 ai 步的用例装它是白费总闸/模型两次 prisma
+  // 读，也会破坏「aiReview:false 时 replayCase 不读总闸」的既有 AJ15
+  // 断言语义）。恒 fail 指引 judge（总闸关/模型不可用）不抛错——ai 步
+  // fail 指引文案、不拦截整次重放（AJ27 advisory 语义）。
+  const hasAiStep = steps.some(
+    (step) => step.kind === "expect" && step.matcher === "ai",
+  );
+  const judge = hasAiStep
+    ? await makeUitestJudge(userId, caseId, row, { db: prisma })
+    : undefined;
   /** 单 run 执行单元（createRun → 登录态/浏览器 → runTestSteps → 落库 →
    *  finishRun → 完成帧 → 摘要）：datasets 每行与 retry 每 attempt 各调
    *  一次（全新 run 行 + 全新 RUN_BUDGET_MS 预算）；基建面异常（登录态
@@ -920,6 +949,10 @@ export async function replayCase(
           // DR 批3 Task 3（DR75）：每步截图只有桌面的 replayCase 会传——
           // 用例配置开了（=== true）才落键，没开不落（选项对象逐键不变）
           ...(cfg?.stepScreenshots === true ? { stepScreenshots: true } : {}),
+          // 批 4（AJ27）：AI 断言端口注入——真 judge 或恒 fail 指引 judge
+          //（都在上方装配好的闭包里，形态即 core UitestAiJudge）；prompt
+          // 守/次数闸/异常重试在 core runner 的 runAiExpect 消费它
+          judge,
           // DR 批3 Task 4（DR30/DR33）：每条步骤结果产生即推进内存表并广播
           // uitest:stepFinished——同步回调，只做内存操作与 best-effort 广播
           //（不抛：core 把 onStep 抛错按运行级 error 处理）

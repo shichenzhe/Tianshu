@@ -281,6 +281,9 @@ export interface UitestAiJudgeResult {
  * verdict/reason；裁定 5：core 零模型代码——端口与分支之外不 import
  * langchain/electron）。经 RunTestStepsOptions.judge 注入；
  * expect matcher=ai 步截流进 runAiExpect 消费（不触 driver.expect）。
+ * 实现须自限超时（宿主缺省 30s AbortSignal——桌面 makeUitestVisionInvoke
+ * 的 invoke 带 AbortSignal.timeout(30_000)）——runner 不限时，无界实现
+ * 会挂死整次 run（AJ25 重试兜不住无界等待：两轮都挂着）。
  */
 export type UitestAiJudge = (input: {
   screenshot: Buffer;

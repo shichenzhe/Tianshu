@@ -112,6 +112,13 @@
  *   保存完成后 flush（detail「已捕获基线」保真），saveDiff no-op；
  * - 一期工具面无 uitest_wait——wait 步仅当 steps 显式提供时存在（其
  *   for:timeout 的 timeoutMs>ms 须知记于 save_case 参数描述）。
+ * - 批 4（AJ27/AJ29，spec 2026-12-31-uitest-llm-judgment）：save_case
+ *   验证重放装配 AI 断言 judge——deps.makeJudge 注入（resolveLocale
+ *   同款先例：本模块图不引 prisma/langchain，真装配经
+ *   installUitestTools 注入与 replayCase 同一份 makeUitestJudge 三态；
+ *   缺席时 ai 步按 A2 口径 fail）；uitest_expect 拒收 matcher=ai——
+ *   zod 枚举天然不含 ai + execute 顶部 guard 显式指引文案（会话内
+ *   即时断言无 judge 端口，ai 判定步只能进用例 steps 经重放执行）。
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import fs from "node:fs/promises";
@@ -155,6 +162,7 @@ import {
   type PlaywrightPageLike,
   type PlaywrightScopeLike,
   type StepOutcome,
+  type UitestAiJudge,
   type UitestCaseConfig,
   type UitestDriver,
   type UitestFailureHint,
@@ -244,6 +252,17 @@ export interface UitestToolsDeps {
    *  层现读（option 改动无需重启）；缺省/抛错 → 不带 locale 键（Playwright
    *  缺省 en-US，既有行为保持） */
   resolveLocale?: () => Promise<string>;
+  /** 批 4（AJ27，spec 2026-12-31-uitest-llm-judgment）：save_case 验证重放
+   *  的 AI 断言 judge 装配——deps 注入（resolveLocale 同款先例：本模块
+   *  图不引 prisma/langchain，真装配经 installUitestTools 闭包注入——
+   *  与 replayCase 同一份 makeUitestJudge 三态语义）。缺省缺席时验证
+   *  重放不带 judge：显式 steps 的 ai 步按 core 的 AI_ASSERT_UNAVAILABLE
+   *  判 failed（A2 宿主未支持口径） */
+  makeJudge?: (
+    userId: number,
+    caseId: number,
+    caseRow: { configJson: string | null },
+  ) => Promise<UitestAiJudge>;
 }
 
 /** ariaSnapshot 不在 PlaywrightPageLike 裁剪面内（T4 未纳入）——真实
@@ -1437,10 +1456,14 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
       "断元素不存在：count + {expected: 0}，或 matcher:visible + not:true。" +
       "args 必需键：text→{text}、url→{contains}、value→{value}、count→{expected}；visible 无参" +
       "；dialog→{text}（对话框消息包含）、download 可选 {name}（建议文件名的 glob，缺省任意；只认 * 与 **，* 不跨 /，没有 ?，其余字符按字面）" +
-      "；两个事件 matcher 的语义是本次会话页存活期内出现过匹配的即恒通过，不区分哪一步触发",
+      "；两个事件 matcher 的语义是本次会话页存活期内出现过匹配的即恒通过，不区分哪一步触发" +
+      '；ai 判定断言仅重放面可用——生成 steps 时直接写 matcher:"ai" 步，保存后经重放执行；会话内即时断言不可用',
     parameters: z.object({
       // R42：枚举显式列举不含 screenshot——会话内无基线语义（会话内存证走
       // uitest_screenshot；视觉断言经 save_case 显式 steps 进入重放面）
+      // AJ29（批 4）：枚举同样不含 ai——AI 断言仅重放面可用（会话内即时
+      // 断言的拒收与指引文案在 execute 顶部 guard；拒收 guard 用例与
+      // 本枚举断言在 tests/uitest/uitest-tools.test）
       matcher: z.enum([
         "text",
         "visible",
@@ -1466,6 +1489,18 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
     }),
     kind: "read",
     execute: async (ctx, args) => {
+      // AJ29（批 4，spec 2026-12-31-uitest-llm-judgment）：matcher=ai 是
+      // 用例步骤专属——会话内即时断言无 judge 端口（模型装配在重放宿主
+      // replayCase/save_case 验证重放）。快速指名拒收并给出两条出路
+      //（照 eventFaceMissing 先例——进轮询前守）。zod 层枚举不含 ai
+      //（天然拒收，下方枚举注释）；本守卫防直调 execute 的形态与防御
+      // 纵深（核心 schema 加 "ai" 后 ExpectStep["matcher"] 含 ai——此处
+      // guard 类型合法）
+      if (args.matcher === "ai") {
+        return fail(
+          "ai 断言仅支持在用例步骤中使用——生成 steps 时直接写入该步，保存后经重放执行；即席断言请用 text/visible 等确定性 matcher。",
+        );
+      }
       const s = resolveSession(ctx);
       if (!s.ok) return s.result;
       const frames = scopedFrames(args.frames);
@@ -1926,6 +1961,13 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
       let ephemeral: Awaited<ReturnType<UitestHost["openEphemeral"]>>;
       const locale = await resolveLocaleQuietly(deps);
       let caseCfg: UitestCaseConfig | null = null;
+      // 批 4（AJ27 同语义）：验证重放的 AI 断言 judge——懒装配（只有含
+      // ai 步的 steps 才装，同 replayCase——judge 只被 matcher:"ai" 步
+      // 消费）；装配在下方读侧 try 内（savedRow 在场处）。真装配经
+      // installUitestTools 的 makeJudge deps 注入，与 replayCase 同一份
+      // makeUitestJudge 三态；缺席（非主进程装配面/单测）→ undefined——
+      // 显式 steps 的 ai 步按 A2 口径判 failed（宿主未支持）
+      let judge: UitestAiJudge | undefined;
       // 捕获模式视觉 ctx（批 4 裁定 9 等价替代：装配在 caseCfg 解析之
       // 后——第四参 viewport 需 caseCfg；仅建闭包无 IO，try 内安全）。
       // loadBaseline 读真基线目录（P2-1）——update 模式基线在走比对
@@ -1953,6 +1995,17 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
           deps.baselinesDir(),
           caseCfg?.viewport ?? CONTEXT_VIEWPORT,
         );
+        // 批 4（AJ27 同语义）：judge 装配行取保存后重读的 savedRow
+        //（repo 替身行可缺 configJson 键——?? null 归一全缺省模型链）
+        const hasAiStep = steps.some(
+          (step) => step.kind === "expect" && step.matcher === "ai",
+        );
+        judge =
+          hasAiStep && deps.makeJudge
+            ? await deps.makeJudge(ctx.userId, caseId, {
+                configJson: savedRow?.configJson ?? null,
+              })
+            : undefined;
         ephemeral = await host.openEphemeral({
           ...(storage ? { storageStatePath: storage.path } : {}),
           ...(locale !== undefined ? { locale } : {}),
@@ -1993,6 +2046,9 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
           // 人审流程断裂；形状与 replayCase 同构（净透传——save_case 验证
           // 重放无 HAR 面，无 harMocks 并入）
           ...(caseCfg?.netMocks?.length ? { netMocks: caseCfg.netMocks } : {}),
+          // 批 4（AJ27）：undefined 时键在场值缺席——runTestSteps 的
+          // judge 可选键同义（A2 走 AI_ASSERT_UNAVAILABLE）
+          judge,
         });
         // create 模式 stash flush（台账裁定）：run 步全落定后一次性落盘
         // ——「已捕获基线」detail 回喂保真；落盘失败不打断保存（附注说明）

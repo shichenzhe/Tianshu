@@ -83,6 +83,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   ACT_ACTIONS,
+  AI_ASSERT_UNAVAILABLE_DETAIL,
   HEAL_UPLOAD_CONTENT_LIMIT,
   isToolError,
   parseSteps,
@@ -91,6 +92,7 @@ import {
   UPLOAD_CONTENT_OMITTED,
   UPLOAD_MAX_FILES,
   type StepOutcome,
+  type UitestAiJudge,
   type UitestDriver,
   type UitestStep,
   type UitestUploadFile,
@@ -287,6 +289,13 @@ function makeHarness(
     repo?: RepoMock;
     screencast?: ReturnType<typeof makeScreencastMocks>;
     resolveLocale?: () => Promise<string>;
+    /** 批 4（AJ27）：save_case 验证重放的 judge 装配注入（真装配在
+     *  installUitestTools 侧注入——本文件持 deps 形态直测接线） */
+    makeJudge?: (
+      userId: number,
+      caseId: number,
+      caseRow: { configJson: string | null },
+    ) => Promise<UitestAiJudge>;
   } = {},
 ) {
   const page =
@@ -331,6 +340,7 @@ function makeHarness(
     ...(overrides.resolveLocale
       ? { resolveLocale: overrides.resolveLocale }
       : {}),
+    ...(overrides.makeJudge ? { makeJudge: overrides.makeJudge } : {}),
   });
   const byName = (name: string) =>
     tools.find((t) => t.name === name) as AnyTool;
@@ -3374,6 +3384,37 @@ describe("R42 工具面钉（会话内无基线语义）", () => {
   });
 });
 
+/** 批 4（AJ29，spec 2026-12-31-uitest-llm-judgment）：uitest_expect 拒收
+ *  matcher=ai——会话内即时断言无 judge 端口（模型装配在重放宿主）。
+ *  两层拒收：zod 枚举天然不含 ai（schema 层）；execute 顶部 guard 显式
+ *  文案（直调 execute 的防御纵深——照 eventFaceMissing 快速指名先例）。
+ */
+describe("uitest_expect 拒收 matcher=ai（批 4，AJ29）", () => {
+  it("批4：uitest_expect 拒收 matcher=ai（AJ29 显式文案指引）", async () => {
+    const harness = await opened();
+    const result = await harness.byName("uitest_expect").execute(CTX, {
+      matcher: "ai",
+      args: { prompt: "页面显示登录成功" },
+    });
+    expect(isToolError(result)).toBe(true);
+    expect(toolResultText(result)).toContain("仅支持在用例步骤中");
+    expect(toolResultText(result)).toContain("确定性 matcher");
+  });
+
+  it("批4：uitest_expect 工具 schema 枚举不含 ai（zod 层天然拒收）", () => {
+    const { byName } = makeHarness();
+    const tool = byName("uitest_expect");
+    const bad = tool.parameters.safeParse({ matcher: "ai", args: {} });
+    expect(bad.success).toBe(false);
+    // 正向对照：确定性 matcher 照常过 schema（枚举其余成员不受影响）
+    const ok = tool.parameters.safeParse({
+      matcher: "text",
+      args: { text: "x" },
+    });
+    expect(ok.success).toBe(true);
+  });
+});
+
 /** 工程版批 1 Task 11：save_case 验证重放消费 configJson（更新模式保留的
  *  用例级配置）——vars/stopOnFailure 与 replayCase executeOnce 同模式
  *  （datasets/retry 不展开：验证重放是保存后行为预演的单 run 面）。 */
@@ -3459,6 +3500,85 @@ describe("save_case 验证重放消费 configJson（工程版批 1 Task 11）", 
     expect(repo.finishRun).toHaveBeenCalledWith(
       77,
       expect.objectContaining({ status: "failed", passedSteps: 0 }),
+    );
+  });
+});
+
+/** 批 4（AJ27）：save_case 验证重放装配 AI 断言 judge——deps.makeJudge
+ *  注入面（真装配经 installUitestTools 注入 makeUitestJudge，本文件经
+ *  overrides 直测接线与缺席缺省；显式 steps 的 expect matcher=ai 走真
+ *  runner 的 ai 分支）。 */
+describe("save_case 验证重放装配 AI 断言 judge（批 4，AJ27）", () => {
+  /** 含 ai 步的显式步骤（matcher=ai 只进用例 steps——会话内工具拒收，
+   *  显式 steps 经 core parseSteps 照常收） */
+  const AI_STEPS = [
+    { kind: "goto", url: "/" },
+    { kind: "expect", matcher: "ai", args: { prompt: "页面显示登录成功" } },
+  ];
+
+  it("批4：deps.makeJudge 在场 → 验证重放以 (userId, caseId, 保存后用例行) 装 judge，ai 步经其判定（AJ27 同语义）", async () => {
+    const judge = vi.fn(
+      async (): Promise<{ verdict: "pass"; reason: string }> => ({
+        verdict: "pass",
+        reason: "页面符合预期",
+      }),
+    );
+    const makeJudge = vi.fn(async () => judge);
+    const harness = makeHarness({ makeJudge });
+    await harness.byName("uitest_open").execute(CTX, {
+      url: "https://example.com/",
+    });
+    const out = await harness.byName("uitest_save_case").execute(CTX, {
+      name: "ai 断言用例",
+      baseUrl: "https://example.com",
+      steps: AI_STEPS,
+    });
+    expect(isToolError(out)).toBe(false);
+    // 装配面：makeJudge 以 (userId, 保存后用例 id, 保存后用例行) 调用——
+    // 行经 repo.getCase 重读（mock 行 configJson 缺席归一 null）
+    expect(makeJudge).toHaveBeenCalledWith(CTX.userId, 41, {
+      configJson: null,
+    });
+    // runTestSteps opts 带 judge（runnerCalls 顶层 spy 锚——验证重放是
+    // 本用例最后一次 runTestSteps 调用）
+    const opts = runnerCalls.options.at(-1)!;
+    expect(opts.judge).toBe(judge);
+    // ai 步判定走注入 judge（真 runner 的 ai 分支）：prompt 透传
+    expect(judge).toHaveBeenCalledWith(
+      expect.objectContaining({ prompt: "页面显示登录成功" }),
+    );
+    // 两步全过（goto + ai）——judge 回 pass
+    expect(harness.repo.finishRun).toHaveBeenCalledWith(
+      77,
+      expect.objectContaining({ status: "passed", passedSteps: 2 }),
+    );
+  });
+
+  it("批4：deps.makeJudge 缺席 → judge undefined（ai 步按 A2 文案 fail——宿主未支持口径）", async () => {
+    const harness = makeHarness();
+    await harness.byName("uitest_open").execute(CTX, {
+      url: "https://example.com/",
+    });
+    const out = await harness.byName("uitest_save_case").execute(CTX, {
+      name: "ai 断言用例",
+      baseUrl: "https://example.com",
+      steps: AI_STEPS,
+    });
+    // 保存成功、验证重放 failed 回喂（A2 是步级 fail 不走工具 fail 收口）
+    expect(isToolError(out)).toBe(false);
+    const opts = runnerCalls.options.at(-1)!;
+    expect(opts.judge).toBeUndefined();
+    expect(harness.repo.recordStepResult).toHaveBeenCalledWith(
+      77,
+      expect.objectContaining({
+        stepIndex: 1,
+        status: "failed",
+        detail: AI_ASSERT_UNAVAILABLE_DETAIL,
+      }),
+    );
+    expect(harness.repo.finishRun).toHaveBeenCalledWith(
+      77,
+      expect.objectContaining({ status: "failed", passedSteps: 1 }),
     );
   });
 });

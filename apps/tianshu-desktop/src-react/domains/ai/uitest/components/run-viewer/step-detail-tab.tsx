@@ -1,8 +1,10 @@
 // src-react/domains/ai/uitest/components/run-viewer/step-detail-tab.tsx
 /**
  * 运行查看器的「步骤详情」标签（DR 批2 Task 5；规格 DR31）：焦点行这一步的
- * 开始时间 / 耗时 / 结果原文（detail 原文）+ 这次运行的步骤快照里这一步的
- * JSON（格式化后可一键复制——复制走 chat 的 useCopyText：写剪贴板 + 成功
+ * 开始时间 / 耗时 / 结果原文（detail 原文）/ AI 复核结论（AI 判定批 2，
+ * AJ17：已复核——reviewStatus 三态之一——的步才出这一条，值 = 三态文案 +
+ * reason 原文；未复核的步不出，运行页保持安静）+ 这次运行的步骤快照里这一
+ * 步的 JSON（格式化后可一键复制——复制走 chat 的 useCopyText：写剪贴板 + 成功
  * toast，按钮上 1.5 秒内显示「已复制」）。快照里没有这一步（旧运行的快照
  * 解析不出）时 JSON 区给占位，其余照常。
  */
@@ -16,6 +18,10 @@ import {
   formatDuration,
 } from "@/domains/ai/automation/lib/run-display";
 import type { UitestStepRow } from "../../api/uitest.api";
+import {
+  isUitestReviewStatus,
+  REVIEW_STATUS_TEXT_KEY,
+} from "../../lib/run-viewer";
 import { HOVER_CLASS } from "../ui-classes";
 
 export interface StepDetailTabProps {
@@ -103,6 +109,18 @@ export function StepDetailTab({ step, row }: StepDetailTabProps): JSX.Element {
         >
           {row.detail ?? EMPTY_VALUE}
         </Fact>
+        {isUitestReviewStatus(row.reviewStatus) && (
+          <Fact
+            label={t("uitest:aiReview.label")}
+            testId="run-view-step-review"
+          >
+            {t(REVIEW_STATUS_TEXT_KEY[row.reviewStatus])}
+            {/* 空串不渲染（终审 M1——reason 非字符串等路径落 "" 时不出空行） */}
+            {!!row.reviewText && (
+              <span className="block">{row.reviewText}</span>
+            )}
+          </Fact>
+        )}
       </dl>
       <StepJson step={step} />
     </div>

@@ -16,6 +16,10 @@
  *   not 时句首加 not。
  * - 断言参数的键取 lib/display 的 expectArgKey（与步骤摘要同一份对应）；attr
  *   的属性名 / 可选值、title 的 text 自己取。
+ * - AI 判定批 4（AJ30）：ai 断言的短句键 expectAi（插值 {{prompt}}），
+ *   prompt 超 40 字符照 args 摘要口径截断（display 的 truncateArgText）；
+ *   执行面忽略 frames（免定位集合）→ 带 frames 也不套 inFrame，与
+ *   url / title / dialog / download 同口径。
  * 零 React 依赖；不改入参。
  */
 import type {
@@ -23,7 +27,7 @@ import type {
   LocatorChain,
   UitestStep,
 } from "@tianshu/core/uitest/schema";
-import { expectArgKey, type ExpectMatcher } from "./display";
+import { expectArgKey, truncateArgText, type ExpectMatcher } from "./display";
 import { framesConsumedByStep, isFrameScopedStep } from "./frames-usage";
 
 /** 文案函数（i18next 的 t 的子集；测试传真实 i18n） */
@@ -166,17 +170,21 @@ const EXPECT_PHRASE: Record<
   checked: "expectChecked",
   screenshot: "expectScreenshot",
   dialog: "expectDialog",
+  ai: "expectAi",
 };
 
 /** 断言短语的参数：有参数键的（expectArgKey——与摘要同一口径）给那个键，
  *  title 给 text；无参数断言是空对象。没带的参数按空串，不留 i18next 的
- *  占位符 */
+ *  占位符。ai（批 4）的 prompt 是长文本——进句子照 args 摘要的截断口径
+ *  （display 的 truncateArgText 单份），其余键原样 */
 function expectOpts(
   matcher: Exclude<ExpectMatcher, "attr" | "download">,
   args: ExpectArgs,
 ): Record<string, string> {
   const arg = expectArgKey(matcher) ?? (matcher === "title" ? "text" : null);
-  return arg === null ? {} : { [arg]: String(args[arg] ?? "") };
+  if (arg === null) return {};
+  const raw = String(args[arg] ?? "");
+  return { [arg]: matcher === "ai" ? truncateArgText(raw) : raw };
 }
 
 /** 断言短语（不带目标；not 前缀由 bodySentence 统一加） */

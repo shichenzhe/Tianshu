@@ -1183,6 +1183,36 @@ export default class UitestRepo {
     });
   }
 
+  /** AJ13（批 2，spec 2026-12-31-uitest-llm-judgment）：复核结论落列
+   *  ——advisory 不翻 pass/fail（A1：只写 reviewStatus/reviewText 两列，
+   *  这是复核编排唯一允许的写路径，不碰任何 run/outcome/failureCategory
+   *  写路径）；updateMany 0 行匹配不抛错即天然幂等（run 已被清理时写
+   *  不进、不报错）。 */
+  static async updateStepReview(
+    runId: number,
+    stepIndex: number,
+    status: string,
+    text: string,
+  ): Promise<void> {
+    await prisma.testStepResult.updateMany({
+      where: { runId, stepIndex },
+      data: { reviewStatus: status, reviewText: text },
+    });
+  }
+
+  /** AJ21（批 3，spec 2026-12-31-uitest-llm-judgment §5.3）：诊断结论
+   *  落列——重复生成覆盖（诊断属于那次 run，不建新行），归属校验在
+   *  handler 侧（getRunWithSteps 已验存在与归属）；testRun.update 单行
+   *  where id 命中 0 行抛 P2025——handler 先行校验，此层不兜，编排收口
+   *  为 { ok:false }。A1 变体：data 恰 diagnosisText 一列——不碰
+   *  status/outcome/failureCategory 任何写路径（单测钉键集合） */
+  static async updateRunDiagnosis(runId: number, text: string): Promise<void> {
+    await prisma.testRun.update({
+      where: { id: runId },
+      data: { diagnosisText: text },
+    });
+  }
+
   /** 收口：终态字段+finishedAt 落库（error 缺省归一 null），并同步用例
    * 三个「最近」字段（lastRunAt / lastRunId / lastRunStatus，DR59）。
    * failureCategory（DR60）由调用方算好传入（failureCategoryOf）——未传

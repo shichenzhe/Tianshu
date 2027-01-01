@@ -194,11 +194,12 @@ type ActStep = Extract<UitestStep, { kind: "act" }>;
 
 /** expect 摘要取值的 args 键（null = 该 matcher 的参数不进摘要）。dialog
  *  （PA 批 4c）与 text 同键——消息包含；download 的 name 可选（建议文件名
- *  的 glob），带了才进摘要。step-sentence（DR 批2）的断言短语句取同一个键，
+ *  的 glob），带了才进摘要。ai（批 4）与 text 同口径带引号——判定提示词
+ *  是长文本，截断同款。step-sentence（DR 批2）的断言短语句取同一个键，
  *  matcher → 参数键的对应只在这一份 */
 export function expectArgKey(
   matcher: ExpectMatcher,
-): "text" | "contains" | "value" | "expected" | "name" | null {
+): "text" | "contains" | "value" | "expected" | "name" | "prompt" | null {
   switch (matcher) {
     case "text":
     case "dialog":
@@ -211,15 +212,26 @@ export function expectArgKey(
       return "expected";
     case "download":
       return "name";
+    // 批 4（AI 判定）：ai 的判定提示词（长文本——摘要与句子都截断）
+    case "ai":
+      return "prompt";
     default:
       return null;
   }
 }
 
-/** expect 参数摘要（spec R7）：matcher 对应的期望值进摘要——text 带引号
- * （文本语义；dialog 同形，PA 批 4c），其余 k=v；带引号文本超 40 字符截断；
- * 无参数 matcher（visible/screenshot 无必须键）与没带可选键的不输出；
- * screenshot 的 maxDiffRatio 特例透出 */
+/** 长文本进摘要/句子的截断口径（spec R7）：40 字符后接省略号（text 与批 4
+ *  的 ai prompt 同款——prompt 是长文本，句子层（step-sentence 的断言
+ *  短语句）也复用这份单份） */
+export function truncateArgText(text: string): string {
+  return text.length > 40 ? `${text.slice(0, 40)}…` : text;
+}
+
+/** expect 参数摘要（spec R7）：matcher 对应的期望值进摘要——带引号文本
+ *  （text（文本语义）/ dialog（PA 批 4c）/ ai prompt（批 4——长文本））超
+ *  40 字符截断（truncateArgText 单份），其余 k=v；无参数 matcher（visible/
+ *  screenshot 无必须键）与没带可选键的不输出；screenshot 的 maxDiffRatio
+ *  特例透出 */
 function expectArgSummary(
   matcher: ExpectMatcher,
   args: Record<string, string | number>,
@@ -231,9 +243,8 @@ function expectArgSummary(
   }
   const key = expectArgKey(matcher);
   if (key === null || args[key] === undefined) return "";
-  if (key === "text") {
-    const text = String(args[key]);
-    return `"${text.length > 40 ? `${text.slice(0, 40)}…` : text}"`;
+  if (key === "text" || key === "prompt") {
+    return `"${truncateArgText(String(args[key]))}"`;
   }
   return `${key}=${args[key]}`;
 }

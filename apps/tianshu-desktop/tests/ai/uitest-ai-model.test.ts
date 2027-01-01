@@ -13,6 +13,7 @@ vi.mock("../../electron/commons/prisma-client", () => ({ default: {} }));
 
 import {
   makeUitestVisionInvoke,
+  parseAssertVerdict,
   parseVisionVerdict,
   resolveUitestAiModel,
   type UitestAiPrismaLike,
@@ -106,8 +107,8 @@ describe("resolveUitestAiModel（AJ2）", () => {
   });
 });
 
-describe("makeUitestVisionInvoke（AJ3）", () => {
-  it("图片转 image_url part + 文本 part，超时 signal 透传", async () => {
+describe("makeUitestVisionInvoke（AJ3；批 2 usage 扩形）", () => {
+  it("图片转 image_url part + 文本 part，超时 signal 透传；usage 缺席 null", async () => {
     const invoke = vi.fn(
       async (
         _messages: unknown[],
@@ -116,12 +117,13 @@ describe("makeUitestVisionInvoke（AJ3）", () => {
     );
     const chatModel = { invoke } as unknown as BaseChatModel;
     const visionInvoke = makeUitestVisionInvoke(chatModel);
-    const text = await visionInvoke({
+    const result = await visionInvoke({
       images: [Buffer.from("png-bytes")],
       prompt: "判断",
       timeoutMs: 1234,
     });
-    expect(text).toBe("ok");
+    expect(result.text).toBe("ok");
+    expect(result.usage).toBeNull(); // fake invoke 未提供 usage 元数据
     const [messages, opts] = invoke.mock.calls[0]!;
     expect(opts.signal).toBeInstanceOf(AbortSignal);
     const message = messages[0] as { content: Array<Record<string, unknown>> };
@@ -134,6 +136,91 @@ describe("makeUitestVisionInvoke（AJ3）", () => {
       },
       { type: "text", text: "判断" },
     ]);
+  });
+
+  it("usage_metadata 在场 → { inputTokens, outputTokens } 映射（批 2）", async () => {
+    const invoke = vi.fn(
+      async (): Promise<{
+        content: unknown;
+        usage_metadata: { input_tokens: number; output_tokens: number };
+      }> => ({
+        content: "ok",
+        usage_metadata: { input_tokens: 3, output_tokens: 5 },
+      }),
+    );
+    const chatModel = { invoke } as unknown as BaseChatModel;
+    const visionInvoke = makeUitestVisionInvoke(chatModel);
+    const result = await visionInvoke({
+      images: [Buffer.from("png-bytes")],
+      prompt: "判断",
+    });
+    expect(result.text).toBe("ok");
+    expect(result.usage).toEqual({ inputTokens: 3, outputTokens: 5 });
+  });
+
+  it("usage 提取回退：无 usage_metadata 时读 response_metadata.usage.prompt_tokens/completion_tokens（批 2 triage ②）", async () => {
+    const invoke = vi.fn(
+      async (): Promise<{
+        content: unknown;
+        response_metadata: {
+          usage: { prompt_tokens: number; completion_tokens: number };
+        };
+      }> => ({
+        content: "ok",
+        response_metadata: {
+          usage: { prompt_tokens: 7, completion_tokens: 3 },
+        },
+      }),
+    );
+    const chatModel = { invoke } as unknown as BaseChatModel;
+    const visionInvoke = makeUitestVisionInvoke(chatModel);
+    const result = await visionInvoke({
+      images: [Buffer.from("png-bytes")],
+      prompt: "判断",
+    });
+    expect(result.text).toBe("ok");
+    expect(result.usage).toEqual({ inputTokens: 7, outputTokens: 3 });
+  });
+
+  it("usage_metadata 优先于 response_metadata.usage（两源同时在取前者）", async () => {
+    const invoke = vi.fn(
+      async (): Promise<{
+        content: unknown;
+        usage_metadata: { input_tokens: number; output_tokens: number };
+        response_metadata: {
+          usage: { prompt_tokens: number; completion_tokens: number };
+        };
+      }> => ({
+        content: "ok",
+        usage_metadata: { input_tokens: 11, output_tokens: 13 },
+        response_metadata: {
+          usage: { prompt_tokens: 7, completion_tokens: 3 },
+        },
+      }),
+    );
+    const chatModel = { invoke } as unknown as BaseChatModel;
+    const visionInvoke = makeUitestVisionInvoke(chatModel);
+    const result = await visionInvoke({
+      images: [Buffer.from("png-bytes")],
+      prompt: "判断",
+    });
+    expect(result.usage).toEqual({ inputTokens: 11, outputTokens: 13 });
+  });
+
+  it("images 空数组 → 产出纯文本 HumanMessage（content 为字符串，无空 image part）", async () => {
+    // 批 3 无图诊断路径：content 直接用 prompt 字符串（不再拼空 image
+    // parts 的数组形态）
+    const invoke = vi.fn(
+      async (_messages: unknown[]): Promise<{ content: unknown }> => ({
+        content: "ok",
+      }),
+    );
+    const chatModel = { invoke } as unknown as BaseChatModel;
+    const visionInvoke = makeUitestVisionInvoke(chatModel);
+    await visionInvoke({ images: [], prompt: "诊断" });
+    const [messages] = invoke.mock.calls[0]!;
+    const message = messages[0] as { content: unknown };
+    expect(message.content).toBe("诊断");
   });
 });
 
@@ -170,5 +257,50 @@ describe("parseVisionVerdict（AJ3）", () => {
   it("完全垃圾与空串 → null", () => {
     expect(parseVisionVerdict("页面加载失败")).toBeNull();
     expect(parseVisionVerdict("")).toBeNull();
+  });
+});
+
+/** 批 4（AJ27，T2 审查顺手项 ②）：断言两态宽解析 parseAssertVerdict 表驱动
+ *  直测——照 parseVisionVerdict 的单测块形态（合法 JSON / 围栏 / 非法
+ *  verdict 不兜底 / 非 JSON 全文的词兜底 / jsonParsed 早退纪律） */
+describe("parseAssertVerdict（批 4，AJ27）", () => {
+  it("合法 pass/fail JSON + reason", () => {
+    expect(
+      parseAssertVerdict('{"verdict":"pass","reason":"页面符合预期"}'),
+    ).toEqual({ verdict: "pass", reason: "页面符合预期" });
+    expect(
+      parseAssertVerdict('{"verdict":"fail","reason":"页面缺少登录按钮"}'),
+    ).toEqual({ verdict: "fail", reason: "页面缺少登录按钮" });
+  });
+
+  it("代码围栏包裹的 JSON 可解析", () => {
+    expect(
+      parseAssertVerdict('```\n{"verdict":"fail","reason":"按钮缺失"}\n```'),
+    ).toMatchObject({ verdict: "fail", reason: "按钮缺失" });
+  });
+
+  it("非法 verdict → null（jsonParsed 早退——不走词兜底）", () => {
+    expect(parseAssertVerdict('{"verdict":"maybe"}')).toBeNull();
+    // 合法 JSON 但 verdict 非两态：reason 散文含两态词也不兜底（词兜底只
+    // 服务「全文非 JSON」形态——final review fix 波同款纪律）
+    expect(
+      parseAssertVerdict('{"verdict":"ok","reason":"与 pass 一致"}'),
+    ).toBeNull();
+  });
+
+  it("非 JSON 全文含两态词 → 兜底采纳（模型没按 JSON 回时的最低保障）", () => {
+    expect(parseAssertVerdict("我认为页面符合预期，判定 pass")).toMatchObject({
+      verdict: "pass",
+      reason: "",
+    });
+    expect(parseAssertVerdict("整体来看是 fail 的")).toMatchObject({
+      verdict: "fail",
+    });
+  });
+
+  it("完全垃圾与空串 → null（中文失败词不触发词兜底——只认英文两态词）", () => {
+    expect(parseAssertVerdict("页面加载失败")).toBeNull();
+    expect(parseAssertVerdict("")).toBeNull();
+    expect(parseAssertVerdict("无结论")).toBeNull();
   });
 });

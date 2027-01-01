@@ -60,6 +60,18 @@
  * 记录标签页用带 caseId 的 uitest:runListAll）；通道总数四十。
  * DR 批4 Task 3（DR66）：+uitest:overview（注册在 uitest-ipc-overview.ts，
  * 这里用真仓储钉「300 个用例也还是四条语句」）；通道总数四十一。
+ * 批 2 Task 2（AJ15，spec 2026-12-31-uitest-llm-judgment）：replayCase
+ * 收口派发视觉复核的集成链——三闸（aiReview/用例闸/总闸）与三态落列
+ * （testStepResult.updateMany）；invoke 面经 vi.mock uitest-ai-model 的
+ * makeUitestVisionInvoke 假回（对收口处的动态 import 同样生效）。
+ * 批 4 Task 2（AJ27，同 spec）：replayCase 装配 AI 断言 judge 的集成链
+ * ——三态（总闸关恒 fail 指引 / 总闸开真模型链 / unavailable 带原因）与
+ * E2E env 注入缝（TIANSHU_E2E_AI_JUDGE_RESPONSE 优先于总闸）。judge 的
+ * invoke 在 makeUitestJudge 内部同模块直调 makeUitestVisionInvoke——部分
+ * mock 拦不到模块内部调用（vi.mock 只替换 import 面，实证见
+ * createChatModelMock 注释），假回打在 langchain-model-factory 的
+ * createChatModel 交叉导入层：真 makeUitestVisionInvoke（真 prompt 组装 /
+ * 真 usage 提取）+ 假 chatModel.invoke（不真调网络）。
  */
 import {
   existsSync,
@@ -103,6 +115,8 @@ const prismaStub = vi.hoisted(() => ({
   testStepResult: {
     findMany: vi.fn(),
     create: vi.fn(),
+    // 批 2 Task 2（AJ15 复核落列）：repo updateStepReview 的写面
+    updateMany: vi.fn(),
     deleteMany: vi.fn(),
   },
   credentialRecord: {
@@ -116,6 +130,29 @@ const prismaStub = vi.hoisted(() => ({
     // locale 功能批：uitest.locale option 行读取面（缺省空 → auto 跟随
     // appLocale）；per-test mockResolvedValue 配置具体值
     findMany: vi.fn(async (): Array<{ name: string; value: string }> => []),
+  },
+  // 批 2 Task 2（AJ15 复核集成链）：uitest-review 依赖的模型解析三面
+  // （model/workspace/provider——resolveUitestAiModel 消费）与监控埋点
+  // （llmCallEvent.create——recordLlmCall 消费）；缺省空数组 = 未配置
+  // 可用模型 → 复核 unavailable 静默跳过（安全缺省）
+  model: {
+    findMany: vi.fn(
+      async (): Array<{
+        id: number;
+        providerId: number;
+        modelId: string;
+        enabled: boolean;
+      }> => [],
+    ),
+  },
+  workspace: {
+    findMany: vi.fn(async (): Array<{ defaultModelId: number | null }> => []),
+  },
+  provider: {
+    findUnique: vi.fn(),
+  },
+  llmCallEvent: {
+    create: vi.fn(),
   },
   // 目录表（testFolder，DR 批1 v20）：目录与本地字段七通道消费
   testFolder: {
@@ -252,6 +289,44 @@ vi.mock("@tianshu/core", async (importOriginal) => {
     },
   };
 });
+
+/** 视觉 invoke 替身（批 2 Task 2，AJ15 复核集成链）：makeUitestVisionInvoke
+ *  假回（不真调网络）；resolveUitestAiModel / parseVisionVerdict 等其余
+ *  面照真模块（上面 @tianshu/core 替身同款部分 mock）——对 replayCase
+ *  收口处的动态 import 同样生效（vitest 拦模块解析器） */
+const visionInvokeMock = vi.hoisted(() => vi.fn());
+vi.mock(
+  "../../electron/domains/ai/uitest/uitest-ai-model",
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import("../../electron/domains/ai/uitest/uitest-ai-model")
+      >();
+    return { ...actual, makeUitestVisionInvoke: visionInvokeMock };
+  },
+);
+
+/** chatModel 构造替身（批 4 Task 2，AJ27 judge 集成链）：langchain-model-
+ *  factory 的 createChatModel 假回。judge 的 invoke 在 makeUitestJudge
+ * 内部同模块直调 makeUitestVisionInvoke——vi.mock 的部分 mock 只替换
+ * import 面、不拦同模块本地绑定（probe 实证：部分 mock 后模块内函数
+ * 调本模块导出拿到的仍是真身），visionInvokeMock 拦不到该调用；假回
+ * 打在 createChatModel 交叉导入层：真 makeUitestVisionInvoke（真 prompt
+ * 组装/真 usage 提取/HumanMessage 多模态 part）+ 假 chatModel.invoke
+ * （不真调网络）。既有 AJ15/批 3 复核/诊断链不受影响（resolution 的
+ * chatModel 被丢弃、invoke 已被 visionInvokeMock 替换）。缺省裸 vi.fn
+ * 回 undefined——复核/诊断只看 resolution.kind==="ok" 不消费返回值。 */
+const createChatModelMock = vi.hoisted(() => vi.fn());
+vi.mock(
+  "../../electron/domains/ai/orchestration/langchain-model-factory",
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import("../../electron/domains/ai/orchestration/langchain-model-factory")
+      >();
+    return { ...actual, createChatModel: createChatModelMock };
+  },
+);
 
 /** fs 替身锚（DR 批3 Task 3）：包装转发 + 记调用——harName 的归属用例要钉
  *  「先验用例归属、再碰文件系统」（existsSync / readFile 零调用），harName
@@ -456,7 +531,7 @@ afterEach(() => {
 });
 
 describe("registerUitestIpc 通道注册", () => {
-  it("四十二通道全注册（handleUser 捕获；三期 Task 5 起含凭据三通道 + Task 6 setBaseline + Task 8 exportSpec；四期 T4 +中心库编排三通道；四期四线 T3 +团队凭据上传编排；第二批 Task 4 +录制四通道；工程版批 5 +traceRead；DR 批1 Task 7 +caseRunStats 取代批 6 flakeSummary；PA 批 4b +pickUploadFiles；DR 批1 Task 4 +目录与本地字段七通道；DR 批1 Task 5 +caseDuplicate；DR 批1 Task 8 +runMany/runManyCancel；DR 批2 Task 1 +runListAll；DR 批2 Task 2 +runPrune；DR 批3 Task 5 +详情页四通道 caseVersions/caseVersionGet/caseRollback/harList；DR 批4 Task 3 +概览通道 overview；清欠批 2026-12-28 +harDelete）", () => {
+  it("四十三通道全注册（handleUser 捕获；三期 Task 5 起含凭据三通道 + Task 6 setBaseline + Task 8 exportSpec；四期 T4 +中心库编排三通道；四期四线 T3 +团队凭据上传编排；第二批 Task 4 +录制四通道；工程版批 5 +traceRead；DR 批1 Task 7 +caseRunStats 取代批 6 flakeSummary；PA 批 4b +pickUploadFiles；DR 批1 Task 4 +目录与本地字段七通道；DR 批1 Task 5 +caseDuplicate；DR 批1 Task 8 +runMany/runManyCancel；DR 批2 Task 1 +runListAll；DR 批2 Task 2 +runPrune；DR 批3 Task 5 +详情页四通道 caseVersions/caseVersionGet/caseRollback/harList；DR 批4 Task 3 +概览通道 overview；清欠批 2026-12-28 +harDelete；AI 判定批 3 +aiDiagnose）", () => {
     const channels = vi
       .mocked(handleUserMock)
       .mock.calls.map(([ch]) => ch as string);
@@ -504,9 +579,10 @@ describe("registerUitestIpc 通道注册", () => {
         "uitest:harList",
         "uitest:overview",
         "uitest:harDelete",
+        "uitest:aiDiagnose",
       ]),
     );
-    expect(channels).toHaveLength(42);
+    expect(channels).toHaveLength(43);
   });
 
   /** uitest:harDelete 的文件夹具：用例 5 的 HAR 目录里现建一份，回绝对路径
@@ -1835,6 +1911,633 @@ describe("replayCase 视觉 ctx 全链（三期 Task 6，R25/R27）", () => {
     } finally {
       cleanupVisualArtifacts();
     }
+  });
+});
+
+/** 批 2 Task 2（AJ15，spec 2026-12-31-uitest-llm-judgment）：replayCase
+ *  收口派发视觉复核的集成链——三闸（aiReview / 用例闸 / 总闸）与三态落列
+ *  （testStepResult.updateMany）；复用上方视觉全链 describe 的 png/fs/
+ *  prismaStub 形态（旧名基线全黑 vs 白块 25% 差异 → diff 超阈产非空
+ *  diffImageRelPath 的步——复核候选）。 */
+describe("replayCase 收口派发视觉复核（批 2 Task 2，AJ15）", () => {
+  const VISUAL_STEPS_JSON = JSON.stringify([
+    { kind: "goto", url: "/" },
+    { kind: "expect", matcher: "screenshot", args: {} },
+  ]);
+
+  /** 基线绝对路径（旧名 step-1.png——复核读侧新名 miss 后回退命中） */
+  function baselineAbs(file: string): string {
+    return path.join(appDataHome(), "uitest", "baselines", "5", file);
+  }
+
+  function cleanupReviewArtifacts() {
+    rmSync(path.join(appDataHome(), "uitest", "baselines", "5"), {
+      recursive: true,
+      force: true,
+    });
+    rmSync(path.join(appDataHome(), "uitest", "runs", "9"), {
+      recursive: true,
+      force: true,
+    });
+  }
+
+  /** 用例闸开 + diff 超阈的视觉链设置（照上方 describe 的 diff 用例形态：
+   *  旧名基线全黑 vs 白块 25% > 缺省阈 2% → failed + diff 落盘 +
+   *  diffImageRelPath 非空；actual 视口图由 persist 归档
+   *  uitest/runs/9/step-1.png——复核两图的读来源都在场） */
+  function stubDiffCase() {
+    prismaStub.testCase.findFirst.mockResolvedValue(
+      makeCaseRow({
+        stepsJson: VISUAL_STEPS_JSON,
+        configJson: JSON.stringify({ ai: { review: { enabled: true } } }),
+      }),
+    );
+    prismaStub.testRun.create.mockResolvedValue({ id: 9 });
+    prismaStub.testRun.update.mockResolvedValue({ caseId: 5 });
+    prismaStub.testStepResult.create.mockResolvedValue(undefined);
+    mkdirSync(path.dirname(baselineAbs("step-1.png")), { recursive: true });
+    writeFileSync(baselineAbs("step-1.png"), canvasPng(100, 100));
+  }
+
+  /** 白块实际图（同上 describe 的 diff 用例形态） */
+  function stubDiffPage() {
+    hostMock.openEphemeral.mockResolvedValue({
+      page: makeFakePage({
+        screenshot: async () => canvasPng(100, 100, 50, 50),
+      }),
+      close: vi.fn(async () => {}),
+    });
+  }
+
+  it(
+    "批2：用例开了 ai.review.enabled 时收口后派发复核——diff 步被 updateMany 落列（AJ15）",
+    { timeout: 15_000 },
+    async () => {
+      stubDiffCase();
+      // 总闸开（AJ4）：option 行返回 enabled
+      prismaStub.option.findMany.mockResolvedValue([
+        { name: "uitestAiJudgment", value: JSON.stringify({ enabled: true }) },
+      ]);
+      // 模型解析链（AJ2）：启用中的 openai-compatible 模型行（构造不发网络
+      // 请求）；invoke 假回三态 agrees + usage（监控 tokens 来源）
+      prismaStub.model.findMany.mockResolvedValue([
+        { id: 11, providerId: 21, modelId: "test-model", enabled: true },
+      ]);
+      prismaStub.workspace.findMany.mockResolvedValue([
+        { defaultModelId: null },
+      ]);
+      prismaStub.provider.findUnique.mockResolvedValue({
+        type: "openai-compatible",
+        baseUrl: "http://127.0.0.1:9/v1",
+        apiKey: "test-key",
+        extraHeaders: null,
+        enabled: true,
+      });
+      visionInvokeMock.mockImplementation(() => async () => ({
+        text: '{"verdict":"agrees","reason":"疑似动态内容"}',
+        usage: { inputTokens: 10, outputTokens: 5 },
+      }));
+      stubDiffPage();
+      try {
+        const summary = await replayCase(UID, 5);
+        expect(summary.status).toBe("failed");
+        // 复核是收口后的 fire-and-forget 异步链——waitFor 到三态落列
+        //（首次经动态 import 加载 uitest-review 及其 langchain 依赖，余量放宽）
+        await vi.waitFor(
+          () => expect(prismaStub.testStepResult.updateMany).toHaveBeenCalled(),
+          { timeout: 10_000 },
+        );
+        // 三态之一落列（本用例假回 agrees + reason 原文）
+        expect(prismaStub.testStepResult.updateMany).toHaveBeenCalledWith({
+          where: { runId: 9, stepIndex: 1 },
+          data: { reviewStatus: "agrees", reviewText: "疑似动态内容" },
+        });
+        // A1：advisory 不翻 pass/fail——testRun.update 只有 finishRun 那一次
+        //（failed 收口），复核不碰任何 run/outcome 写路径
+        expect(prismaStub.testRun.update).toHaveBeenCalledTimes(1);
+        expect(prismaStub.testRun.update).toHaveBeenCalledWith(
+          expect.objectContaining({
+            where: { id: 9 },
+            data: expect.objectContaining({ status: "failed" }),
+            select: { caseId: true },
+          }),
+        );
+      } finally {
+        cleanupReviewArtifacts();
+      }
+    },
+  );
+
+  it(
+    "批2：总闸关时收口零复核——updateMany 不被调用",
+    { timeout: 15_000 },
+    async () => {
+      stubDiffCase();
+      // 总闸关：option 行缺席（parseUitestAiJudgmentValue 缺席=关的归一；
+      // 显式置空防前条 mockResolvedValue 跨用例泄漏——clearAllMocks 不清实现）
+      prismaStub.option.findMany.mockResolvedValue([]);
+      stubDiffPage();
+      try {
+        const summary = await replayCase(UID, 5);
+        expect(summary.status).toBe("failed");
+        // 先钉复核链确实跑到了总闸读（option 查过 uitestAiJudgment）——
+        // 不然「零调用」可能只是链还没开始（异步时序的假绿）
+        await vi.waitFor(
+          () =>
+            expect(prismaStub.option.findMany).toHaveBeenCalledWith(
+              expect.objectContaining({
+                where: { type: "app", name: { in: ["uitestAiJudgment"] } },
+              }),
+            ),
+          { timeout: 10_000 },
+        );
+        expect(prismaStub.testStepResult.updateMany).not.toHaveBeenCalled();
+      } finally {
+        cleanupReviewArtifacts();
+      }
+    },
+  );
+
+  it("批2：aiReview:false（automation 路径）时用例闸开着也不复核", async () => {
+    stubDiffCase();
+    // 总闸开着也零复核——aiReview 在派发点前置短路（裁定 7）；automation
+    // shim 的单行改动由本任务实现覆盖，这里从编排入口钉语义
+    prismaStub.option.findMany.mockResolvedValue([
+      { name: "uitestAiJudgment", value: JSON.stringify({ enabled: true }) },
+    ]);
+    stubDiffPage();
+    try {
+      const summary = await replayCase(UID, 5, { aiReview: false });
+      expect(summary.status).toBe("failed");
+      // 派发前置条件同步短路——复核编排的门（总闸 option 读）都没碰过，
+      // updateMany 零调用（无异步在途链，断言即时成立）
+      expect(prismaStub.testStepResult.updateMany).not.toHaveBeenCalled();
+      expect(prismaStub.option.findMany).not.toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { type: "app", name: { in: ["uitestAiJudgment"] } },
+        }),
+      );
+    } finally {
+      cleanupReviewArtifacts();
+    }
+  });
+});
+
+/** 批 4 Task 2（AJ27，spec 2026-12-31-uitest-llm-judgment）：replayCase
+ *  装配 AI 断言 judge 的集成链——三态（总闸关恒 fail 指引 / 总闸开
+ *  assertModelId 真模型链 / 模型 unavailable 带原因）与 E2E env 注入缝
+ *  （TIANSHU_E2E_AI_JUDGE_RESPONSE 合法 JSON 优先于总闸——T4 路径 X
+ *  消费面）。ai 步走真 judge 链：真 makeUitestJudge（总闸读 + 模型
+ *  解析 + parseAssertVerdict + 监控埋点）+ 真 makeUitestVisionInvoke
+ *  （真 prompt 组装与 usage 提取）+ 假 chatModel.invoke（
+ *  createChatModelMock——不真调网络）。复用上方 describe 的
+ *  prismaStub/makeCaseRow/makeFakePage 形态。 */
+describe("replayCase 装配 AI 断言 judge（批 4 Task 2，AJ27）", () => {
+  /** 含 ai 步的用例步骤（prompt 必填——runner 三处守的驱动侧） */
+  const AI_STEPS_JSON = JSON.stringify([
+    { kind: "goto", url: "/" },
+    { kind: "expect", matcher: "ai", args: { prompt: "页面显示登录成功" } },
+  ]);
+
+  function stubAiCase(configJson: string | null) {
+    prismaStub.testCase.findFirst.mockResolvedValue(
+      makeCaseRow({ stepsJson: AI_STEPS_JSON, configJson }),
+    );
+    prismaStub.testRun.create.mockResolvedValue({ id: 9 });
+    prismaStub.testRun.update.mockResolvedValue({ caseId: 5 });
+    prismaStub.testStepResult.create.mockResolvedValue(undefined);
+    // ai 步截图面：driver.viewportScreenshot 经 page.screenshot（judge 的
+    // 判定输入——真 makeUitestVisionInvoke 转 image part）
+    hostMock.openEphemeral.mockResolvedValue({
+      page: makeFakePage({ screenshot: async () => canvasPng(2, 2) }),
+      close: vi.fn(async () => {}),
+    });
+  }
+
+  /** 总闸（AJ4）：open=true 回 enabled 行；open=false 回空（缺席=关） */
+  function stubGate(open: boolean) {
+    prismaStub.option.findMany.mockResolvedValue(
+      open
+        ? [
+            {
+              name: "uitestAiJudgment",
+              value: JSON.stringify({ enabled: true }),
+            },
+          ]
+        : [],
+    );
+  }
+
+  /** 模型解析链（AJ2）：assertModelId=9 命中启用行 + provider 可用——
+   *  构造经 createChatModelMock 假回（不发网络） */
+  function stubModelRows() {
+    prismaStub.model.findMany.mockResolvedValue([
+      { id: 9, providerId: 21, modelId: "test-model", enabled: true },
+    ]);
+    prismaStub.workspace.findMany.mockResolvedValue([{ defaultModelId: null }]);
+    prismaStub.provider.findUnique.mockResolvedValue({
+      type: "openai-compatible",
+      baseUrl: "http://127.0.0.1:9/v1",
+      apiKey: "test-key",
+      extraHeaders: null,
+      enabled: true,
+    });
+  }
+
+  /** 假 chatModel（judge 链的模型底座）：invoke 回 pass JSON + usage */
+  function fakePassChatInvoke() {
+    return vi.fn(async () => ({
+      content: '{"verdict":"pass","reason":"页面符合预期"}',
+      usage_metadata: { input_tokens: 10, output_tokens: 5 },
+    }));
+  }
+
+  it(
+    "批4：总闸开+assertModelId → ai 步走真 judge 链（真 prompt 组装/真 parse/真埋点；chatModel 假回 pass JSON）",
+    { timeout: 15_000 },
+    async () => {
+      stubAiCase(JSON.stringify({ ai: { assertModelId: 9 } }));
+      stubGate(true);
+      stubModelRows();
+      const fakeChatInvoke = fakePassChatInvoke();
+      createChatModelMock.mockImplementation(() => ({
+        invoke: fakeChatInvoke,
+      }));
+      try {
+        const summary = await replayCase(UID, 5);
+        expect(summary.status).toBe("passed");
+        // 真链走到模型：chatModel.invoke 恰一次（goto 非 ai 步零判定）
+        expect(fakeChatInvoke).toHaveBeenCalledTimes(1);
+        // 真链的 prompt 组装（真 makeUitestVisionInvoke）：ai 步视口图进
+        // image part、系统提示 + 断言进文本 part
+        const [messages] = fakeChatInvoke.mock.calls[0]!;
+        const message = messages[0] as {
+          content: Array<Record<string, unknown>>;
+        };
+        expect(message.content).toEqual([
+          {
+            type: "image_url",
+            image_url: {
+              url: expect.stringContaining("data:image/png;base64,"),
+            },
+          },
+          {
+            type: "text",
+            text: expect.stringContaining("AI 断言判定助手"),
+          },
+        ]);
+        expect(String(message.content[1]!.text)).toContain(
+          "断言：页面显示登录成功",
+        );
+        // 步结果落库：detail 以 [AI 断言] 开头（pass 也带——计划期裁定）
+        expect(prismaStub.testStepResult.create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: expect.objectContaining({
+              runId: 9,
+              stepIndex: 1,
+              status: "passed",
+              detail: "[AI 断言] 页面符合预期",
+            }),
+          }),
+        );
+        // testRun 落库正常（finishRun passed）
+        expect(prismaStub.testRun.update).toHaveBeenCalledWith(
+          expect.objectContaining({
+            where: { id: 9 },
+            data: expect.objectContaining({ status: "passed" }),
+          }),
+        );
+        // 监控埋点（AJ6/C6）：scene uitest + purpose "assert" + modelId 9
+        //（assertModelId 指定的行）+ tokens 来自真 usage 提取
+        expect(prismaStub.llmCallEvent.create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: expect.objectContaining({
+              userId: UID,
+              scene: "uitest",
+              modelId: 9,
+              inputTokens: 10,
+              outputTokens: 5,
+              meta: JSON.stringify({ purpose: "assert", caseId: 5 }),
+            }),
+          }),
+        );
+      } finally {
+        delete process.env.TIANSHU_E2E_AI_JUDGE_RESPONSE;
+      }
+    },
+  );
+
+  it(
+    "批4：总闸关 → ai 步 fail 指引文案（AJ27 恒 fail judge、零模型调用）",
+    { timeout: 15_000 },
+    async () => {
+      stubAiCase(JSON.stringify({ ai: { assertModelId: 9 } }));
+      // 总闸关：option 行缺席（缺席=关的归一）；显式置空防前条 mockResolvedValue 跨用例泄漏
+      stubGate(false);
+      stubModelRows();
+      const fakeChatInvoke = fakePassChatInvoke();
+      createChatModelMock.mockImplementation(() => ({
+        invoke: fakeChatInvoke,
+      }));
+      const summary = await replayCase(UID, 5);
+      // 恒 fail judge 只 fail 该步——run 收口 failed（指引文案进 detail）
+      expect(summary.status).toBe("failed");
+      expect(summary.error).toContain("总闸未开启");
+      // 零模型调用（恒 fail 指引不经模型）与零监控埋点
+      expect(fakeChatInvoke).not.toHaveBeenCalled();
+      expect(prismaStub.llmCallEvent.create).not.toHaveBeenCalled();
+      expect(prismaStub.testStepResult.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            stepIndex: 1,
+            status: "failed",
+            detail: "[AI 断言] AI 断言总闸未开启：设置 → UI 测试 → AI 判定辅助",
+          }),
+        }),
+      );
+    },
+  );
+
+  it(
+    "批4：总闸开但模型 unavailable → ai 步 fail 带解析原因（provider 禁用）",
+    { timeout: 15_000 },
+    async () => {
+      stubAiCase(JSON.stringify({ ai: { assertModelId: 9 } }));
+      stubGate(true);
+      stubModelRows();
+      // assertModelId=9 指定行在，但其 provider 禁用 → unavailable 带原因
+      //（显式指定不回退——裁定 2）
+      prismaStub.provider.findUnique.mockResolvedValue({
+        type: "openai-compatible",
+        baseUrl: "http://127.0.0.1:9/v1",
+        apiKey: "test-key",
+        extraHeaders: null,
+        enabled: false,
+      });
+      const fakeChatInvoke = fakePassChatInvoke();
+      createChatModelMock.mockImplementation(() => ({
+        invoke: fakeChatInvoke,
+      }));
+      const summary = await replayCase(UID, 5);
+      expect(summary.status).toBe("failed");
+      // reason 带解析原因（恒 fail 指引 judge——模型不可用）
+      expect(summary.error).toContain("AI 断言模型不可用");
+      expect(summary.error).toContain("用例指定的 AI 模型的服务商不可用");
+      // 指引 judge 不经模型不埋点
+      expect(fakeChatInvoke).not.toHaveBeenCalled();
+      expect(prismaStub.llmCallEvent.create).not.toHaveBeenCalled();
+    },
+  );
+
+  it(
+    "批4：TIANSHU_E2E_AI_JUDGE_RESPONSE 在场 → 假 judge 直回（优先于总闸——不经总闸不经模型）",
+    { timeout: 15_000 },
+    async () => {
+      stubAiCase(JSON.stringify({ ai: { assertModelId: 9 } }));
+      // 总闸关——env 注入缝优先于总闸（env 在场时不读闸不解析模型）
+      stubGate(false);
+      stubModelRows();
+      const fakeChatInvoke = fakePassChatInvoke();
+      createChatModelMock.mockImplementation(() => ({
+        invoke: fakeChatInvoke,
+      }));
+      process.env.TIANSHU_E2E_AI_JUDGE_RESPONSE = JSON.stringify({
+        verdict: "pass",
+        reason: "e2e",
+      });
+      try {
+        const summary = await replayCase(UID, 5);
+        // env 假 judge 回 pass → ai 步 passed（env 优先于总闸）
+        expect(summary.status).toBe("passed");
+        expect(prismaStub.testStepResult.create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: expect.objectContaining({
+              stepIndex: 1,
+              status: "passed",
+              detail: "[AI 断言] e2e",
+            }),
+          }),
+        );
+        // 不经模型不经埋点（env 直回）
+        expect(fakeChatInvoke).not.toHaveBeenCalled();
+        expect(prismaStub.llmCallEvent.create).not.toHaveBeenCalled();
+      } finally {
+        delete process.env.TIANSHU_E2E_AI_JUDGE_RESPONSE;
+      }
+    },
+  );
+
+  it(
+    "批4：env 注入缝非合法两态（verdict maybe）→ 回落正常链：总闸关 → 恒 fail 指引文案（T2 审查顺手项——非法 env 不炸不直回）",
+    { timeout: 15_000 },
+    async () => {
+      stubAiCase(JSON.stringify({ ai: { assertModelId: 9 } }));
+      // 总闸关：env 判不合法当缺席走正常链 → 正常链第一步就是总闸检查
+      stubGate(false);
+      stubModelRows();
+      const fakeChatInvoke = fakePassChatInvoke();
+      createChatModelMock.mockImplementation(() => ({
+        invoke: fakeChatInvoke,
+      }));
+      // verdict 不是 pass/fail——e2eJudgeResponse 判不合法 → 当缺席
+      process.env.TIANSHU_E2E_AI_JUDGE_RESPONSE = JSON.stringify({
+        verdict: "maybe",
+        reason: "x",
+      });
+      try {
+        const summary = await replayCase(UID, 5);
+        // 恒 fail 指引 judge 接住——run 收口 failed、指引文案进 detail
+        //（回落而不是炸 / 不是直回非法值）
+        expect(summary.status).toBe("failed");
+        expect(summary.error).toContain("总闸未开启");
+        expect(prismaStub.testStepResult.create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: expect.objectContaining({
+              stepIndex: 1,
+              status: "failed",
+              detail:
+                "[AI 断言] AI 断言总闸未开启：设置 → UI 测试 → AI 判定辅助",
+            }),
+          }),
+        );
+        // 回落正常链（总闸关在模型解析之前收口）——零模型调用零埋点
+        expect(fakeChatInvoke).not.toHaveBeenCalled();
+        expect(prismaStub.llmCallEvent.create).not.toHaveBeenCalled();
+      } finally {
+        delete process.env.TIANSHU_E2E_AI_JUDGE_RESPONSE;
+      }
+    },
+  );
+});
+
+/** 批 3（AJ18-AJ21，spec 2026-12-31-uitest-llm-judgment §5.3）：uitest:aiDiagnose
+ *  通道（注册在 uitest-ipc-diagnose.ts，registerUitestIpc 末尾转调）的集成链
+ *  ——归属校验（getRunWithSteps：run→case→userId）、caseId 防串与 running
+ *  拒绝在 handler；per-run 在途、成功落列 testRun.diagnosisText
+ *  （updateRunDiagnosis 唯一写径）与失败不落列在 uitest-diagnose.ts 编排
+ *  （单测见 tests/ai/uitest-diagnose.test.ts）。复用视觉全链 describe 的
+ *  prismaStub 形态：模型解析三面构造不发网络，visionInvokeMock 假回——对
+ *  handler 内 makeUitestVisionInvoke 的装配同样生效（批 2 AJ15 同款） */
+describe("uitest:aiDiagnose（批 3，AJ18/AJ21）", () => {
+  /** 三段式诊断文本（成功链的落列文本与返回值都等于它） */
+  const DIAG_TEXT = [
+    "1. 发生了什么：结账按钮在等待超时后仍不可见。",
+    "2. 怎么修：给按钮加显式等待或修正定位器。",
+    "3. 是否设为新基线：不需要。",
+  ].join("\n");
+
+  /** 手动 resolve 的门（在途用例——tests/ai/uitest-diagnose.test 的
+   *  deferred 同款形态） */
+  function deferred(): { promise: Promise<void>; resolve: () => void } {
+    let release!: () => void;
+    const promise = new Promise<void>((res) => {
+      release = res;
+    });
+    return { promise, resolve: release };
+  }
+
+  /** failed run + 失败步行 + 模型解析链 + invoke 假回：getRunWithSteps 的
+   *  testRun.findUnique；归属（getRunWithSteps）与 getCase（编排内查用例行，
+   *  baseUrl 来源）共用 testCase.findFirst 桩；testStepResult.findMany 失败
+   *  步行；model/workspace/provider 三面照 AJ15 复核 describe 的桩形态 */
+  function stubDiagnoseEnv() {
+    prismaStub.testRun.findUnique.mockResolvedValue({
+      id: 9,
+      caseId: 5,
+      status: "failed",
+      error: "expect 失败：结账按钮不可见",
+      failureCategory: "assertion",
+      stepsSnapshotJson: '[{"kind":"goto","url":"/"}]',
+    });
+    prismaStub.testCase.findFirst.mockResolvedValue(makeCaseRow());
+    prismaStub.testStepResult.findMany.mockResolvedValue([
+      {
+        stepIndex: 0,
+        status: "failed",
+        detail: "期望元素不可见",
+        screenshotPath: null,
+        diffImageRelPath: null,
+      },
+    ]);
+    prismaStub.model.findMany.mockResolvedValue([
+      { id: 11, providerId: 21, modelId: "test-model", enabled: true },
+    ]);
+    prismaStub.workspace.findMany.mockResolvedValue([{ defaultModelId: null }]);
+    prismaStub.provider.findUnique.mockResolvedValue({
+      type: "openai-compatible",
+      baseUrl: "http://127.0.0.1:9/v1",
+      apiKey: "test-key",
+      extraHeaders: null,
+      enabled: true,
+    });
+    visionInvokeMock.mockImplementation(() => async () => ({
+      text: DIAG_TEXT,
+      usage: { inputTokens: 10, outputTokens: 5 },
+    }));
+  }
+
+  it("批3：aiDiagnose 成功链——归属校验后落列并返回诊断文本（AJ18/AJ21）", async () => {
+    stubDiagnoseEnv();
+    const result = await handler("uitest:aiDiagnose")(undefined, UID, 9, 5);
+    expect(result).toEqual({ ok: true, diagnosis: DIAG_TEXT });
+    // 成功才落列：updateRunDiagnosis 是唯一写径，testRun.update 的 data
+    // 恰 diagnosisText 一列（A1 变体——不碰 status/outcome/failureCategory）
+    expect(prismaStub.testRun.update).toHaveBeenCalledWith({
+      where: { id: 9 },
+      data: { diagnosisText: DIAG_TEXT },
+    });
+  });
+
+  it("批3：非本人 run → { ok:false } 且 update 零调用（不泄露存在性）", async () => {
+    // 归属链（run→case→userId）不通：testCase.findFirst 回 null →
+    // getRunWithSteps 同报 null，与 run 不存在不可区分
+    prismaStub.testRun.findUnique.mockResolvedValue({ id: 9, caseId: 5 });
+    prismaStub.testCase.findFirst.mockResolvedValue(null);
+    const result = (await handler("uitest:aiDiagnose")(
+      undefined,
+      111,
+      9,
+      5,
+    )) as { ok: boolean; error?: string };
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain("不存在或无权");
+    expect(prismaStub.testRun.update).not.toHaveBeenCalled();
+    expect(visionInvokeMock).not.toHaveBeenCalled();
+  });
+
+  it("批3：caseId 不匹配 → { ok:false }（AJ18 入参防串）", async () => {
+    stubDiagnoseEnv();
+    // run.caseId=5 但传 999——同报不存在（runId+caseId 组合探不出存在性），
+    // 也不进编排
+    const result = (await handler("uitest:aiDiagnose")(
+      undefined,
+      UID,
+      9,
+      999,
+    )) as { ok: boolean; error?: string };
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain("不存在或无权");
+    expect(prismaStub.testRun.update).not.toHaveBeenCalled();
+    expect(visionInvokeMock).not.toHaveBeenCalled();
+  });
+
+  it("批3：run 仍 running → { ok:false }（AJ21 主进程防御）", async () => {
+    prismaStub.testRun.findUnique.mockResolvedValue({
+      id: 9,
+      caseId: 5,
+      status: "running",
+    });
+    prismaStub.testCase.findFirst.mockResolvedValue({ id: 5 });
+    prismaStub.testStepResult.findMany.mockResolvedValue([]);
+    const result = (await handler("uitest:aiDiagnose")(
+      undefined,
+      UID,
+      9,
+      5,
+    )) as { ok: boolean; error?: string };
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain("尚未结束");
+    expect(prismaStub.testRun.update).not.toHaveBeenCalled();
+    expect(visionInvokeMock).not.toHaveBeenCalled();
+  });
+
+  it("批3：invoke 抛错 → { ok:false } 且 diagnosisText 未被写（AJ21 失败不落列）", async () => {
+    stubDiagnoseEnv();
+    visionInvokeMock.mockImplementation(() => async () => {
+      throw new Error("model down");
+    });
+    const result = (await handler("uitest:aiDiagnose")(
+      undefined,
+      UID,
+      9,
+      5,
+    )) as { ok: boolean; error?: string };
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain("model down");
+    expect(prismaStub.testRun.update).not.toHaveBeenCalled();
+  });
+
+  it("批3：同 run 在途第二次调用 → { ok:false }（per-run 拒绝）", async () => {
+    stubDiagnoseEnv();
+    const gate = deferred();
+    visionInvokeMock.mockImplementation(() => async () => {
+      await gate.promise;
+      return { text: DIAG_TEXT, usage: { inputTokens: 5, outputTokens: 5 } };
+    });
+    // 真并发（AJ18 注记形态）：第一次挂在 invoke 上未收口（Set 已占），
+    // 第二次必然落在 in-flight 窗口内被拒——waitFor 等第一次确实进了编排
+    const first = handler("uitest:aiDiagnose")(undefined, UID, 9, 5);
+    await vi.waitFor(() => expect(visionInvokeMock).toHaveBeenCalledTimes(1));
+    const second = await handler("uitest:aiDiagnose")(undefined, UID, 9, 5);
+    expect(second).toEqual({
+      ok: false,
+      error: expect.stringContaining("生成中"),
+    });
+    // 被拒的那次零落列；放行第一次——收口成功后同 run 可再调
+    expect(prismaStub.testRun.update).not.toHaveBeenCalled();
+    gate.resolve();
+    expect(await first).toEqual({ ok: true, diagnosis: DIAG_TEXT });
+    expect(prismaStub.testRun.update).toHaveBeenCalledTimes(1);
   });
 });
 

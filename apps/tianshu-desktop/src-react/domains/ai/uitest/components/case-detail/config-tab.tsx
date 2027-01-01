@@ -4,8 +4,9 @@
  * B3-12）：Task 8 的草稿 CaseConfigDraft 之上的受控表单——编辑态下才可改（页面
  * 传 readOnly: false），是草稿的一部分，随那一次「保存」一起写入（保存链在
  * Task 13：校验闸门 + configJsonToWire）；这里只照 props 画，不留副本。
- * - 六个分组各带标题：前五个分组的控件在 config-form.tsx，HAR 组在这里——开关
- *   「录制网络到 HAR」加已录文件（时间、大小、「回放并运行」、「删除」与列表上方
+ * - 七个分组各带标题：前五个分组的控件在 config-form.tsx，HAR 组与 AI 判定
+ *   组（批 4，AJ27——reviewEnabled 开关 + 复核模型 / AI 断言模型两个下拉，
+ *   控件本体在 config-form）在这里——开关「录制网络到 HAR」加已录文件（时间、大小、「回放并运行」、「删除」与列表上方
  *   的「清空全部」，清欠批 2026-12-28；确认框在页面层）。harFiles 为
  *   null 表示没开录制，只出开关；onReplayHar 不传就不出回放（编辑态不传；查看态
  *   随标题行「运行 ▾」——团队只读行照常，回放是运行，DR46）。文件列表的取数
@@ -54,6 +55,7 @@ import {
 } from "../../lib/case-config";
 import { useReturnFocus } from "../../hooks/use-return-focus";
 import {
+  AiGroup,
   BrowserGroup,
   DatasetsGroup,
   NetMocksGroup,
@@ -149,6 +151,11 @@ export function ConfigTab({
           onDeleteHar={onDeleteHar}
           onClearHar={onClearHar}
         />
+      </ConfigSection>
+      {/* AI 判定组（批 4，AJ27）：排第七——模型下拉的取数在该组内部
+          （useQuery / ModelApi.listAll），别的组照旧零取数 */}
+      <ConfigSection title={t("uitest:config.title.ai")}>
+        <AiGroup {...group} />
       </ConfigSection>
       <ConfigExits
         value={value}

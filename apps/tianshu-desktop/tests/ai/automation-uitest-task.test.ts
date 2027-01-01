@@ -238,13 +238,17 @@ describe("executeTask targetKind=uitest 分流", () => {
       }) as never,
       scheduleOpts,
     );
+    // AJ15 裁定 7（批 2）：automation 定时批经 shim 显式关视觉复核——
+    // aiReview: false 随 schedule 触发/observe 一起透传给 replayCase
     expect(replayCase).toHaveBeenCalledWith(UID, 11, {
       triggerType: "schedule",
       observe: true,
+      aiReview: false,
     });
     expect(replayCase).toHaveBeenCalledWith(UID, 12, {
       triggerType: "schedule",
       observe: true,
+      aiReview: false,
     });
   });
 
@@ -261,6 +265,8 @@ describe("executeTask targetKind=uitest 分流", () => {
       triggerType: "schedule",
       observe: false,
       varsOverride: { env: "prod" },
+      // AJ15 裁定 7（批 2）：automation 路径恒带 aiReview: false
+      aiReview: false,
     });
   });
 });

@@ -19,6 +19,9 @@ import {
 } from "./schema";
 import type { UitestNetMock, UitestStep } from "./schema";
 import {
+  AI_ASSERT_MAX_PER_RUN,
+  AI_ASSERT_MISSING_PROMPT_DETAIL,
+  AI_ASSERT_UNAVAILABLE_DETAIL,
   DEFAULT_MAX_DIFF_RATIO,
   GOTO_SETTLE_MS,
   TRACE_ARIA_MAX,
@@ -27,10 +30,16 @@ import {
   dialogMarkOf,
   dismissedDialogsSince,
   runTestSteps,
+  stepsHaveAiExpect,
 } from "./runner";
 import { DIALOG_BUFFER_MAX, pushCapped } from "./page-events";
 import type { UitestDialogEntry } from "./page-events";
-import type { NetworkEntry, StepOutcome, UitestDriver } from "./runner";
+import type {
+  NetworkEntry,
+  StepOutcome,
+  UitestAiJudgeResult,
+  UitestDriver,
+} from "./runner";
 import type { MaskRect } from "./visual";
 
 /** 全绿 fake driver：各方法默认立即成功，行为可按用例 mock 注入 */
@@ -2628,5 +2637,342 @@ describe("每步截图（stepScreenshots，DR74）", () => {
     expect(result.outcomes[0].detail).toBe(
       "出现对话框并已取消（未指定 dialog）：confirm「确定删除？」",
     );
+  });
+});
+
+// AJ 批 4（2026-12-31 uitest-llm-judgment spec，2027-01-01 战线收官）：
+// expect matcher=ai 的 AI 断言分支——judge 可选端口注入（裁定 5：core
+// 零模型代码，测试注入假端口）；prompt 缺失/空白串 failed 固定文案
+// （三处守的驱动侧——runner 的 runAiExpect）、端口缺位 failed「宿主
+// 未支持」（A2）、judge 异常重试恰 1 次（重截图再调，AJ25）、次数闸
+// AI_ASSERT_MAX_PER_RUN=30（run 级计数、真执行才计数，AJ26）；detail
+// 前缀 [AI 断言] pass/fail 都带（计划期裁定）。schema 面（parseSteps
+// 接受 matcher=ai）在 schema.test.ts 的 AJ22 describe——本 describe 只
+// 盖执行核行为。fake timers 口径同视觉分支 describe（ai 分支不起定时
+// 器，纯微任务结算——沿用全文件惯例）。
+describe("expect matcher=ai（AJ22-AJ26）", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** AI 断言步（matcher ai——无定位无探测，判定在注入的 judge 端口；
+   *  as unknown as 造形：红相位 matcher 未入 schema 联合，绿相位起同形
+   *  保留（target 字段无语义——zod 未涉（本对象不经 parseSteps）、runner
+   *  不读） */
+  const aiStep = (
+    args: Record<string, string | number> = { prompt: "页面包含登录按钮" },
+  ): UitestStep =>
+    ({
+      kind: "expect",
+      matcher: "ai",
+      target: undefined,
+      args,
+      not: false,
+    }) as unknown as UitestStep;
+
+  it("有 judge 且 verdict=pass → passed，detail 带 [AI 断言] 前缀与 reason（裁定：pass 也加前缀）", async () => {
+    const driver = makeFakeDriver();
+    const judge = vi.fn(
+      async (_input: {
+        screenshot: Buffer;
+        prompt: string;
+      }): Promise<UitestAiJudgeResult> => ({
+        verdict: "pass",
+        reason: "页面符合预期",
+      }),
+    );
+    const result = await runTestSteps(driver, [aiStep()], {
+      assertUrl: () => null,
+      judge,
+    });
+    expect(result.status).toBe("passed");
+    expect(result.outcomes[0].status).toBe("passed");
+    expect(result.outcomes[0].detail).toBe("[AI 断言] 页面符合预期");
+    // 截流：不触 driver.expect（判定在 judge 端口，非定向探测）
+    expect(driver.expect).not.toHaveBeenCalled();
+    // judge 收到视口图与 prompt（截图通道与视觉分支同源 viewportScreenshot）
+    expect(judge).toHaveBeenCalledTimes(1);
+    expect(judge.mock.calls[0][0].prompt).toBe("页面包含登录按钮");
+    expect(judge.mock.calls[0][0].screenshot).toEqual(
+      Buffer.from("fake-viewport-png"),
+    );
+  });
+
+  it("verdict=fail → failed 不重试（judge 恰被调 1 次），reason 进 detail", async () => {
+    const driver = makeFakeDriver();
+    const judge = vi.fn(
+      async (_input: {
+        screenshot: Buffer;
+        prompt: string;
+      }): Promise<UitestAiJudgeResult> => ({
+        verdict: "fail",
+        reason: "页面缺少登录按钮",
+      }),
+    );
+    const result = await runTestSteps(driver, [aiStep()], {
+      assertUrl: () => null,
+      judge,
+    });
+    expect(result.status).toBe("failed");
+    expect(result.outcomes[0].status).toBe("failed");
+    expect(result.outcomes[0].detail).toBe("[AI 断言] 页面缺少登录按钮");
+    // fail 判定不是异常不重试（AJ25）
+    expect(judge).toHaveBeenCalledTimes(1);
+  });
+
+  it("not:true 反转 verdict（AJ24 既有 not 语义）", async () => {
+    const driver = makeFakeDriver();
+    const judge = vi.fn(
+      async (_input: {
+        screenshot: Buffer;
+        prompt: string;
+      }): Promise<UitestAiJudgeResult> => ({
+        verdict: "fail",
+        reason: "页面缺少登录按钮",
+      }),
+    );
+    const notAiStep = {
+      kind: "expect",
+      matcher: "ai",
+      target: undefined,
+      args: { prompt: "页面包含登录按钮" },
+      not: true,
+    } as unknown as UitestStep;
+    const result = await runTestSteps(driver, [notAiStep], {
+      assertUrl: () => null,
+      judge,
+    });
+    expect(result.status).toBe("passed");
+    expect(result.outcomes[0].status).toBe("passed");
+    expect(result.outcomes[0].detail).toBe("[AI 断言] 页面缺少登录按钮");
+  });
+
+  it("judge 抛错 → 重试恰 1 次（两次都抛 → failed，detail 含异常摘要与『重试』字样）；第二次成功 → passed（AJ25）", async () => {
+    const driver = makeFakeDriver();
+    // 第一段：首次抛、第二次回 pass —— passed 且 judge 恰 2 次（重试
+    // = 重截图再调：viewportScreenshot 两次）
+    const judge = vi
+      .fn(async (): Promise<UitestAiJudgeResult> => ({
+        verdict: "pass",
+        reason: "不应触达（mockOnce 已覆写）",
+      }))
+      .mockRejectedValueOnce(new Error("超时"))
+      .mockResolvedValueOnce({
+        verdict: "pass",
+        reason: "重试后页面符合预期",
+      });
+    const first = await runTestSteps(driver, [aiStep()], {
+      assertUrl: () => null,
+      judge,
+    });
+    expect(first.status).toBe("passed");
+    expect(first.outcomes[0].status).toBe("passed");
+    expect(first.outcomes[0].detail).toBe("[AI 断言] 重试后页面符合预期");
+    expect(judge).toHaveBeenCalledTimes(2);
+    expect(driver.viewportScreenshot).toHaveBeenCalledTimes(2);
+    // 第二段：两次都抛 —— failed，detail 含异常摘要与「重试」字样
+    const judgeBothThrow = vi
+      .fn(async (): Promise<UitestAiJudgeResult> => ({
+        verdict: "pass",
+        reason: "不应触达（mockOnce 已覆写）",
+      }))
+      .mockRejectedValueOnce(new Error("超时"))
+      .mockRejectedValueOnce(new Error("重试后仍超时"));
+    const second = await runTestSteps(driver, [aiStep()], {
+      assertUrl: () => null,
+      judge: judgeBothThrow,
+    });
+    expect(second.status).toBe("failed");
+    expect(second.outcomes[0].status).toBe("failed");
+    expect(second.outcomes[0].detail).toBe(
+      "[AI 断言] 判定异常（重试 1 次后仍失败）：重试后仍超时",
+    );
+    expect(judgeBothThrow).toHaveBeenCalledTimes(2);
+  });
+
+  it("args.prompt 缺失/空串 → failed 固定文案，judge 未被调（三处守的驱动侧，AJ22/AJ24）", async () => {
+    const driver = makeFakeDriver();
+    const judge = vi.fn(
+      async (_input: {
+        screenshot: Buffer;
+        prompt: string;
+      }): Promise<UitestAiJudgeResult> => ({
+        verdict: "pass",
+        reason: "不应触达",
+      }),
+    );
+    // 缺失 / 空串 / 纯空白（trim 后零长同空串——判定提示词无语义）
+    for (const args of [{}, { prompt: "" }, { prompt: "   " }]) {
+      const result = await runTestSteps(driver, [aiStep(args)], {
+        assertUrl: () => null,
+        judge,
+      });
+      expect(result.status).toBe("failed");
+      expect(result.outcomes[0].status).toBe("failed");
+      expect(result.outcomes[0].detail).toBe(AI_ASSERT_MISSING_PROMPT_DETAIL);
+    }
+    // 守在截图与判定之前：judge / viewportScreenshot 全程未触达
+    expect(judge).not.toHaveBeenCalled();
+    expect(driver.viewportScreenshot).not.toHaveBeenCalled();
+  });
+
+  it("无 judge 端口 → failed 固定文案『宿主未支持』（A2，AJ24）", async () => {
+    const driver = makeFakeDriver();
+    const result = await runTestSteps(driver, [aiStep()], {
+      assertUrl: () => null,
+    });
+    expect(result.status).toBe("failed");
+    expect(result.outcomes[0].status).toBe("failed");
+    expect(result.outcomes[0].detail).toBe(AI_ASSERT_UNAVAILABLE_DETAIL);
+    // 端口缺位不触截图（判 failed 非 error——模型装配是宿主可缺省态，
+    // 与视觉步无 ctx 判 error 的基建缺口面不同）
+    expect(driver.viewportScreenshot).not.toHaveBeenCalled();
+  });
+
+  it("次数闸：AI_ASSERT_MAX_PER_RUN=30——同 run 第 31 个 ai 步 fail 指明上限，前 30 步正常（AJ26）", async () => {
+    const driver = makeFakeDriver();
+    const judge = vi.fn(
+      async (_input: {
+        screenshot: Buffer;
+        prompt: string;
+      }): Promise<UitestAiJudgeResult> => ({
+        verdict: "pass",
+        reason: "符合预期",
+      }),
+    );
+    const result = await runTestSteps(
+      driver,
+      Array.from({ length: 31 }, () => aiStep()),
+      { assertUrl: () => null, judge },
+    );
+    // 常量值锚（次数闸上限——宿主/E2E 断言同引本导出）
+    expect(AI_ASSERT_MAX_PER_RUN).toBe(30);
+    expect(result.outcomes).toHaveLength(31);
+    expect(
+      result.outcomes
+        .slice(0, AI_ASSERT_MAX_PER_RUN)
+        .every((o) => o.status === "passed"),
+    ).toBe(true);
+    // 第 31 条（计数已达 30）：failed 指明上限、未执行判定
+    expect(result.outcomes[AI_ASSERT_MAX_PER_RUN].status).toBe("failed");
+    expect(result.outcomes[AI_ASSERT_MAX_PER_RUN].detail).toBe(
+      "[AI 断言] 超过单次运行 AI 断言上限（30），本步未执行判定",
+    );
+    expect(result.status).toBe("failed");
+    expect(judge).toHaveBeenCalledTimes(30);
+  });
+
+  it("次数闸计数只算真执行：prompt 缺失的步不占计数", async () => {
+    const driver = makeFakeDriver();
+    const judge = vi.fn(
+      async (_input: {
+        screenshot: Buffer;
+        prompt: string;
+      }): Promise<UitestAiJudgeResult> => ({
+        verdict: "pass",
+        reason: "符合预期",
+      }),
+    );
+    // 30 个无 prompt 的步（各 failed 固定文案——judge 未触达、不占
+    // 计数）+ 第 31 个有 prompt：计数仍从 0 起，真执行放行（若前 30 步
+    // 占了计数，第 31 步会撞上限 fail——stopOnFailure=false 让缺
+    // prompt 的 failed 续跑收集）
+    const steps: UitestStep[] = [
+      ...Array.from({ length: 30 }, () => aiStep({})),
+      aiStep(),
+    ];
+    const result = await runTestSteps(driver, steps, {
+      assertUrl: () => null,
+      judge,
+      stopOnFailure: false,
+    });
+    expect(result.outcomes).toHaveLength(31);
+    // 30 个缺 prompt 的 failed 仍在表 → run failed
+    expect(result.status).toBe("failed");
+    expect(result.outcomes[30].status).toBe("passed");
+    expect(result.outcomes[30].detail).toBe("[AI 断言] 符合预期");
+    expect(judge).toHaveBeenCalledTimes(1);
+  });
+});
+
+/** 批 4 顺手项 ③（原桌面两处字面重复上收的 judge 装配谓词单份）：步骤
+ *  列表是否含 ai 断言步——**递归遍历 loop / branch 子步**（runBlockSteps
+ *  会执行嵌套 ai 步并消费同一份 opts.judge——judge 装配条件必须覆盖到
+ *  嵌套形态，否则嵌套 ai 步判「宿主未支持」）；懒装配语义不变（无 ai
+ *  步的用例不装 judge）。 */
+describe("stepsHaveAiExpect（批 4：judge 装配谓词）", () => {
+  it("顶层 / loop 块内 / branch 两臂内的 ai 步都算；无 ai 步与空列表为假", () => {
+    const aiStep = {
+      kind: "expect",
+      matcher: "ai",
+      args: {},
+    } satisfies UitestStep;
+    const textStep = {
+      kind: "expect",
+      matcher: "text",
+      args: { text: "x" },
+    } satisfies UitestStep;
+
+    expect(stepsHaveAiExpect([aiStep])).toBe(true);
+    // loop 块内
+    expect(
+      stepsHaveAiExpect([
+        {
+          kind: "loop",
+          count: 2,
+          steps: [{ kind: "goto", url: "/a" }, aiStep],
+        },
+      ]),
+    ).toBe(true);
+    // branch 的 else 臂（then 臂没有 ai）
+    expect(
+      stepsHaveAiExpect([
+        {
+          kind: "branch",
+          condition: { left: "x", op: "eq", right: "y" },
+          then: [{ kind: "goto", url: "/a" }],
+          else: [aiStep],
+        },
+      ]),
+    ).toBe(true);
+    // 嵌套两层（schema 深度上限内）
+    expect(
+      stepsHaveAiExpect([
+        {
+          kind: "loop",
+          count: 1,
+          steps: [
+            {
+              kind: "branch",
+              condition: { left: "x", op: "exists" },
+              then: [aiStep],
+            },
+          ],
+        },
+      ]),
+    ).toBe(true);
+
+    // 假形态：别的 matcher、块内无 ai、空列表
+    expect(stepsHaveAiExpect([textStep])).toBe(false);
+    expect(
+      stepsHaveAiExpect([
+        textStep,
+        { kind: "loop", count: 2, steps: [{ kind: "screenshot" }] },
+      ]),
+    ).toBe(false);
+    expect(
+      stepsHaveAiExpect([
+        {
+          kind: "branch",
+          condition: { left: "x", op: "eq", right: "y" },
+          then: [textStep],
+        },
+      ]),
+    ).toBe(false);
+    expect(stepsHaveAiExpect([])).toBe(false);
   });
 });

@@ -119,6 +119,26 @@ describe("expect 摘要含断言参数（spec R7）", () => {
       }),
     ).toContain("maxDiffRatio=0.05");
   });
+
+  it("AI 判定批 4（AJ30）：ai 显示带引号的 prompt（超 40 字符截断——与 text 同口径）；没带只剩 matcher 名", () => {
+    expect(
+      stepSummaryText({
+        kind: "expect",
+        matcher: "ai",
+        args: { prompt: "页面显示登录成功" },
+      }),
+    ).toContain('ai "页面显示登录成功"');
+    expect(
+      stepSummaryText({
+        kind: "expect",
+        matcher: "ai",
+        args: { prompt: "字".repeat(41) },
+      }),
+    ).toContain(`ai "${"字".repeat(40)}…"`);
+    expect(stepSummaryText({ kind: "expect", matcher: "ai", args: {} })).toBe(
+      "ai",
+    );
+  });
 });
 
 describe("空步骤数组合法（spec R10 空壳用例）", () => {

@@ -518,3 +518,57 @@ describe("sentenceOmitsTarget（DR 批2 Task 6：句子里带不带目标）", (
     ).not.toContain("目标");
   });
 });
+
+/** AI 判定批 4（AJ30，spec 2026-12-31-uitest-llm-judgment）：expect ai 的
+ *  断言句子——prompt 进句子（matcher → 参数键的对应单份在 expectArgKey，
+ *  ai → prompt）；长 prompt 照 args 摘要的口径截断（40 字符 + 省略号）；
+ *  ai 步不带目标（expect 同族）、执行面忽略 frames——带 frames 不套
+ *  「（框架内）」（免定位 matcher，判据单份在 frames-usage） */
+describe("expect ai 断言（AI 判定批 4，AJ30）", () => {
+  it("prompt 进句子：「AI 断言：<prompt>」；没带 prompt 按空串；not 反转在句首", () => {
+    expect(
+      stepSentence(
+        t,
+        expectStep({ matcher: "ai", args: { prompt: "页面显示登录成功" } }),
+      ),
+    ).toBe("AI 断言：页面显示登录成功");
+    expect(stepSentence(t, expectStep({ matcher: "ai" }))).toBe("AI 断言：");
+    expect(
+      stepSentence(
+        t,
+        expectStep({
+          matcher: "ai",
+          args: { prompt: "页面显示登录成功" },
+          not: true,
+        }),
+      ),
+    ).toBe("不AI 断言：页面显示登录成功");
+  });
+
+  it("长 prompt 截断照 args 摘要口径：40 字符后接省略号（第 41 字符起不进句子）", () => {
+    expect(
+      stepSentence(
+        t,
+        expectStep({ matcher: "ai", args: { prompt: "字".repeat(40) } }),
+      ),
+    ).toBe(`AI 断言：${"字".repeat(40)}`);
+    expect(
+      stepSentence(
+        t,
+        expectStep({ matcher: "ai", args: { prompt: "字".repeat(41) } }),
+      ),
+    ).toBe(`AI 断言：${"字".repeat(40)}…`);
+  });
+
+  it("ai 步不带目标（sentenceOmitsTarget 的 expect 同族）；带 frames 不套「（框架内）」（免定位 matcher——执行面忽略 frames）", () => {
+    expect(
+      sentenceOmitsTarget(expectStep({ matcher: "ai", args: { prompt: "x" } })),
+    ).toBe(true);
+    expect(
+      stepSentence(
+        t,
+        expectStep({ matcher: "ai", args: { prompt: "x" }, frames }),
+      ),
+    ).toBe("AI 断言：x");
+  });
+});

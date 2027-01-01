@@ -340,6 +340,34 @@ export function isVisualStepRow(
   );
 }
 
+/**
+ * 快照步是不是 ai 断言步（isAiAssertStep 的快照信源单份，批 4）：
+ * 详情页步骤清单（step-list，按快照排——没有结果行可作兜底）也用它。
+ */
+export function isAiExpectStep(step: UitestStep | undefined): boolean {
+  return step?.kind === "expect" && step.matcher === "ai";
+}
+
+/**
+ * ai 断言行判定（批 4 AJ28，双信源——与 isVisualStepRow 同构）：步快照
+ * matcher=ai 首选；快照缺失/解析失败时 detail 前缀兜底（core runner 的
+ * AI_ASSERT_DETAIL_PREFIX——与视觉步一样锚文案字面量，不引 runner 的
+ * 运行时导出）。
+ */
+export function isAiAssertStep(
+  step: UitestStepRow,
+  capture: UitestStep | undefined,
+): boolean {
+  if (isAiExpectStep(capture)) {
+    return true;
+  }
+  return (
+    step.stepKind === "expect" &&
+    step.detail !== null &&
+    step.detail.startsWith("[AI 断言]")
+  );
+}
+
 /** diff 率解析（detail 文案锚「视觉基线不一致：diff 25% > 阈 2%」）：
  *  取 diff 值百分数文案，非视觉失败步 detail 不命中返回 null */
 export function parseDiffRatio(detail: string | null): string | null {
@@ -347,6 +375,29 @@ export function parseDiffRatio(detail: string | null): string | null {
   const m = detail.match(/diff\s+([\d.]+%)/);
   return m ? m[1] : null;
 }
+
+/** 视觉复核三态（AI 判定批 2，AJ17）：v24 列 reviewStatus 的三个落列值
+ *  （主进程侧单份在 uitest-ai-model 的 UitestVisionVerdict；行协议上是
+ *  string——这里给展示面的判读收窄单份） */
+export type UitestReviewStatus = "agrees" | "disagrees" | "undetermined";
+
+/** reviewStatus 判读（AJ17）：只有三个落列值算已复核——null / undefined /
+ *  别的字符串都按未复核处理，展示面不渲染任何复核元素（运行页保持安静） */
+export function isUitestReviewStatus(
+  status: string | null | undefined,
+): status is UitestReviewStatus {
+  return (
+    status === "agrees" || status === "disagrees" || status === "undetermined"
+  );
+}
+
+/** 三态的展示文案键（截图 tab 的徽标与步骤详情的 Fact 同用一份；批 4 的
+ *  报告面沿用同一组键） */
+export const REVIEW_STATUS_TEXT_KEY: Record<UitestReviewStatus, string> = {
+  agrees: "uitest:aiReview.statusAgrees",
+  disagrees: "uitest:aiReview.statusDisagrees",
+  undetermined: "uitest:aiReview.statusUndetermined",
+};
 
 /** 状态色点（passed 绿 / failed|error 红 / skipped 灰；error 与 failed 同
  *  红系照 StatusPill 先例（两者都是 destructive 一色），文案/图标区分；主题规则

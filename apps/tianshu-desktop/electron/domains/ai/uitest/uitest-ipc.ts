@@ -16,7 +16,8 @@
  *   在 uitest-ipc-runs.ts，详情页四个（uitest:caseVersions / caseVersionGet
  *   / caseRollback / harList，DR 批3 Task 5）在 uitest-ipc-case-detail.ts，
  *   概览一个（uitest:overview，DR 批4 Task 3）在 uitest-ipc-overview.ts，
- *   都由本文件末尾转调注册；
+ *   失败诊断一个（uitest:aiDiagnose，AI 判定批 3 AJ18）在
+ *   uitest-ipc-diagnose.ts，都由本文件末尾转调注册；
  *   handleUser userId）：
  *   CRUD 直通
  *   repo（caseCreate 多收目录与优先级两个可选键，DR 批1 Task 5 / DR67——目录
@@ -44,6 +45,14 @@
  *   uitest:stepFinished，运行结束（成败或重放中断）清表；runGet 在 run
  *   仍 running 且内存表里有行时用内存行顶替库里的步骤行（截图与 diff
  *   跑完落库才有——落库口径不动，裁定 B3-1）；
+ *   AI 判定批 4（AJ27，spec 2026-12-31-uitest-llm-judgment §5.4）：
+ *   replayCase 装配 AI 断言 judge（expect matcher=ai 步的判定端口——
+ *   makeUitestJudge 三态：总闸关恒 fail 指引 / 总闸开 assertModelId 真
+ *   模型链 / unavailable 恒 fail 指引带原因；E2E env 注入缝
+ *   TIANSHU_E2E_AI_JUDGE_RESPONSE 优先于总闸），每 replayCase 装配一次
+ *   注入 runTestSteps opts.judge；uitest-tools 的 save_case 验证重放同
+ *   语义经 installUitestTools 的 makeJudge deps 注入（该模块图不引
+ *   prisma）；
  *   uitest:setBaseline（三期 R29①）：视觉步「设为新基线」——校验 run→用例
  *   归属 + 视觉步判定（快照对位 expect matcher:screenshot，双层 gating 的
  *   IPC 侧）后复制该步视口 actual 覆盖基线；createRun 后落库中断
@@ -88,6 +97,7 @@ import {
   parseCaseConfig,
   parseSteps,
   runTestSteps,
+  stepsHaveAiExpect,
   type PlaywrightPageLike,
   type UitestCaseConfig,
   type UitestNetMock,
@@ -123,6 +133,7 @@ import {
   requirePriority,
 } from "./ipc-args";
 import UitestRepo from "./uitest.repo";
+import { makeUitestJudge } from "./uitest-ai-model";
 import { CONTEXT_VIEWPORT, UitestHost } from "./uitest-browser";
 import { sanitizeSpecSaveName } from "./spec-save";
 import { readUploadFiles } from "./upload-pick";
@@ -138,6 +149,7 @@ import { registerUitestBatchIpc } from "./uitest-ipc-batch";
 import { registerUitestRunsIpc } from "./uitest-ipc-runs";
 import { registerUitestCaseDetailIpc } from "./uitest-ipc-case-detail";
 import { registerUitestOverviewIpc } from "./uitest-ipc-overview";
+import { registerUitestDiagnoseIpc } from "./uitest-ipc-diagnose";
 import type { BatchProgressEvent } from "./case-batch-run";
 import {
   resolveStorageState,
@@ -162,6 +174,10 @@ import {
 } from "./recorder/recorder-host";
 import { readUitestLocale } from "./uitest-locale";
 import { clearLiveSteps, pushLiveStep, readLiveSteps } from "./live-steps";
+// AJ15（批 2）：复核派发直传的步结果行契约——type-only（编译期擦除，
+// 闸关时连 uitest-review 模块都不加载的零成本不变式不受影响；该模块不
+// import 本文件，无环）
+import type { UitestRunStepRow } from "./uitest-review";
 
 const nodeRequire = createRequire(import.meta.url);
 
@@ -275,7 +291,9 @@ export function uitestHost(): UitestHost {
  *  运行进度 uitest:batchProgress（载荷 BatchProgressEvent：started /
  *  finished / done 三相）同样复用本函数面；DR 批3 Task 4 起逐步结果
  *  uitest:stepFinished（载荷 {runId, caseId}，每条步骤结果推进内存表后
- *  广播一次）同复用——通道联合与 payload 联合同步扩 */
+ *  广播一次）同复用——通道联合与 payload 联合同步扩；批 2 Task 2（AJ15）
+ *  起复核完成广播 uitest:reviewUpdated（载荷 {runId, caseId} 复用
+ *  stepFinished 的现成臂——通知面，通道联合同步扩；白名单登记在 Task 3） */
 function sendScreencastFrame(
   channel:
     | "uitest:screencastFrame"
@@ -285,7 +303,8 @@ function sendScreencastFrame(
     | "uitest:recordStep"
     | "uitest:recordStatus"
     | "uitest:pickResult"
-    | "uitest:batchProgress",
+    | "uitest:batchProgress"
+    | "uitest:reviewUpdated",
   payload:
     | { sessionId?: number; runId?: number; jpegBase64: string }
     | { runId: number; caseId: number }
@@ -415,6 +434,12 @@ export function installUitestTools(): void {
       // locale 现读面（locale 功能批）：uitest_open/save_case 开 context 前
       // 现读现传（同 replayCase/recordStart 一源）
       resolveLocale: currentUitestLocale,
+      // 批 4（AJ27）：save_case 验证重放的 AI 断言 judge 装配——deps 注入
+      //（resolveLocale 同款先例：uitest-tools 模块图不引 prisma/langchain，
+      // 真装配在此闭包注入）；ai 步判定语义与 replayCase 同一份
+      // makeUitestJudge（总闸双态 + assertModelId + E2E env 注入缝都在里面）
+      makeJudge: (userId, caseId, caseRow) =>
+        makeUitestJudge(userId, caseId, caseRow, { db: prisma }),
     }),
   );
 }
@@ -652,6 +677,17 @@ interface ReplayRunSummary {
   error: string | null;
 }
 
+/** AJ15（批 2）：executeOnce 的内层返回——摘要与步结果行平行外透
+ *  （摘要形状不动：replayCase 返回面契约零变化）；行是 persist 段写列
+ *  的同一批内存行（executeOnce 内 tee 捕获，见 persist 调用处注释），
+ *  在选组逻辑里与摘要成对覆盖/保留——bestSteps 即最终保留 run 的步
+ *  结果行，复核派发直传它们（AJ9 签名：编排不查步表；重试轮与 dataset
+ *  其他轮的行不在其中，天然不复核，裁定 6） */
+interface ReplayOnceResult {
+  summary: ReplayRunSummary;
+  steps: UitestRunStepRow[];
+}
+
 /**
  * uitest:runCase 的 HAR 回放入参解析（DR 批3 Task 3，DR46 / DR67）：两个入参
  * （harReplayPath 路径形态——桌面 E2E 在用；harName 文件名形态——渲染层
@@ -763,6 +799,11 @@ export async function replayCase(
      *  harToNetMocks 转 netMocks 并入（不写回用例 configJson）；
      *  Task 7 E2E 消费 */
     harReplayPath?: string;
+    /** AJ15（批 2，裁定 7）：视觉复核派发闸——缺省 true（页面单跑与
+     *  手动批量 uitest:runMany 自然继承）；automation 定时批传 false
+     *  显式关（无人值守不消耗模型额度）；false 时收口零复核、连
+     *  uitest-review 模块都不加载 */
+    aiReview?: boolean;
   } = {},
 ): Promise<ReplayRunSummary> {
   const row = await UitestRepo.getCase(caseId, userId);
@@ -802,6 +843,21 @@ export async function replayCase(
   // 不受此限）：首 run 的 executeOnce 消费置 false，后续 run 只发事件帧
   // 不开 CDP 流
   let screencastPending = observe;
+  // 批 4（AJ27）：AI 断言 judge 装配——总闸与模型解析都在 makeUitestJudge
+  // 内部（本函数不重复判闸，见其 doc 注释三态）；每 replayCase 装配一次
+  // （datasets 各轮与 retry 各 attempt 共用同一 judge——闸与模型在单次
+  // 重放内不翻转）。懒装配：只有含 ai 步的用例才装（judge 只被
+  // matcher:"ai" 步消费——无 ai 步的用例装它是白费总闸/模型两次 prisma
+  // 读，也会破坏「aiReview:false 时 replayCase 不读总闸」的既有 AJ15
+  // 断言语义）。恒 fail 指引 judge（总闸关/模型不可用）不抛错——ai 步
+  // fail 指引文案、不拦截整次重放（AJ27 advisory 语义）。谓词单份在
+  // core 的 stepsHaveAiExpect（批 4 顺手项 ③：递归含 loop/branch 子步
+  // ——runner 会执行嵌套 ai 步并消费同一份 opts.judge，装配条件覆盖到
+  // 嵌套形态；与 save_case 验证重放共用一份）
+  const hasAiStep = stepsHaveAiExpect(steps);
+  const judge = hasAiStep
+    ? await makeUitestJudge(userId, caseId, row, { db: prisma })
+    : undefined;
   /** 单 run 执行单元（createRun → 登录态/浏览器 → runTestSteps → 落库 →
    *  finishRun → 完成帧 → 摘要）：datasets 每行与 retry 每 attempt 各调
    *  一次（全新 run 行 + 全新 RUN_BUDGET_MS 预算）；基建面异常（登录态
@@ -813,7 +869,7 @@ export async function replayCase(
     datasetRow: Record<string, string> | undefined,
     datasetIndex: number | undefined,
     attempt: number,
-  ): Promise<ReplayRunSummary> => {
+  ): Promise<ReplayOnceResult> => {
     const run = await UitestRepo.createRun({
       caseId,
       triggerType: opts.triggerType ?? "replay",
@@ -913,6 +969,10 @@ export async function replayCase(
           // DR 批3 Task 3（DR75）：每步截图只有桌面的 replayCase 会传——
           // 用例配置开了（=== true）才落键，没开不落（选项对象逐键不变）
           ...(cfg?.stepScreenshots === true ? { stepScreenshots: true } : {}),
+          // 批 4（AJ27）：AI 断言端口注入——真 judge 或恒 fail 指引 judge
+          //（都在上方装配好的闭包里，形态即 core UitestAiJudge）；prompt
+          // 守/次数闸/异常重试在 core runner 的 runAiExpect 消费它
+          judge,
           // DR 批3 Task 4（DR30/DR33）：每条步骤结果产生即推进内存表并广播
           // uitest:stepFinished——同步回调，只做内存操作与 best-effort 广播
           //（不抛：core 把 onStep 抛错按运行级 error 处理）
@@ -949,8 +1009,28 @@ export async function replayCase(
             `uitest trace 落盘失败（不影响 run 结论）: ${describeCause(cause)}`,
           );
         }
+        // AJ15（批 2）：persist 段写列的同一批内存行 tee 捕获——复核派发
+        // 直传这些行（AJ9 签名直传，编排不查步表）。screenshotPath 的落盘
+        // 名（EN3 同 index 重复步的 occurrence 后缀）由
+        // persistUitestOutcomes 内部组装，不在此重复公式——经子类 tee
+        // recordStepResult 单源捕获，其余静态成员原样继承转发
+        // （saveStepScreenshot 照真写盘，行为逐字节不变）
+        const stepRows: UitestRunStepRow[] = [];
+        class UitestRepoTee extends UitestRepo {
+          static recordStepResult(
+            teeRunId: number,
+            o: Parameters<typeof UitestRepo.recordStepResult>[1],
+          ) {
+            stepRows.push({
+              stepIndex: o.stepIndex,
+              screenshotPath: o.screenshotPath ?? null,
+              diffImageRelPath: o.diffImageRelPath ?? null,
+            });
+            return super.recordStepResult(teeRunId, o);
+          }
+        }
         await persistUitestOutcomes(
-          UitestRepo,
+          UitestRepoTee,
           runId,
           results.outcomes,
           driver,
@@ -988,21 +1068,27 @@ export async function replayCase(
           status: results.status,
         });
         return {
-          id: runId,
-          status: results.status,
-          passedSteps,
-          failedSteps,
-          totalSteps: steps.length,
-          // EN16 批 6（D-i）：failed 终态回退失败步 detail——core runner 仅
-          // error 终态置 runError，failed（断言失败）文本在 outcomes 首个
-          // 失败步；run 行 error 列语义不动（finishRun 仍只在 results.error
-          // 有值时落库）
-          error:
-            results.error ??
-            (results.status === "failed"
-              ? (results.outcomes.find((o) => o.status === "failed")?.detail ??
-                null)
-              : null),
+          summary: {
+            id: runId,
+            status: results.status,
+            passedSteps,
+            failedSteps,
+            totalSteps: steps.length,
+            // EN16 批 6（D-i）：failed 终态回退失败步 detail——core runner 仅
+            // error 终态置 runError，failed（断言失败）文本在 outcomes 首个
+            // 失败步；run 行 error 列语义不动（finishRun 仍只在 results.error
+            // 有值时落库）
+            error:
+              results.error ??
+              (results.status === "failed"
+                ? (results.outcomes.find((o) => o.status === "failed")
+                    ?.detail ?? null)
+                : null),
+          },
+          // AJ15（批 2）：本 run 的步结果行（tee 捕获的 persist 写列行）
+          // 随摘要平行外透——不进摘要形状（返回面契约零变化），在下方
+          // 选组逻辑里与摘要成对跟随
+          steps: stepRows,
         };
       } finally {
         // 观察流随 run 收口（R21：执行完 stop）——先断 CDP 帧流再关 context
@@ -1065,32 +1151,80 @@ export async function replayCase(
     : [undefined];
   const retry = cfg?.retryCount ?? 0;
   let best: ReplayRunSummary | null = null;
+  // AJ15（批 2）：best 的平行变量——最终保留 run 的步结果行（tee 捕获的
+  // persist 写列行），与 best 在下方选组逻辑里成对覆盖/保留（复核派发
+  // 直传，AJ9 签名——编排不查步表）
+  let bestSteps: UitestRunStepRow[] = [];
   for (const [i, datasetRow] of rows.entries()) {
     const datasetIndex = hasDatasets ? i + 1 : undefined;
     let datasetResult: ReplayRunSummary | null = null;
+    // datasetResult 的平行变量（同上成对——先到先得 / 重试成功覆盖首跑 /
+    // 选组覆盖三处同步跟随）
+    let datasetSteps: UitestRunStepRow[] = [];
     for (let attempt = 0; attempt <= retry; attempt++) {
-      const r = await executeOnce(datasetRow, datasetIndex, attempt + 1);
+      const once = await executeOnce(datasetRow, datasetIndex, attempt + 1);
+      // AJ15（批 2）：executeOnce 返回 { summary, steps }（见其接口注释）
+      const r = once.summary;
       // EN16 批 6（D-i 补值后）：failed 重试轮 error 已非空（摘要组装点
       // 回退失败步 detail），retry 前缀链对 failed 轮同样生效——留痕增强
       // 非回归（现款仅 error 轮带前缀）
       if (attempt > 0 && r.error !== null) {
         r.error = `[retry 第${attempt + 1}次] ${r.error}`;
       }
-      if (datasetResult === null) datasetResult = r;
+      if (datasetResult === null) {
+        datasetResult = r;
+        datasetSteps = once.steps;
+      }
       if (r.status === "failed" && attempt < retry) continue; // failed 重试（error 不进此支）
       if (r.status !== "failed" && datasetResult.status === "failed") {
         datasetResult = r; // 重试成功覆盖首跑
+        datasetSteps = once.steps;
       }
       break; // 成功 / error（不重试）/ failed 重试耗尽——任一终态收口本 dataset
     }
-    if (best === null) best = datasetResult;
-    else if (
+    if (best === null) {
+      best = datasetResult;
+      bestSteps = datasetSteps;
+    } else if (
       datasetResult !== null &&
       datasetResult.status === "failed" &&
       best.status !== "error"
     ) {
       best = datasetResult; // failed 组覆盖前面的 passed 组：多组都失败取最后一组；best 是 error（首组）时上面已拦，保持首组
+      bestSteps = datasetSteps;
     }
+  }
+  // AJ15（批 2）：收口后异步派发视觉复核——只挂最终保留 run（best.id，
+  // 裁定 6——重试轮与 dataset 其他轮的行不在 bestSteps 里，天然不复核）；
+  // 用例闸在此查（cfg 在手），全局总闸与在途锁在编排内查（纵深防御）；
+  // 动态 import 保证闸关时零模块加载（uitest-ipc.test 的 langchain import
+  // 成本不增加）；广播跟派发点走（sendScreencastFrame 是本文件私有，编排
+  // 模块不得反向 import——见其头注释）。advisory 不翻 pass/fail（A1——
+  // 编排只经 repo 的 updateStepReview 落两列）；复核是 fire-and-forget，
+  // 失败只 Log.warn 不外抛不重试。
+  if (best && opts.aiReview !== false && cfg?.ai?.review?.enabled === true) {
+    const reviewedRunId = best.id;
+    void import("./uitest-review")
+      .then((m) =>
+        m.reviewRunVisualDiffs(userId, {
+          runId: reviewedRunId,
+          caseId,
+          // 最终保留结果的步结果行——persist 段写列所用同一批内存行
+          //（tee 捕获直传，AJ9 签名——编排不再查步表）
+          steps: bestSteps,
+        }),
+      )
+      .then(() => {
+        sendScreencastFrame("uitest:reviewUpdated", {
+          runId: reviewedRunId,
+          caseId,
+        });
+      })
+      .catch((cause: unknown) => {
+        Log.warn(
+          `uitest AI 视觉复核未完成（runId ${reviewedRunId}）: ${describeCause(cause)}`,
+        );
+      });
   }
   return best!;
 }
@@ -1110,7 +1244,9 @@ export async function replayCase(
  *  registerUitestCaseDetailIpc——详情页四通道 caseVersions / caseVersionGet
  *  / caseRollback / harList 在 uitest-ipc-case-detail；DR 批4 Task 3 起末尾
  *  另调 registerUitestOverviewIpc——概览通道 uitest:overview 在
- *  uitest-ipc-overview；通道计数照实况数，见裁定 9） */
+ *  uitest-ipc-overview；AI 判定批 3 起末尾另调 registerUitestDiagnoseIpc
+ *  ——失败诊断通道 uitest:aiDiagnose 在 uitest-ipc-diagnose（编排在
+ *  uitest-diagnose）；通道计数照实况数，见裁定 9） */
 export function registerUitestIpc(
   registry: ConnectionRegistry = serverConnections,
 ): void {
@@ -1658,14 +1794,47 @@ export function registerUitestIpc(
 
   /** 发布（R61/R85 三态）：getCase → 前置拒发（storageStateRelPath 用例
    *  永久拒发——legacy 登录态不可携带，R85 文案引导重录铸凭据；
-   *  credentialId 用例 carry=false 维持 R62 拒发；空 baseUrl → R62）→
-   *  携带流（缺省 carry=true）：getCredentialPlaintext 解封 → vault/upload
-   *  上传（名字=teamCredentialName ?? 本地凭据名——按名 upsert 团队侧）
-   *  → publish 载荷 +credentialRef；无凭据用例载荷恰六字段（configJson
-   *  为 EN1 工程版批 1 第六字段，nullable 直传——旧 server 无 whitelist
+   *  credentialId 用例 carry=false 维持 R62 拒发；空 baseUrl → R62；AI
+   *  判定批 4（AJ30）导出闸——含 loop/branch 子步遍历里 ai 断言步缺
+   *  prompt 拒发，三处守之一）→ 携带流（缺省 carry=true）：
+   *  getCredentialPlaintext 解封 → vault/upload 上传（名字=
+   *  teamCredentialName ?? 本地凭据名——按名 upsert 团队侧）→ publish
+   *  载荷 +credentialRef；无凭据用例载荷恰六字段（configJson 为 EN1
+   *  工程版批 1 第六字段，nullable 直传——旧 server 无 whitelist
    *  静默忽略不拒收，Task 0 兼容定案）→ attachCentral 回填 centralId
    *  （回填不经 updateCase——patch 白名单无此键且 R69 方向相反）。
    *  blob 明文只在主进程内存（R77——不落渲染层返回值/日志） */
+  /** AJ30 导出闸（AI 判定批 4 三处守之一；编辑器闸在渲染层 step-forms 的
+   *  EXPECT_REQUIRED_KEYS.ai、驱动侧在 core runner 的 runAiExpect）：含
+   *  loop / branch 子步的平铺遍历里有没有缺 prompt 的 ai 断言步（缺键或
+   *  纯空白都拦——与驱动侧同口径）——有返回错误文案，无返回 null */
+  function aiPromptGate(steps: UitestStep[]): string | null {
+    const walk = (list: UitestStep[]): UitestStep[] =>
+      list.flatMap((step) => {
+        // 块子步字段名以 core schema 实况为准：loop 是 steps、branch 是
+        // then / else 两臂（同 walk 各自展开）
+        if (step.kind === "loop") return [step, ...walk(step.steps)];
+        if (step.kind === "branch") {
+          return [
+            step,
+            ...walk(step.then),
+            ...(step.else !== undefined ? walk(step.else) : []),
+          ];
+        }
+        return [step];
+      });
+    const missing = walk(steps).some(
+      (step) =>
+        step.kind === "expect" &&
+        step.matcher === "ai" &&
+        (typeof step.args.prompt !== "string" ||
+          step.args.prompt.trim().length === 0),
+    );
+    return missing
+      ? "AI 判定断言必须填写判定提示词（args.prompt）后再发布"
+      : null;
+  }
+
   handleUser(
     "uitest:casePublishToTeam",
     async (
@@ -1703,6 +1872,17 @@ export function registerUitestIpc(
         throw new Error("登录态用例待团队凭据线");
       }
       if (!row.baseUrl) throw new Error("请先补 baseUrl");
+      // AJ30 导出闸：发布前拦下缺 prompt 的 ai 断言步（见上方 aiPromptGate
+      // ——三处守之一）；stepsJson 解析失败受控报错（同 replayCase 的读侧
+      // 口径——发布不该把解析不了的步骤送进中心库）
+      let gateSteps: UitestStep[];
+      try {
+        gateSteps = parseSteps(row.stepsJson);
+      } catch (cause) {
+        throw new Error(`步骤快照解析失败: ${describeCause(cause)}`, { cause });
+      }
+      const gateError = aiPromptGate(gateSteps);
+      if (gateError !== null) throw new Error(gateError);
       let credentialRef: string | undefined;
       if (row.credentialId !== null) {
         const plaintext = await UitestRepo.getCredentialPlaintext(
@@ -2075,4 +2255,10 @@ export function registerUitestIpc(
   // 语句依次执行，归属过滤在 repo 的 SQL 里，入参校验与取数在
   // uitest-ipc-overview。不带 deps：「现在」取真实时钟
   registerUitestOverviewIpc();
+
+  // 失败诊断通道（uitest AI 判定批 3，AJ18，spec 2026-12-31-uitest-llm-judgment
+  // §5.3）：错误摘要卡「AI 解释」的通道面——归属 / caseId 防串 / running
+  // 拒绝在 uitest-ipc-diagnose，per-run 在途与三段 prompt 编排在
+  // uitest-diagnose（成功落列 testRun.diagnosisText、失败不落列）
+  registerUitestDiagnoseIpc();
 }

@@ -5,7 +5,10 @@
  *   读取失败占位文案）——读图件是 run-viewer/run-image 的 RunImage；
  * - 视觉步：默认只显示「实际」一张，切「基线」「差异」各只加载那一张
  *   （R-20）；开「并排」后有几张图摆几张；diff 率徽标与「设为新基线」
- *   （gating / 成功失效基线缓存 / 业务拒绝 toast 照三期 R29①）；
+ *   （gating / 成功失效基线缓存 / 业务拒绝 toast 照三期 R29①）；AI 复核
+ *   三态徽标与 reason 条（AI 判定批 2，AJ17：已复核——reviewStatus 三态
+ *   之一——的步才渲染，reason 非空才出 reason 条，未复核的步零复核元素
+ *   ——运行页保持安静）；
  * - 没有截图的步（DR31；DR 批3 Task 14 / DR73）按三种出：运行中——「运行结束后
  *   可以查看这一步的截图」（不说成结论：内存行没有图，跑完落库才有；终审修复波
  *   V-05：只对跑完会有图的步说——开了「每步截图」、失败的步落整页图、视觉步恒有
@@ -325,6 +328,61 @@ describe("ScreenshotTab 视觉步（迁自 600 / 625 / 632 / 641 / 653 / 660 / 6
     expect(screen.queryByTestId("run-step-diff")).toBeNull();
     expect(screen.queryByTestId("run-step-diff-badge")).toBeNull();
     expect(screen.getByTestId("run-step-set-baseline")).toBeTruthy();
+  });
+});
+
+describe("ScreenshotTab 视觉步的 AI 复核三态徽标与 reason 条（AI 判定批 2，AJ17）", () => {
+  it("已复核的步：徽标出三态文案（agrees），图行下出「AI 复核」前缀的 reason 条", () => {
+    renderTab(
+      visualGroup("failed", {
+        reviewStatus: "agrees",
+        reviewText: "两张图左上角的文字都不同，但每次刷新都在变",
+      }),
+    );
+    expect(screen.getByTestId("run-step-review-badge").textContent).toBe(
+      "AI 复核：疑似真实回归",
+    );
+    expect(screen.getByTestId("run-step-review-text").textContent).toBe(
+      "AI 复核：两张图左上角的文字都不同，但每次刷新都在变",
+    );
+  });
+
+  it("三态文案各自上屏（disagrees / undetermined）；reason 非空才出 reason 条", () => {
+    const { unmount } = renderTab(
+      visualGroup("failed", { reviewStatus: "disagrees" }),
+    );
+    expect(screen.getByTestId("run-step-review-badge").textContent).toBe(
+      "AI 复核：疑似动态内容误报",
+    );
+    // 这条只有状态没有 reason——不出 reason 条
+    expect(screen.queryByTestId("run-step-review-text")).toBeNull();
+    unmount();
+    renderTab(visualGroup("failed", { reviewStatus: "undetermined" }));
+    expect(screen.getByTestId("run-step-review-badge").textContent).toBe(
+      "AI 复核：无法判断",
+    );
+  });
+
+  it("AJ17 运行页安静：未复核（缺字段 / 显式 null）的步不出任何复核元素", () => {
+    const { unmount } = renderTab(visualGroup("failed"));
+    expect(screen.queryByTestId("run-step-review-badge")).toBeNull();
+    expect(screen.queryByTestId("run-step-review-text")).toBeNull();
+    unmount();
+    renderTab(visualGroup("failed", { reviewStatus: null, reviewText: null }));
+    expect(screen.queryByTestId("run-step-review-badge")).toBeNull();
+    expect(screen.queryByTestId("run-step-review-text")).toBeNull();
+  });
+
+  it("reviewText 空串：徽标照常、不出悬空的「AI 复核：」前缀 reason 条（终审 M1）", () => {
+    // 合法 JSON 但 reason 非字符串等路径会落 ""（uitest-ai-model 的
+    // parseVisionVerdict）——空串不出 reason 条，防悬空前缀
+    renderTab(
+      visualGroup("failed", { reviewStatus: "undetermined", reviewText: "" }),
+    );
+    expect(screen.getByTestId("run-step-review-badge").textContent).toBe(
+      "AI 复核：无法判断",
+    );
+    expect(screen.queryByTestId("run-step-review-text")).toBeNull();
   });
 });
 

@@ -7,8 +7,9 @@
  * iframe 段翻成「按 ref」、路径 O 加「按 ref」场景并把嵌套夹具换跨站；
  * PA 批 4a Task 3 增路径 P；PA 批 5 Task 4 增路径 Q / R；PA 批 5 补充修复
  * 增路径 S；DR 批1 Task 4 修复轮 1 增路径 T；DR 批2 Task 3 增路径 U；
- * DR 批3 Task 6 增路径 V；DR 批4 Task 5 增路径 W）：
- * 真浏览器端到端验证——单进程跑完二十三条路径，退出码即结果：
+ * DR 批3 Task 6 增路径 V；DR 批4 Task 5 增路径 W；AI 判定批 4 收口
+ * Task 4 增路径 X / Y）：
+ * 真浏览器端到端验证——单进程跑完二十五条路径，退出码即结果：
  * - 路径 A 全绿重放：本地测试页（点击计数/输入框/select/800ms 迟到按钮）
  *   上经 runTestSteps + makePlaywrightDriver 真跑九步，断言全 passed 且
  *   screenshot Buffer 带 PNG 魔数（顺带核实 page.screenshot 默认 PNG——
@@ -418,6 +419,31 @@
  *   例跑着时停止（{ cancelled: true }、结果 [passed, skipped]、进度三条、
  *   库里 F 一条 G 零条）、在途再发起被拒「已有批量运行在进行中」、不停
  *   跑完（进度恰五条、done 带 cancelled: false、再停回 { cancelled: false }）。
+ * - 路径 X AI 断言全链（AI 判定批 4 收口门，spec 2026-12-31
+ *   uitest-llm-judgment §5.4，AJ22-AJ30）：真 DB + 真 Chromium 上钉
+ *   aiAssert 全链——TIANSHU_E2E_AI_JUDGE_RESPONSE env 注入缝（T2 的
+ *   e2eJudgeResponse：合法 JSON 直回假 judge、优先于总闸不经模型）下
+ *   三腿：save_case 显式 steps 建用例（goto 测试页 + expect ai「页面标题
+ *   包含 e2e」）+ 同步验证重放（真 UitestHost + 真 repo +
+ *   deps.makeJudge 注入——installUitestTools 同款闭包）假 judge pass
+ *   全过（2/2）；uitest:runCase 通道重放全链 passed——ai 步行 detail
+ *   「[AI 断言] 页面符合预期」（runGet 步行与 testStepResult 库行同面）
+ *   + 快照里的 ai 步带 prompt（步骤清单「AI 断言」徽标的数据源）；总闸
+ *   关（option 缺席=关）+ 无 env → 恒 fail 指引 judge：ai 步 failed 固定
+ *   文案、run failed（AJ27 advisory——不拦截整次重放）。次数闸支线
+ *   （31 步 ai 用例第 31 步 fail 指明上限）按计划授权取舍由 core 单测
+ *   钉（runner.test.ts「次数闸」）——E2E 只钉主链。
+ * - 路径 Y 视觉复核链（AI 判定批 4 补路径，spec §5.2，AJ9-AJ17）：真
+ *   DB + 真 Chromium 上钉复核全链——用例开 ai.review.enabled
+ *   （caseUpdate 写 configJson）+ 总闸开（option 行真写）+ 视觉步首跑
+ *   捕获基线（路径 E 同款链）→ 换页面版本二跑制造 diff（failed +
+ *   diffImageRelPath 入库）→ TIANSHU_E2E_AI_REVIEW_RESPONSE env 注入缝
+ *   （本批补在 uitest-review.ts 的 e2eReviewResponse——模型解析之前、
+ *   双闸之后，env 只替模型调用不替闸判定；E2E 临时数据根无模型行，
+ *   无缝则模型解析必 unavailable 跳过）→ 假复核 agrees「真实回归」落列
+ *   （runGet 步行与库行同面）+ 假窗口捕获 uitest:reviewUpdated 广播
+ *   {runId, caseId}（runCase 收口后复核异步派发——waitUntil 等到）；
+ *   advisory 不翻 pass/fail：复核后 run 行仍 failed、步仍 failed。
  *
  * 运行：npm run test:e2e:uitest（node 原生 types，文件名无 .test. 段不进
  * vitest 常规集）。与 server e2e-smoke（tests/ai/console/e2e-smoke.ts）的
@@ -13556,6 +13582,413 @@ async function runPathW(pathDWorkspaceId: number): Promise<void> {
   }
 }
 
+// —— 路径 X / Y：AI 判定战线收口门（spec 2026-12-31-uitest-llm-judgment，
+// 批 4 Task 4——AJ22-AJ30 aiAssert 全链 X / AJ9-AJ17 复核链 Y）真 DB +
+// 真 Chromium + env 注入假模型；为什么需要假模型：E2E 临时数据根没有
+// provider/model 行，judge 与复核的模型解析必走 unavailable——注入缝替的
+// 只是模型调用，闸判定 / 步骤执行 / 落库 / 广播全真 ——
+
+/** 路径 X 用例名（保存后按名查回用例行） */
+const PATH_X_NAME = "e2e AI判定-aiAssert 全链";
+/** 路径 X 的 ai 断言步 prompt（runner 透传进 judge 入参——E2E 断言
+ *  透传形态；判定真假无语义：judge 是 env 假回包） */
+const PATH_X_PROMPT = "页面标题包含 e2e";
+/** 路径 X 的假 judge 回包（T2 的 TIANSHU_E2E_AI_JUDGE_RESPONSE 环境注入
+ *  缝——uitest-ai-model.ts e2eJudgeResponse：在场合法 JSON 直回假 judge、
+ *  优先于总闸不经模型；非法 JSON 当缺席走正常链） */
+const PATH_X_JUDGE_RESPONSE = JSON.stringify({
+  verdict: "pass",
+  reason: "页面符合预期",
+});
+/** 路径 X 主链 ai 步的 detail 期望（runner 的 [AI 断言] 前缀 + 假 judge
+ *  reason——pass/fail 都带前缀，AJ28 计划期裁定） */
+const PATH_X_PASS_DETAIL = "[AI 断言] 页面符合预期";
+/** 总闸关恒 fail 指引的 detail 期望（makeUitestJudge 固定文案 + [AI 断言]
+ *  前缀——AJ27/裁定 15：不装配 undefined、零模型调用） */
+const PATH_X_GATE_CLOSED_DETAIL =
+  "[AI 断言] AI 断言总闸未开启：设置 → UI 测试 → AI 判定辅助";
+
+/** 路径 Y 用例名 */
+const PATH_Y_NAME = "e2e AI判定-复核链";
+/** 路径 Y 的假复核回包（本批补的环境注入缝——uitest-review.ts
+ *  e2eReviewResponse：TIANSHU_E2E_AI_REVIEW_RESPONSE 在场合 JSON 假
+ *  invoke 直回、模型解析之前双闸之后；非法当缺席走正常链） */
+const PATH_Y_REVIEW_RESPONSE = JSON.stringify({
+  verdict: "agrees",
+  reason: "真实回归",
+});
+/** 等复核完成广播的预算（runCase 收口后复核异步派发——动态 import +
+ *  双闸读 + 读图 + 假 invoke + 落列全程后台；真机毫秒级，预算给宽） */
+const PATH_Y_REVIEW_WAIT_MS = 8_000;
+
+/** uitest:runCase 的回包摘要（replayCase 返回面 ReplayRunSummary 的裁剪） */
+interface PathXYRunSummary {
+  id: number;
+  status: "passed" | "failed" | "error";
+  passedSteps: number;
+  failedSteps: number;
+  totalSteps: number;
+  error: string | null;
+}
+/** uitest:runGet 回包的步骤行（testStepResult 库行面——AI 断言 detail 与
+ * 复核结论条两路径共用的数据源） */
+interface PathXYStepRow {
+  stepIndex: number;
+  status: string;
+  detail: string | null;
+  diffImageRelPath: string | null;
+  reviewStatus: string | null;
+  reviewText: string | null;
+}
+/** uitest:runGet 回包（getRunWithSteps 的形状裁剪） */
+interface PathXYRunDetail {
+  run: {
+    id: number;
+    caseId: number;
+    status: string;
+    stepsSnapshotJson: string | null;
+  };
+  steps: PathXYStepRow[];
+}
+
+/**
+ * 路径 X 主体：真 DB + 真 Chromium 上钉 AI 断言全链——env 假 judge 下三腿：
+ * ①save_case 显式 steps 建用例 + 同步验证重放（真 UitestHost + 真 repo +
+ * deps.makeJudge 注入——T2 的接线在 installUitestTools 同款闭包）假
+ * judge pass 全过；②uitest:runCase 通道重放全链 passed——ai 步行
+ * detail [AI 断言] 前缀 + reason（runGet 的 steps 与库行同面）+ 快照里
+ * 的 ai 步带 prompt（步骤清单徽标的数据源）；③总闸关（缺席=关）+
+ * 无 env → 恒 fail 指引 judge：ai 步 failed 固定文案、run failed（AJ27
+ * advisory——不拦截整次重放）。次数闸支线（AJ26：31 步 ai 用例第
+ * 31 步 fail 指明上限）按 brief 计划授权取舍：core 单测已钉
+ * （runner.test.ts「次数闸：AI_ASSERT_MAX_PER_RUN=30」），E2E 只钉主链
+ * ——31 步用例的构建与真浏览器执行时长与主链不成比例。
+ */
+async function runPathX(
+  workspaceId: number,
+  host: UitestHost,
+  pageUrl: string,
+  workDir: string,
+): Promise<void> {
+  const { prisma, call } = await makeRegisteredCaller(workspaceId);
+  const { makeUitestTools } =
+    await import("../../../electron/domains/ai/uitest/uitest-tools.ts");
+  const { makeUitestJudge } =
+    await import("../../../electron/domains/ai/uitest/uitest-ai-model.ts");
+  const { default: UitestRepo } =
+    await import("../../../electron/domains/ai/uitest/uitest.repo.ts");
+  const {
+    appDataHome,
+    uitestBaselinesDir,
+    uitestHarDir,
+    uitestStorageStatesDir,
+  } = await import("../../../electron/commons/paths.ts");
+  // env 注入缝先开——save_case 验证重放与 uitest:runCase 两腿都吃它
+  process.env.TIANSHU_E2E_AI_JUDGE_RESPONSE = PATH_X_JUDGE_RESPONSE;
+  // 生产装配同款接线（installUitestTools）：真 repo + 真目录 + 真宿主；
+  // 本路径步骤无视觉步，baselines/har/shots 不触写盘——传真目录保接线
+  // 形态。makeJudge 同款闭包注入真 prisma（env 缝在 makeUitestJudge 内
+  // 部第 0 步短路——读不到总闸读不到模型）
+  const tools = makeUitestTools({
+    host,
+    repo: UitestRepo,
+    shotsRootDir: appDataHome,
+    storageStatesDir: uitestStorageStatesDir,
+    baselinesDir: uitestBaselinesDir,
+    harDir: uitestHarDir,
+    makeJudge: (uid, caseId, caseRow) =>
+      makeUitestJudge(uid, caseId, caseRow, { db: prisma }),
+  });
+  // 工具直调上下文（路径 C 同形：显式 steps 的会话语境；workspacePath
+  // 给审计/备份面——save_case 只读 workspaceId/userId）
+  const ctx: ToolContext = {
+    workspacePath: workDir,
+    sessionId: 31,
+    userId: PATH_D_UID,
+    workspaceId,
+  };
+  const runTool = makeToolRunner(tools as ToolDefinition<never>[], ctx);
+  try {
+    await runTool("uitest_open", { url: pageUrl });
+    // ① save_case 显式 steps：建用例 + 同步验证重放（env 假 judge pass）
+    const saveMsg = await runTool("uitest_save_case", {
+      name: PATH_X_NAME,
+      steps: [
+        { kind: "goto", url: pageUrl },
+        { kind: "expect", matcher: "ai", args: { prompt: PATH_X_PROMPT } },
+      ],
+    });
+    if (!saveMsg.includes("2/2 步通过") || !saveMsg.includes("状态 passed")) {
+      fail(
+        "路径X save_case 验证重放",
+        `回喂缺 2/2 通过/passed 文案：${saveMsg.slice(0, 300)}`,
+      );
+    }
+    const caseRow = await prisma.testCase.findFirst({
+      where: { name: PATH_X_NAME },
+      orderBy: { id: "desc" },
+      select: { id: true },
+    });
+    if (!caseRow) {
+      fail("路径X save_case 落库", `真库里无「${PATH_X_NAME}」保存行`);
+    }
+    // ② uitest:runCase 通道重放全链——假 judge pass、ai 步 detail 前缀
+    const run = await call<PathXYRunSummary>(
+      "uitest:runCase",
+      caseRow.id,
+      false,
+    );
+    if (
+      run.status !== "passed" ||
+      run.passedSteps !== 2 ||
+      run.totalSteps !== 2
+    ) {
+      fail(
+        "路径X runCase 全链",
+        `期望 passed 2/2 实为 ${run.status} ${run.passedSteps}/${run.totalSteps}（error=${run.error ?? "-"}）`,
+      );
+    }
+    const detail = await call<PathXYRunDetail | null>("uitest:runGet", run.id);
+    const aiStep = detail?.steps.find((s) => s.stepIndex === 1);
+    if (
+      !detail ||
+      detail.run.stepsSnapshotJson === null ||
+      aiStep === undefined ||
+      aiStep.status !== "passed" ||
+      aiStep.detail !== PATH_X_PASS_DETAIL
+    ) {
+      fail(
+        "路径X runCase 步行 detail",
+        `runGet 步行 status=${aiStep?.status} detail=「${aiStep?.detail ?? "-"}」（期望 passed「${PATH_X_PASS_DETAIL}」）`,
+      );
+    }
+    // 快照里的 ai 步（kind/matcher/prompt 原样）——步骤清单「AI 断言」
+    // 徽标的数据源（stepsSnapshotJson 喂步骤清单）
+    const snapshot = JSON.parse(detail.run.stepsSnapshotJson) as Array<{
+      kind?: string;
+      matcher?: string;
+      args?: { prompt?: unknown };
+    }>;
+    if (
+      snapshot[1]?.kind !== "expect" ||
+      snapshot[1]?.matcher !== "ai" ||
+      snapshot[1]?.args?.prompt !== PATH_X_PROMPT
+    ) {
+      fail(
+        "路径X 步骤快照",
+        `快照缺 ai 步（kind/matcher/prompt）：${detail.run.stepsSnapshotJson}`,
+      );
+    }
+    // 库行同面（真库上的 recordStepResult 落列）
+    const row = await prisma.testStepResult.findFirst({
+      where: { runId: run.id, stepIndex: 1 },
+    });
+    if (row?.status !== "passed" || row?.detail !== PATH_X_PASS_DETAIL) {
+      fail(
+        "路径X 落库行",
+        `testStepResult status=${row?.status} detail=「${row?.detail ?? "-"}」（期望 passed「${PATH_X_PASS_DETAIL}」）`,
+      );
+    }
+    // ③ 总闸关支线：无 env + option 缺席（=关）→ 恒 fail 指引 judge
+    //（advisory：ai 步 fail 固定文案、run failed——不拦截整次重放）
+    delete process.env.TIANSHU_E2E_AI_JUDGE_RESPONSE;
+    const gateRun = await call<PathXYRunSummary>(
+      "uitest:runCase",
+      caseRow.id,
+      false,
+    );
+    if (gateRun.status !== "failed" || gateRun.failedSteps !== 1) {
+      fail(
+        "路径X 总闸关重放",
+        `期望 failed 1 步实为 ${gateRun.status} ${gateRun.passedSteps}/${gateRun.totalSteps}（error=${gateRun.error ?? "-"}）`,
+      );
+    }
+    if (!gateRun.error?.includes("AI 断言总闸未开启")) {
+      fail(
+        "路径X 总闸关 run error",
+        `run.error 应含指引文案：${gateRun.error ?? "-"}`,
+      );
+    }
+    const gateRow = await prisma.testStepResult.findFirst({
+      where: { runId: gateRun.id, stepIndex: 1 },
+    });
+    if (
+      gateRow?.status !== "failed" ||
+      gateRow?.detail !== PATH_X_GATE_CLOSED_DETAIL
+    ) {
+      fail(
+        "路径X 总闸关指引",
+        `testStepResult status=${gateRow?.status} detail=「${gateRow?.detail ?? "-"}」（期望「${PATH_X_GATE_CLOSED_DETAIL}」）`,
+      );
+    }
+    pass(
+      "路径X AI 断言全链（env 假 judge）",
+      `TIANSHU_E2E_AI_JUDGE_RESPONSE 下三腿：save_case 验证重放 2/2 passed（真 UitestHost + 真 repo + deps.makeJudge 闭包注入）→ uitest:runCase 全链 passed、ai 步 detail「${PATH_X_PASS_DETAIL}」（runGet 步行与库行同面）+ 快照 ai 步带 prompt「${PATH_X_PROMPT}」（徽标数据源）→ 无 env + 总闸关（缺席=关）→ 恒 fail 指引：ai 步 failed「${PATH_X_GATE_CLOSED_DETAIL}」、run failed（次数闸 31 步支线按计划授权由 core 单测钉——runner.test.ts）`,
+    );
+  } finally {
+    delete process.env.TIANSHU_E2E_AI_JUDGE_RESPONSE;
+  }
+}
+
+/**
+ * 路径 Y 主体：真 DB + 真 Chromium 上钉视觉复核全链——用例开
+ * ai.review.enabled（caseUpdate 写 configJson——caseCreate 不收
+ * configJson，路径 V 同款两步）+ 总闸开（option 行真写）+ 视觉步首跑
+ * 捕获基线（路径 E 同款链）→ 换页面版本二跑制造 diff（failed +
+ * diffImageRelPath 入库）→ env 假复核（TIANSHU_E2E_AI_REVIEW_RESPONSE）
+ * → runGet 断言 diff 步 reviewStatus=agrees + reviewText 落库 + 假窗口
+ * 捕获 uitest:reviewUpdated 广播 {runId, caseId}（runCase 收口后复核
+ * 异步派发——fire-and-forget，waitUntil 等到）。advisory 不翻
+ * pass/fail：复核后 run 行仍 failed、步仍 failed（A1）。复核落列前
+ * 先等广播：广播在编排 resolve 之后发，等到了即落列已写（DB 断言在
+ * 广播之后零竞态）。
+ */
+async function runPathY(workspaceId: number): Promise<void> {
+  const { prisma, call } = await makeRegisteredCaller(workspaceId);
+  // 总闸开：option 行真写（路径 M 直插同款；缺席=关，行在场 enabled=true
+  //——闸判定读的是真 option 表，不 mock）
+  await prisma.option.create({
+    data: {
+      type: "app",
+      name: "uitestAiJudgment",
+      value: JSON.stringify({ enabled: true }),
+      userId: null,
+    },
+  });
+  // 可变被测页（路径 E 同款两版——闭包换值即「被测页变更」制造 diff）
+  let currentHtml = visualPageHtml(1);
+  const yServer = await startPageServer(() => currentHtml);
+  const yUrl = `http://127.0.0.1:${yServer.port}/`;
+  try {
+    // 用例：goto + expect screenshot（视觉步——首跑捕获基线、换版二跑
+    // 出 diff）；用例闸开（ai.review.enabled 经 caseUpdate 落 configJson）
+    const created = await call<{ id: number }>("uitest:caseCreate", {
+      workspaceId,
+      name: PATH_Y_NAME,
+      stepsJson: JSON.stringify([
+        { kind: "goto", url: yUrl },
+        { kind: "expect", matcher: "screenshot", args: {} },
+      ]),
+    });
+    await call("uitest:caseUpdate", created.id, {
+      configJson: JSON.stringify({ ai: { review: { enabled: true } } }),
+    });
+    // 一跑：无基线走捕获语义——passed、基线落盘（路径 E 同款链；本跑
+    // 无 diff 步 → 复核空候选跳过，但闸开时照样广播——按 runId 过滤）
+    const run1 = await call<PathXYRunSummary>(
+      "uitest:runCase",
+      created.id,
+      false,
+    );
+    if (run1.status !== "passed" || run1.passedSteps !== 2) {
+      fail(
+        "路径Y 首跑捕获",
+        `期望 passed 2/2 实为 ${run1.status} ${run1.passedSteps}/${run1.totalSteps}（error=${run1.error ?? "-"}）`,
+      );
+    }
+    // 二跑：换版 → 视觉步 failed + diff 步 → 复核派发（总闸开 + 用例闸
+    // 开 + env 假复核）——复核结论落列与广播都在假窗口里等得到
+    currentHtml = visualPageHtml(2);
+    process.env.TIANSHU_E2E_AI_REVIEW_RESPONSE = PATH_Y_REVIEW_RESPONSE;
+    const run2 = await captureUitestBroadcast(async (events) => {
+      const summary = await call<PathXYRunSummary>(
+        "uitest:runCase",
+        created.id,
+        false,
+      );
+      if (summary.status !== "failed" || summary.failedSteps !== 1) {
+        fail(
+          "路径Y 换版重放",
+          `期望 failed 1/2 实为 ${summary.status} ${summary.passedSteps}/${summary.totalSteps}（error=${summary.error ?? "-"}）`,
+        );
+      }
+      // 等 run2 的复核完成广播（一跑的空候选复核也广播——按 runId 过滤）
+      await waitUntil(
+        async () =>
+          events.some(
+            (event) =>
+              event.channel === "uitest:reviewUpdated" &&
+              (event.payload as { runId?: unknown }).runId === summary.id,
+          ),
+        PATH_Y_REVIEW_WAIT_MS,
+        "路径Y 复核链",
+        "没等到 uitest:reviewUpdated 复核完成广播",
+      );
+      // 广播载荷逐字（AJ15/AJ16：{runId, caseId}）
+      const broadcast = events.find(
+        (event) =>
+          event.channel === "uitest:reviewUpdated" &&
+          (event.payload as { runId?: unknown }).runId === summary.id,
+      );
+      deepStrictEqual(
+        broadcast?.payload,
+        { runId: summary.id, caseId: created.id },
+        "路径Y 复核链：reviewUpdated 广播载荷应恰是 {runId, caseId}（AJ15/AJ16）",
+      );
+      return summary;
+    });
+    // runGet：diff 步复核结论落列（advisory 不翻 pass/fail——步仍 failed）
+    const detail = await call<PathXYRunDetail | null>("uitest:runGet", run2.id);
+    const diffStep = detail?.steps.find((s) => s.stepIndex === 1);
+    if (
+      !diffStep ||
+      diffStep.status !== "failed" ||
+      diffStep.diffImageRelPath === null
+    ) {
+      fail(
+        "路径Y diff 步",
+        `runGet 步行 status=${diffStep?.status} diff=${diffStep?.diffImageRelPath ?? "-"}（期望 failed + diff 在场——它是复核的候选源）`,
+      );
+    }
+    if (
+      diffStep.reviewStatus !== "agrees" ||
+      diffStep.reviewText !== "真实回归"
+    ) {
+      fail(
+        "路径Y 复核结论落列",
+        `runGet 步行 reviewStatus=${diffStep.reviewStatus} reviewText=「${diffStep.reviewText ?? "-"}」（期望 agrees/真实回归——env 假复核经 parseVisionVerdict 真解析链落列）`,
+      );
+    }
+    // 库行同面（真库上的 updateStepReview——updateMany 按 (runId, stepIndex)）
+    const row = await prisma.testStepResult.findFirst({
+      where: { runId: run2.id, stepIndex: 1 },
+    });
+    if (
+      row?.status !== "failed" ||
+      row?.reviewStatus !== "agrees" ||
+      row?.reviewText !== "真实回归"
+    ) {
+      fail(
+        "路径Y 复核落库",
+        `testStepResult status=${row?.status} reviewStatus=${row?.reviewStatus} reviewText=「${row?.reviewText ?? "-"}」`,
+      );
+    }
+    // A1 面：advisory 不翻 pass/fail——复核后 run 行终态仍 failed（编排只写
+    // reviewStatus/reviewText 两列，不碰 run/outcome/failureCategory 写路径）
+    const runRow = await prisma.testRun.findUnique({
+      where: { id: run2.id },
+    });
+    if (runRow?.status !== "failed") {
+      fail(
+        "路径Y advisory 不翻案",
+        `复核后 run 行应仍 failed，实为 ${runRow?.status}（A1：复核只落两列）`,
+      );
+    }
+    pass(
+      "路径Y 视觉复核链（env 假复核）",
+      `用例「${PATH_Y_NAME}」开 ai.review.enabled + 总闸开：首跑捕获基线 passed → 换版二跑 failed（diff 步 diffImageRelPath 入库）→ TIANSHU_E2E_AI_REVIEW_RESPONSE 假复核 agrees「真实回归」→ runGet 步行与库行同面（reviewStatus=agrees、reviewText=真实回归）+ 假窗口捕获 uitest:reviewUpdated {runId:${run2.id}, caseId:${created.id}}；advisory 不翻案——run 行仍 failed（A1）`,
+    );
+  } finally {
+    delete process.env.TIANSHU_E2E_AI_REVIEW_RESPONSE;
+    // 总闸复位（删行回缺席=关）——不留闸残留给后续（路径 X 的闸关支线
+    // 依赖缺席语义，先跑的它已断言完；复位保证本批结束后环境干净）
+    await prisma.option
+      .deleteMany({ where: { type: "app", name: "uitestAiJudgment" } })
+      .catch(() => {});
+    await yServer.close().catch(() => {});
+  }
+}
+
 // —— chromium 二进制解析（真接线；source 三态皆可接受） ——
 
 async function resolveChromium(): Promise<BinaryResolution> {
@@ -13635,7 +14068,7 @@ async function resolveChromium(): Promise<BinaryResolution> {
 // —— 入口 ——
 
 async function main(): Promise<number> {
-  log("uitest 域 E2E 冒烟启动（真浏览器二十三条路径）");
+  log("uitest 域 E2E 冒烟启动（真浏览器二十五条路径）");
   const hooksDir = mkdtempSync(path.join(os.tmpdir(), "uitest-e2e-hooks-"));
   const workDir = mkdtempSync(path.join(os.tmpdir(), "tianshu-uitest-e2e-"));
   // 路径 D 前置：数据根与 userData 隔离到临时目录（真 prisma SQLite 落
@@ -14175,9 +14608,23 @@ async function main(): Promise<number> {
     // uitest:runMany / runManyCancel）。为什么单测不够：单测的 prisma 是桩、
     // 浏览器是替身——概览四条语句（三条原生查询加一次 findMany）在真库上的
     // 分桶与归属、usedBy 的引用归并、删除拦截在真库上的不删行、runMany 的在途
-    // 槽位与 batchProgress 的真序列只有这里有证据。排最后：留下的数据没有后续
-    // 路径可影响
+    // 槽位与 batchProgress 的真序列只有这里有证据。留下的数据在自己的
+    // 空间里，后续路径 X / Y 按各自的用例名与 id 取数，不受影响
     await runPathW(pathD.workspaceId);
+
+    // ㉖ 路径 X：AI 断言全链（AI 判定批 4 收口门，AJ22-AJ30；真 DB + 真
+    // Chromium + env 假 judge——save_case 验证重放（真 UitestHost + 真
+    // repo + deps.makeJudge 注入）→ uitest:runCase 全链 passed + ai 步
+    // detail [AI 断言] 前缀与快照形态 → 总闸关恒 fail 指引支线；次数闸
+    // 支线按计划授权由 core 单测钉，E2E 只钉主链）
+    await runPathX(pathD.workspaceId, host, pageUrl, workDir);
+
+    // ㉗ 路径 Y：视觉复核链（AI 判定批 4 补路径，AJ9-AJ17；真 DB + 真
+    // Chromium + env 假复核——本批补的 TIANSHU_E2E_AI_REVIEW_RESPONSE 缝
+    // 在 uitest-review.ts 的模型解析之前、双闸之后：捕获基线 → 换版
+    // diff → 复核 agrees 落列 → reviewUpdated 广播。排最后：无后续路径
+    // 消费其数据，总闸行随本路径 finally 复位（回缺席=关）
+    await runPathY(pathD.workspaceId);
   } finally {
     if (host) await host.dispose().catch(() => {});
     if (uitestHostRef) await uitestHostRef.dispose().catch(() => {});

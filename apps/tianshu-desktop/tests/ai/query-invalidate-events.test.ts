@@ -300,3 +300,53 @@ describe("registerQueryInvalidation uitest 逐步结果（DR 批3 Task 14；DR30
     expect(invalidate).not.toHaveBeenCalled();
   });
 });
+
+describe("registerQueryInvalidation uitest 视觉复核完成（AI 判定批 2，AJ16；Task 3 遗留的订阅专属测试，Task 4 补）", () => {
+  beforeEach(() => {
+    listeners.clear();
+    useHostStore.setState({
+      activeHost: { kind: "local" },
+      caps: LOCAL_HOST_CAPS,
+    });
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('uitest:reviewUpdated → 推进 150ms 后失效那一个运行键 ["uitest","run",runId]，没有别的键；到点之前不失效（与 stepFinished 共用的合并窗单份）', () => {
+    const client = new QueryClient();
+    const invalidate = spyInvalidate(client);
+    registerQueryInvalidation(client);
+    client.setQueryData(["uitest", "run", 42], { stale: false });
+    client.setQueryData(["uitest", "cases", 9], { stale: false });
+
+    emit("uitest:reviewUpdated", { runId: 42, caseId: 9 });
+    // 合并窗口内还没到点：不失效
+    vi.advanceTimersByTime(149);
+    expect(invalidate).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(invalidatedKeys(invalidate)).toEqual([["uitest", "run", 42]]);
+    expect(client.getQueryState(["uitest", "run", 42])?.isInvalidated).toBe(
+      true,
+    );
+    // caseId 不参与失效：用例键不动
+    expect(client.getQueryState(["uitest", "cases", 9])?.isInvalidated).toBe(
+      false,
+    );
+  });
+
+  it("坏载荷：runId 不是数字（缺 / 字符串 / 载荷不是对象）→ 不排定时器、不失效", () => {
+    const client = new QueryClient();
+    const invalidate = spyInvalidate(client);
+    registerQueryInvalidation(client);
+
+    emit("uitest:reviewUpdated", { caseId: 9 });
+    emit("uitest:reviewUpdated", { runId: "42", caseId: 9 });
+    emit("uitest:reviewUpdated", null);
+    emit("uitest:reviewUpdated");
+    vi.advanceTimersByTime(1000);
+    expect(invalidate).not.toHaveBeenCalled();
+  });
+});

@@ -26,7 +26,8 @@
  * screenshot 步→page.screenshot(fullPage)。EN3/EN4（工程版批 1）新枚举
  * （expect attr/title/enabled/editable/checked、wait netMock/networkidle、
  * loop/branch 块 kind）暂无导出模板——一律注释占位（块语义与网络桩属
- * 平台内执行面，无逐字模板对应）。必需参数缺失（driver
+ * 平台内执行面，无逐字模板对应）；ai 断言（AI 判定批 4）同此——判定走
+ * 平台内 judge 端口的 LLM 判定，导出物没有对应的逐字模板，注释占位。必需参数缺失（driver
  * REQUIRED_ARG_KEY 快速失败）与空串正则源（空正则字面量不可渲染）等
  * 不可映射步一律注释占位，产物在任意 schema 合法输入下均可解析。
  * PA 批 4a：act dblclick/check/uncheck→同名方法、rightclick→
@@ -345,6 +346,14 @@ function expectRequiredArgIssue(step: ExpectStep): string | null {
       return step.args.expected === undefined
         ? "缺少断言参数 args.expected"
         : null;
+    // 批 4（AI 判定）：ai 的必需 args.prompt——缺或纯空白都拦（编辑器闸
+    // EXPECT_REQUIRED_KEYS.ai / 发布闸 aiPromptGate / 驱动侧 core 三处
+    // 同口径）
+    case "ai":
+      return typeof step.args.prompt === "string" &&
+        step.args.prompt.trim().length > 0
+        ? null
+        : "缺少断言参数 args.prompt";
     default:
       // 无必需键：visible 无参、download 的 name 可选（attr / title 等无模板的
       // matcher 直接落 expectLines 的占位，不查参数）；screenshot 已在
@@ -412,6 +421,10 @@ function expectLines(step: ExpectStep, index: number): string[] {
       return unmappedLines(step, index, "dialog 对话框断言暂无导出模板");
     case "download":
       return unmappedLines(step, index, "download 下载断言暂无导出模板");
+    // 批 4（AI 判定）：ai 断言走平台内的 judge 端口（LLM 判定——prompt /
+    // 总闸 / 模型选择都在平台内），无逐字 Playwright 模板——注释占位
+    case "ai":
+      return unmappedLines(step, index, "ai 断言暂无导出模板");
     case "enabled":
     case "editable":
     case "checked":

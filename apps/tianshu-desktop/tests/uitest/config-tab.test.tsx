@@ -29,6 +29,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import {
@@ -40,6 +41,11 @@ import {
   it,
   vi,
 } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  ModelApi,
+  type ModelRecord,
+} from "../../src-react/domains/ai/api/model.api";
 import type { UitestHarFile } from "../../src-react/domains/ai/uitest/api/uitest.api";
 import { ConfigTab } from "../../src-react/domains/ai/uitest/components/case-detail/config-tab";
 import {
@@ -61,6 +67,14 @@ import "../../src-react/i18n";
 beforeAll(installRadixStubs);
 afterAll(removeRadixStubs);
 afterEach(cleanup);
+
+// AI 判定批 4：AiGroup 挂 useQuery（模型下拉取数 ModelApi.listAll）——
+// 全局桩到空列表（渲染不再触 IPC；模型下拉的用例按需 mockResolvedValueOnce
+// 覆盖），文件收尾还原
+const listAllSpy = vi.spyOn(ModelApi, "listAll").mockResolvedValue([]);
+afterAll(() => {
+  listAllSpy.mockRestore();
+});
 
 // —— 夹具 ——
 
@@ -120,12 +134,19 @@ function Harness({
 /** 挂载一份 ConfigTab：initial 缺省是空草稿；返回 onChange 的 mock */
 function renderTab(props: Partial<HarnessProps> = {}) {
   const onChange = vi.fn<(next: CaseConfigDraft) => void>();
+  // AiGroup 的 useQuery（模型下拉）需要 QueryClientProvider——每个用例
+  // 一个新客户端（查询缓存不跨用例，mockResolvedValueOnce 的桩按用例消费）
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
   render(
-    <Harness
-      {...props}
-      initial={props.initial ?? emptyConfigDraft()}
-      onChange={onChange}
-    />,
+    <QueryClientProvider client={client}>
+      <Harness
+        {...props}
+        initial={props.initial ?? emptyConfigDraft()}
+        onChange={onChange}
+      />
+    </QueryClientProvider>,
   );
   return onChange;
 }
@@ -157,18 +178,34 @@ const HAR_FILES: UitestHarFile[] = [
 ];
 
 describe("ConfigTab（DR 批3 Task 11，DR45 / DR73，裁定 B3-12）", () => {
-  it("空草稿、只读：六个分组标题依次是运行 / 浏览器 / 变量 / 数据集 / 网络模拟 / HAR；控件都是 disabled；有「查看 JSON」、没有「粘贴 JSON 导入」", () => {
+  it("空草稿、只读：七个分组标题依次是运行 / 浏览器 / 变量 / 数据集 / 网络模拟 / HAR / AI 判定；控件都是 disabled；有「查看 JSON」、没有「粘贴 JSON 导入」", () => {
     renderTab({ readOnly: true });
     expect(
       screen
         .getAllByRole("heading", { level: 3 })
         .map((node) => node.textContent),
-    ).toEqual(["运行", "浏览器", "变量", "数据集", "网络模拟", "HAR"]);
-    // 三个开关、两个下拉、语言与时区都在，且都禁用
-    for (const name of ["失败即停", "每步截图", "录制网络到 HAR"]) {
+    ).toEqual([
+      "运行",
+      "浏览器",
+      "变量",
+      "数据集",
+      "网络模拟",
+      "HAR",
+      "AI 判定",
+    ]);
+    // 四个开关（批 4 加「AI 视觉复核」）、AI 判定组的两个模型下拉、语言与时区都在，且都禁用
+    for (const name of [
+      "失败即停",
+      "每步截图",
+      "录制网络到 HAR",
+      "AI 视觉复核",
+    ]) {
       expect(disabled(screen.getByRole("switch", { name }))).toBe(true);
     }
     for (const name of ["失败重试次数", "视口"]) {
+      expect(disabled(screen.getByLabelText(name))).toBe(true);
+    }
+    for (const name of ["复核模型", "AI 断言模型"]) {
       expect(disabled(screen.getByLabelText(name))).toBe(true);
     }
     for (const name of ["语言", "时区"]) {
@@ -850,5 +887,89 @@ describe("ConfigTab（DR 批3 Task 11，DR45 / DR73，裁定 B3-12）", () => {
     cleanup();
     renderTab();
     expect(screen.queryByTestId("config-extra-keys")).toBeNull();
+  });
+
+  // —— AI 判定组（AI 判定批 4，spec 2026-12-31-uitest-llm-judgment §5 编辑
+  // 组）：第七组「AI 判定」——reviewEnabled 开关 + reviewModelId /
+  // assertModelId 两个模型 Select（空=跟随全局默认、选项是启用中的模型）；
+  // 读 / 写 / 校验的纯函数面（wire、validateConfigDraft、aiReviewEnabled）在
+  // case-config.test 的「ai 段」组 ——
+  const modelRow = (
+    id: number,
+    overrides: Partial<ModelRecord> = {},
+  ): ModelRecord => ({
+    id,
+    providerId: 21,
+    modelId: `m-${id}`,
+    name: `模型${id}`,
+    enabled: true,
+    type: "llm",
+    createdAt: "2026-12-31T00:00:00.000Z",
+    updatedAt: "2026-12-31T00:00:00.000Z",
+    ...overrides,
+  });
+
+  it("AI 判定组：点「AI 视觉复核」→ 草稿只有 ai.reviewEnabled 变 true；再点回 false", () => {
+    const onChange = renderTab();
+    fireEvent.click(screen.getByRole("switch", { name: "AI 视觉复核" }));
+    expect(onChange).toHaveBeenLastCalledWith({
+      ...emptyConfigDraft(),
+      ai: { reviewEnabled: true, reviewModelId: null, assertModelId: null },
+    });
+    fireEvent.click(screen.getByRole("switch", { name: "AI 视觉复核" }));
+    expect(onChange).toHaveBeenLastCalledWith({
+      ...emptyConfigDraft(),
+      ai: { reviewEnabled: false, reviewModelId: null, assertModelId: null },
+    });
+  });
+
+  it("AI 判定组的模型下拉：选项 = 跟随全局默认 + 启用中的模型（禁用的不进）；选择写行 id、切回默认写 null", async () => {
+    vi.mocked(ModelApi.listAll).mockResolvedValueOnce([
+      modelRow(9, { name: "主力模型" }),
+      modelRow(10, { name: "停用模型", enabled: false }),
+    ]);
+    const onChange = renderTab();
+    // 复核模型：选启用中的「主力模型」→ 草稿 ai.reviewModelId = 9
+    await selectOption(screen.getByLabelText("复核模型"), "主力模型");
+    expect(onChange).toHaveBeenLastCalledWith({
+      ...emptyConfigDraft(),
+      ai: { reviewEnabled: false, reviewModelId: 9, assertModelId: null },
+    });
+    // 切回「跟随全局默认」→ null（空值写回不落键的草稿态）
+    await selectOption(screen.getByLabelText("复核模型"), "跟随全局默认");
+    expect(onChange).toHaveBeenLastCalledWith({
+      ...emptyConfigDraft(),
+      ai: { reviewEnabled: false, reviewModelId: null, assertModelId: null },
+    });
+    // AI 断言模型同款
+    await selectOption(screen.getByLabelText("AI 断言模型"), "主力模型");
+    expect(onChange).toHaveBeenLastCalledWith({
+      ...emptyConfigDraft(),
+      ai: { reviewEnabled: false, reviewModelId: null, assertModelId: 9 },
+    });
+  });
+
+  it("AI 判定组：两个模型下拉的当前值按显示名显示（name 非空白优先）", async () => {
+    vi.mocked(ModelApi.listAll).mockResolvedValueOnce([
+      modelRow(9, { name: "主力模型" }),
+    ]);
+    renderTab({
+      initial: {
+        ...emptyConfigDraft(),
+        ai: { reviewEnabled: true, reviewModelId: 9, assertModelId: 9 },
+      },
+    });
+    // 当前值显示的是显示名——useQuery 的取数回来后触发器才显示它（初渲染
+    // 时数据未到，显示 id；断言等取数回来再比对）
+    await waitFor(() => {
+      expect(screen.getByLabelText("复核模型").textContent).toBe("主力模型");
+      expect(screen.getByLabelText("AI 断言模型").textContent).toBe("主力模型");
+    });
+    // 开关停在开（读侧映射：显式 true 才开）
+    expect(
+      (
+        screen.getByRole("switch", { name: "AI 视觉复核" }) as HTMLButtonElement
+      ).getAttribute("aria-checked"),
+    ).toBe("true");
   });
 });

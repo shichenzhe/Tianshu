@@ -1,9 +1,10 @@
 // src-react/domains/ai/uitest/components/case-detail/config-form.tsx
 /**
- * 配置标签页前五个分组的控件（DR 批3 Task 11；规格 DR45、DR73，裁定 B3-12）：
- * RunGroup 运行、BrowserGroup 浏览器、VarsGroup 变量、DatasetsGroup 数据集、
- * NetMocksGroup 网络模拟。分组标题、HAR 组、两个出口与「配置无法解析」的说明
- * 在 config-tab.tsx（壳）。
+ * 配置标签页的控件（DR 批3 Task 11；规格 DR45、DR73，裁定 B3-12）：RunGroup
+ * 运行、BrowserGroup 浏览器、VarsGroup 变量、DatasetsGroup 数据集、
+ * NetMocksGroup 网络模拟 + AiGroup AI 判定（批 4，AJ27——模型选项经
+ * useQuery 取数，其余五组零取数）。分组标题、HAR 组、两个出口与「配置无法
+ * 解析」的说明在 config-tab.tsx（壳）。
  * - 受控：值是 Task 8 的草稿 CaseConfigDraft，所有改动经 onChange(下一份草稿)，
  *   这里不留副本；readOnly（查看态、团队只读行）时控件一律禁用。
  * - 校验项（issues）由页面在保存被拦后带进来，这里只管呈现：出问题的控件
@@ -26,11 +27,16 @@
  */
 import { Fragment, useId, type JSX } from "react";
 import { useTranslation } from "react-i18next";
+import { useQuery } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import ModelApi, {
+  modelDisplayName,
+  type ModelRecord,
+} from "@/domains/ai/api/model.api";
 import {
   Select,
   SelectContent,
@@ -118,6 +124,9 @@ const FIELD_OF_ISSUE: Readonly<Record<ConfigIssueKey, string>> = {
   "uitest:config.issue.mockTimesInvalid": "times",
   "uitest:config.issue.viewportInvalid": "viewport",
   "uitest:config.issue.retryInvalid": "retry",
+  // 批 4（AI 判定）：两个模型下拉各标各的
+  "uitest:config.issue.aiReviewModelInvalid": "aiReviewModel",
+  "uitest:config.issue.aiAssertModelInvalid": "aiAssertModel",
 };
 
 /** 落在某个控件上的校验项；给了 rowId 就只看那一行 */
@@ -1186,6 +1195,154 @@ export function NetMocksGroup({
       >
         {t("uitest:config.addMock")}
       </Button>
+    </div>
+  );
+}
+
+// —— AI 判定（批 4，AJ1 编辑组 / AJ27）——
+
+/** 模型下拉的「跟随全局默认」项：Radix Select 的 value 不许是空串项
+ *  （ANY_METHOD 同款哨兵）；选中它 → 草稿写 null（写回不落键，与库内
+ *  没配过等价） */
+const AI_MODEL_DEFAULT = "default";
+
+/** 下拉触发器上显示的模型名：modelId null 是「跟随全局默认」；模型表里有
+ *  （id 命中）显示显示名（modelDisplayName——name 空白回退 modelId），
+ *  没有（模型被删了）显示原 id——选中的值不丢 */
+function aiModelLabel(
+  models: readonly ModelRecord[],
+  modelId: number | null,
+  t: TFunction,
+): string {
+  if (modelId === null) return t("uitest:config.aiModelDefault");
+  const model = models.find((item) => item.id === modelId);
+  return model === undefined ? String(modelId) : modelDisplayName(model);
+}
+
+/** ai 段的两个模型下拉（复核模型 / AI 断言模型）共用：选项 = 跟随全局
+ *  默认 + 启用中的模型（禁用的不进——run 侧选不中的模型不该还能在这选）；
+ *  选中项经 onPick 上抛（字符串 value——null 的归一在调用方） */
+function AiModelSelect({
+  id,
+  label,
+  modelId,
+  models,
+  disabled,
+  issue,
+  issueId,
+  onPick,
+}: {
+  id: string;
+  label: string;
+  modelId: number | null;
+  models: readonly ModelRecord[];
+  disabled: boolean;
+  issue: ConfigIssue | undefined;
+  issueId: string;
+  onPick: (next: string) => void;
+}): JSX.Element {
+  const { t } = useTranslation(["uitest"]);
+  return (
+    <FormField id={id} label={label}>
+      <Select
+        value={modelId === null ? AI_MODEL_DEFAULT : String(modelId)}
+        disabled={disabled}
+        onValueChange={onPick}
+      >
+        <SelectTrigger
+          id={id}
+          className="w-40"
+          {...invalidAttrs(issue, issueId)}
+        >
+          <SelectValue>{aiModelLabel(models, modelId, t)}</SelectValue>
+        </SelectTrigger>
+        <SelectContent className={POPOVER_CLASS}>
+          <SelectItem value={AI_MODEL_DEFAULT}>
+            {t("uitest:config.aiModelDefault")}
+          </SelectItem>
+          {models.map((model) => (
+            <SelectItem key={model.id} value={String(model.id)}>
+              {modelDisplayName(model)}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      {issue !== undefined && (
+        <IssueText id={issueId}>{t(issue.messageKey)}</IssueText>
+      )}
+    </FormField>
+  );
+}
+
+/** AI 判定组（第七组）：AI 视觉复核开关（reviewEnabled——批 2 的复核
+ *  走它开 / 关）+ 复核模型 / AI 断言模型两个下拉（modelId null = 跟随
+ *  全局默认——断言模型给 ai 断言步、复核模型给视觉复核，都是 model 表
+ *  行 id）。模型选项走 useQuery（ModelApi.listAll）——取数失败 / 未到
+ *  不阻塞表单（默认项照常可选，当前值照常显示） */
+export function AiGroup({
+  value,
+  readOnly,
+  onChange,
+  issues,
+  idPrefix,
+}: ConfigGroupProps): JSX.Element {
+  const { t } = useTranslation(["uitest"]);
+  const { data: models = [] } = useQuery({
+    queryKey: ["uitest", "models"],
+    queryFn: () => ModelApi.listAll(),
+  });
+  const enabled = models.filter((model) => model.enabled);
+  const reviewIssue = issueOn(issues, "aiReviewModel");
+  const reviewIssueId = `${idPrefix}-ai-review-model-issue`;
+  const assertIssue = issueOn(issues, "aiAssertModel");
+  const assertIssueId = `${idPrefix}-ai-assert-model-issue`;
+  return (
+    <div className="space-y-4">
+      <SwitchField
+        id={`${idPrefix}-ai-review`}
+        label={t("uitest:config.aiReviewSwitch")}
+        checked={value.ai.reviewEnabled}
+        disabled={readOnly}
+        onCheckedChange={(reviewEnabled) =>
+          onChange({ ...value, ai: { ...value.ai, reviewEnabled } })
+        }
+      />
+      <AiModelSelect
+        id={`${idPrefix}-ai-review-model`}
+        label={t("uitest:config.aiReviewModel")}
+        modelId={value.ai.reviewModelId}
+        models={enabled}
+        disabled={readOnly}
+        issue={reviewIssue}
+        issueId={reviewIssueId}
+        onPick={(next) =>
+          onChange({
+            ...value,
+            ai: {
+              ...value.ai,
+              reviewModelId: next === AI_MODEL_DEFAULT ? null : Number(next),
+            },
+          })
+        }
+      />
+      <AiModelSelect
+        id={`${idPrefix}-ai-assert-model`}
+        label={t("uitest:config.aiAssertModel")}
+        modelId={value.ai.assertModelId}
+        models={enabled}
+        disabled={readOnly}
+        issue={assertIssue}
+        issueId={assertIssueId}
+        onPick={(next) =>
+          onChange({
+            ...value,
+            ai: {
+              ...value.ai,
+              assertModelId: next === AI_MODEL_DEFAULT ? null : Number(next),
+            },
+          })
+        }
+      />
     </div>
   );
 }

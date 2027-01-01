@@ -17,7 +17,9 @@
  *   frame 路径）未命中抛「定位链未命中」（与单目标动作同文案，
  *   resolveLocator 直抛），源命中而目标未命中抛「拖拽目标定位链未命中」；
  * - expect：十二 matcher（既有十个定位 / 页面 matcher + PA 批 4c 的 dialog /
- *   download 两个事件 matcher；screenshot 由 runner 视觉分支截流）自实现
+ *   download 两个事件 matcher；screenshot 由 runner 视觉分支截流、
+ *   AJ 批 4（2026-12-31 spec）的 ai 由 runner AI 断言分支截流——两截
+ *   流守卫都在 expectStep 先抛，不进 driver expect）自实现
  *   轮询（POLL_INTERVAL_MS 节拍）重试至 step.timeoutMs（缺省
  *   STEP_TIMEOUT_MS），不依赖任何测试框架断言 API；只报正向匹配（not 反转
  *   在 runner 层），末轮 diff 保留实际 vs 预期；缺必需 args 键、count 的
@@ -973,6 +975,15 @@ const EXPECT_PROBES: Record<
     probeDialog(readers.dialogs?.() ?? [], step),
   download: (_page, step, readers) =>
     probeDownload(readers.downloads?.() ?? [], step),
+  // AJ 批 4（2026-12-31 spec，2027-01-01 战线收官）：AI 断言 matcher——
+  // 无定位无探测（判定语义在 runner 截流的 judge 端口，runAiExpect——
+  // Record 穷举要求本键）；直达本表属上游误配，快速抛错不进轮询
+  // （防御占位：expectStep 的截流守卫先抛，运行期不可达）
+  ai: () => {
+    throw new Error(
+      "ai matcher 应由 runner AI 断言分支处理，不进 driver expect",
+    );
+  },
 };
 
 /**
@@ -993,6 +1004,10 @@ const REQUIRED_ARG_KEY: Record<DirectedMatcher, string | undefined> = {
   checked: undefined,
   dialog: "text",
   download: undefined,
+  // AJ 批 4（2026-12-31 spec）：ai 无必需键（matcher=ai 由 runner 截流
+  // ——防御占位，运行期不可达；必需 args.prompt 的守在 runner 的
+  // runAiExpect——三处守的驱动侧）
+  ai: undefined,
 };
 
 /** 缺必需 args 键属结构配置错误——快速抛错不进轮询（expectPrecheck 首条） */
@@ -1063,6 +1078,15 @@ async function expectStep(
   if (step.matcher === "screenshot") {
     throw new Error(
       "screenshot matcher 应由 runner 视觉分支处理，不进 driver expect",
+    );
+  }
+  // AJ 批 4（2026-12-31 spec，2027-01-01 战线收官）：ai matcher 同款截流
+  // 守卫——runner 的 runAiExpect 截流（judge 端口注入判定），直达此处
+  // 属上游误配——快速抛错不进轮询（pollUntil 会把探测抛的异常按不通过
+  // 计，烧满轮询窗后才以 failed 收场）
+  if (step.matcher === "ai") {
+    throw new Error(
+      "ai matcher 应由 runner AI 断言分支处理，不进 driver expect",
     );
   }
   // 截流守卫后收窄为非 screenshot 的 matcher（闭包内窄化失效，取局部快照）

@@ -7,7 +7,8 @@
  *   没执行到的步也在，只是没有状态。
  * - 行：li[data-testid=step-row]（叠加时带 data-status）。类型图标（KIND_ICON）、
  *   从 1 起的序号、类型徽标（stepKindLabelKey）、一句话描述（stepSentence）；
- *   sentenceOmitsTarget 为真的步另出一列定位器（locatorLabel）。行尾是状态点
+ *   ai 断言行在类型徽标后并列出「AI 断言」徽标（AJ28，判据 isAiAssertStep
+ *   双信源——见 aiAssertOf 注释）；sentenceOmitsTarget 为真的步另出一列定位器（locatorLabel）。行尾是状态点
  *   （STEP_DOT_CLASS，另给读屏一份 stepStatusKey 的文字）与耗时（formatDuration，
  *   取组上的 durationMs；这一步没有结果行时只有「-」）。失败或异常的步整行
  *   bg-destructive/5。
@@ -33,6 +34,8 @@ import type { UitestStepRow, UitestStepStatus } from "../api/uitest.api";
 import { stepKindLabelKey, stepStatusKey } from "../lib/display";
 import {
   STEP_DOT_CLASS,
+  isAiAssertStep,
+  isAiExpectStep,
   isBlockStepKind,
   type StepGroup,
 } from "../lib/run-viewer";
@@ -81,6 +84,19 @@ function locatorOf(step: UitestStep): string | null {
 function subRows(group: StepGroup): UitestStepRow[] {
   if (!group.isBlock) return [];
   return group.rows.filter((row) => row !== group.summary);
+}
+
+/** AJ28：这一步该不该出「AI 断言」徽标（data-testid=step-ai）——判据单份
+ *  isAiAssertStep（双信源：快照 matcher=ai 首选 + detail 的 [AI 断言] 前缀
+ *  兜底）。capture 取当前步（详情页的清单按用例的步骤快照排——快照信源
+ *  是主信源），行取叠加组的末行（运行结果行）；块组不出（末行 detail 不
+ *  属于块父步）、没叠加 / 没结果行时只有快照信源（isAiExpectStep 单份） */
+function aiAssertOf(step: UitestStep, group: StepGroup | undefined): boolean {
+  const row =
+    group === undefined || group.isBlock ? undefined : group.rows.at(-1);
+  return (
+    isAiExpectStep(step) || (row !== undefined && isAiAssertStep(row, step))
+  );
 }
 
 /** 状态点：通过绿 / 失败与异常红 / 跳过灰（颜色在 STEP_DOT_CLASS；状态文字
@@ -177,6 +193,11 @@ function StepRow({
           className={BADGE_CLASS}
         >
           {t(kindKey)}
+        </Badge>
+      )}
+      {aiAssertOf(step, group) && (
+        <Badge data-testid="step-ai" variant="outline" className={BADGE_CLASS}>
+          {t("uitest:aiAssert.badge")}
         </Badge>
       )}
       <span

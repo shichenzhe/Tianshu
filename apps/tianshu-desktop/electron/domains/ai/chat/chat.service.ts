@@ -2095,8 +2095,9 @@ export default class ChatService {
       if (ctx.session.archivedAt) {
         return null;
       }
-      // 三层兜底（provider 窗口批 2026-11-01，effectiveContextWindow）：
-      // model > provider > 131072——NULL 全空时自动压缩曾永不触发
+      // 四层兜底（provider 窗口批 2026-11-01 起三层；模型目录批 Task 9 加内置目录层，
+      // effectiveContextWindow）：model > 内置目录 > provider > 131072——NULL 全空时
+      // 自动压缩曾永不触发
       const contextWindow = this.effectiveContextWindow(
         ctx.modelRow,
         ctx.providerRow,

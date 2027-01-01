@@ -326,9 +326,10 @@ describe("stream store", () => {
     expect(sessionsMock.applyRead).toHaveBeenCalledTimes(1);
   });
 
-  // —— 已读上报去重（终审修复波 B5，裁定 P-10）：服务端 markSessionRead 无条件
+  // —— 已读上报去重（终审修复波 B5，裁定 P-10）：当时服务端 markSessionRead 无条件
   //    广播 session.updated、会话页收到即重拉、重拉成功即上报——成环。同一
-  //    最大 id 不重报，环断在移动端这一侧 ——
+  //    最大 id 不重报，环断在移动端这一侧（两端宿主自 2027-01-01 补充修复起
+  //    也只在游标推进时才广播——连旧宿主也受这条去重保护）——
 
   it("已读上报去重：同一最大 id 的多次 loadHistory 只报一次 session/read（上报在途也不重复）；最大 id 变大再报；clear 之后再拉重新上报", async () => {
     const readResolvers: Array<(v: unknown) => void> = [];

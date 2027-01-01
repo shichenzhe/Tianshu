@@ -265,9 +265,11 @@ function swapStaleBubble(entry: SessionStreamState): SessionStreamState {
 
 /**
  * 已读上报去重（终审修复波 B5，裁定 P-10）：每会话上次上报的最大真实消息
- *  id。服务端 markSessionRead 无条件广播 session.updated、会话页收到即重拉、
+ *  id。当时服务端 markSessionRead 无条件广播 session.updated、会话页收到即重拉、
  *  重拉成功即上报——会话页打开期间因此是一个持续的请求循环（只按读码确认）。
- *  服务端游标单调：同一个 id 重报在服务端是空操作、只多出一个事件，所以
+ *  两端宿主自 2027-01-01 补充修复（RD）起只在游标推进时才广播——连旧宿主也
+ *  受下面这条去重保护。服务端游标单调：同一个 id 重报在服务端是空操作、只多出
+ *  一个事件，所以
  *  maxRealId 没有超过上次上报的 id 就不报。上报请求发出即记（在途窗口里同
  *  id 的重拉也不重复报）；请求失败回退——服务端游标没推进，下次重拉照报
  *  （既有「read 失败下次重报」口径不变）；条目被 clear 时一并清掉，重进会话

@@ -1,15 +1,28 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { ChatOpenAI } from "@langchain/openai";
 import { ChatAnthropic } from "@langchain/anthropic";
 import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
 import { ChatOllama } from "@langchain/ollama";
 import { HumanMessage, SystemMessage } from "@langchain/core/messages";
+import {
+  ADAPTIVE_ONLY_CLAUDE_PREFIXES,
+  splitAnthropicSampling,
+} from "@tianshu/core";
 
 // 传递依赖 prisma-client（provider-runtime→secret-field→master-key 链在
 // 模块作用域读 app.isPackaged，无 electron mock 时 import 期即炸）——
 // 本 suite 不触库，最小替身拦截（command-gate-integration.test 同款）
 vi.mock("../../electron/commons/prisma-client", () => ({ default: {} }));
+// 工厂的「采样参数被忽略」提示走 Log.warn（SP3）：替身拦截，既不建
+// winston 传输、也能数调用次数
+vi.mock("../../electron/commons/Log", () => ({
+  default: { warn: vi.fn(), info: vi.fn(), error: vi.fn() },
+}));
 
+import Log from "../../electron/commons/Log";
 import {
   anthropicCacheControl,
   createChatModel,
@@ -325,5 +338,145 @@ describe("anthropicCacheControl（factory 装配辅助）", () => {
       },
     ]);
     expect(JSON.stringify(captured[0])).toContain("cache_control");
+  });
+});
+
+// —— 清欠批 4 补充修复（设计 2027-01-01-chat-single-terminal-followup §2 SP）：
+//    仅自适应思考的 Claude 不传采样参数——@langchain/anthropic 1.5.12 对
+//    ADAPTIVE_ONLY_MODEL_PREFIXES 里的模型，带了 temperature ≠ 1 / topP ≠ 1 /
+//    topK 就在组装请求体时抛错、请求发不出去；工厂的 anthropic 分支构造前
+//    经 @tianshu/core splitAnthropicSampling 把采样参数摘掉 ——
+const ANTHROPIC_PROVIDER = {
+  type: "anthropic",
+  baseUrl: "http://x",
+  apiKey: "k",
+} as const;
+const SAMPLED = { temperature: 0.7, topP: 0.9, maxTokens: 64 };
+const CORE_SRC = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "..",
+  "..",
+  "..",
+  "..",
+  "packages",
+  "tianshu-core",
+  "src",
+);
+
+/** 内置模型目录源文件里全部 `claude-` 开头的 id（CATALOG 与 ALIASES 两张表
+ *  的键——表本身没有导出，按源码文本取，与 vitest alias 的目录假设同一条） */
+function builtinCatalogClaudeIds(): string[] {
+  const source = fs.readFileSync(
+    path.join(CORE_SRC, "model-catalog.ts"),
+    "utf8",
+  );
+  const ids = new Set<string>();
+  for (const m of source.matchAll(/^[ \t]*"(claude-[^"]+)"[ \t]*:/gm)) {
+    ids.add(m[1]);
+  }
+  return [...ids].sort();
+}
+
+/** 适配器对这个 id 带非默认温度时会不会抛（只构造 + 组装请求体，不发请求） */
+function adapterThrowsOn(model: string): boolean {
+  try {
+    new ChatAnthropic({
+      model,
+      apiKey: "x",
+      temperature: 0.7,
+    }).invocationParams();
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+describe("createChatModel × 仅自适应思考的 Claude（SP2 / SP3 / SP5）", () => {
+  it("① claude-opus-5-5：invocationParams() 不抛，temperature / top_p 不进请求体，max_tokens 照传", () => {
+    const m = createChatModel(
+      ANTHROPIC_PROVIDER,
+      "claude-opus-5-5",
+      SAMPLED,
+    ) as ChatAnthropic;
+    const params = m.invocationParams();
+    expect(params.temperature).toBeUndefined();
+    expect(params.top_p).toBeUndefined();
+    expect(params.max_tokens).toBe(64);
+    // 构造时就没收到采样参数（不是收到后再被抹掉）
+    expect(m.temperature).toBeUndefined();
+    expect(m.topP).toBeUndefined();
+    expect(m.maxTokens).toBe(64);
+  });
+
+  it("② 表外的 claude-haiku-5-5：temperature / top_p 照传", () => {
+    const m = createChatModel(
+      ANTHROPIC_PROVIDER,
+      "claude-haiku-5-5",
+      SAMPLED,
+    ) as ChatAnthropic;
+    const params = m.invocationParams();
+    expect(params.temperature).toBe(0.7);
+    expect(params.top_p).toBe(0.9);
+    expect(params.max_tokens).toBe(64);
+  });
+
+  it("③ openai-compatible 服务商上的 Claude id 不受影响（走 ChatOpenAI，由网关处理）", () => {
+    const m = createChatModel(
+      { type: "openai-compatible", baseUrl: "http://x", apiKey: "k" },
+      "claude-opus-5-5",
+      { temperature: 0.7 },
+    ) as ChatOpenAI;
+    expect(m.temperature).toBe(0.7);
+  });
+
+  it("④ 丢了参数时 warn 一次：同一模型构造两次只提示一次，文案含模型 id 与被丢的键名；没丢参数不提示", () => {
+    vi.mocked(Log.warn).mockClear();
+    // 「每模型 id 每进程一次」是模块级状态——这里用一个本文件别的用例不构造的 id
+    createChatModel(ANTHROPIC_PROVIDER, "claude-opus-4-8", SAMPLED);
+    createChatModel(ANTHROPIC_PROVIDER, "claude-opus-4-8", SAMPLED);
+    expect(Log.warn).toHaveBeenCalledTimes(1);
+    const message = String(vi.mocked(Log.warn).mock.calls[0][0]);
+    expect(message).toContain("claude-opus-4-8");
+    expect(message).toContain("temperature");
+    expect(message).toContain("topP");
+
+    // 表外模型照传、不提示；命中但没带采样参数也不提示
+    createChatModel(ANTHROPIC_PROVIDER, "claude-haiku-5-5", SAMPLED);
+    createChatModel(ANTHROPIC_PROVIDER, "claude-opus-4-8", {
+      maxTokens: 64,
+    });
+    expect(Log.warn).toHaveBeenCalledTimes(1);
+  });
+
+  it("⑤ 与适配器逐 id 一致（SP5 守卫）：我们丢 ⇔ 适配器抛", () => {
+    const catalogClaudeIds = builtinCatalogClaudeIds();
+    // 源码文本取键的防呆：取空或取偏了在这里红，不让下面的 ⇔ 空真
+    expect(catalogClaudeIds).toContain("claude-opus-5-5");
+    expect(catalogClaudeIds).toContain("claude-haiku-5-5");
+    expect(catalogClaudeIds.length).toBeGreaterThan(10);
+
+    const ids = [
+      ...ADAPTIVE_ONLY_CLAUDE_PREFIXES,
+      // 前缀后随意接版本段也命中：适配器是裸 startsWith，不认版本边界
+      ...ADAPTIVE_ONLY_CLAUDE_PREFIXES.map((prefix) => `${prefix}-9`),
+      "claude-opus-5-5-20261101",
+      ...catalogClaudeIds,
+      "claude-opus-4-6",
+      "claude-haiku-5-5",
+      "claude-sonnet-4-6",
+      "claude-opus-4",
+      "gpt-4o",
+    ];
+    const results = ids.map((id) => ({
+      id,
+      ours: splitAnthropicSampling(id, { temperature: 0.7 }).dropped.length > 0,
+      adapter: adapterThrowsOn(id),
+    }));
+    // 两种结局都得有样本
+    expect(results.some((r) => r.ours)).toBe(true);
+    expect(results.some((r) => !r.ours)).toBe(true);
+    for (const { id, ours, adapter } of results) {
+      expect(ours, id).toBe(adapter);
+    }
   });
 });

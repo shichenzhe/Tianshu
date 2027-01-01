@@ -14,7 +14,10 @@
  */
 import type { MessageBlock } from "@tianshu/protocol";
 
-export type MonitorScene = "chat" | "graph" | "automation";
+/** 监控场景（AJ6 2026-12-31 uitest-llm-judgment spec 扩 uitest）：uitest
+ *  面一次性调用（视觉复核 review / ai 断言 assert / 失败诊断 diagnose）
+ *  经 meta JSON 携 { purpose, caseId, runId, stepIndex? } 区分用途 */
+export type MonitorScene = "chat" | "graph" | "automation" | "uitest";
 
 export interface LlmCallEventInput {
   userId?: number | null;

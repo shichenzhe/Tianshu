@@ -127,4 +127,11 @@ export const MIGRATIONS: readonly Migration[] = [
     id: "graph-team-library",
     up: steps.ensureGraphTeamLibrary,
   },
+  // v24（uitest AI 判定批，2026-12-31）：testStepResult 复核结论两列 +
+  // testRun 诊断文本一列；只加列，不回填
+  {
+    version: 24,
+    id: "uitest-ai-judgment",
+    up: steps.ensureUitestAiJudgment,
+  },
 ];

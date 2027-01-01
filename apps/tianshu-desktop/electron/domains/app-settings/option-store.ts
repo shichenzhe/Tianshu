@@ -36,6 +36,10 @@ export const OPTION_NAMES = {
   /** 记录文件保留期（RM 批）：JSON 串 { enabled, days }，缺省开 30 天——读值走
    *  core parseTranscriptRetention，经专用通道 settings:setTranscriptRetention 写入 */
   transcriptsRetention: "transcriptsRetention",
+  /** uitest AI 判定总闸（2026-12-31 uitest-llm-judgment spec AJ4）：JSON 串
+   *  { enabled }，缺省关（缺席=关）——经专用通道 settings:setUitestAiJudgment
+   *  写入；读值无门面缓存（专用通道每次现读），不进 CACHED_APP_OPTION_NAMES */
+  uitestAiJudgment: "uitestAiJudgment",
 } as const;
 
 /** 读值带缓存的应用设置项名：写入只经 settings:set / settings:setTranscriptRetention（写后失效

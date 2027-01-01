@@ -26,6 +26,7 @@ const SCENE_FILTERS: MonitorSceneFilter[] = [
   "chat",
   "graph",
   "automation",
+  "uitest",
 ];
 
 /** 成本格式化（USD）：小额保 4 位小数，大额千分位 2 位 */
@@ -49,6 +50,7 @@ function SceneChips({
     chat: "chat:monitor.sceneChat",
     graph: "chat:monitor.sceneGraph",
     automation: "chat:monitor.sceneAutomation",
+    uitest: "chat:monitor.sceneUitest",
   };
   return (
     <div className="flex items-center gap-1.5">

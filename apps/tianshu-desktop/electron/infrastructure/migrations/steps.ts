@@ -898,3 +898,38 @@ export async function ensureGraphTeamLibrary(): Promise<void> {
     "CREATE UNIQUE INDEX IF NOT EXISTS graphDefinition_userId_centralId_key ON graphDefinition (userId, centralId)",
   );
 }
+
+/** v24 补列清单的一行：[查列的 SQL, [列名, ALTER 语句]…] */
+const UITEST_AI_JUDGMENT_COLUMNS: ReadonlyArray<
+  readonly [
+    guardSql: string,
+    columns: ReadonlyArray<readonly [column: string, ddl: string]>,
+  ]
+> = [
+  [
+    "SELECT name FROM pragma_table_info('testStepResult')",
+    [
+      [
+        "reviewStatus",
+        "ALTER TABLE testStepResult ADD COLUMN reviewStatus TEXT",
+      ],
+      ["reviewText", "ALTER TABLE testStepResult ADD COLUMN reviewText TEXT"],
+    ],
+  ],
+  [
+    "SELECT name FROM pragma_table_info('testRun')",
+    [["diagnosisText", "ALTER TABLE testRun ADD COLUMN diagnosisText TEXT"]],
+  ],
+];
+
+/** v24（uitest AI 判定批，2026-12-31，设计 2026-12-31-uitest-llm-judgment §5.1 AJ7）：
+ *  复核结论两列（testStepResult.reviewStatus / reviewText——三态
+ *  agrees/disagrees/undetermined 与 reason 原文，advisory 不翻 pass/fail）
+ *  与诊断文本一列（testRun.diagnosisText，手动「AI 解释」的结论）。全程幂等
+ *  ——补列 pragma 判缺（addMissingColumns，v20/v21/v23 同法）、只加列不回填
+ *  （存量行保持 NULL = 无复核/无诊断，与「该功能未开启」同义）；不走 v1 快照
+ *  （同 v20 理由：指纹变化会触发旧开发库 drop 重建）；只用不带绑定参数的裸
+ *  SQL、不调模型面（真库重放测试的 Prisma 替身只有 raw 面）。 */
+export async function ensureUitestAiJudgment(): Promise<void> {
+  await addMissingColumns(UITEST_AI_JUDGMENT_COLUMNS);
+}

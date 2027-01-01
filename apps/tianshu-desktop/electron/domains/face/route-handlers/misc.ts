@@ -131,8 +131,9 @@ export async function handleMemoryCompile(): Promise<RouteResult> {
   });
 }
 
-/** A6 监控读面：scene 白名单（非法/缺省归 undefined，对齐桌面 IPC 口径） */
-export const SCENE_LIST = ["chat", "graph", "automation"] as const;
+/** A6 监控读面：scene 白名单（非法/缺省归 undefined，对齐桌面 IPC 口径）；
+ *  uitest（AI 判定批 1）与桌面 IPC 白名单同步扩 */
+export const SCENE_LIST = ["chat", "graph", "automation", "uitest"] as const;
 
 /** monitor/stats：用量监控只读聚合 */
 export async function handleMonitorStats(body: unknown): Promise<RouteResult> {

@@ -53,6 +53,7 @@
     "sceneChat": "Chat",
     "sceneGraph": "Workflows",
     "sceneAutomation": "Automation",
+    "sceneUitest": "UI Testing",
     "todayInputTokens": "Input tokens today",
     "todayOutputTokens": "Output tokens today",
     "todayLlmCalls": "LLM calls today",

@@ -27,7 +27,9 @@ export const MONITOR_RETENTION_DAYS = 90;
 /** 裁剪周期（ms）：每日（常量导出便于测试断言） */
 export const MONITOR_PRUNE_INTERVAL_MS = DAY_MS;
 
-const SCENES: MonitorScene[] = ['chat', 'graph', 'automation'];
+// uitest（AI 判定批 1）：与 @tianshu/protocol MonitorScene 读侧联合同步——
+// server 端过滤语义补齐（编译不红，同口径顺手补）
+const SCENES: MonitorScene[] = ['chat', 'graph', 'automation', 'uitest'];
 
 @Injectable()
 export class MonitorService implements OnModuleInit, OnModuleDestroy {

@@ -180,6 +180,8 @@ describe("MonitorView 缓存命中率（B4 批 T5）", () => {
       expect(raw.message.usageCache).toBeTruthy();
       expect(raw.monitor.cacheHitRate).toBeTruthy();
       expect(raw.monitor.modelCacheRate).toBeTruthy();
+      // uitest 场景 chip（AI 判定批 1）：双语键同步在场
+      expect(raw.monitor.sceneUitest).toBeTruthy();
     }
   });
 });

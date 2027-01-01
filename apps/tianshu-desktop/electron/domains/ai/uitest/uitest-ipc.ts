@@ -192,9 +192,31 @@ export function readChromiumRevision(): {
   return { revision: entry.revision, browserVersion: entry.browserVersion };
 }
 
+/** chromium 解析结果的日志文案（resolveBinaryForHost 的留痕）。降级文案点明
+ *  全部来路：首启下载失败、本地未装，以及本地缓存判坏（伴随文件缺 / 清单外
+ *  缺失）后重下未成、或伴随文件检查出错（台账 P2 清偿批 1 整批终审修复 B1） */
+const CHROMIUM_FALLBACK_LOG =
+  "uitest chromium 不可用（首启下载失败、本地未装、本地缓存判坏后重下未成或检查出错），已降级系统 Edge（channel msedge）";
+/** downloaded 的留痕：可能是首装，也可能是本地缓存判坏后的重下——后者不记
+ *  一笔就无从得知「上次还好好的缓存被删掉重下过」（措辞对齐无头端
+ *  uitest-executor.service 的那条） */
+const CHROMIUM_DOWNLOADED_LOG =
+  "uitest chromium 下载就位（可能是首装，也可能是本地缓存判坏后重下）";
+
+/** 解析结果留痕：降级系统 Edge 记 warn（不注则 msedge 降级静默消失——T6
+ *  review 点名）；downloaded 记 info；cached 静默。单独成函数——让
+ *  resolveBinaryForHost 保持 20 行内 */
+function logBinaryResolution(resolution: BinaryResolution): void {
+  if (resolution.source === "channel") {
+    Log.warn(CHROMIUM_FALLBACK_LOG);
+  } else if (resolution.source === "downloaded") {
+    Log.info(CHROMIUM_DOWNLOADED_LOG);
+  }
+}
+
 /** chromium 解析闭包（UitestHost.resolveBinary 注入）：cached/downloaded 直
- *  用，降级系统 Edge 记 warn（不注则 msedge 降级静默消失——T6 review 点名）。
- *  导出供单测钉住 warn 分支（vector-index toUnpackedIfPresent 先例）。 */
+ *  用，降级系统 Edge 记 warn、downloaded 记 info（见 logBinaryResolution）。
+ *  导出供单测钉住 warn / info 分支（vector-index toUnpackedIfPresent 先例）。 */
 export async function resolveBinaryForHost(): Promise<BinaryResolution> {
   const resolution = await resolveChromiumBinary({
     browsersJson: readChromiumRevision(),
@@ -210,11 +232,7 @@ export async function resolveBinaryForHost(): Promise<BinaryResolution> {
     // 重放永久卡死）——超时进 binary-resolver 既有 catch 降级 Edge
     downloadTimeoutMs: 120_000,
   });
-  if (resolution.source === "channel") {
-    Log.warn(
-      "uitest chromium 不可用（首启下载失败或本地未装），已降级系统 Edge（channel msedge）",
-    );
-  }
+  logBinaryResolution(resolution);
   return resolution;
 }
 

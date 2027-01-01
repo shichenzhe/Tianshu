@@ -1399,6 +1399,7 @@ describe("chromium 二进制解析装配", () => {
       source: "channel",
     });
     expect(logMock.warn).toHaveBeenCalledTimes(1);
+    expect(logMock.info).not.toHaveBeenCalled();
   });
 
   it("resolveBinaryForHost：cached 直用不记 warn，deps 携实值 revision", async () => {
@@ -1410,6 +1411,7 @@ describe("chromium 二进制解析装配", () => {
     const resolution = await resolveBinaryForHost();
     expect(resolution.source).toBe("cached");
     expect(logMock.warn).not.toHaveBeenCalled();
+    expect(logMock.info).not.toHaveBeenCalled();
     expect(resolveChromiumBinaryMock).toHaveBeenCalledWith(
       expect.objectContaining({
         browsersJson: { revision: "1255", browserVersion: "159.0.8154.6" },
@@ -1418,6 +1420,22 @@ describe("chromium 二进制解析装配", () => {
         downloadTimeoutMs: 120_000,
       }),
     );
+  });
+
+  it("resolveBinaryForHost：downloaded 记 info、不记 warn（首装或本地缓存判坏后重下——判坏重下要留痕）", async () => {
+    // 整批终审修复（台账 P2 清偿批 1，B1）：PD2 之后「上次还好好的缓存被判坏、
+    // 移除、重下」是一条真实会走的路径，结局也是 downloaded——桌面主进程原先
+    // 只在降级时记 warn，这条路径一个字不记。文案须点明两种来路
+    resolveChromiumBinaryMock.mockResolvedValue({
+      executablePath: "C:/chromium-1255/chrome.exe",
+      channel: null,
+      source: "downloaded",
+    });
+    const resolution = await resolveBinaryForHost();
+    expect(resolution.source).toBe("downloaded");
+    expect(logMock.warn).not.toHaveBeenCalled();
+    expect(logMock.info).toHaveBeenCalledTimes(1);
+    expect(logMock.info.mock.calls[0][0]).toContain("判坏");
   });
 });
 

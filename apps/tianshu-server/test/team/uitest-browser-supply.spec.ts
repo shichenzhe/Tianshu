@@ -20,7 +20,10 @@
 //     非空标记下「缺的 ⊆ absentAtInstall」→ cached、再有清单外缺失→重下；
 //     伴随文件 stat / mac Frameworks readdir 以 EPERM 拒绝→不把好目录当坏的
 //     删，降级 channel、不下载（只把 ENOENT / ENOTDIR 当缺）。桩法：(e) 的
-//     chmod 同款 jest.spyOn(fsPromises, 'rm' | 'stat' | 'readdir')，用完恢复。
+//     chmod 同款 jest.spyOn(fsPromises, 'rm' | 'stat' | 'readdir')，用完恢复；
+// (h) 整批终审修复：旧版空标记命中 cached 不被改写；读不出 JSON / 形状不对
+//     的标记按 absentAtInstall: [] 读；linux / mac 两段式（首装缺的伴随文件
+//     记进标记、第二次不再下载）。
 // 桩形状：deps 注入照 desktop resolveWith(overrides) 包装（platform 传
 // 字面量不 mock process.platform；installDir 真 mkdtemp tmp——readdir/
 // stat/writeFile/rename/rm 不可注入必须真 IO 造件；fetchImpl 成功路径
@@ -532,6 +535,9 @@ describe('伴随文件校验（P2-4：半截缓存不再冒充 cached）', () =>
       channel: null,
       source: 'cached',
     });
+    // 整批终审修复 B2（存量安装零迁移）：这里的标记是旧版空文件——按
+    // absentAtInstall: [] 读即可信，命中 cached 时不被改写成 JSON
+    expect(readFileSync(markerPath(), 'utf8')).toBe('');
   });
 
   it('linux：缺伴随文件 → 不判 cached，重下', async () => {
@@ -596,6 +602,57 @@ describe('伴随文件校验（P2-4：半截缓存不再冒充 cached）', () =>
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
+  it('linux：新解压出来的目录本来就缺的伴随文件记进标记——第二次 resolve 不再下载', async () => {
+    const fetchImpl = jest.fn(async () => new ArrayBuffer(8));
+    const unzipImpl = jest.fn(async () => {
+      plantCftExecutable('linux64', 'chrome');
+    });
+    const first = await withArch('x64', () =>
+      resolveWith({ platform: 'linux', fetchImpl, unzipImpl }),
+    );
+    expect(first.source).toBe('downloaded');
+    expect(JSON.parse(readFileSync(markerPath(), 'utf8'))).toEqual({
+      absentAtInstall: [
+        'icudtl.dat',
+        'snapshot_blob.bin',
+        'v8_context_snapshot.bin',
+      ],
+    });
+
+    const again = await withArch('x64', () =>
+      resolveWith({ platform: 'linux', fetchImpl, unzipImpl }),
+    );
+    expect(again.source).toBe('cached');
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it('mac：新解压出来的目录本来就缺 Frameworks → 固定标签记进标记——第二次 resolve 不再下载', async () => {
+    const fetchImpl = jest.fn(async () => new ArrayBuffer(8));
+    const unzipImpl = jest.fn(async () => {
+      plantCftExecutable(
+        'mac-x64',
+        'Google Chrome for Testing.app',
+        'Contents',
+        'MacOS',
+        'Google Chrome for Testing',
+      );
+    });
+    const first = await withArch('x64', () =>
+      resolveWith({ platform: 'darwin', fetchImpl, unzipImpl }),
+    );
+    expect(first.source).toBe('downloaded');
+    // darwin 的伴随文件走 missingFrameworks 的固定标签——要在标记里原样往返
+    expect(JSON.parse(readFileSync(markerPath(), 'utf8'))).toEqual({
+      absentAtInstall: ['Frameworks/*.framework'],
+    });
+
+    const again = await withArch('x64', () =>
+      resolveWith({ platform: 'darwin', fetchImpl, unzipImpl }),
+    );
+    expect(again.source).toBe('cached');
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
   it('装好之后才丢的伴随文件（标记里没记）→ 判坏、重下', async () => {
     plantInstallationMarker();
     const exe = plantExecutable(...WIN_EXE);
@@ -616,16 +673,69 @@ describe('伴随文件校验（P2-4：半截缓存不再冒充 cached）', () =>
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
+  /** 写任意内容的标记文件（带内容的标记与坏形状标记共用） */
+  const plantRawMarker = (text: string) => {
+    mkdirSync(dirname(markerPath()), { recursive: true });
+    writeFileSync(markerPath(), text);
+  };
   /** 造带内容的标记（absentAtInstall = 装好那一刻就缺的伴随文件） */
   const plantMarker = (absentAtInstall: string[]) => {
-    mkdirSync(dirname(markerPath()), { recursive: true });
-    writeFileSync(markerPath(), JSON.stringify({ absentAtInstall }));
+    plantRawMarker(JSON.stringify({ absentAtInstall }));
   };
   const CHANNEL_RESULT = {
     executablePath: null,
     channel: 'msedge',
     source: 'channel',
   } as const;
+
+  /** 读不出 JSON / 形状不对的标记文本（PD2-2：一律按 absentAtInstall: [] 读） */
+  const MALFORMED_MARKERS = [
+    { name: '截断的 JSON', text: '{"absentAtInstall":["chrome' },
+    { name: '字段不是字符串数组', text: '{"absentAtInstall":"chrome.dll"}' },
+  ];
+
+  it.each(MALFORMED_MARKERS)(
+    'win：标记是 $name → 按 absentAtInstall: [] 读：伴随文件齐全时 cached，标记原样不动',
+    async ({ text }) => {
+      plantRawMarker(text);
+      const exe = plantExecutable(...WIN_EXE);
+      plantCompanions(exe, 'win32');
+      const fetchImpl = jest.fn(async () => {
+        throw new Error('cached 命中不应下载');
+      });
+      const result = await resolveWith({ platform: 'win32', fetchImpl });
+      expect(result.source).toBe('cached');
+      expect(fetchImpl).not.toHaveBeenCalled();
+      // 是按「带空清单的标记」读、不是按「无标记」——后者会走自愈收编把标记
+      // 改写成 JSON
+      expect(readFileSync(markerPath(), 'utf8')).toBe(text);
+    },
+  );
+
+  it.each(MALFORMED_MARKERS)(
+    'win：标记是 $name → 按 absentAtInstall: [] 读：缺伴随文件即判坏（没有任何豁免）、移除后重下，新标记是空清单',
+    async ({ text }) => {
+      plantRawMarker(text);
+      plantExecutable(...WIN_EXE);
+      const fetchImpl = jest.fn(async () => {
+        // 下载发起前，判坏的目录（连同那份坏标记）已经移除
+        expect(existsSync(join(installDir, `chromium-${REVISION}`))).toBe(
+          false,
+        );
+        return new ArrayBuffer(8);
+      });
+      const result = await resolveWith({
+        platform: 'win32',
+        fetchImpl,
+        unzipImpl: fakeWinUnzip(true),
+      });
+      expect(result.source).toBe('downloaded');
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(readFileSync(markerPath(), 'utf8'))).toEqual({
+        absentAtInstall: [],
+      });
+    },
+  );
 
   it('win：判坏的目录移除失败（D-4）→ 降级 channel 不抛错，坏目录原样留着、不下载', async () => {
     const exe = badWinInstall();

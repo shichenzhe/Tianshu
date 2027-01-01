@@ -318,7 +318,9 @@ function installIsSound(
 /** 判坏的目录先移除再回 null（spec 裁定 D-4：半截目录留着没有用处，留在
  *  原地还会让「下载失败后的状态」说不清）。移除抛错不单独 catch——上抛进
  *  resolveChromiumBinary 既有 catch 降级 channel（Windows 上文件被占用时
- *  移除失败 → 本次降级系统 Edge） */
+ *  移除失败 → 本次降级系统 Edge）。判坏不等于确定坏：对旧版空标记的存量
+ *  安装，「坏」只是按一份没在实物上核过的伴随文件清单（linux / darwin）看
+ *  是坏的——删掉的可能是能用的安装 */
 async function removeInstall(installSubdir: string): Promise<null> {
   await rm(installSubdir, { recursive: true, force: true });
   return null;

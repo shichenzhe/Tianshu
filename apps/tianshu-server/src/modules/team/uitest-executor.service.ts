@@ -429,17 +429,18 @@ export class UitestExecutorService implements OnModuleInit, OnModuleDestroy {
     // 4) 凭据解封（明文只在内存；失败硬失败不落行——评审 I1，早于浏览器
     //    供给链：不触 resolveBinary/launch）
     const storageState = await this.resolveCredential(kase.credential?.ref);
-    // 5) 浏览器二进制解析（降级档 warn 每次 runOnce 一次——不随
-    //    dataset/retry attempt 刷屏）：env/解析链供给，storageState 注入
-    //    在每 attempt 的 launch（会话按 attempt 全新开）。
+    // 5) 浏览器二进制解析（降级档 / 首用下载档 warn 每次 runOnce 一次——不随
+    //    dataset/retry attempt 刷屏；下载档的文案点明也可能是本地缓存判坏后
+    //    的重下）：env/解析链供给，storageState 注入在每 attempt 的 launch
+    //    （会话按 attempt 全新开）。
     const resolution = await this.deps.resolveBinary();
     if (resolution.source === 'channel') {
       this.logger.warn(
-        `uitest chromium 不可用（首启下载失败或本地未装），已降级系统浏览器 channel=${resolution.channel}——视觉基线绑定浏览器，降级漂移或污染比对`,
+        `uitest chromium 不可用（首启下载失败、本地未装、本地缓存判坏后重下未成或检查出错），已降级系统浏览器 channel=${resolution.channel}——视觉基线绑定浏览器，降级漂移或污染比对`,
       );
     } else if (resolution.source === 'downloaded') {
       this.logger.warn(
-        `uitest chromium 首用下载完成（cached 未命中），本次以下载二进制执行 binary=${resolution.executablePath}`,
+        `uitest chromium 首用下载完成（cached 未命中——可能是首装，也可能是本地缓存判坏后重下），本次以下载二进制执行 binary=${resolution.executablePath}`,
       );
     }
     /** 单 run 执行单元（照桌面 executeOnce）：datasets 每行与 retry 每

@@ -312,7 +312,8 @@ CW-R3 与 ST-R5。
   （`finishHeld`），回合包装层只按这个事实补推——不依赖「`onContinue` 到终态发射之间只有
   微任务」的调度事实（裁定 P-6）。桌面另在 `runTurn` 的 `.catch` 里兜底（`closeHeldTurn`：
   扣下 finish 之后编排器异常逃逸，补推一条带 `quiet` 的终态——生产不可达）；无头端没有这
-  一处（不对称，台账 P3-253）。
+  一处（不对称，台账 P3-253）——2027-01-01 补充修复已补上同形 `closeHeldTurn`，两端 `crossings`
+  同批改为 `WeakSet`。
 - **ST4 补一条——调用方自己必发终态的入口不补推**（裁定 P-8，两端）：审批恢复入口在流失
   败时自己发 `APPROVAL_RESUME_FAILED` 的终态 `error`，包装层在过界后的补推在这里是多余
   的（成双终态）；反过来压掉调用方的那个会让失败静默，不取。做法：按 `AbortController`

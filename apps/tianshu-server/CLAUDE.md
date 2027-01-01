@@ -109,12 +109,14 @@ Fastify → JwtAuthGuard/RolesGuard → 拦截器前置（RequestLogger 等）�
   `{ type: "round-end"; reason: "continuation" }`；一次发送恰好一个终态
   （`finish` / `error`）、总在所有 `round-end` 之后——过界后被停止补推
   `finish`，过界后抛错逃逸由 `closeCrossedSend` 补推带 `quiet` 的终态
-  `error` 再上抛（调用方自己必发终态的入口不补推：`run` 的第二参
+  `error` 再上抛，扣下 finish 之后编排器异常逃逸由同形的
+  `closeHeldTurn` 兜底（2027-01-01 补充修复；两端 `crossings` 同批改为
+  `WeakSet<AbortController>`；调用方自己必发终态的入口两处都不补推：`run` 的第二参
   `{ failureTerminal: "caller" }`，按 `AbortController` 登记在
   `callerTerminals`——审批恢复入口 `resumeRestoredApproval` 失败时自己发
   `APPROVAL_RESUME_FAILED`）；`chat-runner.service.ts` 的 `turnEmitter` /
   `finishHeld` / `emitHeldFinish` / `crossings` / `emitRoundEnd` /
-  `closeCrossedSend` 与桌面同名同义、经 `options.onChunk` 发。SSE 与 relay
+  `closeCrossedSend` / `closeHeldTurn` 与桌面同名同义、经 `options.onChunk` 发。SSE 与 relay
   原样透传，自研客户端对认不出的 chunk 类型应忽略
 - 多成员部署须知：批准引用工作空间内文件的命令 = 信任该工作空间全部写者
   （成员经会话 `write` 工具对工作空间内路径免审）——建议只批准引用工作
@@ -129,6 +131,24 @@ Fastify → JwtAuthGuard/RolesGuard → 拦截器前置（RequestLogger 等）�
   hooks；http hook 直连（无网络门）
 - 改 `packages/tianshu-core/src/hooks/` 后须 `npm run sync:core`（jest 经
   `@tianshu/core/dist/hooks` 读 dist）
+
+## 模型装配与会话事件（2027-01-01 会话压缩战线清欠批 4 补充修复）
+
+- **仅自适应思考的 Claude 不传采样参数**（设计
+  `docs/superpowers/specs/2027-01-01-chat-single-terminal-followup-design.md`
+  §2）：`@langchain/anthropic` 1.5.12 对 id 以下列前缀开头的模型——
+  `claude-opus-4-7` / `claude-opus-4-8` / `claude-opus-5` / `claude-sonnet-5` / `claude-fable-5` / `claude-mythos-5` / `claude-mythos-preview`
+  ——带了 `temperature` ≠ 1 / `topP` ≠ 1 / `topK` 就在客户端抛错（请求没发出去）。
+  `src/core/provider/model-factory.ts` 的 anthropic 分支先过共享包的
+  `splitAnthropicSampling`（`packages/tianshu-core/src/anthropic-sampling.ts`；判定与
+  适配器同为裸 `startsWith`，表外模型不猜），丢了参数经 `noteAnthropicSamplingDrop`
+  提示一次（每个模型 id 每进程一次、有提示口才登记）；提示口在 `ChatCoreModule` 的
+  `AnthropicSamplingDropInstaller`（`OnModuleInit`，与 `SecurityGateInstaller` 同款）里
+  注册，接 Nest `Logger`。**模型工厂不引入日志器**——它与桌面工厂是 `check:drift`
+  的 twin 对（`langchain-model-factory`，基线 24、容差 2），两端逐行同形
+- **已读游标推进了才广播**：`SessionService.markSessionRead` 只在请求的 `messageId`
+  大于库里的 `lastReadMessageId`（空按 0）时才发 `session.updated`，响应体不变——
+  移动端每次重拉都上报已读，此前无条件广播形成「上报 → 广播 → 重拉」的环
 
 ## 开发规范
 

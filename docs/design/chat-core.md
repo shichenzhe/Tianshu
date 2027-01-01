@@ -107,7 +107,7 @@ Schema 定义在 `apps/tianshu-desktop/prisma/schema.prisma`（server 仓为同�
 补末条消息摘要——纯函数 `summarizeLastMessage` 在 `packages/tianshu-core/src/last-message.ts`，
 kind 优先级 text > image > tool > empty，摘要截 80 字符）、`listMessages`/`searchMessages`
 （历史渲染与全文检索）、`appendMessage`（落库即刷 `lastMessageAt` 并 fire-and-forget
-`recordArtifacts`）、`updateSummary`、`pinSession/archiveSession`、`markSessionRead` 等。
+`recordArtifacts`）、`updateSummary`、`pinSession/archiveSession`、`markSessionRead` 等（`markSessionRead` 自 2027-01-01 补充修复起返回值多一个不出线的 `advanced`——游标推进了才让被控面广播 `session.updated`；无头端 `SessionService.markSessionRead` 同款）。
 
 ## 3. 核心技术方案
 
@@ -315,7 +315,7 @@ union（对齐 Vercel AI SDK UIMessage 形态的设计取向）：
   **主进程**：交给编排器的发射口是回合发射器 `turnEmitter`（五步判定：静默轮不发 →
   该轮要求扣留终态的不发 → `finish` 且未中止且 Stop 评估要求续跑的不发并登记「已扣下」
   → 终态将发出时清掉本流的过界登记 → 发）；`runTurn` 把「本轮 finish 确被扣下」作为
-  事实交回（编排器在那之后异常逃逸由 `closeHeldTurn` 兜底补推静默终态——生产不可达），
+  事实交回（编排器在那之后异常逃逸由 `closeHeldTurn` 兜底补推静默终态——生产不可达；带「失败终态由调用方发」标记的流这一处也不发，2027-01-01 补充修复），
   回合包装层只按这个事实补推（不依赖微任务调度）：续跑 → 先推 `round-end(continuation)`
   再起下一轮；过界之后、下一轮起跑之前被「停止」→ 补推 `finish`；过界之后本流抛错逃逸
   → `closeCrossedSend` 补推带 `quiet` 的终态 `error` 再上抛（让没发起这次发送的控制端
@@ -333,15 +333,31 @@ union（对齐 Vercel AI SDK UIMessage 形态的设计取向）：
   可恢复轮标记；`continuation` 重取消息，`compaction` 在本端有在途乐观用户消息时只标脏
   不重取（用户消息在发送前自动压缩之后才落库，中途重取会抹掉它），发送进行中的 `notice`
   同款。在途乐观消息的登记收在插入助手 `appendOptimisticMessage` 里、只在实际插入时登记
-  （两个插入点自动登记），收尾与发送失败时清除；`ProjectChatBar` 的一次性监听只认真终态。
+  （两个插入点自动登记），收尾与发送失败时清除，切换主机时整体清空（2027-01-01 补充修复——主窗切换与文件窗跟随两条路径）；`ProjectChatBar` 的一次性监听只认真终态。
   无头端 `chat-runner` 的 Stop 续跑是同形 twin（没有发送前自动压缩；`turnEmitter` /
   `finishHeld` / `emitHeldFinish` / `crossings` / `emitRoundEnd` / `closeCrossedSend` /
-  `callerTerminals` 同名同义，经 `options.onChunk` 发）。移动端对 `round-end`：`sending`
+  `closeHeldTurn` / `callerTerminals` 同名同义，经 `options.onChunk` 发；`closeHeldTurn` 是
+  2027-01-01 补充修复补上的同形兜底，两端 `crossings` 同批改为 `WeakSet<AbortController>`）。移动端对 `round-end`：`sending`
   为真时换气泡、`sending` 不动，`continuation` 或没有在途乐观消息时重拉 history；换气泡
   是懒的（`roundEndPending`——首轮的 `live` 保留到重拉返回、随 `history` 原子替换，下一轮
   首个 chunk 先到就先换）；`sending` 为假时忽略。真模型验证上一批「剥思考块」修法的探针：
   `npm run probe:midrun-trim --prefix packages/tianshu-core`（`packages/tianshu-core/scripts/`，
-  `--self-test` 是带 Anthropic SSE 桩的离线场景集；不进测试套件）。
+  `--self-test` 是带 Anthropic SSE 桩的离线场景集（22 个场景）；不进测试套件）。
+
+  **仅自适应思考的 Claude 不传采样参数**（2027-01-01 补充修复，设计
+  `docs/superpowers/specs/2027-01-01-chat-single-terminal-followup-design.md`
+  §2）：`@langchain/anthropic` 1.5.12 对 id 以下列前缀开头的模型——
+  `claude-opus-4-7` / `claude-opus-4-8` / `claude-opus-5` / `claude-sonnet-5` / `claude-fable-5` / `claude-mythos-5` / `claude-mythos-preview`
+  ——带了 `temperature` ≠ 1 / `topP` ≠ 1 / `topK` 就在客户端抛错（请求没发出去）。
+  两端模型工厂的 anthropic 分支先过共享包的
+  `splitAnthropicSampling`（`packages/tianshu-core/src/anthropic-sampling.ts`，前缀表逐字
+  取自适配器、判定同为裸 `startsWith`），丢了参数经可注入的提示口
+  `noteAnthropicSamplingDrop` 提示一次（每个模型 id 每进程一次、有提示口才登记）；宿主
+  启动时用 `setAnthropicSamplingDropSink` 注册——桌面 `Application.ts` 接 `Log.warn`、
+  无头端 `chat-core.module.ts` 接 Nest `Logger`；**两个模型工厂都不引入日志器**（桌面
+  工厂必须保持 import 期不依赖 Electron）。openai-compatible 服务商上的 Claude id 不受
+  影响；表外模型（Haiku 5.5 等）不猜——厂商称自适应思考模型上非缺省采样会 400，没有
+  真模型验证。
 
 ### 3.4 历史截断与上下文组装
 

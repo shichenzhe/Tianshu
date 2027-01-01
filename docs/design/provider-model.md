@@ -162,11 +162,13 @@ rolldown `external` 白名单列其中 5 项走 Node 原生 require（CJS 互操
 
 - **窗口元数据**：`contextWindow` 两级显式（model > provider）+ 代码兜底 131072。
   前端 `ProviderDialog.tsx` L58-122 编辑服务商级窗口（空 = 清 null）；`ModelDialog.tsx`
-  L37/L77 新建模型预填 `DEFAULT_CONTEXT_WINDOW = 131072`；`lib/model-summary.ts`
+  新建模型时上下文窗口留空（2027-01-01 补充修复 CW1；此前预填 131072）、输出上限预填  65536，联动校验在窗口留空时按 `effectiveContextWindow` 比（同批裁定 F-11，  `lib/effective-window.ts`；移动端 `provider-config.ts` 同款）；`lib/model-summary.ts`
   `buildModelSummary()` 摘要仅显示非默认项（context/output/temperature/topP，
   1024 进制 K/M 缩写）；`components/token-limit-field.tsx` 校验
   `maxTokens < contextWindow`（mobile `logic/provider-config.ts` `buildModelSave`
-  同款 `maxTokensLtContext` 错误）。
+  同款 `maxTokensLtContext` 错误）。输入一栏留空时另按生效窗口比（2027-01-01
+  补充修复 F-11：桌面 `lib/effective-window.ts` 的 `exceedsContextResolved`、移动端
+  `maxTokensLtEffectiveContext`；只在对话模型类型下比这条新校验）。
 - **模型类型**：`type` 五值（llm/embedding/tts/reranker/asr），决定验证端点
   （§3.4）与可用场景（记忆子系统回退模型只认 llm，`listAllEnabledAnyUser()`）。
   类型判定在导入时由启发式预填（§3.4），出库时 `toRecord()` 收窄回 `ModelType`

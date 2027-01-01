@@ -46,6 +46,7 @@
 | CH | 会话压缩加固战线（CH1–CH17；批 1 防坏 / 批 2 质量 / 批 3 溢出恢复）。`CH\d+` 是这份 spec 自己的条款号（如 CH4），不是 R 编号；设计期裁定 `D-1`…`D-10` 在 spec §11；计划级的裁定代号是另一套：批 1 `C1-n`、批 2 `C2-n`、批 3 `C3-n`，各自只在那份计划里连续，正文见各计划文件头与末尾的「执行期勘误」 | 12-30-session-compaction-hardening(-design)；批 1 计划 ../plans/12-30-session-compaction-hardening-batch1；批 2 计划 ../plans/12-30-session-compaction-hardening-batch2；批 3 计划 ../plans/12-30-session-compaction-hardening-batch3 |
 | A2/A4/A5/A7/A9/A10 | mobile-desktop-gap 批任务（A2 另见 unify-langchain，二义） | 10-25-mobile-desktop-gap |
 | ST / CW / PB | 会话压缩战线清欠批 4（2026-12-31）：一次发送一次终态（ST1–ST11：协议非终态 chunk `round-end`、桌面主进程与渲染层、无头端 twin、移动端）/ 内置模型目录补现役 Claude 窗口（CW1–CW6：15 个条目、覆盖层认 `max_input_tokens`）/ 中途裁剪的真模型探针（PB1–PB5）。`ST\d+`、`CW\d+`、`PB\d+` 是这份 spec 自己的条款号，不是 R 编号；设计期裁定 `ST-R1`…`ST-R5`、`CW-R1`…`CW-R3`、`PB-R1` 在 spec §10；计划级的裁定代号是另一套 `P-n`（`P-1`…`P-9`，只在那份计划里连续），正文见计划文件末尾的「执行期勘误」 | 12-31-chat-single-terminal(-design)；计划 ../plans/12-31-chat-single-terminal |
+| ST / CW / RD / SP / PB | 会话压缩战线清欠批 4 补充修复（2027-01-01）：仅自适应思考的 Claude 不传采样参数（SP1–SP5）/ 模型表单的上下文窗口默认留空与输出上限按生效窗口校验（CW1–CW5、F-11、F-14）/ 已读游标没推进不广播（RD1–RD2）/ 过界补推的三处收口（ST1–ST3）/ 探针四条与目录一条（PB1–PB4、CT1）。`SP\d+`、`CW\d+`、`RD\d+`、`ST\d+`、`PB\d+` 是这份 spec 自己的条款号，不是 R 编号——**与上一行清欠批 4 的 CW / ST / PB 编号各自独立、含义不同**（引用时带上「补充修复」）；裁定 `F-1`…`F-14` 在 spec §9，正文与执行期勘误在计划文件末尾 | 01-01-chat-single-terminal-followup(-design)；计划 ../plans/01-01-chat-single-terminal-followup |
 
 ## R 编号分段索引
 

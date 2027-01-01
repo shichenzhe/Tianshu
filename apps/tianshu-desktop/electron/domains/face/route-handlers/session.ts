@@ -598,8 +598,11 @@ export async function handlePolish(body: unknown): Promise<RouteResult> {
 
 /** P1 未读角标批 session/read：已读游标单调推进（归属/message 属会话校验
  *  在 repo 层，同报 SESSION_NOT_FOUND → 4040 存在性不泄露；单调/并发安全
- *  updateMany 条件写在 repo 层）。成功后按新游标现算 unreadCount 并复用
- *  enriched session.updated 事件清远端角标（updatedAt 保持库值） */
+ *  updateMany 条件写在 repo 层）。响应按生效游标现算 unreadCount；游标推进
+ *  了才复用 enriched session.updated 事件清远端角标（RD1——没推进 = 没有
+ *  任何客户端的角标会变，推进那次的广播已经发过；再发只会让控制端重拉 →
+ *  上报 → 再重拉成环；updatedAt 保持库值）。仓储回包的 advanced 是宿主
+ *  内部字段：回包前剥掉，线上响应仍是协议形状 SessionReadResult */
 export async function handleSessionRead(body: unknown): Promise<RouteResult> {
   const p = (body ?? {}) as { sessionId?: unknown; messageId?: unknown };
   const sessionId = asInt(p.sessionId);
@@ -608,12 +611,15 @@ export async function handleSessionRead(body: unknown): Promise<RouteResult> {
     return bizError("5000", "sessionId/messageId 参数不合法");
   }
   return withUserId(async (userId) => {
-    const result = await faceDeps().sessions.markSessionRead(
+    const { advanced, ...result } = await faceDeps().sessions.markSessionRead(
       sessionId,
       messageId,
       userId,
     );
-    await publishSessionUpdated(sessionId, userId);
+    // 只有明确回 false 才不广播——不带字段的装配照旧发布
+    if (advanced !== false) {
+      await publishSessionUpdated(sessionId, userId);
+    }
     return ok(result);
   });
 }

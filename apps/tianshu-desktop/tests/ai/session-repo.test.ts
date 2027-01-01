@@ -576,14 +576,16 @@ describe("SessionRepository P1 未读角标批（enriched 列表 + read 游标�
     expect(prismaStub.message.count).toHaveBeenCalledWith({
       where: { sessionId: 1, role: "assistant", id: { gt: 3 } },
     });
+    // advanced（RD1）：请求 id 3 大于库值 2 = 游标推进
     expect(result).toEqual({
       sessionId: 1,
       lastReadMessageId: 3,
       unreadCount: 2,
+      advanced: true,
     });
   });
 
-  it("markSessionRead：请求 id 小于库内游标 → 生效游标不回退（幂等成功）", async () => {
+  it("markSessionRead：请求 id 小于库内游标 → 生效游标不回退（幂等成功），advanced=false", async () => {
     prismaStub.session.findFirst.mockResolvedValue({
       id: 1,
       userId: UID,
@@ -600,6 +602,26 @@ describe("SessionRepository P1 未读角标批（enriched 列表 + read 游标�
     expect(prismaStub.message.count).toHaveBeenCalledWith({
       where: { sessionId: 1, role: "assistant", id: { gt: 8 } },
     });
+    // 游标没推进——被控面据此不广播 session.updated
+    expect(result.advanced).toBe(false);
+  });
+
+  it("markSessionRead：库内游标为空 → 按推进（advanced=true）；同 id 重复上报不推进", async () => {
+    prismaStub.session.findFirst.mockResolvedValue({
+      id: 1,
+      userId: UID,
+      lastReadMessageId: null,
+    });
+    prismaStub.message.findFirst.mockResolvedValue({ id: 3, sessionId: 1 });
+    prismaStub.message.count.mockResolvedValue(0);
+    expect((await repo.markSessionRead(1, 3, UID)).advanced).toBe(true);
+
+    prismaStub.session.findFirst.mockResolvedValue({
+      id: 1,
+      userId: UID,
+      lastReadMessageId: 3,
+    });
+    expect((await repo.markSessionRead(1, 3, UID)).advanced).toBe(false);
   });
 
   it("markSessionRead：会话缺失/message 不属会话 同抛 SESSION_NOT_FOUND 不写游标", async () => {
@@ -905,6 +927,8 @@ describe("SessionRepository P1 尾：本地 IPC 接线（enriched 列表 + read 
       },
       data: { lastReadMessageId: 9 },
     });
+    // IPC 回包仍是协议三键：仓储回包里的 advanced 是被控面用的宿主内部
+    // 字段（RD1），session:markRead 剥掉后回渲染层（严格相等 = 不带它）
     expect(result).toEqual({
       sessionId: 7,
       lastReadMessageId: 9,

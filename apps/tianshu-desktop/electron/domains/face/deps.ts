@@ -121,12 +121,15 @@ export interface ServerFaceSessions {
     id: number,
     userId: number,
   ): Promise<SessionSummaryRecord | null>;
-  /** P1 未读角标批：已读游标单调推进（SessionRepository.markSessionRead） */
+  /** P1 未读角标批：已读游标单调推进（SessionRepository.markSessionRead）。
+   *  advanced（RD1）：游标是否推进——宿主内部字段，session/read 处理函数
+   *  据此决定是否广播、回包前剥掉（不出线，不进协议包）；可选——不带它的
+   *  装配（旧替身）按推进处理 */
   markSessionRead(
     sessionId: number,
     messageId: number,
     userId: number,
-  ): Promise<SessionReadResult>;
+  ): Promise<SessionReadResult & { advanced?: boolean }>;
   getSessionById(id: number, userId: number): Promise<SessionRecord>;
   deleteSession(id: number, userId: number): Promise<void>;
   /** 重命名（远控台 session/update 桥） */

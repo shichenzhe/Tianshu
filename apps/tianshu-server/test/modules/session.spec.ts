@@ -6,7 +6,7 @@ import { SessionService } from 'src/modules/session/session.service';
 import { SessionRepository } from 'src/modules/session/session.repository';
 import { EventBusModule } from 'src/commons/event-bus/event-bus.module';
 import { EventBusService } from 'src/commons/event-bus/event-bus.service';
-import type { ServerEvent } from '@tianshu/protocol';
+import type { ServerEvent, SessionReadResult } from '@tianshu/protocol';
 import { createTestDb, TestDb } from '../support/test-db';
 import {
   createTestApp,
@@ -655,6 +655,20 @@ describe('SessionController (e2e)', () => {
         .records[0];
     };
 
+    /** 上报已读（期望 200）并取响应 data——session/read 的 wire 响应体 */
+    const read = async (sessionId: number, messageId: number) =>
+      (
+        (await post('/session/read', { sessionId, messageId }).expect(200))
+          .body as WrappedBody<SessionReadResult>
+      ).data;
+
+    /** 收集某会话收到的 session.updated 事件（类型收窄照谓词写法） */
+    const sessionUpdatedOf = (events: ServerEvent[], sessionId: number) =>
+      events.filter(
+        (event): event is Extract<ServerEvent, { type: 'session.updated' }> =>
+          event.type === 'session.updated' && event.payload.id === sessionId,
+      );
+
     it('query enriched：NULL 游标全计（2 条 assistant），lastMessage 为末条 tool 摘要', async () => {
       const { ws, session, a2 } = await seedUnreadSession();
 
@@ -714,23 +728,22 @@ describe('SessionController (e2e)', () => {
       expect((record.lastMessage as { id: number }).id).toBe(a2.id);
     });
 
-    it('read 幂等不回退（迟到旧响应）：游标在 a2 后再报 a1，生效游标与库值均保持 a2', async () => {
+    it('read 幂等不回退（迟到旧响应）：游标在 a2 后再报 a1，生效游标与库值均保持 a2，不广播', async () => {
       const { session, a1, a2 } = await seedUnreadSession();
       await post('/session/read', { sessionId: session.id, messageId: a2.id });
 
-      const late = (
-        (
-          await post('/session/read', {
-            sessionId: session.id,
-            messageId: a1.id,
-          }).expect(200)
-        ).body as WrappedBody<{
-          lastReadMessageId: number;
-          unreadCount: number;
-        }>
-      ).data;
-      expect(late.lastReadMessageId).toBe(a2.id);
-      expect(late.unreadCount).toBe(0);
+      const bus = app.get(EventBusService);
+      const got: ServerEvent[] = [];
+      const off = bus.subscribe((event) => got.push(event));
+      try {
+        const late = await read(session.id, a1.id);
+        expect(late.lastReadMessageId).toBe(a2.id);
+        expect(late.unreadCount).toBe(0);
+        // RD1：更小的 id 同样没推进——没有任何客户端的角标会变，不广播
+        expect(sessionUpdatedOf(got, session.id)).toHaveLength(0);
+      } finally {
+        off();
+      }
 
       const row = await db.prisma.sessionRecord.findUnique({
         where: { id: session.id },
@@ -812,32 +825,54 @@ describe('SessionController (e2e)', () => {
       expect(after?.lastReadMessageId).toBe(a1.id);
     });
 
-    it('read 成功后发 enriched session.updated（unreadCount=0 + lastMessage 摘要，updatedAt 库值）', async () => {
+    it('read 推进后恰发一次 enriched session.updated（unreadCount=0 + lastMessage 摘要，updatedAt 库值）', async () => {
       const { session, a2 } = await seedUnreadSession();
       const bus = app.get(EventBusService);
       const got: ServerEvent[] = [];
       const off = bus.subscribe((event) => got.push(event));
 
       try {
-        await post('/session/read', {
-          sessionId: session.id,
-          messageId: a2.id,
-        }).expect(200);
-        const updated = got.find(
-          (event): event is Extract<ServerEvent, { type: 'session.updated' }> =>
-            event.type === 'session.updated',
-        );
-        expect(updated).toBeDefined();
-        expect(updated?.payload.id).toBe(session.id);
-        expect(updated?.payload.unreadCount).toBe(0);
-        expect(updated?.payload.updatedAt).toMatch(
+        await read(session.id, a2.id);
+        // 推进 → 恰一次（RD1：没推进不广播，推进也不多发）
+        const published = sessionUpdatedOf(got, session.id);
+        expect(published).toHaveLength(1);
+        const updated = published[0];
+        expect(updated.payload.id).toBe(session.id);
+        expect(updated.payload.unreadCount).toBe(0);
+        expect(updated.payload.updatedAt).toMatch(
           /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/,
         );
-        expect(updated?.payload.lastMessage).toMatchObject({
+        expect(updated.payload.lastMessage).toMatchObject({
           id: a2.id,
           kind: 'tool',
           text: 'read',
         });
+      } finally {
+        off();
+      }
+    });
+
+    it('重复上报同一个 messageId：第二次 200、响应与第一次相同，且不再发 session.updated（游标没推进）', async () => {
+      const { session, a2 } = await seedUnreadSession();
+      const bus = app.get(EventBusService);
+      const got: ServerEvent[] = [];
+      const off = bus.subscribe((event) => got.push(event));
+
+      try {
+        const first = await read(session.id, a2.id);
+        expect(sessionUpdatedOf(got, session.id)).toHaveLength(1);
+
+        // RD1：响应体不变——重复上报照旧 200，带回按生效游标现算的 unreadCount
+        const again = await read(session.id, a2.id);
+        expect(again).toEqual(first);
+        expect(again).toEqual({
+          sessionId: session.id,
+          lastReadMessageId: a2.id,
+          unreadCount: 0,
+        });
+        // 游标没推进不广播——两次请求合计仍只有推进那一次（否则控制端
+        // 重拉 → 上报 → 广播 → 再重拉成环）
+        expect(sessionUpdatedOf(got, session.id)).toHaveLength(1);
       } finally {
         off();
       }

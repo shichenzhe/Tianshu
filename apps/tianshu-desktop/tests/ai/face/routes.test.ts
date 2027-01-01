@@ -50,6 +50,7 @@ import {
   ENDPOINTS,
   type LibraryItemDto,
   type MonitorStats,
+  type SessionReadResult,
 } from "@tianshu/protocol";
 
 const MONITOR_STATS: MonitorStats = {
@@ -242,8 +243,10 @@ function makeFakeSessions() {
       if (!msgs.some((m) => m.id === messageId)) {
         throw new Error("SESSION_NOT_FOUND");
       }
-      // 单调推进替身：更小/相等不回退（与 repo updateMany 条件写同语义）
-      if (row.lastReadMessageId == null || row.lastReadMessageId < messageId) {
+      // 单调推进替身：更小/相等不回退（与 repo updateMany 条件写同语义）；
+      // advanced 与 repo 同款判据（请求 id 大于库值，空按 0 = 推进）
+      const advanced = messageId > (row.lastReadMessageId ?? 0);
+      if (advanced) {
         row.lastReadMessageId = messageId;
       }
       const cursor = row.lastReadMessageId;
@@ -252,6 +255,7 @@ function makeFakeSessions() {
         lastReadMessageId: cursor,
         unreadCount: msgs.filter((m) => m.role === "assistant" && m.id > cursor)
           .length,
+        advanced,
       };
     },
     async getSessionById(id, userId) {
@@ -2612,13 +2616,14 @@ describe("P1 未读角标批：session/query enriched + session/read", () => {
     const events: import("@tianshu/protocol").FaceEvent[] = [];
     const off = onFaceEvent((event) => events.push(event));
 
-    await handleRoute("POST", ENDPOINTS.session.read, {
+    const res = await handleRoute("POST", ENDPOINTS.session.read, {
       sessionId: row.id,
       messageId: 2,
     });
     off();
 
     const updated = events.filter((e) => e.type === "session.updated");
+    // 推进 → 恰一次
     expect(updated).toHaveLength(1);
     expect(updated[0]).toMatchObject({
       type: "session.updated",
@@ -2627,6 +2632,94 @@ describe("P1 未读角标批：session/query enriched + session/read", () => {
         unreadCount: 1,
         lastMessage: { id: 3, role: "assistant", kind: "text" },
       },
+    });
+    // 仓储回包带内部字段 advanced（同构替身）——线上响应仍是协议三键
+    expect((res.body as { data: unknown }).data).toStrictEqual({
+      sessionId: row.id,
+      lastReadMessageId: 2,
+      unreadCount: 1,
+    });
+  });
+
+  /** 仓储替身按 makeResult 回包时的一次 session/read 往返：响应 data +
+   *  发布的 session.updated 条数（RD1：是否广播由仓储回包的 advanced 决定） */
+  const readWithRepoResult = async (
+    makeResult: (
+      sessionId: number,
+    ) => SessionReadResult & { advanced?: boolean },
+  ) => {
+    const fake = makeFakeSessions();
+    fake.sessions.markSessionRead = async (sessionId) => makeResult(sessionId);
+    const wired = wireDeps(fake);
+    const row = seedWithMessages(wired, "已读上报会话");
+    const events: import("@tianshu/protocol").FaceEvent[] = [];
+    const off = onFaceEvent((event) => events.push(event));
+    try {
+      const res = await handleRoute("POST", ENDPOINTS.session.read, {
+        sessionId: row.id,
+        messageId: 2,
+      });
+      return {
+        sessionId: row.id,
+        data: (res.body as { data: unknown }).data,
+        updatedCount: events.filter((e) => e.type === "session.updated").length,
+      };
+    } finally {
+      off();
+    }
+  };
+
+  // RD1（清欠批 4 补充修复）：游标没推进 = 没有任何客户端的角标会变，
+  // 不再广播——否则控制端重拉 → 上报 → 广播 → 再重拉成环。advanced 是
+  // 宿主内部字段（裁定 F-5）：回包前剥掉，线上响应形状不变（toStrictEqual
+  // 连值为 undefined 的键也查）
+  it("session/read：仓储回 advanced:false（游标没推进）→ 不发布 session.updated，响应不带 advanced", async () => {
+    const { sessionId, data, updatedCount } = await readWithRepoResult(
+      (id) => ({
+        sessionId: id,
+        lastReadMessageId: 2,
+        unreadCount: 1,
+        advanced: false,
+      }),
+    );
+    expect(updatedCount).toBe(0);
+    expect(data).toStrictEqual({
+      sessionId,
+      lastReadMessageId: 2,
+      unreadCount: 1,
+    });
+  });
+
+  it("session/read：仓储回 advanced:true（推进）→ 恰发布一次，响应同样不带 advanced", async () => {
+    const { sessionId, data, updatedCount } = await readWithRepoResult(
+      (id) => ({
+        sessionId: id,
+        lastReadMessageId: 2,
+        unreadCount: 1,
+        advanced: true,
+      }),
+    );
+    expect(updatedCount).toBe(1);
+    expect(data).toStrictEqual({
+      sessionId,
+      lastReadMessageId: 2,
+      unreadCount: 1,
+    });
+  });
+
+  it("session/read：仓储回包不带 advanced（旧替身）→ 照旧发布一次，响应不带该字段", async () => {
+    const { sessionId, data, updatedCount } = await readWithRepoResult(
+      (id) => ({
+        sessionId: id,
+        lastReadMessageId: 2,
+        unreadCount: 1,
+      }),
+    );
+    expect(updatedCount).toBe(1);
+    expect(data).toStrictEqual({
+      sessionId,
+      lastReadMessageId: 2,
+      unreadCount: 1,
     });
   });
 });

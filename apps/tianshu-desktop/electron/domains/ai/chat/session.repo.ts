@@ -233,11 +233,19 @@ export class SessionRepository {
     );
     // P1 尾未读角标：已读游标单调推进（ChatPane 历史就绪/本会话轮次
     // 定稿后上报 maxMessageId——发送方自身 assistant 消息同推游标，与
-    // 移动端 loadHistory 后上报同语义；游标条件写天然防回退）
+    // 移动端 loadHistory 后上报同语义；游标条件写天然防回退）。仓储回包
+    // 的 advanced 是被控面 session/read 用的宿主内部字段（RD1）：不出
+    // IPC，渲染层拿到的仍是协议形状 SessionReadResult
     handleUser(
       "session:markRead",
-      (_, userId, sessionId: number, messageId: number) =>
-        this.markSessionRead(sessionId, messageId, userId),
+      async (_, userId, sessionId: number, messageId: number) => {
+        const { advanced: _advanced, ...result } = await this.markSessionRead(
+          sessionId,
+          messageId,
+          userId,
+        );
+        return result;
+      },
     );
     handleUser("workspace:openDirectory", (_, userId, workspaceId: number) =>
       this.openWorkspaceDirectory(workspaceId, userId),
@@ -784,12 +792,16 @@ export class SessionRepository {
   /** P1 未读角标批：已读游标单调推进（session/read 端点）。归属校验 +
    *  message 属会话校验同报 SESSION_NOT_FOUND（不泄露存在性）；updateMany
    *  条件写（cursor 为 NULL 或小于目标 id 才推进）天然并发安全；生效游标
-   *  取 max(库值, 请求 id)——回退请求幂等成功不回退；未读按生效游标现算 */
+   *  取 max(库值, 请求 id)——回退请求幂等成功不回退；未读按生效游标现算。
+   *  advanced（RD1，清欠批 4 补充修复）：请求 id 大于库值（空按 0）= 游标
+   *  推进，与条件写同判据——被控面 session/read 据此决定是否广播
+   *  session.updated。宿主内部字段、不出线：路由回包与 session:markRead
+   *  IPC 都剥掉（裁定 F-5） */
   async markSessionRead(
     sessionId: number,
     messageId: number,
     userId: number,
-  ): Promise<SessionReadResult> {
+  ): Promise<SessionReadResult & { advanced: boolean }> {
     const session = await prisma.session.findFirst({
       where: { id: sessionId, userId },
     });
@@ -802,6 +814,7 @@ export class SessionRepository {
     if (!message) {
       throw new Error("SESSION_NOT_FOUND");
     }
+    const advanced = messageId > (session.lastReadMessageId ?? 0);
     await prisma.session.updateMany({
       where: {
         id: sessionId,
@@ -818,6 +831,7 @@ export class SessionRepository {
       sessionId,
       lastReadMessageId: cursor,
       unreadCount: await this.countUnreadAfter(sessionId, cursor),
+      advanced,
     };
   }
 

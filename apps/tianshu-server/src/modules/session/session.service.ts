@@ -285,8 +285,8 @@ export class SessionService {
    * P1 未读角标批：已读上报——归属校验（4040）+ message 属会话校验
    * （4040，不泄露存在性）；游标单调推进（updateMany 条件写天然并发
    * 安全，更小/相等幂等不回退）；响应按生效游标 max(库值, 请求 id)
-   * 现算 unreadCount；成功后发 enriched session.updated（updatedAt
-   * 保持库值）复用清远端角标
+   * 现算 unreadCount；游标推进了才发 enriched session.updated（updatedAt
+   * 保持库值）复用清远端角标——没推进（重复/迟到上报）响应照旧、不广播
    */
   async markSessionRead(dto: SessionReadDto): Promise<SessionReadResult> {
     const session = await this.sessionRepository.findById(
@@ -302,6 +302,10 @@ export class SessionService {
     if (!message) {
       throw new BusinessException('会话不存在', ErrorCodeEnum.NOT_FOUND);
     }
+    // RD1：推进判据与 advanceReadCursor 的条件写同款（请求 id 大于库值，
+    // 空按 0）——没推进 = 没有任何客户端的角标会变，推进那次的广播已经
+    // 发过；再发只会让控制端重拉 → 上报 → 再重拉成环
+    const advanced = dto.messageId > (session.lastReadMessageId ?? 0);
     await this.sessionRepository.advanceReadCursor(
       dto.sessionId,
       dto.messageId,
@@ -312,7 +316,9 @@ export class SessionService {
       dto.sessionId,
       cursor,
     );
-    await this.publishSessionUpdated(dto.sessionId);
+    if (advanced) {
+      await this.publishSessionUpdated(dto.sessionId);
+    }
     return { sessionId: dto.sessionId, lastReadMessageId: cursor, unreadCount };
   }
 

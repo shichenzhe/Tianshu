@@ -16,9 +16,11 @@
  * 给诊断模型槽位）。
  * AJ18：per-run 在途（Set<number>——非批 2 复核的全局 1，诊断是用户显式
  * 点击），同 run 在途拒绝带「生成中」、不同 run 并行允许（不加全局上限）。
- * AJ21 失败不落列：模型不可用 / invoke 抛错 / update 抛错 → { ok:false,
- * error }，diagnosisText 不动；只有成功才落列（重复生成覆盖——诊断属于
- * 那次 run，不建新行）。A1 变体：编排唯一写径是 testRun.update 的
+ * AJ21 失败不落列：模型不可用 / invoke 抛错 / update 抛错 / 编排读段
+ * （getCase/模型解析/读图）异常 → { ok:false, error }（M1 外层 catch
+ * 收口——diagnoseRun 对调用者永不裸 reject），diagnosisText 不动；只有
+ * 成功才落列（重复生成覆盖——诊断属于那次 run，不建新行）。A1 变体：
+ * 编排唯一写径是 testRun.update 的
  * diagnosisText 一列（updateRunDiagnosis），不碰 status/outcome/
  * failureCategory 任何写路径。
  * C6：监控 recordLlmCall fire-and-forget（静默吞错）、scene "uitest"、
@@ -105,7 +107,8 @@ const DIAGNOSE_STEP_WINDOW = 2;
 /** 步骤快照的失败步窗口裁剪（照 heal-prompt windowedStepsJson 的窗口
  *  语义，主进程独立实现）：窗口跨全部失败步（min-2..max+2 夹快照边界），
  *  盖全快照时不裁（omittedNote null——全量即窗口）；快照缺席 / 无失败
- *  步 / 解析失败 / 空步骤 → null（调用方按「无步骤快照」进 prompt） */
+ *  步 / 解析失败 / 空步骤 / 失败步全部越出快照界（M2）→ null（调用方按
+ *  「无步骤快照」进 prompt） */
 function windowedSnapshot(
   stepsSnapshotJson: string | null,
   failedIndices: number[],
@@ -123,6 +126,10 @@ function windowedSnapshot(
     steps.length - 1,
     Math.max(...failedIndices) + DIAGNOSE_STEP_WINDOW,
   );
+  // M2（T1 审阅 deferred，批 3 并入）：失败步 stepIndex 全部越出快照界
+  // （min-2 已越过末位）→ end < start，slice 会产 "[]" 空窗口配颠倒的
+  // 省略交代——与快照缺席同报 null（调用方按「无步骤快照」进 prompt）
+  if (end < start) return null;
   const windowJson = JSON.stringify(steps.slice(start, end + 1));
   const omittedNote =
     start === 0 && end === steps.length - 1
@@ -238,6 +245,16 @@ export async function diagnoseRun(
         error: cause instanceof Error ? cause.message : String(cause),
       };
     }
+  } catch (cause) {
+    // M1（T1 审阅 deferred，批 3 并入）：getCase / resolveUitestAiModel /
+    // readActualImage 在内层 try 之外——裸 rejection 会逃出 {ok:false}
+    // 契约（调用方拿到的是 IPC 层错误而非 DiagnoseOutcome）。外层补
+    // catch 收口：diagnoseRun 对调用者永不裸 reject；失败不落列（AJ21
+    // diagnosisText 不动）；finally 清在途不受影响
+    return {
+      ok: false,
+      error: cause instanceof Error ? cause.message : String(cause),
+    };
   } finally {
     diagnoseInFlight.delete(run.id);
   }

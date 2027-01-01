@@ -552,6 +552,97 @@ describe("diagnoseRun（AJ18-AJ21）", () => {
     expect(invoke).not.toHaveBeenCalled();
     expect(prismaStub.testRun.update).not.toHaveBeenCalled();
   });
+
+  it("M1（T1 审阅 deferred）：readActualImage 抛非 ENOENT IO 错（域内路径指向目录 → readFileSync EISDIR/EPERM）→ {ok:false} 带原因不落列（契约不外抛 reject）", async () => {
+    makePrisma();
+    // 前缀校验通过（uitest/runs/<RUN_ID>/ 域内）但目标是目录——
+    // readFileSync 对目录抛 EISDIR（POSIX）/ EPERM（Windows），都是非
+    // ENOENT 的 IO 错：readActualImage 上抛而非回 null（越界/ENOENT 才
+    // 静默跳过），此前会逃出 {ok:false} 契约成为裸 rejection
+    fs.mkdirSync(path.join(runDir(RUN_ID), "dir-shot"), { recursive: true });
+    const outcome = await diagnoseRun(
+      USER_ID,
+      diagnoseInput({}, [
+        { ...failedStep, screenshotPath: `uitest/runs/${RUN_ID}/dir-shot` },
+      ]),
+      { prisma: prismaStub, invoke: fakeInvoke },
+    );
+    expect(outcome).toEqual({ ok: false, error: expect.any(String) });
+    // 读图在 invoke 之前——读图失败即短路，模型与落列都不触达
+    expect(fakeInvoke).not.toHaveBeenCalled();
+    expect(prismaStub.testRun.update).not.toHaveBeenCalled();
+  });
+
+  it("M2（T1 审阅 deferred）：失败步 stepIndex 全部越出快照界（5 步快照、失败 index 10）→ 窗口 null 走「（无步骤快照）」，不产空窗口与颠倒的省略交代", async () => {
+    makePrisma();
+    await diagnoseRun(
+      USER_ID,
+      diagnoseInput({ stepsSnapshotJson: snapshotJson(5) }, [
+        stepRow({ stepIndex: 10, status: "failed", detail: "越界失败步" }),
+      ]),
+      { prisma: prismaStub, invoke: fakeInvoke },
+    );
+    const prompt = fakeInvoke.mock.calls[0]![0].prompt;
+    // 全部越界 → min-2 已越过末位、end < start：窗口整体缺位，与快照
+    // 缺席/解析失败同走「无步骤快照」（此前 slice 会产 "[]" 空窗口配
+    // 颠倒的省略交代）
+    expect(prompt).toContain("（无步骤快照）");
+    expect(prompt).not.toContain("窗口内步骤定义");
+    // 失败步行照进 prompt（failedLines 与窗口裁剪无关）
+    expect(prompt).toContain("第 11 步（failed）：越界失败步");
+  });
+
+  it("M3（T1 审阅 deferred）：testRun.update 抛错 → {ok:false} 带原因不炸（AJ21 失败不落列——update 异常同收口）", async () => {
+    makePrisma();
+    prismaStub.testRun.update.mockRejectedValueOnce(new Error("db locked"));
+    const outcome = await diagnoseRun(
+      USER_ID,
+      diagnoseInput({}, [failedStep]),
+      { prisma: prismaStub, invoke: fakeInvoke },
+    );
+    expect(outcome).toEqual({
+      ok: false,
+      error: expect.stringContaining("db locked"),
+    });
+  });
+
+  it("M3（T1 审阅 deferred）：坏 JSON 快照（parseSteps 抛）→ 走「（无步骤快照）」分支不炸，链路照常成功", async () => {
+    makePrisma();
+    const outcome = await diagnoseRun(
+      USER_ID,
+      diagnoseInput({ stepsSnapshotJson: "{invalid" }, [failedStep]),
+      { prisma: prismaStub, invoke: fakeInvoke },
+    );
+    expect(outcome).toEqual({ ok: true, diagnosis: DIAG_TEXT });
+    expect(fakeInvoke.mock.calls[0]![0].prompt).toContain("（无步骤快照）");
+  });
+
+  it("M3（T1 审阅 deferred）：invoke 抛错后同 run 立即重试成功 → 在途 Set 异常路径不滞留", async () => {
+    makePrisma();
+    // 第一次 invoke 拒（内层 catch 收口 {ok:false}）→ finally 应已清
+    // in-flight——同 run 立即重试须成功（Set 滞留会回「生成中」拒绝）
+    const onceFailing = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("boom"))
+      .mockResolvedValue({
+        text: DIAG_TEXT,
+        usage: { inputTokens: 1, outputTokens: 1 },
+      });
+    const first = await diagnoseRun(USER_ID, diagnoseInput({}, [failedStep]), {
+      prisma: prismaStub,
+      invoke: onceFailing,
+    });
+    expect(first).toEqual({
+      ok: false,
+      error: expect.stringContaining("boom"),
+    });
+    const retry = await diagnoseRun(USER_ID, diagnoseInput({}, [failedStep]), {
+      prisma: prismaStub,
+      invoke: onceFailing,
+    });
+    expect(retry).toEqual({ ok: true, diagnosis: DIAG_TEXT });
+    expect(prismaStub.testRun.update).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("buildDiagnoseUserPrompt（AJ19/AJ20 三段 prompt）", () => {

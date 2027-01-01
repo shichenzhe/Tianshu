@@ -501,7 +501,7 @@ afterEach(() => {
 });
 
 describe("registerUitestIpc 通道注册", () => {
-  it("四十二通道全注册（handleUser 捕获；三期 Task 5 起含凭据三通道 + Task 6 setBaseline + Task 8 exportSpec；四期 T4 +中心库编排三通道；四期四线 T3 +团队凭据上传编排；第二批 Task 4 +录制四通道；工程版批 5 +traceRead；DR 批1 Task 7 +caseRunStats 取代批 6 flakeSummary；PA 批 4b +pickUploadFiles；DR 批1 Task 4 +目录与本地字段七通道；DR 批1 Task 5 +caseDuplicate；DR 批1 Task 8 +runMany/runManyCancel；DR 批2 Task 1 +runListAll；DR 批2 Task 2 +runPrune；DR 批3 Task 5 +详情页四通道 caseVersions/caseVersionGet/caseRollback/harList；DR 批4 Task 3 +概览通道 overview；清欠批 2026-12-28 +harDelete）", () => {
+  it("四十三通道全注册（handleUser 捕获；三期 Task 5 起含凭据三通道 + Task 6 setBaseline + Task 8 exportSpec；四期 T4 +中心库编排三通道；四期四线 T3 +团队凭据上传编排；第二批 Task 4 +录制四通道；工程版批 5 +traceRead；DR 批1 Task 7 +caseRunStats 取代批 6 flakeSummary；PA 批 4b +pickUploadFiles；DR 批1 Task 4 +目录与本地字段七通道；DR 批1 Task 5 +caseDuplicate；DR 批1 Task 8 +runMany/runManyCancel；DR 批2 Task 1 +runListAll；DR 批2 Task 2 +runPrune；DR 批3 Task 5 +详情页四通道 caseVersions/caseVersionGet/caseRollback/harList；DR 批4 Task 3 +概览通道 overview；清欠批 2026-12-28 +harDelete；AI 判定批 3 +aiDiagnose）", () => {
     const channels = vi
       .mocked(handleUserMock)
       .mock.calls.map(([ch]) => ch as string);
@@ -549,9 +549,10 @@ describe("registerUitestIpc 通道注册", () => {
         "uitest:harList",
         "uitest:overview",
         "uitest:harDelete",
+        "uitest:aiDiagnose",
       ]),
     );
-    expect(channels).toHaveLength(42);
+    expect(channels).toHaveLength(43);
   });
 
   /** uitest:harDelete 的文件夹具：用例 5 的 HAR 目录里现建一份，回绝对路径
@@ -2031,6 +2032,177 @@ describe("replayCase 收口派发视觉复核（批 2 Task 2，AJ15）", () => {
     } finally {
       cleanupReviewArtifacts();
     }
+  });
+});
+
+/** 批 3（AJ18-AJ21，spec 2026-12-31-uitest-llm-judgment §5.3）：uitest:aiDiagnose
+ *  通道（注册在 uitest-ipc-diagnose.ts，registerUitestIpc 末尾转调）的集成链
+ *  ——归属校验（getRunWithSteps：run→case→userId）、caseId 防串与 running
+ *  拒绝在 handler；per-run 在途、成功落列 testRun.diagnosisText
+ *  （updateRunDiagnosis 唯一写径）与失败不落列在 uitest-diagnose.ts 编排
+ *  （单测见 tests/ai/uitest-diagnose.test.ts）。复用视觉全链 describe 的
+ *  prismaStub 形态：模型解析三面构造不发网络，visionInvokeMock 假回——对
+ *  handler 内 makeUitestVisionInvoke 的装配同样生效（批 2 AJ15 同款） */
+describe("uitest:aiDiagnose（批 3，AJ18/AJ21）", () => {
+  /** 三段式诊断文本（成功链的落列文本与返回值都等于它） */
+  const DIAG_TEXT = [
+    "1. 发生了什么：结账按钮在等待超时后仍不可见。",
+    "2. 怎么修：给按钮加显式等待或修正定位器。",
+    "3. 是否设为新基线：不需要。",
+  ].join("\n");
+
+  /** 手动 resolve 的门（在途用例——tests/ai/uitest-diagnose.test 的
+   *  deferred 同款形态） */
+  function deferred(): { promise: Promise<void>; resolve: () => void } {
+    let release!: () => void;
+    const promise = new Promise<void>((res) => {
+      release = res;
+    });
+    return { promise, resolve: release };
+  }
+
+  /** failed run + 失败步行 + 模型解析链 + invoke 假回：getRunWithSteps 的
+   *  testRun.findUnique；归属（getRunWithSteps）与 getCase（编排内查用例行，
+   *  baseUrl 来源）共用 testCase.findFirst 桩；testStepResult.findMany 失败
+   *  步行；model/workspace/provider 三面照 AJ15 复核 describe 的桩形态 */
+  function stubDiagnoseEnv() {
+    prismaStub.testRun.findUnique.mockResolvedValue({
+      id: 9,
+      caseId: 5,
+      status: "failed",
+      error: "expect 失败：结账按钮不可见",
+      failureCategory: "assertion",
+      stepsSnapshotJson: '[{"kind":"goto","url":"/"}]',
+    });
+    prismaStub.testCase.findFirst.mockResolvedValue(makeCaseRow());
+    prismaStub.testStepResult.findMany.mockResolvedValue([
+      {
+        stepIndex: 0,
+        status: "failed",
+        detail: "期望元素不可见",
+        screenshotPath: null,
+        diffImageRelPath: null,
+      },
+    ]);
+    prismaStub.model.findMany.mockResolvedValue([
+      { id: 11, providerId: 21, modelId: "test-model", enabled: true },
+    ]);
+    prismaStub.workspace.findMany.mockResolvedValue([{ defaultModelId: null }]);
+    prismaStub.provider.findUnique.mockResolvedValue({
+      type: "openai-compatible",
+      baseUrl: "http://127.0.0.1:9/v1",
+      apiKey: "test-key",
+      extraHeaders: null,
+      enabled: true,
+    });
+    visionInvokeMock.mockImplementation(() => async () => ({
+      text: DIAG_TEXT,
+      usage: { inputTokens: 10, outputTokens: 5 },
+    }));
+  }
+
+  it("批3：aiDiagnose 成功链——归属校验后落列并返回诊断文本（AJ18/AJ21）", async () => {
+    stubDiagnoseEnv();
+    const result = await handler("uitest:aiDiagnose")(undefined, UID, 9, 5);
+    expect(result).toEqual({ ok: true, diagnosis: DIAG_TEXT });
+    // 成功才落列：updateRunDiagnosis 是唯一写径，testRun.update 的 data
+    // 恰 diagnosisText 一列（A1 变体——不碰 status/outcome/failureCategory）
+    expect(prismaStub.testRun.update).toHaveBeenCalledWith({
+      where: { id: 9 },
+      data: { diagnosisText: DIAG_TEXT },
+    });
+  });
+
+  it("批3：非本人 run → { ok:false } 且 update 零调用（不泄露存在性）", async () => {
+    // 归属链（run→case→userId）不通：testCase.findFirst 回 null →
+    // getRunWithSteps 同报 null，与 run 不存在不可区分
+    prismaStub.testRun.findUnique.mockResolvedValue({ id: 9, caseId: 5 });
+    prismaStub.testCase.findFirst.mockResolvedValue(null);
+    const result = (await handler("uitest:aiDiagnose")(
+      undefined,
+      111,
+      9,
+      5,
+    )) as { ok: boolean; error?: string };
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain("不存在或无权");
+    expect(prismaStub.testRun.update).not.toHaveBeenCalled();
+    expect(visionInvokeMock).not.toHaveBeenCalled();
+  });
+
+  it("批3：caseId 不匹配 → { ok:false }（AJ18 入参防串）", async () => {
+    stubDiagnoseEnv();
+    // run.caseId=5 但传 999——同报不存在（runId+caseId 组合探不出存在性），
+    // 也不进编排
+    const result = (await handler("uitest:aiDiagnose")(
+      undefined,
+      UID,
+      9,
+      999,
+    )) as { ok: boolean; error?: string };
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain("不存在或无权");
+    expect(prismaStub.testRun.update).not.toHaveBeenCalled();
+    expect(visionInvokeMock).not.toHaveBeenCalled();
+  });
+
+  it("批3：run 仍 running → { ok:false }（AJ21 主进程防御）", async () => {
+    prismaStub.testRun.findUnique.mockResolvedValue({
+      id: 9,
+      caseId: 5,
+      status: "running",
+    });
+    prismaStub.testCase.findFirst.mockResolvedValue({ id: 5 });
+    prismaStub.testStepResult.findMany.mockResolvedValue([]);
+    const result = (await handler("uitest:aiDiagnose")(
+      undefined,
+      UID,
+      9,
+      5,
+    )) as { ok: boolean; error?: string };
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain("尚未结束");
+    expect(prismaStub.testRun.update).not.toHaveBeenCalled();
+    expect(visionInvokeMock).not.toHaveBeenCalled();
+  });
+
+  it("批3：invoke 抛错 → { ok:false } 且 diagnosisText 未被写（AJ21 失败不落列）", async () => {
+    stubDiagnoseEnv();
+    visionInvokeMock.mockImplementation(() => async () => {
+      throw new Error("model down");
+    });
+    const result = (await handler("uitest:aiDiagnose")(
+      undefined,
+      UID,
+      9,
+      5,
+    )) as { ok: boolean; error?: string };
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain("model down");
+    expect(prismaStub.testRun.update).not.toHaveBeenCalled();
+  });
+
+  it("批3：同 run 在途第二次调用 → { ok:false }（per-run 拒绝）", async () => {
+    stubDiagnoseEnv();
+    const gate = deferred();
+    visionInvokeMock.mockImplementation(() => async () => {
+      await gate.promise;
+      return { text: DIAG_TEXT, usage: { inputTokens: 5, outputTokens: 5 } };
+    });
+    // 真并发（AJ18 注记形态）：第一次挂在 invoke 上未收口（Set 已占），
+    // 第二次必然落在 in-flight 窗口内被拒——waitFor 等第一次确实进了编排
+    const first = handler("uitest:aiDiagnose")(undefined, UID, 9, 5);
+    await vi.waitFor(() => expect(visionInvokeMock).toHaveBeenCalledTimes(1));
+    const second = await handler("uitest:aiDiagnose")(undefined, UID, 9, 5);
+    expect(second).toEqual({
+      ok: false,
+      error: expect.stringContaining("生成中"),
+    });
+    // 被拒的那次零落列；放行第一次——收口成功后同 run 可再调
+    expect(prismaStub.testRun.update).not.toHaveBeenCalled();
+    gate.resolve();
+    expect(await first).toEqual({ ok: true, diagnosis: DIAG_TEXT });
+    expect(prismaStub.testRun.update).toHaveBeenCalledTimes(1);
   });
 });
 

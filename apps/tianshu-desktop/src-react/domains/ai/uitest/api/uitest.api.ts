@@ -175,6 +175,10 @@ export interface UitestRunRow {
   /** 第几次尝试（DR60；从 1 起，失败重试每轮加一）：这一列之前的旧运行
    *  为 null */
   attempt: number | null;
+  /** v24（AJ7/AJ21，批 3）：手动「AI 解释」诊断结论（重复生成覆盖——诊断
+   *  属于那次 run，不建新行）；null=没有结论（失败不落列，空态由展示面
+   *  解释） */
+  diagnosisText?: string | null;
 }
 
 /** 目录行（testFolder 表全列，DR 批1 Task 4，DR10）：parentId=0 为根。只存在
@@ -1013,5 +1017,16 @@ export class UitestApi {
    *  rm force 幂等（文件已不在同样成功） */
   static async harDelete(caseId: number, fileName?: string): Promise<void> {
     return invoke<void>("uitest:harDelete", caseId, fileName);
+  }
+
+  /** 失败 run 一键「AI 解释」（uitest AI 判定批 3，AJ18）：出参判别联合
+   *  ——业务拒绝 {ok:false, error}（渲染层 toast 直显文案，免 try/catch，
+   *  setBaseline 先例）；成功 {ok:true, diagnosis}（诊断文本 = 模型三段式
+   *  原文，重复生成覆盖）。失败不落列：重试即重新生成 */
+  static async aiDiagnose(
+    runId: number,
+    caseId: number,
+  ): Promise<{ ok: true; diagnosis: string } | { ok: false; error: string }> {
+    return invoke("uitest:aiDiagnose", runId, caseId);
   }
 }

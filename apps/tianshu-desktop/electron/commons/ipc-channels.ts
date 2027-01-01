@@ -309,6 +309,11 @@ export const IPC_INVOKE_ALLOWLIST = [
   // days: 7|30 }，出参整份概览（时间窗 / 活动面 / 健康面 / 需要关注，主进程
   // 算好，日期字段是 Date）；注册在 uitest-ipc-overview.ts
   "uitest:overview",
+  // aiDiagnose（uitest AI 判定批 3，AJ18）：失败 run 一键「AI 解释」——入参
+  // (runId, caseId)，出参判别联合 {ok:true, diagnosis} | {ok:false, error}
+  // （业务拒绝不抛 IPC 异常，渲染层 toast 直显 error——setBaseline 先例）；
+  // 注册在 uitest-ipc-diagnose.ts
+  "uitest:aiDiagnose",
   // 监控模块（token/工具监控）
   "monitor:stats",
   // 编排域（LangGraph）

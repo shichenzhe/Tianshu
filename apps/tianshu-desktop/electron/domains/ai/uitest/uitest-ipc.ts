@@ -16,7 +16,8 @@
  *   在 uitest-ipc-runs.ts，详情页四个（uitest:caseVersions / caseVersionGet
  *   / caseRollback / harList，DR 批3 Task 5）在 uitest-ipc-case-detail.ts，
  *   概览一个（uitest:overview，DR 批4 Task 3）在 uitest-ipc-overview.ts，
- *   都由本文件末尾转调注册；
+ *   失败诊断一个（uitest:aiDiagnose，AI 判定批 3 AJ18）在
+ *   uitest-ipc-diagnose.ts，都由本文件末尾转调注册；
  *   handleUser userId）：
  *   CRUD 直通
  *   repo（caseCreate 多收目录与优先级两个可选键，DR 批1 Task 5 / DR67——目录
@@ -138,6 +139,7 @@ import { registerUitestBatchIpc } from "./uitest-ipc-batch";
 import { registerUitestRunsIpc } from "./uitest-ipc-runs";
 import { registerUitestCaseDetailIpc } from "./uitest-ipc-case-detail";
 import { registerUitestOverviewIpc } from "./uitest-ipc-overview";
+import { registerUitestDiagnoseIpc } from "./uitest-ipc-diagnose";
 import type { BatchProgressEvent } from "./case-batch-run";
 import {
   resolveStorageState,
@@ -1189,7 +1191,9 @@ export async function replayCase(
  *  registerUitestCaseDetailIpc——详情页四通道 caseVersions / caseVersionGet
  *  / caseRollback / harList 在 uitest-ipc-case-detail；DR 批4 Task 3 起末尾
  *  另调 registerUitestOverviewIpc——概览通道 uitest:overview 在
- *  uitest-ipc-overview；通道计数照实况数，见裁定 9） */
+ *  uitest-ipc-overview；AI 判定批 3 起末尾另调 registerUitestDiagnoseIpc
+ *  ——失败诊断通道 uitest:aiDiagnose 在 uitest-ipc-diagnose（编排在
+ *  uitest-diagnose）；通道计数照实况数，见裁定 9） */
 export function registerUitestIpc(
   registry: ConnectionRegistry = serverConnections,
 ): void {
@@ -2154,4 +2158,10 @@ export function registerUitestIpc(
   // 语句依次执行，归属过滤在 repo 的 SQL 里，入参校验与取数在
   // uitest-ipc-overview。不带 deps：「现在」取真实时钟
   registerUitestOverviewIpc();
+
+  // 失败诊断通道（uitest AI 判定批 3，AJ18，spec 2026-12-31-uitest-llm-judgment
+  // §5.3）：错误摘要卡「AI 解释」的通道面——归属 / caseId 防串 / running
+  // 拒绝在 uitest-ipc-diagnose，per-run 在途与三段 prompt 编排在
+  // uitest-diagnose（成功落列 testRun.diagnosisText、失败不落列）
+  registerUitestDiagnoseIpc();
 }

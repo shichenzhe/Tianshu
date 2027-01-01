@@ -11,7 +11,9 @@
  * （网络/超时/解析）单步落 undetermined + 原因摘要，不重试不中断其余步
  * （裁定 14）。不 import uitest-ipc.ts（重装配模块互引成环，uitest-ipc-batch.ts
  * 先例）；替身缝在 deps（裁定 16）：prisma 与 invoke 参数注入，单测
- * 不真调网络。
+ * 不真调网络。批 4 收口（T4 路径 Y）另补 E2E env 注入缝
+ * TIANSHU_E2E_AI_REVIEW_RESPONSE（e2eReviewResponse——模型解析之前、
+ * 双闸之后，假 invoke 直回不经模型；只替模型调用不替闸判定）。
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -212,6 +214,42 @@ export function readActualImage(
   }
 }
 
+/** E2E 注入缝的环境变量名（AI 判定批 4 收口 / T4 路径 Y 消费——spec §10
+ *  「通道层注入 vs 环境变量」择近：环境变量）：在场且为合法 JSON
+ *  {verdict: agrees|disagrees|undetermined, reason: string} 时假 invoke
+ *  直回，不经模型。与 judge 缝同构（uitest-ai-model.ts 的
+ *  TIANSHU_E2E_AI_JUDGE_RESPONSE / e2eJudgeResponse——注释互相引用） */
+const E2E_AI_REVIEW_RESPONSE_ENV = "TIANSHU_E2E_AI_REVIEW_RESPONSE";
+
+/** E2E env 注入缝（批 4 收口）：TIANSHU_E2E_AI_REVIEW_RESPONSE 在场且为
+ *  合法 JSON（verdict 三态 + reason 字符串）→ 假 invoke 回 env 原文（结论
+ *  仍走 parseVisionVerdict 的真解析链落列——E2E 钉的是 env → invoke →
+ *  parse → updateStepReview → 广播的完整链路）；缺席/不合法 → null 走
+ *  正常链（judge 缝 e2eJudgeResponse 同款纪律）。usage 回 null（tokens
+ *  缺席语义；埋点本就被下方 modelRowId null 门跳过） */
+function e2eReviewResponse(): UitestVisionInvokeFn | null {
+  const raw = process.env[E2E_AI_REVIEW_RESPONSE_ENV];
+  if (raw === undefined || raw === "") {
+    return null;
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      ((parsed as { verdict?: unknown }).verdict === "agrees" ||
+        (parsed as { verdict?: unknown }).verdict === "disagrees" ||
+        (parsed as { verdict?: unknown }).verdict === "undetermined") &&
+      typeof (parsed as { reason?: unknown }).reason === "string"
+    ) {
+      return async () => ({ text: raw, usage: null });
+    }
+  } catch {
+    // 不合法 → 当缺席走正常链
+  }
+  return null;
+}
+
 /**
  * 视觉复核编排入口（AJ9-AJ14）：由 replayCase 收口点派发（Task 2 挂
  * 载——动态 import，闸关时连本模块都不加载）。所有早退分支（双闸关、
@@ -269,15 +307,33 @@ export async function reviewRunVisualDiffs(
       ).values(),
     ];
     if (candidates.length === 0) return;
-    // 模型解析（AJ2）：unavailable → 跳过不落列（空态由展示面解释）
-    const resolution = await resolveUitestAiModel(db, cfg?.ai?.review?.modelId);
-    if (resolution.kind !== "ok") {
-      Log.warn(
-        `[uitest] AI 视觉复核模型不可用，跳过（runId=${runId}）：${resolution.reason}`,
+    // E2E 注入缝（AI 判定批 4 收口 / T4 路径 Y，spec §10 择近——见上方
+    // e2eReviewResponse 注释）：在场合法 JSON → 假 invoke 直回，不经模型
+    // 解析——位置在模型解析之前、双闸之后：**env 缝只替模型调用不替闸
+    // 判定**（否则 E2E 无法测闸关路径；E2E 临时数据根无模型行，无缝则
+    // 复核链测不了——模型解析必 unavailable 跳过）
+    const injected = e2eReviewResponse();
+    let invoke: UitestVisionInvokeFn;
+    /** 监控埋点的 modelRowId（模型解析的产物）；E2E 注入路径无模型可记
+     *  → null 时跳过埋点（假调用不进 llmCallEvent——漏记好过假事件） */
+    let modelRowId: number | null = null;
+    if (injected !== null) {
+      invoke = injected;
+    } else {
+      // 模型解析（AJ2）：unavailable → 跳过不落列（空态由展示面解释）
+      const resolution = await resolveUitestAiModel(
+        db,
+        cfg?.ai?.review?.modelId,
       );
-      return;
+      if (resolution.kind !== "ok") {
+        Log.warn(
+          `[uitest] AI 视觉复核模型不可用，跳过（runId=${runId}）：${resolution.reason}`,
+        );
+        return;
+      }
+      invoke = deps?.invoke ?? makeUitestVisionInvoke(resolution.chatModel);
+      modelRowId = resolution.modelRowId;
     }
-    const invoke = deps?.invoke ?? makeUitestVisionInvoke(resolution.chatModel);
     // 逐步串行（AJ14：0–2 个 diff 步；A1：只许 updateStepReview 落列）
     for (const step of candidates) {
       const idx = step.stepIndex;
@@ -311,21 +367,25 @@ export async function reviewRunVisualDiffs(
           verdict?.reason ?? result.text.slice(0, 200),
         );
         // 监控埋点（AJ6/C6）：fire-and-forget 静默吞错；usage 缺席
-        // tokens 落 0 = 未知语义（只落 durationMs 的低光口径）
-        void recordLlmCall(db, {
-          userId,
-          scene: "uitest",
-          modelId: resolution.modelRowId,
-          inputTokens: result.usage?.inputTokens ?? 0,
-          outputTokens: result.usage?.outputTokens ?? 0,
-          durationMs: Date.now() - startedAt,
-          meta: JSON.stringify({
-            purpose: "review",
-            caseId,
-            runId,
-            stepIndex: idx,
-          }),
-        });
+        // tokens 落 0 = 未知语义（只落 durationMs 的低光口径）；E2E
+        // 注入缝的假调用不进台账（modelRowId null 门——注入路径无模型
+        // 可记，漏记好过假事件）
+        if (modelRowId !== null) {
+          void recordLlmCall(db, {
+            userId,
+            scene: "uitest",
+            modelId: modelRowId,
+            inputTokens: result.usage?.inputTokens ?? 0,
+            outputTokens: result.usage?.outputTokens ?? 0,
+            durationMs: Date.now() - startedAt,
+            meta: JSON.stringify({
+              purpose: "review",
+              caseId,
+              runId,
+              stepIndex: idx,
+            }),
+          });
+        }
       } catch (cause) {
         // 裁定 14：单步失败落 undetermined + 原因摘要（截 200 字符），
         // 不重试不中断其余步

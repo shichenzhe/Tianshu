@@ -4,7 +4,9 @@
  * 钉：双闸零调用、只筛 diff 步（同 index 多行去重取末行——EN3 平铺、
  * 终审 I1）、三态落列、异常落 undetermined 不中断、
  * A1（不碰 testRun 写面）、在途锁忙时跳过、读图链（基线新名/旧名回退/
- * 双 miss、actual 前缀校验与越界拒读）。
+ * 双 miss、actual 前缀校验与越界拒读）、E2E env 注入缝（批 4 收口 /
+ * T4 路径 Y——在场合 JSON 假 invoke 直回不经模型、非法当缺席走正常
+ * 链、缝在双闸之后不替闸判定）。
  * prisma 单例经 vi.mock stub（uitest-repo.test 先例）——编排的用例行与
  * 复核落列走 repo 静态方法（repo 持全局单例）；deps.prisma 注入同一
  * stub 对象时（本 suite 形态）两路等价。
@@ -491,6 +493,70 @@ describe("reviewRunVisualDiffs（AJ9-AJ14）", () => {
         reviewText: "图像缺失（基线或实际截图读取失败）",
       },
     });
+  });
+
+  // —— AI 判定批 4 收口（T4 路径 Y 消费）：E2E env 注入缝 ——
+  // TIANSHU_E2E_AI_REVIEW_RESPONSE——与 judge 缝（uitest-ai-model.ts 的
+  // TIANSHU_E2E_AI_JUDGE_RESPONSE）同构，位置在模型解析之前、双闸之后 ——
+
+  it("E2E 注入缝：TIANSHU_E2E_AI_REVIEW_RESPONSE 在场合 JSON → 假 invoke 直回——不经模型解析（模型面零调用）、零监控埋点、结论照落列", async () => {
+    writeBaseline(1);
+    const shot = writeRunShot(1);
+    makePrisma({ reviewEnabled: true });
+    // 模型面指向「若被触达必走 unavailable」的空候选：env 在场时模型解析
+    // 必须被短路（provider.findUnique 不会被调）
+    prismaStub.model.findMany.mockResolvedValue([]);
+    prismaStub.workspace.findMany.mockResolvedValue([]);
+    process.env.TIANSHU_E2E_AI_REVIEW_RESPONSE = JSON.stringify({
+      verdict: "agrees",
+      reason: "真实回归",
+    });
+    try {
+      // 不传 deps（生产形态：派发点不传替身）——缝在场即接管 invoke
+      await reviewRunVisualDiffs(USER_ID, reviewInput([diffStepRow(1, shot)]));
+      // 不经模型：模型解析面零调用
+      expect(prismaStub.model.findMany).not.toHaveBeenCalled();
+      expect(prismaStub.provider.findUnique).not.toHaveBeenCalled();
+      // 结论照落列：env 原文走 parseVisionVerdict 真解析链（agrees/真实回归）
+      expect(prismaStub.testStepResult.updateMany).toHaveBeenCalledWith({
+        where: { runId: RUN_ID, stepIndex: 1 },
+        data: { reviewStatus: "agrees", reviewText: "真实回归" },
+      });
+      // 假调用不进监控台账（modelRowId 是模型解析的产物——注入路径无模型）
+      expect(prismaStub.llmCallEvent.create).not.toHaveBeenCalled();
+    } finally {
+      delete process.env.TIANSHU_E2E_AI_REVIEW_RESPONSE;
+    }
+  });
+
+  it("E2E 注入缝不替闸判定：总闸关 + env 在场 → 零落列（缝在双闸之后——否则 E2E 无法测闸关路径）", async () => {
+    makePrisma({ reviewEnabled: false });
+    process.env.TIANSHU_E2E_AI_REVIEW_RESPONSE = JSON.stringify({
+      verdict: "agrees",
+      reason: "真实回归",
+    });
+    try {
+      await reviewRunVisualDiffs(USER_ID, reviewInput([diffStepRow(1, "x")]));
+      expect(prismaStub.testStepResult.updateMany).not.toHaveBeenCalled();
+    } finally {
+      delete process.env.TIANSHU_E2E_AI_REVIEW_RESPONSE;
+    }
+  });
+
+  it("E2E 注入缝非法 JSON → 当缺席走正常链：模型解析照常（unavailable 跳过不落列）", async () => {
+    makePrisma({ reviewEnabled: true });
+    // 模型面空候选：正常链的模型解析必被触达且 unavailable → 跳过
+    prismaStub.model.findMany.mockResolvedValue([]);
+    prismaStub.workspace.findMany.mockResolvedValue([]);
+    process.env.TIANSHU_E2E_AI_REVIEW_RESPONSE = "这不是 JSON";
+    try {
+      await reviewRunVisualDiffs(USER_ID, reviewInput([diffStepRow(1, "x")]));
+      // 回落正常链：模型解析被触达（env 判不合法当缺席）
+      expect(prismaStub.model.findMany).toHaveBeenCalled();
+      expect(prismaStub.testStepResult.updateMany).not.toHaveBeenCalled();
+    } finally {
+      delete process.env.TIANSHU_E2E_AI_REVIEW_RESPONSE;
+    }
   });
 });
 

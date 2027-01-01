@@ -32,6 +32,7 @@
  * invoke 参数注入，单测不真调网络。
  */
 import { parseSteps } from "@tianshu/core"; // 主 barrel（uitest-review.ts:27 先例）
+import Log from "../../../commons/Log";
 import prisma from "../../../commons/prisma-client";
 import { recordLlmCall } from "../monitor/monitor-events"; // core re-export 壳（桌面消费面）
 import {
@@ -239,7 +240,13 @@ export async function diagnoseRun(
       return { ok: true, diagnosis };
     } catch (cause) {
       // AJ21 失败不落列：invoke 抛错（超时/网络）与 update 抛错一并收
-      // 口为 { ok:false } 带原因——diagnosisText 不动
+      // 口为 { ok:false } 带原因——diagnosisText 不动。留痕 Log.warn
+      // （批 4 收口 deferred minors ⑭：{ ok:false } 的原因只回给调用方，
+      // 主进程日志面此前一片安静——网络类失败排查无从下手；uitest-review
+      // 的 warn 同款 [uitest] 前缀形态）
+      Log.warn(
+        `[uitest] AI 诊断调用失败（runId=${run.id}）：${cause instanceof Error ? cause.message : String(cause)}`,
+      );
       return {
         ok: false,
         error: cause instanceof Error ? cause.message : String(cause),
@@ -250,7 +257,11 @@ export async function diagnoseRun(
     // readActualImage 在内层 try 之外——裸 rejection 会逃出 {ok:false}
     // 契约（调用方拿到的是 IPC 层错误而非 DiagnoseOutcome）。外层补
     // catch 收口：diagnoseRun 对调用者永不裸 reject；失败不落列（AJ21
-    // diagnosisText 不动）；finally 清在途不受影响
+    // diagnosisText 不动）；finally 清在途不受影响。留痕 Log.warn
+    //（同上 ⑭——外层收口也进日志，编排读段异常与调用段失败可分辨）
+    Log.warn(
+      `[uitest] AI 诊断编排异常（runId=${run.id}）：${cause instanceof Error ? cause.message : String(cause)}`,
+    );
     return {
       ok: false,
       error: cause instanceof Error ? cause.message : String(cause),

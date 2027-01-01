@@ -375,7 +375,11 @@ export function parseAssertVerdict(
 }
 
 /** E2E 注入缝的环境变量名（spec §10 择近——T4 路径 X 消费）：在场且
- *  为合法 JSON {verdict:"pass"|"fail",reason:string} 时假 judge 直回 */
+ *  为合法 JSON {verdict:"pass"|"fail",reason:string} 时假 judge 直回
+ *  （优先于总闸——无模型的 E2E 环境也能测 pass 语义；闸关腿由 unset
+ *  env + 闸关测，uitest-ipc.test 批 4 三态用例钉）。复核的同款缝在
+ *  uitest-review.ts 的 TIANSHU_E2E_AI_REVIEW_RESPONSE / e2eReviewResponse
+ *  （T4 路径 Y）——位置在模型解析之前、双闸之后 */
 const E2E_AI_JUDGE_RESPONSE_ENV = "TIANSHU_E2E_AI_JUDGE_RESPONSE";
 
 /** judge 装配的 prisma 替身面（批 4，AJ27——裁定 16）：模型解析面

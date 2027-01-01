@@ -747,8 +747,8 @@
     "diagnoseButton": "AI 解释",
     "diagnosing": "生成中…",
     "diagnosisTitle": "AI 诊断",
-    "diagnosisCollapse": "收起",
-    "diagnosisExpand": "展开"
+    "diagnosisCollapse": "收起 AI 诊断",
+    "diagnosisExpand": "展开 AI 诊断"
   },
   "runView": {
     "title": "运行 #{{id}}",

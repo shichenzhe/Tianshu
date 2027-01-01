@@ -237,7 +237,12 @@ function CopyErrorButton({ text }: { text: string }): JSX.Element {
 
 /** AI 诊断结论区（uitest AI 判定批 3，AJ20/AJ21）：diagnosis 非空才渲染（门
  *  在 Body）；标题行可收放，缺省展开。样式全走主题变量——border-border/50
- *  弹出层规范、text-muted-foreground，无硬编码色 */
+ *  弹出层规范、text-muted-foreground，无硬编码色。AI 判定批 4 收口
+ *  （deferred minors ⑯⑰）：诊断原文进 pre 加 break-words（长串不断行
+ *  会撑破卡片——同卡 REASON_CLASS 先例）；折叠按钮改复合可访问名
+ *  （「收起 AI 诊断」/「展开 AI 诊断」——按钮可见文本只有「AI 诊断」，
+ *  单听「收起」不知道收的是什么）+ aria-expanded={open}（可折叠控件
+ *  的展开态语义） */
 function DiagnosisBlock({ diagnosis }: { diagnosis: string }): JSX.Element {
   const { t } = useTranslation(["uitest"]);
   const [open, setOpen] = useState(true);
@@ -254,6 +259,7 @@ function DiagnosisBlock({ diagnosis }: { diagnosis: string }): JSX.Element {
             ? t("uitest:errorCard.diagnosisCollapse")
             : t("uitest:errorCard.diagnosisExpand")
         }
+        aria-expanded={open}
         className="flex w-full items-center justify-between text-xs font-medium text-muted-foreground"
       >
         <span>{t("uitest:errorCard.diagnosisTitle")}</span>
@@ -263,7 +269,7 @@ function DiagnosisBlock({ diagnosis }: { diagnosis: string }): JSX.Element {
         />
       </button>
       {open && (
-        <pre className="mt-2 whitespace-pre-wrap text-xs leading-relaxed">
+        <pre className="mt-2 whitespace-pre-wrap break-words text-xs leading-relaxed">
           {diagnosis}
         </pre>
       )}

@@ -271,11 +271,14 @@ describe("ErrorSummaryCard（DR 批2 Task 6，DR32）", () => {
     expect(block.textContent).toContain("AI 诊断");
     expect(block.textContent).toContain(diagnosis);
     const header = within(block).getByRole("button");
-    // 缺省展开：可访问名是收起的动作（「收起」）
-    expect(header.getAttribute("aria-label")).toBe("收起");
+    // 缺省展开：复合可访问名（「收起 AI 诊断」——按钮可见文本只有
+    // 「AI 诊断」，单听「收起」不知道收的是什么）+ aria-expanded 展开态
+    expect(header.getAttribute("aria-label")).toBe("收起 AI 诊断");
+    expect(header.getAttribute("aria-expanded")).toBe("true");
     fireEvent.click(header);
     expect(block.textContent).not.toContain(diagnosis);
-    expect(header.getAttribute("aria-label")).toBe("展开");
+    expect(header.getAttribute("aria-label")).toBe("展开 AI 诊断");
+    expect(header.getAttribute("aria-expanded")).toBe("false");
     // 再点回来：文本重新在场
     fireEvent.click(header);
     expect(block.textContent).toContain(diagnosis);

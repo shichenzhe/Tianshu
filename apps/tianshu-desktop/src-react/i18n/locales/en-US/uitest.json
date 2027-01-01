@@ -747,8 +747,8 @@
     "diagnoseButton": "Explain with AI",
     "diagnosing": "Diagnosing…",
     "diagnosisTitle": "AI diagnosis",
-    "diagnosisCollapse": "Collapse",
-    "diagnosisExpand": "Expand"
+    "diagnosisCollapse": "Collapse AI diagnosis",
+    "diagnosisExpand": "Expand AI diagnosis"
   },
   "runView": {
     "title": "Run #{{id}}",

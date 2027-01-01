@@ -10,6 +10,7 @@ import {
   applyGraphOps,
   graphChangeSetSchema,
   mergeSurvivingPositions,
+  normalizeOpAlias,
   type GraphOp,
 } from "@/domains/ai/orchestration/lib/graph-ai-ops";
 
@@ -218,5 +219,68 @@ describe("mergeSurvivingPositions", () => {
       x: 1,
       y: 1,
     });
+  });
+});
+
+describe("normalizeOpAlias", () => {
+  it("把操作元素的 type 别名改写为 op，改写后过 schema", () => {
+    const raw = {
+      ops: [
+        {
+          type: "updateNode",
+          id: "node-1",
+          patch: { name: "改名" },
+        },
+      ],
+    };
+    const parsed = graphChangeSetSchema.safeParse(normalizeOpAlias(raw));
+    expect(parsed.success).toBe(true);
+  });
+
+  it("patch 内部的 type 是业务字段，不受归一影响", () => {
+    const variable = { name: "a", type: "string", required: false };
+    const raw = {
+      ops: [
+        { type: "updateNode", id: "node-1", patch: { variables: [variable] } },
+      ],
+    };
+    const parsed = graphChangeSetSchema.safeParse(normalizeOpAlias(raw)) as {
+      success: true;
+      data: { ops: Array<{ patch: { variables: Array<{ type: string }> } }> };
+    };
+    expect(parsed.success).toBe(true);
+    expect(parsed.data.ops[0].patch.variables[0].type).toBe("string");
+  });
+
+  it("type 值不是操作名时不改写（避免误伤碰巧有 type 的对象）", () => {
+    const raw = { ops: [{ type: "string" }] };
+    expect(normalizeOpAlias(raw)).toEqual(raw);
+    expect(graphChangeSetSchema.safeParse(normalizeOpAlias(raw)).success).toBe(
+      false,
+    );
+  });
+
+  it("已有 op 键时以 op 为准，不动 type", () => {
+    const raw = { ops: [{ op: "removeNode", type: "updateNode", id: "n" }] };
+    const normalized = normalizeOpAlias(raw) as {
+      ops: Array<Record<string, unknown>>;
+    };
+    expect(normalized.ops[0].op).toBe("removeNode");
+    expect(normalized.ops[0].type).toBe("updateNode");
+  });
+
+  it("顶层裸数组形态也归一", () => {
+    const raw = [{ type: "removeNode", id: "node-1" }];
+    const normalized = normalizeOpAlias(raw) as Array<Record<string, unknown>>;
+    expect(normalized[0].op).toBe("removeNode");
+    expect(graphChangeSetSchema.safeParse({ ops: normalized }).success).toBe(
+      true,
+    );
+  });
+
+  it("不改写输入对象（纯函数）", () => {
+    const item = { type: "removeNode", id: "node-1" };
+    normalizeOpAlias({ ops: [item] });
+    expect(item).toEqual({ type: "removeNode", id: "node-1" });
   });
 });

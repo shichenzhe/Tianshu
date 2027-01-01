@@ -57,6 +57,48 @@ export const graphChangeSetSchema: z.ZodType<GraphChangeSet> = z.object({
   ops: z.array(graphOpSchema).min(1),
 });
 
+const OP_NAMES = new Set([
+  "addNode",
+  "updateNode",
+  "removeNode",
+  "renameNode",
+  "addEdge",
+  "removeEdge",
+]);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * 操作判别字段的别名归一：模型常把判别字段写成 `type`（业界惯例）而非契约
+ * 的 `op`，且重做提示难以扭转这一习惯（实锤案例见 2026-12-28 编排失败取证）
+ * ——在 safeParse 之前做严格别名改写。只动 ops 数组元素顶层：元素无 `op` 键
+ * 且 `type` 值恰为六个操作名之一才改写（patch / node / edge 内部的 `type`
+ * 是业务字段，不受影响）；已有 `op` 键以 `op` 为准。纯函数，不 mutate 输入。
+ */
+export function normalizeOpAlias(value: unknown): unknown {
+  const ops = Array.isArray(value)
+    ? value
+    : isRecord(value) && Array.isArray(value.ops)
+      ? value.ops
+      : null;
+  if (!ops) return value;
+  let changed = false;
+  const normalized = ops.map((item) => {
+    if (!isRecord(item)) return item;
+    if ("op" in item || typeof item.type !== "string") return item;
+    if (!OP_NAMES.has(item.type)) return item;
+    changed = true;
+    const { type: _alias, ...rest } = item;
+    return { op: item.type, ...rest };
+  });
+  if (!changed) return value;
+  return Array.isArray(value)
+    ? normalized
+    : { ...(value as Record<string, unknown>), ops: normalized };
+}
+
 /** 稳定错误码（message = code:detail）：卡片/调用方按码本地化，不裸抛
  *  自然语言串（评审 Minor 9 的 i18n 收口） */
 function opError(code: string, detail: string): Error {

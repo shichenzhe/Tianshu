@@ -61,6 +61,38 @@ const opsBlock =
   "\n```";
 
 describe("extractGraphEdit", () => {
+  it("操作判别字段写成 type 时仍解析为 ops（真实失败案例：模型惯例用 type）", () => {
+    // 2026-12-28 编排失败取证（app 库 message 227）：AI 输出的判别字段是
+    // "type" 而非契约的 "op"，patch 内变量定义自带的 type 是业务字段
+    const real = [
+      "```json",
+      "{",
+      '  "ops": [',
+      "    {",
+      '      "type": "updateNode",',
+      '      "id": "start",',
+      '      "patch": {',
+      '        "variables": [',
+      '          { "name": "maxDepth", "type": "number", "required": false, "default": 10 }',
+      "        ]",
+      "      }",
+      "    }",
+      "  ]",
+      "}",
+      "```",
+      "",
+      "改动说明：升级 start 的 variables 为对象定义。",
+    ].join("\n");
+    const r = extractGraphEdit(real);
+    expect(r?.kind).toBe("ops");
+    if (r?.kind === "ops") {
+      expect(r.changeSet.ops[0]).toMatchObject({
+        op: "updateNode",
+        id: "start",
+      });
+    }
+  });
+
   it("解析变更单块为 ops 形态", () => {
     const r = extractGraphEdit(`好的，已加节点。\n${opsBlock}`);
     expect(r?.kind).toBe("ops");

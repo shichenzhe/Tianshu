@@ -19,7 +19,11 @@ import {
   type GraphJson,
 } from "@/domains/ai/orchestration/api/graph.schema";
 import { parseBlocks } from "@/domains/ai/chat/model/blocks";
-import { graphChangeSetSchema, type GraphChangeSet } from "./graph-ai-ops";
+import {
+  graphChangeSetSchema,
+  normalizeOpAlias,
+  type GraphChangeSet,
+} from "./graph-ai-ops";
 
 export type TFunc = (key: string, opts?: Record<string, unknown>) => string;
 
@@ -304,10 +308,12 @@ function collectJsonCandidates(text: string): JsonCandidate[] {
   return out;
 }
 
-/** 候选值对契约：变更单（顶层直接是 ops 数组也认）优先，其次完整图 */
+/** 候选值对契约：先做 op 字段别名归一（模型常写成 type），变更单（顶层
+ * 直接是 ops 数组也认）优先，其次完整图 */
 function matchContract(value: unknown): GraphEditExtraction {
+  const candidate = normalizeOpAlias(value);
   const ops = graphChangeSetSchema.safeParse(
-    Array.isArray(value) ? { ops: value } : value,
+    Array.isArray(candidate) ? { ops: candidate } : candidate,
   );
   if (ops.success) return { kind: "ops", changeSet: ops.data };
   const full = graphJsonSchema.safeParse(value);

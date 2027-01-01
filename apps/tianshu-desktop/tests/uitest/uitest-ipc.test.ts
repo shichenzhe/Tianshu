@@ -1920,84 +1920,94 @@ describe("replayCase 收口派发视觉复核（批 2 Task 2，AJ15）", () => {
     });
   }
 
-  it("批2：用例开了 ai.review.enabled 时收口后派发复核——diff 步被 updateMany 落列（AJ15）", async () => {
-    stubDiffCase();
-    // 总闸开（AJ4）：option 行返回 enabled
-    prismaStub.option.findMany.mockResolvedValue([
-      { name: "uitestAiJudgment", value: JSON.stringify({ enabled: true }) },
-    ]);
-    // 模型解析链（AJ2）：启用中的 openai-compatible 模型行（构造不发网络
-    // 请求）；invoke 假回三态 agrees + usage（监控 tokens 来源）
-    prismaStub.model.findMany.mockResolvedValue([
-      { id: 11, providerId: 21, modelId: "test-model", enabled: true },
-    ]);
-    prismaStub.workspace.findMany.mockResolvedValue([{ defaultModelId: null }]);
-    prismaStub.provider.findUnique.mockResolvedValue({
-      type: "openai-compatible",
-      baseUrl: "http://127.0.0.1:9/v1",
-      apiKey: "test-key",
-      extraHeaders: null,
-      enabled: true,
-    });
-    visionInvokeMock.mockImplementation(() => async () => ({
-      text: '{"verdict":"agrees","reason":"疑似动态内容"}',
-      usage: { inputTokens: 10, outputTokens: 5 },
-    }));
-    stubDiffPage();
-    try {
-      const summary = await replayCase(UID, 5);
-      expect(summary.status).toBe("failed");
-      // 复核是收口后的 fire-and-forget 异步链——waitFor 到三态落列
-      //（首次经动态 import 加载 uitest-review 及其 langchain 依赖，余量放宽）
-      await vi.waitFor(
-        () => expect(prismaStub.testStepResult.updateMany).toHaveBeenCalled(),
-        { timeout: 10_000 },
-      );
-      // 三态之一落列（本用例假回 agrees + reason 原文）
-      expect(prismaStub.testStepResult.updateMany).toHaveBeenCalledWith({
-        where: { runId: 9, stepIndex: 1 },
-        data: { reviewStatus: "agrees", reviewText: "疑似动态内容" },
+  it(
+    "批2：用例开了 ai.review.enabled 时收口后派发复核——diff 步被 updateMany 落列（AJ15）",
+    { timeout: 15_000 },
+    async () => {
+      stubDiffCase();
+      // 总闸开（AJ4）：option 行返回 enabled
+      prismaStub.option.findMany.mockResolvedValue([
+        { name: "uitestAiJudgment", value: JSON.stringify({ enabled: true }) },
+      ]);
+      // 模型解析链（AJ2）：启用中的 openai-compatible 模型行（构造不发网络
+      // 请求）；invoke 假回三态 agrees + usage（监控 tokens 来源）
+      prismaStub.model.findMany.mockResolvedValue([
+        { id: 11, providerId: 21, modelId: "test-model", enabled: true },
+      ]);
+      prismaStub.workspace.findMany.mockResolvedValue([
+        { defaultModelId: null },
+      ]);
+      prismaStub.provider.findUnique.mockResolvedValue({
+        type: "openai-compatible",
+        baseUrl: "http://127.0.0.1:9/v1",
+        apiKey: "test-key",
+        extraHeaders: null,
+        enabled: true,
       });
-      // A1：advisory 不翻 pass/fail——testRun.update 只有 finishRun 那一次
-      //（failed 收口），复核不碰任何 run/outcome 写路径
-      expect(prismaStub.testRun.update).toHaveBeenCalledTimes(1);
-      expect(prismaStub.testRun.update).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: { id: 9 },
-          data: expect.objectContaining({ status: "failed" }),
-          select: { caseId: true },
-        }),
-      );
-    } finally {
-      cleanupReviewArtifacts();
-    }
-  });
+      visionInvokeMock.mockImplementation(() => async () => ({
+        text: '{"verdict":"agrees","reason":"疑似动态内容"}',
+        usage: { inputTokens: 10, outputTokens: 5 },
+      }));
+      stubDiffPage();
+      try {
+        const summary = await replayCase(UID, 5);
+        expect(summary.status).toBe("failed");
+        // 复核是收口后的 fire-and-forget 异步链——waitFor 到三态落列
+        //（首次经动态 import 加载 uitest-review 及其 langchain 依赖，余量放宽）
+        await vi.waitFor(
+          () => expect(prismaStub.testStepResult.updateMany).toHaveBeenCalled(),
+          { timeout: 10_000 },
+        );
+        // 三态之一落列（本用例假回 agrees + reason 原文）
+        expect(prismaStub.testStepResult.updateMany).toHaveBeenCalledWith({
+          where: { runId: 9, stepIndex: 1 },
+          data: { reviewStatus: "agrees", reviewText: "疑似动态内容" },
+        });
+        // A1：advisory 不翻 pass/fail——testRun.update 只有 finishRun 那一次
+        //（failed 收口），复核不碰任何 run/outcome 写路径
+        expect(prismaStub.testRun.update).toHaveBeenCalledTimes(1);
+        expect(prismaStub.testRun.update).toHaveBeenCalledWith(
+          expect.objectContaining({
+            where: { id: 9 },
+            data: expect.objectContaining({ status: "failed" }),
+            select: { caseId: true },
+          }),
+        );
+      } finally {
+        cleanupReviewArtifacts();
+      }
+    },
+  );
 
-  it("批2：总闸关时收口零复核——updateMany 不被调用", async () => {
-    stubDiffCase();
-    // 总闸关：option 行缺席（parseUitestAiJudgmentValue 缺席=关的归一；
-    // 显式置空防前条 mockResolvedValue 跨用例泄漏——clearAllMocks 不清实现）
-    prismaStub.option.findMany.mockResolvedValue([]);
-    stubDiffPage();
-    try {
-      const summary = await replayCase(UID, 5);
-      expect(summary.status).toBe("failed");
-      // 先钉复核链确实跑到了总闸读（option 查过 uitestAiJudgment）——
-      // 不然「零调用」可能只是链还没开始（异步时序的假绿）
-      await vi.waitFor(
-        () =>
-          expect(prismaStub.option.findMany).toHaveBeenCalledWith(
-            expect.objectContaining({
-              where: { type: "app", name: { in: ["uitestAiJudgment"] } },
-            }),
-          ),
-        { timeout: 10_000 },
-      );
-      expect(prismaStub.testStepResult.updateMany).not.toHaveBeenCalled();
-    } finally {
-      cleanupReviewArtifacts();
-    }
-  });
+  it(
+    "批2：总闸关时收口零复核——updateMany 不被调用",
+    { timeout: 15_000 },
+    async () => {
+      stubDiffCase();
+      // 总闸关：option 行缺席（parseUitestAiJudgmentValue 缺席=关的归一；
+      // 显式置空防前条 mockResolvedValue 跨用例泄漏——clearAllMocks 不清实现）
+      prismaStub.option.findMany.mockResolvedValue([]);
+      stubDiffPage();
+      try {
+        const summary = await replayCase(UID, 5);
+        expect(summary.status).toBe("failed");
+        // 先钉复核链确实跑到了总闸读（option 查过 uitestAiJudgment）——
+        // 不然「零调用」可能只是链还没开始（异步时序的假绿）
+        await vi.waitFor(
+          () =>
+            expect(prismaStub.option.findMany).toHaveBeenCalledWith(
+              expect.objectContaining({
+                where: { type: "app", name: { in: ["uitestAiJudgment"] } },
+              }),
+            ),
+          { timeout: 10_000 },
+        );
+        expect(prismaStub.testStepResult.updateMany).not.toHaveBeenCalled();
+      } finally {
+        cleanupReviewArtifacts();
+      }
+    },
+  );
 
   it("批2：aiReview:false（automation 路径）时用例闸开着也不复核", async () => {
     stubDiffCase();

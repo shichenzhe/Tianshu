@@ -716,6 +716,12 @@
     "startedAt": "开始时间",
     "duration": "耗时"
   },
+  "aiReview": {
+    "label": "AI 复核",
+    "statusAgrees": "AI 复核：疑似真实回归",
+    "statusDisagrees": "AI 复核：疑似动态内容误报",
+    "statusUndetermined": "AI 复核：无法判断"
+  },
   "stepsLabel": "步骤",
   "stepsFilter": {
     "all": "全部",

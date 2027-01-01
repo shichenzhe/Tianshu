@@ -716,6 +716,12 @@
     "startedAt": "Started at",
     "duration": "Duration"
   },
+  "aiReview": {
+    "label": "AI review",
+    "statusAgrees": "AI review: likely real regression",
+    "statusDisagrees": "AI review: likely dynamic-content false positive",
+    "statusUndetermined": "AI review: undetermined"
+  },
   "stepsLabel": "Steps",
   "stepsFilter": {
     "all": "All",

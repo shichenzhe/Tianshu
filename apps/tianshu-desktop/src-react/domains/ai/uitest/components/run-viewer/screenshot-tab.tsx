@@ -20,7 +20,10 @@
  * - 视觉步（三期 R27 双信源判定）：容器 run-step-visual——模式按钮组
  *   「实际 / 基线 / 差异」各只加载那一张（R-20；差异图行上带了才出「差异」
  *   按钮；实际图恒有——这里只接得到带截图的行）、「并排」开关（有几张图
- *   摆几张）、diff 率徽标、「设为新基线」（run 结束才出——IPC 侧同样校验
+ *   摆几张）、diff 率徽标、AI 复核三态徽标与 reason 条（AI 判定批 2，
+ *   AJ17：已复核——reviewStatus 是三态之一——的步才渲染，advisory 不翻
+ *   pass/fail；未复核的步不出任何复核元素，运行页保持安静）、「设为新基
+ *   线」（run 结束才出——IPC 侧同样校验
  *   实际图与视觉步，双层 gating，三期 R29①；成功后失效基线图的缓存）。
  *   看图状态（单图看哪一张 + 是否并排）由查看器持有（RunViewer 经 view /
  *   onViewChange 传入）——换选中的步、切到别的标签再回来都不复位；新选的
@@ -41,10 +44,13 @@ import { UitestApi } from "../../api/uitest.api";
 import { toCasePath } from "../../lib/case-detail-route";
 import {
   focusRowOf,
+  isUitestReviewStatus,
   isVisualStepRow,
   parseDiffRatio,
+  REVIEW_STATUS_TEXT_KEY,
   screenshotRowOf,
   type StepGroup,
+  type UitestReviewStatus,
 } from "../../lib/run-viewer";
 import { HOVER_CLASS } from "../ui-classes";
 import { RunImage } from "./run-image";
@@ -246,6 +252,48 @@ function DiffBadge({ ratio }: { ratio: string }) {
   );
 }
 
+/** 复核三态的徽标形态（AI 判定批 2，AJ17）：agrees destructive 系（失败
+ *  步旁最重的结论用最重的色）、disagrees muted 系（secondary——误报不是
+ *  坏消息）、undetermined outline 系——照 status-pill 既有三态分支选形态 */
+const REVIEW_BADGE_VARIANT: Record<
+  UitestReviewStatus,
+  "destructive" | "secondary" | "outline"
+> = {
+  agrees: "destructive",
+  disagrees: "secondary",
+  undetermined: "outline",
+};
+
+/** AI 复核三态徽标（AJ17）：视觉步工具行 diff 率徽标后——advisory 结论，
+ *  不翻 pass/fail；渲染由调用方 gating（isUitestReviewStatus）——未复核
+ *  的步一个复核元素都不出（运行页保持安静） */
+function ReviewBadge({ status }: { status: UitestReviewStatus }) {
+  const { t } = useTranslation(["uitest"]);
+  return (
+    <Badge
+      data-testid="run-step-review-badge"
+      variant={REVIEW_BADGE_VARIANT[status]}
+      className="px-1.5 py-0"
+    >
+      {t(REVIEW_STATUS_TEXT_KEY[status])}
+    </Badge>
+  );
+}
+
+/** 复核 reason 条（AJ17）：视觉块图行下面的一行——「AI 复核」前缀 + 模型
+ *  的 reason 原文；渲染由调用方 gating（已复核且 reason 非空） */
+function ReviewReasonLine({ text }: { text: string }) {
+  const { t } = useTranslation(["uitest"]);
+  return (
+    <p
+      data-testid="run-step-review-text"
+      className="text-xs text-muted-foreground"
+    >
+      {t("uitest:aiReview.label")}：{text}
+    </p>
+  );
+}
+
 /** 「设为新基线」按钮（出不出由调用方 gating：run 结束） */
 function SetBaselineButton({
   setting,
@@ -394,6 +442,9 @@ function VisualStepBlock({
         }
       >
         {diffRatio !== null && <DiffBadge ratio={diffRatio} />}
+        {isUitestReviewStatus(step.reviewStatus) && (
+          <ReviewBadge status={step.reviewStatus} />
+        )}
         {runStatus !== "running" && (
           <SetBaselineButton
             setting={setting}
@@ -409,6 +460,9 @@ function VisualStepBlock({
             : images.filter(({ mode }) => mode === active)
         }
       />
+      {isUitestReviewStatus(step.reviewStatus) && step.reviewText != null && (
+        <ReviewReasonLine text={step.reviewText} />
+      )}
     </div>
   );
 }

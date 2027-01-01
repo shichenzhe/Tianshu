@@ -16,7 +16,9 @@
  *   一行说明；下面可展开「本次运行的全部请求（N）」——列表展开才渲染、
  *   自带 testid、0 条时不出折叠器；
  * - DomTab：aria 快照进 pre，没有给「只有失败的步骤会保存 DOM 快照」；
- * - StepDetailTab：步骤 JSON（可复制）、开始时间、耗时、结果原文。
+ * - StepDetailTab：步骤 JSON（可复制）、开始时间、耗时、结果原文、
+ *   AI 复核结论（AI 判定批 2，AJ17：已复核——reviewStatus 三态之一——
+ *   的行才出「AI 复核」Fact，未复核的行不出）。
  * api mock 只留 readScreenshot / setBaseline（截图标签会读图）；sonner
  * toast mock；jsdom 无原生 clipboard，桩在 beforeEach；真实 i18n（zh-CN）。
  */
@@ -780,5 +782,29 @@ describe("StepDetailTab", () => {
     expect(screen.getByText("结果原文").nextElementSibling?.textContent).toBe(
       "-",
     );
+  });
+
+  it("复核结论（AI 判定批 2，AJ17）：已复核的行出「AI 复核」Fact——值 = 三态文案 + reason 原文", () => {
+    render(
+      <StepDetailTab
+        step={SNAPSHOT[1]}
+        row={{
+          ...ROWS[1]!,
+          reviewStatus: "disagrees",
+          reviewText: "两个时间戳每次刷新都在变，不是回归",
+        }}
+      />,
+    );
+    const dd = screen.getByTestId("run-view-step-review");
+    expect(dd.textContent).toContain("AI 复核：疑似动态内容误报");
+    expect(dd.textContent).toContain("两个时间戳每次刷新都在变，不是回归");
+    // Fact 的标签（dt）——值外再不重复任何「AI 复核」字样的独立元素
+    expect(screen.getByText("AI 复核").tagName).toBe("DT");
+  });
+
+  it("AJ17 运行页安静：未复核（reviewStatus 缺席）的行不出「AI 复核」Fact", () => {
+    render(<StepDetailTab step={SNAPSHOT[1]} row={ROWS[1]!} />);
+    expect(screen.queryByTestId("run-view-step-review")).toBeNull();
+    expect(screen.queryByText("AI 复核")).toBeNull();
   });
 });

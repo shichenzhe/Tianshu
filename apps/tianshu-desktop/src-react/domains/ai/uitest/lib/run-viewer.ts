@@ -348,6 +348,29 @@ export function parseDiffRatio(detail: string | null): string | null {
   return m ? m[1] : null;
 }
 
+/** 视觉复核三态（AI 判定批 2，AJ17）：v24 列 reviewStatus 的三个落列值
+ *  （主进程侧单份在 uitest-ai-model 的 UitestVisionVerdict；行协议上是
+ *  string——这里给展示面的判读收窄单份） */
+export type UitestReviewStatus = "agrees" | "disagrees" | "undetermined";
+
+/** reviewStatus 判读（AJ17）：只有三个落列值算已复核——null / undefined /
+ *  别的字符串都按未复核处理，展示面不渲染任何复核元素（运行页保持安静） */
+export function isUitestReviewStatus(
+  status: string | null | undefined,
+): status is UitestReviewStatus {
+  return (
+    status === "agrees" || status === "disagrees" || status === "undetermined"
+  );
+}
+
+/** 三态的展示文案键（截图 tab 的徽标与步骤详情的 Fact 同用一份；批 4 的
+ *  报告面沿用同一组键） */
+export const REVIEW_STATUS_TEXT_KEY: Record<UitestReviewStatus, string> = {
+  agrees: "uitest:aiReview.statusAgrees",
+  disagrees: "uitest:aiReview.statusDisagrees",
+  undetermined: "uitest:aiReview.statusUndetermined",
+};
+
 /** 状态色点（passed 绿 / failed|error 红 / skipped 灰；error 与 failed 同
  *  红系照 StatusPill 先例（两者都是 destructive 一色），文案/图标区分；主题规则
  *  只禁硬编码蓝） */

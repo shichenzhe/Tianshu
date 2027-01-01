@@ -499,8 +499,8 @@ const DATE_SUFFIX = /-(20\d{2})-(\d{2})-(\d{2})$/;
  */
 const DATE_SUFFIX_COMPACT = /-(20\d{2})(\d{2})(\d{2})$/;
 
-/** 归一候选序：原值 → 剥冒号 tag → 剥路径前缀 → 剥日期后缀（逐级再试）→ 别名表展开 */
-function candidatesOf(rawModelId: string): string[] {
+/** 归一候选序：原值 → 剥冒号 tag → 剥路径前缀 → 剥日期后缀（逐级再试）→ 别名表展开；导出供测试 */
+export function candidatesOf(rawModelId: string): string[] {
   const id = rawModelId.trim().toLowerCase();
   if (!id) {
     return [];
@@ -515,12 +515,18 @@ function candidatesOf(rawModelId: string): string[] {
   return expandAliases(stripDateSuffixes(out));
 }
 
-/** provider 路径前缀：openai/gpt-4o → gpt-4o（vLLM/LiteLLM 风格），剥完再试一次冒号 tag */
+/**
+ * provider 路径前缀：openai/gpt-4o → gpt-4o（vLLM/LiteLLM 风格），剥完再试一次
+ * 冒号 tag。以 / 结尾的 id 剥出的是空串——不压候选（与抽出本函数之前等价）
+ */
 function pathPrefixOf(id: string): string[] {
   if (!id.includes("/")) {
     return [];
   }
   const slash = id.slice(id.lastIndexOf("/") + 1);
+  if (!slash) {
+    return [];
+  }
   const slashColon = slash.split(":")[0];
   return slashColon && slashColon !== slash ? [slash, slashColon] : [slash];
 }

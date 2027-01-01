@@ -58,14 +58,31 @@ class StubError extends Error {
  * - stripBetaHeader（缺省 false）：模拟网关剥掉 anthropic-beta 头——带 block_binding 的请求 400
  * - failAt（缺省不处置）：{ request: n, status, message } 第 n 个请求回该状态
  * - hangAt（缺省不处置）：第 n 个请求不回包
+ * - controlTransformations（缺省不带）：带 block_binding 的对照请求照常回 SSE，但
+ *   message_start.message 带 input_transformations（厂商只在 beta 头被兑现时带这个
+ *   字段：[] = 校验跑了、没丢块也没校验失败；记了条目 = 有块校验失败）
+ * - finalStopReason（缺省 "end_turn"）：工具调用够了之后那次响应的 stop_reason
+ *   （"max_tokens" 模拟末轮撞到输出上限）
+ *
+ * 返回 { baseUrl, close, requests }：requests 是收到的请求（按到达次序），
+ * 每项 { body, control }——control = 请求头带厂商的 thinking-binding-controls
+ * beta（探针的对照请求都带它，主流程不带）；自检据此核对照请求在线上的
+ * 形态，不取探针自己的记录。
  */
 export async function startAnthropicSseStub(options = {}) {
-  const state = { options, signatures: new Map(), received: 0, toolUses: 0 };
+  const state = {
+    options,
+    signatures: new Map(),
+    received: 0,
+    toolUses: 0,
+    requests: [],
+  };
   const server = createServer(onRequest(state));
   await listen(server);
   return {
     baseUrl: `http://127.0.0.1:${server.address().port}`,
     close: () => closeServer(server),
+    requests: state.requests,
   };
 }
 
@@ -98,9 +115,9 @@ function onRequest(state) {
   };
 }
 
-/** 一个请求的全程：路由与请求体校验 → 场景指定的处置 → 前缀校验 → 按脚本回 SSE */
+/** 一个请求的全程：读请求（校验通过的记进 state.requests）→ 场景指定的处置 → 前缀校验 → 按脚本回 SSE */
 async function handle(req, res, state) {
-  const body = await readRequest(req);
+  const body = await readRequest(req, state);
   const forced = forcedResponse(state, body);
   if (forced?.hang) {
     return;
@@ -133,8 +150,13 @@ function forcedResponse(state, body) {
 
 const hasBlockBinding = (body) => body?.thinking?.block_binding !== undefined;
 
-/** 路由与请求体校验：只认 POST /v1/messages + JSON + stream:true + messages 数组 */
-async function readRequest(req) {
+const betaHeaderOf = (req) => String(req.headers[BETA_HEADER] ?? "");
+
+/** 对照请求：请求头带厂商的 thinking-binding-controls beta（探针的对照请求都带它，主流程不带） */
+const isControl = (req) => betaHeaderOf(req).includes(CONTROL_BETA);
+
+/** 路由与请求体校验：只认 POST /v1/messages + JSON + stream:true + messages 数组；校验通过的请求体连同「是不是对照请求」记进 state.requests */
+async function readRequest(req, state) {
   const pathname = (req.url ?? "").split("?")[0];
   if (req.method !== "POST" || pathname !== "/v1/messages") {
     throw new StubError(404, `stub: no route for ${req.method} ${pathname}`);
@@ -146,6 +168,7 @@ async function readRequest(req) {
   if (!Array.isArray(body.messages)) {
     throw new StubError(400, "stub: messages must be an array");
   }
+  state.requests.push({ body, control: isControl(req) });
   return body;
 }
 
@@ -171,9 +194,7 @@ function rejectStrippedBeta(req, body, options) {
   if (!hasBlockBinding(body)) {
     return null;
   }
-  const beta = options.stripBetaHeader
-    ? ""
-    : String(req.headers[BETA_HEADER] ?? "");
+  const beta = options.stripBetaHeader ? "" : betaHeaderOf(req);
   return beta.includes(CONTROL_BETA)
     ? null
     : "stub: thinking.block_binding: Extra inputs are not permitted (the beta header did not arrive)";
@@ -268,14 +289,23 @@ function scriptEvents(body, state) {
     : thinkingEvents(nextSignature(body, state), state.options, 0);
   const answers = answerBlocks(state, done);
   return [
-    messageStart(body, `msg_stub_${state.received}`),
+    startEvent(body, state),
     ...thinking,
     ...answers.flatMap((block, i) =>
       outputEvents(block, (noThinking ? 0 : 1) + i),
     ),
-    messageDelta(answers[0]?.type === "text"),
+    messageDelta(state, answers[0]?.type === "text"),
     ["message_stop", { type: "message_stop" }],
   ];
+}
+
+/** message_start 事件：带 block_binding 的对照请求另带 input_transformations（options.controlTransformations）——厂商只在 beta 头被兑现时带这个字段，主流程的请求不带 */
+function startEvent(body, state) {
+  return messageStart(
+    body,
+    `msg_stub_${state.received}`,
+    hasBlockBinding(body) ? state.options.controlTransformations : undefined,
+  );
 }
 
 /** 回答块：缺省脚本——工具结果够了回文本（finalText），否则一次 tool_use；parallel = 首轮并发四个；neverDone = 一直 tool_use */
@@ -303,7 +333,8 @@ function toolUse(state) {
   };
 }
 
-function messageStart(body, id) {
+/** message_start：message 里可带 input_transformations（对照请求的归因字段，缺省不带这个键） */
+function messageStart(body, id, transformations) {
   return [
     "message_start",
     {
@@ -317,6 +348,7 @@ function messageStart(body, id) {
         stop_reason: null,
         stop_sequence: null,
         usage: usageOf(body),
+        ...(transformations ? { input_transformations: transformations } : {}),
       },
     },
   ];
@@ -332,13 +364,17 @@ function usageOf(body) {
   };
 }
 
-function messageDelta(done) {
+/** message_delta：stop_reason——回文本那次取 options.finalStopReason（缺省 end_turn），否则 tool_use */
+function messageDelta(state, done) {
+  const stopReason = done
+    ? (state.options.finalStopReason ?? "end_turn")
+    : "tool_use";
   return [
     "message_delta",
     {
       type: "message_delta",
       delta: {
-        stop_reason: done ? "end_turn" : "tool_use",
+        stop_reason: stopReason,
         stop_sequence: null,
       },
       usage: { output_tokens: done ? 6 : 24 },

@@ -3,6 +3,7 @@
 // C4 批：运行时覆盖层 registerCatalogOverlay / 远端清单映射 + 静态表补录）。
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  candidatesOf,
   catalogOverlayFromRemoteModels,
   clearCatalogOverlay,
   contextWindowHintOf,
@@ -75,6 +76,26 @@ describe("lookupModelCatalog", () => {
   it("未知模型返回 undefined", () => {
     expect(lookupModelCatalog("totally-unknown-model")).toBeUndefined();
     expect(lookupModelCatalog("")).toBeUndefined();
+  });
+});
+
+describe("candidatesOf 归一候选序", () => {
+  it("候选序 = 原值 → 剥冒号 tag → 剥路径前缀（剥完再试一次冒号 tag）", () => {
+    expect(candidatesOf("openai/gpt-4o")).toEqual(["openai/gpt-4o", "gpt-4o"]);
+    expect(candidatesOf("gateway/qwen3:8b")).toEqual([
+      "gateway/qwen3:8b",
+      "gateway/qwen3",
+      "qwen3:8b",
+      "qwen3",
+    ]);
+  });
+
+  it("以 / 结尾的 id 不产生空字符串候选（剥完为空就不压——与抽出 pathPrefixOf 之前等价）", () => {
+    // 空键今天惰性（覆盖层的空键归一成 null、静态表没有空键），但候选序不该多出一项
+    expect(candidatesOf("openai/")).toEqual(["openai/"]);
+    expect(candidatesOf(" OpenAI/ ")).toEqual(["openai/"]);
+    expect(candidatesOf("a//")).toEqual(["a//"]);
+    expect(candidatesOf("/")).toEqual(["/"]);
   });
 });
 

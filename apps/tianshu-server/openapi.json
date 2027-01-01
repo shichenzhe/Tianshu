@@ -5344,6 +5344,70 @@
         ]
       }
     },
+    "/graph-library/pull": {
+      "post": {
+        "operationId": "GraphLibraryController_pull",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GraphPullDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "outcome": {
+                          "type": "string",
+                          "enum": [
+                            "pulled",
+                            "needOverwriteConfirm",
+                            "detached",
+                            "localChanged",
+                            "blocked"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "outcome"
+                      ]
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "无头端拉取编排（闭包落地自家图库；outcome 判别联合回包）",
+        "tags": [
+          "团队-中心工作流库"
+        ]
+      }
+    },
     "/graph-library/get": {
       "get": {
         "operationId": "GraphLibraryController_get",
@@ -12349,6 +12413,22 @@
           "nodeId",
           "refCentralId",
           "refName"
+        ]
+      },
+      "GraphPullDto": {
+        "type": "object",
+        "properties": {
+          "centralId": {
+            "type": "string",
+            "description": "中心条目 id（uuid）"
+          },
+          "confirmOverwrite": {
+            "type": "boolean",
+            "description": "覆盖闸：闭包成员的本机镜像有未同步改动时，带了 true 才覆盖"
+          }
+        },
+        "required": [
+          "centralId"
         ]
       },
       "GraphPublishDto": {

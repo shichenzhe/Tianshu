@@ -87,7 +87,7 @@ describe("@tianshu/protocol 协议包", () => {
     expect(FACE_CAPABILITIES).toBe(DESKTOP_CAPABILITIES);
   });
 
-  it("ENDPOINTS 路径表 = spec §3.1 + UD-T1 补全（ui 三段 + GA 遗漏 graph/automation 十段 + webhook 五段 + TB tool 一段 + uitestRun 十二段；无前导斜杠，handleRoute 归一口径）", () => {
+  it("ENDPOINTS 路径表 = spec §3.1 + UD-T1 补全（ui 三段 + GA 遗漏 graph/automation 十段 + webhook 五段 + TB tool 一段 + uitestRun 十二段 + graphLibrary 九段；无前导斜杠，handleRoute 归一口径）", () => {
     expect(ENDPOINTS).toEqual({
       info: "info",
       session: {
@@ -415,6 +415,8 @@ describe("@tianshu/protocol 协议包", () => {
         versions: "graph-library/versions",
         versionGet: "graph-library/version-get",
         rollback: "graph-library/rollback",
+        // 移动端接入批（2026-12-30）：无头端拉取编排端点（落无头端自己的图库）
+        pull: "graph-library/pull",
       },
     });
   });

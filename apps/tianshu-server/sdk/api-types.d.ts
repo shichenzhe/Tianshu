@@ -1739,6 +1739,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/graph-library/pull": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 无头端拉取编排（闭包落地自家图库；outcome 判别联合回包） */
+        post: operations["GraphLibraryController_pull"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/graph-library/get": {
         parameters: {
             query?: never;
@@ -4066,6 +4083,12 @@ export interface components {
             refCentralId: string;
             /** @description 被引用工作流名（展示用冗余） */
             refName: string;
+        };
+        GraphPullDto: {
+            /** @description 中心条目 id（uuid） */
+            centralId: string;
+            /** @description 覆盖闸：闭包成员的本机镜像有未同步改动时，带了 true 才覆盖 */
+            confirmOverwrite?: boolean;
         };
         GraphPublishDto: {
             /** @description 发布批（至少一条） */
@@ -7632,6 +7655,40 @@ export interface operations {
                             /** Format: date-time */
                             lastModifiedAt?: string;
                         }[];
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    GraphLibraryController_pull: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GraphPullDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            /** @enum {string} */
+                            outcome: "pulled" | "needOverwriteConfirm" | "detached" | "localChanged" | "blocked";
+                        };
                         /** @example success */
                         message?: string;
                     };

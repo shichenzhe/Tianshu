@@ -10,6 +10,8 @@ interface TokenLimitFieldProps {
   value: string;
   presets: number[];
   onChange: (value: string) => void;
+  /** 输入框占位文案（留空时的取值说明，如上下文窗口一栏） */
+  placeholder?: string;
   /** 联动校验失败时输入框红框 */
   error?: boolean;
   /** 底部提示（校验失败时红色显示） */
@@ -28,6 +30,7 @@ export default function TokenLimitField({
   value,
   presets,
   onChange,
+  placeholder,
   error,
   hint,
 }: TokenLimitFieldProps) {
@@ -39,6 +42,7 @@ export default function TokenLimitField({
         step="1"
         min="1"
         value={value}
+        placeholder={placeholder}
         onChange={(e) => onChange(e.target.value)}
         aria-invalid={error || undefined}
         className={cn(

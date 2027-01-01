@@ -38,21 +38,29 @@ import { mapIpcError } from "../../chat/lib/error-message";
 import { diffOptionalString, diffOptionalValue } from "../../lib/update-diff";
 import TokenLimitField from "./token-limit-field";
 
-/** 新建模型的默认 token 上限（输入 128K / 输出 64K，与预设 chips 对齐） */
-const DEFAULT_CONTEXT_WINDOW = 131072;
+/**
+ * 新建模型的默认输出上限（64K，与预设 chips 对齐）——有意预填：走 Anthropic
+ * 协议的第三方模型缺省只有 4096（清欠批 4 补充修复 F-3）。
+ * 上下文窗口新建时不预填（同批 CW1）：模型显式值优先于内置目录，预填 128K
+ * 会盖掉目录 / 服务商默认的真实窗口——留空按 内置目录 → 服务商默认 → 128K 取
+ */
 const DEFAULT_MAX_TOKENS = 65536;
 const CONTEXT_PRESETS = [32768, 65536, 131072, 262144];
 const OUTPUT_PRESETS = [8192, 16384, 32768, 65536];
 /** 备用模型「不启用」哨兵值（Select 空串项不渲染，用哨兵区分） */
 const FALLBACK_NONE = "none";
 
-/** 编辑时没设的显示为空——只改别的字段保存不再把默认值写进去；新建仍预填默认值 */
+/**
+ * 编辑时没设的显示为空——只改别的字段保存不再把默认值写进去；新建时
+ * fallback 有值才预填（输出上限 64K），没有就留空（上下文窗口）
+ */
 function initialLimit(
   editing: ModelRecord | undefined,
   value: number | undefined,
-  fallback: number,
+  fallback?: number,
 ): string {
-  if (editing === undefined) return String(fallback);
+  if (editing === undefined)
+    return fallback === undefined ? "" : String(fallback);
   return value === undefined ? "" : String(value);
 }
 
@@ -97,14 +105,12 @@ export default function ModelDialog({
         editing?.temperature === undefined ? "" : String(editing.temperature),
       );
       setTopP(editing?.topP === undefined ? "" : String(editing.topP));
-      // 没设的显示为空——只改别的字段保存不再把 65536 / 131072 写进去；
-      // 新建模型仍预填默认值
+      // 没设的显示为空——只改别的字段保存不再把 65536 写进去；
+      // 新建：输出上限仍预填 64K，上下文窗口留空（内置目录 → 服务商默认 → 128K）
       setMaxTokens(
         initialLimit(editing, editing?.maxTokens, DEFAULT_MAX_TOKENS),
       );
-      setContextWindow(
-        initialLimit(editing, editing?.contextWindow, DEFAULT_CONTEXT_WINDOW),
-      );
+      setContextWindow(initialLimit(editing, editing?.contextWindow));
       setVision(editing?.capabilities?.vision ?? false);
       setTools(editing?.capabilities?.tools ?? false);
       setPriceIn(
@@ -291,6 +297,7 @@ export default function ModelDialog({
                   value={contextWindow}
                   presets={CONTEXT_PRESETS}
                   onChange={setContextWindow}
+                  placeholder={t("ai:model.inputLimitPlaceholder")}
                 />
                 <TokenLimitField
                   label={t("ai:model.outputLimit")}

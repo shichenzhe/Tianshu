@@ -11,7 +11,8 @@
  *   缓存项并自取数（query 实例变更即取）；④ 非活动条目（其他主机/已
  *   卸载查询）缓存原样保留。若 kick 晚于 store 切换，旧条目刷新会以
  *   新主机取数写入旧条目——跨主机数据污染，时序勿动。
- * - 会话搜索与流式缓冲复位（跨主机残留态无意义）
+ * - 会话搜索与流式缓冲复位（跨主机残留态无意义），在途乐观消息登记
+ *   一并清空（会话 id 跨主机可能撞号——清欠批 4 补充修复 CW5）
  * - 远程 caps 自连接注册表运行时上报回填（switchHost 先置空面）
  * - 同主机幂等直 return（零副作用零请求——此前仍拉 listConnections
  *   回填 caps，批3B 消灭该重复请求）
@@ -27,6 +28,7 @@ import {
 import { publishActiveHost } from "./host-window-sync";
 import { useSessionSearchStore } from "../store/session-search.store";
 import { useChatStore } from "../chat/store/chat.store";
+import { clearAllPendingOptimistic } from "../chat/lib/optimistic-user-message";
 import ServerApi from "../server/api/server.api";
 
 export async function switchToHost(
@@ -40,6 +42,7 @@ export async function switchToHost(
     onSwitched: () => {
       useSessionSearchStore.getState().reset();
       useChatStore.getState().resetAll();
+      clearAllPendingOptimistic();
     },
   });
   // 跨窗快照（webview 批 2026-11-11）：文件独立窗口经 storage 事件跟随

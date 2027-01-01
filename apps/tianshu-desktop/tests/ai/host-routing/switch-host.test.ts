@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 // 主机切换入口（HD-T4，spec §2.1）：switchToHost 承载切换副作用——
 // 切前 kick react-query（批3B：不再清缓存——queryKeyHashFn 按主机隔离，
-// 缓存保留回切秒开）、会话搜索与流式缓冲复位、远程 caps 自连接注册表
-// 运行上报回填；同主机幂等直 return（零请求）。store 全用真实实现。
+// 缓存保留回切秒开）、会话搜索与流式缓冲复位、在途乐观消息登记清空、
+// 远程 caps 自连接注册表运行上报回填；同主机幂等直 return（零请求）。
+// store 全用真实实现。
 import { describe, expect, it, vi, beforeEach } from "vitest";
+import { QueryClient } from "@tanstack/react-query";
 
 vi.mock("@/lib/ipc", () => ({
   invoke: vi.fn(),
@@ -28,6 +30,13 @@ import {
 import { switchToHost } from "../../../src-react/domains/ai/host-routing/switch-host";
 import { useSessionSearchStore } from "../../../src-react/domains/ai/store/session-search.store";
 import { useChatStore } from "../../../src-react/domains/ai/chat/store/chat.store";
+import {
+  appendOptimisticMessage,
+  buildOptimisticUserMessage,
+  clearAllPendingOptimistic,
+  hasPendingOptimistic,
+} from "../../../src-react/domains/ai/chat/lib/optimistic-user-message";
+import type { MessagePage } from "../../../src-react/domains/ai/api/session.api";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -143,5 +152,57 @@ describe("switchToHost", () => {
       connId: "gone",
     });
     expect(useHostStore.getState().caps.chat).toBe(false);
+  });
+});
+
+describe("switchToHost 清在途乐观消息登记（清欠批 4 补充修复 CW5）", () => {
+  const SESSION_ID = 7;
+
+  // 模块级登记不随用例复位：每个用例从无登记起步（同主机切换那条会把登记
+  // 留给下一个用例）
+  beforeEach(clearAllPendingOptimistic);
+
+  /** 登记一个会话的在途乐观消息：appendOptimisticMessage 只在实际插入时
+   *  登记——先垫一页消息缓存，再追加乐观行 */
+  function registerPending(): void {
+    const client = new QueryClient();
+    const page: MessagePage = { items: [], hasMore: false, nextBeforeId: null };
+    client.setQueryData(["messages", SESSION_ID], {
+      pages: [page],
+      pageParams: [null],
+    });
+    appendOptimisticMessage(
+      client,
+      SESSION_ID,
+      buildOptimisticUserMessage(SESSION_ID, "在途"),
+    );
+    expect(hasPendingOptimistic(SESSION_ID)).toBe(true);
+  }
+
+  it("切到另一台主机：登记随流式缓冲一起清空（会话 id 跨主机可能撞号）", async () => {
+    registerPending();
+    serverApi.listConnections.mockResolvedValue({
+      activeConnId: null,
+      connections: [],
+    });
+
+    await switchToHost(
+      { kind: "remote", connId: "c1" },
+      { kickQueries: vi.fn() },
+    );
+
+    expect(useHostStore.getState().activeHost).toEqual({
+      kind: "remote",
+      connId: "c1",
+    });
+    expect(hasPendingOptimistic(SESSION_ID)).toBe(false);
+  });
+
+  it("同主机切换：幂等直 return，登记不动", async () => {
+    registerPending();
+
+    await switchToHost({ kind: "local" }, { kickQueries: vi.fn() });
+
+    expect(hasPendingOptimistic(SESSION_ID)).toBe(true);
   });
 });

@@ -25,6 +25,7 @@
   "topP": "Top P",
   "maxTokens": "最大 Token 数",
   "contextWindow": "上下文窗口",
+  "contextWindowPlaceholder": "留空：按内置模型目录 → 服务商默认 → 128K",
   "maxTokensLtContext": "最大 Token 数须小于上下文窗口",
   "test": "测试",
   "testing": "测试中…",

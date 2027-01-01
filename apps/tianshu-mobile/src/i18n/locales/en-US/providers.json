@@ -25,6 +25,7 @@
   "topP": "Top P",
   "maxTokens": "Max Tokens",
   "contextWindow": "Context Window",
+  "contextWindowPlaceholder": "Leave empty: built-in catalog → provider default → 128K",
   "maxTokensLtContext": "Max Tokens must be less than Context Window",
   "test": "Test",
   "testing": "Testing…",

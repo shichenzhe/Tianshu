@@ -37,6 +37,7 @@ window.HTMLElement.prototype.hasPointerCapture = () => false;
 
 import ModelDialog from "../../src-react/domains/ai/provider/components/ModelDialog";
 import type { ModelRecord } from "../../src-react/domains/ai/api/model.api";
+import i18n from "../../src-react/i18n";
 
 /** Radix Select 选项切换：mouse pointerDown 展开 + click 选中 */
 async function selectOption(trigger: HTMLElement, optionName: RegExp) {
@@ -327,11 +328,48 @@ describe("ModelDialog 输出上限一栏（输出长度上限设计 §5.8）", (
   });
   afterEach(cleanup);
 
-  it("新建模型：输出一栏预填 65536；两栏下方有说明文字", () => {
+  it("新建模型：输出一栏预填 65536、上下文窗口一栏为空且占位文案在场；两栏下方有说明文字", () => {
     renderDialog();
     expect(outputLimitInput().value).toBe("65536");
-    expect(contextWindowInput().value).toBe("131072");
+    // 上下文窗口不预填（清欠批 4 补充修复 CW1）：模型显式值优先于内置目录，
+    // 预填 128K 会盖掉目录 / 服务商默认的真实窗口——留空才走
+    // 内置目录 → 服务商默认 → 128K
+    const contextInput = contextWindowInput();
+    expect(contextInput.value).toBe("");
+    // 占位文案经 i18n：先钉文案真被解析出来（键在场），相等断言才不是空对空
+    const placeholder = i18n.t("ai:model.inputLimitPlaceholder");
+    expect(placeholder).not.toMatch(/inputLimitPlaceholder/);
+    expect(contextInput.placeholder).toBe(placeholder);
     expect(screen.getByText(outputLimitHint)).toBeTruthy();
+  });
+
+  it("新建后只填模型 ID 保存：create 不带 contextWindow（undefined）、maxTokens 预填 65536 照存", async () => {
+    renderDialog();
+    fillModelId("claude-fable-5-2");
+    fireEvent.click(screen.getByRole("button", { name: /确定|confirm/ }));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        modelId: "claude-fable-5-2",
+        contextWindow: undefined,
+        maxTokens: 65536,
+      }),
+    );
+  });
+
+  it("编辑已有窗口（200000）的行只改模型 ID 保存：update 不带 contextWindow（undefined = 不清掉）", async () => {
+    renderDialog(editingLlm({ contextWindow: 200000 }));
+    expect(contextWindowInput().value).toBe("200000");
+    fillModelId("m-5-renamed");
+    fireEvent.click(screen.getByRole("button", { name: /确定|confirm/ }));
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    expect(update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 5,
+        modelId: "m-5-renamed",
+        contextWindow: undefined,
+      }),
+    );
   });
 
   it("编辑没设输出上限的模型：一栏为空；只改模型 ID 保存不写入默认值（Review Focus 4）", async () => {

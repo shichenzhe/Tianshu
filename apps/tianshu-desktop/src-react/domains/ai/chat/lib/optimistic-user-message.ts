@@ -59,6 +59,16 @@ export function clearPendingOptimistic(sessionId: number): void {
 }
 
 /**
+ * 清空全部登记（切换主机——清欠批 4 补充修复 CW5）：登记按会话 id 记、
+ * 渲染层模块级，会话 id 跨主机可能撞号。切换主机时随流式缓冲一起清掉——
+ * 旧主机在途的登记不该让新主机同号会话的压缩过界 / notice 被判成「有在途
+ * 乐观消息」而只标脏不重取。旧主机那条流随后收尾时按会话清除，查无即无事
+ */
+export function clearAllPendingOptimistic(): void {
+  pendingOptimisticSessions.clear();
+}
+
+/**
  * 追加乐观消息到 ["messages", sessionId] 无限查询缓存末页尾部，并登记在途
  * （ST7）——**只在实际插入时登记**：无缓存（会话页未挂载/未加载、哨兵宿主
  * 换绑前后——两个插入点在发送那一刻常常还没有消息缓存）时跳过插入，也就

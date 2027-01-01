@@ -383,7 +383,10 @@ function ModelDialog({
   const [temperature, setTemperature] = useState("");
   const [topP, setTopP] = useState("");
   const [maxTokens, setMaxTokens] = useState("65536");
-  const [contextWindow, setContextWindow] = useState("131072");
+  // 上下文窗口不预填（清欠批 4 补充修复 CW2）：模型显式值优先于内置目录，
+  // 预填 128K 会在保存时写回、盖掉目录 / 服务商默认的真实窗口——留空按
+  // 内置目录 → 服务商默认 → 128K 取。输出上限仍预填 64K（第三方模型缺省只有 4096）
+  const [contextWindow, setContextWindow] = useState("");
   const [error, setError] = useState<string | null>(null);
   const busy = saving || externalBusy;
 
@@ -395,7 +398,7 @@ function ModelDialog({
     setTemperature(editing?.temperature?.toString() ?? "");
     setTopP(editing?.topP?.toString() ?? "");
     setMaxTokens(editing?.maxTokens?.toString() ?? "65536");
-    setContextWindow(editing?.contextWindow?.toString() ?? "131072");
+    setContextWindow(editing?.contextWindow?.toString() ?? "");
     setError(null);
   }, [open, editing]);
 
@@ -478,6 +481,7 @@ function ModelDialog({
             label={t("providers:contextWindow")}
             value={contextWindow}
             onChangeText={setContextWindow}
+            placeholder={t("providers:contextWindowPlaceholder")}
             keyboardType="number-pad"
           />
         </View>

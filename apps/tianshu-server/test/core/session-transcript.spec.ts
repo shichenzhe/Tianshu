@@ -113,6 +113,8 @@ describe('会话记录无头端接线', () => {
   function makeTranscriptRunner(scripts: StepScript[]): {
     runner: ChatRunnerService;
     transcripts: SessionTranscriptService;
+    /** 脚本模型（seenInputs：每次调用收到的消息——模型输入断言用） */
+    model: ScriptedChatModel;
   } {
     const model = new ScriptedChatModel(scripts);
     const transcripts = new SessionTranscriptService(db.prisma, {
@@ -132,7 +134,7 @@ describe('会话记录无头端接线', () => {
       },
       transcripts,
     );
-    return { runner, transcripts };
+    return { runner, transcripts, model };
   }
 
   it('run 一轮：文件在位，行序 meta → user → turn_start → assistant → turn_end', async () => {
@@ -271,18 +273,42 @@ describe('会话记录无头端接线', () => {
     };
   };
 
+  /** 记录文件里的压缩边界条数（「恰新增一条 / 不新增」断言用） */
+  const boundaryCountOf = (sessionId: number): number =>
+    recordsOf(sessionId).filter((record) => record.type === 'compact_boundary')
+      .length;
+
+  /** 最后一条 truncate 记录行（行协议只有 reason / keepUpToMessageId /
+   *  deletedMessageIds + 信封——compactTrigger 是门面入参、不在记录行上） */
+  const lastTruncateOf = (sessionId: number): { reason: string } =>
+    recordsOf(sessionId)
+      .filter((record) => record.type === 'truncate')
+      .at(-1) as { reason: string };
+
+  /** 最后一条压缩边界 */
+  const lastBoundaryOf = (sessionId: number): CompactBoundaryRecord =>
+    recordsOf(sessionId)
+      .filter((record) => record.type === 'compact_boundary')
+      .at(-1) as CompactBoundaryRecord;
+
   it('regenerate：删尾覆盖压缩点 → 压缩态四列清空、truncate 带 compactTrigger clear、落 compact_boundary(clear)', async () => {
     const { session } = await seedSession(db, dirs);
-    const { runner, transcripts } = makeTranscriptRunner([
+    const { runner, transcripts, model } = makeTranscriptRunner([
       say('摘要正文'),
       say('重跑的回答'),
     ]);
     const history = await appendCompactableHistory(db, session.id);
     await runner.compact({ sessionId: session.id });
-    // 取证前置：压缩态在（压缩点 = 摘要那条 assistant 行，落在历史之后）
+    // touch 为同会话尾链冲刷屏障（recordCompact 是 fire-and-forget，读文件前须
+    // 等其落盘）
+    await transcripts.touch(session.id);
+    // 取证前置：压缩态在（压缩点 = 摘要那条 assistant 行，落在历史之后）、手动
+    // 压缩已落一条边界
     const compacted = await compactionStateOf(session.id);
     expect(compacted.summary).toContain('摘要正文');
     expect(compacted.compactedUpToId).not.toBeNull();
+    const boundariesBefore = boundaryCountOf(session.id);
+    expect(boundariesBefore).toBe(1);
     // compactTrigger 是 recordTruncate 的入参（只给同一次同步落下的压缩边界标
     // trigger），truncate 记录行本身不带这一键——在门面入参上取证（桌面
     // chat-truncate-transcript.test 同款）
@@ -301,6 +327,14 @@ describe('会话记录无头端接线', () => {
       compactedKeptFromId: null,
       compactedKeptToId: null,
     });
+    // P2-17 的用户可见症状：重跑那一轮的模型历史拿回压缩点之前的原文、不再
+    // 只剩摘要（seenInputs[0] 是压缩的摘要轮，[1] 是这次重跑；消息内容按 JSON
+    // 文本化后找子串——字符串内容与块数组两种形态都能查）
+    const rerunInput = model.seenInputs[1].map((message) =>
+      JSON.stringify(message.content),
+    );
+    expect(rerunInput.some((text) => text.includes('早期的问题'))).toBe(true);
+    expect(rerunInput.some((text) => text.includes('摘要正文'))).toBe(false);
     expect(truncateSpy).toHaveBeenCalledWith(
       session.id,
       expect.objectContaining({
@@ -308,17 +342,11 @@ describe('会话记录无头端接线', () => {
         compactTrigger: 'clear',
       }),
     );
-    const records = recordsOf(session.id);
-    const truncate = records
-      .filter((record) => record.type === 'truncate')
-      .at(-1) as { reason: string; compactTrigger?: string };
-    expect(truncate).toMatchObject({
-      reason: 'regenerate',
-    });
-    const boundary = records
-      .filter((record) => record.type === 'compact_boundary')
-      .at(-1) as CompactBoundaryRecord;
-    expect(boundary).toMatchObject({ trigger: 'clear' });
+    expect(lastTruncateOf(session.id).reason).toBe('regenerate');
+    expect(lastBoundaryOf(session.id)).toMatchObject({ trigger: 'clear' });
+    // 恰新增一条：带 clear 的同步与紧随的 recordCompact 只落一条边界（按状态
+    // 差分幂等）
+    expect(boundaryCountOf(session.id)).toBe(boundariesBefore + 1);
   }, 15000);
 
   it('editAndResend：删尾覆盖压缩点 → 压缩态四列清空、truncate 带 compactTrigger clear、落 compact_boundary(clear)', async () => {
@@ -329,9 +357,13 @@ describe('会话记录无头端接线', () => {
     ]);
     const history = await appendCompactableHistory(db, session.id);
     await runner.compact({ sessionId: session.id });
+    // touch 为同会话尾链冲刷屏障（读文件前须等 fire-and-forget 的留痕落盘）
+    await transcripts.touch(session.id);
     expect(
       (await compactionStateOf(session.id)).compactedUpToId,
     ).not.toBeNull();
+    const boundariesBefore = boundaryCountOf(session.id);
+    expect(boundariesBefore).toBe(1);
     // compactTrigger 在门面入参上取证（同上一条：truncate 记录行不带这一键）
     const truncateSpy = jest.spyOn(transcripts, 'recordTruncate');
 
@@ -356,17 +388,10 @@ describe('会话记录无头端接线', () => {
         compactTrigger: 'clear',
       }),
     );
-    const records = recordsOf(session.id);
-    const truncate = records
-      .filter((record) => record.type === 'truncate')
-      .at(-1) as { reason: string; compactTrigger?: string };
-    expect(truncate).toMatchObject({
-      reason: 'editAndResend',
-    });
-    const boundary = records
-      .filter((record) => record.type === 'compact_boundary')
-      .at(-1) as CompactBoundaryRecord;
-    expect(boundary).toMatchObject({ trigger: 'clear' });
+    expect(lastTruncateOf(session.id).reason).toBe('editAndResend');
+    expect(lastBoundaryOf(session.id)).toMatchObject({ trigger: 'clear' });
+    // 恰新增一条（同上一条）
+    expect(boundaryCountOf(session.id)).toBe(boundariesBefore + 1);
   }, 15000);
 
   it('regenerate：删尾在压缩点之后 → 摘要与压缩点原样、truncate 不带 compactTrigger、不新增压缩边界', async () => {
@@ -380,10 +405,11 @@ describe('会话记录无头端接线', () => {
     await runner.compact({ sessionId: session.id });
     // 压缩之后再聊一轮——最后一次重新生成删的是这一轮的回答，不动摘要行
     await runner.run({ sessionId: session.id, content: '压缩后的问题' });
+    // touch 为同会话尾链冲刷屏障（读文件前须等 fire-and-forget 的留痕落盘）
+    await transcripts.touch(session.id);
     const before = await compactionStateOf(session.id);
-    const boundariesBefore = recordsOf(session.id).filter(
-      (record) => record.type === 'compact_boundary',
-    ).length;
+    const boundariesBefore = boundaryCountOf(session.id);
+    expect(boundariesBefore).toBe(1);
     // 入参精确匹配（多出 compactTrigger 键即不等）：删的是最后一轮的回答、
     // 保留边界是它的 user 行
     const truncateSpy = jest.spyOn(transcripts, 'recordTruncate');
@@ -403,15 +429,8 @@ describe('会话记录无头端接线', () => {
         ?.id,
       deletedMessageIds: [rowsBefore.at(-1)?.id],
     });
-    const records = recordsOf(session.id);
-    const truncate = records
-      .filter((record) => record.type === 'truncate')
-      .at(-1) as { reason: string; compactTrigger?: string };
-    expect(truncate.reason).toBe('regenerate');
-    expect(truncate.compactTrigger).toBeUndefined();
-    expect(
-      records.filter((record) => record.type === 'compact_boundary').length,
-    ).toBe(boundariesBefore);
+    expect(lastTruncateOf(session.id).reason).toBe('regenerate');
+    expect(boundaryCountOf(session.id)).toBe(boundariesBefore);
   }, 15000);
 
   it('compact：每次成功压缩一条 compact_boundary（manual，带保留窗口两端）', async () => {

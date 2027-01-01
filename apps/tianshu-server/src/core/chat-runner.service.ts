@@ -147,7 +147,10 @@ import {
 import type { ChatAccessMode } from '../commons/config/tianshu-config.entity';
 import { resolveDataRoot } from '../commons/util/path.util';
 import { SessionTranscriptService } from './session-transcript.service';
-import type { TurnKind } from '@tianshu/core/dist/session-transcript';
+import {
+  type TruncateInput,
+  type TurnKind,
+} from '@tianshu/core/dist/session-transcript';
 // 终审修复波（A3）：数据根解析的单源在 commons/util/path.util（files / backup /
 // transcript / team 等面同款）；既有导入方（chat-core.module / automation 面 /
 // graph executor-runtime / session.service）沿用本出口
@@ -724,21 +727,20 @@ export class ChatRunnerService implements OnModuleInit {
         }),
         ...(clears ? [this.clearCompaction(options.sessionId)] : []),
       ]);
-      // TR：删尾留痕——显式 truncate（保留边界 = 目标 assistant 之前最近一条
-      // user）；清态时入参带 compactTrigger、紧随补一条幂等的压缩边界（PD1-4）
-      void this.transcripts?.recordTruncate(options.sessionId, {
-        reason: 'regenerate',
-        keepUpToMessageId:
-          rows
-            .filter((row) => row.id < targetId && row.role === 'user')
-            .map((row) => row.id)
-            .pop() ?? null,
-        deletedMessageIds: deletedIds,
-        ...(clears ? { compactTrigger: 'clear' as const } : {}),
-      });
-      if (clears) {
-        void this.transcripts?.recordCompact(options.sessionId, 'clear');
-      }
+      // TR：删尾留痕——显式 truncate（保留边界 = 目标 assistant 之前最近一条 user）
+      this.recordTailTruncate(
+        options.sessionId,
+        {
+          reason: 'regenerate',
+          keepUpToMessageId:
+            rows
+              .filter((row) => row.id < targetId && row.role === 'user')
+              .map((row) => row.id)
+              .pop() ?? null,
+          deletedMessageIds: deletedIds,
+        },
+        clears,
+      );
       // content 不参与（streamAndPersist 仅消费库内历史）；onChunk 透传
       await this.streamAndPersist(
         options.sessionId,
@@ -799,16 +801,15 @@ export class ChatRunnerService implements OnModuleInit {
         throw new Error('MESSAGE_NOT_FOUND');
       }
       // TR：被删尾部的消息 id（显式 truncate 墓碑需要；对账兜底之外的精确留痕）
-      const tail = await this.prisma.messageRecord.findMany({
-        where: { sessionId: options.sessionId, id: { gt: target.id } },
-        select: { id: true },
-      });
+      const deletedIds = (
+        await this.prisma.messageRecord.findMany({
+          where: { sessionId: options.sessionId, id: { gt: target.id } },
+          select: { id: true },
+        })
+      ).map((row) => row.id);
       // 压缩点落在被删尾部才清压缩态（PD1-1，判定单次算定——留痕入参与清态
       // 行为同源一值）
-      const clears = clearsCompaction(
-        session.compactedUpToId,
-        tail.map((row) => row.id),
-      );
+      const clears = clearsCompaction(session.compactedUpToId, deletedIds);
       // 改写 user 行 + 截断其后（id 升序边界，regenerate 同口径）+ 清态——
       // 同一个事务（PD1-3）：删行成功、清态之前崩溃不会留下「压缩点指向已删行」
       await this.prisma.$transaction([
@@ -826,18 +827,17 @@ export class ChatRunnerService implements OnModuleInit {
         }),
         ...(clears ? [this.clearCompaction(options.sessionId)] : []),
       ]);
-      // TR：删尾留痕——显式 truncate + 改写的 user 行以 rev+1 重录；清态时
-      // 入参带 compactTrigger、紧随补一条幂等的压缩边界（PD1-4）
-      void this.transcripts?.recordTruncate(options.sessionId, {
-        reason: 'editAndResend',
-        keepUpToMessageId: target.id,
-        deletedMessageIds: tail.map((row) => row.id),
-        rewrittenMessageId: target.id,
-        ...(clears ? { compactTrigger: 'clear' as const } : {}),
-      });
-      if (clears) {
-        void this.transcripts?.recordCompact(options.sessionId, 'clear');
-      }
+      // TR：删尾留痕——显式 truncate + 改写的 user 行以 rev+1 重录
+      this.recordTailTruncate(
+        options.sessionId,
+        {
+          reason: 'editAndResend',
+          keepUpToMessageId: target.id,
+          deletedMessageIds: deletedIds,
+          rewrittenMessageId: target.id,
+        },
+        clears,
+      );
       await this.streamAndPersist(
         options.sessionId,
         userId,
@@ -873,6 +873,27 @@ export class ChatRunnerService implements OnModuleInit {
         compactedKeptToId: null,
       },
     });
+  }
+
+  /**
+   * 删尾留痕（PD1-4，regenerate / editAndResend 共用；桌面 truncateAfterAndStream
+   * 的留痕段同形）：显式 truncate——不清态时入参原样交给门面；清态时入参多一项
+   * compactTrigger，并紧随补一条幂等的压缩边界（不依赖 recordTruncate 任务读库
+   * 晚于清态的时序——边界按状态差分落行，两次同步只落一条）。两步都
+   * fire-and-forget，投影器自吞错
+   */
+  private recordTailTruncate(
+    sessionId: number,
+    input: TruncateInput,
+    clears: boolean,
+  ): void {
+    void this.transcripts?.recordTruncate(
+      sessionId,
+      clears ? { ...input, compactTrigger: 'clear' } : input,
+    );
+    if (clears) {
+      void this.transcripts?.recordCompact(sessionId, 'clear');
+    }
   }
 
   /**

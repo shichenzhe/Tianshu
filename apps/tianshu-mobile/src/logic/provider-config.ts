@@ -1,8 +1,10 @@
 import type { ModelSaveItem, ProviderSaveItem } from "@tianshu/protocol";
 // 深路径导入（勿改成裸 @tianshu/core）：主 barrel 聚合 node:fs/node:crypto
 // 等 Node-only 模块，RN 打包必炸（2026-11-06 实证）；model-type 为自包含
-// 纯函数——由 src/core-import-guard.test.ts 守卫依赖闭包
+// 纯函数——由 src/core-import-guard.test.ts 守卫依赖闭包。model-catalog
+// 同为纯模块（只依赖 param-merge，清欠批 4 补充修复的修复轮 F-11）
 import { guessModelType } from "@tianshu/core/dist/model-type";
+import { effectiveContextWindow } from "@tianshu/core/dist/model-catalog";
 
 export interface ProviderFormValues {
   name: string;
@@ -47,6 +49,28 @@ function optionalInt(raw: string): number | undefined {
     throw new Error("invalid-number");
   }
   return value;
+}
+
+/**
+ * 上下文窗口留空时按将要生效的窗口比（清欠批 4 补充修复的修复轮 F-11）：
+ * 窗口留空（CW2）后运行时按 内置目录 → 服务商默认 → 128K 取，取到的值
+ * 不大于输出上限（新建预填 64K）时扣掉输出预留后输入预算只剩 1、历史被
+ * 截到只剩最后一条。生效链与运行时同一个函数（core model-catalog）；
+ * 两栏都有值走既有 maxTokensLtContext，不进这里
+ */
+function exceedsEffectiveWindow(
+  modelId: string,
+  maxTokens: number | undefined,
+  contextWindow: number | undefined,
+  providerWindow: number | null | undefined,
+): boolean {
+  if (maxTokens === undefined || contextWindow !== undefined) return false;
+  const resolved = effectiveContextWindow(
+    modelId,
+    undefined,
+    providerWindow ?? null,
+  );
+  return maxTokens >= resolved;
 }
 
 export function buildProviderSave(
@@ -102,14 +126,24 @@ export function buildProviderSave(
   };
 }
 
+/**
+ * buildModelSave 的失败种类：两栏都有值、输出 ≥ 输入回 maxTokensLtContext；
+ * 输入留空、输出 ≥ 生效窗口回 maxTokensLtEffectiveContext
+ */
+type ModelSaveError =
+  | "required"
+  | "invalidNumber"
+  | "positiveIntRequired"
+  | "maxTokensLtContext"
+  | "maxTokensLtEffectiveContext";
+
 export function buildModelSave(
   providerId: number,
   input: ModelFormValues,
   editingId?: number,
-): FormResult<
-  ModelSaveItem,
-  "required" | "invalidNumber" | "positiveIntRequired" | "maxTokensLtContext"
-> {
+  /** 服务商级默认上下文窗口（主机不给或没配传 null / 不传） */
+  providerWindow?: number | null,
+): FormResult<ModelSaveItem, ModelSaveError> {
   const modelId = input.modelId.trim();
   if (!modelId) return { ok: false, error: "required" };
   try {
@@ -126,6 +160,11 @@ export function buildModelSave(
       maxTokens >= contextWindow
     ) {
       return { ok: false, error: "maxTokensLtContext" };
+    }
+    if (
+      exceedsEffectiveWindow(modelId, maxTokens, contextWindow, providerWindow)
+    ) {
+      return { ok: false, error: "maxTokensLtEffectiveContext" };
     }
     const editing = editingId !== undefined;
     const empty = <T>(value: T | undefined) =>

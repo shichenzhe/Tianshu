@@ -3,7 +3,8 @@
 // localStorage 快照；文件窗 initFileWindowHostSync 初值应用 + storage
 // 事件跟随（kick/caps 回填语义对齐 switchToHost）；损坏快照落本地
 // 兜底；退订后不再跟随。store/ipc 语义全用真实实现（ServerApi mock）。
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
+import { QueryClient } from "@tanstack/react-query";
 
 // localStorage stub：与 tests/lib/keybinding-dispatcher.test.ts 同款内存 stub
 vi.hoisted(() => {
@@ -46,6 +47,13 @@ import {
   dispatchHostStorageForTest,
   initFileWindowHostSync,
 } from "../../../src-react/domains/ai/host-routing/host-window-sync";
+import {
+  appendOptimisticMessage,
+  buildOptimisticUserMessage,
+  clearAllPendingOptimistic,
+  hasPendingOptimistic,
+} from "../../../src-react/domains/ai/chat/lib/optimistic-user-message";
+import type { MessagePage } from "../../../src-react/domains/ai/api/session.api";
 
 const CONNECTIONS = {
   activeConnId: null,
@@ -152,5 +160,44 @@ describe("文件窗引导", () => {
     dispatchHostStorageForTest({ kind: "local" });
     expect(kicks).toHaveLength(0);
     expect(useHostStore.getState().activeHost).toEqual({ kind: "local" });
+  });
+});
+
+describe("文件窗跟随主窗清在途乐观消息登记（清欠批 4 补充修复的修复轮 M-1）", () => {
+  const SESSION_ID = 7;
+  // 模块级登记不随用例复位：每个用例前后都清（不留给下一个用例）
+  beforeEach(clearAllPendingOptimistic);
+  afterEach(clearAllPendingOptimistic);
+
+  /** 登记一个会话的在途乐观消息：appendOptimisticMessage 只在实际插入时
+   *  登记——先垫一页消息缓存，再追加乐观行 */
+  function registerPending(): void {
+    const client = new QueryClient();
+    const page: MessagePage = { items: [], hasMore: false, nextBeforeId: null };
+    client.setQueryData(["messages", SESSION_ID], {
+      pages: [page],
+      pageParams: [null],
+    });
+    appendOptimisticMessage(
+      client,
+      SESSION_ID,
+      buildOptimisticUserMessage(SESSION_ID, "在途"),
+    );
+    expect(hasPendingOptimistic(SESSION_ID)).toBe(true);
+  }
+
+  it("storage 事件跟随主窗切到另一台主机：apply 清空登记（文件窗渲染完整 ChatPane，那份集合可以非空）", async () => {
+    registerPending();
+    const unsub = initFileWindowHostSync({ kickQueries: () => {} });
+    dispatchHostStorageForTest({ kind: "remote", connId: "conn-pg" });
+    expect(useHostStore.getState().activeHost).toEqual({
+      kind: "remote",
+      connId: "conn-pg",
+    });
+    expect(hasPendingOptimistic(SESSION_ID)).toBe(false);
+    await vi.waitFor(() =>
+      expect(useHostStore.getState().caps.graph).toBe(true),
+    );
+    unsub();
   });
 });

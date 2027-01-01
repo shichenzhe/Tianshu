@@ -136,6 +136,109 @@ describe("buildModelSave", () => {
     expect(buildModelSave(3, input)).toStrictEqual({ ok: false, error });
   });
 
+  // 上下文窗口留空时按生效窗口校验输出上限（清欠批 4 补充修复的修复轮
+  // F-11）：窗口留空 → 运行时按 内置目录 → 服务商默认 → 128K 取，取到的值
+  // 不大于输出上限时扣掉输出预留后输入预算只剩 1。留空时命中回新错误
+  // 种类 maxTokensLtEffectiveContext；两栏都有值仍走既有 maxTokensLtContext
+  const blankWindow = {
+    ...modelInput,
+    modelId: "qwen-max",
+    maxTokens: "65536",
+    contextWindow: "",
+  };
+
+  it("留空 + 内置目录窗口 32K + 输出 65536：回 maxTokensLtEffectiveContext", () => {
+    expect(buildModelSave(3, blankWindow)).toStrictEqual({
+      ok: false,
+      error: "maxTokensLtEffectiveContext",
+    });
+  });
+
+  it("留空 + 输出 8192（小于生效窗口）：可保存，新建 contextWindow 为 undefined", () => {
+    expect(
+      buildModelSave(3, { ...blankWindow, maxTokens: "8192" }),
+    ).toStrictEqual({
+      ok: true,
+      item: {
+        providerId: 3,
+        modelId: "qwen-max",
+        name: "GPT 5",
+        type: "llm",
+        temperature: 0.7,
+        topP: 0.9,
+        maxTokens: 8192,
+        contextWindow: undefined,
+      },
+    });
+  });
+
+  it("留空 + 输出 8192 的编辑：可保存，contextWindow 为 null（清除语义不变）", () => {
+    expect(
+      buildModelSave(3, { ...blankWindow, maxTokens: "8192" }, 11),
+    ).toStrictEqual({
+      ok: true,
+      item: {
+        id: 11,
+        providerId: 3,
+        modelId: "qwen-max",
+        name: "GPT 5",
+        type: "llm",
+        temperature: 0.7,
+        topP: 0.9,
+        maxTokens: 8192,
+        contextWindow: null,
+      },
+    });
+  });
+
+  it("目录外的 id 留空时生效 128K：输出 65536 可保存；服务商默认窗口 32768 时被拦、输出 8192 可保存", () => {
+    const outsideCatalog = {
+      ...blankWindow,
+      modelId: "my-custom-model",
+    };
+    expect(buildModelSave(3, outsideCatalog).ok).toBe(true);
+    expect(buildModelSave(3, outsideCatalog, undefined, 32768)).toStrictEqual({
+      ok: false,
+      error: "maxTokensLtEffectiveContext",
+    });
+    expect(
+      buildModelSave(
+        3,
+        { ...outsideCatalog, maxTokens: "8192" },
+        undefined,
+        32768,
+      ).ok,
+    ).toBe(true);
+  });
+
+  it("目录先于服务商默认（同运行时次序）：qwen-max 的服务商默认给 200000 也被拦", () => {
+    expect(buildModelSave(3, blankWindow, undefined, 200000)).toStrictEqual({
+      ok: false,
+      error: "maxTokensLtEffectiveContext",
+    });
+  });
+
+  it("两栏都有值且输出 ≥ 输入：仍回既有 maxTokensLtContext（不看服务商默认）", () => {
+    expect(
+      buildModelSave(
+        3,
+        { ...blankWindow, contextWindow: "32768" },
+        undefined,
+        200000,
+      ),
+    ).toStrictEqual({ ok: false, error: "maxTokensLtContext" });
+  });
+
+  it("两栏都有值时显式窗口优先于目录：输出 40000 落在目录 32K 与手填 65536 之间，可保存", () => {
+    expect(
+      buildModelSave(3, {
+        ...blankWindow,
+        maxTokens: "40000",
+        contextWindow: "65536",
+      }).ok,
+    ).toBe(true);
+  });
+
   it("uses null to clear optional values when editing", () => {
     const result = buildModelSave(
       3,

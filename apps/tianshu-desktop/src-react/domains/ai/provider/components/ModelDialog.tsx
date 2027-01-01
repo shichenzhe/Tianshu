@@ -36,6 +36,7 @@ import ModelApi, {
 } from "../../api/model.api";
 import { mapIpcError } from "../../chat/lib/error-message";
 import { diffOptionalString, diffOptionalValue } from "../../lib/update-diff";
+import { judgeOutputLimit } from "../lib/effective-window";
 import TokenLimitField from "./token-limit-field";
 
 /**
@@ -71,6 +72,8 @@ interface ModelDialogProps {
   editing?: ModelRecord;
   /** 备用模型候选（全部 llm 模型，调用方排除本模型后传入） */
   fallbackOptions?: ModelRecord[];
+  /** 服务商级默认上下文窗口（输入留空时按生效窗口校验用，修复轮 F-11） */
+  providerWindow?: number | null;
 }
 
 export default function ModelDialog({
@@ -79,6 +82,7 @@ export default function ModelDialog({
   providerId,
   editing,
   fallbackOptions = [],
+  providerWindow,
 }: ModelDialogProps) {
   const { t } = useTranslation(["ai"]);
   const queryClient = useQueryClient();
@@ -131,18 +135,29 @@ export default function ModelDialog({
     }
   }, [open, editing]);
 
-  // 联动校验：输出达到或超过输入窗口时，输出空间会挤占全部上下文
-  const exceedsLimit =
-    maxTokens.trim() !== "" &&
-    contextWindow.trim() !== "" &&
-    Number(maxTokens) >= Number(contextWindow);
+  // 联动校验（纯函数 judgeOutputLimit）：两栏都有值——输出达到或超过输入窗口时，
+  // 输出空间会挤占全部上下文；输入留空——按将要生效的窗口比（内置目录 →
+  // 服务商默认 → 128K，修复轮 F-11）。字段下方的 hint 与提交时的 toast 同一句
+  const limitVerdict = judgeOutputLimit({
+    type,
+    modelId,
+    maxTokens,
+    contextWindow,
+    providerWindow,
+  });
+  const limitError =
+    limitVerdict === "exceedsContext"
+      ? t("ai:model.exceedsContext")
+      : limitVerdict === "exceedsContextResolved"
+        ? t("ai:model.exceedsContextResolved")
+        : undefined;
 
   const handleSubmit = async () => {
     if (!modelId.trim() || submitting) {
       return;
     }
-    if (exceedsLimit) {
-      toast.error(t("ai:model.exceedsContext"));
+    if (limitError) {
+      toast.error(limitError);
       return;
     }
     let parsed;
@@ -304,8 +319,8 @@ export default function ModelDialog({
                   value={maxTokens}
                   presets={OUTPUT_PRESETS}
                   onChange={setMaxTokens}
-                  error={exceedsLimit}
-                  hint={exceedsLimit ? t("ai:model.exceedsContext") : undefined}
+                  error={limitVerdict !== "ok"}
+                  hint={limitError}
                 />
               </div>
               <p className="text-xs text-muted-foreground">

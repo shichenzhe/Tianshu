@@ -415,7 +415,10 @@ function ModelDialog({
       maxTokens,
       contextWindow,
     };
-    const result = buildModelSave(providerId, values, editing?.id);
+    // 服务商级默认窗口：无头端 provider/query 的服务商行不带 contextWindow
+    // （Provider 表没有这一列），恒传 null——上下文窗口留空时生效窗口按
+    // 内置目录 → 128K 取（修复轮 F-11；不为此扩线上形状）
+    const result = buildModelSave(providerId, values, editing?.id, null);
     if (!result.ok) {
       if (result.error !== "required") setError(result.error);
       return;

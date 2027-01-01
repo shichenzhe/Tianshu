@@ -27,6 +27,7 @@
   "contextWindow": "上下文窗口",
   "contextWindowPlaceholder": "留空：按内置模型目录 → 服务商默认 → 128K",
   "maxTokensLtContext": "最大 Token 数须小于上下文窗口",
+  "maxTokensLtEffectiveContext": "最大 Token 数须小于该模型生效的上下文窗口——上下文窗口留空时按内置模型目录取，请调低输出上限或手动填写上下文窗口",
   "test": "测试",
   "testing": "测试中…",
   "testOk": "连接正常",

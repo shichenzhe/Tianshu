@@ -18,6 +18,7 @@ import {
   type ActiveHost,
 } from "./host.store";
 import ServerApi from "../server/api/server.api";
+import { clearAllPendingOptimistic } from "../chat/lib/optimistic-user-message";
 
 /** localStorage 快照键（与 tianshu-locale 同前缀命名法） */
 const ACTIVE_HOST_KEY = "tianshu-active-host";
@@ -61,6 +62,8 @@ export function initFileWindowHostSync(deps: {
     }
     deps.kickQueries();
     store.switchHost(host);
+    // 在途乐观消息登记一并清空（修复轮 M-1，同 switchToHost 的 onSwitched）
+    clearAllPendingOptimistic();
     if (host.kind === "remote") {
       // caps 回填：连接注册表运行时上报（同 switchToHost；连接已由主窗
       // 建链——文件窗只读注册表，无激活副作用）

@@ -928,8 +928,10 @@ describe("SessionRepository P1 尾：本地 IPC 接线（enriched 列表 + read 
       data: { lastReadMessageId: 9 },
     });
     // IPC 回包仍是协议三键：仓储回包里的 advanced 是被控面用的宿主内部
-    // 字段（RD1），session:markRead 剥掉后回渲染层（严格相等 = 不带它）
-    expect(result).toEqual({
+    // 字段（RD1），session:markRead 剥掉后回渲染层。toStrictEqual：连值为
+    // undefined 的键也不许带（{ ...result, advanced: undefined } 会红；
+    // toEqual 忽略 undefined 键、看不出——修复轮 M-2）
+    expect(result).toStrictEqual({
       sessionId: 7,
       lastReadMessageId: 9,
       unreadCount: 0,

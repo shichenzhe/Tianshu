@@ -27,6 +27,7 @@
   "contextWindow": "Context Window",
   "contextWindowPlaceholder": "Leave empty: built-in catalog → provider default → 128K",
   "maxTokensLtContext": "Max Tokens must be less than Context Window",
+  "maxTokensLtEffectiveContext": "Max Tokens must be less than the model's effective context window — with Context Window left empty, the built-in catalog's window applies; lower Max Tokens or enter a Context Window",
   "test": "Test",
   "testing": "Testing…",
   "testOk": "Connection OK",

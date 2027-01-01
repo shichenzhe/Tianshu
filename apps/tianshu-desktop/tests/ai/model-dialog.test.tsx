@@ -37,6 +37,8 @@ window.HTMLElement.prototype.hasPointerCapture = () => false;
 
 import ModelDialog from "../../src-react/domains/ai/provider/components/ModelDialog";
 import type { ModelRecord } from "../../src-react/domains/ai/api/model.api";
+// sonner 已 mock（上方 vi.mock）：toast.error 即断言用的 vi.fn
+import { toast } from "sonner";
 import i18n from "../../src-react/i18n";
 
 /** Radix Select 选项切换：mouse pointerDown 展开 + click 选中 */
@@ -49,7 +51,7 @@ async function selectOption(trigger: HTMLElement, optionName: RegExp) {
   fireEvent.click(await screen.findByRole("option", { name: optionName }));
 }
 
-function renderDialog(editing?: ModelRecord) {
+function renderDialog(editing?: ModelRecord, providerWindow?: number | null) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -60,9 +62,28 @@ function renderDialog(editing?: ModelRecord) {
         onOpenChange={() => {}}
         providerId={1}
         editing={editing}
+        providerWindow={providerWindow}
       />
     </QueryClientProvider>,
   );
+}
+
+/** 输出上限输入框：按标签文本「输出」（ai:model.outputLimit）找同组的数字输入框 */
+function outputLimitInput(): HTMLInputElement {
+  const label = screen.getByText("输出");
+  return label.parentElement!.querySelector("input") as HTMLInputElement;
+}
+
+/** 上下文窗口输入框：同法，按标签文本「输入」（ai:model.inputLimit） */
+function contextWindowInput(): HTMLInputElement {
+  const label = screen.getByText("输入");
+  return label.parentElement!.querySelector("input") as HTMLInputElement;
+}
+
+/** 显示名输入框：同法，按标签文本（ai:model.displayName）找同组的输入框 */
+function displayNameInput(): HTMLInputElement {
+  const label = screen.getByText(i18n.t("ai:model.displayName"));
+  return label.parentElement!.querySelector("input") as HTMLInputElement;
 }
 
 function fillModelId(value: string) {
@@ -310,16 +331,6 @@ describe("ModelDialog 输出上限一栏（输出长度上限设计 §5.8）", (
       updatedAt: "",
       ...over,
     }) as ModelRecord;
-  /** 输出上限输入框：按标签文本「输出」（ai:model.outputLimit）找同组的数字输入框 */
-  function outputLimitInput(): HTMLInputElement {
-    const label = screen.getByText("输出");
-    return label.parentElement!.querySelector("input") as HTMLInputElement;
-  }
-  /** 上下文窗口输入框：同法，按标签文本「输入」（ai:model.inputLimit） */
-  function contextWindowInput(): HTMLInputElement {
-    const label = screen.getByText("输入");
-    return label.parentElement!.querySelector("input") as HTMLInputElement;
-  }
   const outputLimitHint = /留空时用服务商的默认上限|model\.outputLimitHint/;
   beforeEach(() => {
     vi.clearAllMocks();
@@ -344,6 +355,8 @@ describe("ModelDialog 输出上限一栏（输出长度上限设计 §5.8）", (
   });
 
   it("新建后只填模型 ID 保存：create 不带 contextWindow（undefined）、maxTokens 预填 65536 照存", async () => {
+    // id 保留：claude-fable-5-2 在内置目录里、窗口 100 万，65536 不构成
+    // 「输出 ≥ 生效窗口」——输入留空的新校验（修复轮 F-11）不拦
     renderDialog();
     fillModelId("claude-fable-5-2");
     fireEvent.click(screen.getByRole("button", { name: /确定|confirm/ }));
@@ -412,5 +425,184 @@ describe("ModelDialog 输出上限一栏（输出长度上限设计 §5.8）", (
     expect(update).toHaveBeenCalledWith(
       expect.objectContaining({ id: 5, maxTokens: null }),
     );
+  });
+});
+
+// ---------- 清欠批 4 补充修复的修复轮 F-11：输入留空时按生效窗口校验输出上限 ----------
+// 背景：CW1（新建不预填上下文窗口）× F-3（输出仍预填 65536）——窗口留空时
+// 运行时按 内置目录 → 服务商默认 → 128K 取生效窗口，取到的值不大于输出
+// 上限时扣掉输出预留后输入预算只剩 1、历史被截到只剩最后一条。表单在保存
+// 处按同一个生效窗口拦（不钳制运行时、不改预填）。
+
+describe("ModelDialog 输入留空时按生效窗口校验输出上限（修复轮 F-11）", () => {
+  // 真实 i18n（jsdom 恒 zh-CN）：先钉文案真被解析出来，相等断言才不是空对空
+  const resolvedMessage = i18n.t("ai:model.exceedsContextResolved");
+  const explicitMessage = i18n.t("ai:model.exceedsContext");
+  const confirmButton = () =>
+    screen.getByRole("button", { name: /确定|confirm/ });
+  const editingQwenMax = {
+    id: 21,
+    providerId: 1,
+    modelId: "qwen-max",
+    enabled: true,
+    type: "llm",
+    createdAt: "",
+    updatedAt: "",
+  } as ModelRecord;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    create.mockResolvedValue({});
+    update.mockResolvedValue({});
+  });
+  afterEach(cleanup);
+
+  it("内置目录窗口不足（qwen-max 32K）+ 输入留空 + 输出 65536：不创建，toast 与输出栏提示同出按生效窗口算的那句", () => {
+    expect(resolvedMessage).not.toMatch(/exceedsContextResolved/);
+    renderDialog();
+    // 空表单不报（模型 id 为空时不比）
+    expect(screen.queryByText(resolvedMessage)).toBeNull();
+    fillModelId("qwen-max");
+    expect(contextWindowInput().value).toBe("");
+    expect(outputLimitInput().value).toBe("65536");
+    // 字段下方的 hint 即时出现 + 输入框红框
+    expect(screen.getByText(resolvedMessage)).toBeTruthy();
+    expect(outputLimitInput().getAttribute("aria-invalid")).toBe("true");
+    fireEvent.click(confirmButton());
+    expect(create).not.toHaveBeenCalled();
+    // 提交时的 toast 与 hint 同一句；既有那句（两栏都有值）不出
+    expect(toast.error).toHaveBeenCalledWith(resolvedMessage);
+    expect(toast.error).not.toHaveBeenCalledWith(explicitMessage);
+  });
+
+  it("同上把输出改成 8192（小于生效窗口）：可保存，create 带 contextWindow undefined、maxTokens 8192", async () => {
+    renderDialog();
+    fillModelId("qwen-max");
+    fireEvent.change(outputLimitInput(), { target: { value: "8192" } });
+    expect(screen.queryByText(resolvedMessage)).toBeNull();
+    fireEvent.click(confirmButton());
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        modelId: "qwen-max",
+        contextWindow: undefined,
+        maxTokens: 8192,
+      }),
+    );
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("目录外的 id（生效 128K）+ 不传服务商默认窗口 + 输出 65536：可保存", async () => {
+    renderDialog();
+    fillModelId("my-custom-model");
+    expect(screen.queryByText(resolvedMessage)).toBeNull();
+    fireEvent.click(confirmButton());
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        modelId: "my-custom-model",
+        contextWindow: undefined,
+        maxTokens: 65536,
+      }),
+    );
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("服务商默认窗口 32768 + 目录外 id + 输出 65536：被拦", () => {
+    renderDialog(undefined, 32768);
+    fillModelId("my-custom-model");
+    expect(screen.getByText(resolvedMessage)).toBeTruthy();
+    fireEvent.click(confirmButton());
+    expect(create).not.toHaveBeenCalled();
+    expect(toast.error).toHaveBeenCalledWith(resolvedMessage);
+  });
+
+  it("服务商默认窗口 32768 + 目录外 id + 输出 8192：可保存", async () => {
+    renderDialog(undefined, 32768);
+    fillModelId("my-custom-model");
+    fireEvent.change(outputLimitInput(), { target: { value: "8192" } });
+    fireEvent.click(confirmButton());
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        modelId: "my-custom-model",
+        contextWindow: undefined,
+        maxTokens: 8192,
+      }),
+    );
+  });
+
+  it("目录先于服务商默认（同运行时次序）：服务商默认给 200000 也救不回目录里的 qwen-max 32K", () => {
+    renderDialog(undefined, 200000);
+    fillModelId("qwen-max");
+    expect(screen.getByText(resolvedMessage)).toBeTruthy();
+    fireEvent.click(confirmButton());
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("显式窗口优先：qwen-max + 手填输入 131072 + 输出 65536：可保存（既有「两栏都有值」的校验不触发）", async () => {
+    renderDialog();
+    fillModelId("qwen-max");
+    expect(screen.getByText(resolvedMessage)).toBeTruthy();
+    fireEvent.change(contextWindowInput(), { target: { value: "131072" } });
+    // 手填后新校验让位，既有校验 65536 < 131072 也不触发
+    expect(screen.queryByText(resolvedMessage)).toBeNull();
+    expect(screen.queryByText(explicitMessage)).toBeNull();
+    fireEvent.click(confirmButton());
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        modelId: "qwen-max",
+        contextWindow: 131072,
+        maxTokens: 65536,
+      }),
+    );
+  });
+
+  it("两栏都有值且输出 ≥ 输入：仍走既有那句（exceedsContext），不出新文案", () => {
+    renderDialog();
+    fillModelId("qwen-max");
+    fireEvent.change(contextWindowInput(), { target: { value: "32768" } });
+    expect(screen.getByText(explicitMessage)).toBeTruthy();
+    expect(screen.queryByText(resolvedMessage)).toBeNull();
+    fireEvent.click(confirmButton());
+    expect(create).not.toHaveBeenCalled();
+    expect(toast.error).toHaveBeenCalledWith(explicitMessage);
+    expect(toast.error).not.toHaveBeenCalledWith(resolvedMessage);
+  });
+
+  it("编辑态：qwen-max 行（窗口与输出都没设，回显为空）只改显示名：可保存，update 不带 contextWindow / maxTokens", async () => {
+    renderDialog(editingQwenMax);
+    expect(contextWindowInput().value).toBe("");
+    expect(outputLimitInput().value).toBe("");
+    expect(screen.queryByText(resolvedMessage)).toBeNull();
+    fireEvent.change(displayNameInput(), { target: { value: "通义千问 Max" } });
+    fireEvent.click(confirmButton());
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    expect(update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 21,
+        modelId: "qwen-max",
+        name: "通义千问 Max",
+        maxTokens: undefined,
+        contextWindow: undefined,
+      }),
+    );
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("非 llm 类型不比这条新校验（两栏只在 llm 态可见可改）", async () => {
+    renderDialog();
+    const trigger = screen.getByRole("combobox", {
+      name: /model\.type|类型/,
+    }) as HTMLElement;
+    await selectOption(trigger, /model\.type\.embedding|向量/);
+    fillModelId("qwen-max");
+    fireEvent.click(confirmButton());
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({ modelId: "qwen-max", type: "embedding" }),
+    );
+    expect(toast.error).not.toHaveBeenCalled();
   });
 });

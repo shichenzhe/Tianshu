@@ -399,6 +399,11 @@ export default function ProviderSettingsView() {
         }}
         providerId={modelDialog?.providerId ?? 0}
         editing={modelDialog?.editing}
+        // 服务商级默认窗口：输入留空时按生效窗口校验输出上限（修复轮 F-11）
+        providerWindow={
+          providers.find((p) => p.id === modelDialog?.providerId)
+            ?.contextWindow ?? null
+        }
         fallbackOptions={models.filter(
           (m) =>
             m.type === "llm" && m.enabled && m.id !== modelDialog?.editing?.id,

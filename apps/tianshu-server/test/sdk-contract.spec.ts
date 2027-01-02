@@ -331,9 +331,10 @@ const headlessEndpointExpectations = [
   { logical: ENDPOINTS.hooks.approve, method: 'post' as const },
   { logical: ENDPOINTS.hooks.reject, method: 'post' as const },
   { logical: ENDPOINTS.hooks.recentRuns, method: 'get' as const },
-  // 工作流团队共享批（2026-12-28）：graph-library/* 八段（GET 读面 list / get /
-  // versions / version-get + POST 写面 publish / sync / delete / rollback——
-  // 全 @TeamFace，delete 权限在 service 判；路径 version-get 裁定 P-19）
+  // 工作流团队共享批（2026-12-28）：graph-library/* 九段（2026-12-30 移动端
+  // 接入批加 pull；GET 读面 list / get / versions / version-get + POST 写面
+  // publish / sync / delete / rollback / pull——全 @TeamFace，delete 权限在
+  // service 判；路径 version-get 裁定 P-19）
   ...Object.values(ENDPOINTS.graphLibrary).map((logical) => ({
     logical,
     method: GRAPH_LIBRARY_GET_FACES.has(logical)

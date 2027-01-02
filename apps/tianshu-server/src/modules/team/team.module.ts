@@ -51,13 +51,14 @@ import { GraphModule } from 'src/modules/graph/graph.module';
  * 审计 hookApprove / hookReject 进活动流，裁定 R76 / R77）；import HooksModule
  * 取 HookService（core 门面的无头端装配）。
  * 工作流团队共享批（spec 2026-12-28）增 GraphLibraryService 中心工作流库
- * 纯逻辑与 GraphLibraryController 通道全集（graph-library/* 八段——级联发布
- * 整批一个事务 / 乐观锁同步 / 创建者或 owner 删除 / 被引用拒删 / 版本链与
- * 回滚；发布必经桌面主进程编排口，无 publish 直通）。2026-12-30 移动端接入
- * 批增 GraphLibraryPullService 无头端拉取编排（graph-library/pull——闭包
- * DFS 读自家 CentralGraph 表、坏边体检、镜像预检与落地、重绑扫描，纯函数
- * 单份 @tianshu/core/dist/graph-team-library），imports GraphModule 取
- * GraphRepository（WebhookModule 只依赖 PrismaModule，无环）。
+ * 纯逻辑与 GraphLibraryController 通道全集（graph-library/* 九段——2026-12-30
+ * 移动端接入批加 pull；级联发布整批一个事务 / 乐观锁同步 / 创建者或 owner
+ * 删除 / 被引用拒删 / 版本链与回滚；发布必经桌面主进程编排口，无 publish
+ * 直通）。2026-12-30 移动端接入批增 GraphLibraryPullService 无头端拉取编排
+ * （graph-library/pull——闭包 DFS 读自家 CentralGraph 表、坏边体检、镜像预检
+ * 与落地、重绑扫描，纯函数单份 @tianshu/core/dist/graph-team-library），
+ * imports GraphModule 取 GraphRepository（WebhookModule 只依赖 PrismaModule，
+ * 无环）。
  */
 @Module({
   imports: [PrismaModule, EventBusModule, HooksModule, GraphModule],

@@ -6,10 +6,10 @@ import {
 
 /** graphLibrary 协议契约钉测（工作流团队共享批 Task 2，设计
  * 2026-12-28-graph-team-library-design.md §5.2）：capability 值、
- * graph-library/* 八端点字典与错误码常量逐字钉住——server controller
- * （Task 3）与桌面编排口/直通（Task 6）共同消费的唯一线上契约基准，
- * 名字漂移本测即红。键漂移的编译期面由 `as const` + 消费方编译兜底，
- * 本测钉运行时值。 */
+ * graph-library/* 九端点字典（2026-12-30 移动端接入批加 pull）与错误码
+ * 常量逐字钉住——server controller（Task 3）与桌面编排口/直通（Task 6）
+ * 共同消费的唯一线上契约基准，名字漂移本测即红。键漂移的编译期面由
+ * `as const` + 消费方编译兜底，本测钉运行时值。 */
 describe('graphLibrary 协议契约', () => {
   it('CAPABILITIES 全表逐字（含 graphLibrary——误删任一能力域即红）', () => {
     expect([...CAPABILITIES]).toEqual([
@@ -30,7 +30,8 @@ describe('graphLibrary 协议契约', () => {
       'uitestRun',
       // HK 批 3（2026-12-20）
       'hooks',
-      // 工作流团队共享批（2026-12-28）：graph-library/* 八端点
+      // 工作流团队共享批（2026-12-28）：graph-library/* 九端点（2026-12-30
+      // 移动端接入批加 pull）
       'graphLibrary',
     ]);
   });

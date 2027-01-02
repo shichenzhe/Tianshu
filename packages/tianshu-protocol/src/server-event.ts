@@ -283,8 +283,8 @@ export interface GraphChangedPayload {
  * 两区（R92/R96）；HK 批 3（2026-12-20）增 hooks——hooks/* 审阅四段
  * （全 owner 专属，R76），控制端据此渲染设置页远程态；工作流团队共享批
  * （2026-12-28）增 graphLibrary——graph-library/* 九段（发布/同步/拉取/
- * 删除/版本链与回滚——级联解析与密钥检测在桌面主进程），控制端据此
- * 渲染工作流库团队面 */
+ * 删除/版本链与回滚——2026-12-30 移动端接入批加 pull；级联解析与密钥
+ * 检测在桌面主进程），控制端据此渲染工作流库团队面 */
 export const CAPABILITIES = [
   "chat",
   "provider",
@@ -319,8 +319,8 @@ export const CAPABILITIES = [
   // 专属，R76），三上报点（info / event / relay）单源自动携带
   "hooks",
   // 工作流团队共享批（2026-12-28）：graph-library/* 九段（发布/同步/拉取/
-  // 删除/版本链与回滚——级联解析与密钥检测在桌面主进程），三上报点
-  // （info / event / relay）单源自动携带
+  // 删除/版本链与回滚——2026-12-30 移动端接入批加 pull；级联解析与密钥
+  // 检测在桌面主进程），三上报点（info / event / relay）单源自动携带
   "graphLibrary",
 ] as const;
 
@@ -812,9 +812,9 @@ export const ENDPOINTS = {
 
 /** 工作流团队共享批（2026-12-28，设计
  * 2026-12-28-graph-team-library-design.md §5.2/§6）：graph-library/*
- * 九段载荷类型（server controller 与桌面编排口共同消费，名字逐字
- * 固定）。refs 带 nodeId——引用边挂在图内引用节点（subflow/iterate）
- * 上，指向目标中心图 */
+ * 九段载荷类型（2026-12-30 移动端接入批加 pull；server controller 与
+ * 桌面编排口共同消费，名字逐字固定）。refs 带 nodeId——引用边挂在图内
+ * 引用节点（subflow/iterate）上，指向目标中心图 */
 
 /** refsJson 解析后的形状：nodeId 是本图内引用节点（subflow/iterate）的
  * 节点 id */

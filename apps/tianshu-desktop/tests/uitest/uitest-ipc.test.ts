@@ -1522,6 +1522,13 @@ describe("chromium 二进制解析装配", () => {
       channel: string | null;
       source: "cached" | "downloaded" | "channel";
     }) => void;
+    // 底值：在途共享若被破坏（每次调用各解析一遍），多出来的那次也拿到合法
+    // 结果——红在下面的次数断言上，而不是 undefined 进留痕的 TypeError 上
+    resolveChromiumBinaryMock.mockResolvedValue({
+      executablePath: "C:/chromium-1255/chrome.exe",
+      channel: null,
+      source: "downloaded",
+    });
     resolveChromiumBinaryMock.mockImplementationOnce(
       () =>
         new Promise((resolve) => {
@@ -1531,8 +1538,9 @@ describe("chromium 二进制解析装配", () => {
 
     const first = resolveBinaryForHost();
     const second = resolveBinaryForHost();
-    // 第二次调用发起时第一次还没落定——不该再解析一遍
-    expect(resolveChromiumBinaryMock).toHaveBeenCalledTimes(1);
+    // 调用次数等落定之后再断——这句若红在 release 之前，那个没释放的 promise
+    // 会一直挂在模块级在途登记上，连累后面两条用例以超时的面目红
+    const callsWhileInflight = resolveChromiumBinaryMock.mock.calls.length;
     release({
       executablePath: "C:/chromium-1255/chrome.exe",
       channel: null,
@@ -1541,6 +1549,8 @@ describe("chromium 二进制解析装配", () => {
 
     const [a, b] = await Promise.all([first, second]);
 
+    // 第二次调用发起时第一次还没落定——不该再解析一遍
+    expect(callsWhileInflight).toBe(1);
     expect(a).toBe(b);
     expect(a.source).toBe("downloaded");
     expect(resolveChromiumBinaryMock).toHaveBeenCalledTimes(1);

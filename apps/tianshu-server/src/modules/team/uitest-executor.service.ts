@@ -4,11 +4,14 @@
  * 通道/capability 归 T3（本服务由 T3 装配进 module）。
  *
  * - 执行语义（runOnce）：getCase → parseSteps（快照内容坏上抛，不落行，
- *   照桌面 replayCase 先例）→ parseCaseConfig（工程版批 1 EN1：configJson
- *   坏同口径先于 run 行上抛）→ 凭据（credentialRef 有则 VaultService.get
- *   解封注入 storageState；解封/JSON 校验失败**硬失败不落行上抛**——评审
- *   I1：无人值守匿名降级把基建故障伪装成登录墙测试失败污染团队回归台账；
- *   明文只在内存流转不入日志/台账/错误响应——R91/Review Focus 4）→
+ *   照桌面 replayCase 先例）→ FG 批混版本守卫 assertRunnableOnThisRuntime
+ *   （运行时 core 不认得 frames 而用例带 frames 同样上抛不落行——防陈旧
+ *   core dist 剥 frames 落主 frame 假绿）→ parseCaseConfig（工程版批 1
+ *   EN1：configJson 坏同口径先于 run 行上抛）→ 凭据（credentialRef 有则
+ *   VaultService.get 解封注入 storageState；解封/JSON 校验失败**硬失败不
+ *   落行上抛**——评审 I1：无人值守匿名降级把基建故障伪装成登录墙测试
+ *   失败污染团队回归台账；明文只在内存流转不入日志/台账/错误响应——
+ *   R91/Review Focus 4）→
  *   chromium launch（browser-supply 解析：env > cached > downloaded >
  *   channel；downloaded/channel 降级档记 warn 带实际路径/channel——评审
  *   I2/桌面 T6 review 点名项：视觉基线绑定浏览器，静默漂移污染比对）→
@@ -27,10 +30,11 @@
  *   （批 7 竞态修复）：同 centralCaseId+triggerType in-flight（含排队中）
  *   去重命中返回 false，controller 据此显式 409（不再静默吞）；TestRun 行
  *   锁获取后（浏览器会话在手）才落（排队不进台账，防僵尸 running 行）；
- *   onModuleInit 启动装配：failStaleRunning("进程重启中断")扫行 +
- *   dequeue 循环（onModuleDestroy 置停——队列中未起跑项随进程退出丢弃，
- *   无台账残留）；队内执行错误只记日志不外抛（受理即返回，runList 见
- *   行为准）；不并发多浏览器（YAGNI，⑤ 之后再议）；
+ *   onModuleInit 启动装配：运行时 core 自检（warnIfRuntimeCoreStale，FG
+ *   批——不认得 frames 只在这里告警一次）+ failStaleRunning("进程重启
+ *   中断")扫行 + dequeue 循环（onModuleDestroy 置停——队列中未起跑项
+ *   随进程退出丢弃，无台账残留）；队内执行错误只记日志不外抛（受理即
+ *   返回，runList 见行为准）；不并发多浏览器（YAGNI，⑤ 之后再议）；
  * - 视觉三态语义在 core runner（first-run 捕获=passed；size mismatch=
  *   failed；截图失败=step error 且基线不写——Review Focus 2），本层只
  *   供宿主文件 IO 面；persist 面照桌面 persistUitestOutcomes：视觉 expect
@@ -88,6 +92,10 @@ import {
   type BrowserResolution,
 } from './uitest-browser-supply';
 import { TeamFollowService } from './team-follow.service';
+import {
+  assertRunnableOnThisRuntime,
+  warnIfRuntimeCoreStale,
+} from './uitest-step-features';
 import { UitestRunRepository } from './uitest-run.repository';
 import { VaultService, VaultKeyMismatchError } from './vault.service';
 
@@ -313,10 +321,14 @@ export class UitestExecutorService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * 启动装配（T3 装配进 module 后随生命周期自动调；Review Focus 3）：
-   * 先 failStaleRunning 扫行（进程重启遗留 running 置 error——须先于
-   * dequeue 循环，防误扫本轮新落行），再起 FIFO 出队循环。
+   * 先自检运行时 core 认不认得 frames（FG 批），再 failStaleRunning 扫行
+   * （进程重启遗留 running 置 error——须先于 dequeue 循环，防误扫本轮新
+   * 落行），再起 FIFO 出队循环。
    */
   async onModuleInit(): Promise<void> {
+    // FG 批启动自检：陈旧 core dist 下「不认得 frames」只在这里说一次——
+    // 上报（/info 等）与拒绝执行都不逐次告警
+    warnIfRuntimeCoreStale(this.logger);
     const swept = await this.repo.failStaleRunning('进程重启中断');
     if (swept > 0) {
       this.logger.log(`uitest 启动扫行：已收口 ${swept} 条遗留 running run`);
@@ -407,6 +419,10 @@ export class UitestExecutorService implements OnModuleInit, OnModuleDestroy {
     const kase = await this.centralCases.getCase(req.centralCaseId);
     // 2) 步骤快照解析（内容坏上抛不落行——照桌面 replayCase 先例）
     const steps = parseSteps(kase.stepsJson);
+    // 2b) FG 批混版本守卫（台账 P2-9）：运行时 core 不认得 frames 而用例带
+    //     frames → 上抛不落行（与上一步同一上抛面：调度批落 error 项、手动
+    //     运行记 warn）；一致构建下短路，永不触发
+    assertRunnableOnThisRuntime(kase.stepsJson);
     // 3) EN1 configJson 解析（步骤快照同口径）：非法即受控报错——先于
     //    任何 run 行（不落残缺行）；null/空串 → null = 全缺省
     const cfg: UitestCaseConfig | null = parseCaseConfig(kase.configJson);

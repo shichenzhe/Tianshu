@@ -131,7 +131,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
-import { ENDPOINTS } from "@tianshu/protocol";
+import { ENDPOINTS, UITEST_FRAMES_CAPABILITY } from "@tianshu/protocol";
 import WebSocket from "ws";
 import {
   BOOT_TIMEOUT_MS,
@@ -1325,6 +1325,15 @@ async function runTeamChains(
     fail(
       `${label} ⑤ /info capabilities`,
       `期望 capabilities 含 teamVault，实为 HTTP ${infoV.status} ${JSON.stringify(infoV.body).slice(0, 200)}`,
+    );
+  }
+  // FG 批（混版本能力门控，台账 P2-9）：无头端按运行时 core 实况追加
+  // uitestFrames——一致构建必报；不报即 core dist 陈旧（重建：
+  // npm run sync:core）。fail-only：不新增 pass，断言组数不变
+  if (!infoVData?.capabilities?.includes(UITEST_FRAMES_CAPABILITY)) {
+    fail(
+      `${label} ⑤ /info capabilities（uitestFrames）`,
+      `期望 capabilities 含 ${UITEST_FRAMES_CAPABILITY}，实为 HTTP ${infoV.status} ${JSON.stringify(infoV.body).slice(0, 200)}`,
     );
   }
   // blob 明文钉测标记（每次链路唯一——日志/审计面全文检索锚；R81）

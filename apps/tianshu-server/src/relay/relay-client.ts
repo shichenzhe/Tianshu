@@ -1,7 +1,8 @@
 import { WebSocket } from 'ws';
 import { EventBusService } from 'src/commons/event-bus/event-bus.service';
 import { instanceId } from 'src/modules/info/info.controller';
-import { CAPABILITIES, type ServerEvent } from '@tianshu/protocol';
+import { reportedCapabilities } from 'src/modules/info/reported-capabilities';
+import type { ServerEvent } from '@tianshu/protocol';
 import { createWsLiveness, type WsLiveness } from './ws-liveness';
 import { PrismaService } from 'src/commons/database/prisma.service';
 import {
@@ -550,7 +551,8 @@ function connectOnce(): Promise<void> {
       send(ws, {
         kind: 'register',
         instanceId,
-        capabilities: [...CAPABILITIES],
+        // FG 批（混版本能力门控，台账 P2-9）：静态清单 + 运行时 core 自报项
+        capabilities: reportedCapabilities(),
         name: 'tianshu-server',
       });
       startLiveness(ws);

@@ -3,13 +3,10 @@ import type { FastifyReply } from 'fastify';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Public } from 'src/commons/auth/decorator/public.decorator';
 import { EventBusService } from 'src/commons/event-bus/event-bus.service';
-import {
-  CAPABILITIES,
-  PROTOCOL_VERSION,
-  type ServerEvent,
-} from '@tianshu/protocol';
+import { PROTOCOL_VERSION, type ServerEvent } from '@tianshu/protocol';
 import { PrismaService } from 'src/commons/database/prisma.service';
 import { instanceId } from 'src/modules/info/info.controller';
+import { reportedCapabilities } from 'src/modules/info/reported-capabilities';
 import { peekTeamKeyStatus } from 'src/modules/team/vault-key';
 
 /** SSE 心跳间隔：注释行防中间层（代理/网关）空闲超时断连 */
@@ -75,7 +72,8 @@ export class EventController {
           type: 'server.connected',
           payload: {
             instanceId,
-            capabilities: [...CAPABILITIES],
+            // FG 批（混版本能力门控，台账 P2-9）：静态清单 + 运行时 core 自报项
+            capabilities: reportedCapabilities(),
             protocolVersion: PROTOCOL_VERSION,
             ...(teamVaultKey ? { teamVaultKey } : {}),
           },

@@ -2,9 +2,10 @@ import { Controller, Get } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { randomUUID } from 'node:crypto';
 import { Public } from 'src/commons/auth/decorator/public.decorator';
-import { CAPABILITIES, PROTOCOL_VERSION } from '@tianshu/protocol';
+import { PROTOCOL_VERSION } from '@tianshu/protocol';
 import { PrismaService } from 'src/commons/database/prisma.service';
 import { peekTeamKeyStatus } from 'src/modules/team/vault-key';
+import { reportedCapabilities } from './reported-capabilities';
 import { version } from '../../../package.json';
 
 /**
@@ -40,7 +41,8 @@ export class InfoController {
       name: 'tianshu-server',
       version,
       instanceId,
-      capabilities: [...CAPABILITIES],
+      // FG 批（混版本能力门控，台账 P2-9）：静态清单 + 运行时 core 自报项
+      capabilities: reportedCapabilities(),
       // 批3B：协议版本协商——控制端低于基线给「建议升级」（缺省=老端不告警）
       protocolVersion: PROTOCOL_VERSION,
       ...(teamVaultKey ? { teamVaultKey } : {}),

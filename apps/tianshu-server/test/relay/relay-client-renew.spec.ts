@@ -1,4 +1,5 @@
 import { WebSocket, WebSocketServer } from 'ws';
+import { UITEST_FRAMES_CAPABILITY } from '@tianshu/protocol';
 import {
   resolveRelayLaunch,
   startHeadlessRelay,
@@ -37,6 +38,8 @@ jest.setTimeout(20_000);
 
 interface TestFrame {
   kind: string;
+  /** register 帧的能力清单（FG 批：reportedCapabilities() 的产物） */
+  capabilities?: string[];
   [key: string]: unknown;
 }
 
@@ -267,6 +270,14 @@ describe('relay-client AK 凭证通道', () => {
     );
     expect(auth.token).toBe('access-1');
     expect(auth.role).toBe('server');
+    // FG 批（2027-01-02，混版本能力门控，台账 P2-9）：register 帧的
+    // capabilities 走 reportedCapabilities()——真 core dist 下含
+    // uitestFrames（陈旧 dist 剥 frames 即不报：本断言转红，指向
+    // npm run sync:core——想要的信号）
+    const register = await relay.connections[0].waitForFrame(
+      (f) => f.kind === 'register',
+    );
+    expect(register.capabilities).toContain(UITEST_FRAMES_CAPABILITY);
     // T12 消费契约：POST {adminUrl}/relay-admin/token + Basic base64(akId:akSecret)
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [tokenUrl, tokenInit] = fetchMock.mock.calls[0] as [

@@ -21,7 +21,8 @@ import { SessionModule } from 'src/modules/session/session.module';
 import { EventBusModule } from 'src/commons/event-bus/event-bus.module';
 import { EventBusService } from 'src/commons/event-bus/event-bus.service';
 import type { ServerEvent } from '@tianshu/protocol';
-import { CAPABILITIES } from '@tianshu/protocol';
+import { UITEST_FRAMES_CAPABILITY } from '@tianshu/protocol';
+import { reportedCapabilities } from 'src/modules/info/reported-capabilities';
 import { createTestDb, type TestDb } from '../support/test-db';
 import { createTestApp, WrappedBody } from '../support/test-app';
 import { waitFor } from '../support/wait-for';
@@ -614,9 +615,14 @@ describe('session/send + abort + SSE (e2e)', () => {
       // library 批增 library（spec 2026-10-26）；MO 批增 monitor
       // （2026-10-27）；uitest 四期增 caseLibrary/teamVault/uitestRun。
       // 常量源断言（卫生批 T5 info.spec 同病根修先例）：字面清单三次
-      // 陈旧转红实证——SSE 首帧上报面即 CAPABILITIES 单源，逐一列出
-      // 只会随下次能力增量再转红，改常量源防复发
-      expect(first.data.capabilities).toEqual([...CAPABILITIES]);
+      // 陈旧转红实证——SSE 首帧上报面即上报源单源，逐一列出只会随下次
+      // 能力增量再转红，改上报源防复发
+      // FG 批（2027-01-02，混版本能力门控，台账 P2-9）：静态清单 + 运行时
+      // core 自报项——reportedCapabilities() 在真 core dist 下追加
+      // uitestFrames（陈旧 dist 剥 frames 即不报：本断言转红，指向
+      // npm run sync:core——想要的信号）
+      expect(first.data.capabilities).toEqual(reportedCapabilities());
+      expect(first.data.capabilities).toContain(UITEST_FRAMES_CAPABILITY);
 
       // 触发一轮真实事件流，断言 message.chunk 帧在线到达
       const { session } = await seedSession(db, makeDirs());

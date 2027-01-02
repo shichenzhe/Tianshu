@@ -8,7 +8,9 @@
 // （first-run 捕获=passed+基线落盘按 centralId 键控；size mismatch=failed；
 // 截图失败=step error 且基线不写——Review Focus 2）/降级路径 warn 日志
 // （channel 降级/首用下载记 warn——评审 I2）/中心用例不存在不落行上抛/
-// onModuleInit failStaleRunning 启动扫行（"进程重启中断"）；五线通知关注（spec 2026-11-30）
+// onModuleInit failStaleRunning 启动扫行（"进程重启中断"）/混版本守卫接线
+// （FG 批：守卫上抛不落行不起浏览器不解封凭据、放行不多拦、onModuleInit
+// 启动自检调一次）；五线通知关注（spec 2026-11-30）
 // run 终态通知：两挂点 publish（passed/failed 载荷全字段+受众组成 R101/R102
 // +scheduleTaskId 经 automationRun 反查）/publish 抛错 run 照常落账
 // （finishRun 先于 publish、行终态、runOnce 正常返回）/computeAudience 抛错
@@ -33,6 +35,7 @@ import { TeamFollowService } from 'src/modules/team/team-follow.service';
 import { CentralCaseService } from 'src/modules/team/central-case.service';
 import { UitestRunRepository } from 'src/modules/team/uitest-run.repository';
 import { UitestExecutorService } from 'src/modules/team/uitest-executor.service';
+import * as stepFeatures from 'src/modules/team/uitest-step-features';
 import type { EventBusService } from 'src/commons/event-bus/event-bus.service';
 import type { ServerEvent, UitestRunFinishedPayload } from '@tianshu/protocol';
 import {
@@ -695,6 +698,73 @@ describe('UitestExecutorService（四期三线 server 执行 spec 2026-11-29）'
     // 错误文案与日志只有类别+ref——原因原文（伪造的内部细节）不透传
     expect(logMessages.join('\n')).not.toContain('内部解密细节泄露风险片段');
     service2.onModuleDestroy();
+  });
+
+  // —— 混版本守卫（FG 批 2027-01-02，混版本能力门控，台账 P2-9）：守卫与
+  //     启动自检的判定逻辑在 uitest-step-features*.spec 钉，这里只钉执行器
+  //     接线——对模块导出打桩（chat-runner.spec 的 chatStreamOrchestrator
+  //     先例）；三条都不留桩到下一条（afterEach restoreAllMocks）——
+
+  describe('混版本守卫（FG 批，台账 P2-9）', () => {
+    it('守卫上抛 → 不落 run 行、不起浏览器、不解封凭据', async () => {
+      const caseId = await insertCase({
+        stepsJson: JSON.stringify([
+          {
+            kind: 'act',
+            action: 'click',
+            locators: [{ by: 'css', selector: '#a' }],
+            frames: [[{ by: 'css', selector: 'iframe' }]],
+          },
+        ]),
+        credentialId: 'cred-frames',
+      });
+      jest
+        .spyOn(stepFeatures, 'assertRunnableOnThisRuntime')
+        .mockImplementation(() => {
+          throw new Error(stepFeatures.UITEST_FRAMES_UNSUPPORTED_MESSAGE);
+        });
+      service = buildService();
+      const createSpy = jest.spyOn(repo, 'createRun');
+      await expect(
+        service.runOnce({
+          centralCaseId: caseId,
+          triggeredByMemberId: 'member-1',
+          triggerType: 'schedule',
+        }),
+      ).rejects.toThrow(stepFeatures.UITEST_FRAMES_UNSUPPORTED_MESSAGE);
+      expect(createSpy).not.toHaveBeenCalled();
+      expect(launchCalls).toHaveLength(0);
+      expect(vaultGet).not.toHaveBeenCalled();
+      expect(await repo.listRuns(caseId)).toEqual([]);
+    });
+
+    it('守卫放行时不多拦', async () => {
+      const caseId = await insertCase();
+      jest
+        .spyOn(stepFeatures, 'assertRunnableOnThisRuntime')
+        .mockImplementation(() => undefined);
+      service = buildService();
+      await expect(
+        service.runOnce({
+          centralCaseId: caseId,
+          triggeredByMemberId: 'member-1',
+          triggerType: 'manual',
+        }),
+      ).resolves.toBeDefined();
+      const rows = await repo.listRuns(caseId);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].status).toBe('passed');
+    });
+
+    it('启动自检接线：onModuleInit 调一次 warnIfRuntimeCoreStale', async () => {
+      const warnSpy = jest
+        .spyOn(stepFeatures, 'warnIfRuntimeCoreStale')
+        .mockImplementation(() => undefined);
+      service = buildService();
+      await service.onModuleInit();
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenCalledWith(expect.any(Logger));
+    });
   });
 
   it('降级路径 warn 日志（评审 I2）：channel 降级带 channel 名、首用下载带二进制路径；首选档静默', async () => {

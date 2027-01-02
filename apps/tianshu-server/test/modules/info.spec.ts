@@ -14,7 +14,8 @@ import { InfoModule } from 'src/modules/info/info.module';
 import { instanceId } from 'src/modules/info/info.controller';
 import { TEAM_KEY_ENV } from 'src/modules/team/vault-key';
 import { isolateDefaultDbEnv } from '../support/test-db';
-import { CAPABILITIES, PROTOCOL_VERSION } from '@tianshu/protocol';
+import { PROTOCOL_VERSION, UITEST_FRAMES_CAPABILITY } from '@tianshu/protocol';
+import { reportedCapabilities } from 'src/modules/info/reported-capabilities';
 
 /** /info 经 starter 统一包装后的响应体形状 */
 interface InfoResponseBody {
@@ -119,14 +120,19 @@ describe('InfoController (e2e)', () => {
       expect(typeof body.data.version).toBe('string');
       expect(body.data.version).not.toBe('');
       expect(body.data.capabilities).toContain('chat');
-      // 常量源断言（卫生批 T5，2026-11-29）：只钉「端点实报集合与协议
-      // CAPABILITIES 常量一致」这一真实不变量——字面清单形态已被实证两次
-      // 陈旧转红（team/caseLibrary/teamVault 三次能力域增量），常量源后
-      // 常量增长零维护；常量自身正确性由 protocol 评审 + 各域
-      // controller.spec 的 CAPABILITIES toContain 钉测分守。历史增量：
-      // GA-T6 graph、FA-T1 files、library、monitor、runSessions、team、
-      // caseLibrary、teamVault（spec 2026-10~11 各域）
-      expect(body.data.capabilities).toEqual([...CAPABILITIES]);
+      // 常量源断言（卫生批 T5，2026-11-29）：只钉「端点实报集合与上报源
+      // 一致」这一真实不变量——字面清单形态已被实证两次陈旧转红
+      // （team/caseLibrary/teamVault 三次能力域增量），常量源后常量增长零
+      // 维护；静态清单自身正确性由 protocol 评审 + 各域 controller.spec 的
+      // CAPABILITIES toContain 钉测分守。历史增量：GA-T6 graph、FA-T1
+      // files、library、monitor、runSessions、team、caseLibrary、teamVault
+      // （spec 2026-10~11 各域）
+      // FG 批（2027-01-02，混版本能力门控，台账 P2-9）：静态清单 + 运行时
+      // core 自报项——reportedCapabilities() 在真 core dist 下追加
+      // uitestFrames（陈旧 dist 剥 frames 即不报：本断言转红，指向
+      // npm run sync:core——想要的信号）
+      expect(body.data.capabilities).toEqual(reportedCapabilities());
+      expect(body.data.capabilities).toContain(UITEST_FRAMES_CAPABILITY);
       // UD-T1：ui-drive 为桌面被控端专属能力（DESKTOP_CAPABILITIES），无头
       // 端不报——防协议包常量扩充后 capability 泄漏回归（ui/* 三端点本端
       // 不实现，控制端据 capability 门控不可达，直连调用返回 404）

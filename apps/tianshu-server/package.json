@@ -37,7 +37,8 @@
     "sdk:export": "npm run build && node scripts/export-openapi.mjs",
     "sdk:generate": "npm run sdk:export && npx openapi-typescript openapi.json -o sdk/api-types.d.ts",
     "sync:core": "npm --prefix ../../packages/tianshu-protocol run build && npm --prefix ../../packages/tianshu-core run build",
-    "build:bundle": "node scripts/build-bundle.mjs"
+    "build:bundle": "node scripts/build-bundle.mjs",
+    "smoke:image": "node scripts/smoke-image.mjs"
   },
   "dependencies": {
     "@fastify/static": "^10.1.5",

@@ -102,7 +102,9 @@ RUN cd /bundle && npm install --package-lock-only --omit=dev --no-audit --no-fun
 # playwright-core 另有一路来源（2027-01-02 LD 批，台账 P2-2）：bundle 白名单经
 # dep() 写进 /bundle/package.json、builder 段由 npm install --package-lock-only
 # 解析——两路同出根锁、同解析到 1.65.1，dep() 自动跟随根锁；升 tag 时要同步改
-# 的字面量只有 FROM 的 tag 与 UITEST_BROWSER_PATH 的 revision
+# 的字面量只有 FROM 的 tag 与 UITEST_BROWSER_PATH 的 revision（三处一致由
+# test/declared-imports.spec.ts 断言）。本机没有 docker 时用 `npm run
+# smoke:image` 模拟镜像启动路径（CI 没有镜像构建步骤，台账 P2-20）
 FROM mcr.microsoft.com/playwright:v1.65.1-noble AS runner
 WORKDIR /app
 ENV NODE_ENV=production

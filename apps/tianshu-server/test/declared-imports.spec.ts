@@ -8,6 +8,7 @@
 // （helpers/import-specifiers），声明来源包经服务端 tsconfig 的编译选项解析
 // （helpers/declaration-providers）。
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import {
   declarationProviderOf,
@@ -143,6 +144,84 @@ function describeOffences(offences: readonly StaticImportOffence[]): string[] {
   return offences.map(
     (o) => `${path.relative(SRC, o.file)}:${o.line} ← ${o.specifier}`,
   );
+}
+
+const REPO_ROOT = path.resolve(__dirname, '..', '..', '..');
+
+interface PlaywrightPins {
+  /** Dockerfile 基座 tag 的版本（FROM mcr.microsoft.com/playwright:v<版本>-noble） */
+  tagVersion: string;
+  /** Dockerfile 的 UITEST_BROWSER_PATH 里的 chromium revision */
+  revision: string;
+  /** 根锁里 playwright-core 的版本 */
+  lockedVersion: string;
+  /** 已装 playwright-core/browsers.json 里 chromium 的 revision */
+  browsersRevision: string;
+}
+
+function playwrightPinsOf(
+  dockerfile: string,
+  locked: string,
+  browsers: string,
+): PlaywrightPins {
+  const tagVersion =
+    /FROM mcr\.microsoft\.com\/playwright:v(\d+\.\d+\.\d+)-noble\b/.exec(
+      dockerfile,
+    )?.[1];
+  const revision = /UITEST_BROWSER_PATH=\S*chromium-(\d+)\//.exec(
+    dockerfile,
+  )?.[1];
+  if (!tagVersion || !revision) {
+    throw new Error(
+      'Dockerfile 里找不到 Playwright 基座 tag 或 chromium revision——写法变了，同步改这里的两条正则',
+    );
+  }
+  return {
+    tagVersion,
+    revision,
+    lockedVersion: locked,
+    browsersRevision: browsers,
+  };
+}
+
+/** 三处钉两两一致；不一致时说明该改哪里 */
+function assertPlaywrightPins(p: PlaywrightPins): void {
+  if (p.tagVersion !== p.lockedVersion) {
+    throw new Error(
+      `Dockerfile 的基座 tag v${p.tagVersion} 与根锁里 playwright-core ${p.lockedVersion} 不一致——升 Playwright 时 FROM 的 tag 一起改`,
+    );
+  }
+  if (p.revision !== p.browsersRevision) {
+    throw new Error(
+      `Dockerfile 的 chromium revision ${p.revision} 与 playwright-core/browsers.json 的 ${p.browsersRevision} 不一致——升 tag 时 UITEST_BROWSER_PATH 一起改`,
+    );
+  }
+}
+
+interface BrowsersJson {
+  browsers: Array<{ name: string; revision: string }>;
+}
+
+/** 已装 playwright-core 里 chromium 的 revision。两个 workspace 都声明它
+ *  （^1.56.0），npm 去重提升装在根 node_modules——用 createRequire 从本文件
+ *  解析，不依赖 cwd，CI 的干净工作区同样读得到。browsers.json 不在
+ *  playwright-core 的 exports 里（直接 resolve 报 ERR_PACKAGE_PATH_NOT_
+ *  EXPORTED），从导出的 package.json 所在目录取 */
+function installedChromiumRevision(): string {
+  const packageJson = createRequire(__filename).resolve(
+    'playwright-core/package.json',
+  );
+  const browsersPath = path.join(path.dirname(packageJson), 'browsers.json');
+  const browsers = JSON.parse(
+    readFileSync(browsersPath, 'utf8'),
+  ) as BrowsersJson;
+  const chromium = browsers.browsers.find((b) => b.name === 'chromium');
+  if (!chromium) {
+    throw new Error(
+      'playwright-core/browsers.json 里没有 chromium 条目——Playwright 的布局变了',
+    );
+  }
+  return chromium.revision;
 }
 
 describe('幽灵依赖守护：夹具（findUndeclaredImports）', () => {
@@ -429,5 +508,36 @@ describe('幽灵依赖守护：真实目录树', () => {
     expect(bundleExternalLiterals()).toEqual(
       expect.arrayContaining(MUST_BE_EXTERNAL),
     );
+  });
+});
+
+describe('镜像布局的 Playwright 三处钉（LS 批，台账 P3-286）', () => {
+  it('夹具：tag 与根锁不一致 / revision 与 browsers.json 不一致 → 各报一句该改哪里', () => {
+    const base = {
+      tagVersion: '1.65.1',
+      revision: '1255',
+      lockedVersion: '1.65.1',
+      browsersRevision: '1255',
+    };
+    expect(() =>
+      assertPlaywrightPins({ ...base, tagVersion: '1.66.0' }),
+    ).toThrow(/FROM 的 tag/);
+    expect(() => assertPlaywrightPins({ ...base, revision: '1254' })).toThrow(
+      /UITEST_BROWSER_PATH/,
+    );
+    expect(() => assertPlaywrightPins(base)).not.toThrow();
+  });
+
+  it('真实 Dockerfile：基座 tag、chromium revision、根锁、已装 playwright-core 一致', () => {
+    const lock = JSON.parse(
+      readFileSync(path.resolve(REPO_ROOT, 'package-lock.json'), 'utf8'),
+    ) as { packages: Record<string, { version: string } | undefined> };
+    const pins = playwrightPinsOf(
+      readFileSync(DOCKERFILE, 'utf8'),
+      lock.packages['node_modules/playwright-core']?.version ??
+        '(根锁里没有 playwright-core)',
+      installedChromiumRevision(),
+    );
+    expect(() => assertPlaywrightPins(pins)).not.toThrow();
   });
 });

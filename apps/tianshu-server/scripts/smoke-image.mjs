@@ -9,8 +9,10 @@
 //   3. 预载 scripts/smoke-image-hook.cjs 起 bundle：只放行 bundle 白名单
 //      （Dockerfile 的 dep('…')）在根锁里的依赖闭包——等价于 runner 段
 //      npm ci --omit=dev 的安装集合，其余外部包的解析一律 MODULE_NOT_FOUND；
-//   4. 不给令牌：启动路径走到监听安全闸（src/commons/web/listen-host.ts 的
-//      「安全拒绝启动」）即 PASS——之前任何一处模块解析崩溃都会让进程先退出。
+//   4. 子进程环境是镜像的、不是 shell 的：整族 TIANSHU_* 与继承的 NODE_ENV 都
+//      剥掉，NODE_ENV=production（runner 段的 ENV），数据根指进布局——不给
+//      令牌，启动路径走到监听安全闸（src/commons/web/listen-host.ts 的
+//      「安全拒绝启动」）即 PASS；之前任何一处模块解析崩溃都会让进程先退出。
 // 没覆盖到的：DB 初始化之后（ensureDatabase 在 listen 之后才跑；无令牌成功
 // 路径按 config.yml 的 file: 落 SQLite 引擎，不 require generated/prisma-pg）、
 // runner 段 npm ci 与 prisma generate 的产物（这里用的是本机 node_modules 与
@@ -316,30 +318,48 @@ function stageBundle(layout, allow) {
   }
 }
 
-/** 子进程环境：去掉 TIANSHU_TOKEN（成功判据要的就是无令牌）；NODE_PATH 只给
- *  服务端与根两处 node_modules（替换不追加，别让 shell 里的 NODE_PATH 漏包）；
- *  数据根指进布局 */
+/** 镜像态的环境底座：从父环境起步，剥掉整族 TIANSHU_* 与继承的 NODE_ENV——
+ *  镜像里的环境是已知的，shell 里的 TIANSHU_DB_URL / TIANSHU_LOG_DIR /
+ *  TIANSHU_TEAM_KEY / 模型端点会带偏模拟或把秘密漏进子进程及其日志；runner
+ *  段 ENV NODE_ENV=production，服务端启动路径按它分支（configuration.ts 选
+ *  config.<env>.yml、logger-factory 的控制台传输器）。名字不分大小写（Windows
+ *  环境变量名本就不分）。返回剥掉的变量名——只名字不值，报告用 */
+function imageEnvOf(parentEnv) {
+  const env = { ...parentEnv };
+  const stripped = [];
+  for (const key of Object.keys(env)) {
+    const upper = key.toUpperCase();
+    if (upper.startsWith('TIANSHU_') || upper === 'NODE_ENV') {
+      delete env[key];
+      stripped.push(key);
+    }
+  }
+  return { env, stripped };
+}
+
+/** 子进程环境 = 镜像态底座 + 脚本自己拥有的几个：NODE_ENV（production）、
+ *  NODE_PATH（只给服务端与根两处 node_modules，替换不追加）、数据根指进布局、
+ *  放行表；额外拦截清单只在 --block 有值时给 */
 function childEnv(layout, block) {
-  const env = {
-    ...process.env,
+  const { env, stripped } = imageEnvOf(process.env);
+  Object.assign(env, {
+    NODE_ENV: 'production',
     NODE_PATH: [
       path.join(SERVER_ROOT, 'node_modules'),
       path.join(REPO_ROOT, 'node_modules'),
     ].join(path.delimiter),
     TIANSHU_DATA_ROOT: layout.data,
     TIANSHU_SMOKE_ALLOW: layout.allow,
-  };
-  delete env.TIANSHU_TOKEN;
-  delete env.TIANSHU_SMOKE_BLOCK;
+  });
   if (block.length > 0) env.TIANSHU_SMOKE_BLOCK = block.join(',');
-  return env;
+  return { env, stripped };
 }
 
 /** 起 bundle（预载钩子），拿到原始结果与 stdout/stderr 合串 */
-function spawnChild(layout, block) {
+function spawnChild(layout, env) {
   const result = spawnSync(process.execPath, ['-r', HOOK, layout.bundle], {
     cwd: layout.app,
-    env: childEnv(layout, block),
+    env,
     encoding: 'utf8',
     timeout: CHILD_TIMEOUT_MS,
     maxBuffer: MAX_BUFFER,
@@ -348,8 +368,7 @@ function spawnChild(layout, block) {
 }
 
 /** 结局判定：超时 / 被信号收走 / 没走到监听安全闸都是失败（带输出尾部） */
-function runChild(layout, block) {
-  const { result, output } = spawnChild(layout, block);
+function assertReachedGate(result, output) {
   if (result.error) {
     throw new SmokeFailure(`子进程没跑完：${result.error.message}`, output);
   }
@@ -362,11 +381,18 @@ function runChild(layout, block) {
       output,
     );
   }
-  return output;
 }
 
-/** 成功：逐行报结果；失败已经在 runChild 里抛出 */
-function report({ options, roots, names, layout, bundleBytes, output }) {
+/** 起 bundle 并判结局；连带交回被剥掉的继承变量名（报告用） */
+function runChild(layout, block) {
+  const { env, stripped } = childEnv(layout, block);
+  const { result, output } = spawnChild(layout, env);
+  assertReachedGate(result, output);
+  return { output, stripped };
+}
+
+/** 成功的前半：产物、放行表、拦截设定、镜像层级 */
+function reportSetup({ options, roots, names, layout, bundleBytes }) {
   const mb = (bundleBytes / 1024 / 1024).toFixed(1);
   console.log(`[smoke-image] 打真 bundle（${mb}MB）`);
   console.log(
@@ -376,11 +402,22 @@ function report({ options, roots, names, layout, bundleBytes, output }) {
     console.log(`[smoke-image] 额外拦截：${options.block.join(', ')}`);
   }
   console.log(`[smoke-image] 镜像层级：${layout.bundle}`);
+}
+
+const hookLineOf = (output) =>
+  output.split(/\r?\n/).find((line) => line.startsWith('[smoke-image-hook]')) ??
+  '[smoke-image-hook] （没留话）';
+
+/** 成功的后半：环境差异（有被剥掉的才点名——只名字、不值）、结局、钩子那一行；
+ *  失败已经在 runChild 里抛出 */
+function report({ output, stripped }) {
+  if (stripped.length > 0) {
+    console.log(
+      `[smoke-image] 子进程环境按镜像态：剥掉继承的 ${stripped.join('、')}（值不下发）`,
+    );
+  }
   console.log('[smoke-image] 子进程停在监听安全闸——启动路径上没有模块解析崩溃');
-  const hookLine = output
-    .split(/\r?\n/)
-    .find((line) => line.startsWith('[smoke-image-hook]'));
-  console.log(hookLine ?? '[smoke-image-hook] （没留话）');
+  console.log(hookLineOf(output));
   console.log('PASS');
   console.log(NOT_COVERED);
 }
@@ -393,8 +430,9 @@ function main() {
   const layout = createLayout();
   try {
     const bundleBytes = stageBundle(layout, { roots, names });
-    const output = runChild(layout, options.block);
-    report({ options, roots, names, layout, bundleBytes, output });
+    const { output, stripped } = runChild(layout, options.block);
+    reportSetup({ options, roots, names, layout, bundleBytes });
+    report({ output, stripped });
   } finally {
     rmSync(layout.root, { recursive: true, force: true });
   }

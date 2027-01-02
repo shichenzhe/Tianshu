@@ -74,7 +74,7 @@ const result = await build({
     //    打进 bundle 后 __dirname 坍缩为 dist/src，镜像里落到不存在的
     //    /app/dist/package.json，容器启动即崩（2026-11-29 起；2027-01-02 LD 批
     //    按镜像层级模拟复现）。随 runner 安装（Dockerfile 的 bundle 白名单），
-    //    版本经 dep() 取 builder 的解析值、与 runner 基座 tag 同出根锁——
+    //    版本经 dep() 取 builder 的解析值、与 runner 基座 tag 同出根锁，不另钉版本。
     "playwright-core",
     "playwright-core/*",
     // —— Nest/Fastify 生态可选伴生探测（未安装态正常；注意 fastify 的

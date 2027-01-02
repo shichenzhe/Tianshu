@@ -1,29 +1,60 @@
-// 豁免指令判定（读源码文本的守护测试）：逐行找注释起始（// 或 /*，后可跟空白）
-// 紧贴的 disable 关键字——ESLint 只认这两种起始（/** 与文档注释行里的同样文字
-// 不是指令，以 ESLint 9 实测），口径与之一致。
+// 豁免指令判定（读源码文本的守护测试）：每条 ESLint 指令注释都只能是单行形态
+// （eslint-disable-next-line / eslint-disable-line <规则…> -- <理由>），块级（含
+// 写在块注释里的）、裸的、eslint-enable 一律报。取注释按 ESLint 认指令的口径：
+// 一条注释去掉定界符与前导空白之后以 eslint-disable / eslint-enable 开头才是
+// 指令注释——块注释带状态地整段并回（开段那一行在 /* 之后没有字就看下一行，
+// 首行有字的行才是判指令的那一行；后续行才出现的、散文里提到的都不算），行注释
+// 逐处判。判定逐行走、不认字符串与正则字面量（字符串里的注释起始照样当注释判
+// ——只会多报）。已知比 ESLint（9.39 实测）严：块注释首行正文前导的 * 也剥掉再
+// 判（`/*⏎ * eslint-disable … */` 对 ESLint 不是指令、对守护算）；指令必须带
+// 规则名与理由；eslint-enable 一律报。
 import { readFileSync } from 'node:fs';
 import { listSourceFiles } from './source-files';
 
 /** 一条不合规的豁免指令：守护测试的失败输出按它点名文件、行、原文与原因 */
 export interface DirectiveOffence {
   file: string;
-  /** 行号（从 1 起） */
+  /** 行号（从 1 起）：指令关键字所在的那一行（块注释跨行时不是注释起始行） */
   line: number;
-  /** 该行原文（去首尾空白） */
+  /** 指令正文（定界符与前导的 * 与空白已去掉，到行尾或闭合定界符为止） */
   text: string;
   /** 不合规的原因：块级 / 文件级豁免、没有规则名、没有理由、eslint-enable */
   reason: string;
 }
 
-/** 行注释里的 disable 指令：关键字之后到行尾（第 1 组） */
-const LINE_DISABLE = /\/\/\s*eslint-disable(.*$)/g;
-/** 块注释里的 disable 指令：关键字之后到闭合定界符为止，没闭合就到行尾（第 1 组） */
-const BLOCK_DISABLE = /\/\*\s*eslint-disable(.*?)(?:\*\/|$)/g;
-const ENABLE_KEYWORD = /eslint-enable/g;
+/** 块注释态（逐行传递）：inBlock = 本行起始于块注释内；spoken = 当前这段块注释
+ * 已经有过首行有字的行（之后各行不再当指令判） */
+interface BlockState {
+  inBlock: boolean;
+  spoken: boolean;
+}
+
+interface BlockWalk {
+  /** 本行里块注释首行正文中是指令的 */
+  texts: string[];
+  next: BlockState;
+}
+
+/** 一行里的不合规指令（不带文件名） */
+interface LineOffence {
+  line: number;
+  text: string;
+  reason: string;
+}
+
+/** 行注释里的指令：行内 // 紧贴（可夹空白）的 eslint-disable / eslint-enable，
+ * 关键字之后到行尾（第 1 组：开头两词之一；第 2 组：其余） */
+const LINE_DIRECTIVE = /\/\/\s*(eslint-disable|eslint-enable)(.*)$/g;
+// 行内的块注释定界符（第 0 组：开段的或关段的那两个字符）
+const DELIMITERS = /\/\*|\*\//g;
+/** 指令注释：正文以这两个词之一起头（散文里提到不算） */
+const DIRECTIVE_HEAD = /^eslint-(?:disable|enable)/;
 /** 形态：-next-line 或 -line（后面是空白或行尾） */
 const LINE_FORM = /^(-next-line|-line)(?=\s|$)/;
 /** 规则名：a/b、c-d、@typescript-eslint/require-await */
 const RULE_NAME = /^[A-Za-z@][\w@/-]*$/;
+const DISABLE_HEAD = 'eslint-disable';
+const ENABLE_HEAD = 'eslint-enable';
 
 const BLOCK_LEVEL_REASON = '块级 / 文件级豁免：须写成 -next-line 或 -line 形态';
 const NO_RULE_REASON = '没有规则名：-- 之前至少列一条规则';
@@ -31,18 +62,18 @@ const NO_REASON_REASON = '没有理由：-- 之后须有非空文本';
 const ENABLE_REASON = 'eslint-enable 不允许：成对的块级豁免已禁止';
 
 /**
- * 逐行扫描源码文本，返回不合规的豁免指令：disable 须是 -next-line / -line
- * 形态、至少列一条规则名、-- 之后有非空理由；行内任何 eslint-enable 都报。
+ * 扫描源码文本，返回不合规的豁免指令：逐行走，行注释里每处指令与块注释首行
+ * 有字的正文各判一次——disable 须是 -next-line / -line 形态、至少列一条规则名、
+ * -- 之后有非空理由；eslint-enable 一律报。
  */
 export function findOffendingDirectives(
   source: string,
   file: string,
 ): DirectiveOffence[] {
-  return source
-    .split(/\r?\n/)
-    .flatMap((line, index) =>
-      judgeLine(line).map((offence) => ({ file, line: index + 1, ...offence })),
-    );
+  return judgeLines(source.split(/\r?\n/)).map((offence) => ({
+    file,
+    ...offence,
+  }));
 }
 
 /** 扫描 roots 下的源码文件（清单来自 listSourceFiles；scanned = 文件数） */
@@ -57,27 +88,72 @@ export function scanLintDirectives(
   return { offences, scanned: files.length };
 }
 
-/** 一行的全部不合规指令（行内每处出现各判一次） */
-function judgeLine(line: string): Array<{ text: string; reason: string }> {
-  const text = line.trim();
-  const enables = [...line.matchAll(ENABLE_KEYWORD)].map(() => ({
-    text,
-    reason: ENABLE_REASON,
-  }));
-  const disables = disableRests(line).flatMap((rest) => {
-    const reason = judgeDisable(rest);
-    return reason === null ? [] : [{ text, reason }];
+/** 逐行判：每行取行注释里的指令与块注释首行正文里的指令，块注释态跨行传递 */
+function judgeLines(lines: string[]): LineOffence[] {
+  const offences: LineOffence[] = [];
+  let state: BlockState = { inBlock: false, spoken: false };
+  lines.forEach((line, index) => {
+    const walked = blockDirectives(line, state);
+    state = walked.next;
+    for (const text of [...lineDirectives(line), ...walked.texts]) {
+      const reason = judgeDirective(text);
+      if (reason !== null) offences.push({ line: index + 1, text, reason });
+    }
   });
-  return [...enables, ...disables];
+  return offences;
 }
 
-/** 一行里每处 disable 指令在关键字之后的文本 */
-function disableRests(line: string): string[] {
-  const heads = [
-    ...line.matchAll(LINE_DISABLE),
-    ...line.matchAll(BLOCK_DISABLE),
-  ];
-  return heads.map((head) => head[1]);
+/** 行注释里的指令正文（按出现次序） */
+function lineDirectives(line: string): string[] {
+  return [...line.matchAll(LINE_DIRECTIVE)].map((match) =>
+    `${match[1]}${match[2]}`.trim(),
+  );
+}
+
+// 一行里的块注释：定界符按序处理，每个定界符都先收掉当前这段的首行正文——
+// 开段的 /* 重开一段（spoken 归零，嵌在正文里的也算重开：块注释态不认字符串，
+// 重开只会把后面的行再多判一遍），其后的关段定界符关掉；一段的首行有字的正文
+// 到关段定界符或行尾为止，里面是指令的收进 texts。
+function blockDirectives(line: string, state: BlockState): BlockWalk {
+  const texts: string[] = [];
+  const next = { ...state };
+  let runStart = next.inBlock ? 0 : -1;
+  for (const delimiter of line.matchAll(DELIMITERS)) {
+    if (next.inBlock) {
+      texts.push(...headDirectives(line, runStart, delimiter.index, next));
+    }
+    next.inBlock = delimiter[0] === '/*';
+    next.spoken = false;
+    runStart = delimiter.index + 2;
+  }
+  if (next.inBlock) {
+    texts.push(...headDirectives(line, runStart, line.length, next));
+  }
+  return { texts, next };
+}
+
+/** 一段块注释正文 [start, end) 是这段的首行有字的行时，返回其中是指令的正文
+ * （只有 * 与空白 = 还没有字，spoken 不动）；这段已经有过首行则不算 */
+function headDirectives(
+  line: string,
+  start: number,
+  end: number,
+  state: BlockState,
+): string[] {
+  if (state.spoken) return [];
+  const head = line
+    .slice(start, end)
+    .replace(/^[\s*]+/, '')
+    .trim();
+  if (head === '') return [];
+  state.spoken = true;
+  return DIRECTIVE_HEAD.test(head) ? [head] : [];
+}
+
+/** 指令注释的判定：合规返回 null，否则返回不合规的原因（只记最先命中的一条） */
+function judgeDirective(text: string): string | null {
+  if (text.startsWith(ENABLE_HEAD)) return ENABLE_REASON;
+  return judgeDisable(text.slice(DISABLE_HEAD.length));
 }
 
 /** disable 指令的判定：合规返回 null，否则返回不合规的原因（只记最先命中的一条） */

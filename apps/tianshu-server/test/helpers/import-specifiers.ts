@@ -5,6 +5,10 @@
 // @types/<包>）同样要在声明集里。真实目录树的文件清单来自 helpers/source-files。
 // 第四条规则（LD 批，台账 P2-2）：不随镜像安装的 external 包在 src 下只许类型
 // import 或动态加载（import() / require()）——静态值 import 一律违规。
+// 第四条规则的已知边界（LD 批终审修复波，台账 P2-2；现树都没有被它们放过的
+// 违规）：模块顶层的 require('x') 被当作动态加载放行（esbuild 同样会把它提到
+// bundle 顶层）；require.resolve('x') 不计；只有通配形态的 external（如
+// @mikro-orm/*）被 bundleExternals() 整个滤掉。
 import { readFileSync } from 'node:fs';
 import { isBuiltin } from 'node:module';
 import { listSourceFiles } from './source-files';
@@ -17,7 +21,7 @@ export interface ImportSite {
   /** 动态 import('…') / require('…') 为 true；import … from / export … from /
    * 裸 import '…' 为 false */
   dynamic: boolean;
-  /** 说明符的起始下标（起始引号的位置；剥过注释的文本与原文等长，下标通用） */
+  /** 说明符的起始下标（起始引号的下标；剥过注释的文本与原文等长，下标通用） */
   index: number;
 }
 
@@ -110,6 +114,8 @@ function isDeclared(
  * 剥注释：只在代码态里把行注释（到行尾）与块注释（到闭合定界符）换成等长空白
  * （换行原样留着，行号与下标不变）。认单引号 / 双引号 / 模板字面量（含 ${ … }
  * 嵌套与反斜杠转义），字符串里的注释起始不算注释，注释里的引号也不开字符串。
+ * 不认正则字面量——`/^https?:\/\//` 收尾的 `//` 会开行注释、`/['"]/` 里的引号
+ * 会翻字符串态；现树无漏（与 TypeScript 词法扫描交叉核对过），属已知边界。
  */
 export function stripComments(source: string): string {
   const mask = commentMask(source);

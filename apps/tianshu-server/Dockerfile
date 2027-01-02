@@ -98,7 +98,11 @@ RUN cd /bundle && npm install --package-lock-only --omit=dev --no-audit --no-fun
 # package-lock.json 的 playwright-core 解析值（双 workspace 均 ^1.56.0，
 # npm 去重实际解析 1.65.1——若按依赖声明字面钉 v1.56.0-noble 反造
 # core(1.65.1)↔browser(1.56) 版本偏斜，官方明示版本不匹配会找不到浏览器
-# 可执行文件）。tag 升级时下方 UITEST_BROWSER_PATH 与 FROM 同步改
+# 可执行文件）。tag 升级时下方 UITEST_BROWSER_PATH 与 FROM 同步改。runner 里
+# playwright-core 另有一路来源（2027-01-02 LD 批，台账 P2-2）：bundle 白名单经
+# dep() 写进 /bundle/package.json、builder 段由 npm install --package-lock-only
+# 解析——两路同出根锁、同解析到 1.65.1，dep() 自动跟随根锁；升 tag 时要同步改
+# 的字面量只有 FROM 的 tag 与 UITEST_BROWSER_PATH 的 revision
 FROM mcr.microsoft.com/playwright:v1.65.1-noble AS runner
 WORKDIR /app
 ENV NODE_ENV=production

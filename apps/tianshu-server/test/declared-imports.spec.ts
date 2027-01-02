@@ -79,13 +79,30 @@ const RUNNER_SHIPPED = [
   'playwright-core',
   'prisma',
 ];
-/** 进 bundle 必坏的包：运行时按自己的安装目录找文件（package.json / browsers.json /
- * bin），打进 bundle 后 __dirname 坍缩成 dist/src、全落空——容器启动即崩
- * （2026-11-29 起的阻塞二，2027-01-02 LD 批按镜像层级模拟复现） */
+/** 进 bundle 必坏的包（与 scripts/build-bundle.mjs 头注的「进 bundle 必坏」一节
+ * 对齐）：原生二进制（bcrypt / better-sqlite3——.node 按 __dirname 加载）、Prisma
+ * 链（prisma 的 CLI 由启动脚本子进程调用、@prisma/client 与 @prisma/engines 的
+ * engine 二进制不可包）、运行时按自己的安装目录找文件的 playwright-core
+ * （package.json / browsers.json / bin）——打进 bundle 后 __dirname 坍缩成
+ * dist/src、全落空，容器启动即崩（2026-11-29 起的阻塞二，2027-01-02 LD 批按
+ * 镜像层级模拟复现） */
 const MUST_BE_EXTERNAL = [
+  '@prisma/client',
+  '@prisma/engines',
+  'bcrypt',
   'better-sqlite3',
   'playwright-core',
   'playwright-core/*',
+];
+/** 真实目录树里要见到的声明来源包：各驱动的 @types/* 与自带类型的 mysql2——
+ * 规则 2 在真实目录树上没有空转 */
+const EXPECTED_PROVIDERS = [
+  '@types/pg',
+  '@types/oracledb',
+  '@types/mssql',
+  '@types/better-sqlite3',
+  '@types/qs',
+  'mysql2',
 ];
 const BUNDLE_SCRIPT = path.resolve(
   __dirname,
@@ -209,7 +226,7 @@ describe('幽灵依赖守护：夹具（findUndeclaredImports）', () => {
 
   it('13. 注释里的 import 不算（行注释与块注释）', () => {
     const fixture =
-      "// import { x } from 'in-a-comment';\n/* from 'block-comment' */";
+      "// import { x } from 'in-a-comment';\n/* import { y } from 'in-a-block-comment'; */";
     expect(findUndeclaredImports(fixture, DECLARED)).toEqual([]);
   });
 
@@ -267,48 +284,62 @@ describe('幽灵依赖守护：声明了包、没声明它的类型（judgeSpeci
       judgeSpecifier('typed-pkg', true, new Set(['typed-pkg']), 'typed-pkg'),
     ).toBeNull();
   });
+
+  it('21. 规则优先级：解析不到先于没声明（声明集为空也只报 unresolved）', () => {
+    expect(judgeSpecifier('gone', true, new Set(), null)).toEqual({
+      packageName: 'gone',
+      reason: 'unresolved',
+    });
+  });
+
+  it('22. 规则优先级：没声明先于声明来源包没声明（一处出现只记最先命中的一条）', () => {
+    expect(judgeSpecifier('p', true, new Set(), '@types/p')).toEqual({
+      packageName: 'p',
+      reason: 'undeclared',
+    });
+  });
 });
 
 describe('幽灵依赖守护：不随镜像安装的包禁静态值 import（findStaticImportsOf）', () => {
   const OPTIONAL = new Set(['opt-driver', 'vendor/sub']);
 
-  it('21. 值写法的 import → 点名', () => {
+  it('23. 值写法的 import → 点名', () => {
     expect(
       findStaticImportsOf("import Database from 'opt-driver';", OPTIONAL),
     ).toEqual(['opt-driver']);
   });
 
-  it('22. 子路径 import 按包名算 → 点名子路径说明符', () => {
+  it('24. 子路径 import 按包名算 → 点名子路径说明符', () => {
     expect(
       findStaticImportsOf("import Database from 'opt-driver/sub';", OPTIONAL),
     ).toEqual(['opt-driver/sub']);
   });
 
-  it('23. import type / export type → 无', () => {
+  it('25. import type / export type → 无', () => {
     const fixture =
       "import type Database from 'opt-driver';\nexport type { X } from 'opt-driver';";
     expect(findStaticImportsOf(fixture, OPTIONAL)).toEqual([]);
   });
 
-  it('24. 动态 import 与 require → 无', () => {
+  it('26. 动态 import 与 require → 无', () => {
     const fixture =
       "const m = await import('opt-driver');\nconst n = require('opt-driver');";
     expect(findStaticImportsOf(fixture, OPTIONAL)).toEqual([]);
   });
 
-  it('25. 裸 import（副作用导入）是静态的 → 点名', () => {
+  it('27. 裸 import（副作用导入）是静态的 → 点名', () => {
     expect(findStaticImportsOf("import 'opt-driver';", OPTIONAL)).toEqual([
       'opt-driver',
     ]);
   });
 
-  it('26. 带子路径的 external 只禁那一个子路径（包本身的其它入口不受影响）', () => {
+  it('28. 带子路径的 external 只禁那一个子路径（包本身的其它入口不受影响）', () => {
     const fixture =
       "import { x } from 'vendor/sub';\nimport { y } from 'vendor';";
     expect(findStaticImportsOf(fixture, OPTIONAL)).toEqual(['vendor/sub']);
   });
 
-  it('27. 集合外的包与相对路径 → 无', () => {
+  it('29. 集合外的包与相对路径 → 无', () => {
     const fixture =
       "import { Injectable } from '@nestjs/common';\nimport { z } from './local';";
     expect(findStaticImportsOf(fixture, OPTIONAL)).toEqual([]);
@@ -316,7 +347,7 @@ describe('幽灵依赖守护：不随镜像安装的包禁静态值 import（fin
 });
 
 describe('幽灵依赖守护：出现处的形态字段（extractImportSpecifiers）', () => {
-  it('28. 四处出现的形态字段：typeOnly 与 dynamic 各就各位，index 指向起始引号', () => {
+  it('30. 四处出现的形态字段：typeOnly 与 dynamic 各就各位，index 指向起始引号', () => {
     const source = [
       "import type { A } from 'typed-pkg';",
       "export { b } from 're-pkg';",
@@ -359,14 +390,7 @@ describe('幽灵依赖守护：真实目录树', () => {
     ).toEqual([]);
     // 声明来源包里要见到各驱动的 @types/*：规则 2 在真实目录树上没有空转
     expect(result.providers).toEqual(
-      expect.arrayContaining([
-        '@types/pg',
-        '@types/oracledb',
-        '@types/mssql',
-        '@types/better-sqlite3',
-        '@types/qs',
-        'mysql2',
-      ]),
+      expect.arrayContaining(EXPECTED_PROVIDERS),
     );
   });
 

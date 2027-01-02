@@ -47,10 +47,11 @@ export default tseslint.config(
   },
   {
     // LD 批（typed-lint 豁免清偿，台账 P2-2）：测试面两条规则关掉——
-    // require-await 针对桩回调（为对齐签名写成 async 而体内无 await）、
-    // unbound-method 针对 mock 断言里直接引用端口方法，在测试里只有噪音
-    // （typescript-eslint 说明与 eslint-plugin-testing-library 推荐配置
-    // 同款处理）。原先六份 spec 各自的文件级豁免由此撤掉。
+    // require-await 在测试里只抓得到「为对齐签名写成 async 而体内无 await」
+    // 的桩回调，没有上游建议，关掉是本批的判断；unbound-method 针对 mock
+    // 断言里直接引用端口方法，typescript-eslint 的规则说明与
+    // eslint-plugin-testing-library 的推荐配置都建议在 Jest 测试里关掉。
+    // 两条在测试里都只有噪音。原先六份 spec 各自的文件级豁免由此撤掉。
     files: ['test/**/*.ts'],
     rules: {
       '@typescript-eslint/require-await': 'off',

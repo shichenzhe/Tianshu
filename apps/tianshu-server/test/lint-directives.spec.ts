@@ -1,7 +1,7 @@
 // 豁免指令守护测试（读源码文本，不起 eslint）：src 与 test 下每条豁免都必须是
 // 逐行的（-next-line / -line）、至少列一条规则名、`--` 之后有非空理由——文件级 /
-// 块级豁免、裸 disable、成对的 enable 一律红。判定是纯函数（helpers/
-// lint-directives），文件清单来自 helpers/source-files。
+// 块级豁免（含写在块注释里、关键字在后续行的）、裸 disable、成对的 enable 一律
+// 红。判定是纯函数（helpers/lint-directives），文件清单来自 helpers/source-files。
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -112,6 +112,105 @@ describe('豁免指令守护：夹具（findOffendingDirectives）', () => {
       ' */',
     ].join('\n');
     expect(offencesOf(fixture)).toEqual([]);
+  });
+
+  it('13. 块注释里关键字在后续行的块级豁免（ESLint 认并生效）→ 一条，块级，line 是关键字所在行', () => {
+    const fixture = [
+      'const a = JSON.parse(x);',
+      '/*',
+      ' eslint-disable @typescript-eslint/no-unsafe-assignment',
+      '*/',
+    ].join('\n');
+    const offences = offencesOf(fixture);
+    expect(offences).toHaveLength(1);
+    expect(offences[0].reason).toContain('块级');
+    expect(offences[0].line).toBe(3);
+    expect(offences[0].text).toBe(
+      'eslint-disable @typescript-eslint/no-unsafe-assignment',
+    );
+  });
+
+  it('14. 块注释里的裸 eslint-disable-next-line（ESLint 认并生效）→ 一条，reason 含「规则」', () => {
+    const fixture = ['/*', ' eslint-disable-next-line', '*/'].join('\n');
+    const offences = offencesOf(fixture);
+    expect(offences).toHaveLength(1);
+    expect(offences[0].reason).toContain('规则');
+    expect(offences[0].line).toBe(2);
+  });
+
+  it('15. 每行带 ` * ` 前缀的块级形态 → 一条，块级（比 ESLint 严：它不认这个形态）', () => {
+    const fixture = ['/*', ' * eslint-disable no-undef', ' */'].join('\n');
+    const offences = offencesOf(fixture);
+    expect(offences).toHaveLength(1);
+    expect(offences[0].reason).toContain('块级');
+    expect(offences[0].text).toBe('eslint-disable no-undef');
+  });
+
+  it('16. 块注释后续行的 eslint-enable → 一条，reason 含「eslint-enable」', () => {
+    const fixture = ['/*', ' eslint-enable no-undef', '*/'].join('\n');
+    const offences = offencesOf(fixture);
+    expect(offences).toHaveLength(1);
+    expect(offences[0].reason).toContain('eslint-enable');
+    expect(offences[0].line).toBe(2);
+  });
+
+  it('17. 散文里提到 eslint-enable（注释不以它开头：行注释 / 块注释首行 / 块注释后续行）→ 不算指令', () => {
+    const fixture = [
+      '// 成对的 eslint-enable 已禁止',
+      '/* 成对的 eslint-enable 已禁止 */',
+      '/*',
+      ' * 成对的 eslint-enable 已禁止',
+      ' */',
+    ].join('\n');
+    expect(offencesOf(fixture)).toEqual([]);
+  });
+
+  it('18. 块注释里跨行的 next-line，带规则名与理由 → 合规（并回后同单行形态）', () => {
+    expect(offencesOf('/*\n eslint-disable-next-line a/b -- 理由\n*/')).toEqual(
+      [],
+    );
+    expect(
+      offencesOf('/**\n * eslint-disable-next-line a/b, c-d -- 理由\n */'),
+    ).toEqual([]);
+  });
+
+  it('19. 块注释首行是散文、后续行才出现 eslint-disable → 不算指令（ESLint 同样不认）', () => {
+    const fixture = [
+      '/* 旧写法：',
+      ' eslint-disable @typescript-eslint/no-unsafe-call',
+      ' 是整块豁免，已禁止 */',
+    ].join('\n');
+    expect(offencesOf(fixture)).toEqual([]);
+  });
+
+  it('20. 字符串里的 /* 造成的假块注释态不遮住后面真的多行块级豁免 → 一条，line 是关键字所在行', () => {
+    const fixture = [
+      "const opener = '/*';",
+      'const next = 1;',
+      '/*',
+      ' eslint-disable no-undef',
+      '*/',
+    ].join('\n');
+    const offences = offencesOf(fixture);
+    expect(offences).toHaveLength(1);
+    expect(offences[0].line).toBe(4);
+    expect(offences[0].reason).toContain('块级');
+  });
+
+  it('21. 字符串里的 // 不吞同一行后面的指令（逐行网不认字符串）→ 一条，reason 含「理由」', () => {
+    const offences = offencesOf(
+      "const url = 'http://x'; foo(); // eslint-disable-line c-d",
+    );
+    expect(offences).toHaveLength(1);
+    expect(offences[0].reason).toContain('理由');
+  });
+
+  it('22. 块注释开在同行的代码之后，关键字在下一行 → 一条，块级', () => {
+    const fixture = ['foo(); /*', ' eslint-disable no-undef', '*/'].join('\n');
+    const offences = offencesOf(fixture);
+    expect(offences).toHaveLength(1);
+    expect(offences[0].line).toBe(2);
+    expect(offences[0].reason).toContain('块级');
   });
 });
 

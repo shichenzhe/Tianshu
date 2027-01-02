@@ -21,7 +21,7 @@ import {
   type StepScript,
 } from '../helpers/scripted-chat-model';
 import { createTestDb, type TestDb } from '../support/test-db';
-import { waitFor } from '../support/wait-for';
+import { waitFor, waitForAsync } from '../support/wait-for';
 import { makeDirs, seedSession, type TestDirs } from '../support/chat-fixture';
 
 /** 私有成员经类型收窄取用面（挂起计数断言用） */
@@ -45,6 +45,14 @@ async function makeCase() {
       dirs.cleanup();
     },
   };
+}
+
+/** 审批行随决议的删除是 fire-and-forget（approval.ts deleteRow），终态 chunk
+ *  可能先到——等行消失再断言（LD 批终审修复波，台账 P2-2） */
+async function expectNoPendingRow(db: TestDb): Promise<void> {
+  await waitForAsync(async () => {
+    expect(await db.prisma.approvalPending.count()).toBe(0);
+  });
 }
 
 /** 恢复行造数（重启前落库形态：T1 摘要列在座） */
@@ -161,12 +169,14 @@ describe('server resume-first（审批消费批 Task 3）', () => {
       }>;
       expect(userBlocks).toHaveLength(1);
       expect(userBlocks[0].type).toBe('text');
+      // 块恰有 type / text 两键（LD 批终审修复波补回的隐含约束，台账 P2-2）
+      expect(Object.keys(userBlocks[0]).sort()).toEqual(['text', 'type']);
       expect(userBlocks[0].text).toContain('[审批决议]');
       expect(messages[1].role).toBe('assistant');
       // 无残留挂起（预注入消费 + 流收尾 voidAll）
       const internals = runner as unknown as RunnerInternals;
       expect(internals.approvals.pendingCount).toBe(0);
-      expect(await db.prisma.approvalPending.count()).toBe(0);
+      await expectNoPendingRow(db);
     } finally {
       await cleanup();
     }
@@ -234,7 +244,7 @@ describe('server resume-first（审批消费批 Task 3）', () => {
       // 拒绝语义落地：文件未被删除（挂起审批未直通）
       expect(existsSync(join(dirs.workspace, 'b.txt'))).toBe(false);
       expect(internals.approvals.pendingCount).toBe(0);
-      expect(await db.prisma.approvalPending.count()).toBe(0);
+      await expectNoPendingRow(db);
     } finally {
       await cleanup();
     }
@@ -279,7 +289,7 @@ describe('server resume-first（审批消费批 Task 3）', () => {
         continuationChunks.filter((chunk) => chunk.type === 'finish'),
       ).toHaveLength(0);
       // 行已随 settle 消亡，无残留
-      expect(await db.prisma.approvalPending.count()).toBe(0);
+      await expectNoPendingRow(db);
     } finally {
       await cleanup();
     }

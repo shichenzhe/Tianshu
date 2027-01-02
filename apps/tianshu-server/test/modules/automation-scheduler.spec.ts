@@ -296,7 +296,7 @@ describe('automation runner/scheduler 副本（GA-T5）', () => {
       {
         type: 'text',
         // jest 非对称匹配器返回 any（typed-lint 误报，与既有 spec 同况）
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment -- jest 非对称匹配器的类型是 any
         text: expect.stringMatching(/^现在 \d{2}:\d{2} 的简报$/),
       },
     ]);

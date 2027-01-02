@@ -196,7 +196,7 @@ export class ScriptedChatModel extends BaseChatModel {
     }
     if (script.error !== undefined) {
       // 原样抛出保留 statusCode 等载荷（错误路径用例断言形状）
-      // eslint-disable-next-line @typescript-eslint/only-throw-error
+      // eslint-disable-next-line @typescript-eslint/only-throw-error -- 原样抛出以保留 statusCode 等载荷（错误路径用例断言形状）
       throw script.error;
     }
   }

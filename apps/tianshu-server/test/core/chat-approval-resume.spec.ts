@@ -9,8 +9,6 @@
 // ③ 失败降级：续流 run 失败（模型缺失）→ APPROVAL_RESUME_FAILED error chunk
 // ④ listRestored 接线：listPendingApprovals wire 形透出（活流挂起不在内
 //   ——两源不重叠；session/status 端点数据源）
-/* eslint-disable @typescript-eslint/no-unsafe-assignment */
-/* eslint-disable @typescript-eslint/no-unsafe-member-access */
 import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import { join } from 'node:path';
@@ -28,6 +26,12 @@ import { makeDirs, seedSession, type TestDirs } from '../support/chat-fixture';
 
 /** 私有成员经类型收窄取用面（挂起计数断言用） */
 type RunnerInternals = { approvals: ApprovalCoordinator };
+
+/** error 变体的类型谓词（find 收窄用；expect().toBeDefined() 不收窄类型） */
+const isErrorChunk = (
+  chunk: ChatStreamChunk,
+): chunk is Extract<ChatStreamChunk, { type: 'error' }> =>
+  chunk.type === 'error';
 
 /** 每用例独立临时库/目录（互不污染 restore 语义），用毕即弃 */
 async function makeCase() {
@@ -149,9 +153,15 @@ describe('server resume-first（审批消费批 Task 3）', () => {
       });
       expect(messages).toHaveLength(2);
       expect(messages[0].role).toBe('user');
-      expect(JSON.parse(messages[0].blocks)).toEqual([
-        { type: 'text', text: expect.stringContaining('[审批决议]') },
-      ]);
+      // 解析结果按块的形状落位、直接取字段断言——jest 非对称匹配器的类型是 any，
+      // 放进 toEqual 的对象字面量过不了 typed-lint
+      const userBlocks = JSON.parse(messages[0].blocks) as Array<{
+        type: string;
+        text: string;
+      }>;
+      expect(userBlocks).toHaveLength(1);
+      expect(userBlocks[0].type).toBe('text');
+      expect(userBlocks[0].text).toContain('[审批决议]');
       expect(messages[1].role).toBe('assistant');
       // 无残留挂起（预注入消费 + 流收尾 voidAll）
       const internals = runner as unknown as RunnerInternals;
@@ -253,13 +263,11 @@ describe('server resume-first（审批消费批 Task 3）', () => {
       await db.prisma.model.delete({ where: { id: model.id } });
       expect(runner.approve('old-3', true)).toBe(true);
       await waitFor(() => {
-        const errorChunk = continuationChunks.find(
-          (chunk) => chunk.type === 'error',
-        ) as any;
+        const errorChunk = continuationChunks.find(isErrorChunk);
         expect(errorChunk).toBeDefined();
-        expect(errorChunk.errorCode).toBe('APPROVAL_RESUME_FAILED');
+        expect(errorChunk?.errorCode).toBe('APPROVAL_RESUME_FAILED');
         // 会话 currentModelId 悬挂 → assembleContext MODEL_OR_PROVIDER_MISSING
-        expect(errorChunk.message).toBe('MODEL_OR_PROVIDER_MISSING');
+        expect(errorChunk?.message).toBe('MODEL_OR_PROVIDER_MISSING');
       });
       // 一次发送一次终态（终审修复波 B1）：没过界的失败包装层不补推——
       // 调用方的 APPROVAL_RESUME_FAILED 是这条流唯一的终态（error chunk 恰

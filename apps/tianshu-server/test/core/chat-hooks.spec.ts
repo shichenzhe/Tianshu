@@ -724,7 +724,7 @@ describe('聊天链路 × 生命周期 hook（无头端）', () => {
     await approveAll(hooks, workspaceId);
     // 声明与赋值分离（出口回调须前向引用 runner，而 runner 构造又依赖回调
     // ——构造序所迫，prefer-const 不适用）
-    // eslint-disable-next-line prefer-const
+    // eslint-disable-next-line prefer-const -- 声明与赋值分离：出口回调须前向引用 runner，而 runner 构造又依赖回调（构造序所迫）
     let hooked: ChatRunnerService | undefined;
     let stopResult: boolean | undefined;
     const continuation: ChatStreamChunk[] = [];
@@ -1018,7 +1018,7 @@ describe('聊天链路 × 生命周期 hook（无头端）', () => {
     writeHookConfig(['PreCompact']);
     // 声明与赋值分离（PreCompact 回调须前向引用 runner，而 runner 构造又依赖
     // hooks——构造序所迫，prefer-const 不适用）
-    // eslint-disable-next-line prefer-const
+    // eslint-disable-next-line prefer-const -- 声明与赋值分离：PreCompact 回调须前向引用 runner，而 runner 构造又依赖 hooks（构造序所迫）
     let hooked: ChatRunnerService | undefined;
     /** 「停止」只落在第一次评估期间：第二次压缩走完整——证明注册没泄漏 */
     let stopped = false;
@@ -1191,7 +1191,7 @@ describe('聊天链路 × 生命周期 hook（无头端）', () => {
     });
     // 声明与赋值分离（Stop 回调须前向引用 runner，而 runner 构造又依赖
     // hooks——构造序所迫，prefer-const 不适用）
-    // eslint-disable-next-line prefer-const
+    // eslint-disable-next-line prefer-const -- 声明与赋值分离：Stop 回调须前向引用 runner，而 runner 构造又依赖 hooks（构造序所迫）
     let hooked: ChatRunnerService | undefined;
     const { hooks } = makeHooks(
       {

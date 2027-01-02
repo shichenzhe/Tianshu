@@ -150,6 +150,49 @@ Fastify → JwtAuthGuard/RolesGuard → 拦截器前置（RequestLogger 等）�
   大于库里的 `lastReadMessageId`（空按 0）时才发 `session.updated`，响应体不变——
   移动端每次重拉都上报已读，此前无条件广播形成「上报 → 广播 → 重拉」的环
 
+## Lint 豁免纪律（LD 批，2027-01-02，台账 P2-2）
+
+- typed-lint 的豁免只许**单行、带理由**：`// eslint-disable-next-line <规则> -- <理由>`
+  （或 `/* eslint-disable-next-line … -- 理由 */`），写在被豁免行的上一行。**禁止**
+  文件级 / 块级 / 裸 `eslint-disable` 与 `eslint-enable`——`test/lint-directives.spec.ts`
+  读源码文本守护。理由写事实（这个形态为什么是有意的、动它会破坏什么）。
+- `npm run lint` 与 CI 带 `--max-warnings 0`：任何告警（含过期失效的豁免指令）都会红。
+  豁免不再需要时随手删，「未使用的指令」自己会红。
+- 测试面只在 `eslint.config.mjs` 里关了两条规则（`@typescript-eslint/require-await`、
+  `@typescript-eslint/unbound-method`——桩回调为对齐签名写成 `async` 而体内无 `await`、
+  断言直接引用端口方法，这两条在测试里只有噪音）；其余规则照常，测试里要豁免同样走
+  单行带理由。
+- 不要为了让类型检查过去而写 `declare module 'x'` 的 `any` 声明（LD 批删掉了
+  `src/core/graph/vendor-decls.d.ts`——它把九个可选模块（邮件 / 表格 / 数据库 / 文档
+  解析）简写成 `any`，吞掉 283 条违规）：
+  缺类型就声明对应的包 / `@types/*`（见下一节）。
+
+## 服务端 import 到的包（与它的 `@types`）必须自己声明（LD 批）
+
+- `apps/tianshu-server/package.json` 必须声明服务端源码 import 到的每个包；包不自带
+  类型时（`pg` / `oracledb` / `mssql` / `better-sqlite3` 等），类型所在的 `@types/<包>`
+  也要声明。本机与 CI 的工作区齐全、全都绿，只有镜像构建会红：Docker builder 只拷根
+  `package.json` 与锁、`packages/*` 两份清单和 `apps/tianshu-server/package.json`（根
+  `.dockerignore` 排除桌面端），靠桌面端依赖提升才装得到的包在镜像里装不到。
+- `test/declared-imports.spec.ts` 守护四条规则（提取与判定在
+  `test/helpers/import-specifiers.ts`；声明来源经服务端 tsconfig 的编译选项解析——
+  `test/helpers/declaration-providers.ts`）：
+  1. 值写法的 import（`import … from` / `import()` / `require()` / 裸 `import`）必须声明包本身；
+  2. `import type` 声明包或 `@types/<包>` 即可；
+  3. 解析到的声明所属的包也要声明；
+  4. `scripts/build-bundle.mjs` 的 `external` 里、不在 runner 白名单（`Dockerfile` 给
+     bundle 写的 `dependencies` 键）的包，`src/**` 下只许 `import type` 或动态加载——
+     静态 import 一个镜像里不装的包会让服务端启动即崩（2026-11-25 起的 SQLite 驱动
+     就是这样，2027-01-02 才修）。
+- **进 bundle 必坏的包才进 `external`**：原生二进制（`better-sqlite3` / `bcrypt`）、
+  Prisma 链、按自己安装目录找文件的包（`playwright-core`——它的 `package.ts` 按
+  `__dirname/..` 找 `package.json`，打进 bundle 后镜像启动即崩）。要随 runner 安装的
+  同时加进 `Dockerfile` 的 bundle 白名单（守护常量 `RUNNER_SHIPPED` 与 Dockerfile 文本
+  互检；`MUST_BE_EXTERNAL` 钉住必须外置的条目）。
+- **本机没有 docker、CI 没有镜像构建步骤**：动了镜像布局（`Dockerfile` /
+  `scripts/build-bundle.mjs` / 启动路径上的 import）之后，要在有 docker 的机器上
+  `docker build` 并启动容器到 `/actuator/health` 通过（台账 P2-20）。
+
 ## 开发规范
 
 - 文件名 `kebab-case`；变量/函数 camelCase；类 PascalCase

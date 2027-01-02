@@ -165,7 +165,7 @@ describe('豁免指令守护：夹具（findOffendingDirectives）', () => {
     expect(offencesOf(fixture)).toEqual([]);
   });
 
-  it('18. 块注释里跨行的 next-line，带规则名与理由 → 合规（并回后同单行形态）', () => {
+  it('18. 块注释跨行、首行就带规则名与理由 → 合规（判的是首行有字的那一行）', () => {
     expect(offencesOf('/*\n eslint-disable-next-line a/b -- 理由\n*/')).toEqual(
       [],
     );
@@ -211,6 +211,26 @@ describe('豁免指令守护：夹具（findOffendingDirectives）', () => {
     expect(offences).toHaveLength(1);
     expect(offences[0].line).toBe(2);
     expect(offences[0].reason).toContain('块级');
+  });
+
+  it('23. 行终止符是 U+2028 / U+2029 / 裸回车（CR）的裸 next-line → 各一条（`.` 不跨这些字符、`$` 又到不了行尾——带 `$` 时整条不匹配、漏报）', () => {
+    for (const terminator of ['\u2028', '\u2029', '\r']) {
+      const offences = offencesOf(
+        `const a = 1; // eslint-disable-next-line${terminator}A();`,
+      );
+      expect(offences).toHaveLength(1);
+      expect(offences[0].line).toBe(1);
+      expect(offences[0].reason).toContain('规则');
+    }
+  });
+
+  it('24. 块注释里理由写在后续行 → 一条「没有理由」（ESLint 认跨行理由——比它严）', () => {
+    const offences = offencesOf(
+      '/*\n eslint-disable-next-line a/b\n -- 理由\n*/',
+    );
+    expect(offences).toHaveLength(1);
+    expect(offences[0].line).toBe(2);
+    expect(offences[0].reason).toContain('理由');
   });
 });
 

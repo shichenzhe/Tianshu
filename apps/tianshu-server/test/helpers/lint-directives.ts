@@ -2,12 +2,12 @@
 // （eslint-disable-next-line / eslint-disable-line <规则…> -- <理由>），块级（含
 // 写在块注释里的）、裸的、eslint-enable 一律报。取注释按 ESLint 认指令的口径：
 // 一条注释去掉定界符与前导空白之后以 eslint-disable / eslint-enable 开头才是
-// 指令注释——块注释带状态地整段并回（开段那一行在 /* 之后没有字就看下一行，
-// 首行有字的行才是判指令的那一行；后续行才出现的、散文里提到的都不算），行注释
-// 逐处判。判定逐行走、不认字符串与正则字面量（字符串里的注释起始照样当注释判
-// ——只会多报）。已知比 ESLint（9.39 实测）严：块注释首行正文前导的 * 也剥掉再
-// 判（`/*⏎ * eslint-disable … */` 对 ESLint 不是指令、对守护算）；指令必须带
-// 规则名与理由；eslint-enable 一律报。
+// 指令注释——块注释带状态地逐段判——判的是开段之后首行有字的那一行（之后各行
+// 不再当指令判；散文里提到的都不算），行注释逐处判。判定逐行走、不认字符串与
+// 正则字面量（字符串里的注释起始照样当注释判——只会多报）。已知比 ESLint
+// （9.39 实测）严：块注释首行正文前导的 * 也剥掉再判（`/*⏎ * eslint-disable
+// … */` 对 ESLint 不是指令、对守护算）；指令必须带规则名与理由；理由必须与
+// 规则名同在一行（ESLint 认跨行的理由）；eslint-enable 一律报。
 import { readFileSync } from 'node:fs';
 import { listSourceFiles } from './source-files';
 
@@ -43,8 +43,9 @@ interface LineOffence {
 }
 
 /** 行注释里的指令：行内 // 紧贴（可夹空白）的 eslint-disable / eslint-enable，
- * 关键字之后到行尾（第 1 组：开头两词之一；第 2 组：其余） */
-const LINE_DIRECTIVE = /\/\/\s*(eslint-disable|eslint-enable)(.*)$/g;
+ * 关键字之后到行尾（第 1 组：开头两词之一；第 2 组：其余）。不锚 `$`：U+2028 /
+ * U+2029 / 裸回车也是行尾，`.` 本就不跨它们，锚上反而让整条在它们前面失配 */
+const LINE_DIRECTIVE = /\/\/\s*(eslint-disable|eslint-enable)(.*)/g;
 // 行内的块注释定界符（第 0 组：开段的或关段的那两个字符）
 const DELIMITERS = /\/\*|\*\//g;
 /** 指令注释：正文以这两个词之一起头（散文里提到不算） */

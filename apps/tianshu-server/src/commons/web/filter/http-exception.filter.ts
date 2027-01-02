@@ -4,6 +4,7 @@ import {
   ArgumentsHost,
   HttpException,
   UnauthorizedException,
+  Logger,
 } from '@nestjs/common';
 import { ResponseDto } from '../entity/response.dto';
 import { FastifyReply } from 'fastify'; // 引入 FastifyReply
@@ -18,8 +19,21 @@ import { ErrorCodeFactory } from 'src/commons/exception/error-code.factory';
  */
 @Catch()
 export class HttpExceptionFilter implements ExceptionFilter {
+  /** 日志器不注入：relay-admin 的模块图同样注册本过滤器，不保证有 LoggerFactory */
+  private readonly logger = new Logger(HttpExceptionFilter.name);
+
+  /** 预期内的 HTTP 异常（含业务异常）记 warn；其余是没预料到的，记 error 并带堆栈 */
+  private logException(exception: unknown): void {
+    if (exception instanceof HttpException) {
+      this.logger.warn(exception.message);
+      return;
+    }
+    const error = exception instanceof Error ? exception : undefined;
+    this.logger.error(error?.message ?? String(exception), error?.stack);
+  }
+
   catch(exception: any, host: ArgumentsHost) {
-    console.log('HttpExceptionFilter caught exception:', exception);
+    this.logException(exception);
     const ctx = host.switchToHttp();
     const response = ctx.getResponse<FastifyReply>(); // 使用 FastifyReply
     if (exception instanceof UnauthorizedException) {

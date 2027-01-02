@@ -32,6 +32,10 @@
 // expect matcher=ai（AI 断言——无定位无探测，判定端口由宿主注入 runner，
 // 必需 args.prompt 照三处守口径不在 schema 守）——含 ai 步的 JSON 解析与
 // 往返、matcher 枚举拒收文案补列到 ai。
+// FG 批追加（2027-01-02，台账 P2-9）：stepsUseFrames——步骤数组里是否有
+// 一步带非空 frames（frame 定位）的判据：四臂 / 块子步三键下钻 / 原始对象
+// 不依赖 schema / 不按 kind（goto 带 frames 也算）/ 深嵌套迭代不栈溢出 /
+// 非对象元素与空入参。
 import { describe, expect, it } from "vitest";
 
 import {
@@ -47,6 +51,7 @@ import {
   parseSteps,
   serializeCaseConfig,
   serializeSteps,
+  stepsUseFrames,
 } from "./schema";
 import type {
   FramePath,
@@ -1145,5 +1150,133 @@ describe("expect matcher=ai（AJ22，AI 判定批 4）", () => {
     const parsed = parseSteps(serializeSteps([step]));
     expect(parsed).toEqual([step]);
     expect(parsed[0].matcher).toBe("ai");
+  });
+});
+
+// FG 批（2027-01-02，混版本能力门控，台账 P2-9）：stepsUseFrames——桌面
+// 发布口与渲染层团队面据此决定要不要问目标服务端认不认得 frames。入参
+// 不依赖 schema（parseSteps 产物与 JSON.parse 的原始对象都行），块子步经
+// steps / then / else 三键下钻，迭代不递归。
+describe("stepsUseFrames（FG 批，混版本能力门控，台账 P2-9）", () => {
+  const FRAMES = [[{ by: "css", selector: "iframe" }]];
+  const locators = [{ by: "css", selector: "#a" }];
+  const act = (extra: Record<string, unknown> = {}) => ({
+    kind: "act",
+    action: "click",
+    locators: [{ by: "css", selector: "#a" }],
+    ...extra,
+  });
+
+  it("四臂带非空 frames → true；不带 → false；空数组（= 主 frame）→ false", () => {
+    expect(
+      stepsUseFrames(parseSteps(JSON.stringify([act({ frames: FRAMES })]))),
+    ).toBe(true);
+    // extract / expect / wait 三臂同断言（expect 带 args: { text: "x" }，wait 带 for: "selector"）
+    expect(
+      stepsUseFrames(
+        parseSteps(
+          JSON.stringify([
+            {
+              kind: "extract",
+              name: "t",
+              schemaHint: "string",
+              locators,
+              frames: FRAMES,
+            },
+          ]),
+        ),
+      ),
+    ).toBe(true);
+    expect(
+      stepsUseFrames(
+        parseSteps(
+          JSON.stringify([
+            {
+              kind: "expect",
+              matcher: "text",
+              locators,
+              args: { text: "x" },
+              frames: FRAMES,
+            },
+          ]),
+        ),
+      ),
+    ).toBe(true);
+    expect(
+      stepsUseFrames(
+        parseSteps(
+          JSON.stringify([
+            { kind: "wait", for: "selector", locators, frames: FRAMES },
+          ]),
+        ),
+      ),
+    ).toBe(true);
+    expect(stepsUseFrames(parseSteps(JSON.stringify([act()])))).toBe(false);
+    expect(
+      stepsUseFrames(parseSteps(JSON.stringify([act({ frames: [] })]))),
+    ).toBe(false);
+  });
+
+  it("loop 子步与 branch then / else 两臂里的步骤带 frames → true（三层嵌套也算）；同结构的块不带 → false", () => {
+    const nested = [
+      {
+        kind: "loop",
+        count: 1,
+        steps: [
+          {
+            kind: "branch",
+            left: "x",
+            op: "exists",
+            then: [act({ frames: FRAMES })],
+            else: [act()],
+          },
+        ],
+      },
+    ];
+    expect(stepsUseFrames(nested as unknown[])).toBe(true);
+    expect(
+      stepsUseFrames([
+        {
+          kind: "loop",
+          count: 1,
+          steps: [
+            {
+              kind: "branch",
+              left: "x",
+              op: "exists",
+              then: [act()],
+              else: [act()],
+            },
+          ],
+        },
+      ] as unknown[]),
+    ).toBe(false);
+  });
+
+  it("原始对象也认（不依赖 schema）：JSON.parse 出来的数组同样判真；frames 不是数组 → false", () => {
+    expect(
+      stepsUseFrames(JSON.parse(JSON.stringify([act({ frames: FRAMES })]))),
+    ).toBe(true);
+    expect(stepsUseFrames([act({ frames: "iframe" })])).toBe(false);
+  });
+
+  it("不按 kind 区分：原始对象上 goto 带 frames → true；同一份经 parseSteps（goto 臂剥离）后 → false", () => {
+    const raw = [{ kind: "goto", url: "/", frames: FRAMES }];
+    expect(stepsUseFrames(raw)).toBe(true);
+    expect(stepsUseFrames(parseSteps(JSON.stringify(raw)))).toBe(false);
+  });
+
+  it("深嵌套不栈溢出：两万层 loop 包裹的原始对象不抛 RangeError（迭代实现）", () => {
+    let deep: unknown = act();
+    for (let i = 0; i < 20_000; i++)
+      deep = { kind: "loop", count: 1, steps: [deep] };
+    expect(stepsUseFrames([deep])).toBe(false);
+  });
+
+  it("非对象元素与空入参 → false", () => {
+    expect(stepsUseFrames([])).toBe(false);
+    expect(
+      stepsUseFrames([null, 1, "x", { frames: [] }, { steps: "nope" }]),
+    ).toBe(false);
   });
 });

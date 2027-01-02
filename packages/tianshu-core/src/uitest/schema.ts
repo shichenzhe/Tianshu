@@ -38,6 +38,11 @@
  *   expect matcher 加 ai（AI 断言——无定位无探测，判定端口 judge 由
  *   宿主注入 runner；必需 args.prompt 照三处守口径不在 schema 守，
  *   枚举两处——类型联合与 zod enum——同步加上）。
+ * - FG 批（2027-01-02，台账 P2-9）：stepsUseFrames——步骤数组里是否有
+ *   一步带非空 frames 的判据（混版本能力门控：桌面发布口与渲染层团队面
+ *   据它决定要不要问目标服务端认不认得 frames）；不按 kind 区分、经
+ *   steps / then / else 三键下钻块子步、迭代不递归，入参可为原始 JSON
+ *   对象（不依赖 schema）。
  */
 import { z } from "zod";
 import { type UitestUploadFile, uitestUploadFilesSchema } from "./upload";
@@ -484,6 +489,40 @@ export function framesOf(step: UitestStep): FramePath | undefined {
     step.kind === "wait"
     ? step.frames
     : undefined;
+}
+
+/** FG 批（混版本能力门控，台账 P2-9）：步骤数组里是否**有一步带非空
+ *  frames**（frame 定位）——桌面发布口（带 frames 才向目标服务端现取能力）
+ *  与渲染层团队面门控的判据单份。口径四条：
+ *  - 任一步带**非空** frames 数组即真；空数组 = 主 frame，不算；
+ *  - 块子步经 steps（loop 体）/ then / else（branch 两臂）三键下钻；
+ *  - 迭代（显式工作栈）不递归——入参可以是 JSON.parse 的原始对象，嵌套
+ *    深度不受 schema 守卫约束；
+ *  - 不按 kind 区分——goto / screenshot 上手写的多余 frames 也算（只在
+ *    运行时 core 不认得时才会因此被拦，方向保守）。
+ *  入参是 parseSteps 的产物或原始对象都行：只看 frames 键与三个子步键，
+ *  不依赖 schema 认不认识其余键。服务端
+ *  src/modules/team/uitest-step-features.ts 有同形副本——陈旧 core dist
+ *  下不能依赖本导出（那正是门控要防的场景），改语义时两处同改。 */
+export function stepsUseFrames(steps: readonly unknown[]): boolean {
+  const pending: unknown[] = [...steps];
+  while (pending.length > 0) {
+    const node = pending.pop();
+    if (!isRecord(node)) continue;
+    if (Array.isArray(node.frames) && node.frames.length > 0) return true;
+    for (const key of ["steps", "then", "else"] as const) {
+      const children = node[key];
+      if (!Array.isArray(children)) continue;
+      // 逐个压栈而不 push(...children)：原始 JSON 的子步数不受 MAX_STEPS
+      // 约束，展开实参过万会 RangeError
+      for (const child of children) pending.push(child);
+    }
+  }
+  return false;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /** EN7（工程版批 1 2026-12-07）：网络桩规则——执行面在批 2（driver

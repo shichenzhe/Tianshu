@@ -15,6 +15,7 @@ import {
   CAPABILITIES,
   DESKTOP_CAPABILITIES,
   ENDPOINTS,
+  UITEST_FRAMES_CAPABILITY,
   type BridgeToolResult,
   type ChatSendParams,
   type ChatStreamChunk,
@@ -85,6 +86,12 @@ describe("@tianshu/protocol 协议包", () => {
       "backup",
     ]);
     expect(FACE_CAPABILITIES).toBe(DESKTOP_CAPABILITIES);
+  });
+
+  it("UITEST_FRAMES_CAPABILITY（FG 批，台账 P2-9）：值 = uitestFrames，不在静态 CAPABILITIES 里（无头端按运行时 core 实况追加），静态清单无重复项", () => {
+    expect(UITEST_FRAMES_CAPABILITY).toBe("uitestFrames");
+    expect(CAPABILITIES).not.toContain(UITEST_FRAMES_CAPABILITY);
+    expect(new Set(CAPABILITIES).size).toBe(CAPABILITIES.length);
   });
 
   it("ENDPOINTS 路径表 = spec §3.1 + UD-T1 补全（ui 三段 + GA 遗漏 graph/automation 十段 + webhook 五段 + TB tool 一段 + uitestRun 十三段 + graphLibrary 九段；无前导斜杠，handleRoute 归一口径）", () => {

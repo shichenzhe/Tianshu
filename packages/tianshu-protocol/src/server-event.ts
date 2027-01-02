@@ -324,6 +324,14 @@ export const CAPABILITIES = [
   "graphLibrary",
 ] as const;
 
+/** 按运行时 core 实况上报的能力项（FG 批，混版本能力门控，台账 P2-9）：
+ *  **不在上方静态清单里**。uitestFrames——本机执行核心认得步骤的 frames
+ *  （frame 定位）；旧 core 或陈旧的 core dist 会把 frames 静默剥掉、步骤
+ *  落到主 frame，可能假绿。无头端三上报点（/info、server.connected、
+ *  relay register）经同一个 reportedCapabilities() 在本机 core 认得时才
+ *  追加；桌面发布口与团队面据它门控带 frames 的用例。 */
+export const UITEST_FRAMES_CAPABILITY = "uitestFrames" as const;
+
 /** 被控桌面端能力（spec §6.1：mirror server-face 报此值——桌面端被控面
  * 无 graph/automation 端点（远程编排属无头端专属），勿与 CAPABILITIES
  * 混用；RC-T1 收编时二者同引用，GA-T6 拆分——桌面端保持 chat+provider，

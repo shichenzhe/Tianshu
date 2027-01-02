@@ -289,7 +289,8 @@ describe('归位恢复执行权限（zip 解压不恢复 unix 权限事故面）
   it('chmod 抛错 → 降级 channel 且不写标记（防坏目录变 cached）', async () => {
     // 事故语义收口：权限恢复失败与下载失败同面——上抛进既有 catch 降级
     // Edge，标记不落盘（写标记在 chmod 之后）。真 fs 无法跨平台确定性
-    // 造 chmod EPERM——ts-jest CommonJS 下直接 spyOn 模块对象
+    // 造 chmod EPERM——复用文件级 spy（jest 29 的 spyOn 对已是 spy 的方法
+    // 返回同一对象），把它的实现换成拒绝
     const chmodFailSpy = jest
       .spyOn(fsPromises, 'chmod')
       .mockRejectedValue(new Error('EPERM mock'));

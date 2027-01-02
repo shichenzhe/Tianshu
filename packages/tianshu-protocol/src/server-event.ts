@@ -812,9 +812,11 @@ export const ENDPOINTS = {
 
 /** 工作流团队共享批（2026-12-28，设计
  * 2026-12-28-graph-team-library-design.md §5.2/§6）：graph-library/*
- * 九段载荷类型（2026-12-30 移动端接入批加 pull；server controller 与
- * 桌面编排口共同消费，名字逐字固定）。refs 带 nodeId——引用边挂在图内
- * 引用节点（subflow/iterate）上，指向目标中心图 */
+ * 九段载荷类型（2026-12-30 移动端接入批加 pull；前八段 server controller
+ * 与桌面编排口共同消费，pull 段由无头端与移动端消费——桌面走自己的
+ * orchestration:graphLibraryPull、不碰 graph-library/pull；名字逐字
+ * 固定）。refs 带 nodeId——引用边挂在图内引用节点（subflow/iterate）
+ * 上，指向目标中心图 */
 
 /** refsJson 解析后的形状：nodeId 是本图内引用节点（subflow/iterate）的
  * 节点 id */

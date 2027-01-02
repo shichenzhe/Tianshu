@@ -1515,8 +1515,8 @@ describe("chromium 二进制解析装配", () => {
   });
 
   it("resolveBinaryForHost：在途共享——并发两次只解析一次、同一份结果、留痕一次（冷缓存首启录制器与测试宿主并发）", async () => {
-    // 台账 P3-277：UitestHost 有 launchPromise 去重、RecorderHost 没有——
-    // 两边同时首启原先各下载一份、归位清场交错
+    // 台账 P3-277：两个宿主各有并发去重（launchPromise / startPromise）但
+    // 互不相识，冷缓存并发首启各调一次入口——原先各下载一份、归位清场交错
     let release!: (r: {
       executablePath: string | null;
       channel: string | null;

@@ -1,5 +1,6 @@
 // 工作流团队共享 graphLibrary（设计 2026-12-28 §5.2 / §6.3）Task 3：graph-library
-// 八端点 HTTP e2e——publish 单条 / 级联批次（refs 的 clientKey→uuid 换算落
+// 八端点 HTTP e2e（2026-12-30 移动端接入批另增 pull，见文末 describe）——
+// publish 单条 / 级联批次（refs 的 clientKey→uuid 换算落
 // refsJson）/ 同名拒与整批原子（一个事务全成或全不成，裁定 P-15）/ list·get
 // 形状（list 不含 graphJson、get 含）+ graphPull 审计（detail 携 graphId）/
 // sync 乐观锁（409 body 恰 {success:false, version, lastModifiedBy}）/ force
@@ -9,7 +10,7 @@
 // 据此，裁定 P-3 / P-27）/ 五 action 审计进活动流（TEAM_ACTIVITY_ACTIONS
 // additive，P-12b）/ 无成员头 401（@TeamFace 强制）。真装配照
 // case-library.controller.spec harness（真实守卫链 + 拦截器 + 过滤器 + 临时库）。
-// 终审修复波 A（2026-12-29）追加：负向鉴权八端点 it.each 全覆盖（A4）/ 并发
+// 终审修复波 A（2026-12-29）追加：负向鉴权 it.each 全覆盖（A4；现九端点）/ 并发
 // 双删败者 404（A2 的 HTTP 面——事务边界的服务级钉在 graph-library.service
 // .spec）/ 回滚撞名 409（A3）/ 自引用边 409 CLOSURE_CYCLE（A8）/ 入参长度上限
 // 与 400 信封码（A7、A10）/ modifiedAt 钉 ISO 格式（A11）。
@@ -1331,10 +1332,10 @@ describe('GraphLibraryController（工作流团队共享 spec 2026-12-28）', ()
       await new Promise((resolve) => setTimeout(resolve, 100));
     });
 
-    /** 八端点负向鉴权面（终审修复 A4）：@TeamFace() 是逐处理器可选、类级
-     *  @Public()——任一端点漏标就匿名开放，此前只测了 list 一条。成员头两种
-     *  缺省形：无头 / 无效 AK，member.guard.ts 既有语义都是 401（本族端点全
-     *  无角色要求，403 不在这张表里） */
+    /** 九端点负向鉴权面（终审修复 A4；2026-12-30 加 pull）：@TeamFace() 是
+     *  逐处理器可选、类级 @Public()——任一端点漏标就匿名开放，此前只测了
+     *  list 一条。成员头两种缺省形：无头 / 无效 AK，member.guard.ts 既有语义
+     *  都是 401（本族端点全无角色要求，403 不在这张表里） */
     const ANONYMOUS_HEADERS: Array<[string, Record<string, string>]> = [
       ['无成员头', bearer()],
       ['无效成员 AK', { ...bearer(), 'X-Tianshu-Member': 'tsm-not-a-member' }],

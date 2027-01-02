@@ -231,10 +231,10 @@ function logBinaryResolution(resolution: BinaryResolution): void {
 }
 
 /** 在途的解析（台账 P3-277）：录制器（RecorderHost）与测试宿主（UitestHost）
- *  冷缓存并发首启时共用同一次解析——UitestHost 有 launchPromise 去重、
- *  RecorderHost 没有，两边同时首启原先各下载一份、归位清场交错。落定即清
- *  （finally）；不缓存落定结果——缓存好不好由 binary-resolver 每次现判
- *  （缓存判坏后的自愈要在下一次解析里生效）。 */
+ *  各自有并发去重（startPromise / launchPromise 备忘录）但互不相识，冷缓存
+ *  并发首启时各调一次本入口、共用同一个安装目录——原先各下载一份、归位
+ *  清场交错。落定即清（finally）；不缓存落定结果——缓存好不好由
+ *  binary-resolver 每次现判（缓存判坏后的自愈要在下一次解析里生效）。 */
 let inflightResolution: Promise<BinaryResolution> | null = null;
 
 /** chromium 解析闭包（UitestHost.resolveBinary 注入）：cached/downloaded 直

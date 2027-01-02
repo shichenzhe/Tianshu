@@ -48,6 +48,7 @@
 | ST / CW / PB | 会话压缩战线清欠批 4（2026-12-31）：一次发送一次终态（ST1–ST11：协议非终态 chunk `round-end`、桌面主进程与渲染层、无头端 twin、移动端）/ 内置模型目录补现役 Claude 窗口（CW1–CW6：15 个条目、覆盖层认 `max_input_tokens`）/ 中途裁剪的真模型探针（PB1–PB5）。`ST\d+`、`CW\d+`、`PB\d+` 是这份 spec 自己的条款号，不是 R 编号；设计期裁定 `ST-R1`…`ST-R5`、`CW-R1`…`CW-R3`、`PB-R1` 在 spec §10；计划级的裁定代号是另一套 `P-n`（`P-1`…`P-9`，只在那份计划里连续），正文见计划文件末尾的「执行期勘误」 | 12-31-chat-single-terminal(-design)；计划 ../plans/12-31-chat-single-terminal |
 | ST / CW / RD / SP / PB | 会话压缩战线清欠批 4 补充修复（2027-01-01）：仅自适应思考的 Claude 不传采样参数（SP1–SP5）/ 模型表单的上下文窗口默认留空与输出上限按生效窗口校验（CW1–CW5、F-11、F-14）/ 已读游标没推进不广播（RD1–RD2）/ 过界补推的三处收口（ST1–ST3）/ 探针四条与目录一条（PB1–PB4、CT1）。`SP\d+`、`CW\d+`、`RD\d+`、`ST\d+`、`PB\d+` 是这份 spec 自己的条款号，不是 R 编号——**与上一行清欠批 4 的 CW / ST / PB 编号各自独立、含义不同**（引用时带上「补充修复」）；裁定 `F-1`…`F-14` 在 spec §9，正文与执行期勘误在计划文件末尾 | 01-01-chat-single-terminal-followup(-design)；计划 ../plans/01-01-chat-single-terminal-followup |
 | PD | 台账 P2 清偿批 1（2027-01-01）：无头端删尾覆盖压缩点即清压缩态（PD1-1–PD1-5）/ 浏览器缓存的伴随文件校验与坏目录自愈（PD2-1–PD2-5，双端同源）；执行期追加清偿台账 P3-235（`graph-library/pull` 的两处协议守卫与 SDK 产物）。设计期裁定 `D-1`…`D-5` 在 spec §5，执行期记录在 spec §8 与计划末尾的「执行期勘误」 | 01-01-p2-debt-batch1(-design) |
+| PC | 合并后清欠小批（2027-01-02）：执行位断言经 chmod 桩的调用记录判（PC1，台账 P3-278）/ 桌面解析入口在途共享（PC2，台账 P3-277）/ `DB_STEP_ROW` 夹具补齐复核两列（PC3，台账 P3-269 ③）/ `graph-library` 段数旧注释订正（PC4，台账 P3-274 的注释一项）。执行期记录在 spec §8 与计划末尾的「执行期勘误」 | 01-02-post-merge-cleanups(-design)；计划 ../plans/01-02-post-merge-cleanups |
 
 ## R 编号分段索引
 

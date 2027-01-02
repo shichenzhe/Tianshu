@@ -91,7 +91,7 @@ export class BackupService {
   // BusinessException 改同步抛——rejection 语义被 jest .rejects（backup.spec
   // :117/:141/:182/:227 族）与 Nest 异常过滤器钉死，require-await 豁免即
   // 调用面纪律代价（checkpoint-store :177 同款备案）
-  // eslint-disable-next-line @typescript-eslint/require-await
+  // eslint-disable-next-line @typescript-eslint/require-await -- async 纯 Promise 包装：删 async 校验面改同步抛，.rejects 断言族与 Nest 过滤器的拒绝语义会变
   async create(
     req: BackupCreateRequest,
     identity: BackupIdentity,
@@ -130,7 +130,7 @@ export class BackupService {
 
   // async 纯 Promise 包装（同 create 备案：删 async = 同步抛，.rejects
   // 断言族炸——backup.spec :117/:141/:282/:295/:316/:340/:366）
-  // eslint-disable-next-line @typescript-eslint/require-await
+  // eslint-disable-next-line @typescript-eslint/require-await -- async 纯 Promise 包装：删 async 校验面改同步抛，.rejects 断言族与 Nest 过滤器的拒绝语义会变
   async putChunk(
     req: BackupChunkRequest,
     identity: BackupIdentity,
@@ -253,7 +253,7 @@ export class BackupService {
 
   // async 纯 Promise 包装（同 create 备案：删 async = 同步抛，.rejects
   // 断言族炸——backup.spec :227/:470/:471）
-  // eslint-disable-next-line @typescript-eslint/require-await
+  // eslint-disable-next-line @typescript-eslint/require-await -- async 纯 Promise 包装：删 async 校验面改同步抛，.rejects 断言族与 Nest 过滤器的拒绝语义会变
   async remove(
     id: string,
     identity: BackupIdentity,

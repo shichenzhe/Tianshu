@@ -50,7 +50,7 @@ export function raceWithAbort<T>(
         detach();
         // twin 逐字同源（桌面无此规则）：原样转发拒绝，非 Error 不包——与桌面
         // 结算值等价；本仓 eslint 的 allowThrowingAny 缺省 false 故行内豁免
-        // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+        // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- twin 逐字同源：拒绝值原样转发、非 Error 不包——与桌面结算值等价
         reject(error);
       },
     );

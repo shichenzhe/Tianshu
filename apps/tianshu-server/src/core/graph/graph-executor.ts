@@ -1,7 +1,3 @@
-// eslint 备案（GA-T4 先例延续）：require-await 系 mirror 原文即有的
-// async 无 await 形态（断环摘取段逐行保持）与恒等 port（openProviderSecrets/
-// resolveDataSource 返回即值）——形态保持优先，禁用不改运行时行为。
-/* eslint-disable @typescript-eslint/require-await */
 /**
  * graph-executor 薄装配层（A3 批 Task 3，2026-11-25）：执行器主体已随
  * Task 1 下沉 @tianshu/core/graph-executor 单份实现，本文件退化为宿主
@@ -341,10 +337,11 @@ const ports: GraphExecutorPorts = {
     );
   },
   // server 库存明文（无 desktop 密封面）——恒等透传
-  openProviderSecrets: async (row) => ({
-    apiKey: row.apiKey ?? undefined,
-    extraHeaders: row.extraHeaders ?? undefined,
-  }),
+  openProviderSecrets: (row) =>
+    Promise.resolve({
+      apiKey: row.apiKey ?? undefined,
+      extraHeaders: row.extraHeaders ?? undefined,
+    }),
   signAcs3,
 
   // ---- 安全面 ----
@@ -398,7 +395,7 @@ const ports: GraphExecutorPorts = {
   // 数据源引用解析（desktop 独有面）：server 现状=静默忽略 dataSourceId
   // （连接走节点裸配置）——注入恒 null 使 core 走 port 分支返回「无引用」，
   // 绕开 datasource_unsupported_host 报错分支，裸配置语义逐点复原
-  resolveDataSource: async () => null,
+  resolveDataSource: () => Promise.resolve(null),
   // HTTP 守卫策略经模块 seam getter 注入：core 每次 http 节点求值实时读
   // （闭包实时读语义，装配单测第三用例）
   get httpUrlPolicy() {
@@ -451,6 +448,7 @@ export type {
  * PL-3 裁定（PL-T2 concern ①）：无工作空间白名单加入 library_search——
  * 用户级资料库无属地语义，与 chat 侧 collectToolDefinitions 常驻一致；
  * mirror 无该工具，此为 server 独有偏离（header 分歧 6） */
+// eslint-disable-next-line @typescript-eslint/require-await -- 对外 async 形态（调用方 await）；函数体同步，去掉 async 会把同步抛错变成调用方躲不开的异常
 export async function collectTools(
   workspacePath: string | undefined,
   skills: SkillInfo[],
@@ -507,7 +505,7 @@ export function resolveAutomationPermissions(
       }
       return isToolAllowed ? isToolAllowed(toolName, input) : false;
     },
-    requestApproval: async () => full,
+    requestApproval: () => Promise.resolve(full),
   };
 }
 

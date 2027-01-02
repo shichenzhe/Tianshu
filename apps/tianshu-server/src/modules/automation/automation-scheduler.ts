@@ -36,10 +36,6 @@
  *    runner 改造点 8 消费）
  * ============================================================================
  */
-/* lint 并检适配（GA-T5 备案，GA-T4 整文件豁免先例）：await-thenable 系
- * mirror 原文即有的 await this.launch(...)（launch 返回 void，fire 语义）
- * 形态——逐行保持优先，豁免不改运行时行为 */
-/* eslint-disable @typescript-eslint/await-thenable */
 import {
   Injectable,
   Logger,
@@ -491,6 +487,7 @@ export class AutomationScheduler
         });
         return;
       case 'execute':
+        // eslint-disable-next-line @typescript-eslint/await-thenable -- launch 是 fire 语义（返回 void）；await 形态与桌面孪生逐行同构
         await this.launch(task, 'schedule', 1);
         return;
       case 'catchUp':
@@ -499,6 +496,7 @@ export class AutomationScheduler
         // 补(上限 catchUpLimit,决策树计数判定)。catchUp 决策必经
         // nextRunAt 非空分支(decideTick !nextRunAt 先行 expire),null 仅
         // 类型面兜底
+        // eslint-disable-next-line @typescript-eslint/await-thenable -- launch 是 fire 语义（返回 void）；await 形态与桌面孪生逐行同构
         await this.launch(
           task,
           'catchUp',
@@ -622,6 +620,7 @@ export class AutomationScheduler
           task.nextRunAt && task.nextRunAt < this.processStartTime
             ? task.nextRunAt
             : undefined;
+        // eslint-disable-next-line @typescript-eslint/await-thenable -- launch 是 fire 语义（返回 void）；await 形态与桌面孪生逐行同构
         await this.launch(task, 'retry', attempt, undefined, replayAt);
       }
     }

@@ -10,45 +10,45 @@
 // （=dist/src）：config.yml 解析 '../../../' → <prefix>/config/config.yml、
 // PrismaService require('../../generated/prisma-pg') → <prefix>/generated/
 // prisma-pg——Dockerfile 配套拷贝位见其注释；本地直跑需同构落位。
-import { build } from "esbuild";
-import { rename, rm, stat } from "node:fs/promises";
+import { build } from 'esbuild';
+import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 
-const OUT_TMP = "dist/src/main.bundle.tmp.js";
+const OUT_TMP = 'dist/src/main.bundle.tmp.js';
 
 // tsc 产物守卫：无产物（忘跑 nest build）提前失败
 try {
-  await stat("dist/src/main.js");
+  await stat('dist/src/main.js');
 } catch {
-  console.error("[build-bundle] dist/src/main.js 不存在——先跑 npm run build");
+  console.error('[build-bundle] dist/src/main.js 不存在——先跑 npm run build');
   process.exit(1);
 }
 
 const result = await build({
-  entryPoints: ["dist/src/main.js"],
+  entryPoints: ['dist/src/main.js'],
   outfile: OUT_TMP,
   bundle: true,
-  platform: "node",
-  format: "cjs",
-  target: "node20",
+  platform: 'node',
+  format: 'cjs',
+  target: 'node20',
   sourcemap: true,
   metafile: true,
   minify: false, // 保留可读性（体积收益 <5MB，排障代价高）
-  legalComments: "none",
-  logLevel: "warning",
+  legalComments: 'none',
+  logLevel: 'warning',
   external: [
     // —— Prisma 链：CLI（子进程 migrate deploy）+ client/engine 二进制 ——
-    "prisma",
-    "@prisma/client",
-    "@prisma/client/*",
-    "@prisma/engines",
-    "@prisma/engines/*",
-    ".prisma/*",
+    'prisma',
+    '@prisma/client',
+    '@prisma/client/*',
+    '@prisma/engines',
+    '@prisma/engines/*',
+    '.prisma/*',
     // —— 生成物（JS 可包但 engine 路径基于 __dirname 解析，包入必坏）——
-    "*generated/prisma-pg",
+    '*generated/prisma-pg',
     // —— 原生二进制包（.node 加载路径基于 __dirname，包入必坏；runner
     //    层 npm ci 本就装，含平台预编译）——
-    "bcrypt",
-    "bcrypt/*",
+    'bcrypt',
+    'bcrypt/*',
     // —— 幽灵可选依赖（源码动态 require 但未在 server package.json 声明
     //    ——desktop 的依赖靠 workspace 提升侥幸；镜像 context 无 desktop
     //    必失败。exceljs / nodemailer / wx-server-sdk 至今仍如此；LD 批
@@ -63,51 +63,51 @@ const result = await build({
     //    （test/declared-imports.spec.ts 第四条规则）钉住这一类。external 保运行时惰性
     //    语义=旧镜像行为：对应节点/能力被用到才 require，不用不炸。全集经
     //    dist 产物 require 扫描收口（2026-11-09），新增动态 require 包时同规则补此处）——
-    "exceljs",
-    "nodemailer",
-    "better-sqlite3",
-    "pdf-parse",
-    "mammoth",
-    "wx-server-sdk",
+    'exceljs',
+    'nodemailer',
+    'better-sqlite3',
+    'pdf-parse',
+    'mammoth',
+    'wx-server-sdk',
     // —— 按安装目录找文件的包：uitest 执行器在启动路径上静态 import
     //    playwright-core，而它的 package.ts 按 __dirname/.. 找 package.json——
     //    打进 bundle 后 __dirname 坍缩为 dist/src，镜像里落到不存在的
     //    /app/dist/package.json，容器启动即崩（2026-11-29 起；2027-01-02 LD 批
     //    按镜像层级模拟复现）。随 runner 安装（Dockerfile 的 bundle 白名单），
     //    版本经 dep() 取 builder 的解析值、与 runner 基座 tag 同出根锁，不另钉版本。
-    "playwright-core",
-    "playwright-core/*",
+    'playwright-core',
+    'playwright-core/*',
     // —— Nest/Fastify 生态可选伴生探测（未安装态正常；注意 fastify 的
     //    真实运行树 fast-json-stringify/ajv/ajv-formats 不在此列——它们
     //    被 bundle 内 fastify 子路径 require，external 即运行时崩，
     //    2026-11-10 实测）——
-    "express",
-    "express-rate-limit",
-    "helmet",
-    "bufferutil",
-    "utf-8-validate",
-    "#main-entry-point",
+    'express',
+    'express-rate-limit',
+    'helmet',
+    'bufferutil',
+    'utf-8-validate',
+    '#main-entry-point',
     // —— 可选数据库驱动（动态 import，未安装态运行时才触发）——
-    "pg",
-    "mysql2",
-    "mysql2/*",
-    "oracledb",
-    "mssql",
+    'pg',
+    'mysql2',
+    'mysql2/*',
+    'oracledb',
+    'mssql',
     // —— Nest 生态「未安装可选集成」的运行时探测式 require（lazy require
     //    找不到即走 fallback 分支，未装是正常态；external 保原语义）——
-    "@fastify/view",
-    "class-transformer/storage",
-    "@nestjs/microservices",
-    "@nestjs/microservices/*",
-    "@nestjs/platform-express",
-    "@nestjs/websockets",
-    "@nestjs/websockets/*",
-    "@nestjs/sequelize",
-    "@nestjs/sequelize/*",
-    "@nestjs/typeorm",
-    "@nestjs/typeorm/*",
-    "@nestjs/mongoose",
-    "@mikro-orm/*",
+    '@fastify/view',
+    'class-transformer/storage',
+    '@nestjs/microservices',
+    '@nestjs/microservices/*',
+    '@nestjs/platform-express',
+    '@nestjs/websockets',
+    '@nestjs/websockets/*',
+    '@nestjs/sequelize',
+    '@nestjs/sequelize/*',
+    '@nestjs/typeorm',
+    '@nestjs/typeorm/*',
+    '@nestjs/mongoose',
+    '@mikro-orm/*',
   ],
 });
 
@@ -118,10 +118,27 @@ console.log(
   `[build-bundle] 产物 ${outputs.length} 文件，共 ${(total / 1024 / 1024).toFixed(1)}MB`,
 );
 
-await rm("dist/src/main.js", { force: true });
-await rename(OUT_TMP, "dist/src/main.js");
+/** sourcemap 地址改对：esbuild 按临时文件名写（.tmp.js.map），两次改名后失联。
+ *  只动末行；末行不是这个形态说明 esbuild 的行为变了，大声停下 */
+async function fixSourceMappingUrl(file, mapName) {
+  const text = await readFile(file, 'utf8');
+  const fixed = text.replace(
+    /\/\/# sourceMappingURL=[^\r\n]*(\r?\n)?$/,
+    `//# sourceMappingURL=${mapName}$1`,
+  );
+  if (fixed === text) {
+    throw new Error(
+      `[build-bundle] ${file} 末行没有 sourceMappingURL 注释——esbuild 行为变了，核对后再发包`,
+    );
+  }
+  await writeFile(file, fixed);
+}
+
+await rm('dist/src/main.js', { force: true });
+await rename(OUT_TMP, 'dist/src/main.js');
 // sourcemap 同名配套（esbuild 产出 .tmp.js.map——main.js 加载时按
 // main.js.map 找，名不对则静默失联）
-await rm("dist/src/main.js.map", { force: true });
-await rename(`${OUT_TMP}.map`, "dist/src/main.js.map").catch(() => {});
-console.log("[build-bundle] dist/src/main.js 已原位替换为 bundle 产物");
+await rm('dist/src/main.js.map', { force: true });
+await rename(`${OUT_TMP}.map`, 'dist/src/main.js.map').catch(() => {});
+await fixSourceMappingUrl('dist/src/main.js', 'main.js.map');
+console.log('[build-bundle] dist/src/main.js 已原位替换为 bundle 产物');

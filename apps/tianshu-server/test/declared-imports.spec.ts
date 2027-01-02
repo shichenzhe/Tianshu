@@ -72,7 +72,21 @@ function memoizeBySpecifier(
 
 /** runner 镜像随 bundle 安装的 external——Dockerfile 给 bundle 写的 dependencies 键；
  * 清单改了这里要跟着改（下面有与 Dockerfile 文本的互检） */
-const RUNNER_SHIPPED = ['@prisma/client', 'bcrypt', 'pg', 'prisma'];
+const RUNNER_SHIPPED = [
+  '@prisma/client',
+  'bcrypt',
+  'pg',
+  'playwright-core',
+  'prisma',
+];
+/** 进 bundle 必坏的包：运行时按自己的安装目录找文件（package.json / browsers.json /
+ * bin），打进 bundle 后 __dirname 坍缩成 dist/src、全落空——容器启动即崩
+ * （2026-11-29 起的阻塞二，2027-01-02 LD 批按镜像层级模拟复现） */
+const MUST_BE_EXTERNAL = [
+  'better-sqlite3',
+  'playwright-core',
+  'playwright-core/*',
+];
 const BUNDLE_SCRIPT = path.resolve(
   __dirname,
   '..',
@@ -81,15 +95,23 @@ const BUNDLE_SCRIPT = path.resolve(
 );
 const DOCKERFILE = path.resolve(__dirname, '..', 'Dockerfile');
 
-/** build-bundle.mjs 的 external 数组里的字面量（带 * 的模式与以 . / # 开头的不是
- * 包名，剔除；带子路径的如 class-transformer/storage 原样保留） */
-function bundleExternals(): string[] {
+/** build-bundle.mjs 的 external 数组里的字面量全集（不过滤，* 模式也在）。两种引号
+ * 都认：脚本是双引号、且从没被 prettier 格式化过（服务端 prettier 是单引号），只认
+ * 一种的话谁跑一次 `prettier --write` 就会让守护抓空——认两种引号后格式与守护解耦 */
+function bundleExternalLiterals(): string[] {
   const text = stripComments(readFileSync(BUNDLE_SCRIPT, 'utf8'));
   const start = text.indexOf('external: [');
   const body = text.slice(start, text.indexOf(']', start));
-  return [...body.matchAll(/"([^"]+)"/g)]
-    .map((match) => match[1])
-    .filter((name) => !name.includes('*') && !/^[.#]/.test(name));
+  return [...body.matchAll(/["']([^"']+)["']/g)].map((match) => match[1]);
+}
+
+/** 全集里算包名的（带 * 的模式与以 . / # 开头的不是包名，剔除；带子路径的如
+ * class-transformer/storage 原样保留）——第四条规则按它判：它减去 runner 白名单
+ * 就是不随镜像安装的 external */
+function bundleExternals(): string[] {
+  return bundleExternalLiterals().filter(
+    (name) => !name.includes('*') && !/^[.#]/.test(name),
+  );
 }
 
 /** Dockerfile 给 bundle 写的 dependencies 键（那段 node -e 脚本里的 dep('…') 调用） */
@@ -374,5 +396,14 @@ describe('幽灵依赖守护：真实目录树', () => {
     expect(
       describeOffences(scanStaticImportsOf([SRC], new Set(optional))),
     ).toEqual([]);
+  });
+
+  it('真实目录树：按安装目录找文件的包必须留在 external（进 bundle 必坏）', () => {
+    // spec §5.8 阻塞二：打进 bundle 后 __dirname 坍缩成 dist/src，这些包按自己的
+    // 安装目录找文件全落空，容器启动即崩——必须留在 external（随 runner 安装）。
+    // 对照字面量全集：子路径模式 playwright-core/* 也要钉，过滤后的包名列表没有它
+    expect(bundleExternalLiterals()).toEqual(
+      expect.arrayContaining(MUST_BE_EXTERNAL),
+    );
   });
 });

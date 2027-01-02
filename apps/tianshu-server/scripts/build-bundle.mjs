@@ -69,6 +69,14 @@ const result = await build({
     "pdf-parse",
     "mammoth",
     "wx-server-sdk",
+    // —— 按安装目录找文件的包：uitest 执行器在启动路径上静态 import
+    //    playwright-core，而它的 package.ts 按 __dirname/.. 找 package.json——
+    //    打进 bundle 后 __dirname 坍缩为 dist/src，镜像里落到不存在的
+    //    /app/dist/package.json，容器启动即崩（2026-11-29 起；2027-01-02 LD 批
+    //    按镜像层级模拟复现）。随 runner 安装（Dockerfile 的 bundle 白名单），
+    //    版本经 dep() 取 builder 的解析值、与 runner 基座 tag 同出根锁——
+    "playwright-core",
+    "playwright-core/*",
     // —— Nest/Fastify 生态可选伴生探测（未安装态正常；注意 fastify 的
     //    真实运行树 fast-json-stringify/ajv/ajv-formats 不在此列——它们
     //    被 bundle 内 fastify 子路径 require，external 即运行时崩，

@@ -64,8 +64,9 @@ RUN rm -rf packages/tianshu-core/dist packages/tianshu-protocol/dist \
 # 见 scripts/build-bundle.mjs），node_modules 只剩 external 白名单——
 # prisma（CLI migrate deploy，db-url.ts 钉 node_modules/prisma/build/
 # index.js 路径）+ @prisma/client（engine 二进制不可包）+ pg（检索库
-# 动态 import）+ bcrypt（原生 .node 不可包）。@tianshu/* vendors 与
-# LangChain/openai/date-fns 等全树已进 bundle，不再安装/不再随行。
+# 动态 import）+ bcrypt（原生 .node 不可包）+ playwright-core（按安装目录
+# 找文件，打进 bundle 后镜像启动即崩——2027-01-02 LD 批）。@tianshu/* vendors
+# 与 LangChain/openai/date-fns 等全树已进 bundle，不再安装/不再随行。
 #
 # 运行时资源锚点（bundle 后 __dirname 坍缩为 dist/src 单点）：
 # - config.yml：configuration.ts join(__dirname,'../../../') = /config/
@@ -83,7 +84,7 @@ RUN mkdir -p /bundle/dist/src /bundle/config /bundle/generated /bundle/prisma /b
  && cp apps/tianshu-server/dist/config/config.yml /bundle-cfg/config.yml \
  && cp -r apps/tianshu-server/src/generated/prisma-pg /bundle/generated/prisma-pg \
  && cp -r apps/tianshu-server/prisma/. /bundle/prisma/ \
- && node -e "const fs=require('fs');const ver=f=>{try{return JSON.parse(fs.readFileSync(f,'utf8')).version}catch(e){}};const local='apps/tianshu-server/node_modules/',root='node_modules/';const dep=k=>ver(local+k+'/package.json')||ver(root+k+'/package.json');const p={name:'tianshu-server-bundle',version:'0.1.0',private:true,dependencies:{prisma:dep('prisma'),'@prisma/client':dep('@prisma/client'),pg:dep('pg'),bcrypt:dep('bcrypt')}};for(const k of Object.keys(p.dependencies)){if(!p.dependencies[k]){console.error('白名单依赖缺版本:',k);process.exit(1);}}fs.writeFileSync('/bundle/package.json',JSON.stringify(p,null,2))"
+ && node -e "const fs=require('fs');const ver=f=>{try{return JSON.parse(fs.readFileSync(f,'utf8')).version}catch(e){}};const local='apps/tianshu-server/node_modules/',root='node_modules/';const dep=k=>ver(local+k+'/package.json')||ver(root+k+'/package.json');const p={name:'tianshu-server-bundle',version:'0.1.0',private:true,dependencies:{prisma:dep('prisma'),'@prisma/client':dep('@prisma/client'),pg:dep('pg'),bcrypt:dep('bcrypt'),'playwright-core':dep('playwright-core')}};for(const k of Object.keys(p.dependencies)){if(!p.dependencies[k]){console.error('白名单依赖缺版本:',k);process.exit(1);}}fs.writeFileSync('/bundle/package.json',JSON.stringify(p,null,2))"
 # bundle lock：官方源生成（semver 解析需官方版本集；npmmirror 有同步缺口），
 # 随 bundle 交付 → runner 换 npm ci 确定性安装，lock 留镜像可审计。
 # --registry 必须显式钉官方源：上面 npm config set 写入的是全局配置，跨层粘滞

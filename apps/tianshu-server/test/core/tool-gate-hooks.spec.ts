@@ -2,11 +2,6 @@
 // 的服务端 twin——spec §5.6 硬线不变量 + §5.8 结果尾注 + §5.7 中止竞速）。
 // 无头端差异面另钉（裁定 R78）：危险工具门与批量删除门先于 PreToolUse；
 // autoDenyApprovals 短路先于 PermissionRequest / Notification。
-// eslint 并检适配（graph-checkpoint-store.spec.ts 备案先例同款）：桌面 vitest
-// 无此二规则——桩回调多 async 无 await（require-await）、断言直接引用端口方法
-// （unbound-method，jest mock 断言惯例）系环境噪音
-/* eslint-disable @typescript-eslint/require-await */
-/* eslint-disable @typescript-eslint/unbound-method */
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

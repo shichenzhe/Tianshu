@@ -38,9 +38,6 @@
 // getter——不可 configure，jest.spyOn 无法 redefine）。chmod 另有文件级透传
 // spy 常驻（beforeEach spyOn、afterEach 恢复）——调用记录供执行位断言
 // （Windows 上 chmod 不落进 stat 的权限位，台账 P3-278）。
-// 运行时桩（fake fetch/unzip）窄面引出 require-await——照
-// uitest-executor.service.spec.ts 先例文件级熄灭。
-/* eslint-disable @typescript-eslint/require-await */
 
 import fsPromises from 'node:fs/promises';
 import {

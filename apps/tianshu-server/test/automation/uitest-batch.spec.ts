@@ -17,10 +17,6 @@
 // uitest-batch.ts 头注释）与 failureHint 聚合（failed 项按摘要 error 经
 // classifyUitestFailure 单源分类；error/passed 项不带——无 notifyBody）。
 // R19「批内顺序」由本批兑现为工作池。
-// 装配面 fake（loadCase/replay/audit 同步表驱动——无 await 表达式）与
-// 结构类型透传引出 require-await——照 test/core/graph-checkpoint-store.spec.ts
-// 先例文件级熄灭（本仓既有告警姿态：unsafe-* 仍留 warn）。
-/* eslint-disable @typescript-eslint/require-await */
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { scriptedChatModel } from '../helpers/scripted-chat-model';
 

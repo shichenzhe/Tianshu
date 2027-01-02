@@ -8,8 +8,8 @@
 // 装配零介入 / 压缩轮不评估 Stop）；首步溢出恢复（CH15）在 hook 门面在场的
 // 生产形态下钉三条——恢复用压缩轮的 PreCompact trigger、重跑轮的 Stop 续跑、
 // 恢复入口先看中止信号。
-// eslint 并检适配（tool-gate-hooks.spec.ts 备案先例同款）：桌面 vitest 无这些
-// 类型感知规则——仅对仍报的行加行级 disable（见各处行内说明）
+// eslint 并检适配：桌面 vitest 无这些类型感知规则——仅对仍报的行加
+// 行级 disable（见各处行内说明）
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ConfigModule } from '@nestjs/config';
@@ -1377,7 +1377,7 @@ describe('聊天链路 × 生命周期 hook（无头端）', () => {
     const { sessionId, workspaceId } = await seedHookSession(db, dirs);
     writeHookConfig(['SessionStart']);
     // 入参显式标注（类型面）：断言处 mock.calls[0][0] 须经 HookExecutionInput
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars, @typescript-eslint/require-await -- 入参仅供 mock.calls 的类型面、桩回调无 await（桌面 vitest 无此两规则）
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- 入参仅供 mock.calls 的类型面（桌面 vitest 无此规则）
     const command = jest.fn(async (_input: HookExecutionInput) => ({ ...OK }));
     const model = new ScriptedChatModel([say('好')]);
     const moduleRef = await Test.createTestingModule({

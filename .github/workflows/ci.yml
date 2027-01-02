@@ -93,11 +93,13 @@ jobs:
         run: npm run prisma:generate -w apps/tianshu-server
       # OM-S3（2026-12-06）：lint 债清偿后恢复此步——实况 34 个 prettier 格式错
       # 已 --fix 清零（「~190 语义性错误」为过时数字；「subtree 上游冲突面」在
-      # 单根历史下不成立）。另 353 条 eslint-disable 压制消息入册 P2-2 另批清偿。
+      # 单根历史下不成立）。LD 批清偿 P2-2 的 eslint-disable 压制消息债（实测
+      # 曾涨到 512 条）：豁免逐行带理由、守护测试
+      # `test/lint-directives.spec.ts`，本步加 `--max-warnings 0` 对告警零容忍。
       # 注意：type-aware 规则依赖 prisma generate 先跑（generated 未入库）——
       # 缺失时 no-unsafe-* 会假红 1800+（worktree 实证），故本步必须在 generate 后
       - name: Lint
-        run: npx eslint "{src,test}/**/*.ts"
+        run: npx eslint "{src,test}/**/*.ts" --max-warnings 0
         working-directory: apps/tianshu-server
       - name: Typecheck
         run: npx tsc -p apps/tianshu-server --noEmit

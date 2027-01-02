@@ -12,10 +12,6 @@
 // （通道面不起真浏览器供给链——执行语义 T2 spec 已钉）；schedule-run-now
 // 背景批经真实 executeTask 链（graphExecutorRuntime + 批 runtime fake
 // 装配，照 uitest-batch.spec 同款）断言批真跑（automationRun 聚合落行）。
-// 装配面 fake（执行器替身 enqueue 等——无 await 表达式）引出
-// require-await——照 uitest-batch.spec / graph-checkpoint-store.spec 先例
-// 文件级熄灭（本仓既有告警姿态：unsafe-* 仍留 warn）。
-/* eslint-disable @typescript-eslint/require-await */
 import { INestApplication } from '@nestjs/common';
 import * as http from 'node:http';
 import { mkdirSync, writeFileSync } from 'node:fs';

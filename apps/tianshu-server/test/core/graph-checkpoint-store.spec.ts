@@ -5,7 +5,6 @@
 // better-sqlite3 经 jest moduleNameMapper 指桌面 .native-node node-ABI
 // 副本（双 ABI 根治：主树 better-sqlite3 常驻 Electron ABI，系统 Node
 // （jest/server 进程）不可载——见 checkpoint-store.ts 头注释）。
-/* eslint-disable @typescript-eslint/require-await */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

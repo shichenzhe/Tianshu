@@ -94,7 +94,9 @@ describe('uitest-step-features 陈旧 core 形态（FG 批，混版本能力门�
     parseStepsMock.mockImplementationOnce(() => {
       throw new Error('schema 变了');
     });
-    expect(() => runtimeCoreKeepsFrames()).not.toThrow();
+    // 整批终审 M-2：单次调用——抛错即这条断言本身失败。原先的 not.toThrow
+    // 先消耗掉抛错的 mockImplementationOnce，回 false 那条跑在缺省剥 frames
+    // 的 mock 上，catch 回 true 的变异体也能活
     expect(runtimeCoreKeepsFrames()).toBe(false);
   });
 

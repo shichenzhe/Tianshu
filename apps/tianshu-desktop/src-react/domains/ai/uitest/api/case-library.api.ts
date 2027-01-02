@@ -155,7 +155,13 @@ export default class CaseLibraryApi {
     return requestCaseLibrary("server:caseLibraryVersions", { caseId }, connId);
   }
 
-  /** 团队区新建草稿（建 v1；发布面走 uitest:casePublishToTeam 编排口） */
+  /** 团队区新建草稿（建 v1；发布面走 uitest:casePublishToTeam 编排口）。
+   *  FG 批（混版本能力门控，台账 P2-9）——本方法把 stepsJson 原样送进中心库，
+   *  自己不判 frames：门控是调用约定。凡向中心库送 stepsJson 的新入口都必须
+   *  先过 frames 门控（hooks/use-frames-gate 的 allowsSteps /
+   *  allowsCentralCases），否则带 frames 的用例会被旧服务端 / 陈旧 core dist
+   *  静默剥掉 frames、落到主 frame 假绿。现有入口：团队区编辑器保存走 update
+   *  （TeamLibraryPanel 的 CentralCaseEditor）；本方法目前没有调用方 */
   static async create(
     input: CentralCaseUpsertInput,
     connId: string,
@@ -164,7 +170,10 @@ export default class CaseLibraryApi {
   }
 
   /** 更新（乐观锁 R63/R71）：败者 409 → CaseVersionConflictError 携
-   *  version/lastModifiedBy */
+   *  version/lastModifiedBy。FG 批（混版本能力门控，台账 P2-9）：同 create——
+   *  stepsJson 原样上行、门控在调用方（CentralCaseEditor 保存先过
+   *  useFramesGate.allowsSteps）；新的调用方送带 frames 的步骤前同样先过门控。
+   *  本地用例发布不在此（uitest:casePublishToTeam 的门控在主进程） */
   static async update(
     input: CentralCaseUpdateInput,
     connId: string,

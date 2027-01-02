@@ -965,7 +965,8 @@ describe("TeamLibraryPanel 抖动徽章 >200 降级（批 7 散点收尾）", ()
 // 2027-01-02-uitest-frames-capability-gate-design.md §5.5）：连接没上报
 // uitestFrames 时，带 frames 的用例不交给它跑——旧服务端 / 陈旧 core dist 会把
 // frames 静默剥掉、步骤落到主 frame，可能假绿。新建调度 / 调度行「立即运行」
-// 两个入口经 useFramesGate 拦下（toast 点名，不发请求）；连接上报了就不多拦
+// 两个入口经 useFramesGate 拦下（toast 点名，不发请求）；详情读不到按「无法
+// 确认」同样拦下（fail-closed，整批终审 I-1）；连接上报了就不多拦
 describe("混版本门控（FG 批，台账 P2-9）——连接没上报 uitestFrames", () => {
   /** 带 frames 的 act 步（与服务端启动自检的探针步同形，spec §5.3） */
   const FRAMES_STEPS_JSON = JSON.stringify([
@@ -976,7 +977,9 @@ describe("混版本门控（FG 批，台账 P2-9）——连接没上报 uitestF
       frames: [[{ by: "css", selector: "iframe" }]],
     },
   ]);
+  /** 两条拦截文案各自的识别片段（互不包含） */
   const UNSUPPORTED = "不支持 frame 定位";
+  const UNVERIFIED = "无法确认";
   /** toast.error 收到的文案（第一条） */
   const errorMessage = () => String(vi.mocked(toast.error).mock.calls[0]?.[0]);
   /** 带给定步骤的中心用例详情——centralDetail 的缺省 stepsJson 排在展开之后、
@@ -1084,5 +1087,31 @@ describe("混版本门控（FG 批，台账 P2-9）——连接没上报 uitestF
       expect(toast.success).toHaveBeenCalledWith(COPY.scheduleRunNowSubmitted),
     );
     expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  // 整批终审 I-1：详情读不到不保证真请求也失败——真请求成功即假绿，所以
+  // 渲染层门控 fail-closed（404 以外一律按无法确认拦下），与发布口同向
+  it("立即运行：详情读不到（非 404）→ 按「无法确认」同样拦下：scheduleRunNow 零调用、无成功 toast、toast.error 含「无法确认」，键回到可点", async () => {
+    mountWithoutFramesCapability();
+    vi.mocked(CaseLibraryApi.get).mockRejectedValue(
+      new Error("direct request 超时 TIMEOUT"),
+    );
+    renderPanel();
+    const runBtn = (await screen.findByRole("button", {
+      name: "立即运行",
+    })) as HTMLButtonElement;
+    fireEvent.click(runBtn);
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        expect.stringContaining(UNVERIFIED),
+      ),
+    );
+    // 弹的是「无法确认」那条、不是「确定不支持」那条
+    expect(errorMessage()).not.toContain(UNSUPPORTED);
+    expect(toast.error).toHaveBeenCalledTimes(1);
+    expect(UitestRunApi.scheduleRunNow).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
+    // busy 态释放：拦截是早退，键回到可点
+    await waitFor(() => expect(runBtn.disabled).toBe(false));
   });
 });

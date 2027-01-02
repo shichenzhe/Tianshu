@@ -574,10 +574,13 @@ function vaultGetPath(teamCredentialId: string): string {
 /** 中心用例库 remote 信封拆封：success=false / 非协议形状上抛（message
  *  原文透传——编排层不吞不改；409 恰三键载荷信封只在 update/rollback
  *  直通通道出现，由渲染层 CaseLibraryApi 消费）。remote 失败即短路——
- *  编排「先远端后本地」，失败窗口本地零半写 */
+ *  编排「先远端后本地」，失败窗口本地零半写。信封不成功又不带 message 时
+ *  用兜底文案：缺省「团队用例库<action>失败」；与用例库无关的调用点（FG 批
+ *  的 GET info 能力探测）经 fallbackCopy 另给（整批终审 M-5） */
 function requireCentralData<T>(
   envelope: { status: number; body: unknown } | undefined,
   action: string,
+  fallbackCopy = `团队用例库${action}失败`,
 ): T {
   const wire = envelope?.body as
     { success?: unknown; data?: unknown; message?: unknown } | undefined;
@@ -585,7 +588,7 @@ function requireCentralData<T>(
     throw new Error(
       typeof wire?.message === "string" && wire.message
         ? wire.message
-        : `团队用例库${action}失败`,
+        : fallbackCopy,
     );
   }
   return wire.data as T;
@@ -603,11 +606,7 @@ async function assertTargetKeepsFrames(
   registry: ConnectionRegistry,
   connId: string,
 ): Promise<void> {
-  const info = requireCentralData<{ capabilities?: unknown } | null>(
-    await registry.request(connId, "GET", ENDPOINTS.info),
-    "能力协商",
-  );
-  const capabilities = info?.capabilities;
+  const capabilities = await fetchRuntimeCapabilities(registry, connId);
   if (
     !Array.isArray(capabilities) ||
     !capabilities.includes(UITEST_FRAMES_CAPABILITY)
@@ -616,6 +615,26 @@ async function assertTargetKeepsFrames(
       "当前服务端不支持 frame 定位（步骤的 frames）——请先升级服务端（或重建其 @tianshu/core）再发布这个用例",
     );
   }
+}
+
+/** 能力探测（assertTargetKeepsFrames 的取数半段）：GET info 的 capabilities。
+ *  非粘性请求（整批终审 M-3）：registry.request 缺省粘性——显式 connId 即
+ *  切为活动连接；探测只是只读 GET，拒发时不该顺手切走应用的活动连接
+ *  （graphLibrary 四条只读 GET 同款，P-63）；发布请求本身照旧粘性（用户
+ *  动作）。信封不成形且无 message 时兜底「读取服务端能力信息失败」——/info
+ *  与用例库无关，不借 requireCentralData 缺省的「团队用例库…失败」（M-5） */
+async function fetchRuntimeCapabilities(
+  registry: ConnectionRegistry,
+  connId: string,
+): Promise<unknown> {
+  const info = requireCentralData<{ capabilities?: unknown } | null>(
+    await registry.request(connId, "GET", ENDPOINTS.info, undefined, {
+      sticky: false,
+    }),
+    "能力协商",
+    "读取服务端能力信息失败",
+  );
+  return info?.capabilities;
 }
 
 /** 团队凭据对齐账本（R83 对照值不落库——计划裁定「对齐即时比对，避免

@@ -1253,6 +1253,28 @@ describe("stepsUseFrames（FG 批，混版本能力门控，台账 P2-9）", () 
     ).toBe(false);
   });
 
+  it("frames 只在 else 臂里（then 臂不带）→ true——三个下钻键各有只有自己带 frames 的正向用例（整批终审 M-1：else 原先只有反向用例，从键表里删掉 else 全绿）", () => {
+    const elseOnly = [
+      {
+        kind: "loop",
+        count: 1,
+        steps: [
+          {
+            kind: "branch",
+            left: "x",
+            op: "exists",
+            then: [act()],
+            else: [act({ frames: FRAMES })],
+          },
+        ],
+      },
+    ];
+    expect(stepsUseFrames(elseOnly as unknown[])).toBe(true);
+    // 对照：同一结构 else 臂也不带 → false（判的确实是 else 臂那一步）
+    elseOnly[0].steps[0].else = [act()];
+    expect(stepsUseFrames(elseOnly as unknown[])).toBe(false);
+  });
+
   it("原始对象也认（不依赖 schema）：JSON.parse 出来的数组同样判真；frames 不是数组 → false", () => {
     expect(
       stepsUseFrames(JSON.parse(JSON.stringify([act({ frames: FRAMES })]))),

@@ -503,7 +503,9 @@ export function framesOf(step: UitestStep): FramePath | undefined {
  *  入参是 parseSteps 的产物或原始对象都行：只看 frames 键与三个子步键，
  *  不依赖 schema 认不认识其余键。服务端
  *  src/modules/team/uitest-step-features.ts 有同形副本——陈旧 core dist
- *  下不能依赖本导出（那正是门控要防的场景），改语义时两处同改。 */
+ *  下不能依赖本导出（那正是门控要防的场景），改语义时两处同改；两份由
+ *  服务端 test/team/uitest-step-features.spec.ts 的一致性测试钉在同一张
+ *  输入表上（真 dist 形态），走样先在那里红。 */
 export function stepsUseFrames(steps: readonly unknown[]): boolean {
   const pending: unknown[] = [...steps];
   while (pending.length > 0) {

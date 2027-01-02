@@ -419,7 +419,11 @@ describe("uitest:casePublishToTeam 发布编排（R61/R62/R73）", () => {
     // 带 credentialId 的用例被拒时只走到 GET info——凭据解封/上传都没发生
     // （拒发不留孤儿凭据 blob），本地不写
     expect(remoteRequest).toHaveBeenCalledTimes(1);
-    expect(remoteRequest).toHaveBeenCalledWith("c1", "GET", "info");
+    // 能力探测是只读 GET：非粘性（整批终审 M-3）——拒发不切走应用的活动连接
+    // （graphLibrary 读面同款，P-63）
+    expect(remoteRequest).toHaveBeenCalledWith("c1", "GET", "info", undefined, {
+      sticky: false,
+    });
     expect(prismaStub.testCase.update).not.toHaveBeenCalled();
   });
 
@@ -444,6 +448,9 @@ describe("uitest:casePublishToTeam 发布编排（R61/R62/R73）", () => {
       "info",
       "case-library/publish",
     ]);
+    // 只有探测非粘性；发布本身是用户动作，照旧粘性（整批终审 M-3）
+    expect(remoteRequest.mock.calls[0][4]).toEqual({ sticky: false });
+    expect(remoteRequest.mock.calls[1][4]).toBeUndefined();
     expect(result).toEqual({ centralId: "ct-1", version: 1 });
   });
 
@@ -474,7 +481,7 @@ describe("uitest:casePublishToTeam 发布编排（R61/R62/R73）", () => {
     }
   });
 
-  it("FG 混版本门控：GET info 失败或回包不成形 → 同样拒发（fail-closed）", async () => {
+  it("FG 混版本门控：GET info 失败或回包不成形 → 同样拒发（fail-closed）；不成形且无 message 时兜底文案说的是能力信息（M-5）", async () => {
     prismaStub.testCase.findFirst.mockResolvedValue(
       makeCaseRow({ stepsJson: FRAMES_STEPS_JSON }),
     );
@@ -495,8 +502,42 @@ describe("uitest:casePublishToTeam 发布编排（R61/R62/R73）", () => {
         connId: "c1",
       }),
     ).rejects.toThrow("ECONNREFUSED");
-    // 两次都只走到 GET info：零发布调用、本地不写
-    expect(remoteRequest.mock.calls.map((c) => c[2])).toEqual(["info", "info"]);
+    // 信封不成功且不带 message（非 JSON 回包解析成 null / 中间层回的别的形状）
+    // → 兜底文案是「读取服务端能力信息失败」：/info 与用例库无关，不借用
+    // requireCentralData 的缺省「团队用例库…失败」
+    remoteRequest.mockResolvedValueOnce({ status: 502, body: null });
+    await expect(
+      handler("uitest:casePublishToTeam")(undefined, UID, {
+        caseId: 5,
+        connId: "c1",
+      }),
+    ).rejects.toThrow("读取服务端能力信息失败");
+    remoteRequest.mockResolvedValueOnce({
+      status: 200,
+      body: { code: "5000", success: false, data: null },
+    });
+    await expect(
+      handler("uitest:casePublishToTeam")(undefined, UID, {
+        caseId: 5,
+        connId: "c1",
+      }),
+    ).rejects.toThrow("读取服务端能力信息失败");
+    // 带 message 的失败信封照旧透传原文（兜底只在无 message 时出场）
+    remoteRequest.mockResolvedValueOnce(FAIL_ENVELOPE(200, "能力信息读取被拒"));
+    await expect(
+      handler("uitest:casePublishToTeam")(undefined, UID, {
+        caseId: 5,
+        connId: "c1",
+      }),
+    ).rejects.toThrow("能力信息读取被拒");
+    // 五次都只走到 GET info：零发布调用、本地不写
+    expect(remoteRequest.mock.calls.map((c) => c[2])).toEqual([
+      "info",
+      "info",
+      "info",
+      "info",
+      "info",
+    ]);
     expect(prismaStub.testCase.update).not.toHaveBeenCalled();
   });
 });

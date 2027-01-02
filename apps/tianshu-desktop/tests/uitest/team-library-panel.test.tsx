@@ -1304,13 +1304,15 @@ describe("TeamLibraryPanel 混版本门控（FG 批，台账 P2-9）", () => {
     expect(toast.success).not.toHaveBeenCalled();
   });
 
-  it("团队区编辑保存：草稿带 frames → update 未被调 + toast.error 含『请先升级服务端再保存』、仍在编辑态", async () => {
+  it("团队区编辑保存：草稿带 frames → update 未被调 + toast.error 含『请先升级服务端（或重建其 @tianshu/core）再保存』、仍在编辑态", async () => {
     mountWithCapabilities(["chat", "team", "caseLibrary"]);
     await enterEditorOnFramesCase();
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith(
-        expect.stringContaining("请先升级服务端再保存"),
+        expect.stringContaining(
+          "请先升级服务端（或重建其 @tianshu/core）再保存",
+        ),
       ),
     );
     expect(toast.error).toHaveBeenCalledTimes(1);

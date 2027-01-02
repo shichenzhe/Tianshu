@@ -16,13 +16,14 @@
  */
 import { parseSteps } from '@tianshu/core';
 
-/** 启动自检的 warn 文案（运行时 core 不认得 frames） */
+/** 启动自检的 warn 文案（运行时 core 不认得 frames）。sync:core 脚本只在
+ *  apps/tianshu-server/package.json 上（仓库根没有）——文案点名目录（整批终审 M-6） */
 export const UITEST_FRAMES_STALE_CORE_MESSAGE =
-  '服务端运行时的 @tianshu/core 不认得步骤的 frames（frame 定位）——不上报 uitestFrames，带 frames 的用例将被拒绝执行；请重建 core（npm run sync:core）或升级服务端';
+  '服务端运行时的 @tianshu/core 不认得步骤的 frames（frame 定位）——不上报 uitestFrames，带 frames 的用例将被拒绝执行；请在 apps/tianshu-server 内跑 npm run sync:core 重建 core，或升级服务端';
 
-/** 拒绝执行的 Error 文案 */
+/** 拒绝执行的 Error 文案（同上：点名 sync:core 所在目录） */
 export const UITEST_FRAMES_UNSUPPORTED_MESSAGE =
-  'uitest 用例步骤带 frames（frame 定位），但服务端运行时的 @tianshu/core 不认得它（构建产物陈旧）——已拒绝执行；请重建 core（npm run sync:core）或升级服务端';
+  'uitest 用例步骤带 frames（frame 定位），但服务端运行时的 @tianshu/core 不认得它（构建产物陈旧）——已拒绝执行；请在 apps/tianshu-server 内跑 npm run sync:core 重建 core，或升级服务端';
 
 /** 探针步骤：一条带 frames 的最小 act 步（frames 一层 css 选择器） */
 const FRAMES_PROBE_STEPS_JSON = JSON.stringify([
@@ -47,8 +48,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * 下钻；迭代（显式工作栈）不递归——入参可以是 JSON.parse 的原始对象，
  * 嵌套深度不受 schema 守卫约束；不按 kind 区分——goto 上手写的多余 frames
  * 也算（只在运行时 core 不认得时才会因此被拦，方向保守）。改语义时两处
- * 同改。入参约定是数组（类型已约束）：非可迭代值在展开处抛 TypeError，
- * 守卫调用前先判 Array.isArray。
+ * 同改——两份由 test/team/uitest-step-features.spec.ts 的一致性测试钉在
+ * 同一张输入表上（真 dist 形态），走样先在那里红。入参约定是数组（类型已
+ * 约束）：非可迭代值在展开处抛 TypeError，守卫调用前先判 Array.isArray。
  */
 export function stepsUseFrames(steps: readonly unknown[]): boolean {
   const pending: unknown[] = [...steps];

@@ -1,10 +1,14 @@
 // FG 批（混版本能力门控，台账 P2-9）Task 2：无头端 uitest-step-features
 // ——在**真 core dist** 上的行为：副本 stepsUseFrames 的判据语义（与 core
-// uitest/schema.ts 同款）、runtimeCoreKeepsFrames() 探针的 frames 保住、
+// uitest/schema.ts 同款；两份的一致性由同表同判的一致性测试钉住——整批终审
+// 建议 ①）、runtimeCoreKeepsFrames() 探针的 frames 保住、
 // reportedCapabilities() = 静态清单 + uitestFrames、守卫一致构建下不拦
 // （含 goto 多带 frames 的手写 JSON——Review Focus 1 / 2）、两条文案。
 // 陈旧 core 形态（parseSteps 剥 frames）另见 uitest-step-features-stale-core。
-import { parseSteps } from '@tianshu/core';
+import {
+  parseSteps,
+  stepsUseFrames as coreStepsUseFrames,
+} from '@tianshu/core';
 import { CAPABILITIES, UITEST_FRAMES_CAPABILITY } from '@tianshu/protocol';
 import {
   UITEST_FRAMES_STALE_CORE_MESSAGE,
@@ -83,6 +87,104 @@ describe('uitest-step-features（FG 批，混版本能力门控，台账 P2-9）
     nested[0].steps[0].then = [act()];
     nested[0].steps[0].else = [act({ frames: FRAMES })];
     expect(stepsUseFrames(nested)).toBe(true);
+  });
+
+  // 整批终审建议 ①：副本与 core 的 stepsUseFrames 是两份同形实现（陈旧 dist
+  // 下不能依赖 core 的新导出，见源文件头），此前只靠互相引用的注释保持相等
+  // ——同一张输入表把两份钉在一起，改任一处的语义都先在这里红。表按
+  // 「下钻键各自单边」排：steps / then / else 各有只有自己带 frames 的行
+  it('同形一致性：副本与 core 的 stepsUseFrames 对同一张输入表同判（四臂 / 三个下钻键各单边 / 空 frames / 非数组 frames / 非对象元素 / goto 手写 / 深嵌套 / 空入参）', () => {
+    const extract = {
+      kind: 'extract',
+      name: 't',
+      schemaHint: 'string',
+      locators,
+      frames: FRAMES,
+    };
+    const expectStep = {
+      kind: 'expect',
+      matcher: 'text',
+      locators,
+      args: { text: 'x' },
+      frames: FRAMES,
+    };
+    const wait = { kind: 'wait', for: 'selector', locators, frames: FRAMES };
+    const branch = (then: unknown[], otherwise: unknown[]) => ({
+      kind: 'branch',
+      left: 'x',
+      op: 'exists',
+      then,
+      else: otherwise,
+    });
+    const nest = (leaf: unknown): unknown => {
+      let deep = leaf;
+      for (let i = 0; i < 20_000; i++) {
+        deep = { kind: 'loop', count: 1, steps: [deep] };
+      }
+      return deep;
+    };
+    const table: Array<[string, unknown[], boolean]> = [
+      [
+        '四臂各带 frames',
+        [act({ frames: FRAMES }), extract, expectStep, wait],
+        true,
+      ],
+      [
+        '只有 loop 体里带',
+        [{ kind: 'loop', count: 2, steps: [act({ frames: FRAMES })] }],
+        true,
+      ],
+      [
+        'branch 只有 then 臂带',
+        [branch([act({ frames: FRAMES })], [act()])],
+        true,
+      ],
+      [
+        'branch 只有 else 臂带',
+        [branch([act()], [act({ frames: FRAMES })])],
+        true,
+      ],
+      [
+        'loop → branch → then 三层',
+        [
+          {
+            kind: 'loop',
+            count: 1,
+            steps: [branch([act({ frames: FRAMES })], [])],
+          },
+        ],
+        true,
+      ],
+      [
+        'goto 手写的 frames',
+        [{ kind: 'goto', url: '/', frames: FRAMES }],
+        true,
+      ],
+      ['不带 frames', [act(), { kind: 'goto', url: '/' }], false],
+      ['frames: []（主 frame）', [act({ frames: [] })], false],
+      [
+        'frames 不是数组',
+        [act({ frames: 'iframe' }), act({ frames: {} }), act({ frames: null })],
+        false,
+      ],
+      ['非对象元素', [null, 1, 'x', { frames: [] }, { steps: 'nope' }], false],
+      ['深嵌套两万层最里层不带', [nest(act())], false],
+      ['深嵌套两万层最里层带', [nest(act({ frames: FRAMES }))], true],
+      ['空入参', [], false],
+    ];
+    for (const [label, steps, expected] of table) {
+      // 经 JSON 往返：入参是 JSON.parse 出来的原始对象，不依赖 schema；深嵌套
+      // 两行直接传引用（与上面深嵌套用例同款）。行名与两份判据一并进断言
+      // 对象——失败时的差异里直接看得到是哪一行、哪一份走样
+      const raw = label.startsWith('深嵌套')
+        ? steps
+        : (JSON.parse(JSON.stringify(steps)) as unknown[]);
+      expect({
+        label,
+        core: coreStepsUseFrames(raw),
+        twin: stepsUseFrames(raw),
+      }).toEqual({ label, core: expected, twin: expected });
+    }
   });
 
   it('不按 kind 区分：原始对象上 goto 带 frames → true', () => {

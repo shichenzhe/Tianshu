@@ -1,5 +1,4 @@
 import { Controller, Post, Body, UseGuards, HttpStatus } from '@nestjs/common';
-import type { Response } from 'express';
 import { JwtAuthGuard } from '../../commons/auth/guard/jwt-auth.guard';
 import { RolesGuard } from '../../commons/auth/roles.guard';
 import { Roles } from '../../commons/auth/roles.decorator';

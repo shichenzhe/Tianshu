@@ -2,9 +2,11 @@
 // 动态 import / require 的包，必须由 apps/tianshu-server/package.json 自己声明；
 // 包不自带类型时，类型所在的 @types/<包> 也要声明——本机与 CI 的工作区齐全，
 // tsc / eslint / jest 对这一类全是绿的，只有镜像构建会红（builder 的工作区集
-// 不含桌面端，靠桌面端依赖提升才装得到的包在镜像里装不到）。说明符的提取与
-// 判定是纯函数（helpers/import-specifiers），声明来源包经服务端 tsconfig 的
-// 编译选项解析（helpers/declaration-providers）。
+// 不含桌面端，靠桌面端依赖提升才装得到的包在镜像里装不到）。第四条规则（LD 批，
+// 台账 P2-2）：不随镜像安装的 external 包只许类型 import 或动态加载——静态
+// import 它会让服务端启动即崩。说明符的提取与判定是纯函数
+// （helpers/import-specifiers），声明来源包经服务端 tsconfig 的编译选项解析
+// （helpers/declaration-providers）。
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import {
@@ -12,9 +14,14 @@ import {
   loadCompilerOptions,
 } from './helpers/declaration-providers';
 import {
+  extractImportSpecifiers,
+  findStaticImportsOf,
   findUndeclaredImports,
   judgeSpecifier,
+  scanStaticImportsOf,
   scanUndeclaredImports,
+  stripComments,
+  type StaticImportOffence,
 } from './helpers/import-specifiers';
 
 // jest 的 rootDir 是 test、本文件在 test 根下：路径从 __dirname 解析，不依赖 cwd
@@ -61,6 +68,42 @@ function memoizeBySpecifier(
     cache.set(specifier, provider);
     return provider;
   };
+}
+
+/** runner 镜像随 bundle 安装的 external——Dockerfile 给 bundle 写的 dependencies 键；
+ * 清单改了这里要跟着改（下面有与 Dockerfile 文本的互检） */
+const RUNNER_SHIPPED = ['@prisma/client', 'bcrypt', 'pg', 'prisma'];
+const BUNDLE_SCRIPT = path.resolve(
+  __dirname,
+  '..',
+  'scripts',
+  'build-bundle.mjs',
+);
+const DOCKERFILE = path.resolve(__dirname, '..', 'Dockerfile');
+
+/** build-bundle.mjs 的 external 数组里的字面量（带 * 的模式与以 . / # 开头的不是
+ * 包名，剔除；带子路径的如 class-transformer/storage 原样保留） */
+function bundleExternals(): string[] {
+  const text = stripComments(readFileSync(BUNDLE_SCRIPT, 'utf8'));
+  const start = text.indexOf('external: [');
+  const body = text.slice(start, text.indexOf(']', start));
+  return [...body.matchAll(/"([^"]+)"/g)]
+    .map((match) => match[1])
+    .filter((name) => !name.includes('*') && !/^[.#]/.test(name));
+}
+
+/** Dockerfile 给 bundle 写的 dependencies 键（那段 node -e 脚本里的 dep('…') 调用） */
+function runnerShippedFromDockerfile(): string[] {
+  return [...readFileSync(DOCKERFILE, 'utf8').matchAll(/dep\('([^']+)'\)/g)]
+    .map((match) => match[1])
+    .sort();
+}
+
+/** 真实目录树的不合规出现处：相对 src 的路径:行号 ← 说明符 */
+function describeOffences(offences: readonly StaticImportOffence[]): string[] {
+  return offences.map(
+    (o) => `${path.relative(SRC, o.file)}:${o.line} ← ${o.specifier}`,
+  );
 }
 
 describe('幽灵依赖守护：夹具（findUndeclaredImports）', () => {
@@ -204,6 +247,77 @@ describe('幽灵依赖守护：声明了包、没声明它的类型（judgeSpeci
   });
 });
 
+describe('幽灵依赖守护：不随镜像安装的包禁静态值 import（findStaticImportsOf）', () => {
+  const OPTIONAL = new Set(['opt-driver', 'vendor/sub']);
+
+  it('21. 值写法的 import → 点名', () => {
+    expect(
+      findStaticImportsOf("import Database from 'opt-driver';", OPTIONAL),
+    ).toEqual(['opt-driver']);
+  });
+
+  it('22. 子路径 import 按包名算 → 点名子路径说明符', () => {
+    expect(
+      findStaticImportsOf("import Database from 'opt-driver/sub';", OPTIONAL),
+    ).toEqual(['opt-driver/sub']);
+  });
+
+  it('23. import type / export type → 无', () => {
+    const fixture =
+      "import type Database from 'opt-driver';\nexport type { X } from 'opt-driver';";
+    expect(findStaticImportsOf(fixture, OPTIONAL)).toEqual([]);
+  });
+
+  it('24. 动态 import 与 require → 无', () => {
+    const fixture =
+      "const m = await import('opt-driver');\nconst n = require('opt-driver');";
+    expect(findStaticImportsOf(fixture, OPTIONAL)).toEqual([]);
+  });
+
+  it('25. 裸 import（副作用导入）是静态的 → 点名', () => {
+    expect(findStaticImportsOf("import 'opt-driver';", OPTIONAL)).toEqual([
+      'opt-driver',
+    ]);
+  });
+
+  it('26. 带子路径的 external 只禁那一个子路径（包本身的其它入口不受影响）', () => {
+    const fixture =
+      "import { x } from 'vendor/sub';\nimport { y } from 'vendor';";
+    expect(findStaticImportsOf(fixture, OPTIONAL)).toEqual(['vendor/sub']);
+  });
+
+  it('27. 集合外的包与相对路径 → 无', () => {
+    const fixture =
+      "import { Injectable } from '@nestjs/common';\nimport { z } from './local';";
+    expect(findStaticImportsOf(fixture, OPTIONAL)).toEqual([]);
+  });
+});
+
+describe('幽灵依赖守护：出现处的形态字段（extractImportSpecifiers）', () => {
+  it('28. 四处出现的形态字段：typeOnly 与 dynamic 各就各位，index 指向起始引号', () => {
+    const source = [
+      "import type { A } from 'typed-pkg';",
+      "export { b } from 're-pkg';",
+      "const m = await import('dyn-pkg');",
+      "import 'side-pkg';",
+    ].join('\n');
+    const sites = extractImportSpecifiers(source);
+    expect(
+      sites.map((site) => [site.specifier, site.typeOnly, site.dynamic]),
+    ).toEqual([
+      ['typed-pkg', true, false],
+      ['re-pkg', false, false],
+      ['dyn-pkg', false, true],
+      ['side-pkg', false, false],
+    ]);
+    for (const site of sites) {
+      expect(
+        source.slice(site.index, site.index + site.specifier.length + 2),
+      ).toBe(`'${site.specifier}'`);
+    }
+  });
+});
+
 describe('幽灵依赖守护：真实目录树', () => {
   it('真实目录树：src 下 import 到的包与它的类型都由服务端 package.json 声明', () => {
     const options = loadCompilerOptions(TSCONFIG);
@@ -228,10 +342,37 @@ describe('幽灵依赖守护：真实目录树', () => {
         '@types/oracledb',
         '@types/mssql',
         '@types/better-sqlite3',
-        '@types/express',
         '@types/qs',
         'mysql2',
       ]),
     );
+  });
+
+  it('真实目录树：不随镜像安装的 external 包在 src 下只许类型 import 或动态加载', () => {
+    // 白名单常量与 Dockerfile 里 bundle 清单的依赖键一致（清单改了常量要跟着改）
+    expect(runnerShippedFromDockerfile()).toEqual([...RUNNER_SHIPPED].sort());
+    const externals = bundleExternals();
+    expect(externals).toEqual(
+      expect.arrayContaining([
+        '@prisma/client',
+        'bcrypt',
+        'class-transformer/storage',
+        'pg',
+        'prisma',
+      ]),
+    );
+    const optional = externals.filter((name) => !RUNNER_SHIPPED.includes(name));
+    expect(optional).toEqual(
+      expect.arrayContaining([
+        'better-sqlite3',
+        'exceljs',
+        'mysql2',
+        'oracledb',
+        'mssql',
+      ]),
+    );
+    expect(
+      describeOffences(scanStaticImportsOf([SRC], new Set(optional))),
+    ).toEqual([]);
   });
 });

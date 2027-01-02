@@ -3,14 +3,20 @@
 // 取 import / export … from '…'、import('…')、require('…')、裸 import '…' 四类
 // 出现处的说明符，按包名查声明集；解析到的声明来源包（不自带类型的包，声明在
 // @types/<包>）同样要在声明集里。真实目录树的文件清单来自 helpers/source-files。
+// 第四条规则（LD 批，台账 P2-2）：不随镜像安装的 external 包在 src 下只许类型
+// import 或动态加载（import() / require()）——静态值 import 一律违规。
 import { readFileSync } from 'node:fs';
 import { isBuiltin } from 'node:module';
 import { listSourceFiles } from './source-files';
 
-/** 一处出现：说明符原文、是否 import type / export type 写法、在剥过注释的文本里的下标 */
+/** 一处出现：说明符原文、是否 import type / export type 写法、是否动态
+ * import('…') / require('…')、在剥过注释的文本里的下标 */
 export interface ImportSite {
   specifier: string;
   typeOnly: boolean;
+  /** 动态 import('…') / require('…') 为 true；import … from / export … from /
+   * 裸 import '…' 为 false */
+  dynamic: boolean;
   /** 说明符的起始下标（起始引号的位置；剥过注释的文本与原文等长，下标通用） */
   index: number;
 }
@@ -199,16 +205,19 @@ function stepString(state: ScanState, char: string, pair: string): ScanStep {
   return code(1);
 }
 
-/** 一处出现处的说明符与位置：三个匹配都以闭合引号收尾，末尾回退闭合引号与说明符即起始引号 */
+/** 一处出现处的说明符与位置：三个匹配都以闭合引号收尾，末尾回退闭合引号、
+ * 说明符与起始引号，下标落在起始引号上（夹具按 index 切出 '说明符' 钉住） */
 function siteOf(
   match: RegExpExecArray,
   group: number,
   typeOnly: boolean,
+  dynamic: boolean,
 ): ImportSite {
   return {
     specifier: match[group],
     typeOnly,
-    index: match.index + match[0].length - match[group].length - 1,
+    dynamic,
+    index: match.index + match[0].length - match[group].length - 2,
   };
 }
 
@@ -217,10 +226,10 @@ export function extractImportSpecifiers(source: string): ImportSite[] {
   const text = stripComments(source);
   return [
     ...[...text.matchAll(FROM_CLAUSE)].map((m) =>
-      siteOf(m, 3, m[1] !== undefined),
+      siteOf(m, 3, m[1] !== undefined, false),
     ),
-    ...[...text.matchAll(CALL_LIKE)].map((m) => siteOf(m, 2, false)),
-    ...[...text.matchAll(BARE_IMPORT)].map((m) => siteOf(m, 2, false)),
+    ...[...text.matchAll(CALL_LIKE)].map((m) => siteOf(m, 2, false, true)),
+    ...[...text.matchAll(BARE_IMPORT)].map((m) => siteOf(m, 2, false, false)),
   ].sort((a, b) => a.index - b.index);
 }
 
@@ -228,6 +237,58 @@ function externalSites(source: string): ImportSite[] {
   return extractImportSpecifiers(source).filter(
     (site) => !isInternalSpecifier(site.specifier),
   );
+}
+
+/** 一处静态值 import：文件、行号、说明符 */
+export interface StaticImportOffence {
+  file: string;
+  line: number;
+  specifier: string;
+}
+
+function staticValueSites(source: string): ImportSite[] {
+  return externalSites(source).filter(
+    (site) => !site.typeOnly && !site.dynamic,
+  );
+}
+
+/** 说明符被 packages 覆盖：整条说明符在集合里，或它的包名在集合里（带子路径的
+ * external 只禁那一个子路径，包本身的其它入口不受影响） */
+function coveredBy(packages: ReadonlySet<string>, specifier: string): boolean {
+  return packages.has(specifier) || packages.has(packageNameOf(specifier));
+}
+
+/** 不带解析器的入口（供夹具）：静态值 import 里被 packages 覆盖的说明符（去重、
+ * 按出现次序） */
+export function findStaticImportsOf(
+  source: string,
+  packages: ReadonlySet<string>,
+): string[] {
+  return [
+    ...new Set(
+      staticValueSites(source)
+        .filter((site) => coveredBy(packages, site.specifier))
+        .map((site) => site.specifier),
+    ),
+  ];
+}
+
+/** 扫描 roots 下的源码文件：静态值 import 了 packages 里任一个包的出现处 */
+export function scanStaticImportsOf(
+  roots: string[],
+  packages: ReadonlySet<string>,
+  skipFiles: string[] = [],
+): StaticImportOffence[] {
+  return listSourceFiles(roots, skipFiles).flatMap((file) => {
+    const source = readFileSync(file, 'utf8');
+    return staticValueSites(source)
+      .filter((site) => coveredBy(packages, site.specifier))
+      .map((site) => ({
+        file,
+        line: lineOf(source, site.index),
+        specifier: site.specifier,
+      }));
+  });
 }
 
 /**

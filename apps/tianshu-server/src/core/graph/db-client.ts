@@ -2,17 +2,17 @@
 // ——自带类型的 mysql2 声明包本身；不自带类型的 pg/oracledb/mssql/better-sqlite3
 // 连同 @types/pg / @types/oracledb / @types/mssql / @types/better-sqlite3 一起声明。
 // pg 是运行时依赖，mysql2/oracledb/mssql 只作类型依赖在 devDependencies，
-// better-sqlite3 经 @langchain/langgraph-checkpoint-sqlite 传递而来。Docker
-// builder 工作区集不含 desktop，靠桌面端依赖提升的包（含这些 @types/*）镜像里
-// 装不到。LD 批起没有 vendor-decls 的 any 声明，本文件不需要整文件豁免——仅
-// require-await 留一条逐行豁免（见 querySqlite）。
+// better-sqlite3 是服务端 dependencies（非镜像的 --omit=dev 部署里 sqlite 节点可用；
+// 镜像 runner 装的是 bundle 白名单、不含它——所以本文件对它只做类型 import 与
+// 按需动态 import，启动路径不碰驱动）。LD 批起没有 vendor-decls 的 any 声明，
+// 本文件不需要整文件豁免。
 // electron/domains/ai/orchestration/db-client.ts
 /**
  * 自 mirror electron/domains/ai/orchestration/db-client.ts 直摘（GA-T4）。
- * 零逻辑改动：better-sqlite3（静态）与 pg/mysql2/oracledb/mssql（懒加载）
- * ——pg 随 runner 安装（在 bundle package.json 白名单里）；mysql2/oracledb/
- * mssql 只为类型声明、运行时不随镜像（见文件头）；镜像里没装的驱动（sqlite
- * 引擎节点与未随镜像的 C-S 驱动节点）报 db 系失败码（驱动按需安装后即通）；
+ * 与桌面孪生逐行同构（漂移对 graph-db-client）：五个驱动全部懒加载——pg
+ * 随 runner 安装（在 bundle package.json 白名单里）；mysql2/oracledb/mssql/
+ * better-sqlite3 不随镜像（见文件头）；镜像里没装的驱动（sqlite 引擎节点与未随
+ * 镜像的 C-S 驱动节点）报 db 系失败码（驱动按需安装后即通）；
  * NodeContext 类型自 ./graph-executor 引（type-only，环安全）。
  */
 /**
@@ -25,7 +25,7 @@
  * 绑定，任一行失败整体回滚，输出总 affectedRows。
  */
 import path from 'node:path';
-import Database from 'better-sqlite3';
+import type Database from 'better-sqlite3';
 import type { NodeContext } from './graph-executor';
 
 export type DbEngine = 'sqlite' | 'postgres' | 'mysql' | 'oracle' | 'sqlserver';
@@ -115,7 +115,7 @@ export async function runDatabaseQuery(
 /** 批量模式：同一 SQL 逐行绑定，事务包裹，失败回滚并报错 */
 async function runBatch(params: DbQueryParams): Promise<DbQueryResult> {
   if (params.engine === 'sqlite') {
-    const db = openSqlite(params);
+    const db = await openSqlite(params);
     try {
       const run = db.transaction((rows: string[][]) => {
         const stmt = db.prepare(params.sql);
@@ -302,7 +302,8 @@ function wrapDbError(e: unknown): DbError {
   );
 }
 
-function openSqlite(params: DbQueryParams): Database.Database {
+/** SQLite 文件落点：限工作空间内文件（复用执行器授权边界语义） */
+function sqliteTarget(params: DbQueryParams): string {
   const ws = params.ctx.workspacePath;
   if (!ws) {
     throw new DbError(
@@ -318,8 +319,23 @@ function openSqlite(params: DbQueryParams): Database.Database {
       `SQLite 文件路径越界: ${params.sqlitePath}`,
     );
   }
+  return resolved;
+}
+
+/** 懒加载拿到的模块形态随加载器而异：Node 与 esbuild 给带 default 的命名空间，
+ * 桌面端测试环境（vite-node）对只有 default 的 CJS 模块直接给导出值——两种都认 */
+function sqliteDriver(mod: unknown): typeof Database {
+  const candidate = (mod as { default?: unknown }).default ?? mod;
+  return candidate as typeof Database;
+}
+
+/** 按需打开：驱动只在真正执行 sqlite 节点时才加载——镜像 runner 不装它，
+ * 启动路径不碰驱动；缺席时在下列出 db_connect_failed */
+async function openSqlite(params: DbQueryParams): Promise<Database.Database> {
+  const resolved = sqliteTarget(params);
   try {
-    return new Database(resolved);
+    const Sqlite = sqliteDriver(await import('better-sqlite3'));
+    return new Sqlite(resolved);
   } catch (e) {
     throw new DbError(
       'db_connect_failed',
@@ -335,9 +351,8 @@ function openSqlite(params: DbQueryParams): Database.Database {
 const toSqliteValue = (value: string | number | boolean): string | number =>
   typeof value === 'boolean' ? (value ? 1 : 0) : value;
 
-// eslint-disable-next-line @typescript-eslint/require-await -- 与桌面同名文件逐行同构（漂移对 graph-db-client）：调用面 await 形态保持，函数体全同步
 async function querySqlite(params: DbQueryParams): Promise<DbQueryResult> {
-  const db = openSqlite(params);
+  const db = await openSqlite(params);
   try {
     const stmt = db.prepare(params.sql);
     if (stmt.reader) {

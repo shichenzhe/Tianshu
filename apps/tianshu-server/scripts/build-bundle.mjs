@@ -56,9 +56,11 @@ const result = await build({
     //    改为由服务端 package.json 自己声明（mysql2 / pdf-parse / mammoth
     //    自带类型，声明包本身；oracledb / mssql 与下方 pg 同款不自带类型、
     //    连同 @types/* 一起声明），运行时语义不变。better-sqlite3 同样已由
-    //    服务端 package.json 声明（db-client.ts 静态 import，进 dependencies；
-    //    类型 @types/better-sqlite3），运行时仍不随镜像：留在 external，
-    //    runner 装的 bundle 白名单清单里没有它。external 保运行时惰性
+    //    服务端 package.json 声明（进 dependencies；类型 @types/better-sqlite3），
+    //    但运行时不随镜像：留在 external，runner 装的 bundle 白名单清单里
+    //    没有它——所以 db-client.ts 对它只做类型 import 与按需动态 import；
+    //    静态 import 它会让服务端启动即崩，幽灵依赖守护
+    //    （test/declared-imports.spec.ts 第四条规则）钉住这一类。external 保运行时惰性
     //    语义=旧镜像行为：对应节点/能力被用到才 require，不用不炸。全集经
     //    dist 产物 require 扫描收口（2026-11-09），新增动态 require 包时同规则补此处）——
     "exceljs",

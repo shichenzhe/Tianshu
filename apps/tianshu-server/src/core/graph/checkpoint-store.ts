@@ -34,8 +34,8 @@
  * 成功后调用——checkpoint thread + run-assets/{runId} 外置目录，全程
  * 吞错记 warn。
  */
-// typed-lint（LD 批，台账 P2-2）：better-sqlite3 经 @langchain/langgraph-checkpoint-sqlite
-// 传递而来、类型 @types/better-sqlite3 由服务端 devDependencies 自己声明；LD 批起
+// typed-lint（LD 批，台账 P2-2）：better-sqlite3 与它的类型 @types/better-sqlite3 由服务端 package.json
+// 自己声明；LD 批起
 // 没有 vendor-decls 的 any 声明——require 懒加载三行与 require-await 逐行豁免（理由见各指令行）
 import { mkdirSync } from 'node:fs';
 import { existsSync } from 'node:fs';

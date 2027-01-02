@@ -34,8 +34,9 @@
  * 成功后调用——checkpoint thread + run-assets/{runId} 外置目录，全程
  * 吞错记 warn。
  */
-// typed-lint：驱动的真实类型来自根安装（lock 全量）；LD 批起没有 vendor-decls
-// 的 any 声明——require 懒加载三行与 require-await 逐行豁免，理由见各指令行
+// typed-lint（LD 批，台账 P2-2）：better-sqlite3 经 @langchain/langgraph-checkpoint-sqlite
+// 传递而来、类型 @types/better-sqlite3 由服务端 devDependencies 自己声明；LD 批起
+// 没有 vendor-decls 的 any 声明——require 懒加载三行与 require-await 逐行豁免（理由见各指令行）
 import { mkdirSync } from 'node:fs';
 import { existsSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
@@ -43,10 +44,11 @@ import { dirname, join } from 'node:path';
 import { Logger } from '@nestjs/common';
 import { graphExecutorRuntime } from './executor-runtime';
 import type DatabaseType from 'better-sqlite3';
-// F-5 备案：better-sqlite3 无自带 .d.ts，本行类型解析依赖根 node_modules
-// @types/better-sqlite3（desktop devDep 提升）+ tsconfig noImplicitAny:false
-// （缺席侧如 Docker builder 树静默 any 而非 TS7016）——未来收紧该开关时
-// Docker 构建需先补 @types 随行。
+// F-5：better-sqlite3 无自带 .d.ts，上行类型解析依赖 @types/better-sqlite3
+// ——LD 批起由服务端 devDependencies 自己声明，Docker builder 同样装得到
+// （此前靠 desktop devDep 提升、镜像 context 无 desktop）；tsconfig
+// noImplicitAny:false 下缺 @types 仍静默 any 而非 TS7016——未来收紧该
+// 开关时缺席即硬错。
 import type { SqliteSaver } from '@langchain/langgraph-checkpoint-sqlite';
 
 const logger = new Logger('checkpoint-store');

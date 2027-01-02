@@ -1,13 +1,15 @@
-// typed-lint 现状（LD 批，台账 P2-2）：驱动的真实类型来自根安装（lock 全量，
-// Docker builder 也是全量 npm ci）；LD 批起没有 vendor-decls 的 any 声明，
-// 本文件不需要整文件豁免——仅 require-await 留一条逐行豁免（见 querySqlite）。
+// typed-lint 现状（LD 批，台账 P2-2）：驱动的类型由服务端 package.json 自己声明
+// （pg 运行时依赖；mysql2/oracledb/mssql 只作类型依赖在 devDependencies——Docker
+// builder 工作区集不含 desktop，靠桌面依赖提升的包镜像里装不到）；LD 批起没有
+// vendor-decls 的 any 声明，本文件不需要整文件豁免——仅 require-await 留一条
+// 逐行豁免（见 querySqlite）。
 // electron/domains/ai/orchestration/db-client.ts
 /**
  * 自 mirror electron/domains/ai/orchestration/db-client.ts 直摘（GA-T4）。
  * 零逻辑改动：better-sqlite3（静态）与 pg/mysql2/oracledb/mssql（懒加载）
- * 均未安装于 server——类型经根安装解析（见文件头），运行时 sqlite/C-S 引擎
- * 节点报 db 系失败码（驱动按需安装后即通）；NodeContext 类型自
- * ./graph-executor 引（type-only，环安全）。
+ * ——pg 是服务端运行时依赖，mysql2/oracledb/mssql 只为类型声明、运行时不随
+ * 镜像（见文件头）；运行时 sqlite/C-S 引擎节点报 db 系失败码（驱动按需
+ * 安装后即通）；NodeContext 类型自 ./graph-executor 引（type-only，环安全）。
  */
 /**
  * 数据库查询（database 节点后端）：五种引擎统一 (sql, params) →

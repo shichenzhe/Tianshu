@@ -51,8 +51,11 @@ const result = await build({
     "bcrypt/*",
     // —— 幽灵可选依赖（源码动态 require 但未在 server package.json 声明
     //    ——desktop 的依赖靠 workspace 提升侥幸；镜像 context 无 desktop
-    //    必失败。external 保运行时惰性语义=旧镜像行为：对应节点/能力被
-    //    用到才 require，不用不炸。全集经 dist 产物 require 扫描收口
+    //    必失败。exceljs / nodemailer / wx-server-sdk 至今仍如此；LD 批
+    //    （台账 P2-2）起 pdf-parse / mammoth 与下方 mysql2 / oracledb /
+    //    mssql 改为只作类型依赖、由服务端 package.json 自己声明，运行时
+    //    语义不变。external 保运行时惰性语义=旧镜像行为：对应节点/能力
+    //    被用到才 require，不用不炸。全集经 dist 产物 require 扫描收口
     //    （2026-11-09），新增动态 require 包时同规则补此处）——
     "exceljs",
     "nodemailer",

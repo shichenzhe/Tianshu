@@ -1,6 +1,6 @@
 # apps/tianshu-server/Dockerfile
 # monorepo 根 context 构建（docker build -f apps/tianshu-server/Dockerfile .）：
-# builder 全量 npm ci（lock 钉死）→ prisma generate（先于 build，TS 类型依赖）
+# builder 全量 npm ci（lock 钉死，不省 dev）→ prisma generate（先于 build，TS 类型依赖）
 # → 三包 build → 组装 vendor 内嵌 bundle（@tianshu/* → file:./vendors/*）。
 # 六坑处置见 docs/superpowers/specs/2026-10-31-server-docker-deploy-design.md
 # （坑 1「apk 工具链编过 node-pty」已随 --ignore-scripts 免编译整行移除，
@@ -12,6 +12,10 @@ COPY package.json package-lock.json ./
 COPY packages/tianshu-protocol/package.json packages/tianshu-protocol/
 COPY packages/tianshu-core/package.json packages/tianshu-core/
 COPY apps/tianshu-server/package.json apps/tianshu-server/
+# builder 的工作区集 = 根 + 两共享包 + server（无 desktop：.dockerignore 排除）
+# ——服务端源码 import 到的包（含只为类型而装的）必须由
+# apps/tianshu-server/package.json 自己声明，靠桌面依赖提升的包这里装不到、
+# nest build 报 TS2307（LD 批，台账 P2-2；守护测试 test/declared-imports.spec.ts）
 # 镜像内 npm 10 无 allowScripts 门禁（那系宿主 npm 11 机制），脚本本会全跑；
 # `npm ci --ignore-scripts` 连根 package.json postinstall 的
 # `electron-builder install-app-deps` 一并免掉——否则 better-sqlite3 会按

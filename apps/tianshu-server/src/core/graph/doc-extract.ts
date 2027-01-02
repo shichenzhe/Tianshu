@@ -1,12 +1,13 @@
-// typed-lint 现状（LD 批，台账 P2-2）：驱动的真实类型来自根安装（lock 全量，
-// Docker builder 也是全量 npm ci）；LD 批起没有 vendor-decls 的 any 声明，
-// 本文件零违规、不需要任何豁免。
+// typed-lint 现状（LD 批，台账 P2-2）：pdf-parse/mammoth 的类型由服务端
+// package.json 自己声明（只作类型依赖在 devDependencies，运行时不随镜像——
+// Docker builder 工作区集不含 desktop，靠桌面依赖提升的包镜像里装不到）；
+// LD 批起没有 vendor-decls 的 any 声明，本文件零违规、不需要任何豁免。
 // electron/domains/ai/orchestration/doc-extract.ts
 /**
  * 自 mirror electron/domains/ai/orchestration/doc-extract.ts 直摘（GA-T4
  * 闭包随行件——executor docExtract 节点动态引用；spec §3.4 原列「按需
  * 后续」排除，因 executor 引用无法缺席而随行）。零逻辑改动；pdf-parse/
- * mammoth 懒加载且 server 未安装（类型经根安装解析，见文件头）——
+ * mammoth 懒加载、只为类型声明（见文件头），运行时不随镜像——
  * txt/md 等纯文本提取可用，pdf/docx 未装驱动时报节点失败。
  */
 /**

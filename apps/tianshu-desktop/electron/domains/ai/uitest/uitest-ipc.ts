@@ -230,10 +230,27 @@ function logBinaryResolution(resolution: BinaryResolution): void {
   }
 }
 
+/** 在途的解析（台账 P3-277）：录制器（RecorderHost）与测试宿主（UitestHost）
+ *  冷缓存并发首启时共用同一次解析——UitestHost 有 launchPromise 去重、
+ *  RecorderHost 没有，两边同时首启原先各下载一份、归位清场交错。落定即清
+ *  （finally）；不缓存落定结果——缓存好不好由 binary-resolver 每次现判
+ *  （缓存判坏后的自愈要在下一次解析里生效）。 */
+let inflightResolution: Promise<BinaryResolution> | null = null;
+
 /** chromium 解析闭包（UitestHost.resolveBinary 注入）：cached/downloaded 直
  *  用，降级系统 Edge 记 warn、downloaded 记 info（见 logBinaryResolution）。
- *  导出供单测钉住 warn / info 分支（vector-index toUnpackedIfPresent 先例）。 */
-export async function resolveBinaryForHost(): Promise<BinaryResolution> {
+ *  在途共享：上一次解析还没落定时再调用，拿到的是同一个 promise（见
+ *  inflightResolution）。导出供单测钉住 warn / info 分支
+ *  （vector-index toUnpackedIfPresent 先例）。 */
+export function resolveBinaryForHost(): Promise<BinaryResolution> {
+  inflightResolution ??= resolveAndLogBinary().finally(() => {
+    inflightResolution = null;
+  });
+  return inflightResolution;
+}
+
+/** 解析 + 留痕（原 resolveBinaryForHost 函数体；在途共享登记在其外） */
+async function resolveAndLogBinary(): Promise<BinaryResolution> {
   const resolution = await resolveChromiumBinary({
     browsersJson: readChromiumRevision(),
     platform: process.platform,

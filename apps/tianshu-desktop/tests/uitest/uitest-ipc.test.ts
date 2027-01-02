@@ -1513,6 +1513,79 @@ describe("chromium 二进制解析装配", () => {
     expect(logMock.info).toHaveBeenCalledTimes(1);
     expect(logMock.info.mock.calls[0][0]).toContain("判坏");
   });
+
+  it("resolveBinaryForHost：在途共享——并发两次只解析一次、同一份结果、留痕一次（冷缓存首启录制器与测试宿主并发）", async () => {
+    // 台账 P3-277：UitestHost 有 launchPromise 去重、RecorderHost 没有——
+    // 两边同时首启原先各下载一份、归位清场交错
+    let release!: (r: {
+      executablePath: string | null;
+      channel: string | null;
+      source: "cached" | "downloaded" | "channel";
+    }) => void;
+    resolveChromiumBinaryMock.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    );
+
+    const first = resolveBinaryForHost();
+    const second = resolveBinaryForHost();
+    // 第二次调用发起时第一次还没落定——不该再解析一遍
+    expect(resolveChromiumBinaryMock).toHaveBeenCalledTimes(1);
+    release({
+      executablePath: "C:/chromium-1255/chrome.exe",
+      channel: null,
+      source: "downloaded",
+    });
+
+    const [a, b] = await Promise.all([first, second]);
+
+    expect(a).toBe(b);
+    expect(a.source).toBe("downloaded");
+    expect(resolveChromiumBinaryMock).toHaveBeenCalledTimes(1);
+    // 留痕跟着解析走、不跟着调用方走
+    expect(logMock.info).toHaveBeenCalledTimes(1);
+  });
+
+  it("resolveBinaryForHost：落定后不缓存——下一次调用重新解析（缓存判坏后的自愈要在下一次解析里生效）", async () => {
+    resolveChromiumBinaryMock.mockResolvedValueOnce({
+      executablePath: "C:/chromium-1255/chrome.exe",
+      channel: null,
+      source: "cached",
+    });
+    await resolveBinaryForHost();
+    resolveChromiumBinaryMock.mockResolvedValueOnce({
+      executablePath: null,
+      channel: "msedge",
+      source: "channel",
+    });
+
+    const again = await resolveBinaryForHost();
+
+    expect(resolveChromiumBinaryMock).toHaveBeenCalledTimes(2);
+    expect(again.source).toBe("channel");
+  });
+
+  it("resolveBinaryForHost：那一次解析抛错——两个等待者都收到拒绝、在途登记清掉（下一次照常发起）", async () => {
+    resolveChromiumBinaryMock.mockRejectedValueOnce(new Error("boom"));
+
+    const first = resolveBinaryForHost();
+    const second = resolveBinaryForHost();
+    await expect(first).rejects.toThrow("boom");
+    await expect(second).rejects.toThrow("boom");
+    expect(resolveChromiumBinaryMock).toHaveBeenCalledTimes(1);
+
+    resolveChromiumBinaryMock.mockResolvedValueOnce({
+      executablePath: "C:/chromium-1255/chrome.exe",
+      channel: null,
+      source: "cached",
+    });
+    await expect(resolveBinaryForHost()).resolves.toMatchObject({
+      source: "cached",
+    });
+    expect(resolveChromiumBinaryMock).toHaveBeenCalledTimes(2);
+  });
 });
 
 /** 二期 T4 重放观察流：runCase observe 参（缺省 true）与 replayCase 直调

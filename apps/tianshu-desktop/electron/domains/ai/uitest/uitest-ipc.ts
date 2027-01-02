@@ -98,6 +98,7 @@ import {
   parseSteps,
   runTestSteps,
   stepsHaveAiExpect,
+  stepsUseFrames,
   type PlaywrightPageLike,
   type UitestCaseConfig,
   type UitestNetMock,
@@ -106,7 +107,7 @@ import {
   type UitestUploadPickResult,
   type VisualContext,
 } from "@tianshu/core";
-import { ENDPOINTS } from "@tianshu/protocol";
+import { ENDPOINTS, UITEST_FRAMES_CAPABILITY } from "@tianshu/protocol";
 import { handleUser } from "../../../commons/ipc-user";
 import Log from "../../../commons/Log";
 import prisma from "../../../commons/prisma-client";
@@ -588,6 +589,33 @@ function requireCentralData<T>(
     );
   }
   return wire.data as T;
+}
+
+/** FG 批（混版本能力门控，台账 P2-9）发布口守卫：带 frames 的用例发出前，
+ *  确认目标服务端认得 frames——旧服务端 / 陈旧 core dist 会把 frames 静默
+ *  剥掉、步骤落到主 frame，可能假绿。能力恒经 GET info 现取、不读连接
+ *  注册表：直连传输的能力清单来自后台 SSE 的首帧，与首个请求并发——空闲
+ *  连接此刻注册表里可能还是空的，会把「还没协商」误判成「不支持」。
+ *  fail-closed：请求失败原样上抛；回包不成形（缺 capabilities / 不是数组）
+ *  或清单里没有 uitestFrames 一律按不支持抛——宁可不发（拒绝可见），不冒
+ *  假绿。调用方保证调用点在凭据上传之前（拒发不留孤儿凭据 blob） */
+async function assertTargetKeepsFrames(
+  registry: ConnectionRegistry,
+  connId: string,
+): Promise<void> {
+  const info = requireCentralData<{ capabilities?: unknown } | null>(
+    await registry.request(connId, "GET", ENDPOINTS.info),
+    "能力协商",
+  );
+  const capabilities = info?.capabilities;
+  if (
+    !Array.isArray(capabilities) ||
+    !capabilities.includes(UITEST_FRAMES_CAPABILITY)
+  ) {
+    throw new Error(
+      "当前服务端不支持 frame 定位（步骤的 frames）——请先升级服务端（或重建其 @tianshu/core）再发布这个用例",
+    );
+  }
 }
 
 /** 团队凭据对齐账本（R83 对照值不落库——计划裁定「对齐即时比对，避免
@@ -1813,7 +1841,8 @@ export function registerUitestIpc(
    *  永久拒发——legacy 登录态不可携带，R85 文案引导重录铸凭据；
    *  credentialId 用例 carry=false 维持 R62 拒发；空 baseUrl → R62；AI
    *  判定批 4（AJ30）导出闸——含 loop/branch 子步遍历里 ai 断言步缺
-   *  prompt 拒发，三处守之一）→ 携带流（缺省 carry=true）：
+   *  prompt 拒发，三处守之一）→ FG 批混版本门控（带 frames 才 GET info
+   *  现取能力，缺 uitestFrames 拒发）→ 携带流（缺省 carry=true）：
    *  getCredentialPlaintext 解封 → vault/upload 上传（名字=
    *  teamCredentialName ?? 本地凭据名——按名 upsert 团队侧）→ publish
    *  载荷 +credentialRef；无凭据用例载荷恰六字段（configJson 为 EN1
@@ -1900,6 +1929,12 @@ export function registerUitestIpc(
       }
       const gateError = aiPromptGate(gateSteps);
       if (gateError !== null) throw new Error(gateError);
+      // FG 批（混版本能力门控，台账 P2-9）：带 frames 的用例先向目标服务端
+      // 现取能力、不认得就拒发（见上方 assertTargetKeepsFrames）；放在凭据
+      // 上传之前——拒发不留孤儿凭据 blob；不带 frames 零额外请求
+      if (stepsUseFrames(gateSteps)) {
+        await assertTargetKeepsFrames(registry, connId);
+      }
       let credentialRef: string | undefined;
       if (row.credentialId !== null) {
         const plaintext = await UitestRepo.getCredentialPlaintext(

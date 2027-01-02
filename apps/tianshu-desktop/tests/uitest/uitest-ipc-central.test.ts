@@ -6,6 +6,9 @@
  *   直传——EN1 工程版批 1；凭据/登录态字段永不外发），remote 失败本地
  *   不动（先远端后本地，半写窗口为零），成功后
  *   attachCentral 回填 centralId；
+ * - 发布口 FG 混版本门控（台账 P2-9）：带 frames 的用例才 GET info 现取
+ *   能力，缺 uitestFrames / 请求失败 / 回包不成形一律拒发（fail-closed），
+ *   不带 frames 零额外请求；
  * - 拉取（R68 幂等双用途）：remote get 全量 → upsertCentralCache 新建/
  *   刷新两分支（真装配：真 repo + mock prisma，断言落库入参）；
  * - 同步（R67/R68）：本地行查 centralId（无 → 拒且 remote 未被调）→
@@ -387,6 +390,113 @@ describe("uitest:casePublishToTeam 发布编排（R61/R62/R73）", () => {
       }),
     ).rejects.toThrow("步骤快照解析失败");
     expect(remoteRequest).not.toHaveBeenCalled();
+    expect(prismaStub.testCase.update).not.toHaveBeenCalled();
+  });
+
+  // FG 批（混版本能力门控，台账 P2-9，spec 2027-01-02-uitest-frames-capability-
+  // gate §5.4）：带 frames 的用例只发给上报 uitestFrames 的服务端——旧服务
+  // 端或陈旧 core dist 会把 frames 静默剥掉、步骤落到主 frame，可能假绿。
+  // 能力现取（GET info）不读连接注册表：直连传输的能力清单来自后台 SSE
+  // 首帧，空闲连接此刻注册表里可能还是空的（本文件的注册表替身只有
+  // request 一个口——读 list 即炸）。
+  const FRAMES_STEPS_JSON =
+    '[{"kind":"goto","url":"/"},{"kind":"act","action":"click","locators":[{"by":"css","selector":"#a"}],"frames":[[{"by":"css","selector":"iframe"}]]}]';
+
+  it("FG 混版本门控：带 frames + 服务端没上报 uitestFrames → 拒发：只发了一次 GET info，零凭据上传、零发布、本地不写", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue(
+      makeCaseRow({ stepsJson: FRAMES_STEPS_JSON, credentialId: 66 }),
+    );
+    remoteRequest.mockResolvedValue(
+      OK_ENVELOPE({ capabilities: ["chat", "caseLibrary"] }),
+    );
+
+    await expect(
+      handler("uitest:casePublishToTeam")(undefined, UID, {
+        caseId: 5,
+        connId: "c1",
+      }),
+    ).rejects.toThrow("当前服务端不支持 frame 定位");
+    // 带 credentialId 的用例被拒时只走到 GET info——凭据解封/上传都没发生
+    // （拒发不留孤儿凭据 blob），本地不写
+    expect(remoteRequest).toHaveBeenCalledTimes(1);
+    expect(remoteRequest).toHaveBeenCalledWith("c1", "GET", "info");
+    expect(prismaStub.testCase.update).not.toHaveBeenCalled();
+  });
+
+  it("FG 混版本门控：带 frames + 服务端上报了 → 照发：GET info 先于发布", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue(
+      makeCaseRow({ stepsJson: FRAMES_STEPS_JSON }),
+    );
+    prismaStub.testCase.update.mockResolvedValue(
+      makeCaseRow({ centralId: "ct-1" }),
+    );
+    remoteRequest
+      .mockResolvedValueOnce(OK_ENVELOPE({ capabilities: ["uitestFrames"] }))
+      .mockResolvedValueOnce(OK_ENVELOPE({ id: "ct-1", version: 1 }));
+
+    const result = (await handler("uitest:casePublishToTeam")(undefined, UID, {
+      caseId: 5,
+      connId: "c1",
+    })) as { centralId: string; version: number };
+
+    // 现取能力先于发布：恰两次 remote 调用、次序固定
+    expect(remoteRequest.mock.calls.map((c) => c[2])).toEqual([
+      "info",
+      "case-library/publish",
+    ]);
+    expect(result).toEqual({ centralId: "ct-1", version: 1 });
+  });
+
+  it("FG 混版本门控：frames 空数组 / 不带 frames → 不发 GET info", async () => {
+    prismaStub.testCase.update.mockResolvedValue(
+      makeCaseRow({ centralId: "ct-1" }),
+    );
+    remoteRequest.mockResolvedValue(OK_ENVELOPE({ id: "ct-1", version: 1 }));
+    const stepsJsonList = [
+      // 空数组 = 主 frame，不算用到 frames
+      '[{"kind":"act","action":"click","locators":[{"by":"css","selector":"#a"}],"frames":[]}]',
+      makeCaseRow().stepsJson,
+    ];
+    for (const stepsJson of stepsJsonList) {
+      prismaStub.testCase.findFirst.mockResolvedValue(
+        makeCaseRow({ stepsJson }),
+      );
+      const callsBefore = remoteRequest.mock.calls.length;
+
+      await handler("uitest:casePublishToTeam")(undefined, UID, {
+        caseId: 5,
+        connId: "c1",
+      });
+
+      expect(
+        remoteRequest.mock.calls.slice(callsBefore).map((c) => c[2]),
+      ).toEqual(["case-library/publish"]);
+    }
+  });
+
+  it("FG 混版本门控：GET info 失败或回包不成形 → 同样拒发（fail-closed）", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue(
+      makeCaseRow({ stepsJson: FRAMES_STEPS_JSON }),
+    );
+    // 回包成形但没有 capabilities（旧 server / 中间层回的别的形状）→ 按
+    // 不支持处理
+    remoteRequest.mockResolvedValueOnce(OK_ENVELOPE({}));
+    await expect(
+      handler("uitest:casePublishToTeam")(undefined, UID, {
+        caseId: 5,
+        connId: "c1",
+      }),
+    ).rejects.toThrow("当前服务端不支持 frame 定位");
+    // 请求本身失败（连接断 / 超时）→ 原样透传，不猜能力
+    remoteRequest.mockRejectedValueOnce(new Error("ECONNREFUSED"));
+    await expect(
+      handler("uitest:casePublishToTeam")(undefined, UID, {
+        caseId: 5,
+        connId: "c1",
+      }),
+    ).rejects.toThrow("ECONNREFUSED");
+    // 两次都只走到 GET info：零发布调用、本地不写
+    expect(remoteRequest.mock.calls.map((c) => c[2])).toEqual(["info", "info"]);
     expect(prismaStub.testCase.update).not.toHaveBeenCalled();
   });
 });

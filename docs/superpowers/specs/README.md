@@ -51,6 +51,7 @@
 | PC | 合并后清欠小批（2027-01-02）：执行位断言经 chmod 桩的调用记录判（PC1，台账 P3-278）/ 桌面解析入口在途共享（PC2，台账 P3-277）/ `DB_STEP_ROW` 夹具补齐复核两列（PC3，台账 P3-269 ③）/ `graph-library` 段数旧注释订正（PC4，台账 P3-274 的注释一项）。执行期记录在 spec §8 与计划末尾的「执行期勘误」 | 01-02-post-merge-cleanups(-design)；计划 ../plans/01-02-post-merge-cleanups |
 | FG | 混版本能力门控（2027-01-02，台账 P2-9）：带 frames 的用例只交给认得 frames 的执行端——能力项 `uitestFrames` 按运行时 core 实况上报（无头端特征探测 + 执行器守卫）/ 桌面发布口 `GET info` 现取门控 / 团队面四入口经 `useFramesGate` 门控（详情读不到时 fail-closed，404 除外）。执行期记录在 spec §8 与计划末尾的「执行期勘误」 | 01-02-uitest-frames-capability-gate(-design)；计划 ../plans/01-02-uitest-frames-capability-gate |
 | LD | 服务端 typed-lint 豁免清偿（2027-01-02，台账 P2-2）：512 → 32、余下的全是带理由的单行豁免——豁免指令守护 / 测试面两条规则归位 + lint `--max-warnings 0` / 幽灵依赖守护（四条规则）+ 服务端自己声明 import 到的包与类型；随批修掉镜像启动路径的两处存量阻塞（SQLite 驱动按需加载、`playwright-core` 外置随 runner 安装，spec §5.8）。执行期记录在 spec §5.7–§5.8、§8 与计划末尾的「执行期勘误」 | 01-02-server-typed-lint-suppressions(-design)；计划 ../plans/01-02-server-typed-lint-suppressions |
+| LS | LD 清欠小扫（2027-01-02，台账 P3-282…P3-287 与 P2-20 (b)）：过滤器改走 Nest `Logger`（`HttpException` 记 warn、其余经 `inspect` 记 error）、数据库节点「驱动没装 / 连不上」的失败码在批量路径上与单语句对称（`db_connect_failed`，两端孪生）、bundle 末行的 sourcemap 地址改对、豁免守护的行正则去掉行尾锚点、Playwright 三处钉变成断言、镜像启动冒烟命令 `npm run smoke:image`（本机没有 docker 时模拟容器启动路径的前半段）。执行期记录在 spec §6 与计划末尾的「执行期勘误」 | 01-02-ld-sweep(-design)；计划 ../plans/01-02-ld-sweep |
 
 ## R 编号分段索引
 

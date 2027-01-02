@@ -21,6 +21,10 @@ npm run test
 # Lint
 npm run lint
 
+# 镜像启动冒烟（本机没有 docker 时模拟容器启动路径的前半段，见下「镜像启动冒烟」节）
+npm run smoke:image                  # 完整跑：先 npm run build 再打 bundle，约 3–4 分钟
+npm run smoke:image -- --skip-build  # 用现有 dist/，约 15 秒；--block <包>[,<包>…] 额外拦掉若干包（反向演示）
+
 # Prisma
 npm run prisma:generate   # 生成客户端
 npm run prisma:reset      # 重建 SQLite + seed 初始 admin
@@ -47,7 +51,7 @@ npm run prisma:generate:ra # relay-admin 独立库 client 生成（--schema pris
   - `config/` - config.yml 加载（configuration.ts）与各段配置实体
   - `database/` - PrismaModule/PrismaService
   - `log/` - Winston 按日轮转日志工厂
-  - `web/` - ResponseInterceptor（统一包装）、HttpExceptionFilter、请求日志/JSON 序列化拦截器、management/（health + metrics）
+  - `web/` - ResponseInterceptor（统一包装）、HttpExceptionFilter（`@Catch()` 兜底：`HttpException` 含业务异常记 `warn`、其余经 `inspect` 记 `error`——堆栈 / `[cause]` / 可枚举属性都在；响应约定不变——401 之外一律 HTTP 200 + 业务码，`ErrorCodeFactory.get`）、请求日志/JSON 序列化拦截器、management/（health + metrics）
   - `query/` - QueryFilter/QueryResult 通用列表查询
   - `entity/` - StandardEntity（审计字段）、OperateContext/Operator
   - `exception/` - BusinessException + ErrorCode 枚举与工厂
@@ -190,8 +194,62 @@ Fastify → JwtAuthGuard/RolesGuard → 拦截器前置（RequestLogger 等）�
   同时加进 `Dockerfile` 的 bundle 白名单（守护常量 `RUNNER_SHIPPED` 与 Dockerfile 文本
   互检；`MUST_BE_EXTERNAL` 钉住必须外置的条目）。
 - **本机没有 docker、CI 没有镜像构建步骤**：动了镜像布局（`Dockerfile` /
-  `scripts/build-bundle.mjs` / 启动路径上的 import）之后，要在有 docker 的机器上
-  `docker build` 并启动容器到 `/actuator/health` 通过（台账 P2-20）。
+  `scripts/build-bundle.mjs` / 启动路径上的 import）之后，先跑 `npm run smoke:image`
+  （下一节），再在有 docker 的机器上 `docker build` 并启动容器到 `/actuator/health`
+  通过（台账 P2-20 (a)）。
+
+## 镜像启动冒烟 `npm run smoke:image`（LS 批，2027-01-02，台账 P2-20 (b)）
+
+- **它替代什么**：LD 批的两处镜像启动阻塞（SQLite 驱动静态加载、`playwright-core` 被
+  打进 bundle）本机与 CI 全绿、只有真镜像会红，各存活一到五周。这条命令在没有
+  docker 的开发机上把容器启动路径的**前半段**走一遍——`scripts/smoke-image.mjs`：
+  `npm run build` → `node scripts/build-bundle.mjs` 打出与镜像同款的真 bundle → 按
+  Dockerfile runner 段的层级摆进系统临时目录（`app/` = `/app`：bundle、`prisma/`、
+  `generated/prisma-pg`，cwd 也是它；`config/` = `/config`）→ 预载
+  `scripts/smoke-image-hook.cjs` 起 bundle：只放行 bundle 白名单（Dockerfile 的
+  `dep('…')`）在根锁里的依赖闭包——等价于 runner 段 `npm ci --omit=dev` 的安装集合，
+  其余外部包的解析一律 `MODULE_NOT_FOUND`。
+- **成功判据**：子进程输出里有 `[安全拒绝启动]`（`src/commons/web/listen-host.ts` 的
+  监听安全闸；子进程不给令牌）——到达这里意味着启动路径上的模块闭包解析得通。
+  退出码 0 = 走到安全闸、1 = 失败（打印输出的末 40 行）、2 = 用法错。
+- **子进程环境是镜像的、不是 shell 的**：整族 `TIANSHU_*` 与整族 `NODE_*` 都剥掉
+  （shell 里的 `TIANSHU_DB_URL` / `TIANSHU_LOG_DIR` / `TIANSHU_TEAM_KEY` 会带偏模拟或把
+  秘密漏进子进程；`NODE_OPTIONS` / `NODE_DEBUG` / `NODE_TLS_REJECT_UNAUTHORIZED` 同理会
+  改变子进程的启动），再设 `NODE_ENV=production`（runner 段的 `ENV`；服务端启动路径按它
+  分支）、`NODE_PATH`（服务端 `node_modules` 在前、根 `node_modules` 在后）、
+  `TIANSHU_DATA_ROOT`（布局里的 `data/`）。父环境设了 `NODE_V8_COVERAGE` 时另给子进程
+  一个空串——Node 的 `child_process` 会把这个变量从父环境回灌给子进程，自有键挡得住。
+  继承了 `TIANSHU_*` / `NODE_*` 时成功输出里多一行列出被剥掉的变量名（只有名字）。
+- **便宜的校验先行**：白名单根、根锁闭包、`--block` 的名字对放行表都排在几分钟的
+  `npm run build` 之前，坏 Dockerfile / 锁 / 拼错几秒就红。
+- **`--block <包>[,<包>…]`**：额外拦掉放行表里的包，演示守护真的在守——
+  `npm run smoke:image -- --skip-build --block playwright-core` 应当退出 1，输出尾部是
+  `Cannot find module 'playwright-core'`（LD 批修掉之前的启动崩溃）。名字会去空白；不在
+  放行表里的名字（拼错、或不在白名单的依赖闭包里）是用法错、退出 2——拼错的 `--block`
+  不许静默变成「什么都没拦」。
+- **它会临时改 `dist/`**：tsc 产物 `dist/src/main.js` 与 map 先读进内存，bundle 摆进
+  布局后立刻写回——两个文件各自还原，写回失败会点名文件并以非零退出（此时
+  `dist/src/main.js` 留着 bundle，跑 `npm run build` 即恢复）；跑完 `dist/` 仍是
+  `npm run build` 的产物。被强行打断（Ctrl+C）时 `finally` 不保证执行：同样重跑
+  `npm run build`；临时目录 `%TEMP%\tianshu-smoke-image-*` 可手动删（脚本自己删不掉时
+  只打一行告警、不改冒烟结局）。`--skip-build` 要求 `dist/` 是 `npm run build` 的产物。
+  `prisma/` 的拷贝不带 `local.db*` 与 `.env`（开发库与密钥不该进临时目录）。
+- **没覆盖到的**：DB 初始化之后（`ensureDatabase` 在监听之后才跑；无令牌成功路径按
+  `config.yml` 落 SQLite 引擎，不 require `generated/prisma-pg`）、runner 段 `npm ci` 与
+  `prisma generate` 的产物（这里用的是本机 `node_modules` 与生成物；`.prisma/client` 在
+  钩子里是有意豁免的——镜像里由 `prisma generate` 现生成、不是锁条目）、容器里的浏览器
+  执行——真 `docker build` 仍要在有 docker 的机器上做（台账 P2-20 (a)）。另一条边界：
+  原生 `import()` 的裸说明符不认 `NODE_PATH`，布局里没有 `app/node_modules`——监听安全闸
+  之前若有这种 import，模拟里一律失败（漏向假红）。POSIX 下的 `npm run build` 分支没在
+  实物上跑过（2027-01-02 时）。
+- **Playwright 三处钉是断言不是注释**：`test/declared-imports.spec.ts` 末尾的
+  describe 断言 Dockerfile 基座 tag 的版本 = 根锁 `playwright-core` 的版本、
+  Dockerfile `UITEST_BROWSER_PATH` 的 chromium revision = 已装
+  `playwright-core/browsers.json` 的 revision（后者经 `playwright-core/package.json`
+  取同目录——`browsers.json` 不在包的 `exports` 里）。两条正则行首锚定（`^FROM …` /
+  `^ENV UITEST_BROWSER_PATH…`），注释里提到同样字样不会抢在真正的指令前面。升 Playwright
+  时 `FROM` 的 tag 与 `UITEST_BROWSER_PATH` 一起改；Dockerfile 里两个写法变了就同步改守护
+  的两条正则。
 
 ## 开发规范
 

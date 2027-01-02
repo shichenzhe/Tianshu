@@ -50,6 +50,7 @@ npm run check:drift
 npm run start:dev -w apps/tianshu-server   # NestJS watch 开发启动
 npm run start:relay -w apps/tianshu-server # relay 独立进程（跑 dist，需先 build）
 npm run test -w apps/tianshu-server        # Jest（或 cd apps/tianshu-server && npx jest）
+npm run smoke:image -w apps/tianshu-server # 镜像启动冒烟：本机没有 docker 时模拟服务端 Docker 镜像启动路径的前半段（真 bundle 按镜像层级落位、只放行镜像随行的包、停在监听安全闸即 PASS；动了 Dockerfile / build-bundle.mjs / 启动路径上的 import 之后跑——详见服务端 CLAUDE.md「镜像启动冒烟」一节；真 docker build 仍欠，台账 P2-20 (a)）
 
 # —— 移动控制端 apps/tianshu-mobile ——
 npm run start -w apps/tianshu-mobile       # Expo（android / ios 同名子命令挂模拟器）

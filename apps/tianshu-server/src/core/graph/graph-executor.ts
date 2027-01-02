@@ -448,7 +448,7 @@ export type {
  * PL-3 裁定（PL-T2 concern ①）：无工作空间白名单加入 library_search——
  * 用户级资料库无属地语义，与 chat 侧 collectToolDefinitions 常驻一致；
  * mirror 无该工具，此为 server 独有偏离（header 分歧 6） */
-// eslint-disable-next-line @typescript-eslint/require-await -- 对外 async 形态（调用方 await）；函数体同步，去掉 async 会把同步抛错变成调用方躲不开的异常
+// eslint-disable-next-line @typescript-eslint/require-await -- 端口契约要求返回 Promise（GraphExecutorPorts.collectTools）；函数体同步，去掉 async 会改掉导出的返回类型
 export async function collectTools(
   workspacePath: string | undefined,
   skills: SkillInfo[],

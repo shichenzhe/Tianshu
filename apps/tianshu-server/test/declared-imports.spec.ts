@@ -1,0 +1,237 @@
+// 幽灵依赖守护测试（读源码文本 + TypeScript 的模块解析）：src 下每个 import /
+// 动态 import / require 的包，必须由 apps/tianshu-server/package.json 自己声明；
+// 包不自带类型时，类型所在的 @types/<包> 也要声明——本机与 CI 的工作区齐全，
+// tsc / eslint / jest 对这一类全是绿的，只有镜像构建会红（builder 的工作区集
+// 不含桌面端，靠桌面端依赖提升才装得到的包在镜像里装不到）。说明符的提取与
+// 判定是纯函数（helpers/import-specifiers），声明来源包经服务端 tsconfig 的
+// 编译选项解析（helpers/declaration-providers）。
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import {
+  declarationProviderOf,
+  loadCompilerOptions,
+} from './helpers/declaration-providers';
+import {
+  findUndeclaredImports,
+  judgeSpecifier,
+  scanUndeclaredImports,
+} from './helpers/import-specifiers';
+
+// jest 的 rootDir 是 test、本文件在 test 根下：路径从 __dirname 解析，不依赖 cwd
+const SRC = path.resolve(__dirname, '..', 'src');
+const TSCONFIG = path.resolve(__dirname, '..', 'tsconfig.json');
+// 解析用的 containingFile：src 下一个不存在的 .ts（不需要在场——src 下没有嵌套的
+// node_modules，从哪个文件解析结果都一样）
+const PROBE_FILE = path.resolve(SRC, 'declared-imports-probe.ts');
+/** 夹具用的声明集 */
+const DECLARED = new Set(['@nestjs/common', '@scope/pkg', '@types/typed-only']);
+/** package.json 里算「声明了」的四类键 */
+const DEPENDENCY_KEYS = [
+  'dependencies',
+  'devDependencies',
+  'optionalDependencies',
+  'peerDependencies',
+] as const;
+
+type Manifest = Record<
+  (typeof DEPENDENCY_KEYS)[number],
+  Record<string, string> | undefined
+>;
+
+/** 服务端 package.json 四类依赖键的并集（不写 require：no-require-imports 会报） */
+function declaredOfServerPackage(): Set<string> {
+  const manifestPath = path.resolve(__dirname, '..', 'package.json');
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as Manifest;
+  return new Set(
+    DEPENDENCY_KEYS.flatMap((key) => Object.keys(manifest[key] ?? {})),
+  );
+}
+
+/** 同一说明符只解析一次（真实目录树上几十个外部说明符、上千处出现） */
+function memoizeBySpecifier(
+  resolve: (specifier: string) => string | null,
+): (specifier: string) => string | null {
+  const cache = new Map<string, string | null>();
+  return (specifier) => {
+    const cached = cache.get(specifier);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const provider = resolve(specifier);
+    cache.set(specifier, provider);
+    return provider;
+  };
+}
+
+describe('幽灵依赖守护：夹具（findUndeclaredImports）', () => {
+  it('1. 声明过的包 → 无', () => {
+    expect(
+      findUndeclaredImports(
+        "import { Injectable } from '@nestjs/common';",
+        DECLARED,
+      ),
+    ).toEqual([]);
+  });
+
+  it('2. 没声明的包 → 点名包', () => {
+    expect(
+      findUndeclaredImports("import { x } from 'not-declared';", DECLARED),
+    ).toEqual(['not-declared']);
+  });
+
+  it('3. 声明过的包的子路径 → 无（子路径按包名归并）', () => {
+    expect(
+      findUndeclaredImports("import { x } from '@scope/pkg/sub';", DECLARED),
+    ).toEqual([]);
+  });
+
+  it('4. 没声明的 scoped 包的子路径 → 点名包（@scope/name）', () => {
+    expect(
+      findUndeclaredImports("import { x } from '@scope/other/sub';", DECLARED),
+    ).toEqual(['@scope/other']);
+  });
+
+  it('5. Node 内建（node: 前缀与裸名）→ 无', () => {
+    const fixture =
+      "import { readFileSync } from 'node:fs';\nimport path from 'path';";
+    expect(findUndeclaredImports(fixture, DECLARED)).toEqual([]);
+  });
+
+  it('6. 相对路径 → 无', () => {
+    const fixture = "import { x } from './local';\nimport { y } from '../up';";
+    expect(findUndeclaredImports(fixture, DECLARED)).toEqual([]);
+  });
+
+  it('7. src/ 前缀（tsconfig 的 baseUrl 别名）→ 无', () => {
+    const fixture =
+      "import { OperateContext } from 'src/commons/entity/operate-context.entity';";
+    expect(findUndeclaredImports(fixture, DECLARED)).toEqual([]);
+  });
+
+  it('8. 动态 import 与 require 也要声明', () => {
+    const fixture =
+      "const m = await import('lazy-pkg');\nconst n = require('cjs-pkg');";
+    expect(findUndeclaredImports(fixture, DECLARED)).toEqual([
+      'lazy-pkg',
+      'cjs-pkg',
+    ]);
+  });
+
+  it('9. import type 也要解析得到：类型包与它的 @types 都没声明 → 点名', () => {
+    const fixture = "import type { Shape } from 'types-only-pkg';";
+    expect(findUndeclaredImports(fixture, DECLARED)).toEqual([
+      'types-only-pkg',
+    ]);
+  });
+
+  it('10. import type 只需要类型在：@types/<包> 已声明 → 无', () => {
+    const fixture = "import type { Response } from 'typed-only';";
+    expect(findUndeclaredImports(fixture, DECLARED)).toEqual([]);
+  });
+
+  it('11. 值写法的 import 必须声明包本身（镜像里要装得到包）→ 点名', () => {
+    const fixture = "import { Response } from 'typed-only';";
+    expect(findUndeclaredImports(fixture, DECLARED)).toEqual(['typed-only']);
+  });
+
+  it('12. 裸 import（副作用导入）与 export … from 各一条', () => {
+    const fixture = "import 'side-effect-pkg';\nexport * from 'reexport-pkg';";
+    expect(findUndeclaredImports(fixture, DECLARED)).toEqual([
+      'side-effect-pkg',
+      'reexport-pkg',
+    ]);
+  });
+
+  it('13. 注释里的 import 不算（行注释与块注释）', () => {
+    const fixture =
+      "// import { x } from 'in-a-comment';\n/* from 'block-comment' */";
+    expect(findUndeclaredImports(fixture, DECLARED)).toEqual([]);
+  });
+
+  it('14. 字符串里的 // 不算注释（后面的 import 仍要算）', () => {
+    const fixture = "const url = 'http://x/y'; import { z } from 'after-url';";
+    expect(findUndeclaredImports(fixture, DECLARED)).toEqual(['after-url']);
+  });
+
+  it('15. 模板字面量里的引号是字面量（模板结束后的 import 仍要算）', () => {
+    const fixture =
+      "const tpl = `it's \"d\"`; import { w } from 'after-template';";
+    expect(findUndeclaredImports(fixture, DECLARED)).toEqual([
+      'after-template',
+    ]);
+  });
+
+  it('16. 同一文件两次 import 同一个未声明的包 → 去重后一条', () => {
+    const fixture =
+      "import { a } from 'dup-pkg';\nexport { b } from 'dup-pkg';";
+    expect(findUndeclaredImports(fixture, DECLARED)).toEqual(['dup-pkg']);
+  });
+});
+
+describe('幽灵依赖守护：声明了包、没声明它的类型（judgeSpecifier）', () => {
+  it('17. 类型来自没声明的 @types/<包> → provider-undeclared', () => {
+    expect(
+      judgeSpecifier(
+        'typed-pkg',
+        true,
+        new Set(['typed-pkg']),
+        '@types/typed-pkg',
+      ),
+    ).toEqual({ packageName: 'typed-pkg', reason: 'provider-undeclared' });
+  });
+
+  it('18. 类型来自已声明的 @types/<包> → 无', () => {
+    expect(
+      judgeSpecifier(
+        'typed-pkg',
+        true,
+        new Set(['typed-pkg', '@types/typed-pkg']),
+        '@types/typed-pkg',
+      ),
+    ).toBeNull();
+  });
+
+  it('19. 本机解析不到 → unresolved', () => {
+    expect(
+      judgeSpecifier('gone-pkg', true, new Set(['gone-pkg']), null),
+    ).toEqual({ packageName: 'gone-pkg', reason: 'unresolved' });
+  });
+
+  it('20. 声明就在包自己里 → 无', () => {
+    expect(
+      judgeSpecifier('typed-pkg', true, new Set(['typed-pkg']), 'typed-pkg'),
+    ).toBeNull();
+  });
+});
+
+describe('幽灵依赖守护：真实目录树', () => {
+  it('真实目录树：src 下 import 到的包与它的类型都由服务端 package.json 声明', () => {
+    const options = loadCompilerOptions(TSCONFIG);
+    const resolve = memoizeBySpecifier((spec) =>
+      declarationProviderOf(spec, PROBE_FILE, options),
+    );
+    const result = scanUndeclaredImports(
+      [SRC],
+      declaredOfServerPackage(),
+      resolve,
+    );
+    expect(result.scanned).toBeGreaterThan(300);
+    expect(
+      result.offences.map(
+        (o) => `${path.relative(SRC, o.file)} ← ${o.specifier} (${o.reason})`,
+      ),
+    ).toEqual([]);
+    // 声明来源包里要见到各驱动的 @types/*：规则 2 在真实目录树上没有空转
+    expect(result.providers).toEqual(
+      expect.arrayContaining([
+        '@types/pg',
+        '@types/oracledb',
+        '@types/mssql',
+        '@types/better-sqlite3',
+        '@types/express',
+        '@types/qs',
+        'mysql2',
+      ]),
+    );
+  });
+});

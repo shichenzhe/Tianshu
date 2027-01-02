@@ -1,7 +1,8 @@
 // typed-lint 现状（LD 批，台账 P2-2）：pdf-parse/mammoth 的类型由服务端
-// package.json 自己声明（只作类型依赖在 devDependencies，运行时不随镜像——
-// Docker builder 工作区集不含 desktop，靠桌面依赖提升的包镜像里装不到）；
-// LD 批起没有 vendor-decls 的 any 声明，本文件零违规、不需要任何豁免。
+// package.json 自己声明——两包自带类型，声明包本身即可（只作类型依赖在
+// devDependencies，运行时不随镜像——Docker builder 工作区集不含 desktop，
+// 靠桌面依赖提升的包镜像里装不到）；LD 批起没有 vendor-decls 的 any 声明，
+// 本文件零违规、不需要任何豁免。
 // electron/domains/ai/orchestration/doc-extract.ts
 /**
  * 自 mirror electron/domains/ai/orchestration/doc-extract.ts 直摘（GA-T4

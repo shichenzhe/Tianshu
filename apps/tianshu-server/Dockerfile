@@ -13,9 +13,10 @@ COPY packages/tianshu-protocol/package.json packages/tianshu-protocol/
 COPY packages/tianshu-core/package.json packages/tianshu-core/
 COPY apps/tianshu-server/package.json apps/tianshu-server/
 # builder 的工作区集 = 根 + 两共享包 + server（无 desktop：.dockerignore 排除）
-# ——服务端源码 import 到的包（含只为类型而装的）必须由
-# apps/tianshu-server/package.json 自己声明，靠桌面依赖提升的包这里装不到、
-# nest build 报 TS2307（LD 批，台账 P2-2；守护测试 test/declared-imports.spec.ts）
+# ——服务端源码 import 到的包（含只为类型而装的驱动，以及不自带类型的包的
+# @types/*）必须由 apps/tianshu-server/package.json 自己声明，靠桌面依赖提升
+# 的包这里装不到：缺包 nest build 报 TS2307，缺 @types 则在 noImplicitAny:false
+# 下静默 any、不做检查（LD 批，台账 P2-2；守护测试 test/declared-imports.spec.ts）
 # 镜像内 npm 10 无 allowScripts 门禁（那系宿主 npm 11 机制），脚本本会全跑；
 # `npm ci --ignore-scripts` 连根 package.json postinstall 的
 # `electron-builder install-app-deps` 一并免掉——否则 better-sqlite3 会按

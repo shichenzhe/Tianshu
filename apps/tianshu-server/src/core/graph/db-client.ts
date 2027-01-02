@@ -1,15 +1,19 @@
 // typed-lint 现状（LD 批，台账 P2-2）：驱动的类型由服务端 package.json 自己声明
-// （pg 运行时依赖；mysql2/oracledb/mssql 只作类型依赖在 devDependencies——Docker
-// builder 工作区集不含 desktop，靠桌面依赖提升的包镜像里装不到）；LD 批起没有
-// vendor-decls 的 any 声明，本文件不需要整文件豁免——仅 require-await 留一条
-// 逐行豁免（见 querySqlite）。
+// ——自带类型的 mysql2 声明包本身；不自带类型的 pg/oracledb/mssql/better-sqlite3
+// 连同 @types/pg / @types/oracledb / @types/mssql / @types/better-sqlite3 一起声明。
+// pg 是运行时依赖，mysql2/oracledb/mssql 只作类型依赖在 devDependencies，
+// better-sqlite3 经 @langchain/langgraph-checkpoint-sqlite 传递而来。Docker
+// builder 工作区集不含 desktop，靠桌面端依赖提升的包（含这些 @types/*）镜像里
+// 装不到。LD 批起没有 vendor-decls 的 any 声明，本文件不需要整文件豁免——仅
+// require-await 留一条逐行豁免（见 querySqlite）。
 // electron/domains/ai/orchestration/db-client.ts
 /**
  * 自 mirror electron/domains/ai/orchestration/db-client.ts 直摘（GA-T4）。
  * 零逻辑改动：better-sqlite3（静态）与 pg/mysql2/oracledb/mssql（懒加载）
- * ——pg 是服务端运行时依赖，mysql2/oracledb/mssql 只为类型声明、运行时不随
- * 镜像（见文件头）；运行时 sqlite/C-S 引擎节点报 db 系失败码（驱动按需
- * 安装后即通）；NodeContext 类型自 ./graph-executor 引（type-only，环安全）。
+ * ——pg 随 runner 安装（在 bundle package.json 白名单里）；mysql2/oracledb/
+ * mssql 只为类型声明、运行时不随镜像（见文件头）；镜像里没装的驱动（sqlite
+ * 引擎节点与未随镜像的 C-S 驱动节点）报 db 系失败码（驱动按需安装后即通）；
+ * NodeContext 类型自 ./graph-executor 引（type-only，环安全）。
  */
 /**
  * 数据库查询（database 节点后端）：五种引擎统一 (sql, params) →

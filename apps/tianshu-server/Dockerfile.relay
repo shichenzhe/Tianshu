@@ -26,8 +26,10 @@ COPY packages/tianshu-protocol/package.json packages/tianshu-protocol/
 COPY packages/tianshu-core/package.json packages/tianshu-core/
 COPY apps/tianshu-server/package.json apps/tianshu-server/
 # builder 工作区集 = 根 + 两共享包 + server（无 desktop）：服务端 import 到的包
-# （含只为类型而装的）须由 apps/tianshu-server/package.json 自己声明，否则 nest
-# build 报 TS2307（LD 批，台账 P2-2；守护测试 test/declared-imports.spec.ts）
+# （含只为类型而装的驱动与不自带类型的包的 @types/*）须由
+# apps/tianshu-server/package.json 自己声明，否则缺包 nest build 报 TS2307、
+# 缺 @types 则 noImplicitAny:false 下静默 any（LD 批，台账 P2-2；守护测试
+# test/declared-imports.spec.ts）
 # 镜像内 npm 10 无 allowScripts 门禁（宿主 npm 11 机制），脚本本会全跑；
 # --ignore-scripts 连根 postinstall 一并免掉（见上注释）；npmmirror 仅用于
 # lock 钉死的 ci（不做 semver 解析，无版本集差异风险）

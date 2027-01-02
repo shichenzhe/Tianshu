@@ -31,6 +31,9 @@
  * - 「在团队区打开」焦点（?focus= 透传，DR 批4 Task 11 / 台账 P3-78）：列表到手后
  *   命中就开详情并消费参数；没命中也消费参数并 toast 说明找不到、不开详情；
  *   没命中而列表正在重取（挂载时拿到的是过期缓存）时等重取落地再判
+ * - 混版本门控（FG 批，台账 P2-9）：conn() 缺省夹具带 uitestFrames（既有用例因此
+ *   不多拦）；连接没上报它时，用例行「运行」与团队区步骤保存两个入口经
+ *   useFramesGate 拦下带 frames 的用例 / 草稿（文件末尾 describe）
  * mock：ServerApi.listConnections / TeamApi.teamInfo / CaseLibraryApi /
  * UitestApi.casePullFromTeam / WorkspaceApi.list / sonner——真实 i18n
  * （zh-CN）据文案断言。
@@ -148,7 +151,8 @@ vi.mock("../../src-react/domains/ai/uitest/api/uitest.api", () => ({
 
 // 团队运行面（uitest-run.api）：抖动徽标的聚合 flakeSummary 与关注铃铛的
 // followList 换成替身（DR 批4 修复波 B-1——不稳定徽标的悬停提示用例要给
-// flaky 行）；其余方法保持原样
+// flaky 行）；FG 批（台账 P2-9）加 caseRun——用例行「运行」的混版本门控用例
+// 断言它零调用；其余方法保持原样
 vi.mock(
   "../../src-react/domains/ai/uitest/api/uitest-run.api",
   async (importOriginal) => {
@@ -162,6 +166,7 @@ vi.mock(
         ...actual.default,
         flakeSummary: vi.fn(),
         followList: vi.fn(),
+        caseRun: vi.fn(),
       },
     };
   },
@@ -199,7 +204,7 @@ function conn(over: Partial<ConnectionView> = {}): ConnectionView {
     mode: "direct",
     baseUrl: "http://127.0.0.1:3000",
     state: "connected",
-    capabilities: ["chat", "team", "caseLibrary"],
+    capabilities: ["chat", "team", "caseLibrary", "uitestFrames"],
     memberAk: "ak-1",
     ...over,
   } as ConnectionView;
@@ -1223,5 +1228,115 @@ describe("TeamLibraryPanel 表单模式保存过 schema（PA 批 4b 合并后补
       ["第 1 步不完整：缺少目标地址"],
     ]);
     expect(CaseLibraryApi.update).not.toHaveBeenCalled();
+  });
+});
+
+// FG 批（混版本能力门控，台账 P2-9；设计 docs/superpowers/specs/
+// 2027-01-02-uitest-frames-capability-gate-design.md §5.5）：连接没上报
+// uitestFrames 时，带 frames 的用例不交给它跑或存——旧服务端 / 陈旧 core dist
+// 会把 frames 静默剥掉、步骤落到主 frame，可能假绿。用例行「运行」与团队区步骤
+// 保存两个入口经 useFramesGate 拦下（toast 点名，不发请求）；连接上报了就不多拦
+describe("TeamLibraryPanel 混版本门控（FG 批，台账 P2-9）", () => {
+  /** 带 frames 的 act 步（与服务端启动自检的探针步同形，spec §5.3） */
+  const FRAMES_STEP: UitestStep = {
+    kind: "act",
+    action: "click",
+    locators: [{ by: "css", selector: "#go" }],
+    frames: [[{ by: "css", selector: "iframe" }]],
+  };
+  const UNSUPPORTED = "不支持 frame 定位";
+  /** 步骤是 FRAMES_STEP 的中心用例详情——centralDetail 的缺省 stepsJson 排在
+   *  展开之后、盖过入参，须在外层覆盖 */
+  const framesDetail = () => ({
+    ...centralDetail({ id: "cc-1", name: "登录冒烟" }),
+    stepsJson: JSON.stringify([FRAMES_STEP]),
+  });
+  /** 连接上报给定能力（缺省夹具带 uitestFrames、不带 uitestRun） */
+  function mountWithCapabilities(capabilities: string[]) {
+    vi.mocked(ServerApi.listConnections).mockResolvedValue({
+      activeConnId: "c1",
+      connections: [conn({ capabilities })],
+    });
+  }
+  /** toast.error 收到的文案（第一条） */
+  const errorMessage = () => String(vi.mocked(toast.error).mock.calls[0]?.[0]);
+  /** 开详情（步骤带 frames）、进编辑态（StepsEditor 挂载，照「表单模式改步骤
+   *  → 保存」用例的路径） */
+  async function enterEditorOnFramesCase() {
+    vi.mocked(CaseLibraryApi.get).mockResolvedValue(framesDetail());
+    renderPanel();
+    fireEvent.click(await screen.findByText("登录冒烟"));
+    await screen.findByTestId("team-case-detail");
+    fireEvent.click(screen.getByRole("button", { name: "编辑步骤" }));
+    await screen.findByTestId("team-case-editor");
+  }
+
+  beforeEach(() => {
+    vi.mocked(UitestRunApi.caseRun)
+      .mockReset()
+      .mockResolvedValue({ accepted: true });
+  });
+  afterEach(() => {
+    vi.stubGlobal("ipcRenderer", undefined);
+  });
+
+  it("用例行『运行』：用例带 frames → caseRun 零调用 + toast.error 含用例名", async () => {
+    // 带上 uitestRun 行内才出「运行」按钮；TeamRunPanel 随之挂载（订阅
+    // server:event 走 window.ipcRenderer.on）——给个空桩，两区的取数原样失败
+    // （不在本例断言面）
+    vi.stubGlobal("ipcRenderer", {
+      on: () => () => undefined,
+      invoke: () => Promise.reject(new Error("ipc 未接")),
+    });
+    mountWithCapabilities(["chat", "team", "caseLibrary", "uitestRun"]);
+    vi.mocked(CaseLibraryApi.get).mockResolvedValue(framesDetail());
+    renderPanel();
+    fireEvent.click(await screen.findByRole("button", { name: "运行" }));
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        expect.stringContaining(UNSUPPORTED),
+      ),
+    );
+    expect(errorMessage()).toContain("登录冒烟");
+    // 判据取详情的原始 stepsJson（列表行不带它）：按 (id, connId) 拉了一次
+    expect(CaseLibraryApi.get).toHaveBeenCalledWith("cc-1", "c1");
+    expect(UitestRunApi.caseRun).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("团队区编辑保存：草稿带 frames → update 未被调 + toast.error 含『请先升级服务端再保存』、仍在编辑态", async () => {
+    mountWithCapabilities(["chat", "team", "caseLibrary"]);
+    await enterEditorOnFramesCase();
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        expect.stringContaining("请先升级服务端再保存"),
+      ),
+    );
+    expect(toast.error).toHaveBeenCalledTimes(1);
+    expect(CaseLibraryApi.update).not.toHaveBeenCalled();
+    // 编辑态保持、保存键没停在 saving 态（拦截是早退，不是失败收场）
+    expect(screen.getByTestId("team-case-editor")).toBeTruthy();
+    expect(
+      (screen.getByRole("button", { name: "保存" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
+  });
+
+  it("连接上报了 uitestFrames：草稿带 frames 照常发出 update（不多拦）", async () => {
+    // 缺省夹具带 uitestFrames
+    await enterEditorOnFramesCase();
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() =>
+      expect(CaseLibraryApi.update).toHaveBeenCalledWith(
+        {
+          id: "cc-1",
+          expectedVersion: 3,
+          patch: { stepsJson: serializeSteps([FRAMES_STEP]) },
+        },
+        "c1",
+      ),
+    );
+    expect(toast.error).not.toHaveBeenCalled();
   });
 });

@@ -28,6 +28,11 @@
  * - 外观（DR 批4 Task 11，规格 DR55，裁定 B4-25 / B4-26）：运行状态徽标是
  *   StatusPill（运行中带转圈，与模块其余地方一致）；调度 / 运行两个行列表各套
  *   LIST_FRAME_CLASS 外框（分隔线代替行距），面板与子区块的纵向间距 gap-3
+ * - 混版本门控（FG 批，台账 P2-9）：父面下传 framesCapable（连接运行时能力含
+ *   uitestFrames）——没上报时「新建调度」与调度行「立即运行」两个入口经
+ *   hooks/use-frames-gate 拦下目标用例带 frames 的（列表行不带 stepsJson，逐个
+ *   拉详情看原始 JSON；toast 点名、不发请求、对话框不关）；上报了零请求不多拦。
+ *   调度启停不拦（到期触发桌面拦不住，由服务端执行器守卫兜）
  */
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -88,6 +93,7 @@ import UitestRunApi, {
   type TeamScheduleRow,
 } from "../api/uitest-run.api";
 import { stepStatusKey, upperFirst } from "../lib/display";
+import { useFramesGate } from "../hooks/use-frames-gate";
 import { useReturnFocus } from "../hooks/use-return-focus";
 import { HOVER_CLASS, LIST_FRAME_CLASS, POPOVER_CLASS } from "./ui-classes";
 import { StatusPill } from "./status-pill";
@@ -106,21 +112,27 @@ const DEFAULT_SCHEDULE: ScheduleConfig = {
 };
 
 /** 新建调度对话框（名称 + 中心用例多选 + SchedulePicker）：
- *  name 非空 + 用例 ≥1 + 调度配置合法（validateSchedule）才可提交 */
+ *  name 非空 + 用例 ≥1 + 调度配置合法（validateSchedule）才可提交。提交先过
+ *  混版本门控（FG 批，台账 P2-9）：连接没上报 uitestFrames 而所选用例带
+ *  frames → toast 点名、不发 scheduleCreate、对话框不关 */
 function ScheduleCreateDialog({
   open,
   onOpenChange,
   connId,
   cases,
+  framesCapable,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   connId: string;
   cases: CentralCaseSummary[];
+  /** 连接的运行时能力含 uitestFrames（FG 批混版本门控——父面下传） */
+  framesCapable: boolean;
 }) {
   const { t } = useTranslation(["uitest", "common"]);
   const queryClient = useQueryClient();
   const onCloseAutoFocus = useReturnFocus(open);
+  const framesGate = useFramesGate(connId, framesCapable);
   const [name, setName] = useState("");
   const [schedule, setSchedule] = useState<ScheduleConfig | null>(
     DEFAULT_SCHEDULE,
@@ -153,10 +165,15 @@ function ScheduleCreateDialog({
     );
   }
 
+  /** 所选用例的名字（混版本门控的 toast 点名用；不在列表里的回 id） */
+  const nameOf = (id: string) => cases.find((c) => c.id === id)?.name ?? id;
+
   async function handleCreate() {
     if (!canSubmit || schedule === null) return;
     setSaving(true);
     try {
+      // 混版本门控（FG 批）：拦下只 toast、早退——对话框留在原地，用户可以换用例
+      if (!(await framesGate.allowsCentralCases(selectedIds, nameOf))) return;
       await UitestRunApi.scheduleCreate(
         {
           name: name.trim(),
@@ -258,36 +275,45 @@ function ScheduleCreateDialog({
  *  确认弹层），其余显「仅创建者或 owner」徽标（权限显示门见头注释）。
  *  关注铃铛（四期五线 T3，schedule 粒度）：following/onToggleFollow 由
  *  父面 useFollowBell 下传（乐观态与用例行铃铛共用一套），点击
- *  {targetType:schedule, targetId:taskId 字符串化} */
+ *  {targetType:schedule, targetId:taskId 字符串化}。「立即运行」过混版本门控
+ *  （FG 批，台账 P2-9）：连接没上报 uitestFrames 而目标用例带 frames → toast
+ *  点名、不发 scheduleRunNow */
 function ScheduleRow({
   row,
   connId,
   canManage,
+  framesCapable,
   following,
   onToggleFollow,
 }: {
   row: TeamScheduleRow;
   connId: string;
   canManage: boolean;
+  /** 连接的运行时能力含 uitestFrames（FG 批混版本门控——父面下传） */
+  framesCapable: boolean;
   following: boolean;
   onToggleFollow: () => void;
 }) {
   const { t } = useTranslation(["uitest", "common"]);
   const queryClient = useQueryClient();
+  const framesGate = useFramesGate(connId, framesCapable);
   const [busy, setBusy] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   // 确认删除后行已卸载、记下的「删除」按钮还不回焦点（focus() 无效，落回 body）；
   // 取消时还给它
   const onDeleteCloseAutoFocus = useReturnFocus(deleteOpen);
 
+  /** 行内操作的公共外壳。action 回 false = 被入口门控拦下（自己弹过提示）：
+   *  不弹成功 toast、不失效、原样回 false */
   async function runAction(
-    action: () => Promise<unknown>,
+    action: () => Promise<boolean | void>,
     okKey: string,
     invalidateKeys: string[][],
   ): Promise<boolean> {
     setBusy(true);
     try {
-      await action();
+      const done = await action();
+      if (done === false) return false;
       toast.success(t(okKey));
       for (const key of invalidateKeys) {
         await queryClient.invalidateQueries({ queryKey: key });
@@ -316,7 +342,12 @@ function ScheduleRow({
 
   const handleRunNow = () =>
     runAction(
-      () => UitestRunApi.scheduleRunNow(row.taskId, connId),
+      async () => {
+        if (!(await framesGate.allowsCentralCases(row.centralCaseIds))) {
+          return false;
+        }
+        await UitestRunApi.scheduleRunNow(row.taskId, connId);
+      },
       "uitest:team.scheduleRunNowSubmitted",
       [["uitest", "teamRuns"]],
     );
@@ -767,12 +798,16 @@ function RunRow({
 export default function TeamRunPanel({
   connId,
   role,
+  framesCapable,
   followingKeys,
   onToggleFollow,
 }: {
   connId: string;
   /** 本机成员角色（父面 teamInfo 探活结果——registered 相位恒有值） */
   role: "owner" | "member";
+  /** 连接的运行时能力含 uitestFrames（FG 批混版本门控，台账 P2-9——父面按
+   *  运行时上报值派生；假时新建调度 / 立即运行都先过 hooks/use-frames-gate） */
+  framesCapable: boolean;
   /** 关注行键集（父面 followList 行 + 乐观覆盖合并后的判定源） */
   followingKeys: Set<string>;
   /** 关注切换（父面 useFollowBell.toggle——乐观更新+失败回滚在彼处） */
@@ -880,6 +915,7 @@ export default function TeamRunPanel({
                 // 自管理恢复；其余成员 fail-closed 显徽标（M4：本人行不再
                 // 显「仅创建者或 owner」噪声）
                 canManage={role === "owner" || row.mine}
+                framesCapable={framesCapable}
                 following={followingKeys.has(`schedule:${String(row.taskId)}`)}
                 onToggleFollow={() =>
                   onToggleFollow("schedule", String(row.taskId))
@@ -962,6 +998,7 @@ export default function TeamRunPanel({
         onOpenChange={setCreateOpen}
         connId={connId}
         cases={cases}
+        framesCapable={framesCapable}
       />
     </section>
   );

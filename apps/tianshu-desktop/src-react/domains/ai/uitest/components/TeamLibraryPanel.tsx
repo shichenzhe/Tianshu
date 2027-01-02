@@ -43,12 +43,20 @@
  *   带 connId + ids 排序串）；非 200 自理降级回 []（对齐本地通道语义，
  *   徽章隐藏不炸列表）；retryCount 由端点随行附带（中心 list 行无
  *   configJson，D-c——行上不解析）
+ * - 混版本门控（FG 批，台账 P2-9）：连接没上报 uitestFrames（运行时能力值，
+ *   派生量 framesCapable）时，带 frames 的用例不交给它跑或存——旧服务端 /
+ *   陈旧 core dist 会把 frames 静默剥掉、步骤落到主 frame，可能假绿。本文件的
+ *   两个入口：用例行「运行」（allowsCentralCases）、团队区步骤编辑保存
+ *   （allowsSteps）；调度区「新建调度」「立即运行」两个入口在 TeamRunPanel
+ *   （framesCapable 下传）。判法与 toast 单份在 hooks/use-frames-gate，连接
+ *   上报了就零请求不多拦
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { serializeSteps, type UitestStep } from "@tianshu/core/uitest/schema";
+import { UITEST_FRAMES_CAPABILITY } from "@tianshu/protocol";
 import {
   ArrowLeft,
   Bell,
@@ -92,6 +100,7 @@ import CaseLibraryApi, {
   CaseVersionConflictError,
 } from "../api/case-library.api";
 import { invalidateAfterCaseWrite } from "../hooks/invalidate-after-case-write";
+import { useFramesGate } from "../hooks/use-frames-gate";
 import { countSteps, parseStepsOrEmpty } from "../lib/display";
 import StepsEditor from "./editor/steps-editor";
 import {
@@ -234,13 +243,15 @@ function FlakePill({ row }: { row: TeamFlakeSummaryRow }) {
  *  R68 幂等双用途：本地无该 centralId 行新建缓存行 / 有则刷新五字段，
  *  created 分流两文案（不承诺新建）。行内关注铃铛（四期五线 T3，case
  *  粒度）：乐观更新+失败回滚，能力门随 runCapable（通知是执行面伴生
- *  R105——capability 沿 uitestRun 不新开） */
+ *  R105——capability 沿 uitestRun 不新开）。「运行」过混版本门控（FG 批：
+ *  连接没上报 uitestFrames 时带 frames 的用例不交给它跑，useFramesGate） */
 function CentralCaseRow({
   row,
   flake,
   connId,
   workspaceId,
   runCapable,
+  framesCapable,
   following,
   onToggleFollow,
   onOpen,
@@ -253,6 +264,9 @@ function CentralCaseRow({
   workspaceId: number | undefined;
   /** 「运行」按钮门（uitestRun 能力——caseRun 受理面，R100） */
   runCapable: boolean;
+  /** 连接的运行时能力含 uitestFrames（FG 批混版本门控——假时带 frames 的
+   *  用例不交给这个服务端跑） */
+  framesCapable: boolean;
   /** 关注态（followList+行合并判定经 useFollowBell）；
    *  undefined=未接铃铛（能力门外）即不渲染 */
   following?: boolean;
@@ -263,12 +277,17 @@ function CentralCaseRow({
   const queryClient = useQueryClient();
   const [pulling, setPulling] = useState(false);
   const [running, setRunning] = useState(false);
+  const framesGate = useFramesGate(connId, framesCapable);
 
   /** 单用例立即跑（R100 member 可，202 受理）：受理 toast「已提交，运行
-   *  列表稍后可见」+ 失效团队 run 列表（前缀键——带筛选变体一并刷新） */
+   *  列表稍后可见」+ 失效团队 run 列表（前缀键——带筛选变体一并刷新）；
+   *  混版本门控（FG 批）在受理之前——拦下只 toast、不发请求 */
   async function handleCaseRun() {
     setRunning(true);
     try {
+      if (!(await framesGate.allowsCentralCases([row.id], () => row.name))) {
+        return;
+      }
       await UitestRunApi.caseRun(row.id, connId);
       toast.success(t("uitest:team.caseRunSubmitted"));
       await queryClient.invalidateQueries({ queryKey: ["uitest", "teamRuns"] });
@@ -428,21 +447,28 @@ function CentralCaseRow({
  *  PA 批 4b 合并后补充修复（台账 P3-12）：完整度门之后再过一遍
  *  parseSteps（stepsDraftError，本地面 CaseDetailView 同款）——完整度门
  *  不镜像的 schema 规则（上传文件名含 / 或反斜杠、内容长度上限等）不再
- *  经表单模式落库，toast 带原因、保持编辑态 */
+ *  经表单模式落库，toast 带原因、保持编辑态。混版本门控（FG 批，台账 P2-9）
+ *  排在 schema 校验之后、发请求之前：连接没上报 uitestFrames 而草稿带 frames
+ *  → 拦下保持编辑态（存进去会被剥掉 frames 落到主 frame，可能假绿） */
 function CentralCaseEditor({
   connId,
   detail,
+  framesCapable,
   onSaved,
   onConflict,
   onCancel,
 }: {
   connId: string;
   detail: CentralCaseDetail;
+  /** 连接的运行时能力含 uitestFrames（FG 批混版本门控——假时带 frames 的
+   *  步骤草稿不存给这个服务端） */
+  framesCapable: boolean;
   onSaved: () => void;
   onConflict: () => void;
   onCancel: () => void;
 }) {
   const { t } = useTranslation(["uitest", "common"]);
+  const framesGate = useFramesGate(connId, framesCapable);
   // 结构化草稿（惰性初始化：detail 引用刷新不重置草稿——冲突重试保持）
   const [draftSteps, setDraftSteps] = useState<UitestStep[]>(() =>
     parseStepsOrEmpty(detail.stepsJson),
@@ -497,6 +523,9 @@ function CentralCaseEditor({
       toast.error(t("uitest:editor.stepsInvalid", { message: draftError }));
       return;
     }
+    // 混版本门控（FG 批，台账 P2-9）：当前服务端不认得 frames 而草稿用到了——
+    // 拦下、保持编辑态（toast 由 useFramesGate 出）
+    if (!framesGate.allowsSteps(draftSteps)) return;
     setSaving(true);
     try {
       await CaseLibraryApi.update(
@@ -685,10 +714,13 @@ function VersionHistorySection({
 function CentralCaseDetailSection({
   connId,
   caseId,
+  framesCapable,
   onBack,
 }: {
   connId: string;
   caseId: string;
+  /** 连接的运行时能力含 uitestFrames（FG 批混版本门控——透传给编辑器） */
+  framesCapable: boolean;
   onBack: () => void;
 }) {
   const { t } = useTranslation(["uitest", "common"]);
@@ -830,6 +862,7 @@ function CentralCaseDetailSection({
           <CentralCaseEditor
             connId={connId}
             detail={detail}
+            framesCapable={framesCapable}
             onSaved={() => {
               setEditing(false);
               void refreshAll();
@@ -924,6 +957,13 @@ export default function TeamLibraryPanel({
   // 团队用例面照旧
   const runCapable =
     connected && (selectedConn?.capabilities ?? []).includes("uitestRun");
+  // 混版本门控（FG 批，台账 P2-9）：同款运行时值判定——连接没上报 uitestFrames
+  // 时带 frames 的用例不交给它跑或存（旧服务端 / 陈旧 core dist 会把 frames
+  // 静默剥掉、步骤落到主 frame，可能假绿）。只派生、不下结论：四个入口各自
+  // 调 hooks/use-frames-gate，拦下时 toast 点名
+  const framesCapable =
+    connected &&
+    (selectedConn?.capabilities ?? []).includes(UITEST_FRAMES_CAPABILITY);
 
   const infoQuery = useQuery({
     queryKey: ["uitest", "teamInfo", selectedConnId],
@@ -1166,6 +1206,7 @@ export default function TeamLibraryPanel({
             <CentralCaseDetailSection
               connId={selectedConnId}
               caseId={openCaseId}
+              framesCapable={framesCapable}
               onBack={backToList}
             />
           ) : listQuery.isError ? (
@@ -1202,6 +1243,7 @@ export default function TeamLibraryPanel({
                   connId={selectedConnId}
                   workspaceId={workspaceId}
                   runCapable={runCapable}
+                  framesCapable={framesCapable}
                   following={followBell.following("case", row.id)}
                   onToggleFollow={
                     runCapable
@@ -1220,6 +1262,7 @@ export default function TeamLibraryPanel({
             <TeamRunPanel
               connId={selectedConnId}
               role={teamRole}
+              framesCapable={framesCapable}
               followingKeys={followingKeys}
               onToggleFollow={followBell.toggle}
             />

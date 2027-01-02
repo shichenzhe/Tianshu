@@ -27,6 +27,9 @@
  * 文案断言。
  * 抖动徽章 >200 降级（批 7 散点收尾）：201 行零 flakeSummary 调用、
  * 恰 200 行照常发起（上限与 server flake-summary zod max(200) 同源）。
+ * 混版本门控（FG 批，台账 P2-9）：conn() 缺省夹具带 uitestFrames（既有用例因此
+ * 零详情请求）；连接没上报它时，新建调度 / 调度行「立即运行」两个入口经
+ * useFramesGate 拦下带 frames 的用例（文件末尾 describe）。
  */
 import {
   act,
@@ -224,7 +227,7 @@ function conn(over: Partial<ConnectionView> = {}): ConnectionView {
     mode: "direct",
     baseUrl: "http://127.0.0.1:3000",
     state: "connected",
-    capabilities: ["chat", "team", "caseLibrary", "uitestRun"],
+    capabilities: ["chat", "team", "caseLibrary", "uitestRun", "uitestFrames"],
     memberAk: "ak-1",
     ...over,
   } as ConnectionView;
@@ -955,5 +958,131 @@ describe("TeamLibraryPanel 抖动徽章 >200 降级（批 7 散点收尾）", ()
     await waitFor(() =>
       expect(UitestRunApi.flakeSummary).toHaveBeenCalledTimes(1),
     );
+  });
+});
+
+// FG 批（混版本能力门控，台账 P2-9；设计 docs/superpowers/specs/
+// 2027-01-02-uitest-frames-capability-gate-design.md §5.5）：连接没上报
+// uitestFrames 时，带 frames 的用例不交给它跑——旧服务端 / 陈旧 core dist 会把
+// frames 静默剥掉、步骤落到主 frame，可能假绿。新建调度 / 调度行「立即运行」
+// 两个入口经 useFramesGate 拦下（toast 点名，不发请求）；连接上报了就不多拦
+describe("混版本门控（FG 批，台账 P2-9）——连接没上报 uitestFrames", () => {
+  /** 带 frames 的 act 步（与服务端启动自检的探针步同形，spec §5.3） */
+  const FRAMES_STEPS_JSON = JSON.stringify([
+    {
+      kind: "act",
+      action: "click",
+      locators: [{ by: "css", selector: "#go" }],
+      frames: [[{ by: "css", selector: "iframe" }]],
+    },
+  ]);
+  const UNSUPPORTED = "不支持 frame 定位";
+  /** toast.error 收到的文案（第一条） */
+  const errorMessage = () => String(vi.mocked(toast.error).mock.calls[0]?.[0]);
+  /** 带给定步骤的中心用例详情——centralDetail 的缺省 stepsJson 排在展开之后、
+   *  盖过入参，须在外层覆盖 */
+  const detailWithSteps = (name: string, stepsJson: string) => ({
+    ...centralDetail({ id: "cc-1", name }),
+    stepsJson,
+  });
+  /** 连接上报了 uitestRun 但没上报 uitestFrames（缺省夹具带后者） */
+  function mountWithoutFramesCapability() {
+    vi.mocked(ServerApi.listConnections).mockResolvedValue({
+      activeConnId: null,
+      connections: [
+        conn({ capabilities: ["chat", "team", "caseLibrary", "uitestRun"] }),
+      ],
+    });
+  }
+  /** 照既有「新建对话框」用例的操作：填名字、勾选用例、点「创建」；回创建键
+   *  （拦截后断言它没停在 saving 态） */
+  async function submitCreateDialog(caseName: string) {
+    fireEvent.click(
+      await screen.findByRole("button", { name: COPY.scheduleCreateButton }),
+    );
+    await screen.findByTestId("team-schedule-dialog");
+    fireEvent.change(screen.getByLabelText(COPY.scheduleNameLabel), {
+      target: { value: "夜间回归" },
+    });
+    fireEvent.click(screen.getByRole("checkbox", { name: caseName }));
+    const createBtn = screen.getByRole("button", {
+      name: COPY.scheduleCreateAction,
+    }) as HTMLButtonElement;
+    fireEvent.click(createBtn);
+    return createBtn;
+  }
+
+  beforeEach(() => {
+    // toast mock 工厂单例跨用例累积调用史——本组断言「无成功 toast」，逐用例清
+    for (const m of [toast.success, toast.error, toast.warning, toast.info]) {
+      vi.mocked(m).mockClear();
+    }
+  });
+
+  it("新建调度：所选用例带 frames → scheduleCreate 零调用 + toast.error 含用例名；对话框不关", async () => {
+    mountWithoutFramesCapability();
+    vi.mocked(CaseLibraryApi.list).mockResolvedValue([
+      centralCase({ id: "cc-1", name: "内嵌页登录" }),
+    ]);
+    vi.mocked(CaseLibraryApi.get).mockResolvedValue(
+      detailWithSteps("内嵌页登录", FRAMES_STEPS_JSON),
+    );
+    renderPanel();
+    const createBtn = await submitCreateDialog("内嵌页登录");
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        expect.stringContaining(UNSUPPORTED),
+      ),
+    );
+    expect(errorMessage()).toContain("内嵌页登录");
+    // 判据取详情的原始 stepsJson（列表行不带它）：按 (id, connId) 拉了一次
+    expect(CaseLibraryApi.get).toHaveBeenCalledWith("cc-1", "c1");
+    expect(UitestRunApi.scheduleCreate).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
+    // 对话框没关、创建键回到可点（拦截是早退，不是失败收场）
+    expect(screen.getByTestId("team-schedule-dialog")).toBeTruthy();
+    await waitFor(() => expect(createBtn.disabled).toBe(false));
+    expect(createBtn.textContent).toContain(COPY.scheduleCreateAction);
+  });
+
+  it("新建调度：连接上报了 uitestFrames → 照常创建，CaseLibraryApi.get 零调用", async () => {
+    renderPanel();
+    await submitCreateDialog("登录冒烟");
+    await waitFor(() =>
+      expect(UitestRunApi.scheduleCreate).toHaveBeenCalledTimes(1),
+    );
+    // 只在缺能力时才查：有能力不多发一次详情请求
+    expect(CaseLibraryApi.get).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("立即运行：调度目标用例带 frames → scheduleRunNow 零调用、无成功 toast、toast.error 含用例名", async () => {
+    mountWithoutFramesCapability();
+    vi.mocked(CaseLibraryApi.get).mockResolvedValue(
+      detailWithSteps("登录冒烟", FRAMES_STEPS_JSON),
+    );
+    renderPanel();
+    fireEvent.click(await screen.findByRole("button", { name: "立即运行" }));
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        expect.stringContaining(UNSUPPORTED),
+      ),
+    );
+    expect(errorMessage()).toContain("登录冒烟");
+    expect(UitestRunApi.scheduleRunNow).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("立即运行：目标用例不带 frames → 照常受理 + 成功 toast（不多拦）", async () => {
+    mountWithoutFramesCapability();
+    renderPanel();
+    fireEvent.click(await screen.findByRole("button", { name: "立即运行" }));
+    await waitFor(() =>
+      expect(UitestRunApi.scheduleRunNow).toHaveBeenCalledWith(5, "c1"),
+    );
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(COPY.scheduleRunNowSubmitted),
+    );
+    expect(toast.error).not.toHaveBeenCalled();
   });
 });

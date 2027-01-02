@@ -114,8 +114,8 @@ const BUNDLE_SCRIPT = path.resolve(
 const DOCKERFILE = path.resolve(__dirname, '..', 'Dockerfile');
 
 /** build-bundle.mjs 的 external 数组里的字面量全集（不过滤，* 模式也在）。两种引号
- * 都认：脚本是双引号、且从没被 prettier 格式化过（服务端 prettier 是单引号），只认
- * 一种的话谁跑一次 `prettier --write` 就会让守护抓空——认两种引号后格式与守护解耦 */
+ * 都认：脚本现在是 prettier 格式化过的单引号（LS 批 Task 1 之前是没人格式化过的
+ * 双引号）——认两种引号让守护与格式解耦，谁换一种引号写都不会抓空 */
 function bundleExternalLiterals(): string[] {
   const text = stripComments(readFileSync(BUNDLE_SCRIPT, 'utf8'));
   const start = text.indexOf('external: [');
@@ -159,18 +159,24 @@ interface PlaywrightPins {
   browsersRevision: string;
 }
 
+/** Dockerfile 基座 tag 的版本——行首锚定（+ m 标志）：注释里提到同样字样时
+ *  不会抢在真正的指令前面 */
+const PLAYWRIGHT_FROM_TAG =
+  /^FROM mcr\.microsoft\.com\/playwright:v(\d+\.\d+\.\d+)-noble\b/m;
+/** Dockerfile 的 UITEST_BROWSER_PATH 里的 chromium revision（同上，行首锚定） */
+const CHROMIUM_REVISION = /^ENV UITEST_BROWSER_PATH=\S*chromium-(\d+)\//m;
+
+/** 正则在文本里的首个捕获组；抓不到为 null（调用方点名是哪一处） */
+const captureOf = (pattern: RegExp, text: string): string | null =>
+  pattern.exec(text)?.[1] ?? null;
+
 function playwrightPinsOf(
   dockerfile: string,
   locked: string,
   browsers: string,
 ): PlaywrightPins {
-  const tagVersion =
-    /FROM mcr\.microsoft\.com\/playwright:v(\d+\.\d+\.\d+)-noble\b/.exec(
-      dockerfile,
-    )?.[1];
-  const revision = /UITEST_BROWSER_PATH=\S*chromium-(\d+)\//.exec(
-    dockerfile,
-  )?.[1];
+  const tagVersion = captureOf(PLAYWRIGHT_FROM_TAG, dockerfile);
+  const revision = captureOf(CHROMIUM_REVISION, dockerfile);
   if (!tagVersion || !revision) {
     throw new Error(
       'Dockerfile 里找不到 Playwright 基座 tag 或 chromium revision——写法变了，同步改这里的两条正则',
@@ -202,20 +208,37 @@ interface BrowsersJson {
   browsers: Array<{ name: string; revision: string }>;
 }
 
-/** 已装 playwright-core 里 chromium 的 revision。两个 workspace 都声明它
- *  （^1.56.0），npm 去重提升装在根 node_modules——用 createRequire 从本文件
- *  解析，不依赖 cwd，CI 的干净工作区同样读得到。browsers.json 不在
- *  playwright-core 的 exports 里（直接 resolve 报 ERR_PACKAGE_PATH_NOT_
- *  EXPORTED），从导出的 package.json 所在目录取 */
+/** 已装 playwright-core 的 browsers.json。两个 workspace 都声明它（^1.56.0），npm
+ *  去重提升装在根 node_modules——用 createRequire 从本文件解析，不依赖 cwd，CI 的
+ *  干净工作区同样读得到。browsers.json 不在 playwright-core 的 exports 里（直接
+ *  resolve 报 ERR_PACKAGE_PATH_NOT_EXPORTED），从导出的 package.json 所在目录取。
+ *  解析 / 读取 / 解析 JSON 失败时点名原因并带原始消息——不然「真实 Dockerfile」
+ *  那条只会红在一个裸的 Cannot find module 上 */
+function installedBrowsersJson(): BrowsersJson {
+  try {
+    const packageJson = createRequire(__filename).resolve(
+      'playwright-core/package.json',
+    );
+    return JSON.parse(
+      readFileSync(
+        path.join(path.dirname(packageJson), 'browsers.json'),
+        'utf8',
+      ),
+    ) as BrowsersJson;
+  } catch (error) {
+    throw new Error(
+      `已装的 playwright-core 不在从本文件出发的解析路径上（它由两个 workspace 声明、被提升装在根 node_modules；先 npm ci）：${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+  }
+}
+
+/** 已装 playwright-core 里 chromium 的 revision（browsers.json 怎么取见上一条） */
 function installedChromiumRevision(): string {
-  const packageJson = createRequire(__filename).resolve(
-    'playwright-core/package.json',
+  const chromium = installedBrowsersJson().browsers.find(
+    (b) => b.name === 'chromium',
   );
-  const browsersPath = path.join(path.dirname(packageJson), 'browsers.json');
-  const browsers = JSON.parse(
-    readFileSync(browsersPath, 'utf8'),
-  ) as BrowsersJson;
-  const chromium = browsers.browsers.find((b) => b.name === 'chromium');
   if (!chromium) {
     throw new Error(
       'playwright-core/browsers.json 里没有 chromium 条目——Playwright 的布局变了',
@@ -539,5 +562,23 @@ describe('镜像布局的 Playwright 三处钉（LS 批，台账 P3-286）', () 
       installedChromiumRevision(),
     );
     expect(() => assertPlaywrightPins(pins)).not.toThrow();
+  });
+
+  it('夹具：两条正则行首锚定——注释里提到同样字样不会抢在真正的指令前面', () => {
+    const dockerfile = [
+      '# 升 tag 时 FROM mcr.microsoft.com/playwright:v9.9.9-noble 与下一行一起改',
+      '# 旧写法留档：ENV UITEST_BROWSER_PATH=/ms-playwright/chromium-999/x',
+      'FROM mcr.microsoft.com/playwright:v1.65.1-noble AS runner',
+      'ENV UITEST_BROWSER_PATH=/ms-playwright/chromium-1255/chrome-linux64/chrome',
+    ].join('\n');
+    const pins = playwrightPinsOf(dockerfile, '1.65.1', '1255');
+    expect(pins.tagVersion).toBe('1.65.1');
+    expect(pins.revision).toBe('1255');
+  });
+
+  it('夹具：抓不到 FROM / ENV 行 → 抛错说「写法变了」（守护不静默空转）', () => {
+    expect(() =>
+      playwrightPinsOf('FROM node:20-slim\n', '1.65.1', '1255'),
+    ).toThrow(/同步改这里的两条正则/);
   });
 });

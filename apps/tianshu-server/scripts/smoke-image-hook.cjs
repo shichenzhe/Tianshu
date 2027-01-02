@@ -6,7 +6,12 @@
 // 其余外部包的解析一律表现为「未安装」（MODULE_NOT_FOUND），与容器里缺包的
 // 结局一致。TIANSHU_SMOKE_BLOCK（可缺省）是逗号分隔的额外拦截清单：列在里面
 // 的包即使在放行表里也拦，用来演示「镜像里缺某个包」的启动结局。
-// Node 内建、相对 / 绝对路径与 # 开头的子路径导入不受影响。
+// 不受影响的：Node 内建、绝对路径、相对路径（只认 ./ 与 ../ 开头及裸的 . / ..）、
+// # 开头的子路径导入、.prisma/… 生成物（见 isGeneratedPrisma）。
+// 边界：钩子只接管 require 的解析（Module._resolveFilename）——原生 import()
+// 的裸说明符走 ESM 解析器、不认 NODE_PATH，布局里又没有 app/node_modules，
+// 所以闸之前若有这种 import，模拟里一律失败、与放行表无关（漏向是假红；今天
+// 启动路径上没有）。
 // 用法：TIANSHU_SMOKE_ALLOW=<allow.json> node -r scripts/smoke-image-hook.cjs <入口.js>
 const fs = require('node:fs');
 const path = require('node:path');
@@ -35,8 +40,12 @@ if (!allowFile) {
   process.exit(2);
 }
 const ALLOWED = loadAllowNames(allowFile);
+/** 额外拦截清单逐个 trim：编排脚本已 trim 过，直接调用钩子时手滑打了空格也不漏拦 */
 const BLOCKED = new Set(
-  (process.env.TIANSHU_SMOKE_BLOCK ?? '').split(',').filter(Boolean),
+  (process.env.TIANSHU_SMOKE_BLOCK ?? '')
+    .split(',')
+    .map((name) => name.trim())
+    .filter(Boolean),
 );
 
 /** 说明符 → 包名（@scope/name/sub → @scope/name；pkg/sub → pkg） */
@@ -45,10 +54,26 @@ const packageNameOf = (request) =>
     ? request.split('/').slice(0, 2).join('/')
     : request.split('/')[0];
 
-/** 外部包 = 不是 Node 内建、不是相对 / 绝对路径、不是 # 子路径导入 */
+/** 相对路径只认 ./ 与 ../ 开头（及裸的 . / ..）——.prisma/… 这类点开头的说明符
+ *  不是相对路径，别靠「以点开头」顺手放行 */
+const isRelative = (request) =>
+  request === '.' ||
+  request === '..' ||
+  request.startsWith('./') ||
+  request.startsWith('../');
+
+/** 有意放行的非包说明符：.prisma/…——Prisma 客户端生成器的虚拟包，@prisma/client
+ *  内部 require('.prisma/client/default')。它不是根锁条目（镜像里由 runner 段
+ *  prisma generate 现生成到 node_modules/.prisma，本机同样现生成），放行表里没有
+ *  它——不显式豁免就会被当外部包拦下，启动路径上 require('@prisma/client') 即崩 */
+const isGeneratedPrisma = (request) => request.startsWith('.prisma/');
+
+/** 外部包 = 不是相对 / 绝对路径、不是 .prisma/… 生成物、不是 # 子路径导入、
+ *  不是 Node 内建 */
 function isExternal(request) {
   return (
-    !request.startsWith('.') &&
+    !isRelative(request) &&
+    !isGeneratedPrisma(request) &&
     !request.startsWith('#') &&
     !path.isAbsolute(request) &&
     !Module.isBuiltin(request)

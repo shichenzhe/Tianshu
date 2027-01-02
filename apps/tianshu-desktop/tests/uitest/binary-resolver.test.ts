@@ -39,10 +39,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resolveChromiumBinary } from "../../electron/domains/ai/uitest/binary-resolver";
 
+type FsPromises = typeof import("node:fs/promises");
 // chmod 错误路径注入（file-history.test.ts 先例：ESM 命名空间不可
 // spyOn，须模块级包装转发）：缺省透传真 chmod，错误路径用例翻转
 // chmodGate.fail 置换为抛错——真 fs 无法跨平台确定性造 chmod EPERM
-const chmodGate = vi.hoisted(() => ({ fail: false }));
+const chmodGate = vi.hoisted(() => ({
+  fail: false,
+  /** 每次 chmod 的 [路径, 模式]——透传前先记；Windows 上权限位不落进
+   *  stat，执行位断言经它判（台账 P3-278）。用例之间在 beforeEach 清 */
+  calls: [] as Array<[string, Parameters<FsPromises["chmod"]>[1]]>,
+}));
 // rm / stat / readdir 错误路径注入（同款包装转发，评审修复轮）：rmFail =
 // rm 整体抛错（判坏目录的移除失败）；statEpermPath / readdirEpermPath =
 // 对该路径以带 code 的 EPERM 拒绝、其余路径透传（伴随文件检查遇非
@@ -52,7 +58,6 @@ const fsFault = vi.hoisted(() => ({
   statEpermPath: null as string | null,
   readdirEpermPath: null as string | null,
 }));
-type FsPromises = typeof import("node:fs/promises");
 
 /** 命中闸时抛的错误：带 code——伴随文件检查按错误码分流（ENOENT 才算缺） */
 function eperm(): Error {
@@ -62,6 +67,7 @@ function eperm(): Error {
 /** chmod / rm 的布尔闸包装：闸开即抛，否则转发真实现 */
 function flagGated(actual: FsPromises) {
   const chmod = (async (...args: Parameters<typeof actual.chmod>) => {
+    chmodGate.calls.push([String(args[0]), args[1]]);
     if (chmodGate.fail) throw new Error("EPERM mock");
     return actual.chmod(...args);
   }) as typeof actual.chmod;
@@ -156,8 +162,22 @@ function modeOf(p: string): number {
   return statSync(p).mode & 0o777;
 }
 
+/** 执行位恢复断言（台账 P3-278）：Windows 上 chmod 不落进 stat 的权限位
+ *  （writeFileSync / chmod 都给 0o666）——经闸断言 chmod 以 0o755 调过该
+ *  路径；其余平台断权限位本体 */
+function expectExecBitRestored(p: string): void {
+  if (process.platform === "win32") {
+    expect(
+      chmodGate.calls.some(([target, mode]) => target === p && mode === 0o755),
+    ).toBe(true);
+    return;
+  }
+  expect(modeOf(p)).toBe(0o755);
+}
+
 beforeEach(() => {
   installDir = mkdtempSync(path.join(tmpdir(), "uitest-binary-"));
+  chmodGate.calls.length = 0;
 });
 
 afterEach(() => {
@@ -573,8 +593,8 @@ describe("安装完成标记（防半截解压残留污染缓存）", () => {
     });
     expect(fetchImpl).not.toHaveBeenCalled();
     expect(existsSync(markerPath())).toBe(true);
-    expect(modeOf(main)).toBe(0o755);
-    expect(modeOf(helper)).toBe(0o755);
+    expectExecBitRestored(main);
+    expectExecBitRestored(helper);
   });
 
   it("无标记+mac CFT 真名主二进制 → 自愈收编命中（真名路径造例）", async () => {
@@ -604,7 +624,7 @@ describe("安装完成标记（防半截解压残留污染缓存）", () => {
     expect(fetchImpl).not.toHaveBeenCalled();
     expect(existsSync(markerPath())).toBe(true);
     // 主二进制走 MacOS 目录段规则补 0o755（真名亦入名集，双保险）
-    expect(modeOf(exe)).toBe(0o755);
+    expectExecBitRestored(exe);
   });
 
   it("归位 rename 失败（zip 顶层缺 chrome-<cft>/）→ 降级且无标记", async () => {
@@ -666,29 +686,31 @@ describe("归位恢复执行权限（zip 解压不恢复 unix 权限事故面）
     );
 
     expect(result.source).toBe("downloaded");
-    expect(
-      modeOf(relocated("Chromium.app", "Contents", "MacOS", "Chromium")),
-    ).toBe(0o755);
-    expect(
-      modeOf(
-        relocated(
-          "Chromium.app",
-          "Contents",
-          "Frameworks",
-          "Chromium Framework.framework",
-          "Helpers",
-          "chrome_crashpad_handler.app",
-          "Contents",
-          "MacOS",
-          "chrome_crashpad_handler",
-        ),
+    expectExecBitRestored(
+      relocated("Chromium.app", "Contents", "MacOS", "Chromium"),
+    );
+    expectExecBitRestored(
+      relocated(
+        "Chromium.app",
+        "Contents",
+        "Frameworks",
+        "Chromium Framework.framework",
+        "Helpers",
+        "chrome_crashpad_handler.app",
+        "Contents",
+        "MacOS",
+        "chrome_crashpad_handler",
       ),
-    ).toBe(0o755);
+    );
     // Info.plist 等资源文件保持无执行位
     const infoPlistMode = modeOf(
       relocated("Chromium.app", "Contents", "Info.plist"),
     );
     expect(infoPlistMode & 0o111).toBe(0);
+    // Windows 上权限位断言恒真——另经调用记录断言 Info.plist 没被 chmod 过
+    expect(chmodGate.calls.map(([target]) => target)).not.toContain(
+      relocated("Chromium.app", "Contents", "Info.plist"),
+    );
   });
 
   it("linux 布局：顶层 chrome（EXECUTABLE_NAMES 命中）补 0o755", async () => {
@@ -705,7 +727,7 @@ describe("归位恢复执行权限（zip 解压不恢复 unix 权限事故面）
     );
 
     expect(result.source).toBe("downloaded");
-    expect(modeOf(relocated("chrome"))).toBe(0o755);
+    expectExecBitRestored(relocated("chrome"));
   });
 
   it("win32 权限位无语义：整体跳过 chmod，归位后不添执行位", async () => {
@@ -721,6 +743,8 @@ describe("归位恢复执行权限（zip 解压不恢复 unix 权限事故面）
 
     expect(result.source).toBe("downloaded");
     expect(modeOf(relocated("chrome.exe")) & 0o111).toBe(0);
+    // Windows 上权限位断言恒真，「整体跳过」经调用记录为空来钉
+    expect(chmodGate.calls).toEqual([]);
   });
 
   it("chmod 抛错 → 降级 channel 且不写标记（防坏目录变 cached）", async () => {

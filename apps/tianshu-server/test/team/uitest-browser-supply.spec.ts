@@ -35,7 +35,9 @@
 // vi.mock 包装在此不必要——import 编译为 require，生产代码经同一模块
 // 对象取 chmod。chmod 桩的模块对象经 default import 取（esModuleInterop
 // 下即 require 原物；`import * as` 会编译出 __importStar 只读 namespace
-// getter——不可 configure，jest.spyOn 无法 redefine）。
+// getter——不可 configure，jest.spyOn 无法 redefine）。chmod 另有文件级透传
+// spy 常驻（beforeEach spyOn、afterEach 恢复）——调用记录供执行位断言
+// （Windows 上 chmod 不落进 stat 的权限位，台账 P3-278）。
 // 运行时桩（fake fetch/unzip）窄面引出 require-await——照
 // uitest-executor.service.spec.ts 先例文件级熄灭。
 /* eslint-disable @typescript-eslint/require-await */
@@ -50,6 +52,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
+import type { Mode, PathLike } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { resolveChromiumBinary } from 'src/modules/team/uitest-browser-supply';
@@ -58,6 +61,15 @@ const REVISION = '1255';
 const BROWSER_VERSION = '159.0.8154.6';
 
 let installDir: string;
+
+/** jest 对 fsPromises.chmod 的 spy 类型——参数元组按 @types/node 里
+ *  fsPromises.chmod 的签名写全（`ReturnType<typeof jest.spyOn<…>>` 的
+ *  实例化表达式写法在本仓 @types/jest 下过载解析落到 never 约束，不可用） */
+type ChmodSpy = jest.SpyInstance<Promise<void>, [PathLike, Mode]>;
+
+/** chmod 透传 spy 文件级常驻（beforeEach spyOn、afterEach 恢复）——调用记录
+ *  供执行位断言（台账 P3-278，见 expectExecBitRestored） */
+let chmodSpy: ChmodSpy;
 
 /** 在 installDir 下伪造 chromium-<rev> 可执行文件（layout 任意指定），
  * 返回路径 */
@@ -114,11 +126,28 @@ function modeOf(p: string): number {
   return statSync(p).mode & 0o777;
 }
 
+/** 执行位恢复断言（台账 P3-278）：Windows 上 chmod 不落进 stat 的权限位
+ *  ——经透传 spy 断言 chmod 以 0o755 调过该路径；其余平台断权限位本体 */
+function expectExecBitRestored(chmodSpy: ChmodSpy, p: string): void {
+  if (process.platform === 'win32') {
+    expect(
+      chmodSpy.mock.calls.some(
+        ([target, mode]) => String(target) === p && mode === 0o755,
+      ),
+    ).toBe(true);
+    return;
+  }
+  expect(modeOf(p)).toBe(0o755);
+}
+
 beforeEach(() => {
   installDir = mkdtempSync(join(tmpdir(), 'tianshu-supply-test-'));
+  chmodSpy = jest.spyOn(fsPromises, 'chmod');
+  chmodSpy.mockClear();
 });
 
 afterEach(() => {
+  chmodSpy.mockRestore();
   rmSync(installDir, { recursive: true, force: true });
 });
 
@@ -167,7 +196,7 @@ describe('mac CFT 真名（EXECUTABLE_NAMES 补名事故批）', () => {
     expect(fetchImpl).not.toHaveBeenCalled();
     expect(existsSync(markerPath())).toBe(true);
     // 主二进制走 MacOS 目录段规则补 0o755（真名亦入名集，双保险）
-    expect(modeOf(exe)).toBe(0o755);
+    expectExecBitRestored(chmodSpy, exe);
   });
 });
 
@@ -212,29 +241,32 @@ describe('归位恢复执行权限（zip 解压不恢复 unix 权限事故面）
     );
 
     expect(result.source).toBe('downloaded');
-    expect(
-      modeOf(relocated('Chromium.app', 'Contents', 'MacOS', 'Chromium')),
-    ).toBe(0o755);
-    expect(
-      modeOf(
-        relocated(
-          'Chromium.app',
-          'Contents',
-          'Frameworks',
-          'Chromium Framework.framework',
-          'Helpers',
-          'chrome_crashpad_handler.app',
-          'Contents',
-          'MacOS',
-          'chrome_crashpad_handler',
-        ),
+    expectExecBitRestored(
+      chmodSpy,
+      relocated('Chromium.app', 'Contents', 'MacOS', 'Chromium'),
+    );
+    expectExecBitRestored(
+      chmodSpy,
+      relocated(
+        'Chromium.app',
+        'Contents',
+        'Frameworks',
+        'Chromium Framework.framework',
+        'Helpers',
+        'chrome_crashpad_handler.app',
+        'Contents',
+        'MacOS',
+        'chrome_crashpad_handler',
       ),
-    ).toBe(0o755);
+    );
     // Info.plist 等资源文件保持无执行位
     const infoPlistMode = modeOf(
       relocated('Chromium.app', 'Contents', 'Info.plist'),
     );
     expect(infoPlistMode & 0o111).toBe(0);
+    expect(chmodSpy.mock.calls.map(([target]) => String(target))).not.toContain(
+      relocated('Chromium.app', 'Contents', 'Info.plist'),
+    );
   });
 
   it('linux 布局：顶层 chrome（EXECUTABLE_NAMES 命中）补 0o755', async () => {
@@ -251,14 +283,14 @@ describe('归位恢复执行权限（zip 解压不恢复 unix 权限事故面）
     );
 
     expect(result.source).toBe('downloaded');
-    expect(modeOf(relocated('chrome'))).toBe(0o755);
+    expectExecBitRestored(chmodSpy, relocated('chrome'));
   });
 
   it('chmod 抛错 → 降级 channel 且不写标记（防坏目录变 cached）', async () => {
     // 事故语义收口：权限恢复失败与下载失败同面——上抛进既有 catch 降级
     // Edge，标记不落盘（写标记在 chmod 之后）。真 fs 无法跨平台确定性
     // 造 chmod EPERM——ts-jest CommonJS 下直接 spyOn 模块对象
-    const chmodSpy = jest
+    const chmodFailSpy = jest
       .spyOn(fsPromises, 'chmod')
       .mockRejectedValue(new Error('EPERM mock'));
     try {
@@ -287,7 +319,7 @@ describe('归位恢复执行权限（zip 解压不恢复 unix 权限事故面）
       });
       expect(existsSync(markerPath())).toBe(false);
     } finally {
-      chmodSpy.mockRestore();
+      chmodFailSpy.mockRestore();
     }
   });
 
@@ -304,6 +336,7 @@ describe('归位恢复执行权限（zip 解压不恢复 unix 权限事故面）
 
     expect(result.source).toBe('downloaded');
     expect(modeOf(relocated('chrome.exe')) & 0o111).toBe(0);
+    expect(chmodSpy).not.toHaveBeenCalled();
   });
 });
 

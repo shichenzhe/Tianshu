@@ -9,6 +9,8 @@
  * - normalizeGraphInputs 空声明直通（旧图 inputSchema 未声明仍可透传）
  */
 import { describe, expect, it, vi } from "vitest";
+import { tmpdir } from "node:os";
+import path from "node:path";
 
 vi.mock("electron", () => ({
   // 安全批：密封链引 safeStorage（降级形态——master-key 走 hex 路径）
@@ -54,9 +56,13 @@ import { validateGraph } from "../../../../packages/tianshu-core/src/graph-schem
 /** stub 捕获的最近一次绑定值 */
 import DatabaseStub from "better-sqlite3";
 
+// 夹具工作空间用本机真实绝对路径："/ws" 在 Windows 上会落到当前盘符根，
+// sqlite 的越界检查恒不中（台账 P3-287 ④）
+const WS = path.resolve(tmpdir(), "tianshu-graph-typed-inputs-ws");
+
 describe("db-client typed 参数（原生类型绑定，stub 捕获绑定值）", () => {
   it("number/boolean 原生抵达驱动绑定；sqlite 侧 boolean 归一 1/0", async () => {
-    const ctx = { workspacePath: "/ws" } as never;
+    const ctx = { workspacePath: WS } as never;
     const run = (params: Array<string | number | boolean>) =>
       runDatabaseQuery({
         engine: "sqlite",
@@ -119,7 +125,7 @@ const TYPED_GRAPH = (() => {
   return json;
 })();
 
-const CTX = { workspacePath: "/ws", sessionId: 42 };
+const CTX = { workspacePath: WS, sessionId: 42 };
 
 function makeStubs() {
   return {
@@ -136,7 +142,7 @@ function makeStubs() {
       findUnique: vi.fn(async () => ({ userId: 7, appId: null })),
     },
     workspace: {
-      findFirst: vi.fn(async () => ({ id: 9, directoryPath: "/ws" })),
+      findFirst: vi.fn(async () => ({ id: 9, directoryPath: WS })),
     },
   };
 }
@@ -229,7 +235,7 @@ describe("run_workflow json 输入（容器保型，2026-11-05）", () => {
         findUnique: vi.fn(async () => ({ userId: 7, appId: null })),
       },
       workspace: {
-        findFirst: vi.fn(async () => ({ id: 9, directoryPath: "/ws" })),
+        findFirst: vi.fn(async () => ({ id: 9, directoryPath: WS })),
       },
     };
   }

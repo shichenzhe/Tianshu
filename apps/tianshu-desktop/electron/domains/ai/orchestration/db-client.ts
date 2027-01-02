@@ -96,27 +96,38 @@ export async function runDatabaseQuery(
   return result;
 }
 
-/** 批量模式：同一 SQL 逐行绑定，事务包裹，失败回滚并报错 */
+/** 批量模式入口：sqlite 走文件库事务，C-S 引擎走各自连接；两条路径的失败
+ *  都经 wrapDbError 出 DbError——各引擎的 import() / connect() 在自己的 try
+ *  之外，驱动缺席 / 连不上要从这里包装 */
 async function runBatch(params: DbQueryParams): Promise<DbQueryResult> {
   if (params.engine === "sqlite") {
-    const db = await openSqlite(params);
-    try {
-      const run = db.transaction((rows: string[][]) => {
-        const stmt = db.prepare(params.sql);
-        let affected = 0;
-        for (const row of rows) {
-          affected += stmt.run(...row).changes;
-        }
-        return affected;
-      });
-      return { rowCount: run(params.batchRows!) };
-    } catch (e) {
-      throw wrapDbError(e);
-    } finally {
-      db.close();
-    }
+    return batchSqlite(params);
   }
-  return batchClientServer(params);
+  try {
+    return await batchClientServer(params);
+  } catch (e) {
+    throw wrapDbError(e);
+  }
+}
+
+/** sqlite 批量：同一 SQL 逐行绑定，事务包裹，失败回滚并报错 */
+async function batchSqlite(params: DbQueryParams): Promise<DbQueryResult> {
+  const db = await openSqlite(params);
+  try {
+    const run = db.transaction((rows: string[][]) => {
+      const stmt = db.prepare(params.sql);
+      let affected = 0;
+      for (const row of rows) {
+        affected += stmt.run(...row).changes;
+      }
+      return affected;
+    });
+    return { rowCount: run(params.batchRows!) };
+  } catch (e) {
+    throw wrapDbError(e);
+  } finally {
+    db.close();
+  }
 }
 
 async function batchClientServer(
@@ -273,15 +284,22 @@ function mssqlConfig(params: DbQueryParams) {
   };
 }
 
+/** 驱动没装（或装坏了）：模块解析失败。它发生在建立连接之前——是这个节点在这台
+ * 机器上连不上，不是语句有问题，按连不上归类（与 SQLite 驱动缺席同款） */
+const DRIVER_MISSING = /^Cannot find module|^(?:ERR_)?MODULE_NOT_FOUND$/;
+
 function wrapDbError(e: unknown): DbError {
   if (e instanceof DbError) {
     return e;
   }
   const message = e instanceof Error ? e.message : String(e);
+  const code = (e as { code?: unknown })?.code;
+  const connectFailed =
+    DRIVER_MISSING.test(String(code)) ||
+    DRIVER_MISSING.test(message) ||
+    message.match(/connect|ECONNREFUSED|ENOTFOUND|timeout|login/i) !== null;
   return new DbError(
-    message.match(/connect|ECONNREFUSED|ENOTFOUND|timeout|login/i)
-      ? "db_connect_failed"
-      : "db_query_failed",
+    connectFailed ? "db_connect_failed" : "db_query_failed",
     message,
   );
 }

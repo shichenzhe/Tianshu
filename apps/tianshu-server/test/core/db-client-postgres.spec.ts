@@ -5,14 +5,11 @@
  * （pgConfig）、(sql, params) 原样透传、SELECT/写操作 rows-rowCount
  * 两路、错误包装码（connect 类 db_connect_failed vs query 类
  * db_query_failed）。ctx 仅 SQLite 引擎消费（openSqlite 越界检查），
- * postgres 路径最小桩即可。
+ * postgres 路径最小桩即可——ctx 桩与 pgParams 夹具自 helpers 共用（C-S
+ * 引擎的驱动缺席 spec 同款）。
  */
-import type { NodeContext } from '../../src/core/graph/graph-executor';
-import {
-  DbError,
-  runDatabaseQuery,
-  type DbQueryParams,
-} from '../../src/core/graph/db-client';
+import { DbError, runDatabaseQuery } from '../../src/core/graph/db-client';
+import { pgParams } from '../helpers/db-client-fixtures';
 
 jest.mock('pg', () => {
   const query = jest.fn();
@@ -27,30 +24,6 @@ interface PgMock {
   __query: jest.Mock;
   __connect: jest.Mock;
   __end: jest.Mock;
-}
-
-/** 最小 ctx 桩：postgres 引擎不触 workspacePath（SQLite 越界检查专属） */
-const ctxStub = {
-  runId: null,
-  abort: new AbortController().signal,
-} as unknown as NodeContext;
-
-function pgParams(overrides: Partial<DbQueryParams> = {}): DbQueryParams {
-  return {
-    engine: 'postgres',
-    sqlitePath: '',
-    host: 'db.example.com',
-    port: 5432,
-    database: 'app',
-    username: 'u',
-    password: 'p',
-    sql: 'SELECT id FROM t WHERE id = $1',
-    params: ['7'],
-    maxRows: 100,
-    batchRows: null,
-    ctx: ctxStub,
-    ...overrides,
-  };
 }
 
 describe('runDatabaseQuery postgres 引擎', () => {

@@ -29,9 +29,6 @@
 //    在座、无预注入命中时既有挂起/respond 链零变化（manual 挂起与远程
 //    respond、default 直拒的端到端既有覆盖在 chat-runner.spec.ts，
 //    基线对照保零回归）。
-/* eslint-disable @typescript-eslint/no-unsafe-call */
-/* eslint-disable @typescript-eslint/no-unsafe-member-access */
-/* eslint-disable @typescript-eslint/no-unsafe-assignment */
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

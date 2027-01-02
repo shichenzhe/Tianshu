@@ -23,9 +23,6 @@
 // 模型）。runChatStream 请求面经 jest.mock 工厂替换捕获（spread 全量透传，
 // desktop vi.mock importOriginal 同款语义；@tianshu/core dist exports 为
 // non-configurable getter，jest.spyOn redefine 报错故走工厂形态）。
-/* eslint-disable @typescript-eslint/no-unsafe-call */
-/* eslint-disable @typescript-eslint/no-unsafe-member-access */
-/* eslint-disable @typescript-eslint/no-unsafe-assignment */
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -76,9 +73,11 @@ const threadRowCount = (threadId: string): number => {
   const db = new Database(checkpointsPath);
   try {
     return Number(
-      db
-        .prepare('SELECT COUNT(*) AS c FROM checkpoints WHERE thread_id = ?')
-        .get(threadId)!.c,
+      (
+        db
+          .prepare('SELECT COUNT(*) AS c FROM checkpoints WHERE thread_id = ?')
+          .get(threadId) as { c: number }
+      ).c,
     );
   } catch {
     return 0;

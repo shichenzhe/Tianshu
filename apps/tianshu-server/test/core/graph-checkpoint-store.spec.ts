@@ -5,12 +5,6 @@
 // better-sqlite3 经 jest moduleNameMapper 指桌面 .native-node node-ABI
 // 副本（双 ABI 根治：主树 better-sqlite3 常驻 Electron ABI，系统 Node
 // （jest/server 进程）不可载——见 checkpoint-store.ts 头注释）。
-// eslint 并检适配（db-client.ts GA-T4 备案先例整文件豁免同款）：
-// better-sqlite3 默认导入在 eslint projectService 下判 any（tsc 正常）
-// + 运行时桩的窄面结构类型——unsafe-*/require-await 系环境噪音
-/* eslint-disable @typescript-eslint/no-unsafe-call */
-/* eslint-disable @typescript-eslint/no-unsafe-member-access */
-/* eslint-disable @typescript-eslint/no-unsafe-assignment */
 /* eslint-disable @typescript-eslint/require-await */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -161,9 +155,11 @@ const threadRowCount = (threadId: string, dbPath = checkpointsPath): number => {
   const db = new Database(dbPath);
   try {
     return Number(
-      db
-        .prepare('SELECT COUNT(*) AS c FROM checkpoints WHERE thread_id = ?')
-        .get(threadId)!.c,
+      (
+        db
+          .prepare('SELECT COUNT(*) AS c FROM checkpoints WHERE thread_id = ?')
+          .get(threadId) as { c: number }
+      ).c,
     );
   } finally {
     db.close();

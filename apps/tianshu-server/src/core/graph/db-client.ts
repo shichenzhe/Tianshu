@@ -1,18 +1,11 @@
-// eslint 并检适配（GA-T4 备案，先例 metrics.interceptor/main.ts 整文件
-// 豁免）：本文件为 mirror 逐行摘取副本——@tianshu/core（file: 包）类型在
-// eslint projectService 下不可解析（GA-T3 graph.repository 同况，tsc 正常）
-// 与未安装驱动的 vendor-decls 环境声明面（exceljs/nodemailer 等 any）触发
-// typed-lint 噪音；require-await 系 mirror 原文即有的 async 无 await 形态
-// （逐行保持优先）。规则豁免不改变运行时行为。
-/* eslint-disable @typescript-eslint/no-unsafe-call */
-/* eslint-disable @typescript-eslint/no-unsafe-member-access */
-/* eslint-disable @typescript-eslint/no-unsafe-assignment */
-/* eslint-disable @typescript-eslint/require-await */
+// typed-lint 现状（LD 批，台账 P2-2）：驱动的真实类型来自根安装（lock 全量，
+// Docker builder 也是全量 npm ci）；LD 批起没有 vendor-decls 的 any 声明，
+// 本文件不需要整文件豁免——仅 require-await 留一条逐行豁免（见 querySqlite）。
 // electron/domains/ai/orchestration/db-client.ts
 /**
  * 自 mirror electron/domains/ai/orchestration/db-client.ts 直摘（GA-T4）。
  * 零逻辑改动：better-sqlite3（静态）与 pg/mysql2/oracledb/mssql（懒加载）
- * 均未安装于 server——vendor-decls.d.ts 保编译，运行时 sqlite/C-S 引擎
+ * 均未安装于 server——类型经根安装解析（见文件头），运行时 sqlite/C-S 引擎
  * 节点报 db 系失败码（驱动按需安装后即通）；NodeContext 类型自
  * ./graph-executor 引（type-only，环安全）。
  */
@@ -336,6 +329,7 @@ function openSqlite(params: DbQueryParams): Database.Database {
 const toSqliteValue = (value: string | number | boolean): string | number =>
   typeof value === 'boolean' ? (value ? 1 : 0) : value;
 
+// eslint-disable-next-line @typescript-eslint/require-await -- 与桌面同名文件逐行同构（漂移对 graph-db-client）：调用面 await 形态保持，函数体全同步
 async function querySqlite(params: DbQueryParams): Promise<DbQueryResult> {
   const db = openSqlite(params);
   try {

@@ -7,11 +7,6 @@
 // 形态：session-send.spec 同款——真 ChatRunnerService（CHAT_RUNNER_DEPS 假
 // 模型注入）+ checkpoint 运行时桩（真 SqliteSaver 落临时 checkpoints.db，
 // chat-checkpoint.spec 同款）+ EventBus 订阅观测事件面。
-// eslint 并检适配（chat-checkpoint.spec 同款）：better-sqlite3 直连断言的
-// 懒加载/判型在该环境下 unsafe-* 全家桶噪音，豁免不改运行时行为
-/* eslint-disable @typescript-eslint/no-unsafe-call */
-/* eslint-disable @typescript-eslint/no-unsafe-member-access */
-/* eslint-disable @typescript-eslint/no-unsafe-assignment */
 import request from 'supertest';
 import * as http from 'node:http';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -63,9 +58,11 @@ const threadRowCount = (threadId: string): number => {
   const db = new Database(checkpointsPath);
   try {
     return Number(
-      db
-        .prepare('SELECT COUNT(*) AS c FROM checkpoints WHERE thread_id = ?')
-        .get(threadId)!.c,
+      (
+        db
+          .prepare('SELECT COUNT(*) AS c FROM checkpoints WHERE thread_id = ?')
+          .get(threadId) as { c: number }
+      ).c,
     );
   } catch {
     return 0;
@@ -206,6 +203,7 @@ describe('POST /session/resumeTurn + status 扩形 (e2e)', () => {
     expect(body.data.pendingApprovals).toEqual([]);
     expect(body.data.resumableTurn).toEqual({
       turnKey: 'interrupted',
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment -- jest 非对称匹配器的类型是 any
       interruptedAt: expect.any(String),
     });
     expect(

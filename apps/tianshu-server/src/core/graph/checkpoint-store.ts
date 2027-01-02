@@ -34,16 +34,8 @@
  * 成功后调用——checkpoint thread + run-assets/{runId} 外置目录，全程
  * 吞错记 warn。
  */
-// eslint 并检适配（GA-T4 备案先例 db-client.ts 整文件豁免同款）：
-// better-sqlite3 默认导入在 eslint projectService 下判 any（tsc 正常，
-// traceResolution 命中 @types/better-sqlite3@9.6.0），函数内 require 的
-// 懒加载形态叠加该判型——unsafe-*/no-require-imports 系均为该环境噪音
-//（require 懒加载即本文件的 ABI 安全机制本体，见头注释）；豁免不改
-// 运行时行为
-/* eslint-disable @typescript-eslint/no-unsafe-call */
-/* eslint-disable @typescript-eslint/no-unsafe-member-access */
-/* eslint-disable @typescript-eslint/no-unsafe-assignment */
-/* eslint-disable @typescript-eslint/no-require-imports */
+// typed-lint：驱动的真实类型来自根安装（lock 全量）；LD 批起没有 vendor-decls
+// 的 any 声明——require 懒加载三行与 require-await 逐行豁免，理由见各指令行
 import { mkdirSync } from 'node:fs';
 import { existsSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
@@ -171,10 +163,8 @@ export function latestPendingChatTurn(
 
 /** 单 thread 最新 checkpoint 时间（ISO；thread 缺席/库未物化/解析失败
  *  null）——resumeTurn 幽灵缝过滤（thread 时间早于会话行 = id 复用孤儿）
- *  用；与 latestPendingChatTurn 同源时间语义。（async 签名为 desktop 同名
- *  族逐行同构 mirror——T2 消费面 await 形态保持；本函数体全同步无 await，
- *  require-await 豁免即 mirror 纪律代价） */
-// eslint-disable-next-line @typescript-eslint/require-await
+ *  用；与 latestPendingChatTurn 同源时间语义 */
+// eslint-disable-next-line @typescript-eslint/require-await -- 签名与桌面同名函数族逐行同构，消费面 await 形态保持；函数体全同步
 export async function chatThreadLastCheckpointAt(
   threadId: string,
 ): Promise<string | null> {
@@ -220,8 +210,11 @@ function loadSaverModules(): SaverModules | undefined {
     return saverModules;
   }
   try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports, @typescript-eslint/no-unsafe-assignment -- 同步懒加载：缺依赖时由 catch 降级；本文件是漂移清单里的永久分叉，不为类型收窄动代码行
     const Database = require('better-sqlite3');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports, @typescript-eslint/no-unsafe-assignment -- 同步懒加载：缺依赖时由 catch 降级；本文件是漂移清单里的永久分叉，不为类型收窄动代码行
     const { SqliteSaver } = require('@langchain/langgraph-checkpoint-sqlite');
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment -- 承接上两行的 any 值，按 SaverModules 的结构类型落位
     saverModules = { Database, SqliteSaver };
   } catch (e) {
     saverUnavailable = true;

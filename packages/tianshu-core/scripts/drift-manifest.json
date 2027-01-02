@@ -314,7 +314,7 @@
       "serverPath": "src/core/graph/db-client.ts",
       "baselineDiff": false,
       "baselineLines": 0,
-      "note": "多数据库连接客户端（GA-T4，零逻辑改动；九驱动未装走 vendor-decls 懒加载）"
+      "note": "多数据库连接客户端（GA-T4，零逻辑改动；九驱动未装、懒加载；类型来自根安装（LD 批起无 vendor-decls））"
     },
     {
       "id": "graph-vector-store",

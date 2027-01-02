@@ -22,9 +22,6 @@
 // ⚠ checkpoint store 为模块级单例（同文件各用例共享 checkpoints.db），
 // 主库须单份共享（session id 自增不复位）——防 chat-{id}-turn- 命名空间
 // 跨组串号（首轮实现 per-describe 库即此翻车）。
-/* eslint-disable @typescript-eslint/no-unsafe-call */
-/* eslint-disable @typescript-eslint/no-unsafe-member-access */
-/* eslint-disable @typescript-eslint/no-unsafe-assignment */
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -67,9 +64,11 @@ const threadRowCount = (threadId: string): number => {
   const db = new Database(checkpointsPath);
   try {
     return Number(
-      db
-        .prepare('SELECT COUNT(*) AS c FROM checkpoints WHERE thread_id = ?')
-        .get(threadId)!.c,
+      (
+        db
+          .prepare('SELECT COUNT(*) AS c FROM checkpoints WHERE thread_id = ?')
+          .get(threadId) as { c: number }
+      ).c,
     );
   } catch {
     return 0;
@@ -87,9 +86,13 @@ const threadPrefixCount = (prefix: string): number => {
   const db = new Database(checkpointsPath);
   try {
     return Number(
-      db
-        .prepare('SELECT COUNT(*) AS c FROM checkpoints WHERE thread_id GLOB ?')
-        .get(`${prefix}*`)!.c,
+      (
+        db
+          .prepare(
+            'SELECT COUNT(*) AS c FROM checkpoints WHERE thread_id GLOB ?',
+          )
+          .get(`${prefix}*`) as { c: number }
+      ).c,
     );
   } catch {
     return 0;
@@ -228,6 +231,7 @@ describe('ChatRunnerService 探测面 + resumeTurn（resumeTurn 远程化批 Tas
       });
       expect(got).toEqual({
         turnKey: 'interrupted',
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment -- jest 非对称匹配器的类型是 any
         interruptedAt: expect.any(String),
       });
       expect(Number.isNaN(Date.parse(got!.interruptedAt!))).toBe(false);

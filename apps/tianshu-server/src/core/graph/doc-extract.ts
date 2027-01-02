@@ -1,21 +1,13 @@
-// eslint 并检适配（GA-T4 备案，先例 metrics.interceptor/main.ts 整文件
-// 豁免）：本文件为 mirror 逐行摘取副本——@tianshu/core（file: 包）类型在
-// eslint projectService 下不可解析（GA-T3 graph.repository 同况，tsc 正常）
-// 与未安装驱动的 vendor-decls 环境声明面（exceljs/nodemailer 等 any）触发
-// typed-lint 噪音（no-base-to-string/require-await 豁免行经实跑核销为
-// 未命中已撤——余四行 no-unsafe 系实命中在册豁免）。规则豁免不改变运行
-// 时行为。
-/* eslint-disable @typescript-eslint/no-unsafe-call */
-/* eslint-disable @typescript-eslint/no-unsafe-member-access */
-/* eslint-disable @typescript-eslint/no-unsafe-assignment */
-/* eslint-disable @typescript-eslint/no-unsafe-return */
+// typed-lint 现状（LD 批，台账 P2-2）：驱动的真实类型来自根安装（lock 全量，
+// Docker builder 也是全量 npm ci）；LD 批起没有 vendor-decls 的 any 声明，
+// 本文件零违规、不需要任何豁免。
 // electron/domains/ai/orchestration/doc-extract.ts
 /**
  * 自 mirror electron/domains/ai/orchestration/doc-extract.ts 直摘（GA-T4
  * 闭包随行件——executor docExtract 节点动态引用；spec §3.4 原列「按需
  * 后续」排除，因 executor 引用无法缺席而随行）。零逻辑改动；pdf-parse/
- * mammoth 懒加载且 server 未安装（vendor-decls.d.ts 备案）——txt/md 等
- * 纯文本提取可用，pdf/docx 未装驱动时报节点失败。
+ * mammoth 懒加载且 server 未安装（类型经根安装解析，见文件头）——
+ * txt/md 等纯文本提取可用，pdf/docx 未装驱动时报节点失败。
  */
 /**
  * 文档提取（docExtract 节点后端）：PDF（pdf-parse v2）/ Word docx
